@@ -214,28 +214,44 @@
     var sv = get(view, ['stackSummary', 'savings']);
     if (!sv || typeof sv !== 'object') return '';
     var items = Array.isArray(sv.items) ? sv.items.filter(function (i) { return i && i.label; }) : [];
+    var details = new Map((sv.details || []).map(function (item) { return [item.key, item]; }));
+    var paid = [...details.values()].filter(function (item) { return item.ownerPaid; });
     var t = sv.totals || {};
     var saved = money(t.saved), needed = money(t.needed);
     var known = saved != null && needed != null;
     var headEst = known && isEst(t.trust);
-    var row = function (label, f, n, trust, width) {
+    var row = function (label, f, n, trust, width, target) {
       var est = estCls(isEst(trust));
       var right = f == null ? '<span class="sc-a">' + DASH + '</span>'
         : '<span class="sc-a' + est + '">' + esc(f) + (n == null ? '' : '<i> / ' + esc(n) + '</i>') + '</span>';
       var bar = width == null ? '' : '<span class="sc-mini sc-full' + est + '"><i style="width:' + width + '%"></i></span>';
-      return bar ? '<li class="sc-row sc-own"><span class="sc-n">' + esc(label) + '</span>' + right + bar + '</li>'
-        : '<li class="sc-row"><span><b class="sc-n">' + esc(label) + '</b></span>' + right + '</li>';
+      var open = target ? ' sc-go-row' : '';
+      var name = bar ? '<span class="sc-n">' + esc(label) + '</span>' : '<span><b class="sc-n">' + esc(label) + '</b></span>';
+      var control = sheetAttrs(target) + '>' + name + right + (target ? RCV : '');
+      return '<li class="sc-row' + open + (bar ? ' sc-own' : '') + '"' + control + bar + '</li>';
     };
-    if (!items.length) {
+    var paidRows = paid.map(function (i) {
+      var amount = money(i.commitmentCost.paid?.amount);
+      return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key);
+    }).join('');
+    if (!items.length && !paidRows) {
       if (!t.balanceHeadTrust) return ''; // no goals in this period's pour
       var remainder = row('Unallocated', money(t.unallocated), null, t.trust, null);
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, '<ul class="sc-list">' + remainder + '</ul>',
         null, null, isEst(t.balanceHeadTrust), true);
     }
     var body = '<ul class="sc-list">' + items.map(function (i) {
+      var detail = details.get(i.id), target = detail ? 'savings:' + i.id : null;
+      var spend = detail && buildCtx.Forecast?.savingsLinkTarget?.displaySpend(detail, buildCtx.Forecast.budgetAsOf(buildCtx.data), buildCtx.data?.liveOverlay);
       var f = money(i.saved), n = money(i.needed);
-      return f != null && n != null ? row(i.label, f, n, i.trust, fill(i.saved, i.needed)) : row(i.label, null, null, null, null);
-    }).join('') + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
+      if (spend?.hasPurchases) {
+        var text = (spend.retainedAsOf ? '≈' : '') + money(spend.amount);
+        return row(i.label, text, f, i.trust, f == null ? null : fill(spend.amount, i.saved), target);
+      }
+      return f != null && n != null ? row(i.label, f, n, i.trust, fill(i.saved, i.needed), target) : row(i.label, null, null, null, null, target);
+    }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
+    if (!items.length && t.balanceHeadTrust)
+      return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);
     return strip('savings', 'Savings', '', known ? saved : null, known ? needed : null,
       known ? fill(t.saved, t.needed) : 0, body, ' / ', null, headEst, true);
   }

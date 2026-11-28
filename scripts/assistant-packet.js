@@ -264,7 +264,9 @@ function cardCoverageEstimate(advice) {
   const coverage = advice && advice.cardPurchaseCoverage;
   const basis = Forecast.cardCoverageEstimateBasis(coverage);
   if (!basis) return null;
-  return { basis, reason: Forecast.CARD_ESTIMATE_REASONS[basis],
+  const reason = Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, basis)
+    ? Forecast.CARD_STRICT_ESTIMATE_REASONS[basis] : Forecast.CARD_ESTIMATE_REASONS[basis];
+  return { basis, reason,
     toConfirmCount: Array.isArray(coverage.toConfirm) ? coverage.toConfirm.length : 0 };
 }
 // A published section under the estimate: a graded tag (or none) becomes
@@ -275,13 +277,14 @@ function tagCardEstimate(section, estimate) {
   return { ...section, trust, cardCoverageEstimate: estimate };
 }
 // Projections that walk forward at the weekly cap: withheld under the estimate.
-function withheldForCardEstimate(source, estimate) {
-  return { status: 'unavailable', source, reason: 'Projection waits until the card payment is confirmed. ' + estimate.reason,
-    cardCoverageEstimate: estimate };
+function withheldForCardEstimate(source, estimate, reason) {
+  return { status: 'unavailable', source, reason, cardCoverageEstimate: estimate };
 }
 function applyCardEstimate(packet, advice) {
   const estimate = cardCoverageEstimate(advice);
   if (!estimate) return packet;
+  const strictEstimate = Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, estimate.basis);
+  const projectionReason = strictEstimate ? estimate.reason : 'Projection waits until the card payment is confirmed. ' + estimate.reason;
   const current = packet.current || {};
   for (const key of ['spendableHouseholdCash', 'nextSignificantObligations']) {
     if (current[key]) current[key] = tagCardEstimate(current[key], estimate);
@@ -294,13 +297,22 @@ function applyCardEstimate(packet, advice) {
     }
     if (forecast.horizon && forecast.horizon.status !== 'unavailable') {
       forecast.horizon = { ...forecast.horizon, minBalance: null, minDate: null,
-        minReason: 'The projected low point waits until the card payment is confirmed.', cardCoverageEstimate: estimate };
+        minReason: strictEstimate ? estimate.reason : 'The projected low point waits until the card payment is confirmed.',
+        cardCoverageEstimate: estimate };
     }
-    if (forecast.facilityCrossings) forecast.facilityCrossings = withheldForCardEstimate('Forecast.projectDebts', estimate);
+    if (forecast.facilityCrossings) forecast.facilityCrossings = withheldForCardEstimate('Forecast.projectDebts', estimate, projectionReason);
     if (forecast.payPeriodTotals) forecast.payPeriodTotals = tagPayPeriodTotalsEstimate(forecast.payPeriodTotals, estimate);
+    // An unresolved purchase twin can sit on either side of its category's
+    // allowance: Balance After Deductions is not published from it here.
+    if (estimate.basis === Forecast.CARD_PURCHASE_TWIN_ESTIMATE_BASIS) {
+      for (const [key, source] of [['predictedEndingBalance', 'Forecast.calendarPeriodWaterfalls'],
+        ['payPeriodTotals', 'Forecast.payPeriodViews']]) {
+        if (forecast[key]) forecast[key] = withheldForCardEstimate(source, estimate, estimate.reason);
+      }
+    }
     packet.forecast = { ...forecast, trust: 'estimated', cardCoverageEstimate: estimate };
   }
-  if (packet.planning) packet.planning.trajectory = withheldForCardEstimate('Forecast.baselineTrajectory', estimate);
+  if (packet.planning) packet.planning.trajectory = withheldForCardEstimate('Forecast.baselineTrajectory', estimate, projectionReason);
   return packet;
 }
 

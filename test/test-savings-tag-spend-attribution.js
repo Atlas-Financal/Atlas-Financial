@@ -17,8 +17,10 @@ const tag = { tagIds: [201] };
 const purchase = extra => H.lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented shop', ...extra });
 const income = () => H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' });
 
-function cashWorld(transactions, { links = [link()], pool = true, window } = {}) {
-  const w = H.baseWorld();
+function cashWorld(transactions, { links = [link()], pool = true, window, asOf, windowStart, pendingCoverage, anchor = false, editPlan } = {}) {
+  const w = H.baseWorld(asOf);
+  if (windowStart) w.windowStart = windowStart;
+  if (pendingCoverage) w.pendingCoverage = pendingCoverage;
   if (pool) w.savingsPool = {};
   if (window) w.coverage = window;
   w.commitments = [trip, { ...trip, id: 'gift', label: 'Invented gift' }];
@@ -30,54 +32,32 @@ function cashWorld(transactions, { links = [link()], pool = true, window } = {})
   w.planPatch = plan => {
     // The confirmed revision the link names is unavailable. The observed
     // Savings balances still exist, while the tag supplies no Paid proof.
-    if (plan.savingsEarmarks) plan.savingsEarmarks.history = [];
+    if (!anchor && plan.savingsEarmarks) plan.savingsEarmarks.history = [];
     plan.opening.paydaySnapshot = { periodStart: '2026-10-09', asOf: '2026-10-09', opening: 2000 };
     plan.opening.representedEvents = [{ id: 'payroll', date: '2026-10-09' }];
+    if (editPlan) editPlan(plan);
   };
   const result = H.dataOf(w);
   if (result.error) throw result.error;
   return result.data;
 }
 
-function read(data, qualifiedAmounts, unresolvedAmounts = []) {
+function read(data, qualifiedAmounts) {
   const { plan } = data;
   const asOf = F.budgetAsOf(data);
   const opts = F.budgetRecommendInputs(data);
-  const source = F.savingsLinkTarget.taggedEvidence;
-  // A fresh packet prevents the earlier live overlay calculation from
-  // caching the base branch's empty membership for this consumer fixture.
-  const packet = source ? opts.currentPeriodActuals : structuredClone(opts.currentPeriodActuals);
-  opts.currentPeriodActuals = packet;
-  // The display PR supplies the source. Until it lands, drive the accounting
-  // consumer with explicit observer-local refs for these invented rows.
-  if (!source) F.savingsLinkTarget.taggedEvidence = (selectedPlan, selectedAsOf, selectedPacket) => {
-    if (selectedPacket !== packet || selectedAsOf !== asOf) return null;
-    assert.ok(selectedPlan);
-    return { links: [], evidence: [...qualifiedAmounts, ...unresolvedAmounts].map(amount => {
-      const tx = packet.transactions.find(row => row.amount === amount);
-      assert.ok(tx, 'the invented row survived the live overlay');
-      const unresolved = unresolvedAmounts.includes(amount);
-      return { transactionRef: tx.id, occurrenceKey: unresolved ? null : 'trip@' + date, direction: amount > 0 ? 'charge' : 'refund',
-        date: tx.date, state: unresolved ? 'unresolved' : (tx.pending ? 'pending' : 'posted'), linkRefs: ['link-1'] };
-    }) };
-  };
-  try {
-    if (source) {
-      const amounts = (source(plan, asOf, packet)?.evidence || [])
-        .filter(item => item.state === 'posted' || item.state === 'pending')
-        .map(item => packet.transactions.find(row => row.id === item.transactionRef)?.amount);
-      assert.deepEqual(amounts.sort((a, b) => a - b), [...qualifiedAmounts].sort((a, b) => a - b));
-    }
-    const advice = F.recommend(plan, asOf, opts);
-    const period = advice.payPeriodViews.find(row => row.role === 'active');
-    const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice });
-    return { advice, period, pub, classOf(amount) {
-      const tx = packet.transactions.find(row => row.amount === amount);
-      return F.classifyCurrentPeriodTransaction(tx, plan, { packet });
-    }, packet };
-  } finally {
-    if (!source) delete F.savingsLinkTarget.taggedEvidence;
-  }
+  const packet = opts.currentPeriodActuals;
+  const amounts = (F.savingsLinkTarget.taggedEvidence(plan, asOf, packet)?.evidence || [])
+    .filter(item => item.state === 'posted' || item.state === 'pending')
+    .map(item => packet.transactions.find(row => row.id === item.transactionRef)?.amount);
+  assert.deepEqual(amounts.sort((a, b) => a - b), [...qualifiedAmounts].sort((a, b) => a - b));
+  const advice = F.recommend(plan, asOf, opts);
+  const period = advice.payPeriodViews.find(row => row.role === 'active');
+  const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice });
+  return { advice, period, pub, classOf(amount) {
+    const tx = packet.transactions.find(row => row.amount === amount);
+    return F.classifyCurrentPeriodTransaction(tx, plan, { packet });
+  }, packet };
 }
 
 const budgetRow = (result, id) => result.period.householdBudget.find(row => row.id === id);
@@ -96,6 +76,8 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
     bill,
   ];
   const attributed = read(cashWorld(txs), [100, -30, 55]);
+  const { tag_ids, ...untaggedBill } = bill;
+  const control = read(cashWorld([...txs.slice(0, -1), untaggedBill]), [100, -30, 55]);
   const unlinked = read(cashWorld(txs, { links: null }), []);
   assert.equal(attributed.packet.transactions.filter(tx => tx.amount === 100).length, 1,
     'provider-confirmed pending replacement leaves one posting');
@@ -112,12 +94,14 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   assert.equal(attributed.period.balanceAfterDeductions, 815);
   assert.equal(attributed.advice.savingsFunding.stock.reportedStock.amount, 1000);
   assert.equal(cost(attributed).confirmedLinkedPaid.amount, null, 'tag evidence supplies no proof of Paid');
-  if (F.savingsLinkTarget.taggedEvidence) assert.equal(cost(attributed).taggedSpend.amount, 125);
+  assert.equal(cost(attributed).taggedSpend.amount, 125);
+  assert.deepEqual(attributed.period, control.period, 'the bill tag changes no cash close or Budget row');
+  assert.deepEqual(cost(attributed).taggedSpend, cost(control).taggedSpend);
 }
 
 {
   const tx = purchase({ tagIds: [201, 202] });
-  const conflict = read(cashWorld([tx], { links: [link(), link('gift', 202)] }), [], [100]);
+  const conflict = read(cashWorld([tx], { links: [link(), link('gift', 202)] }), []);
   const missing = read(cashWorld([tx], { links: null }), []);
   for (const result of [conflict, missing]) {
     assert.equal(budgetRow(result, 'other-spending')?.spent, 100, 'an unresolved or absent exact link leaves the purchase in Budget');
@@ -131,23 +115,27 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   assert.equal(pending.classOf(100).kind, 'savings-item');
   assert.equal(pending.period.plannedPeriodCloseTerms.savingsItemSpending, 100, 'the pending charge still encumbers cash');
   assert.equal(cost(pending).confirmedLinkedPaid.amount, null);
-  if (F.savingsLinkTarget.taggedEvidence) assert.equal(cost(pending).taggedSpend.pendingAmount, 100);
+  assert.equal(cost(pending).taggedSpend.pendingAmount, 100);
 
-  const partial = read(cashWorld([purchase(tag)], { pool: false, window: { complete: false, hasMore: true } }), [100]);
+  const partial = read(cashWorld([purchase(tag)], { pool: false, window: { complete: false, hasMore: true } }), []);
   assert.equal(partial.period.balanceAfterDeductions, null, 'coverage loss still withholds the actuals-dependent remainder');
-  assert.equal(partial.period.plannedPeriodCloseTerms.savingsItemSpending, 100, 'the dated charge still enters the estimated close');
+  assert.equal(partial.period.plannedPeriodCloseTerms.savingsItemSpending, undefined, 'thin evidence supplies no retail deduction');
+  assert.equal(partial.classOf(100).kind, 'unclassified', 'thin tag coverage leaves the row in ordinary Budget routing');
   assert.equal(partial.period.plannedPeriodClose, null, 'coverage loss does not publish an exact close from partial inputs');
 }
 
+function taggedCardWorld(rows) {
+  return cardWorld(rows, { reserveSavings: true, savingsOpening: 250, edit(x) {
+    x.data.plan.commitments = [trip];
+    x.data.plan.savingsEarmarks.pools[0].goalRefs = [link().goalRef];
+    x.accountMap.savingsLinks = { version: 1, anchorRevision: 2, links: [link()] };
+    x.payload.tags = [{ id: 201, name: 'Invented trip' }];
+    x.payload.accounts[3].last_fetch = x.asOf + 'T17:00:00Z';
+  } });
+}
+
 {
-  const input = cardWorld([['card', 100, null, 'purchase', { tag_ids: [201] }]], { reserveSavings: true,
-    savingsOpening: 250, edit(x) {
-      x.data.plan.commitments = [trip];
-      x.data.plan.savingsEarmarks.pools[0].goalRefs = [link().goalRef];
-      x.accountMap.savingsLinks = { version: 1, anchorRevision: 2, links: [link()] };
-      x.payload.tags = [{ id: 201, name: 'Invented trip' }];
-      x.payload.accounts[3].last_fetch = x.asOf + 'T17:00:00Z';
-    } });
+  const input = taggedCardWorld([['card', 100, null, 'purchase', { tag_ids: [201] }]]);
   const withTag = read(Live.fromObservation(input).data, [100]);
   const withoutTag = read(Live.fromObservation({ ...input, accountMap: { ...input.accountMap, savingsLinks: undefined } }).data, []);
   assert.equal(withTag.classOf(100).kind, 'savings-item');
@@ -161,6 +149,172 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   assert.equal(withTag.period.plannedPeriodClose, 1225, '500 opening + 1,000 payroll - 25 minimum - 150 budget - 100 Savings item');
   assert.equal(withTag.advice.savingsFunding.stock.reportedStock.amount, 250, 'tag evidence cannot draw the Savings reserve');
   assert.equal(cost(withTag).confirmedLinkedPaid.amount, null);
+}
+
+
+{
+  for (const tags of [[201], [201, 202]]) {
+    const row = purchase({ tagIds: tags });
+    const result = read(cashWorld([row], { anchor: true, links: [link(), link('trip', 202)] }), []);
+    assert.equal(cost(result).confirmedLinkedPaid.amount, 100, 'the existing anchored settlement reading is separate');
+    assert.equal(cost(result).taggedSpend.status, 'withheld');
+    assert.equal(budgetRow(result, 'other-spending').spent, 100);
+    assert.equal(result.period.plannedPeriodCloseTerms.savingsItemSpending, undefined);
+  }
+  const lateDate = '2026-09-29';
+  const row = purchase({ ...tag, date: '2026-10-14' });
+  const category = { categoryId: 106, goalRef: link().goalRef, occurrenceDate: lateDate,
+    effectiveFrom: '2026-09-18', effectiveThrough: '2026-12-04' };
+  const tagLink = { ...link(), occurrenceDate: lateDate };
+  const editPlan = plan => { plan.commitments[0].date = lateDate; };
+  const closed = read(cashWorld([row], { anchor: true, links: [tagLink], editPlan }), []);
+  const independent = read(cashWorld([row], { anchor: true, links: [tagLink, category], editPlan }), []);
+  assert.deepEqual([cost(closed).taggedSpend.amount, cost(closed).confirmedLinkedPaid.amount,
+    budgetRow(closed, 'other-spending').spent, closed.period.plannedPeriodCloseTerms.savingsItemSpending],
+  [0, 100, 100, undefined], 'the expired tag supplies no Budget membership');
+  assert.deepEqual([cost(independent).taggedSpend.amount, cost(independent).confirmedLinkedPaid.amount,
+    independent.classOf(100).kind, independent.period.plannedPeriodCloseTerms.savingsItemSpending],
+  [0, 100, 'savings-item', 100], 'an independently qualified category still owns the spending');
+  assert.equal(independent.period.plannedPeriodClose, closed.period.plannedPeriodClose, 'either ownership deducts the charge once');
+}
+
+{
+  const groupLink = { ...link(), goalRef: { kind: 'group', id: 'club' } };
+  const editGroup = (otherDate) => plan => {
+    plan.groups = [{ id: 'club', label: 'Invented club', planSpendSummary: true }];
+    Object.assign(plan.commitments[0], { group: 'club' });
+    Object.assign(plan.commitments[1], { group: 'club', date: otherDate });
+  };
+  const row = purchase(tag);
+  const grouped = read(cashWorld([row], { links: [groupLink], editPlan: editGroup('2026-11-27') }), [100]);
+  const ambiguous = read(cashWorld([row], { links: [groupLink], editPlan: editGroup(date) }), []);
+  assert.equal(grouped.pub.rows.find(goal => goal.key === 'group:club').commitmentCost.taggedSpend.amount, 100);
+  assert.equal(grouped.classOf(100).occurrenceKey, 'trip@' + date, 'the group tag identifies a unique native member');
+  assert.equal(grouped.period.plannedPeriodCloseTerms.savingsItemSpending, 100);
+  assert.equal(ambiguous.pub.rows.find(goal => goal.key === 'group:club').commitmentCost.taggedSpend.status, 'withheld');
+  assert.equal(budgetRow(ambiguous, 'other-spending').spent, 100, 'an ambiguous group tag leaves the Budget owner intact');
+}
+
+{
+  const { fixture, observe, raw, link: observerLink } = require('./test-savings-link-foundation');
+  for (const effectiveThrough of ['2027-01-11', '2027-01-31']) {
+    const x = fixture();
+    const id = 'christmas-2026', occurrenceDate = '2026-12-25';
+    Object.assign(x.plan.commitments[0], { id, date: occurrenceDate, label: 'Invented seasonal item' });
+    x.plan.savingsEarmarks.pools[0].goalRefs[0].id = id;
+    x.plan.savingsEarmarks.history[0].pools[0].allocations[0].goalRef.id = id;
+    x.asOf = x.data.meta.asOf = '2027-01-11';
+    x.payload.fetchedAt = '2027-01-11T12:00:00.000Z';
+    x.payload.transactionWindow = { startDate: '2026-12-20', endDate: x.asOf, complete: true, hasMore: false };
+    x.map.savingsLinks.links = [{ ...observerLink('tag', id, occurrenceDate),
+      effectiveFrom: '2026-12-20', effectiveThrough }];
+    x.payload.transactions = [
+      raw({ date: '2026-12-26', amount: '40.00' }),
+      raw({ id: 'invented-seasonal-refund', date: '2027-01-10', amount: '-9.00' }),
+      raw({ id: 'invented-late-purchase', date: '2027-01-11', amount: '12.00' }),
+    ];
+    const packet = observe(x);
+    const tagged = F.savingsLinkTarget.taggedEvidence(x.plan, x.asOf, packet);
+    assert.equal(tagged.links[0].effectiveThrough, '2027-01-10');
+    assert.deepEqual(tagged.evidence.map(row => row.date), ['2026-12-26', '2027-01-10']);
+    const classifications = packet.transactions.map(tx => F.classifyCurrentPeriodTransaction(tx, x.plan, { packet }).kind);
+    assert.deepEqual(classifications, ['savings-item', 'savings-item', 'unclassified']);
+    const item = F.savingsItemLedger(x.plan, x.asOf, { currentPeriodActuals: packet }).items
+      .find(row => row.occurrenceKey === id + '@' + occurrenceDate);
+    assert.equal(item.spent.cents, 3100, 'January 10 refund nets against the purchase; January 11 is ordinary spend');
+  }
+}
+
+{
+  for (const kind of ['budget-reserve', 'yearly-bill']) {
+    const id = 'invented-reserve';
+    const goalRef = { kind, id };
+    const editPlan = plan => {
+      if (kind === 'budget-reserve') plan.budget.categories.push({ id, class: 'reserve', label: 'Invented reserve',
+        planningDate: date, plannedAmount: 250, confidence: 'confirmed' });
+      else plan.bills.push({ id, label: 'Invented yearly bill', frequency: 'yearly', month: 11, day: 20, firstDue: date,
+        amount: 250, jointCash: false, confidence: 'confirmed' });
+      plan.savingsEarmarks.pools[0].goalRefs.push(goalRef);
+    };
+    const rows = [
+      purchase({ ...tag, amount: 29 }), purchase({ ...tag, amount: -4, payee: 'Invented return' }),
+      purchase({ ...tag, amount: 35, category: 'Groceries', payee: 'Invented grocery' }),
+      purchase({ amount: 13, category: 'Groceries' }), purchase({ amount: 7 }),
+    ];
+    const result = read(cashWorld(rows, { anchor: true, links: [{ ...link(), goalRef }], editPlan }), [29, -4, 35]);
+    const goal = result.pub.rows.find(row => row.key === kind + ':' + id);
+    assert.ok(goal, 'the plan publishes the requirement');
+    assert.equal(goal.commitmentCost?.taggedSpend, undefined, 'this requirement has no retail tally');
+    assert.deepEqual([budgetRow(result, 'groceries').spent, budgetRow(result, 'other-spending').spent,
+      result.period.plannedPeriodCloseTerms.savingsItemSpending], [48, 36, undefined],
+    'ordinary Budget ownership survives the tag');
+  }
+}
+
+{
+  const row = purchase({ ...tag, amount: 81 });
+  const fresh = cashWorld([row], { anchor: true, asOf: '2026-10-13' });
+  const trimmed = cashWorld([row], { anchor: true, windowStart: '2026-09-19' });
+  const pendingIncomplete = cashWorld([row], { anchor: true, pendingCoverage: { complete: false } });
+  const older = read(fresh, [81]);
+  for (const data of [trimmed, pendingIncomplete]) {
+    const result = read(data, []);
+    assert.equal(cost(result).taggedSpend.status, 'withheld');
+    assert.equal(budgetRow(result, 'other-spending').spent, 81, 'the dated row stays in its ordinary Budget owner');
+    assert.equal(result.period.plannedPeriodCloseTerms.savingsItemSpending, undefined);
+  }
+  const display = F.savingsLinkTarget.taggedDisplay(fresh, older.advice);
+  const prior = display.rows.find(row => row.key === 'commitment:trip');
+  assert.equal(prior.spend.amount, 81);
+  const retainedSavingsSpend = { version: display.version, anchorRevision: display.anchorRevision,
+    rows: [{ key: prior.key, members: prior.members, asOf: display.asOf,
+      spend: { ...prior.spend, recon: prior.spend.recon.map(({ id, ...entry }) => entry) } }] };
+  const retained = { ...trimmed, liveOverlay: { ...trimmed.liveOverlay, retainedSavingsSpend } };
+  const result = read(retained, []);
+  assert.deepEqual(result.advice, read(trimmed, []).advice, 'the retained display changes no financial publication');
+  const goal = result.pub.rows.find(row => row.key === 'commitment:trip');
+  const shown = F.savingsLinkTarget.displaySpend(goal, F.budgetAsOf(retained), retained.liveOverlay);
+  assert.deepEqual([shown.amount, shown.retainedAsOf, shown.recon[0].id], [81, '2026-10-13', undefined]);
+}
+
+{
+  const input = taggedCardWorld([
+    ['bills', 129, null, 'purchase', { tag_ids: [201], payee: 'Invented market A' }],
+    ['card', 35, null, 'purchase', { tag_ids: [201], payee: 'Invented market B' }],
+    ['bills', -4, null, 'refund', { tag_ids: [201], payee: 'Invented return' }],
+  ]);
+  input.payload.accounts.forEach(account => { account.last_fetch = input.asOf + 'T17:00:00Z'; });
+  input.data.debts.push({ id: 'heloc', label: 'Invented HELOC', structure: 'Interest-only revolving - never amortises',
+    secured: true, balance: 6000, pending: 0, rate: 4.9, limit: 10000, statementCloseDay: 17 });
+  input.data.plan.obligations.push({ ...input.data.plan.obligations[0], id: 'invented-heloc-minimum', debtId: 'heloc',
+    label: 'Invented HELOC minimum', amount: 70 });
+  input.accountMap.mappings.push({ providerAccountId: '3007', atlasRole: 'heloc', canonical: { collection: 'debts', id: 'heloc' } });
+  input.payload.accounts.push({ ...input.payload.accounts[3], id: 3007, name: 'Invented HELOC', subtype: 'line_of_credit',
+    balance: 5900, credit_limit: 10000 });
+  input.payload.accounts[0].balance -= 100;
+  const posted = { date: input.asOf, currency: 'cad', is_pending: false, status: 'reviewed', category_name: 'Payment, Transfer' };
+  const receipt = { ...posted, id: 91002, account_id: 3007, amount: -100, payee: 'ZX123 TFR-FR Invented Bills',
+    original_name: 'ZX123 TFR-FR Invented Bills' };
+  input.payload.transactions.push(
+    { ...posted, id: 91001, account_id: 3001, amount: 100, payee: 'ZX123 TFR-TO Invented HELOC',
+      original_name: 'ZX123 TFR-TO Invented HELOC', notes: 'card payment: HELOC' },
+    receipt,
+  );
+  const observeInput = source => {
+    const data = Live.fromObservation(source).data;
+    const result = read(data, [129, 35, -4]);
+    const heloc = result.period.stackSummary.credit.lines.find(row => row.id === 'heloc');
+    const billsCash = data.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value;
+    assert.notEqual(result.classOf(-100).kind, 'savings-item');
+    assert.equal(result.classOf(-4).kind, 'savings-item');
+    return [billsCash, heloc.balance.amount, heloc.paidBack.amount, cost(result).taggedSpend.amount,
+      result.period.plannedPeriodCloseTerms.savingsItemSpending, result.period.balanceAfterDeductions, result.period.plannedPeriodClose];
+  };
+  const tagged = structuredClone(input);
+  tagged.payload.transactions.at(-1).tag_ids = [201];
+  const ordinary = observeInput(input);
+  assert.deepEqual(ordinary, [275, 5900, 100, 160, 160, 520, 995]);
+  assert.deepEqual(observeInput(tagged), ordinary, 'a redundant HELOC receiving tag changes neither cash nor repayment nor actual retail spending');
 }
 
 console.log('Savings tag spending routes once through Budget and the cash close, while the card and Savings evidence retain their authorities.');

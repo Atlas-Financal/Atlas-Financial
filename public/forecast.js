@@ -27,11 +27,11 @@
 
   // Capture one coherent card line from the same Forecast publication the
   // Stack reads. The worker keeps this projection outside the source packet.
-  function cardActivityForDisplay(data) {
+  function cardActivityForDisplay(data, advice) {
     const asOf = budgetAsOf(data);
     const period = data?.plan && spendingCycle(data.plan, asOf);
     if (!period || !CardPeriodMovement || !Array.isArray(data.debts)) return null;
-    const advice = recommendWithIncomeTxFacts(data.plan, asOf, budgetRecommendInputs(data));
+    advice ||= recommendWithIncomeTxFacts(data.plan, asOf, budgetRecommendInputs(data));
     const view = advice.payPeriodViews.find(row => row.start === period.start && row.end === period.end);
     const cards = (view?.stackSummary?.credit?.lines || []).filter(card => Number.isFinite(card.spent.amount))
       .map(({ deduction, ...line }) => line);
@@ -1479,10 +1479,6 @@
       index.set(id, { source: SAVINGS_LEDGER_SOURCE, occurrenceKey: item.occurrenceKey, uncertain,
         paidCents: uncertain ? null : item.paid.cents, unpaidCents: uncertain ? null : item.unpaid.cents,
         linkedPaidCents: uncertain ? 0 : ownerOnly ? 0 : item.paid.cents, completedOn: null,
-        spentCents: item.spent && Number.isSafeInteger(item.spent.cents) && item.spent.cents >= 0 ? item.spent.cents : null,
-        spentWithheld: item.spent?.withheld === true,
-        spentPendingCents: item.spent && Number.isSafeInteger(item.spent.pendingCents) && item.spent.pendingCents >= 0 ? item.spent.pendingCents : 0,
-        spentPendingRefundCents: item.spent && Number.isSafeInteger(item.spent.pendingRefundCents) && item.spent.pendingRefundCents >= 0 ? item.spent.pendingRefundCents : 0,
         observedNetCents: item.net.cents, overspendCents: uncertain ? null : item.overspend.cents,
         ...(ownerOnly ? { ownerPaidCents: item.owner.cents, confirmedOn: item.owner.confirmedOn } : {}) });
     }
@@ -1611,7 +1607,19 @@
     const unknown = () => ({ status: 'unavailable', amount: null, range: null });
     return { asOf, originalCost: unknown(), confirmedLinkedPaid: unknown(), unpaidCost: unknown() };
   }
-  function commitmentPublicationCost(plan, row, asOf, index, configured) {
+  function savingsTaggedSpendFact(tally) {
+    if (!tally) return null;
+    if (tally.withheld) return { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    return { status: 'known', amount: tally.cents / 100, range: null,
+      ...(tally.pendingCents > 0 ? { pendingAmount: tally.pendingCents / 100 } : {}),
+      ...(tally.pendingRefundCents > 0 ? { pendingRefundAmount: tally.pendingRefundCents / 100 } : {}),
+      ...(tally.recon.length ? { recon: tally.recon, hasPurchases: tally.recon.some(row => row.amount > 0) } : {}) };
+  }
+  function savingsCommitmentTaggedSpend(plan, row, asOf, opts) {
+    const tallies = savingsTaggedTalliesFor(plan, asOf, currentPeriodActualsPacket(opts))?.tallies;
+    return savingsTaggedSpendFact(tallies?.get(row.id + '@' + commitmentCashDate(row)));
+  }
+  function commitmentPublicationCost(plan, row, asOf, index, configured, opts) {
     const result = unavailableCommitmentCost(asOf);
     if (!savingsDate(asOf) || !row || typeof row.id !== 'string' || !row.id
         || (plan.commitments || []).filter(c => c && c.id === row.id).length !== 1
@@ -1623,6 +1631,8 @@
     if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
     else if (row.amount == null && low != null && high != null && high >= low)
       result.originalCost = { status: 'known', amount: null, range: { min: low / 100, max: high / 100 } };
+    const taggedSpend = savingsCommitmentTaggedSpend(plan, row, asOf, opts);
+    if (taggedSpend) result.taggedSpend = taggedSpend;
     // No evidence is distinct from confirmed zero. Malformed configured input
     // and uncertain relief withhold paid/unpaid facts rather than inventing zero.
     if (index && !index.has(row.id) && savingsLedgerNamedIds.get(index)?.has(row.id)) return result;
@@ -1630,12 +1640,6 @@
       if (!configured) for (const key of ['confirmedLinkedPaid', 'unpaidCost']) result[key].status = 'unconfigured';
       return result;
     }
-    const spentEntry = index.get(row.id);
-    if (spentEntry?.spentWithheld === true) result.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
-    else if (spentEntry && Number.isSafeInteger(spentEntry.spentCents) && spentEntry.spentCents >= 0)
-      result.taggedSpend = { status: 'known', amount: spentEntry.spentCents / 100, range: null,
-        ...(spentEntry.spentPendingCents > 0 ? { pendingAmount: spentEntry.spentPendingCents / 100 } : {}),
-        ...(spentEntry.spentPendingRefundCents > 0 ? { pendingRefundAmount: spentEntry.spentPendingRefundCents / 100 } : {}) };
     const relief = settlementRowRelief(index, row, point);
     if (relief?.uncertain) return result;
     result.confirmedLinkedPaid = { status: 'known', amount: relief ? relief.linkedPaidCents / 100 : 0, range: null };
@@ -1653,7 +1657,7 @@
   // Aggregate only exact native members through the incumbent cents validator.
   // Missing or ambiguous membership withholds the fact, never a subtotal.
   // Projected survivors retain their actual opening asOf, never future payment.
-  function aggregateCommitmentCost(members, asOf) {
+  function aggregateCommitmentCost(members, asOf, unresolvedTag = false) {
     // Historical backing retains inactive intent in its roster. Only the new
     // facts exclude those incumbent retired/disabled occurrences; old roster,
     // needed and saved publications keep their existing semantics.
@@ -1674,16 +1678,17 @@
       if (known && Number.isSafeInteger(min) && Number.isSafeInteger(max)) result[key] = {
         status: 'known', amount: ranged ? null : min / 100, range: ranged ? { min: min / 100, max: max / 100 } : null };
     }
-    if (members.some(i => i.commitmentCost.taggedSpend?.status === 'withheld')) {
+    const tagged = members.map(i => i.commitmentCost.taggedSpend).filter(Boolean);
+    if (unresolvedTag || tagged.some(fact => fact.status === 'withheld')) {
       result.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
-    } else if (members.every(i => i.commitmentCost.taggedSpend?.status === 'known'
-        && Number.isSafeInteger(savingsCents(i.commitmentCost.taggedSpend.amount)))) {
-      const total = members.reduce((sum, i) => sum + savingsCents(i.commitmentCost.taggedSpend.amount), 0);
-      const pendingOf = key => members.reduce((sum, i) => sum + (savingsCents(i.commitmentCost.taggedSpend[key] || 0) || 0), 0);
+    } else if (tagged.length && tagged.every(fact => fact.status === 'known'
+        && Number.isSafeInteger(savingsCents(fact.amount)))) {
+      const total = tagged.reduce((sum, fact) => sum + savingsCents(fact.amount), 0);
+      const pendingOf = key => tagged.reduce((sum, fact) => sum + (savingsCents(fact[key] || 0) || 0), 0);
       const pending = pendingOf('pendingAmount'), pendingRefund = pendingOf('pendingRefundAmount');
-      if (Number.isSafeInteger(total)) result.taggedSpend = { status: 'known', amount: total / 100, range: null,
-        ...(pending > 0 ? { pendingAmount: pending / 100 } : {}),
-        ...(pendingRefund > 0 ? { pendingRefundAmount: pendingRefund / 100 } : {}) };
+      const recon = tagged.flatMap(fact => fact.recon || []);
+      if ([total, pending, pendingRefund].every(Number.isSafeInteger)) result.taggedSpend = savingsTaggedSpendFact({
+        cents: total, pendingCents: pending, pendingRefundCents: pendingRefund, recon });
     }
     // A5: with any owner-confirmed member, Paid is each member's own Paid
     // fact (owner amount; Unknown for an unstated full amount; otherwise the
@@ -1706,16 +1711,13 @@
   // A5: a full owner confirmation's display cost. Original cost as stated;
   // U = 0; the actual amount and date paid are Unknown (no amount is
   // invented and no transaction is read as the owner's).
-  function ownerConfirmedCommitmentCost(row, asOf, confirmedOn, index) {
+  function ownerConfirmedCommitmentCost(plan, row, asOf, confirmedOn, index, opts) {
     const result = unavailableCommitmentCost(asOf), point = savingsCents(row.amount);
     // Linked spending the item ledger observed is shown beside the
     // confirmation as its own fact; it never becomes the owner's amount.
     const entry = index?.get(row.id), observed = entry?.source === SAVINGS_LEDGER_SOURCE ? entry.observedNetCents : null;
-    if (entry?.spentWithheld === true) result.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
-    else if (entry && Number.isSafeInteger(entry.spentCents) && entry.spentCents >= 0)
-      result.taggedSpend = { status: 'known', amount: entry.spentCents / 100, range: null,
-        ...(entry.spentPendingCents > 0 ? { pendingAmount: entry.spentPendingCents / 100 } : {}),
-        ...(entry.spentPendingRefundCents > 0 ? { pendingRefundAmount: entry.spentPendingRefundCents / 100 } : {}) };
+    const taggedSpend = savingsCommitmentTaggedSpend(plan, row, asOf, opts);
+    if (taggedSpend) result.taggedSpend = taggedSpend;
     if (Number.isSafeInteger(observed) && observed > 0) result.observedLinked = { status: 'known', amount: observed / 100, range: null };
     if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
     result.unpaidCost = { status: 'known', amount: 0, range: null };
@@ -1831,7 +1833,7 @@
     }
     if (['commitment', 'group'].includes(ref.kind)) goal.commitmentCost = resolved
       ? aggregateCommitmentCost(rows.filter(row => !commitmentSettledBy(row, asOf) && !(disabled || []).includes(row.id)).map(row => ({ id: row.id,
-        commitmentCost: commitmentPublicationCost(plan, row, asOf, reliefIndex, evidence != null) })), asOf)
+        commitmentCost: commitmentPublicationCost(plan, row, asOf, reliefIndex, evidence != null, opts) })), asOf)
       : unavailableCommitmentCost(asOf);
     return goal;
   }
@@ -2087,6 +2089,182 @@
     result.status = 'available';
     return result;
   }
+  // Exact tag and native occurrence qualify the display independently of
+  // the pool and anchor. Keep the observer's one posting/duplicate decision.
+  function savingsTaggedEvidence(plan, asOf, packet, publication = savingsLinkPublication(plan, asOf, packet)) {
+    if (!savingsDate(asOf) || publication?.status !== 'available') return null;
+    const raw = packet.savingsLinks;
+    const pendingComplete = coverageEvidenceComplete(packet.pendingCoverage, packet);
+    const configuredTags = publication.links.filter(link => link.type === 'tag');
+    const links = configuredTags.map(link => {
+      const input = raw.links.find(row => row.ref === link.ref);
+      const ref = input.goalRef ?? input.tagGoalRef;
+      const date = link.occurrenceDate;
+      const validRef = savingsKeys(ref, ['kind', 'id']) && SAVINGS_ALIAS.test(ref.id || '')
+        && ['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(ref.kind);
+      const goal = validRef ? savingsGoal(plan, ref, asOf) : null;
+      let ids = [];
+      if (goal?.resolved) {
+        const members = new Set(goal.members.map(member => member.slice(5)));
+        if (ref.kind === 'yearly-bill') {
+          ids = expandEvents(plan, date, date, {}).filter(event => event.kind === 'bill' && members.has(event.id)).map(event => event.id);
+        } else if (ref.kind === 'budget-reserve') {
+          ids = (plan.budget?.categories || []).filter(row => members.has(row?.id) && row.planningDate === date).map(row => row.id);
+        } else {
+          ids = (plan.commitments || []).filter(row => members.has(row?.id) && commitmentCashDate(row) === date
+            && !(plan.bills || []).some(bill => bill?.id === row.id)
+            && !(plan.budget?.categories || []).some(category => category?.id === row.id)).map(row => row.id);
+        }
+      }
+      const occurrenceKey = ids.length === 1 ? ids[0] + '@' + date : null;
+      // OD-061/062 name this native occurrence and its Jan 10 return window.
+      const approvedReturnWindow = occurrenceKey === 'christmas-2026@2026-12-25' && ref.kind === 'commitment';
+      const cutoff = approvedReturnWindow ? '2027-01-10' : addDays(date, 14);
+      const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
+      const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
+      const window = packet.transactionWindow;
+      const history = pendingComplete && packet.transactionCoverage === 'complete' && window?.complete === true
+        && window.hasMore === false && window.truncated === false && savingsDate(window.startDate)
+        && savingsDate(window.endDate) && window.startDate <= link.effectiveFrom && window.endDate >= through
+        ? 'complete' : 'incomplete';
+      const linked = occurrenceKey != null && effectiveThrough >= link.effectiveFrom;
+      return { ref: link.ref, type: link.type, goalKey: goal?.key ?? null, occurrenceKey,
+        effectiveFrom: link.effectiveFrom, effectiveThrough, history,
+        status: linked ? 'linked' : 'unresolved', reason: linked ? null : 'occurrence-unresolved' };
+    });
+    const counts = new Map();
+    for (const { occurrenceKey } of links) if (occurrenceKey) counts.set(occurrenceKey, (counts.get(occurrenceKey) || 0) + 1);
+    for (const link of links) if (counts.get(link.occurrenceKey) > 1) {
+      link.status = 'unresolved';
+      link.reason = 'conflicting-links';
+    }
+    const configuredTagByRef = new Map(configuredTags.map(link => [link.ref, link]));
+    const tagByRef = new Map(links.map(link => [link.ref, link]));
+    const rawByRef = new Map(raw.evidence.map(row => [row.transactionRef, row]));
+    const txByRef = new Map((packet.transactions || []).map(tx => [tx?.id, tx]));
+    const evidence = [];
+    for (const row of publication.evidence) {
+      const configuredHits = row.linkRefs.map(ref => configuredTagByRef.get(ref))
+        .filter(link => link && row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
+      const tagConflict = configuredHits.length > 1 && row.reason !== 'refund-unlinked';
+      const hits = configuredHits.map(link => tagByRef.get(link.ref))
+        .filter(link => tagConflict || row.date <= link.effectiveThrough);
+      if (!hits.length) continue;
+      const input = rawByRef.get(row.transactionRef), tx = txByRef.get(row.transactionRef);
+      // Use established owners before examining retail signs or tag ambiguity.
+      // A transfer hint without identity still leaves the tagged total withheld.
+      if (tx.representedBill === true || tx.cardMinimumOwned === true || isInternalTransferIdentity(tx)
+          || isTdCardPaymentCredit(tx) || isTdRewardsRedemptionCredit(tx) || payingSidePayment(tx)?.cardId
+          || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) continue;
+      const retailAccount = ['household-cash', 'household-reserve', 'household-external', 'revolving-credit'].includes(tx.accountRole);
+      const extraState = input.reason === 'conflicting-links' && row.direction === (tx.amount > 0 ? 'charge' : 'refund')
+        && ['posted', 'pending'].includes(input.tagPostingState) && input.tagPostingState === tx.savingsPostingEvidence
+        ? input.tagPostingState : null;
+      const state = extraState || row.state;
+      const key = hits[0].occurrenceKey;
+      const resolved = retailAccount && !tagConflict && hits.length === 1 && hits[0].status === 'linked' && state !== 'unresolved'
+        && (extraState || row.occurrenceKey === key);
+      const qualified = resolved && hits[0].history === 'complete';
+      evidence.push({ transactionRef: row.transactionRef, date: row.date, direction: row.direction,
+        linkRefs: hits.map(link => link.ref), occurrenceKey: qualified ? key : null, state: qualified ? state : 'unresolved',
+        reason: qualified ? null : resolved ? 'tag-coverage-incomplete'
+          : tagConflict ? 'conflicting-links' : row.reason || 'conflicting-links' });
+    }
+    return { links, evidence };
+  }
+  savingsLinkTarget.taggedEvidence = savingsTaggedEvidence;
+
+  const savingsTaggedTallyCache = new WeakMap();
+  function savingsTaggedTalliesFor(plan, asOf, packet, publication) {
+    if (!packet?.savingsLinks || !plan || !savingsDate(asOf)) return null;
+    let plans = savingsTaggedTallyCache.get(packet);
+    if (!plans) { plans = new WeakMap(); savingsTaggedTallyCache.set(packet, plans); }
+    let dates = plans.get(plan);
+    if (!dates) { dates = new Map(); plans.set(plan, dates); }
+    if (!dates.has(asOf)) {
+      const tagged = savingsTaggedEvidence(plan, asOf, packet, publication);
+      const txById = new Map((packet.transactions || []).map(tx => [tx?.id, tx]));
+      dates.set(asOf, { tagged, tallies: savingsTaggedTallies(tagged, txById) });
+    }
+    return dates.get(asOf);
+  }
+  function savingsTaggedTallies(tagged, txById) {
+    const tallies = new Map();
+    const withheld = { ...ledgerFact(null), withheld: true };
+    for (const link of tagged?.links || []) {
+      const key = link.occurrenceKey;
+      if (!key) continue;
+      const rows = tagged.evidence.filter(row => row.linkRefs.includes(link.ref) && row.date <= link.effectiveThrough);
+      if (link.status !== 'linked' || link.history !== 'complete') {
+        const coverageIncomplete = link.status === 'linked' && rows.every(row => row.reason === 'tag-coverage-incomplete');
+        tallies.set(key, coverageIncomplete ? { ...withheld, coverageIncomplete } : withheld);
+        continue;
+      }
+      let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
+      const recon = [];
+      for (const row of rows) {
+        if (row.state === 'unresolved') break;
+        const tx = txById.get(row.transactionRef);
+        const cents = savingsCents(tx?.amount, true);
+        if (cents == null) break;
+        const pending = row.state === 'pending';
+        if (cents > 0) { charges += cents; if (pending) pendingCharges += cents; }
+        else if (pending) pendingRefunds -= cents;
+        else refunds -= cents;
+        recon.push({ id: row.transactionRef, date: row.date, amount: cents / 100, pending,
+          ...reconTxFrom(tx, null, { displayIdentityOnly: true }) });
+      }
+      const known = recon.length === rows.length && refunds <= charges
+        && [charges, refunds, pendingCharges, pendingRefunds].every(Number.isSafeInteger);
+      tallies.set(key, known ? { ...ledgerFact(charges - refunds, 'calculated'),
+        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon } : withheld);
+    }
+    return tallies;
+  }
+  function savingsUnresolvedGroupTag(tagged, key) {
+    return key?.startsWith('group:') && tagged?.links.some(link => link.goalKey === key && !link.occurrenceKey);
+  }
+
+  // A display projection of current facts, built inside the qualified refresh
+  // worker. The server joins the prior projection using its private attestation.
+  // It returns dated transaction lists, never inputs to Forecast or Budget totals.
+  savingsLinkTarget.taggedDisplay = function (data, advice) {
+    const plan = data?.plan, asOf = budgetAsOf(data);
+    const packet = data?.liveOverlay?.currentPeriodActuals;
+    const { tagged, tallies } = savingsTaggedTalliesFor(plan, asOf, packet) || {};
+    if (!tagged || !advice) return null;
+    const publication = savingsFundingPublication(advice.savingsFunding, { asOf, advice });
+    const current = advice.payPeriodViews.find(view => view.timelineRole === 'current');
+    if (!publication || !current || current.capturedClose) return null;
+    const candidates = [...publication.rows, ...(publication.backing?.items || []), ...(publication.unresolved || [])];
+    const rows = [];
+    for (const row of candidates) {
+      const spend = row.commitmentCost?.taggedSpend;
+      if (!spend || candidates.filter(other => other.key === row.key).length !== 1) continue;
+      const members = [...(row.members || [row.key])].sort();
+      if (new Set(members).size !== members.length) continue;
+      const links = tagged.links.filter(link => members.includes(link.occurrenceKey) || link.goalKey === row.key);
+      if (!links.length || links.some(link => link.status !== 'linked' || !members.includes(link.occurrenceKey))) continue;
+      const scope = links.map(({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough }) =>
+        ({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough })).sort((a, b) => a.ref.localeCompare(b.ref));
+      const coverageGap = spend.status === 'withheld' && links.every(link => tallies.get(link.occurrenceKey)?.coverageIncomplete);
+      rows.push({ key: row.key, members, scope, coverageGap, spend: spend.status === 'known' ? spend : null });
+    }
+    return { asOf, version: packet.savingsLinks.version, anchorRevision: packet.savingsLinks.anchorRevision, rows };
+  };
+  // Renderers may use a dated display row only to fill its own withheld tally.
+  savingsLinkTarget.displaySpend = function (row, asOf, overlay) {
+    const current = row?.commitmentCost?.taggedSpend;
+    const retained = overlay?.retainedSavingsSpend;
+    const links = overlay?.currentPeriodActuals?.savingsLinks;
+    if (current?.status !== 'withheld' || !Array.isArray(retained?.rows) || retained.version !== links?.version
+        || retained.anchorRevision !== links?.anchorRevision) return current;
+    const members = [...(row.members || [row.key])].sort();
+    const matching = retained.rows.filter(entry => entry.key === row.key && entry.members.length === members.length
+      && entry.members.every((key, i) => key === members[i]) && savingsDate(entry.asOf)
+      && entry.asOf <= asOf && entry.spend?.status === 'known');
+    return matching.length === 1 ? { ...matching[0].spend, retainedAsOf: matching[0].asOf } : current;
+  };
   // Descriptive metadata belongs to its existing goal row. Keep the governed
   // Forecast packet roots unchanged, including with the foundation enabled.
   // A4a: an unresolved link that names no goal row is attached to every row,
@@ -2216,6 +2394,7 @@
     const keys = result.status !== 'available' ? []
       : [...new Set(links.links.filter(link => link.status === 'linked').map(link => link.occurrenceKey))];
     const txById = new Map((packet?.transactions || []).map(tx => [tx?.id, tx]));
+    const tallies = savingsTaggedTalliesFor(plan, asOf, packet, links)?.tallies;
     for (const key of keys) {
       const at = key.lastIndexOf('@'), id = key.slice(0, at), date = key.slice(at + 1);
       const own = links.links.filter(link => link.occurrenceKey === key);
@@ -2292,45 +2471,10 @@
         const ownerPaid = commitments.length === 1 ? commitmentOwnerPaid(commitments[0], asOf) : null;
         if (ownerPaid) owner = { status: 'partial', cents: ownerPaid.cents, confirmedOn: ownerPaid.confirmedOn };
       }
-      // Plain tagged-spend tally for the item's bar: resolved purchases in
-      // the packet (posted and pending, the observer having already counted
-      // a pending row once with its posted twin) minus posted tagged
-      // refunds, through two weeks after the item's own date. It is shown
-      // no stronger than calculated and never relieves Paid or need: a
-      // pending or history hold still withholds those above.
-      // Only matching TAG evidence counts (a category-only match never earns
-      // it), and only when every tag link's history is complete in this
-      // packet: a window that no longer covers the link start has lost
-      // earlier rows, so the tally is withheld, never a partial amount or a
-      // zero. A pending purchase is counted once (its posted twin is already
-      // collapsed by the observer) and reported separately as pending; a
-      // pending refund is not netted and is reported as pending too.
-      const spentThrough = addDays(date, 14);
-      const tagRefs = new Set(own.filter(link => link.type === 'tag').map(link => link.ref));
-      let spentCents = null, pendingCharges = 0, pendingRefunds = 0;
-      if (tagRefs.size && own.filter(link => tagRefs.has(link.ref)).every(link => link.history === 'complete')
-          && !rows.some(item => item.state === 'unresolved')) {
-        let charges = 0, refunds = 0, usable = true;
-        for (const item of rows) {
-          if (!item.linkRefs.some(ref => tagRefs.has(ref))) continue;
-          if (spentThrough && item.date > spentThrough) continue;
-          const cents = savingsCents(txById.get(item.transactionRef)?.amount, true);
-          if (cents == null) { usable = false; break; }
-          if (cents > 0) { charges += cents; if (item.state === 'pending') pendingCharges += cents; }
-          else if (cents < 0 && item.state === 'posted') refunds -= cents;
-          else if (cents < 0) pendingRefunds -= cents;
-        }
-        if (usable && refunds <= charges && Number.isSafeInteger(charges - refunds)) spentCents = charges - refunds;
-      }
       result.items.push({ occurrenceKey: key, goalKey: own[0].goalKey, needDate: date,
         evidence: rows.map(item => ({ transactionRef: item.transactionRef, direction: item.direction, state: item.state })),
         ...savingsLedgerEntry({ plannedCents, transactions, owner, overlap }),
-        spent: { ...ledgerFact(spentCents, 'calculated'),
-          ...(spentCents != null ? { pendingCents: pendingCharges, pendingRefundCents: pendingRefunds }
-            // A tag link exists but its tally is unavailable (history,
-            // unresolved evidence): a display-only withheld state, distinct
-            // from an item with no tag at all. It carries no amount.
-            : tagRefs.size ? { withheld: true } : {}) } });
+        spent: tallies?.get(key) || ledgerFact(null) });
     }
     if (opts.pool) {
       result.pool = savingsLedgerPool({ cashCents: opts.pool.cashCents, liabilities: opts.pool.liabilities,
@@ -2367,17 +2511,24 @@
     if (!byPlan.has(plan)) {
       const links = savingsDate(packet.observationAsOf) ? savingsLinkPublication(plan, packet.observationAsOf, packet) : null;
       const settlement = new Map();
+      const spending = new Map();
+      const categoryLinks = new Map((links?.links || []).filter(link => link.type === 'category')
+        .map(link => [link.ref, link]));
       for (const item of links?.status === 'available' ? links.evidence : []) {
         if (item.state === 'unresolved' || !savingsLedgerCommitmentId(plan, item.occurrenceKey)) continue;
-        settlement.set(item.transactionRef, { occurrenceKey: item.occurrenceKey, direction: item.direction, date: item.date });
+        const member = { occurrenceKey: item.occurrenceKey, direction: item.direction, date: item.date };
+        settlement.set(item.transactionRef, member);
+        const categories = item.linkRefs.filter(ref => categoryLinks.has(ref)).map(ref => categoryLinks.get(ref));
+        if (savingsLinkTarget.resolve(categories).occurrenceKey === item.occurrenceKey) {
+          spending.set(item.transactionRef, member);
+        }
       }
-      // The Savings tally supplies these rows after validating the exact
-      // configured tag, its target, posting and window. They may determine
-      // spending membership without supplying any Savings payment evidence.
-      const tagged = savingsLinkTarget.taggedEvidence?.(plan, packet.observationAsOf, packet);
-      const spending = new Map(settlement);
+      // The shared tag reader owns tag-only spending. Bills and reserves
+      // have no published tag tally, so only native commitments enter here.
+      const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
       for (const item of tagged?.evidence || []) {
-        if (item.state !== 'posted' && item.state !== 'pending') continue;
+        if ((item.state !== 'posted' && item.state !== 'pending')
+            || !savingsLedgerCommitmentId(plan, item.occurrenceKey)) continue;
         spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey,
           direction: item.direction, date: item.date, tagged: true });
       }
@@ -2409,7 +2560,7 @@
     const charges = packet.transactions.filter(tx => tx && isRevolvingCardAccount(tx)
       && savingsItemMember(tx, plan, { packet }, true) && savingsCents(Number(tx.amount), true) > 0);
     if (!charges.length) return false;
-    const recon = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts && opts.debts });
+    const recon = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts && opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay });
     return charges.some(tx => {
       const remaining = tx.coverageRef ? recon?.annotations?.get(tx.coverageRef)?.remaining : null;
       return savingsCents(remaining, true) !== 0;
@@ -2428,7 +2579,7 @@
     const through = savingsDate(cycle.end) && cycle.end < asOf ? cycle.end : asOf;
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
     const recon = plan?.cardPurchaseCoverage?.rule === CARD_COVERAGE_AGGREGATE_RULE
-      ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts && opts.debts }) : null;
+      ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts && opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     // Savings audit (PR 2): a linked refund this cycle returned cash the
     // close had deducted, exactly as the item ledger nets it. Net per item,
     // floored at zero: a refund never makes an item add cash beyond its own
@@ -2739,7 +2890,7 @@
             && row.date === event.date && row.transactionId))) return events;
     const transactions = Array.isArray(packet.transactions) ? packet.transactions : [];
     const coverage = reconcileCardPurchases(transactions, {
-      plan, asOf: start, packet, debts: opts && opts.debts,
+      plan, asOf: start, packet, debts: opts?.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay,
     });
     if (coverage.publication.status !== 'ready'
         || cardMinimumState(plan, start, opts).status === 'unavailable') return events;
@@ -6079,7 +6230,7 @@
         groupLabel: groupId ? (groupMeta.labels.get(groupId) || null) : null,
         planSpendSummary: !!(groupId && groupMeta.summary.has(groupId)),
         need,
-        commitmentCost: commitmentPublicationCost(plan, c, asOf, reliefIndex, opts.settlementEvidence != null),
+        commitmentCost: commitmentPublicationCost(plan, c, asOf, reliefIndex, opts.settlementEvidence != null, opts),
         amountMin: range.amountMin,
         amountMax: range.amountMax,
         bounds,
@@ -6224,6 +6375,10 @@
     if (sim.cardPurchaseCoverage && sim.cardPurchaseCoverage.status === 'unavailable') {
       failures.push({ kind: 'card-coverage', date: asOf, shortfall: null, id: null,
         label: sim.cardPurchaseCoverage.reason });
+    } else if (cardStrictEstimateBasis(sim.cardPurchaseCoverage)) {
+      // A strict card estimate supports no weekly figure, so no walk at one is a plan.
+      failures.push({ kind: 'card-coverage', date: asOf, shortfall: null, id: null,
+        label: sim.cardPurchaseCoverage.estimateReason });
     }
     if (!atLeast(sim.min.balance, simulationCashFloor(sim))) {
       failures.push({
@@ -13944,8 +14099,31 @@
     const allDue = coherent && !out.length && hidden.size > 0;
     const complete = allDue ? left !== null : out.length > 0 && out.every(item => item.saved !== null);
     if (!out.length && !allDue) reasons.push('no-savings-items');
+    // A display-only side of the current card. Preserve the exact roster and
+    // denominator of the pour, and keep owner-paid details out of that pour.
+    const details = role !== 'current' || view.capturedClose ? [] : (funding?.rows || []).flatMap(row => {
+      const visible = rows.find(item => item.key === row.key);
+      const confirmed = row.commitmentCost?.ownerConfirmation?.confirmedOn;
+      const ownerPaid = row.paymentSource === 'owner-confirmed' && row.paymentStatus === 'paid'
+        && savingsDate(confirmed) && confirmed >= pourStart && confirmed <= periodEnd;
+      if ((!visible && !ownerPaid) || (funding.rows || []).filter(item => item.key === row.key).length !== 1) return [];
+      const memberKeys = visible?.members || row.members || [];
+      const memberDetails = memberKeys.flatMap(key => {
+        const matches = fundingItems.filter(item => item.key === key);
+        if (matches.length !== 1 || !matches[0].commitmentCost?.taggedSpend) return [];
+        const { label, commitmentCost } = matches[0];
+        return [{ key, label, commitmentCost: { taggedSpend: commitmentCost.taggedSpend } }];
+      });
+      const cost = memberKeys.length === row.members?.length ? row.commitmentCost : null;
+      if (!cost?.taggedSpend && !memberDetails.length) return [];
+      const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
+      return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+        commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
+        memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
+    });
     return {
       items: out,
+      ...(details.length ? { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue ? { balanceHeadTrust: balance.trust } : {}),
@@ -15306,14 +15484,7 @@
   }
 
   function reconTxFrom(tx, cls, extra) {
-    const pending = transactionPendingState(tx) === 'pending';
-    const duplicate = extra && extra.pendingPostedDuplicate === true;
-    return {
-      id: tx.id || null,
-      date: tx.date || null,
-      account: tx.account || tx.atlasAccountId || null,
-      amount: roundCent(Number(tx.amount) || 0),
-      categoryLabel: tx.categoryLabel || null,
+    const displayIdentity = {
       displayedPayee: reconIdentityField(tx.displayedPayee),
       originalMerchant: reconIdentityField(tx.originalMerchant),
       // Display-only. Bounded server-side (displayedItemNote); no math or
@@ -15324,6 +15495,17 @@
       // sanitizer allows it only on a credit; no math or classification reads it.
       ...(Number(tx.amount) < 0 && typeof tx.bankDescription === 'string' && tx.bankDescription.trim()
         ? { bankDescription: tx.bankDescription.trim() } : {}),
+    };
+    if (extra?.displayIdentityOnly === true) return displayIdentity;
+    const pending = transactionPendingState(tx) === 'pending';
+    const duplicate = extra && extra.pendingPostedDuplicate === true;
+    return {
+      id: tx.id || null,
+      date: tx.date || null,
+      account: tx.account || tx.atlasAccountId || null,
+      amount: roundCent(Number(tx.amount) || 0),
+      categoryLabel: tx.categoryLabel || null,
+      ...displayIdentity,
       atlasRow: (cls && (cls.atlasRow || cls.categoryId)) || null,
       includeReason: duplicate
         ? 'pending-posted-duplicate'
@@ -15501,7 +15683,7 @@
     // Resolve coverage against the complete ledger, before selecting a category
     // or cycle. Older/ambiguous liabilities still govern the trust of each row.
     const cardCoverage = useActuals && packet
-      ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts }) : null;
+      ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const reconById = new Map();
     const confirmationRecon = [];
     const otherCardCharges = new Set();
@@ -16217,7 +16399,7 @@
       plannedPeriodCloseReason: [
         cardMatchUnresolved ? 'Planned remainder: card purchase and payment matching is unresolved, so this is an estimated plan, not verified safe-to-spend cash or proof that card balances are paid.' : null,
         base === 'estimated' ? 'Planned remainder: an input to this close (or an earlier period it carries from) is estimated.' : null,
-        cardState === 'none' && Object.hasOwn(CARD_ESTIMATE_REASONS, cardDetail || '')
+        cardState === 'none' && Object.hasOwn(CARD_CLOSE_REASONS, cardDetail || '')
           ? CARD_CLOSE_REASONS[cardDetail] : null,
       ].filter(Boolean).join(' ') || null,
     };
@@ -16622,7 +16804,9 @@
     const eligibleIds = new Set(supporting.map(({ tx }) => String(tx.id)));
     const eligibleCardRefs = new Set(supporting.filter(({ tx, amount }) => amount > 0 && isRevolvingCardAccount(tx))
       .map(({ tx }) => tx.coverageRef));
-    const recon = reconcileCardPurchases(transactions, { plan, asOf: day, packet: packet || {}, debts: opts.debts });
+    const recon = reconcileCardPurchases(transactions, {
+      plan, asOf: day, packet: packet || {}, debts: opts.debts, observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay,
+    });
     let weeklyFunding = 0, directFunding = 0, cardFunding = 0, pendingBillsHousehold = 0, categoryCardCash = 0;
     let weeklyCardOutside = 0;
     let fundingEventCount = 0;
@@ -17093,6 +17277,19 @@
     return Object.assign({}, coverage, { toConfirmListedUnderHeld: listed.length,
       toConfirm: coverage.toConfirm.filter(row => !listed.includes(row)) });
   }
+  // A current opening and a unique matching bank reading prove the Bills
+  // balance, even when that balance cannot fund the card reserve.
+  function verifiedBillsBacking(plan, asOf, observedCash, bills, cents) {
+    if (cents == null || financialDate(plan.opening?.asOf) !== asOf
+      || observedCash?.complete !== true || financialDate(observedCash.asOf) !== asOf
+      || !Array.isArray(observedCash.accounts)) return false;
+    const billsReadingQualified = row => row.unknown !== true && ![row.confidence, row.status].some(tag =>
+      tag != null && !['verified', 'confirmed', 'calculated'].includes(tag));
+    if (!billsReadingQualified(bills) || bills.evidenceDate != null && financialDate(bills.evidenceDate) !== asOf) return false;
+    const observed = observedCash.accounts.filter(row => row?.id === BILLS_ACCOUNT_ID);
+    return observed.length === 1 && billsReadingQualified(observed[0])
+      && financialDate(observed[0].evidenceDate) === asOf && savingsCents(observed[0].value, true) === cents;
+  }
   function reconcileCardPurchases(transactions, opts) {
     opts = opts || {};
     const plan = opts.plan || {};
@@ -17304,6 +17501,8 @@
     // on the card the note names: the issuer's own receipt of that payment
     // (lead dispatch U4, option A). Read by the observer only.
     const notedCreditPairs = [], reversedPairs = new Set();
+    // Any paired payment reversal on the ledger: a twin beside one is never bounded here.
+    let paymentReversalSeen = false;
     const derivedPolicy = aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, opening: policy.opening,
       payments: [], refunds: [], reversals: [] } : null;
     const aggregatePeriods = [], minimumCoverage = [], savingsFundedByRef = new Map();
@@ -17595,6 +17794,7 @@
         } else pair.scheduled = scheduled;
       }
       const reversed = pairLegs(legs.cardDebit, legs.cashCredit, [], 'coverage-payment-reversal-unconfirmed').filter(fundedLeg(false));
+      if (reversed.length) paymentReversalSeen = true;
       // An unpaired posted payment leg on Bills, Weekly or Savings has an
       // unknown destination (Atlas partial review, #849). Dale's direction
       // (lead dispatch 2026-11-18): one unconfirmed card payment never blanks
@@ -18083,9 +18283,75 @@
       .map(row => ({ ...row, remaining: Math.max(0, savingsCents(row.amount)
         - savingsCents(row.refunded) - savingsCents(row.covered)) / 100 }));
     const knownReserve = ledger.reduce((sum,row) => sum + savingsCents(row.remaining), 0) / 100;
-    const bills = (plan.startingCash?.breakdown || []).filter(row => row.id === 'chequing-a');
-    if (bills.length !== 1 || typeof bills[0].value !== 'number' || !Number.isFinite(bills[0].value)
-      || bills[0].unknown === true || bills[0].value < knownReserve) issue('coverage-bills-backing-unconfirmed');
+    const bills = (plan.startingCash?.breakdown || []).filter(row => row?.id === BILLS_ACCOUNT_ID);
+    const billsBalance = bills.length === 1 && bills[0].unknown !== true && Number.isFinite(bills[0].value)
+      ? bills[0].value : null;
+    // Standing rule (Dale, #821 7223690915): one pending/posted purchase twin
+    // the observer could not resolve is held at its upper reserve, both copies
+    // unpaid, never as a second confirmed purchase. It reads only the
+    // observer's flags and the household budget's own pairing; it matches
+    // nothing. Anything else on the ledger keeps the twin withheld.
+    const twinRefs = aggregate && validOpening && issues.length === 2
+      && issues.every(row => row.code === 'coverage-replacement-ambiguous' && row.ref)
+      && issues[0].ref !== issues[1].ref ? issues.map(row => row.ref) : null;
+    const boundedTwin = !!twinRefs && !destinationUnconfirmed.length && !purposeUnconfirmed.length
+      && !sourceUnconfirmed.length && !paymentReversalSeen && packet.observationAsOf === asOf
+      && boundedPurchaseTwin(twinRefs.map(ref => byRef.get(ref)), twinRefs.map(ref => ledger.find(row => row.ref === ref)))
+      && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    if (boundedTwin) issues.length = 0;
+    function boundedPurchaseTwin(txs, rows) {
+      const posted = txs.find(tx => tx?.pending === false && transactionPendingState(tx) === 'posted');
+      const pending = txs.find(tx => tx?.pending === true && transactionPendingState(tx) === 'pending');
+      if (!posted || !pending || rows.some(row => !row)) return false;
+      const account = cardId(posted), cents = money(posted), cycle = spendingCycle(plan, asOf);
+      if (!account || cardId(pending) !== account || !(cents > 0) || money(pending) !== cents
+        || !unit(posted) || !unit(pending) || !cycle || posted.date !== pending.date
+        || spendingCycle(plan, posted.date)?.start !== cycle.start) return false;
+      if (txs.some(tx => tx.pendingPostedDuplicate !== true || tx.pendingPostedAmbiguous === true
+        || tx.contradictoryEvidence === true || tx.pendingBillCopy === true || tx.pendingMatchingCardPaidBill === true
+        || tx.representedBill === true || tx.parentId != null || tx.isGroup === true || tx.id == null || tx.id === ''
+        || tx.distinctPendingId != null)) return false;
+      if (String(posted.id) === String(pending.id) || posted.coverageRef === pending.coverageRef) return false;
+      // Both rows appear once, and nothing else in the packet is a possible replacement.
+      const all = Array.isArray(packet.transactions) ? packet.transactions : [];
+      if ([posted, pending].some(tx => all.filter(row => row && String(row.id) === String(tx.id)).length !== 1)
+        || all.some(row => row && !txs.includes(row) && (row.pendingPostedDuplicate === true
+          || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true))) return false;
+      // The household budget's own 1:1 pairing names each as the other's partner.
+      const pairs = new Map();
+      pendingPostedDuplicateIdSet(packet, null, pairs);
+      if (pairs.get(String(posted.id)) !== String(pending.id) || pairs.get(String(pending.id)) !== String(posted.id)) return false;
+      // One Budget treatment: the incumbent classifier sends both copies to the
+      // same household row by the same rule (one owner, one category, not an
+      // item or a confirmation), whatever their provider labels say.
+      const [a, b] = txs.map(tx => classifyCurrentPeriodTransaction(tx, plan, { packet }));
+      if (a.householdSpending !== true || b.householdSpending !== true || a.kind !== 'spend' || b.kind !== 'spend'
+        || a.needsConfirmation === true || b.needsConfirmation === true
+        || !a.categoryId || a.categoryId !== b.categoryId || !a.atlasRow || a.atlasRow !== b.atlasRow
+        || a.includeReason !== b.includeReason
+        || normalizeCategoryLabel(posted.categoryLabel) !== normalizeCategoryLabel(pending.categoryLabel)) return false;
+      // Both copies wholly unpaid: no payment, refund or allocation touched either.
+      if (rows.some(row => row.accountId !== account || savingsCents(row.amount) !== cents || savingsCents(row.covered) !== 0
+        || savingsCents(row.refunded) !== 0 || savingsCents(row.remaining) !== cents)) return false;
+      // The card's posted balance is today's accepted provider reading: the one
+      // live overlay row for this card's balance (the Credit line's own date
+      // evidence), dated today and equal to the balance in use. A same-day
+      // opening stamped onto a refused, stale, missing or conflicting reading
+      // has no such row. Pending exposure is a separate fact and proves nothing here.
+      const debt = debtRows.filter(row => row.id === account);
+      const live = opts.cardLiveOverlay;
+      const readings = live?.applied === true && Array.isArray(live.overlays)
+        ? live.overlays.filter(row => row?.locator === 'debts:' + account && row.field === 'balance') : [];
+      const balance = debt.length === 1 ? savingsCents(debt[0].balance, true) : null;
+      return balance != null && debt[0].balanceAsOfUnknown !== true && debt[0].unknown !== true
+        && financialDate(debt[0].balanceAsOf) === asOf && readings.length === 1
+        && financialDate(readings[0].evidenceDate) === asOf && savingsCents(readings[0].proposedValue, true) === balance;
+    }
+    const belowReserve = billsBalance != null && billsBalance < knownReserve;
+    const verifiedShortfall = aggregate && belowReserve && !issues.length
+      && !destinationUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
+      && packet.observationAsOf === asOf && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    if (billsBalance == null || (belowReserve && !verifiedShortfall)) issue('coverage-bills-backing-unconfirmed');
     // An unconfirmed destination degrades only on its own. When anything else
     // already withholds, it withholds with it exactly as before.
     if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
@@ -18136,6 +18402,7 @@
     // transaction references. Pair verification above uses the original identities.
     const publishedPurchases = ledger.map(({ ref, accountId, audit, ...row }, index) => ({
       ...row, id: 'coverage-purchase-' + (index + 1),
+      ...(boundedTwin && twinRefs.includes(ref) ? { replacementUnresolved: true } : {}),
       audit: audit.map(({ ref, id, ...entry }) => entry),
     }));
     const publishedPayments = payments.map(({ id, purchases, ...row }, index) => ({
@@ -18155,6 +18422,11 @@
       // Dale's direction (lead dispatch 2026-11-18): the payment is applied to
       // no card, so every figure built on this coverage is an ESTIMATE (it
       // can only understate the money left). Each payment is one To-confirm row.
+      ...(verifiedShortfall ? { trust: 'estimated', estimateBasis: CARD_BILLS_SHORTFALL_ESTIMATE_BASIS,
+        estimateReason: CARD_BILLS_SHORTFALL_ESTIMATE_REASON } : {}),
+      // The twin's own basis wins over a shortfall beside it: both hold every proposal.
+      ...(boundedTwin ? { trust: 'estimated', estimateBasis: CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
+        estimateReason: CARD_PURCHASE_TWIN_ESTIMATE_REASON } : {}),
       ...(destinationEstimate ? { trust: 'estimated', estimateBasis,
         estimateReason: CARD_ESTIMATE_REASONS[estimateBasis],
         toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
@@ -18175,11 +18447,13 @@
       payments: publishedPayments, issues: issues.map(({ code }) => ({ code })),
       carryForward: aggregate ? 'period-shortfall-carries-until-later-payments-or-refunds'
         : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };
+    // Each twin copy keeps its withheld marker: neither is shown as a purchase still to cover.
+    const twinCopy = row => boundedTwin && twinRefs.includes(row.ref);
     const annotations = new Map(ledger.map(row => [row.ref, {
-      status: issues.length ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
-      remaining: issues.length ? null : row.remaining,
+      status: issues.length || twinCopy(row) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+      remaining: issues.length || twinCopy(row) ? null : row.remaining,
       accountLabel: row.accountLabel,
-      ...(aggregate ? { savingsFunded: issues.length ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
+      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
     }]));
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))
@@ -18372,7 +18646,29 @@
   const CARD_PAYMENT_SOURCE_ESTIMATE_BASIS = 'card-payment-source-unconfirmed';
   // More than one kind at once.
   const CARD_ROWS_ESTIMATE_BASIS = 'card-coverage-rows-unconfirmed';
-  // One fixed reason per closed basis; the coverage publishes exactly one.
+  // A verified Bills balance can be insufficient to fund the card reserve.
+  const CARD_BILLS_SHORTFALL_ESTIMATE_BASIS = 'card-bills-backing-shortfall';
+  const CARD_BILLS_SHORTFALL_ESTIMATE_REASON = 'Budget funding schedule unavailable.';
+  // One unresolved pending/posted purchase twin held at its upper reserve
+  // (both copies unpaid). Its reason is the existing funding-schedule line.
+  const CARD_PURCHASE_TWIN_ESTIMATE_BASIS = 'card-purchase-replacement-unresolved';
+  const CARD_PURCHASE_TWIN_ESTIMATE_REASON = CARD_BILLS_SHORTFALL_ESTIMATE_REASON;
+  // Strict estimate bases: the cautious figures stay visible, and no payment,
+  // weekly, extra-debt, transfer or funding proposal rests on them.
+  const CARD_STRICT_ESTIMATE_REASONS = Object.freeze({
+    [CARD_BILLS_SHORTFALL_ESTIMATE_BASIS]: CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
+    [CARD_PURCHASE_TWIN_ESTIMATE_BASIS]: CARD_PURCHASE_TWIN_ESTIMATE_REASON,
+  });
+  function cardStrictEstimateBasis(coverage) {
+    return !!coverage && Object.hasOwn(CARD_STRICT_ESTIMATE_REASONS, coverage.estimateBasis || '');
+  }
+  // No action prompt either: a strict basis, or a withheld coverage whose
+  // issues include an unresolved pending/posted replacement.
+  function cardCoverageNoAdvice(coverage) {
+    return cardStrictEstimateBasis(coverage) || (!!coverage && coverage.status === 'unavailable'
+      && (coverage.issues || []).some(row => row?.code === 'coverage-replacement-ambiguous'));
+  }
+  // One fixed reason per unconfirmed card-payment or credit basis.
   const CARD_ESTIMATE_REASONS = Object.freeze({
     [CARD_DESTINATION_ESTIMATE_BASIS]: 'A card payment left a household account but its card is not confirmed, so it is applied to no card and every card purchase stays reserved as if unpaid.',
     [CARD_CREDIT_PURPOSE_ESTIMATE_BASIS]: 'A card credit is not confirmed as a payment or a refund, so it is counted as neither and every card purchase stays reserved as if unpaid.',
@@ -18381,6 +18677,8 @@
   });
   // The planned close's reason for each basis.
   const CARD_CLOSE_REASONS = Object.freeze({
+    [CARD_BILLS_SHORTFALL_ESTIMATE_BASIS]: CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
+    [CARD_PURCHASE_TWIN_ESTIMATE_BASIS]: CARD_PURCHASE_TWIN_ESTIMATE_REASON,
     [CARD_DESTINATION_ESTIMATE_BASIS]: 'A card payment\'s card is not confirmed, so it is applied to no card and card purchases stay reserved.',
     [CARD_CREDIT_PURPOSE_ESTIMATE_BASIS]: 'A card credit is not confirmed as a payment or a refund, so it is counted as neither and card purchases stay reserved.',
     [CARD_PAYMENT_SOURCE_ESTIMATE_BASIS]: 'A card payment\'s source is not confirmed, so it counts toward no card and card purchases stay reserved.',
@@ -18395,14 +18693,16 @@
   // withoutCard is the same figure's trust with the card term removed.
   // The one cause code the page reads (Forecast.CARD_ESTIMATE_CAUSE).
   const CARD_ESTIMATE_CAUSE = 'card-coverage';
-  function cardEstimateCause(trust, withoutCard) {
-    return trust === 'estimated' && withoutCard === 'calculated' ? CARD_ESTIMATE_CAUSE : null;
+  function cardEstimateCause(coverage, trust, withoutCard) {
+    return !cardStrictEstimateBasis(coverage)
+      && trust === 'estimated' && withoutCard === 'calculated' ? CARD_ESTIMATE_CAUSE : null;
   }
   // The closed estimate basis of an estimated, ready card coverage, for every
   // consumer outside Forecast (assistant packet, operating answer): its own
   // basis when recognised, else the combined one; null when not estimated.
   function cardCoverageEstimateBasis(coverage) {
     if (!coverage || coverage.status !== 'ready' || coverage.trust !== 'estimated') return null;
+    if (cardStrictEstimateBasis(coverage)) return coverage.estimateBasis;
     return Object.hasOwn(CARD_ESTIMATE_REASONS, coverage.estimateBasis || '')
       ? coverage.estimateBasis : CARD_ROWS_ESTIMATE_BASIS;
   }
@@ -18768,7 +19068,7 @@
     if (!coverage || coverage.status !== 'ready') return 0;
     if (!(savingsCents(coverage.reservedCash, true) > 0)) return 0;
     const packet = currentPeriodActualsPacket(opts) || {};
-    const recon = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts && opts.debts });
+    const recon = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts && opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay });
     if (!recon || !recon.publication || recon.publication.status !== 'ready') return null;
     const txByRef = new Map(), txIds = new Set();
     for (const tx of Array.isArray(packet.transactions) ? packet.transactions : []) {
@@ -18820,14 +19120,15 @@
   // publication inside this synchronous recommend, keyed by every input to
   // this call. Each consumer still owns its copy, including the private link
   // from a To-confirm row to the transaction that also appears under Held.
-  function recommendationCardPublication(plan, asOf, packet, debts) {
+  function recommendationCardPublication(plan, asOf, packet, debts, observedCash, cardLiveOverlay) {
     const scope = recommendationReads?.ledger;
     const txs = packet.transactions;
-    if (!scope || !Array.isArray(txs)) return visaPaymentReconciliation(txs, { plan, asOf, packet, debts });
+    if (!scope || !Array.isArray(txs)) return visaPaymentReconciliation(txs, { plan, asOf, packet, debts, observedCash, cardLiveOverlay });
     if (!scope.publication || scope.plan !== plan || scope.asOf !== asOf || scope.packet !== packet
-        || scope.txs !== txs || scope.debts !== debts) {
-      const publication = visaPaymentReconciliation(txs, { plan, asOf, packet, debts });
-      Object.assign(scope, { plan, asOf, packet, txs, debts, publication });
+        || scope.txs !== txs || scope.debts !== debts || scope.observedCash !== observedCash
+        || scope.cardLiveOverlay !== cardLiveOverlay) {
+      const publication = visaPaymentReconciliation(txs, { plan, asOf, packet, debts, observedCash, cardLiveOverlay });
+      Object.assign(scope, { plan, asOf, packet, txs, debts, observedCash, cardLiveOverlay, publication });
     }
     const copy = structuredClone(scope.publication);
     for (const [i, row] of (scope.publication.toConfirm || []).entries()) {
@@ -18837,7 +19138,7 @@
   }
   function cardCoverageState(plan, asOf, opts) {
     const packet = currentPeriodActualsPacket(opts) || {};
-    const coverage = recommendationCardPublication(plan, asOf, packet, opts && opts.debts);
+    const coverage = recommendationCardPublication(plan, asOf, packet, opts?.debts, opts?.observedCash, opts?.cardLiveOverlay);
     const minimums = cardMinimumState(plan, asOf, opts);
     // Existing operating-cash gates also withhold permission when minimum
     // funding is unknown. Purchase reconciliation itself is left untouched.
@@ -18848,7 +19149,7 @@
   // One payday cent search (maxFeasiblePaydayRemoval) probes simulateModel
   // many times with options that differ only in disabled / plannedFlows /
   // injections. cardCoverageState reads none of those: it reads plan, asOf,
-  // opts.currentPeriodActuals, opts.debts and opts.representedEvents. The
+  // opts.currentPeriodActuals, opts.observedCash, opts.cardLiveOverlay, opts.debts and opts.representedEvents. The
   // search hands its probes a holder bound to exactly those inputs, so card
   // coverage is computed once per search. Any input that is not the identical
   // object/value falls through to a fresh computation. The holder lives only
@@ -18856,14 +19157,14 @@
   function cardCoverageHolderMatches(reuse, plan, asOf, opts) {
     return !!reuse && reuse.plan === plan && reuse.asOf === asOf
       && reuse.currentPeriodActuals === opts.currentPeriodActuals
-      && reuse.debts === opts.debts
+      && reuse.observedCash === opts.observedCash && reuse.cardLiveOverlay === opts.cardLiveOverlay && reuse.debts === opts.debts
       && reuse.representedEvents === opts.representedEvents;
   }
   // The caller's matching holder, else a fresh one bound to these inputs.
   function cardCoverageHolderFor(plan, asOf, opts) {
     if (cardCoverageHolderMatches(opts.cardCoverageReuse, plan, asOf, opts)) return opts.cardCoverageReuse;
     return { plan, asOf, currentPeriodActuals: opts.currentPeriodActuals, debts: opts.debts,
-      representedEvents: opts.representedEvents, computed: false, value: null };
+      observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay, representedEvents: opts.representedEvents, computed: false, value: null };
   }
   function probeCardCoverage(plan, asOf, opts) {
     const reuse = opts.cardCoverageReuse;
@@ -21451,8 +21752,9 @@
     const essentialRemaining = categories
       .filter(c => c.class === 'essential' && c.remaining != null)
       .reduce((s, c) => s + c.remaining, 0);
+    const noAdvice = cardCoverageNoAdvice(alloc.cardPurchaseCoverage);
     const todayActions = [];
-    for (const bill of bills) {
+    for (const bill of noAdvice ? [] : bills) {
       if (bill.settlement === 'upcoming' && bill.date === asOf) {
         todayActions.push({
           kind: 'pay',
@@ -21463,7 +21765,7 @@
         });
       }
     }
-    const moneyMovementRequired = cal.todayIsPayday
+    const moneyMovementRequired = noAdvice ? null : cal.todayIsPayday
       ? ((alloc.lines || []).some(l => Number(l.amount) > EPSILON))
       : todayActions.length > 0;
     // Unverified is reserved, not a shortfall. A current-period shortfall is
@@ -21502,7 +21804,7 @@
       weeklyCap: alloc.weeklyCap,
       moneyMovementRequired,
       todayActions,
-      noMovementToday: !cal.todayIsPayday && !moneyMovementRequired,
+      noMovementToday: noAdvice ? null : !cal.todayIsPayday && !moneyMovementRequired,
       currentShortfall,
       remainingClaim: coverage.remainingClaim,
       categoryRemainingClaim: categoryRemainingClaimFrom(
@@ -21716,6 +22018,8 @@
       plan, asOf,
       currentPeriodActuals: masterOpts.currentPeriodActuals,
       debts: masterOpts.debts,
+      observedCash: masterOpts.observedCash,
+      cardLiveOverlay: masterOpts.cardLiveOverlay,
       representedEvents: masterOpts.representedEvents,
       computed: false, value: null,
     };
@@ -22770,14 +23074,16 @@
     const cardEstimated = cardCoverageTrust(cardCoverage) === 'estimated';
     if (cardCoverage.status === 'unavailable' || cardEstimated) {
       const reason = cardEstimated
-        ? 'Proposals to move money wait until the card payment is confirmed. ' + cardCoverage.estimateReason
-        : cardCoverage.reason;
+        ? cardCoverage.estimateReason : cardCoverage.reason;
+      const strictEstimate = cardStrictEstimateBasis(cardCoverage);
+      const proposalReason = cardEstimated && !strictEstimate
+        ? 'Proposals to move money wait until the card payment is confirmed. ' + reason : reason;
       if (cardEstimated) {
         // Card coverage is the only cause where the figure was calculated
         // before this estimate applied (Dale, 2026-11-18: shown with its date).
         const cause = {};
         for (const key of ['available', 'household']) {
-          const own = cardEstimateCause('estimated', result.paydayShellTrust[key]);
+          const own = cardEstimateCause(cardCoverage, 'estimated', result.paydayShellTrust[key]);
           if (own) cause[key] = own;
           result.paydayShellTrust[key] = 'estimated';
         }
@@ -22787,10 +23093,17 @@
         result.paydayShellTrust.available = 'unknown';
       }
       result.extraDebt = { status: 'unavailable', allocated: null, absorbable: null,
-        target: null, consequence: null, reason };
-      result.protectedPath = protectedPathUnavailable(reason);
-      withholdFutureCostAndLiquidityClaims(result, reason);
-      if (!cardEstimated) result.weeklyCap = result.spendPermission = result.supportedAllowance = null;
+        target: null, consequence: null, reason: proposalReason };
+      result.protectedPath = protectedPathUnavailable(proposalReason);
+      withholdFutureCostAndLiquidityClaims(result, proposalReason);
+      if (!cardEstimated || strictEstimate) {
+        result.weeklyCap = result.spendPermission = result.supportedAllowance = null;
+      }
+      if (cardCoverageNoAdvice(cardCoverage)) {
+        result.essentials.weeklyCap = result.essentials.spendPermission = null;
+        const essentialsLine = result.lines.find(row => row.kind === 'essentials');
+        if (essentialsLine) essentialsLine.weeklyCap = essentialsLine.spendPermission = null;
+      }
       result.movable = result.unallocated = result.remainder = null;
       result.optional = [];
       result.lines = result.lines.filter(row => ['obligations', 'essentials'].includes(row.kind));
@@ -23204,7 +23517,37 @@
     return period;
   }
 
+  // An unresolved purchase twin can sit on either side of its category's
+  // allowance, so a claim built on Balance After Deductions (the operating-cash
+  // explanation, the chain past it and any extra repayment) stays withheld as
+  // it was while that coverage was unavailable. Balance After Deductions itself
+  // and the Stack keep their existing display.
+  function withholdPurchaseTwinClaims(result) {
+    const coverage = result?.cardPurchaseCoverage;
+    if (!coverage || coverage.status !== 'ready' || coverage.estimateBasis !== CARD_PURCHASE_TWIN_ESTIMATE_BASIS) return result;
+    // Completed periods keep their own closes; only the explanation is withheld there, as before.
+    for (const view of result.pastPeriodViews || []) if (view && typeof view === 'object') view.operatingCashExplanation = null;
+    const views = new Set([result.defaultView, ...(result.defaultView?.calendarPeriods || []),
+      ...(result.payPeriodViews || [])]);
+    for (const view of views) {
+      if (!view || typeof view !== 'object') continue;
+      view.operatingCashExplanation = null;
+      if (view === result.defaultView || view.role === 'lookback') continue;
+      if (view.extraDebt && typeof view.extraDebt === 'object') {
+        view.extraDebt = { ...view.extraDebt, allocated: null, status: 'unavailable', reason: coverage.estimateReason };
+      }
+      for (const key of ['afterDebtRepayment', 'afterBigPurchases', 'projectedEnding', 'paydaySweep']) {
+        if (Object.hasOwn(view, key)) view[key] = null;
+      }
+      if (view.leftover && typeof view.leftover === 'object') {
+        for (const key of ['afterDebtRepayment', 'afterBigPurchases']) if (Object.hasOwn(view.leftover, key)) view.leftover[key] = null;
+      }
+    }
+    return result;
+  }
+
   function withholdCurrentOperatingClaims(result, opts, plan) {
+    withholdPurchaseTwinClaims(result);
     const cardUnknown = result && result.cardPurchaseCoverage?.status === 'unavailable';
     const scheduledUnknown = !!(opts && opts.scheduledAmounts
       && opts.scheduledAmounts.status === 'unavailable');
@@ -24437,7 +24780,7 @@
               && [r.confidence, r.status].some(tag => String(tag).toLowerCase() === 'estimated'))
               ? 'estimated' : 'calculated';
             const trust = periodWaterfallCombinedTrust(forward.fundingTrust, basisTrust, cashTrust);
-            const estimateCause = cardEstimateCause(trust,
+            const estimateCause = cardEstimateCause(coverage, trust,
               // 'card-coverage' means a card payment to confirm (fundingTrustExceptCard is published only then). Beside one,
               // the card-target term is a card cause too (#1573); without one, the card targets alone publish no cause.
               periodWaterfallCombinedTrust(forward.fundingTrustExceptCard, basisTrustExceptCard, cashTrust));
@@ -24495,11 +24838,15 @@
       // can exceed the truth. Today's available now stays (it is at or below the
       // truth); its proposals and every later payday are withheld.
       if (cardCoverageTrust(coverage) === 'estimated') {
-        const reason = 'The funding plan beyond today waits until the card payment is confirmed. ' + coverage.estimateReason;
+        const reason = cardStrictEstimateBasis(coverage) ? coverage.estimateReason
+          : 'The funding plan beyond today waits until the card payment is confirmed. ' + coverage.estimateReason;
         const today = current && current.fromTodayFunding;
         if (today && today.status !== 'unavailable') {
           Object.assign(today, { contribution: null, cashAfterProposal: null, gap: null, originalPaydayPlan: null,
             proposalReason: reason,
+            ...(cardStrictEstimateBasis(coverage) ? { reason,
+              periods: today.periods.map(({ payday }) => ({ payday, status: 'unavailable', contribution: null, items: [], reason })),
+            } : {}),
             items: (today.items || []).map(item => ({ ...item, contribution: null, cumulativeProposed: null,
               remainingGap: null, projectedFullyFunded: null })) });
         }
@@ -24901,7 +25248,8 @@
       const walkCoverage = knowledgeSim && knowledgeSim.cardPurchaseCoverage;
       const planSpendFunding = cardCoverageTrust(walkCoverage) === 'estimated'
         ? { ...planSpendFundingWalked, status: 'unavailable', paydays: [], gap: null, fundingTrust: 'unavailable',
-          reason: 'The funding plan waits until the card payment is confirmed. ' + walkCoverage.estimateReason }
+          reason: cardStrictEstimateBasis(walkCoverage) ? walkCoverage.estimateReason
+            : 'The funding plan waits until the card payment is confirmed. ' + walkCoverage.estimateReason }
         : planSpendFundingWalked;
       // Trust packet for the payday instruction shell (AMANDA SLICE 1).
       // Forecast publishes the trust state of every figure the shell
@@ -25339,7 +25687,8 @@
           ? { scheduledAmounts: planOptions.scheduledAmounts } : {}),
         ...(cardCoverageState(plan, asOf, paydayOpts).status !== 'incumbent'
           ? { cardPurchaseCoverage: cardCoverageState(plan, asOf, paydayOpts) } : {}),
-        mode, weekly: weeklyCap, effectiveFrom, buffer: declaredPlanAmountOk(buffer) ? buffer : null, gap, sim: viewSim, zero: zeroSim,
+        mode, weekly: cardStrictEstimateBasis(walkCoverage) ? null : weeklyCap,
+        effectiveFrom, buffer: declaredPlanAmountOk(buffer) ? buffer : null, gap, sim: viewSim, zero: zeroSim,
         step: STEP,
         knowledge: {
           start: horizon.start, end: horizon.end, days: horizon.days,
@@ -29626,7 +29975,7 @@
       const key = c.id + '@' + date; if (seen.has(key)) continue; seen.add(key);
       paidDisplay.push({ key, id: c.id, label: c.label, date, scheduledDate: date, when: c.when || null, group: null,
         groupLabel: null, source: null, rank: Number.MAX_SAFE_INTEGER,
-        needed: 0, neededRange: null, commitmentCost: ownerConfirmedCommitmentCost(c, day, life.confirmedOn, ownerIndex),
+        needed: 0, neededRange: null, commitmentCost: ownerConfirmedCommitmentCost(plan, c, day, life.confirmedOn, ownerIndex, opts),
         paymentStatus: 'paid', paymentSource: 'owner-confirmed', confirmedOn: life.confirmedOn, paidOn: null, paymentRetired: false,
         saved: null, inactive: false, trust: c.confidence === 'confirmed' ? 'calculated' : c.confidence === 'estimated' ? 'estimated' : 'unknown',
         poolId: 'combined-savings', needCents: 0, savedCents: 0, event: null, dateBasis: 'cash-planning-date' });
@@ -29661,7 +30010,7 @@
           const judged = settlementRowRelief(reliefIndex, c, savingsCents(commitmentNeed(c)));
           append({id:c.id,label:c.label,
             date:commitmentCashDate(c),when:c.when,group:c.group,confidence:c.confidence,
-            commitmentCost:commitmentPublicationCost(plan,c,day,reliefIndex,opts.settlementEvidence!=null),
+            commitmentCost:commitmentPublicationCost(plan,c,day,reliefIndex,opts.settlementEvidence!=null,opts),
             need: judged ? (judged.uncertain ? null : judged.remainingCents / 100) : commitmentNeed(c),
             ...(judged && judged.uncertain ? { settlementUncertain: true } : {}),
             ...commitmentRange(c)});
@@ -29748,7 +30097,8 @@
         { paymentStatus: 'paid', paidOn: members.map(i => i.paidOn).sort().at(-1), paymentRetired: false,
           ...(members.every(i => i.paymentSource === 'owner-confirmed') ? { paymentSource: 'owner-confirmed',
             confirmedOn: members.length === 1 ? members[0].confirmedOn : null } : {}) });
-      if(members.some(i=>i.commitmentCost)) row.commitmentCost=aggregateCommitmentCost(members,day);
+      if(members.some(i=>i.commitmentCost)) row.commitmentCost=aggregateCommitmentCost(members,day,
+        savingsUnresolvedGroupTag(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tagged, row.key));
       row.saved=members.every(i=>i.saved!=null)?members.reduce((sum,i)=>sum+savingsCents(i.saved),0)/100:null;
       row.needed=members.every(i=>i.needCents!=null)?members.reduce((sum,i)=>sum+i.needCents,0)/100:null;
       row.trust=members.some(i=>i.trust==='unknown')?'unknown':members.some(i=>i.trust==='estimated')?'estimated':'calculated';
@@ -29866,7 +30216,7 @@
           const item = { key, id, label: source?.label || id, date: matches.length === 1 ? cashWalkDate(matches[0], day) : date,
             ...(commitmentPaymentLifecycle(plan, commitment, day, reliefIndex) || {}),
             ...(commitment ? { commitmentCost: inactive ? unavailableCommitmentCost(day)
-              : commitmentPublicationCost(plan, commitment, day, reliefIndex, opts.settlementEvidence != null) } : {}),
+              : commitmentPublicationCost(plan, commitment, day, reliefIndex, opts.settlementEvidence != null, opts) } : {}),
             scheduledDate: date, rank: seq.find(c => c.id === id)?.rank || Number.MAX_SAFE_INTEGER,
             needed: need == null ? null : need / 100, neededRange: need == null && low != null && high != null ? { min: low / 100, max: high / 100 } : null,
             saved: 0, inactive: !!inactive, trust: source?.confidence === 'confirmed' ? 'calculated'
@@ -29954,7 +30304,8 @@
     }
     for (const row of rows) {
       const members = items.filter(item => row.members.includes(item.key));
-      if (members.some(item => item.commitmentCost)) row.commitmentCost = aggregateCommitmentCost(members, day);
+      if (members.some(item => item.commitmentCost)) row.commitmentCost = aggregateCommitmentCost(members, day,
+        savingsUnresolvedGroupTag(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tagged, row.key));
       row.saved = members.every(item => item.saved != null) ? members.reduce((sum, item) => sum + savingsCents(item.saved), 0) / 100 : null;
       row.needed = members.every(item => item.needCents != null) ? members.reduce((sum, item) => sum + item.needCents, 0) / 100 : null;
       if (row.needed == null && members.every(item => item.needed != null || item.neededRange)) row.neededRange = {
@@ -30590,6 +30941,7 @@
     const seq = fundingSequence(plan, day, opts);
     if (seq.some(c => c.flexibility !== 'optional' && c.date && c.date < day && (c.need ?? c.bounds?.floor) > 0)) return unknown('Unpaid past requirements remain protected until evidenced settlement.');
     const coverage = cardCoverageState(plan, day, opts);
+    if (cardStrictEstimateBasis(coverage)) return unknown(coverage.estimateReason);
     // PA-4a-2b: an eligible matching-only card hold may still supply a private
     // ESTIMATED planning basis. Every other card hold returns here unchanged.
     const cardEstimate = coverage.status === 'unavailable' && cardMatchEstimateEligible(plan, coverage, opts);
@@ -30797,6 +31149,7 @@
     if (opening == null) return unavailable('The validated operating opening is unknown or outside supported cents.');
     const coverage = cardCoverageState(plan, day, opts);
     if (!['incumbent', 'ready'].includes(coverage.status)) return unavailable(coverage.reason);
+    if (cardStrictEstimateBasis(coverage)) return unavailable(coverage.estimateReason);
     const inventory = savingsInventory(plan, day);
     if (inventory.status !== 'ready' || plan.savingsPoolObservation?.asOf !== day
         || !Array.isArray(plan.savingsPoolObservation?.accounts)
@@ -32520,7 +32873,9 @@
     startingCashAmount, spendableHouseholdCash, householdChequingRowValue, openingCashState, postedHouseholdChequingCash, resolveFundingSources, resolveActions, EPSILON, STEP,
     billOccurrenceAmount, categorySpendingTrends,
     visaPaymentReconciliation, visaPaymentPublication, CARD_PAYMENT_REASONS,
-    CARD_ESTIMATE_REASONS, CARD_ESTIMATE_CAUSE, cardCoverageEstimateBasis, LINKED_BILL_MISFIT_CHECKS };
+    CARD_ESTIMATE_REASONS, CARD_ESTIMATE_CAUSE, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
+    CARD_PURCHASE_TWIN_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS,
+    cardCoverageEstimateBasis, LINKED_BILL_MISFIT_CHECKS };
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
   // The exported recommend opens the packet-facts reuse scope around it
