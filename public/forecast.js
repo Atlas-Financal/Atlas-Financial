@@ -9527,10 +9527,8 @@
     const unproven = cls.kind === 'transfer' && (cls.reason === 'transfer-label' || cls.reason === 'kind-hint');
     if (!unproven && cls.kind !== 'card-payment') return false;
     if (provenInternalMovementForTx(tx, classifyOpts || {})) return false;
-    // A pending leg of a household internal movement: the same TD reference
-    // pairing as a posted one (pairHouseholdInternalMovements), read with the
-    // pending flag set aside, so an own-account transfer is not a card payment.
-    // Its counterpart must be observable by the consumer's as-of (Atlas, #1413).
+    // A uniquely paired pending transfer does not encumber cash as a card
+    // payment. Its counterpart must be observable by this as-of (Atlas, #1413).
     if (pendingInternalMovementLeg(tx, classifyOpts, asOf)) return false;
     if (txMatchesRepresentedBill(tx, classifyOpts || {})) return false;
     return true;
@@ -9545,15 +9543,14 @@
     const key = typeof asOf === 'string' && asOf ? asOf : '';
     let byAsOf = pendingInternalMovementCache.get(packet);
     if (!byAsOf) { byAsOf = new Map(); pendingInternalMovementCache.set(packet, byAsOf); }
-    let index = byAsOf.get(key);
-    if (!index) {
+    let pairedSources = byAsOf.get(key);
+    if (!pairedSources) {
       const observable = packet.transactions.filter(row => row && typeof row.date === 'string' && row.date
         && (!key || row.date <= key));
-      index = pairHouseholdInternalMovements(observable.map(row => (row.pending === true
-        ? Object.assign({}, row, { pending: false }) : row))).byTxId;
-      byAsOf.set(key, index);
+      pairedSources = pairHouseholdInternalMovements(observable, { pendingEncumbranceOnly: true }).pairedPendingSourceIds;
+      byAsOf.set(key, pairedSources);
     }
-    return index.has(String(tx.id));
+    return pairedSources.has(String(tx.id));
   }
 
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
@@ -13179,7 +13176,7 @@
     return null;
   }
 
-  function pairHouseholdInternalMovements(transactions, { originalLegs } = {}) {
+  function pairHouseholdInternalMovements(transactions, { originalLegs, pendingEncumbranceOnly = false } = {}) {
     const groups = new Map();
     const pendingNonCashReceipts = new Set();
     const identityCounts = new Map();
@@ -13206,7 +13203,7 @@
       const key = parsed.tfrReference + '@' + date;
       // A pending bank receipt can contradict a cash destination without
       // becoming a posted pairing candidate.
-      if (tx.pending === true) {
+      if (tx.pending === true && (!pendingEncumbranceOnly || !loc)) {
         if (!loc && tx.savingsPostingEvidence === 'pending' && tx.bankTfrReceipt === true
             && currency === 'cad' && unambiguousLeg && amt < -EPSILON) {
           pendingNonCashReceipts.add(key);
@@ -13214,21 +13211,24 @@
         continue;
       }
       const explicitlyPosted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
-      // Older packets used explicit pending:false without the posting field.
+      // Older packets had the explicit pending flag alone.
       // A present posting field owns the decision even when it is unknown.
-      const posted = explicitlyPosted || tx.pending === false && !Object.hasOwn(tx, 'savingsPostingEvidence');
+      const hasPostingEvidence = Object.hasOwn(tx, 'savingsPostingEvidence');
+      const posted = explicitlyPosted || tx.pending === false && !hasPostingEvidence;
+      const observedPending = tx.pending === true && (tx.savingsPostingEvidence === 'pending' || !hasPostingEvidence);
       const admissible = unambiguousLeg
         && [tx.atlasAccountId, tx.accountId, tx.account].every(id => !id || id === loc)
         && (tx.currency == null || currency === 'cad')
         && !tx.representedBill && !isTdCardPaymentIdentity(tx) && !competingTransferCardEvidence(tx)
         && (parsed.tfrDirection === 'TO' ? amt > EPSILON : amt < -EPSILON);
       const list = groups.get(key) || [];
-      list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted });
+      list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted, observedPending });
       groups.set(key, list);
     }
     const movements = [];
     const byTxId = new Map();
     const contradictedSources = new Set();
+    const pairedPendingSourceIds = new Set();
     const transferCounterparty = leg => leg.tx.tfrCounterpartyAccountId || null;
     function recordInternalMovement(source, dest, destinationAccountId) {
       const movement = {
@@ -13270,7 +13270,7 @@
         && (!transferCounterparty(source) || transferCounterparty(source) === receipt.loc)
         && (!transferCounterparty(receipt) || transferCounterparty(receipt) === source.loc);
       for (const source of sources) {
-        if (!source.admissible || !source.posted
+        if (!source.admissible || !(pendingEncumbranceOnly ? source.observedPending : source.posted)
             || sources.some(other => other !== source && other.loc === source.loc)) continue;
         const destination = transferCounterparty(source);
         const candidates = receipts.filter(receipt => compatibleReceipt(source, receipt));
@@ -13279,6 +13279,14 @@
         const uniqueMatch = dest?.admissible && (sources.length === 1 || sendingAccount === source.loc)
           && sources.filter(other => compatibleReceipt(other, dest)).length === 1
           && savingsCents(source.amt, true) === -savingsCents(dest.amt, true);
+        if (pendingEncumbranceOnly) {
+          // Encumbrance reads identity from both legs without recording a
+          // movement. A learned destination alone cannot exempt the debit.
+          if (uniqueMatch && sources.length === 1 && receipts.length === 1 && (dest.observedPending || dest.posted)) {
+            pairedPendingSourceIds.add(String(source.tx.id));
+          }
+          continue;
+        }
         const canTeach = !originalLegs || source.explicitlyPosted && dest?.explicitlyPosted
           && originalLegs.has(source.tx) && originalLegs.has(dest.tx);
         const typedReceipt = dest?.explicitlyPosted && dest.tx.bankTfrReceipt === true;
@@ -13293,7 +13301,7 @@
         }
       }
     });
-    return { movements, byTxId, contradictedSources };
+    return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
   // Resolve original bank suffixes before the observer strips transaction

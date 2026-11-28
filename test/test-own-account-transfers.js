@@ -148,6 +148,46 @@ for (const [label, rows] of [
 }
 
 const sourceRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
+const pendingDebit = { ...debit, pending: true, savingsPostingEvidence: 'pending' };
+const pendingPair = observe([pendingDebit, pendingCredit]);
+assert.equal(pendingPair.view.fromTodayFunding.status, 'ready');
+assert.equal(pendingPair.movements.length, 0);
+assert.equal(pendingPair.view.billsAccountPeriodBalance.observedCash, 600.77);
+assert.equal(pendingPair.view.billsAccountPeriodBalance.household.weeklyFunding, 0);
+assert.equal(pendingPair.view.billsAccountPeriodBalance.amount, null);
+assert.ok(pendingPair.view.billsAccountPeriodBalance.issues.some(issue => issue.code === 'pending-bills-purpose-unconfirmed'));
+const pendingHistory = observe([...learningPair.map(tx => ({ ...tx, pending: true, savingsPostingEvidence: 'pending' })), debit]);
+assert.equal(sourceRow(pendingHistory).tfrCounterpartyAccountId, undefined, 'pending pairs cannot teach a later debit');
+for (const account of ['savings', 'heloc']) {
+  const conflictingPending = { ...pendingCredit, providerTransactionId: 'pending-contradiction', providerAccountId: 'fake-' + account };
+  const result = observe([pendingDebit, pendingCredit, conflictingPending]);
+  assert.equal(result.view.fromTodayFunding.status, 'unavailable');
+  assert.match(result.view.fromTodayFunding.reason, /^Unresolved pending household-cash debits/);
+  assert.equal(result.movements.length, 0);
+}
+// Replay fresh packets so an upstream coverage warning or a cached pairing
+// cannot stand in for the pending encumbrance check.
+function pendingFundingReadback(result, editTransactions) {
+  const data = structuredClone(result.data);
+  editTransactions(data.liveOverlay.currentPeriodActuals.transactions);
+  const advice = F.recommend(data.plan, fx.AS_OF, F.budgetRecommendInputs(data, {}));
+  return advice.payPeriodViews.find(v => v.role === 'active').fromTodayFunding;
+}
+const legacyPendingPair = pendingFundingReadback(pendingPair, txs => {
+  for (const tx of txs.filter(row => row.tfrReference)) delete tx.savingsPostingEvidence;
+});
+assert.equal(legacyPendingPair.status, 'ready', 'legacy packets still have both explicit pending flags');
+for (const direction of ['TO', 'FR']) {
+  const unknown = pendingFundingReadback(pendingPair, txs => {
+    txs.find(tx => tx.tfrDirection === direction).savingsPostingEvidence = 'unknown';
+  });
+  assert.match(unknown.reason, /^Unresolved pending household-cash debits/, direction);
+}
+const learnedPendingOnly = pendingFundingReadback(observe([pendingDebit]), txs => {
+  txs.find(tx => tx.tfrDirection === 'TO').tfrCounterpartyAccountId = WEEKLY;
+});
+assert.match(learnedPendingOnly.reason, /^Unresolved pending household-cash debits/);
+
 const pendingNonCash = observe([...learningPair, debit, { ...pendingCredit, providerAccountId: 'fake-heloc' }]);
 const pendingHeloc = pendingNonCash.packet.transactions.find(tx => tx.accountRole === 'heloc');
 assert.equal(pendingHeloc.pending, true);
