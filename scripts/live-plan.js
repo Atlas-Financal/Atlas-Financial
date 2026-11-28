@@ -2011,9 +2011,10 @@ function evidenceDayView(canonical, payload, accountMap, report, provedPayerRece
 //
 // An older balance is not proof that a debit seen after it was reflected, so
 // the view is current only when each row dated after the evidence day is
-// already linked by the observer's own posting identity to the schedule (an
-// identity-linked receipt or its pending original). Any other row, or a row
-// with no usable date, leaves the incumbent dated, never-current view.
+// linked by the observer's own posting identity to the schedule AND the as-of
+// plan is proved to carry that occurrence's cash effect exactly once
+// (linkedCashEffectCarried). Any other row, or a row with no usable date,
+// leaves the incumbent dated, never-current view.
 function evidenceCandidateIds(candidate) {
   const out = [];
   if (candidate && Array.isArray(candidate.providerTransactionIds)) out.push(...candidate.providerTransactionIds);
@@ -2021,33 +2022,104 @@ function evidenceCandidateIds(candidate) {
   return out.filter(id => id != null && id !== '').map(String);
 }
 
-function activityAfterEvidenceUnlinked(report, payload, evidenceDay) {
+// An identity link says which scheduled occurrence a row belongs to; it does
+// not say the row has the same cash effect. The observer's identity match
+// accepts a wider amount band than the schedule, and the as-of plan removes the
+// row (it did not exist on the evidence day) and carries the SCHEDULED amount.
+// So a linked row is excused only when the as-of plan itself is proved to carry
+// exactly that cash effect once (linkedCashEffectCarried). Anything the proof
+// cannot settle (a different amount, a grouped or split row, a second row for
+// the occurrence, an occurrence on or before the evidence day, an ambiguous
+// receipt) withholds current qualification.
+function activityAfterEvidence(report, payload, evidenceDay) {
   const rows = Array.isArray(payload && payload.transactions) ? payload.transactions : [];
-  const linked = new Set();
-  for (const candidate of (report && report.representedEventCandidates) || []) {
-    for (const id of evidenceCandidateIds(candidate)) linked.add(id);
+  const candidates = ((report && report.representedEventCandidates) || []).filter(Boolean);
+  const byRow = new Map();            // posted row id -> the candidates naming it
+  for (const candidate of candidates) {
+    for (const id of evidenceCandidateIds(candidate)) {
+      if (!byRow.has(id)) byRow.set(id, []);
+      byRow.get(id).push(candidate);
+    }
   }
+  const pendingOf = tx => {
+    const original = tx.pending_transaction_id != null ? tx.pending_transaction_id : tx.pendingTransactionId;
+    return original != null && original !== '' ? String(original) : null;
+  };
   // The pending original a linked posted row replaced is the same payment.
   for (const tx of rows) {
-    if (!tx || tx.id == null || !linked.has(String(tx.id))) continue;
-    const original = tx.pending_transaction_id != null ? tx.pending_transaction_id : tx.pendingTransactionId;
-    if (original != null && original !== '') linked.add(String(original));
+    if (!tx || tx.id == null || !byRow.has(String(tx.id))) continue;
+    const original = pendingOf(tx);
+    if (original && !byRow.has(original)) byRow.set(original, byRow.get(String(tx.id)));
   }
-  return rows.some(tx => {
-    if (!tx || typeof tx !== 'object' || tx.id == null) return true;
+  const groups = new Map();           // occurrence key -> { candidate, rows }
+  let unlinked = false;
+  for (const tx of rows) {
+    if (!tx || typeof tx !== 'object' || tx.id == null) { unlinked = true; continue; }
     const day = Forecast.financialDate(tx.date);
-    if (!day) return true;
-    return day > evidenceDay && !linked.has(String(tx.id));
-  });
+    if (!day) { unlinked = true; continue; }
+    if (day <= evidenceDay) continue;
+    const named = byRow.get(String(tx.id));
+    if (!named) { unlinked = true; continue; }
+    // One row naming two occurrences, or two candidates for one row, is ambiguous.
+    const keys = new Set(named.map(c => String(c.id) + '@' + String(c.date)));
+    if (keys.size !== 1) { unlinked = true; continue; }
+    const key = [...keys][0];
+    if (!groups.has(key)) groups.set(key, { candidate: named[0], rows: [] });
+    groups.get(key).rows.push(tx);
+  }
+  return { unlinked, groups: [...groups.values()] };
+}
+
+const CASH_EFFECT_EPSILON = 0.005;
+function linkedCashEffectCarried(groups, view, report, evidenceDay) {
+  if (!groups.length) return true;
+  const plan = view && view.plan;
+  if (!plan) return false;
+  const ambiguous = new Set(((report && report.sameDayInboundAmbiguity) || []).map(row => String(row.id) + '@' + String(row.date)));
+  const represented = new Set(((plan.opening && plan.opening.representedEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
+  const notRelied = new Set(((plan.opening && plan.opening.notReliedUponEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
+  // The schedule as the walk reads it, with the plan's own represented names
+  // cleared so a name can never hide the occurrence being proved.
+  const scheduled = schedulePlan(plan);
+  if (scheduled.opening) scheduled.opening = Object.assign({}, scheduled.opening, { representedEvents: [], notReliedUponEvents: [] });
+  for (const { candidate, rows } of groups) {
+    const key = String(candidate.id) + '@' + String(candidate.date);
+    // Out of the walk (on or before the as-of day), already represented, held or ambiguous.
+    if (!(candidate.date > evidenceDay) || represented.has(key) || notRelied.has(key) || ambiguous.has(key)) return false;
+    const postedIds = evidenceCandidateIds(candidate);
+    if (postedIds.length !== 1) return false;                       // grouped or split receipt
+    const posted = rows.filter(tx => String(tx.id) === postedIds[0]);
+    if (posted.length !== 1 || rows.length > 2) return false;       // a second posted row for the occurrence
+    for (const tx of rows) {
+      if (tx.is_group === true || tx.is_group_parent === true || tx.has_children === true
+        || tx.parent_id != null || tx.group_parent_id != null) return false;
+      if (tx.currency != null && String(tx.currency).trim().toLowerCase() !== 'cad') return false;
+    }
+    const pending = rows.filter(tx => tx !== posted[0]);
+    if (pending.some(tx => tx.is_pending !== true) || posted[0].is_pending === true) return false;
+    const events = Forecast.expandEvents(scheduled, candidate.date, candidate.date, {})
+      .filter(event => event && event.id === candidate.id && event.date === candidate.date && event.kind !== 'noncash');
+    if (events.length !== 1) return false;                          // missing or carried more than once
+    const effect = Number(events[0].amount);
+    if (!Number.isFinite(effect) || effect === 0) return false;
+    for (const tx of rows) {
+      const debit = Number(tx.amount);                              // Lunch Money: positive is a debit
+      if (!Number.isFinite(debit) || (debit > 0) !== (effect < 0)) return false;
+      if (Math.abs(Math.abs(debit) - Math.abs(effect)) > CASH_EFFECT_EPSILON) return false;
+    }
+  }
+  return true;
 }
 
 function previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts) {
   const requestDay = liveAsOfFrom(report, null);
   const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
   if (!requestDay || !evidence || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
-  if (activityAfterEvidenceUnlinked(report, payload, evidence.day)) return null;
+  const after = activityAfterEvidence(report, payload, evidence.day);
+  if (after.unlinked) return null;
   const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence);
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
+  if (!linkedCashEffectCarried(after.groups, evaluated.data, report, evidence.day)) return null;
   return { data: evaluated.data, report: evaluated.datedReport };
 }
 

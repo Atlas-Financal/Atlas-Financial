@@ -34,6 +34,7 @@ const identity = { schema: 'atlas-provider-transaction-identity/v1', billPayment
   { eventId: 'payroll', payeePattern: 'Synthetic payroll', atlasAccountId: 'chequing-a', direction: 'credit' },
   { eventId: 'mortgage', payeePattern: 'Synthetic mortgage', atlasAccountId: 'chequing-a', direction: 'debit' },
   { eventId: 'rent', payeePattern: 'Synthetic landlord', atlasAccountId: 'chequing-a', direction: 'debit' },
+  { eventId: 'water', payeePattern: 'Synthetic water', atlasAccountId: 'chequing-a', direction: 'debit' },
 ] };
 fs.readFileSync = function(file, ...args) {
   if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(identity);
@@ -168,6 +169,41 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     p.transactions.push(landlord(93011, { pending_transaction_id: 93010 })); } }));
   eq([handoff.current, handoff.data.meta.asOf, rentOccurrences(handoff), rentRepresented(handoff), endCash(handoff)],
     [true, '2026-08-19', 1, 0, 875], 'pending original plus its linked posted copy: current, one payment, counted once (875)');
+
+  // 5b. A link is not proof of the same cash effect (review finding, P1). The as-of plan
+  //     removes the row and carries the SCHEDULED 500, so a linked posting of a different
+  //     amount would leave the plan's remainder wrong until the sync: 1,375 - 500 = 875
+  //     is planned, but the bank would show 1,375 - 450 = 925 or 1,375 - 550 = 825.
+  for (const [label, amount] of [['smaller than scheduled (450)', 450], ['larger than scheduled (550)', 550]]) {
+    const postedOnly = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93040, 1001, '2026-08-20', amount, 'Synthetic landlord')); } }));
+    eq([postedOnly.current, postedOnly.check.qualified, postedOnly.data.liveOverlay.retainedRefresh?.attempt?.reason],
+      [false, false, 'stale-live-cash-evidence'], 'a linked posted rent ' + label + ' is not proved to have the planned cash effect: not current');
+    eq([rentOccurrences(postedOnly), endCash(postedOnly)], [1, 875], 'the withheld dated view still shows the scheduled rent once (875), labelled dated');
+    const pendingMismatch = await evaluate(payload({ mutate: p => {
+      p.transactions.push(tx(93041, 1001, '2026-08-20', amount, 'Synthetic landlord', { is_pending: true, status: 'pending' }));
+      p.transactions.push(tx(93042, 1001, '2026-08-20', 500, 'Synthetic landlord', { pending_transaction_id: 93041 })); } }));
+    eq(pendingMismatch.current, false, 'a pending original ' + label + ' beside an exact posted copy is not current');
+    const postedMismatch = await evaluate(payload({ mutate: p => {
+      p.transactions.push(tx(93043, 1001, '2026-08-20', 500, 'Synthetic landlord', { is_pending: true, status: 'pending' }));
+      p.transactions.push(tx(93044, 1001, '2026-08-20', amount, 'Synthetic landlord', { pending_transaction_id: 93043 })); } }));
+    eq(postedMismatch.current, false, 'an exact pending original beside a posted copy ' + label + ' is not current');
+  }
+  // The matching control, through the same path: exact amounts stay current and counted once.
+  const exact = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93045, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }));
+  eq([exact.current, rentOccurrences(exact), endCash(exact)], [true, 1, 875], 'control: the exact linked amount stays current and counted once (875)');
+  const cents = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93046, 1001, '2026-08-20', 500.01, 'Synthetic landlord')); } }));
+  eq(cents.current, false, 'one cent off the scheduled amount is not the same cash effect');
+  // Grouped, split or doubled receipts, and occurrences outside the walk, fail closed.
+  const doubled = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93047, 1001, '2026-08-20', 500, 'Synthetic landlord'), tx(93048, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }));
+  eq(doubled.current, false, 'two posted rows for one occurrence are ambiguous coverage: not current');
+  const grouped = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93049, 1001, '2026-08-20', 500, 'Synthetic landlord', { is_group: true })); } }));
+  eq(grouped.current, false, 'a grouped receipt is not a single proved cash effect: not current');
+  const foreign = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93050, 1001, '2026-08-20', 500, 'Synthetic landlord', { currency: 'usd' })); } }));
+  eq(foreign.current, false, 'a non-native currency row is not proved to carry the scheduled cash effect');
+  const wasDue = canonical();
+  wasDue.plan.bills.push({ id: 'water', label: 'Water', frequency: 'monthly', day: 19, amount: 90, confidence: 'confirmed', payingAccount: 'chequing-a' });
+  const late = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93051, 1001, '2026-08-20', 90, 'Synthetic water')); } }), wasDue);
+  eq(late.current, false, 'a posting after the balance for an occurrence dated on the evidence day is out of the walk window: not current');
 
   // 6. A distinct debit after the balance is never assumed away.
   const distinctRows = {
