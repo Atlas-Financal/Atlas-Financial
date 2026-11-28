@@ -36,9 +36,18 @@ const grocery = ledger('food', BILLS, DAY, 12, 'Invented Market', { categoryLabe
 const bill = ledger('required', BILLS, DAY, 17.23, 'Invented Required Payment', { categoryLabel: 'Loan Payment' });
 const externalIncome = ledger('external-income', BILLS, DAY, -9, 'Invented External Income', { isIncome: true });
 
-function observe(rows, options = {}) {
+function observe(rows, { manualIssuerOnly = false, ...options } = {}) {
   const data = fx.requirementsServed();
   data.plan.bills[0].date = DAY;
+  const observationMap = manualIssuerOnly
+    ? { mappings: accountMap.mappings.filter(mapping => mapping.atlasRole !== 'revolving-credit') }
+    : accountMap;
+  // Isolate an issuer payment with no revolving transaction feed. Any
+  // unavailable card-coverage dependency would mask the Bills-close defect.
+  if (manualIssuerOnly) {
+    delete data.plan.cardPurchaseCoverage;
+    data.debts = [];
+  }
   const addPosted = (id, value) => {
     data.plan.startingCash.breakdown.find(row => row.id === id).value = value;
     data.liveOverlay.observedCash.accounts.find(row => row.id === id).value = value;
@@ -60,14 +69,15 @@ function observe(rows, options = {}) {
       { id: 'service', date: DAY, observedAmount: 17.23, transactionId: 'required' },
     ],
   };
-  const packet = O.sanitizedCurrentPeriodActuals(report, { asOf: fx.AS_OF, plan: data.plan, accountMap, ...options });
+  const packet = O.sanitizedCurrentPeriodActuals(report, { asOf: fx.AS_OF, plan: data.plan, accountMap: observationMap, ...options });
   data.liveOverlay.currentPeriodActuals = packet;
   const opts = F.budgetRecommendInputs(data, {});
-  const view = F.recommend(data.plan, fx.AS_OF, opts).payPeriodViews.find(v => v.role === 'active');
+  const advice = F.recommend(data.plan, fx.AS_OF, opts);
+  const view = advice.payPeriodViews.find(v => v.role === 'active');
   const action = F.currentPeriodAction(data.plan, fx.AS_OF, opts);
   const movements = action.internalMovements.filter(movement => movement.date >= fx.START);
   const classify = tx => F.classifyCurrentPeriodTransaction(tx, data.plan, opts);
-  return { data, view, packet, movements, classify };
+  return { data, advice, view, packet, movements, classify };
 }
 
 const single = observe([...learningPair, debit]);
@@ -134,6 +144,54 @@ for (const [label, rows] of [
 }
 
 const sourceRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
+const displayOnlyReceipt = { ...learningPair[1], providerTransactionId: 'history-other-in',
+  providerAccountId: 'fake-' + SAVINGS, originalName: null };
+const ambiguous = observe([...learningPair, displayOnlyReceipt, debit]);
+const unprovedDebit = observe([debit]);
+const ambiguousPacket = { currentPeriodActuals: ambiguous.packet };
+assert.equal(F.householdInternalMovements(ambiguous.data.plan, ambiguousPacket).length, 0);
+assert.equal(sourceRow(ambiguous).tfrCounterpartyAccountId, undefined);
+assert.equal(ambiguous.view.predictedEndingBalanceTerms.heldOutflowSpending, 26);
+assert.equal(ambiguous.view.balanceAfterDeductions, unprovedDebit.view.balanceAfterDeductions);
+assert.equal(ambiguous.view.billsAccountPeriodBalance.amount, null);
+assert.ok(ambiguous.view.billsAccountPeriodBalance.issues.some(issue => issue.code === 'unpaired-bills-transfer'));
+
+const issuerDebit = { ...debit, payee: 'MBNA PAYMENT' };
+const issuerAlone = observe([issuerDebit], { manualIssuerOnly: true });
+const issuerBesideReceipt = observe([issuerDebit, credit], { manualIssuerOnly: true });
+for (const result of [issuerAlone, issuerBesideReceipt]) {
+  assert.equal(sourceRow(result).cardPaymentDestination, 'mbna');
+  assert.equal(result.classify(sourceRow(result)).kind, 'card-payment');
+  assert.equal(result.movements.length, 0);
+  assert.equal(result.view.billsAccountPeriodBalance.observedCash, 574.77);
+  assert.equal(result.view.billsAccountPeriodBalance.household.weeklyFunding, 0);
+  assert.equal(result.view.billsAccountPeriodBalance.amount, 740.15);
+}
+
+const unknownReceipt = { ...credit, savingsPostingEvidence: 'unknown' };
+const receiptUnknown = observe([debit, unknownReceipt]);
+const bothUnknown = observe([{ ...debit, savingsPostingEvidence: 'unknown' }, unknownReceipt]);
+for (const result of [receiptUnknown, bothUnknown]) {
+  assert.equal(result.packet.transactionCoverage, 'incomplete');
+  assert.equal(result.movements.length, 0, 'an unknown leg cannot prove measured movement');
+  assert.equal(result.view.billsAccountPeriodBalance.amount, null);
+  assert.equal(result.view.otherIncome.amount, 9);
+}
+const pendingReadback = structuredClone(single.data);
+const pendingPacket = pendingReadback.liveOverlay.currentPeriodActuals;
+pendingPacket.transactionCoverage = 'incomplete';
+pendingPacket.transactions.push({ ...receiptUnknown.packet.transactions.find(tx => tx.atlasAccountId === WEEKLY),
+  id: 'invented-unknown-credit' });
+const readbackOpts = F.budgetRecommendInputs(pendingReadback, {});
+const stillOneLeg = F.currentPeriodAction(pendingReadback.plan, fx.AS_OF, readbackOpts).internalMovements
+  .find(movement => movement.date === DAY);
+assert.equal(stillOneLeg.destinationTransactionId, null, 'only the independently established source stays neutral');
+assert.equal(stillOneLeg.destinationDate, null);
+assert.equal(stillOneLeg.householdAssetDelta, null);
+assert.equal(stillOneLeg.householdIncome, 0);
+assert.equal(stillOneLeg.householdConsumption, 0);
+assert.equal(F.recommend(pendingReadback.plan, fx.AS_OF, readbackOpts).defaultView.billsAccountPeriodBalance.amount, null);
+
 for (const account of ['external', 'unknown', 'travelvisa', 'heloc']) {
   const result = observe([...learningPair, debit, { ...credit, providerAccountId: 'fake-' + account }]);
   assert.equal(result.movements.length, 0, account + ' vetoes the learned destination');
@@ -218,7 +276,15 @@ const unseenReceipt = observe([credit]);
 assert.equal(unseenReceipt.classify(unseenReceipt.packet.transactions.find(row => row.amount === -26)).kind, 'transfer');
 assert.equal(unseenReceipt.view.otherIncome.amount, 9);
 
-const renderBudget = loadBudgetPage().get('householdBudgetCategoryHtml');
+const classic = loadBudgetPage();
+const renderBudget = classic.get('householdBudgetCategoryHtml');
+const renderClosing = classic.get('billsAccountPeriodBalanceHtml');
+for (const result of [issuerAlone, issuerBesideReceipt]) {
+  assert.match(renderClosing({ advice: result.advice }), /data-bills-closing-amount>\$740\.15</);
+}
+for (const result of [ambiguous, receiptUnknown]) {
+  assert.match(renderClosing({ advice: result.advice }), /data-bills-closing-amount>Unavailable</);
+}
 const category = view => view.householdBudget.find(row => row.id === 'groceries');
 for (const { view } of [single, paired]) {
   const html = renderBudget(category(view));
@@ -228,6 +294,15 @@ for (const { view } of [single, paired]) {
 }
 
 (async () => {
+  const surplusText = async ({ data }) => {
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const printed = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'));
+    assert.ok(printed, 'Stack must render the known surplus for the complete fixture');
+    return printed[1];
+  };
+  assert.equal(await surplusText(ambiguous), await surplusText(unprovedDebit));
+  assert.equal(await surplusText(issuerBesideReceipt), await surplusText(issuerAlone));
   for (const { data } of [single, paired]) {
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');

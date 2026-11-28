@@ -15,6 +15,7 @@
  *   the smallest genuinely necessary owner question, if one exists
  */
 
+const Forecast = require('../public/forecast.js');
 const OA = require('./operating-answer.js');
 const O = require('./provider-observe.js');
 const C = require('./canonical-refresh.js');
@@ -158,6 +159,7 @@ function operatingLimits(data, opts) {
         || null,
       coverage: limits.coverage || null,
       cardPurchaseCoverage: limits.cardPurchaseCoverage || null,
+      cardEstimateBasis: permission.estimateBasis || null,
     };
   } catch (err) {
     return {
@@ -357,6 +359,7 @@ function fromIncumbent(opts) {
     remainingClaim,
     categoryRemainingClaim: limits.categoryRemainingClaim,
     cardPurchaseCoverage: limits.cardPurchaseCoverage,
+    cardEstimateBasis: limits.cardEstimateBasis,
     coverage: limits.coverage,
   };
   parts.unresolvedMaterial = unresolvedFrom(parts, data);
@@ -379,7 +382,8 @@ function fromIncumbent(opts) {
     remainingClaim,
     categoryRemainingClaim: limits.categoryRemainingClaim,
     exactFiguresAvailable: remainingClaim !== 'unavailable'
-      && parts.cardPurchaseCoverage?.status !== 'unavailable',
+      && parts.cardPurchaseCoverage?.status !== 'unavailable'
+      && !Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, parts.cardEstimateBasis || ''),
     coverageLimits: coverageLimitsFrom(parts),
     unresolvedMaterial: parts.unresolvedMaterial,
     canonicalProposalWaiting: proposedCount > 0,
