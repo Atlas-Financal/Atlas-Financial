@@ -121,16 +121,27 @@ if (!isMainThread) {
         onObservation: value => { check = value; },
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
-      let cardActivity = null;
-      if (check.qualified && check.evidence && check.credentialSource === 'env' && check.householdAccountId) {
+      let cardActivity = null, savingsDisplay = null;
+      if (check.qualified) {
         const Memory = require('./server-observation-memory');
         if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
+          const forecast = require('../public/forecast');
+          let advice;
+          if (data.liveOverlay.currentPeriodActuals?.savingsLinks) {
+            try {
+              advice = StageTiming.sync('forecastMs', () => forecast.recommend(data.plan, forecast.budgetAsOf(data),
+                forecast.budgetRecommendInputs(data)));
+              savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
+            } catch (_) { /* A display projection cannot refuse current source evidence. */ }
+          }
           try {
-            cardActivity = StageTiming.sync('forecastMs', () => require('../public/forecast').cardActivityForDisplay(data));
+            if (check.evidence && check.credentialSource === 'env' && check.householdAccountId) {
+              cardActivity = StageTiming.sync('forecastMs', () => forecast.cardActivityForDisplay(data, advice));
+            }
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
       }
-      return { data, cardActivity };
+      return { data, cardActivity, savingsDisplay };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -286,7 +297,8 @@ if (!isMainThread) {
       const receipt = attempt || retained.attempt || { source: null, qualified: false,
         checkedAt: null, attemptedAt: null, reason: 'current-observation-unavailable' };
       const display = require('./live-plan').withLatestCompleteRefresh(retained, receipt);
-      const data = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display);
+      const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display);
+      const data = observations.withLastKnownSavingsDisplay(context, retained.householdAccountId, retained.checkedAt, withCards);
       return { data, check: data.liveOverlay.retainedRefresh.attempt,
         checkedAt: retained.checkedAt, cashEvidenceAt: retained.cashEvidenceAt || null };
     } catch (_) { return null; }
@@ -672,7 +684,7 @@ if (!isMainThread) {
                 ...(typeof result.check.cashEvidenceAt === 'string' ? { cashEvidenceAt: result.check.cashEvidenceAt } : {}),
               } : undefined, completeDisplay && accountId ? {
                 context: metadata.billContext, householdAccountId: accountId,
-              } : undefined, result.cardActivity);
+              } : undefined, result.cardActivity, result.savingsDisplay);
               published = true;
             } catch (_) { /* Live path only. */ }
           }
@@ -759,9 +771,11 @@ if (!isMainThread) {
           : result.check.credentialSource === 'env' && result.check.householdAccountId);
         if (cardHousehold) {
           try {
-            const data = observations.withLastKnownCardActivity(displayKey(canonical, env), cardHousehold,
+            const context = displayKey(canonical, env);
+            const data = observations.withLastKnownCardActivity(context, cardHousehold,
               result.check.checkedAt, result.data);
-            return finishJob(job, null, data);
+            return finishJob(job, null, observations.withLastKnownSavingsDisplay(context, cardHousehold,
+              result.check.checkedAt, data, result.savingsDisplay));
           } catch (_) { /* Incompatible or unreadable display context. */ }
         }
         return result?.data ? finishJob(job, null, result.data) : finishJob(job, unavailable('live-refresh-unavailable'));

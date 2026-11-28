@@ -270,6 +270,24 @@ function lastKnownCardActivity(previous, display, current) {
   return { context, householdAccountId, start: current.start, end: current.end, cards: [...cards.values()] };
 }
 
+function compatibleSavingsDisplay(previous, current) {
+  return previous && current && previous.version === current.version
+    && previous.anchorRevision === current.anchorRevision && previous.asOf <= current.asOf;
+}
+
+function lastKnownSavingsDisplay(previous, current, checkedAt) {
+  if (!current) return null;
+  const prior = compatibleSavingsDisplay(previous, current) ? previous.held : [];
+  const held = current.rows.flatMap(row => {
+    if (row.spend) return [{ ...row, asOf: current.asOf, observedAt: checkedAt }];
+    if (!row.coverageGap) return [];
+    const match = prior.find(entry => entry.key === row.key && isDeepStrictEqual(entry.members, row.members)
+      && isDeepStrictEqual(entry.scope, row.scope));
+    return match && Date.parse(match.observedAt) < Date.parse(checkedAt) ? [match] : [];
+  });
+  return { asOf: current.asOf, version: current.version, anchorRevision: current.anchorRevision, held };
+}
+
 function create() {
   let slot = null;
   return Object.freeze({
@@ -322,6 +340,26 @@ function create() {
     observeBudget(accountId) {
       if (slot?.display) slot.display.lastBudgetAccountId = accountId;
       if (slot?.cardActivity && slot.cardActivity.householdAccountId !== accountId) slot.cardActivity = null;
+      if (slot?.clearDisplay && slot.clearDisplay.householdAccountId !== accountId) delete slot.clearDisplay.savingsDisplay;
+    },
+    withLastKnownSavingsDisplay(context, householdAccountId, checkedAt, data, current) {
+      const clear = slot?.clearDisplay;
+      if (!clear || clear.householdAccountId !== householdAccountId || !isDeepStrictEqual(clear.context, context)
+        || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
+      const previous = clear.savingsDisplay;
+      // A fully dated fallback already uses the exact captured display. On a
+      // replay or fresh result, recheck against the independently built rows.
+      const view = current === undefined && clear.checkedAt === checkedAt
+        ? previous : lastKnownSavingsDisplay(previous, current, checkedAt);
+      const rows = view?.held.filter(entry => Date.parse(entry.observedAt) < Date.parse(checkedAt))
+        .map(({ key, members, spend, asOf }) => ({ key, members, asOf, spend: {
+          ...spend,
+          // A packet-local row alias cannot identify a row on a later refresh.
+          ...(spend.recon ? { recon: spend.recon.map(({ id, ...row }) => row) } : {}),
+        } }));
+      if (!rows?.length) return data;
+      return { ...data, liveOverlay: { ...data.liveOverlay,
+        retainedSavingsSpend: structuredClone({ version: view.version, anchorRevision: view.anchorRevision, rows }) } };
     },
     withLastKnownCardActivity(context, householdAccountId, checkedAt, data) {
       const held = slot?.cardActivity;
@@ -338,7 +376,7 @@ function create() {
     noteAttempt(context, attempt) {
       if (slot?.display && isDeepStrictEqual(slot.display.context, context)) slot.display.attempt = structuredClone(attempt);
     },
-    publish(context, evidence, display, billContext, activity) {
+    publish(context, evidence, display, billContext, activity, savingsDisplay) {
       if (evidence?.schema !== SCHEMA) throw new Error('observation-input-invalid');
       const incompleteCandidate = display && !completeTransactionCohort(display.data);
       const retained = display && display.context != null
@@ -355,6 +393,10 @@ function create() {
       const kept = slot?.clearDisplay && isDeepStrictEqual(slot.clearDisplay.context, nextDisplay?.context)
         ? slot.clearDisplay : null;
       const clearDisplay = !nextDisplay ? null : planWithheld(nextDisplay.data) ? kept : nextDisplay;
+      if (retained && clearDisplay === retained && savingsDisplay) {
+        const prior = kept?.householdAccountId === retained.householdAccountId ? kept.savingsDisplay : null;
+        retained.savingsDisplay = lastKnownSavingsDisplay(prior, savingsDisplay, retained.checkedAt);
+      }
       let cardActivity = kept && (!retained || retained.householdAccountId === slot.cardActivity?.householdAccountId)
         ? slot.cardActivity : null;
       if (retained && !planWithheld(retained.data)) cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
