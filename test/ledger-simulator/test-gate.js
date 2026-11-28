@@ -184,10 +184,9 @@ test('the checked-in known-failure ledger is valid and names a clearing item for
   const real = loadLedger(path.join(__dirname, 'known-failures.json'));
   assert.deepEqual(real.run, { mode: 'advisory', seeds: [73], days: 7 });
   for (const e of real.entries) assert.ok(e.clearedBy.ref.length > 10, e.id);
-  // The six consensus causes are each recorded at least once.
-  const causes = new Set(real.entries.map((e) => e.cause));
-  for (const c of ['topup', 'line-payment', 'equal-card', 'bill', 'shopping', 'false-minimum'])
-    assert.ok(causes.has(c), 'consensus cause not recorded: ' + c);
+  // No check here that particular causes stay recorded: a fixed cause must be
+  // removable, and whether the sample still reproduces each entry is the
+  // gate's own STALE check against the real run.
   assert.equal(new Set(real.entries.map(keyOf)).size, real.entries.length);
 });
 
