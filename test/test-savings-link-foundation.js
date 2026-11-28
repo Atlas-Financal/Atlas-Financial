@@ -324,23 +324,27 @@ for (const mutate of [
     { ...transfer.opts, currentPeriodActuals: transferPacket, debts: [] });
   assert.equal(transferView.savingsFunding.rows.find(row => row.savingsLinks).savingsLinks.evidence[0].reason, 'nonconsumption',
     'the detail must preserve the reason a matched transfer remains unresolved');
-  // A4b: withheld evidence is Unknown for exactly the items it touches,
-  // never a guess and never zero; the known pool stays visible.
-  for (const [mutate, kind, unknown] of [
-    [x => { x.payload.transactions = [raw({ is_pending: true })]; }, 'savings-item', ['near@2026-10-21']],
-    [x => { x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28'); }, 'unclassified', ['near@2026-10-21', 'far@2026-10-28']],
-    [x => { x.payload.transactions = [raw({ kind: 'transfer' })]; }, 'transfer', ['near@2026-10-21']],
-    // Atlas P1 on 4d90a156: an unconfirmed anchor resolves no link, so the
-    // item the configured links name has Unknown P/U; its need and every
-    // dependent share are withheld (not a precise allocation), and the
-    // purchase stays a household row.
-    [x => { x.map.savingsLinks.anchorRevision = 2; }, 'unclassified', ['near@2026-10-21']],
+  // Spending can follow one exact tag while unresolved settlement still
+  // withholds the need and dependent share for each item it touches.
+  const near = 'near@2026-10-21';
+  const far = 'far@2026-10-28';
+  for (const [mutate, kind, occurrenceKey, unknown] of [
+    [x => { x.payload.transactions = [raw({ is_pending: true })]; }, 'savings-item', near, [near]],
+    [x => { x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28'); }, 'savings-item', far, [near, far]],
+    [x => { x.payload.transactions = [raw({ kind: 'transfer' })]; }, 'transfer', null, [near]],
+    [x => { x.map.savingsLinks.anchorRevision = 2; }, 'savings-item', near, [near]],
+    [x => {
+      x.map.savingsLinks.anchorRevision = 2;
+      x.payload.transactions = [raw({ tag_ids: [] })];
+    }, 'unclassified', null, [near]],
   ]) {
     const candidate = fixture(); mutate(candidate);
     const packet = observe(candidate);
     const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: [] });
-    assert.equal(F.classifyCurrentPeriodTransaction(packet.transactions.find(t => t.id === 'tx-1'), candidate.plan,
-      { packet, currentPeriodActuals: packet }).kind, kind, 'membership only for resolved attribution: ' + kind);
+    const spending = F.classifyCurrentPeriodTransaction(packet.transactions.find(t => t.id === 'tx-1'), candidate.plan,
+      { packet, currentPeriodActuals: packet });
+    assert.deepEqual([spending.kind, spending.occurrenceKey ?? null], [kind, occurrenceKey],
+      'Budget assigns one spending owner independently of settlement');
     assert.deepEqual(view.savingsFunding.unresolved.map(i => [i.key, i.needed]), unknown.map(key => [key, null]),
       'the touched items are Unknown: ' + unknown.join(', '));
     assert.equal(view.savingsFunding.backing.status, 'unavailable', 'no allocation is guessed around an Unknown need');
