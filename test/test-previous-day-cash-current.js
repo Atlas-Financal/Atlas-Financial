@@ -1,0 +1,278 @@
+'use strict';
+// OD-068 (Dale, direct, 2026-11-28; #821 7244263113): Lunch Money gives one bank
+// update a day, so a complete, coherent required-cash cohort dated TODAY or the
+// PREVIOUS household day (America/Vancouver) is current. Anything older, mixed,
+// future, unknown or conflicting, or with unreadable required coverage, still
+// fails closed. An older balance is not proof that a debit seen after it was
+// reflected, so such a debit is counted once from the schedule or the cohort is
+// not called current.
+//
+// Invented household only (test/fixtures/budget-surface-data.js). No data.json,
+// credential, provider write or network beyond the repository's loopback fake.
+// Every expected figure below is calculated by hand from the invented inputs,
+// not read back from the function under test.
+//
+// Invented world: bills account 1,215, spending account 160, savings 0 (balances
+// dated Aug 19 unless stated). A monthly Rent bill of 500 is due Aug 20 from the
+// bills account. No other scheduled cash event falls on Aug 19-21 (the hydro
+// bill is removed from the invented plan; the card minimum is Aug 22).
+//   cash on hand            1,215 + 160                = 1,375
+//   rent still due Aug 20   1,375 - 500                =   875   (counted ONCE)
+//   rent wrongly treated as already in the balance     = 1,375   (a missing obligation)
+//   rent counted again after it posted                 =   375   (a duplicate)
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.join(__dirname, '..');
+const Fixture = require('./fixtures/budget-surface-data');
+
+// The repository identity file carries household payee patterns. The live path
+// reads it by path; substitute invented rules in memory only (nothing is written).
+const IDENTITY = path.join(root, 'docs', 'connectivity', 'transaction-identity.json');
+const realRead = fs.readFileSync;
+const identity = { schema: 'atlas-provider-transaction-identity/v1', billPaymentPayees: [], rules: [
+  { eventId: 'payroll', payeePattern: 'Synthetic payroll', atlasAccountId: 'chequing-a', direction: 'credit' },
+  { eventId: 'mortgage', payeePattern: 'Synthetic mortgage', atlasAccountId: 'chequing-a', direction: 'debit' },
+  { eventId: 'rent', payeePattern: 'Synthetic landlord', atlasAccountId: 'chequing-a', direction: 'debit' },
+] };
+fs.readFileSync = function(file, ...args) {
+  if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(identity);
+  return realRead.call(this, file, ...args);
+};
+const threads = require('node:worker_threads');
+const RealWorker = threads.Worker, exits = [];
+threads.Worker = class extends RealWorker {
+  constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+};
+const helpers = require('./test-server-observation-memory');
+const Live = require('../scripts/live-plan');
+const Memory = require('../scripts/server-observation-memory');
+const F = require('../public/forecast');
+
+const originalLog = console.log, originalError = console.error;
+let checks = 0;
+const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
+const quiet = async fn => { console.error = console.log = () => {};
+  try { return await fn(); } finally { console.error = originalError; console.log = originalLog; } };
+
+const env = { ATLAS_LIVE_OVERLAY: 'live', LUNCHMONEY_ACCESS_TOKEN: 'SYNTHETIC-CREDENTIAL-CANARY',
+  ATLAS_LUNCHMONEY_API_BASE: 'http://127.0.0.1:9/v2',
+  ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...Fixture.map, scope: 'live' }) };
+const canonical = () => {
+  const data = Fixture.canonical();
+  // Keep the invented walk to the one payment under test (no other unpaid scheduled bill).
+  data.plan.bills = data.plan.bills.filter(row => row.id !== 'hydro');
+  data.plan.bills.push({ id: 'rent', label: 'Rent', frequency: 'monthly', day: 20, amount: 500,
+    confidence: 'confirmed', payingAccount: 'chequing-a' });
+  return data;
+};
+const REQUEST = '2026-08-20T18:00:00.000Z';            // Aug 20, 11:00 a.m. Pacific
+const SYNC = '2026-08-19T17:55:00.000Z';               // Aug 19, 10:55 a.m. Pacific
+const tx = (id, account, date, amount, payee, extra = {}) => ({ id, account_id: account, date, amount, currency: 'cad',
+  payee, category_id: 16, is_pending: false, status: 'cleared', ...extra });
+function payload({ at = REQUEST, sync = SYNC, balances, mutate } = {}) {
+  const p = { ...Fixture.payload(), tags: [], fetchedAt: at };
+  p.accounts = p.accounts.map(a => ({ ...a, balance_last_update: sync, updated_at: sync }));
+  if (balances) balances.forEach((value, i) => { p.accounts[i] = { ...p.accounts[i], ...(typeof value === 'object' ? value : { balance: value }) }; });
+  if (mutate) mutate(p);
+  return p;
+}
+// One evaluation through the real server entry, from source inputs (a cold read).
+async function evaluate(p, data = canonical()) {
+  let check = null;
+  const served = await quiet(() => Live.applyForServer(data, env, { evidence: { schema: Memory.SCHEMA, payload: p },
+    onObservation: value => { check = value; } }));
+  check = check || { qualified: false }; // a refused read reports no observation
+  return { data: served, check, current: check.qualified === true && Memory.completeTransactionCohort(served) };
+}
+const cash = r => r.data.plan.startingCash.breakdown.filter(row => row.id === 'chequing-a' || row.id === 'chequing-b')
+  .reduce((sum, row) => sum + row.value, 0);
+// Cash at the end of Aug 21 as Forecast walks it from the served opening: the
+// independent check against the hand figures above (no variable spending).
+const endCash = r => F.simulate(r.data.plan, r.data.meta.asOf, { horizonDays: r.data.meta.asOf === '2026-08-19' ? 3 : 2, weeklyVariable: 0 }).ending;
+const rentOccurrences = r => F.expandEvents(r.data.plan, '2026-08-19', '2026-08-21', {}).filter(e => e.id === 'rent').length;
+const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter(e => e.id === 'rent').length;
+
+(async () => {
+  // 1. A coherent previous-day cohort is current; evidence dates stay actual.
+  const base = await evaluate(payload());
+  eq([base.current, base.data.liveOverlay.applied, base.data.meta.asOf, base.data.liveOverlay.retainedRefresh],
+    [true, true, '2026-08-19', undefined], 'a coherent previous-day cohort is a current check, dated on its actual day');
+  eq([base.data.liveOverlay.effectiveAsOf, base.data.liveOverlay.observedAsOf], ['2026-08-19', '2026-08-19'],
+    'the evidence date is the bank date, never promoted to today');
+  eq(base.data.refreshTrust.observedAsOf, '2026-08-19', 'the refresh-trust packet keeps the actual date');
+  const own = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z' }));
+  eq([own.current, own.data.meta.asOf], [true, '2026-08-20'], 'control: a cohort dated today is current on today');
+  eq(cash(base), 1375, 'cash on hand is the provider balances 1,215 + 160 (hand)');
+
+  // 2. Midnight / time-zone boundary: the HOUSEHOLD date decides, never the UTC date.
+  //    Aug 19 23:59:59 Pacific is 06:59:59Z on Aug 20 (the request's own UTC date).
+  const boundary = [
+    ['one second before Pacific midnight, request Aug 20 (UTC dates equal)', '2026-08-20T06:59:59.000Z', REQUEST, true, '2026-08-19'],
+    ['Pacific midnight itself is today', '2026-08-20T07:00:00.000Z', REQUEST, true, '2026-08-20'],
+    ['one second before the previous Pacific midnight is two days old', '2026-08-19T06:59:59.000Z', REQUEST, false, '2026-08-18'],
+    ['yesterday at request time Aug 20 23:59:59 Pacific', SYNC, '2026-08-21T06:59:59.000Z', true, '2026-08-19'],
+    ['the same balance when the request crosses Pacific midnight (day rollover)', SYNC, '2026-08-21T07:00:00.000Z', false, '2026-08-19'],
+  ];
+  for (const [label, sync, at, expectCurrent, expectAsOf] of boundary) {
+    const r = await evaluate(payload({ at, sync }));
+    eq([r.current, r.data.meta.asOf], [expectCurrent, expectAsOf], label);
+    if (!expectCurrent) eq([r.check.qualified, r.data.liveOverlay.retainedRefresh?.attempt?.reason],
+      [false, 'stale-live-cash-evidence'], label + ': the incumbent dated, never-current view');
+  }
+
+  // 3. Mixed siblings, older, future, unknown and conflicting cohorts stay refused.
+  const refused = {
+    'a lagging sibling (bills today, spending yesterday)': payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }),
+    'a sibling dated yesterday while another is the day before': payload({ mutate: p => { p.accounts[1].balance_last_update = '2026-08-18T17:55:00.000Z'; } }),
+    'required savings older than yesterday': payload({ mutate: p => { p.accounts[2].balance_last_update = '2026-08-18T17:55:00.000Z'; } }),
+    'a future balance date': payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-21T17:55:00.000Z'; } }),
+    'an unknown balance': payload({ mutate: p => { p.accounts[1].balance = null; } }),
+    'an undated balance': payload({ mutate: p => { p.accounts[1].balance_last_update = null; } }),
+    'a date-only balance (no instant to time it)': payload({ mutate: p => { p.accounts.forEach(a => { a.balance_last_update = '2026-08-19'; }); } }),
+  };
+  for (const [label, p] of Object.entries(refused)) {
+    const r = await evaluate(p);
+    eq([r.current, r.check.qualified, r.data.liveOverlay.applied === false || !!r.data.liveOverlay.retainedRefresh],
+      [false, false, true], 'still refused (no current check, no current-looking view): ' + label);
+  }
+  // Both siblings yesterday but one of them also has a second conflicting balance row: ambiguous evidence.
+  const duplicate = await evaluate(payload({ mutate: p => { p.accounts.push({ ...p.accounts[0], id: 1001 }); } }));
+  eq(duplicate.current, false, 'a duplicated required account is not a coherent cohort');
+
+  // 4. A payment not yet reflected in the older balance is counted once.
+  //    (a) nothing seen yet: rent (due Aug 20) is still due.
+  eq([rentOccurrences(base), rentRepresented(base), endCash(base)], [1, 0, 875],
+    'rent due after the balance is still due once: 1,375 - 500 = 875 (not 1,375, a missing obligation)');
+  //    (b) its posted copy dated Aug 20 is linked by identity: current, and still counted once.
+  const landlord = (id, extra) => tx(id, 1001, '2026-08-20', 500, 'Synthetic landlord', extra);
+  const posted = await evaluate(payload({ mutate: p => { p.transactions.push(landlord(93001)); } }));
+  eq([posted.current, posted.data.meta.asOf, cash(posted)], [true, '2026-08-19', 1375],
+    'a posted rent copy after the balance is linked, so the cohort is current and the balance is unchanged');
+  eq([rentOccurrences(posted), rentRepresented(posted), endCash(posted)], [1, 0, 875],
+    'the posted copy is not read into the older balance: rent counted once (875), never twice (375) or lost (1,375)');
+  //    (c) the next bank sync includes it: the own-day path represents it and the same total results.
+  const synced = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z', balances: [715],
+    mutate: p => { p.transactions.push(landlord(93001)); } }));
+  eq([synced.current, synced.data.meta.asOf, cash(synced), rentRepresented(synced)], [true, '2026-08-20', 715 + 160, 1],
+    'after the sync: balance 715, rent represented as posted');
+  eq(endCash(synced), 875, 'cash is conserved across the sync: 715 + 160 = 875 whether or not the bank has posted rent');
+
+  // 5. Pending-to-posted handoff: one payment, never two.
+  const pendingOnly = await evaluate(payload({ mutate: p => { p.transactions.push(landlord(93010, { is_pending: true, status: 'pending' })); } }));
+  eq([pendingOnly.current, pendingOnly.check.qualified], [false, false],
+    'a pending debit after the balance is unproved, so the cohort is not called current');
+  eq([rentOccurrences(pendingOnly), endCash(pendingOnly)], [1, 875], 'the dated view still counts rent once');
+  const handoff = await evaluate(payload({ mutate: p => {
+    p.transactions.push(landlord(93010, { is_pending: true, status: 'pending' }));
+    p.transactions.push(landlord(93011, { pending_transaction_id: 93010 })); } }));
+  eq([handoff.current, handoff.data.meta.asOf, rentOccurrences(handoff), rentRepresented(handoff), endCash(handoff)],
+    [true, '2026-08-19', 1, 0, 875], 'pending original plus its linked posted copy: current, one payment, counted once (875)');
+
+  // 6. A distinct debit after the balance is never assumed away.
+  const distinctRows = {
+    'a posted debit on the bills account': tx(93020, 1001, '2026-08-20', 40, 'Synthetic shop'),
+    'a pending debit on the spending account': tx(93021, 1002, '2026-08-20', 12, 'Synthetic cafe', { is_pending: true, status: 'pending' }),
+    'a card purchase': tx(93022, 2001, '2026-08-20', 25, 'Synthetic store'),
+    'an unlinked credit': tx(93023, 1001, '2026-08-20', -30, 'Synthetic refund'),
+    'a row with no usable date': tx(93024, 1002, null, 9, 'Synthetic undated'),
+  };
+  for (const [label, row] of Object.entries(distinctRows)) {
+    const r = await evaluate(payload({ mutate: p => { p.transactions.push(row); } }));
+    // A row the observer cannot read at all fails the whole read closed; every other row leaves the dated view.
+    eq([r.current, r.check.qualified, r.data.liveOverlay.retainedRefresh?.attempt?.reason || (r.data.liveOverlay.applied === false ? 'refused' : null)],
+      [false, false, row.date == null ? 'refused' : 'stale-live-cash-evidence'], label + ' after the balance: not current (unproved)');
+  }
+  const same = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93030, 1001, '2026-08-19', 40, 'Synthetic shop')); } }));
+  eq(same.current, true, 'control: a debit dated the balance day is inside the evidence day and does not hold the cohort');
+  // The linked rent copy plus a distinct debit: the distinct debit still holds it.
+  const both = await evaluate(payload({ mutate: p => { p.transactions.push(landlord(93001), tx(93020, 1001, '2026-08-20', 40, 'Synthetic shop')); } }));
+  eq(both.current, false, 'a linked copy does not excuse a distinct debit beside it');
+
+  // 7. Independent qualifications are unchanged: the same defect refuses a
+  //    previous-day cohort exactly as it does a cohort dated today.
+  const defects = {
+    'truncated posted window': p => { p.transactionWindow = { ...p.transactionWindow, hasMore: true, truncated: true, complete: false }; },
+    'incomplete pending coverage': p => { p.pendingCoverage = { complete: false, basis: 'is_pending-unbounded', hasMore: true, truncated: true }; },
+    'an account in error': p => { p.accounts[3].status = 'error'; },
+  };
+  for (const [label, mutate] of Object.entries(defects)) {
+    const previous = await evaluate(payload({ mutate }));
+    const today = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z', mutate }));
+    eq([previous.current, today.current], [false, false], label + ': neither cohort is a complete current one');
+    eq(previous.check.qualified && !today.check.qualified, false, label + ': a previous-day cohort is never more qualified than the same cohort dated today');
+    eq(previous.current, false, label + ': never served as a complete current cohort');
+  }
+
+  // 8. Cold and warm: the cohort is source-qualified, retained and replayed like any current one.
+  const coldPayload = payload();
+  const cold = await evaluate(coldPayload);
+  const sourceInputs = Memory.sourceInputs(coldPayload);
+  const warmA = await evaluate(sourceInputs), warmB = await evaluate(Memory.sourceInputs(sourceInputs));
+  eq(warmA.data, cold.data, 'warm replay of the retained source inputs serves the identical current document');
+  eq(warmB.data, cold.data, 'a second replay is identical too');
+  eq([cold.current, warmA.current, warmB.current], [true, true, true], 'cold and warm are both current');
+
+  // 9. Recovery: the next sync, or a corrected cohort, returns to ordinary current at once.
+  const mixed = await evaluate(payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }));
+  const recovered = await evaluate(payload({ at: '2026-08-20T19:00:00.000Z', sync: '2026-08-20T18:30:00.000Z' }));
+  eq([mixed.current, recovered.current, recovered.data.meta.asOf], [false, true, '2026-08-20'],
+    'a mixed cohort is held; once every account has synced the same day it is current again');
+
+  // 10. The real server path: provider read in a worker, retained process memory,
+  //     replay, restart, day rollover and recovery (a cold and a warm process).
+  const PROVIDER_GETS = 11;
+  const mock = await helpers.provider({ accountId: 501 });
+  const serverEnv = helpers.environment(mock.base), realNow = Date.now;
+  let now = REQUEST; Date.now = () => Date.parse(now);
+  const freshProcess = () => {
+    for (const key of Object.keys(require.cache)) {
+      if (/scripts[\\/](server-live-refresh|server-observation-memory)\.js$/.test(key)) delete require.cache[key];
+    }
+    return require('../scripts/server-live-refresh');
+  };
+  const serve = async (Refresh, answer, at, options = {}) => {
+    const { clockAt = at, ...rest } = options;
+    now = clockAt; mock.payload(answer); let check = null; const before = mock.calls.length;
+    try {
+      const data = await quiet(() => Refresh.serve(canonical(), { ...serverEnv, ATLAS_LIVE_OVERLAY_NOW: at }, { ...rest, onCheck(value) { check = value; } }));
+      await Promise.all(exits);
+      return { data, check, calls: mock.calls.length - before };
+    } catch (error) { await Promise.all(exits); return { error: error.code || error.message, calls: mock.calls.length - before }; }
+  };
+  // Fixed context: the environment (and so the controller's context key) stays put; only the controller clock moves, as in production.
+  const serveFixed = (Refresh, answer, clockAt, pinnedAt, options = {}) => serve(Refresh, answer, pinnedAt, { ...options, clockAt });
+  const chequing = r => r.data.plan.startingCash.breakdown.filter(row => row.id === 'chequing-a' || row.id === 'chequing-b').reduce((n, row) => n + row.value, 0);
+  const noAttempt = data => { const d = structuredClone(data); delete d.refreshTrust; if (d.liveOverlay.retainedRefresh) delete d.liveOverlay.retainedRefresh.attempt; return d; };
+  try {
+    const Warm = freshProcess();
+    const cold = await serve(Warm, payload(), REQUEST, { preferObservation: true });
+    eq([cold.calls, cold.check.qualified, cold.data.meta.asOf, cold.data.liveOverlay.retainedRefresh, chequing(cold)],
+      [PROVIDER_GETS, true, '2026-08-19', undefined, 1375], 'cold process: one provider read, a current check dated on the bank day, balances 1,215 + 160');
+    const warm = await serveFixed(Warm, payload(), '2026-08-20T18:05:00.000Z', REQUEST, { preferObservation: true });
+    eq([warm.calls, warm.check.source, warm.check.qualified, warm.data.meta.asOf], [0, 'memory', true, '2026-08-19'],
+      'warm process: the retained cohort is replayed with no provider request, still current on its bank day');
+    eq(noAttempt(warm.data), noAttempt(cold.data), 'warm replay serves the same document as the cold read');
+    const restarted = await serveFixed(freshProcess(), payload(), '2026-08-20T18:10:00.000Z', REQUEST, { preferObservation: true });
+    eq([restarted.calls, restarted.check.qualified], [PROVIDER_GETS, true], 'a restart reads the provider again and is current');
+    eq(noAttempt(restarted.data), noAttempt(cold.data), 'cold, warm and restarted processes show one document');
+    // Day rollover: the same bank answer is two household days old at Pacific midnight.
+    const rolled = await serve(Warm, payload(), '2026-08-21T07:00:00.000Z', { preferObservation: true });
+    eq([rolled.calls, rolled.check.qualified, rolled.data.meta.asOf, rolled.data.liveOverlay.retainedRefresh?.attempt?.reason],
+      [PROVIDER_GETS, false, '2026-08-19', 'stale-live-cash-evidence'], 'day rollover: retained evidence is not replayed; two days old is the incumbent dated view');
+    const justBefore = await serve(freshProcess(), payload(), '2026-08-21T06:59:59.000Z', { preferObservation: true });
+    eq([justBefore.check.qualified, justBefore.data.meta.asOf], [true, '2026-08-19'], 'one second before Pacific midnight the same answer is still current');
+    // Recovery: the next sync (every account dated the new day) is an ordinary current read.
+    const recovered = await serve(Warm, payload({ at: '2026-08-21T18:00:00.000Z', sync: '2026-08-21T17:55:00.000Z' }), '2026-08-21T18:00:00.000Z', { preferObservation: true });
+    eq([recovered.check.qualified, recovered.data.meta.asOf, recovered.data.liveOverlay.retainedRefresh], [true, '2026-08-21', undefined],
+      'recovery: after the next daily sync the cohort is current on the new day');
+    // A mixed cohort is held on the real path too, and a corrected one recovers.
+    const mixedAnswer = payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } });
+    const mixedServed = await serve(freshProcess(), mixedAnswer, REQUEST, { preferObservation: true });
+    eq(!!mixedServed.error || mixedServed.data.liveOverlay.operatingPlan === 'unavailable', true, 'a mixed-date cohort is refused on the served path');
+    const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });
+    eq(fixed.check.qualified, true, 'the corrected cohort is current at once');
+  } finally { Date.now = realNow; await mock.close(); threads.Worker = RealWorker; }
+
+  console.log('PASS previous-day cash current (OD-068): ' + checks + ' checks; boundary, mixed cohorts, one payment counted once, distinct debits held');
+})().catch(error => { console.error(error); process.exitCode = 1; });

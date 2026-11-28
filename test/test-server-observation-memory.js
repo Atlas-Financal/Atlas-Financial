@@ -392,12 +392,22 @@ if (require.main === module) (async () => {
     let rolledCheck = null;
     const rolled = await Refresh.serve(canonical, { ...dayEnv, ATLAS_LIVE_OVERLAY_NOW: now }, { preferObservation: true, onCheck(value) { rolledCheck = value; } }); await drain();
     check(mock.calls.length - midnightCount, PROVIDER_GETS, 'Pacific midnight/payday starts live acquisition');
-    // OD-2 (#821): prior-day cash is shown as the dated view of its own day,
-    // never as a new-day financial verdict or a current check.
-    check(rolled.meta.asOf, '2026-08-27', 'prior-day cash stays dated on its own evidence day');
-    check(rolledCheck && rolledCheck.qualified, false, 'prior-day cash cannot become a new-day financial verdict');
-    check(rolled.liveOverlay.retainedRefresh?.attempt?.reason, 'stale-live-cash-evidence', 'new-day view is labelled as a dated plan');
-    check(rolled.liveOverlay.operatingPlan !== Live.OPERATING_PLAN_UNAVAILABLE, true, 'dated view of valid evidence is not blanked');
+    // OD-068 (Dale, 2026-11-28): a cohort dated the previous household day is
+    // current. This balance is one second before Pacific midnight (Aug 27), the
+    // request is the first second of Aug 28 (a different UTC instant day too):
+    // the household date, not the UTC date, decides.
+    check(rolled.meta.asOf, '2026-08-27', 'the previous-day cohort keeps its own actual evidence date');
+    check(rolledCheck && rolledCheck.qualified, true, 'a coherent previous-day cohort is a current check');
+    check(rolled.liveOverlay.retainedRefresh, undefined, 'a previous-day current cohort is not labelled a dated plan');
+    check(rolled.liveOverlay.operatingPlan !== Live.OPERATING_PLAN_UNAVAILABLE, true, 'previous-day current evidence is not blanked');
+    // One household day later the same evidence is two days old: the incumbent
+    // dated view, never a current check (OD-2).
+    now = '2026-08-29T07:00:00.000Z';
+    let agedCheck = null;
+    const aged = await Refresh.serve(canonical, { ...dayEnv, ATLAS_LIVE_OVERLAY_NOW: now }, { preferObservation: true, onCheck(value) { agedCheck = value; } }); await drain();
+    check(aged.meta.asOf, '2026-08-27', 'two-day-old cash stays dated on its own evidence day');
+    check(agedCheck && agedCheck.qualified, false, 'two-day-old cash is never a current check');
+    check(aged.liveOverlay.retainedRefresh?.attempt?.reason, 'stale-live-cash-evidence', 'two-day-old cash is labelled as a dated plan');
     for (const [before, after] of [['2026-11-01T08:59:59.000Z','2026-11-01T09:00:00.000Z'],
       ['2027-03-14T09:59:59.000Z','2027-03-14T10:00:00.000Z']]) {
       now = before; const dstPayload = { ...Fixture.payload(), tags: [] }; dstPayload.accounts.forEach(row => { row.updated_at = before; row.balance_last_update = before; }); mock.payload(dstPayload);
@@ -780,8 +790,14 @@ if (require.main === module) (async () => {
       let rolledCheck = null;
       const rolled = await Refresh.serve(canonical, { ...dayEnv, ATLAS_LIVE_OVERLAY_NOW: now }, { preferObservation: true, onCheck(value) { rolledCheck = value; } }); await drain();
       check(mock.calls.length - dayCount, PROVIDER_GETS, 'day rollover still invalidates retained evidence');
-      check(rolledCheck && rolledCheck.qualified, false, 'prior-day retained cash cannot become a new-day verdict');
-      check(rolled.meta.asOf, '2026-08-27', 'prior-day retained cash keeps its own evidence day');
+      // OD-068: retained evidence is never replayed across the rollover (the provider is asked again),
+      // and a coherent previous-day answer is current on its own actual evidence day.
+      check(rolledCheck && rolledCheck.qualified, true, 'a coherent previous-day answer is a current check after rollover');
+      check(rolled.meta.asOf, '2026-08-27', 'prior-day cash keeps its own evidence day');
+      now = '2026-08-29T07:00:00.000Z';
+      let agedCheck = null;
+      await Refresh.serve(canonical, { ...dayEnv, ATLAS_LIVE_OVERLAY_NOW: now }, { preferObservation: true, onCheck(value) { agedCheck = value; } }); await drain();
+      check(agedCheck && agedCheck.qualified, false, 'two-day-old cash cannot become a new-day verdict');
       now = CLOCK; mock.payload({ ...Fixture.payload(), tags: [] });
       await Refresh.serve(canonical, env); await drain();
     }
