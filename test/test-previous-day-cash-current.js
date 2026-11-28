@@ -240,6 +240,45 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq(previous.current, false, label + ': never served as a complete current cohort');
   }
 
+  // 7b. The posted window is evidence too (review finding, supported replay input). The cash
+  //     evidence is Aug 19 and the request Aug 20. The absence of newer rows means something
+  //     only if the ORIGINAL complete window reaches the request day; narrowing it to the
+  //     evidence day must never claim coverage the source did not read.
+  const windowed = (patch, at = REQUEST) => payload({ at, mutate: p => { p.transactionWindow = { ...p.transactionWindow, ...patch }; } });
+  const coveredThrough = r => r.data.liveOverlay.currentPeriodActuals?.coverageThrough || null;
+  for (const [label, patch, expectedThrough] of [
+    ['a window that ends Aug 18, before the evidence day', { endDate: '2026-08-18' }, '2026-08-18'],
+    ['a window that ends Aug 19, the evidence day, with no read of Aug 20', { endDate: '2026-08-19' }, '2026-08-19'],
+  ]) {
+    const r = await evaluate(windowed(patch));
+    eq([r.current, r.check.qualified, r.data.liveOverlay.retainedRefresh?.attempt?.reason], [false, false, 'stale-live-cash-evidence'],
+      label + ': the previous-day cohort is not current');
+    eq(coveredThrough(r) <= expectedThrough, true, label + ': a dated view never claims coverage past the source (' + coveredThrough(r) + ')');
+  }
+  for (const [label, patch] of [
+    ['a window through the request day (Aug 20)', {}],
+    ['a window past the request day (Aug 21)', { endDate: '2026-08-21' }],
+  ]) {
+    const r = await evaluate(windowed(patch));
+    eq([r.current, r.data.meta.asOf], [true, '2026-08-19'], 'control: ' + label + ' is current');
+  }
+  for (const [label, patch] of [
+    ['a window that starts after the evidence day', { startDate: '2026-08-20' }],
+    ['an incomplete window', { complete: false }],
+    ['a window with more rows', { hasMore: true }],
+    ['a truncated window', { truncated: true }],
+    ['a window with no end date', { endDate: null }],
+    ['a window with an unreadable end date', { endDate: 'yesterday' }],
+  ]) {
+    const r = await evaluate(windowed(patch));
+    eq([r.current, r.check.qualified], [false, false], label + ': not a complete read of the evidence and request days, so not current');
+  }
+  // The same window facts never move a cohort dated today: current-day qualification is unchanged.
+  const todayShort = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z', mutate: p => { p.transactionWindow = { ...p.transactionWindow, endDate: '2026-08-19' }; } }));
+  const todayLong = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z' }));
+  eq([todayLong.current, todayLong.data.meta.asOf], [true, '2026-08-20'], 'control: a cohort dated today with a full window is current on today');
+  eq(todayShort.data.meta.asOf, '2026-08-20', 'a cohort dated today is judged exactly as before (this change does not touch current-day qualification)');
+
   // 8. Cold and warm: the cohort is source-qualified, retained and replayed like any current one.
   const coldPayload = payload();
   const cold = await evaluate(coldPayload);

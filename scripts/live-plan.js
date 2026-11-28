@@ -1964,6 +1964,22 @@ function cashEvidenceInstant(canonical, report, payload, accountMap) {
   return evidence && evidence.day < liveAsOfFrom(report, null) ? evidence : null;
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+function sourceWindowEndsBefore(payload, day) {
+  const end = payload && payload.transactionWindow && payload.transactionWindow.endDate;
+  return typeof end === 'string' && ISO_DAY.test(end) && end < day;
+}
+// OD-068: the original posted window must be complete and span BOTH the
+// evidence day and the request day before the absence of newer rows can mean
+// anything. A replay or a hand-built source whose window stops earlier (or
+// starts later) is not proof of what happened since the balance.
+function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) {
+  const window = payload && payload.transactionWindow;
+  return !!window && window.complete === true && window.hasMore !== true && window.truncated !== true
+    && typeof window.startDate === 'string' && ISO_DAY.test(window.startDate) && window.startDate <= evidenceDay
+    && typeof window.endDate === 'string' && ISO_DAY.test(window.endDate) && window.endDate >= requestDay;
+}
+
 // The one evaluation of the provider's answer as of its own evidence day.
 // Shared by the display-only dated view (OD-2) and the previous-day current
 // view (OD-068), so both read the same observer, overlay and Forecast.
@@ -1972,7 +1988,10 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
       .filter(tx => !(tx && typeof tx.date === 'string' && tx.date.slice(0, 10) > evidence.day)),
-    transactionWindow: { ...payload.transactionWindow, endDate: evidence.day } };
+    // Narrowing never extends the source: a window that already ends before the
+    // evidence day keeps its own end, so no coverage is claimed past what was read.
+    transactionWindow: { ...payload.transactionWindow, endDate: sourceWindowEndsBefore(payload, evidence.day)
+      ? payload.transactionWindow.endDate : evidence.day } };
   const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, undefined, provedPayerReceipts);
   const data = applyObservedOverlay(canonical, datedReport, OA.createRefreshEvaluation());
   if (data.liveOverlay?.applied !== true || datedReport.observationReceipt?.readyForReconciliation !== true
@@ -2115,6 +2134,7 @@ function previousDayCurrentView(canonical, payload, accountMap, report, provedPa
   const requestDay = liveAsOfFrom(report, null);
   const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
   if (!requestDay || !evidence || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
+  if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
   const after = activityAfterEvidence(report, payload, evidence.day);
   if (after.unlinked) return null;
   const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence);
