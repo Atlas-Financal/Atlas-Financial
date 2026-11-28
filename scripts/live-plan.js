@@ -1983,7 +1983,7 @@ function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) 
 // The one evaluation of the provider's answer as of its own evidence day.
 // Shared by the display-only dated view (OD-2) and the previous-day current
 // view (OD-068), so both read the same observer, overlay and Forecast.
-function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence) {
+function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts) {
   const dated = { ...payload, fetchedAt: evidence.instant,
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
@@ -1992,7 +1992,9 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
     // evidence day keeps its own end, so no coverage is claimed past what was read.
     transactionWindow: { ...payload.transactionWindow, endDate: sourceWindowEndsBefore(payload, evidence.day)
       ? payload.transactionWindow.endDate : evidence.day } };
-  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, undefined, provedPayerReceipts);
+  // The prior proved posted bill receipts follow the evaluation, so a bill paid before the balance and renamed
+  // since stays paid (the same continuity the full-day read has); never dropped for the dated read.
+  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts);
   const data = applyObservedOverlay(canonical, datedReport, OA.createRefreshEvaluation());
   if (data.liveOverlay?.applied !== true || datedReport.observationReceipt?.readyForReconciliation !== true
     || data.meta?.asOf !== evidence.day) return null;
@@ -2007,10 +2009,10 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
   return { data, datedReport };
 }
 
-function evidenceDayView(canonical, payload, accountMap, report, provedPayerReceipts) {
+function evidenceDayView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts) {
   const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
   if (!evidence) return null;
-  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence);
+  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts);
   if (!evaluated) return null;
   return withLatestCompleteRefresh({ data: evaluated.data, checkedAt: evidence.instant }, { source: 'provider', qualified: false,
     checkedAt: report.fetchedAt || null, attemptedAt: report.fetchedAt || null, reason: 'stale-live-cash-evidence' });
@@ -2050,6 +2052,17 @@ function evidenceCandidateIds(candidate) {
 // cannot settle (a different amount, a grouped or split row, a second row for
 // the occurrence, an occurrence on or before the evidence day, an ambiguous
 // receipt) withholds current qualification.
+// The dated evaluation reads the answer as of the evidence day, so any other mapped
+// balance (a card, a loan, a savings account that is not required) that the bank
+// already updated AFTER that day is a future reading to it: the overlay refuses it
+// and leaves the canonical opening value standing, under an applied overlay. OD-068
+// says one account behind the others is stale, so such a cohort is not current.
+function laterDatedReading(report, evidenceDay) {
+  return ((report && report.observations) || []).some(row => row && row.canonical
+    && (row.canonical.collection === 'cash' || row.canonical.collection === 'debts')
+    && row.fact !== 'pending' && !!liveEvidenceDate(row) && liveEvidenceDate(row) > evidenceDay);
+}
+
 function activityAfterEvidence(report, payload, evidenceDay) {
   const rows = Array.isArray(payload && payload.transactions) ? payload.transactions : [];
   const candidates = ((report && report.representedEventCandidates) || []).filter(Boolean);
@@ -2090,17 +2103,38 @@ function activityAfterEvidence(report, payload, evidenceDay) {
 }
 
 const CASH_EFFECT_EPSILON = 0.005;
+
+// The events Forecast actually walks on the served view: the incumbent recommendation inputs,
+// then the incumbent simulation (represented names omitted, covered card minimums reduced,
+// income and savings adjustments applied). No second schedule is built here.
+function walkedEvents(view, throughDate) {
+  const asOf = view.meta && view.meta.asOf;
+  const overlay = view.liveOverlay || {};
+  const advice = Forecast.recommend(view.plan, asOf, { debts: view.debts, extraFacilities: view.revolvingExtra,
+    currentPeriodActuals: overlay.currentPeriodActuals, operatingPlan: overlay.operatingPlan });
+  const days = Forecast.diffDays(asOf, throughDate) + 1;
+  const sim = Forecast.simulate(view.plan, asOf, { ...((advice && advice.simOptions) || {}), horizonDays: days, weeklyVariable: 0 });
+  return (sim.weeks || []).flatMap(week => week.events || []);
+}
+
+// What the walk takes from household cash for one walked event, or null when it is not a plain
+// household-cash effect this proof can state (a card-paid, reserve-funded or protected event).
+function walkedCashEffect(event) {
+  if (!event || event.kind === 'noncash') return 0;
+  if (event.cardPaid || event.cardPurchaseProtection || event.reserveFunding) return null;
+  if (event.jointCash === false) return 0;
+  return Number(event.amount);
+}
+
 function linkedCashEffectCarried(groups, view, report, evidenceDay) {
   if (!groups.length) return true;
-  const plan = view && view.plan;
-  if (!plan) return false;
+  if (!view || !view.plan) return false;
   const ambiguous = new Set(((report && report.sameDayInboundAmbiguity) || []).map(row => String(row.id) + '@' + String(row.date)));
-  const represented = new Set(((plan.opening && plan.opening.representedEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
-  const notRelied = new Set(((plan.opening && plan.opening.notReliedUponEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
-  // The schedule as the walk reads it, with the plan's own represented names
-  // cleared so a name can never hide the occurrence being proved.
-  const scheduled = schedulePlan(plan);
-  if (scheduled.opening) scheduled.opening = Object.assign({}, scheduled.opening, { representedEvents: [], notReliedUponEvents: [] });
+  const represented = new Set(((view.plan.opening && view.plan.opening.representedEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
+  const notRelied = new Set(((view.plan.opening && view.plan.opening.notReliedUponEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
+  const through = groups.reduce((latest, group) => (group.candidate.date > latest ? group.candidate.date : latest), evidenceDay);
+  let walked;
+  try { walked = walkedEvents(view, through); } catch (_) { return false; }
   for (const { candidate, rows } of groups) {
     const key = String(candidate.id) + '@' + String(candidate.date);
     // Out of the walk (on or before the as-of day), already represented, held or ambiguous.
@@ -2111,16 +2145,16 @@ function linkedCashEffectCarried(groups, view, report, evidenceDay) {
     if (posted.length !== 1 || rows.length > 2) return false;       // a second posted row for the occurrence
     for (const tx of rows) {
       if (tx.is_group === true || tx.is_group_parent === true || tx.has_children === true
-        || tx.parent_id != null || tx.group_parent_id != null) return false;
+        || tx.parent_id != null || tx.group_parent_id != null
+        || tx.split_parent_id != null || tx.is_split_parent === true) return false;
       if (tx.currency != null && String(tx.currency).trim().toLowerCase() !== 'cad') return false;
     }
     const pending = rows.filter(tx => tx !== posted[0]);
     if (pending.some(tx => tx.is_pending !== true) || posted[0].is_pending === true) return false;
-    const events = Forecast.expandEvents(scheduled, candidate.date, candidate.date, {})
-      .filter(event => event && event.id === candidate.id && event.date === candidate.date && event.kind !== 'noncash');
-    if (events.length !== 1) return false;                          // missing or carried more than once
-    const effect = Number(events[0].amount);
-    if (!Number.isFinite(effect) || effect === 0) return false;
+    const events = walked.filter(event => event && event.id === candidate.id && event.date === candidate.date);
+    if (events.length !== 1) return false;                          // not walked, or walked more than once
+    const effect = walkedCashEffect(events[0]);
+    if (effect == null || !Number.isFinite(effect) || Math.abs(effect) <= CASH_EFFECT_EPSILON) return false;
     for (const tx of rows) {
       const debit = Number(tx.amount);                              // Lunch Money: positive is a debit
       if (!Number.isFinite(debit) || (debit > 0) !== (effect < 0)) return false;
@@ -2130,14 +2164,15 @@ function linkedCashEffectCarried(groups, view, report, evidenceDay) {
   return true;
 }
 
-function previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts) {
+function previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts) {
   const requestDay = liveAsOfFrom(report, null);
   const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
   if (!requestDay || !evidence || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
   if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
   const after = activityAfterEvidence(report, payload, evidence.day);
   if (after.unlinked) return null;
-  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence);
+  if (laterDatedReading(report, evidence.day)) return null;
+  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts);
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
   if (!linkedCashEffectCarried(after.groups, evaluated.data, report, evidence.day)) return null;
   return { data: evaluated.data, report: evaluated.datedReport };
@@ -2146,11 +2181,11 @@ function previousDayCurrentView(canonical, payload, accountMap, report, provedPa
 // One evaluation of an observation, used by the first read and by its replay
 // check, so both reach the same answer: the incumbent overlay, or, when it is
 // refused only for a previous-day cash cohort, the previous-day current view.
-function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts) {
+function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts, postedBillReceipts) {
   const data = applyObservedOverlay(canonical, report, operatingEvaluation);
   if (data.liveOverlay?.applied !== true && data.liveOverlay?.reason === 'stale-live-cash-evidence') {
     let view = null;
-    try { view = previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts); }
+    try { view = previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts); }
     catch (_) { view = null; }
     if (view) return { data: view.data, report: view.report, previousDay: true };
   }
@@ -2190,7 +2225,7 @@ async function applyForServer(canonical, env, options) {
       canonical, payload, accountMap, noteCoverage, receipts, priorProofs));
     const operatingEvaluation = OA.createRefreshEvaluation();
     const first = StageTiming.sync('overlayMs', () => evaluateObservation(
-      canonical, payload, accountMap, report, operatingEvaluation, priorProofs));
+      canonical, payload, accountMap, report, operatingEvaluation, priorProofs, receipts));
     const data = first.data;
     // OD-068: a previous-day cohort is judged and replayed on its own dated
     // report; every other answer is the incumbent one on the full report.
@@ -2201,7 +2236,7 @@ async function applyForServer(canonical, env, options) {
     // OD-2: display only. `qualified` stays false and no replay evidence is kept.
     let datedView = null;
     if (data.liveOverlay?.applied !== true && data.liveOverlay?.reason === 'stale-live-cash-evidence') {
-      try { datedView = StageTiming.sync('overlayMs', () => evidenceDayView(canonical, payload, accountMap, report, priorProofs)); }
+      try { datedView = StageTiming.sync('overlayMs', () => evidenceDayView(canonical, payload, accountMap, report, priorProofs, receipts)); }
       catch (_) { datedView = null; }
     }
     // Display-precedence metadata only: the retained cohort's balance instant.
@@ -2233,7 +2268,7 @@ async function applyForServer(canonical, env, options) {
           const replayReport = StageTiming.sync('normalizeMs', () => observeForOverlay(
             canonical, inputs, accountMap, undefined, postedBillReceipts, replayProofs));
           const replayed = StageTiming.sync('overlayMs', () => evaluateObservation(
-            canonical, inputs, accountMap, replayReport, operatingEvaluation, replayProofs).data);
+            canonical, inputs, accountMap, replayReport, operatingEvaluation, replayProofs, postedBillReceipts).data);
           if (isDeepStrictEqual(data, replayed)) evidence = { schema: ObservationMemory.SCHEMA, payload: inputs,
             ...(postedBillReceipts ? { postedBillReceipts } : {}) };
         });
@@ -2428,6 +2463,7 @@ const api = {
   liveAsOfFrom,
   scheduledCashEventsOn,
   serveCanonicalOrFixture,
+  linkedCashEffectCarried, // exported for the OD-068 proof only
   applyForServer,
   withLatestCompleteRefresh,
   RETAINED_ATTEMPT_REASONS,

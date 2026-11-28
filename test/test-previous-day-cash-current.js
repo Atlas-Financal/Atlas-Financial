@@ -35,6 +35,8 @@ const identity = { schema: 'atlas-provider-transaction-identity/v1', billPayment
   { eventId: 'mortgage', payeePattern: 'Synthetic mortgage', atlasAccountId: 'chequing-a', direction: 'debit' },
   { eventId: 'rent', payeePattern: 'Synthetic landlord', atlasAccountId: 'chequing-a', direction: 'debit' },
   { eventId: 'water', payeePattern: 'Synthetic water', atlasAccountId: 'chequing-a', direction: 'debit' },
+  { eventId: 'lamp', payeePattern: 'Invented utility', atlasAccountId: 'chequing-a', direction: 'debit' },
+  { eventId: 'side', payeePattern: 'Synthetic side cost', atlasAccountId: 'chequing-a', direction: 'debit' },
 ] };
 fs.readFileSync = function(file, ...args) {
   if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(identity);
@@ -79,9 +81,12 @@ function payload({ at = REQUEST, sync = SYNC, balances, mutate } = {}) {
   return p;
 }
 // One evaluation through the real server entry, from source inputs (a cold read).
-async function evaluate(p, data = canonical()) {
+async function evaluate(p, data = canonical(), extra = {}) {
   let check = null;
-  const served = await quiet(() => Live.applyForServer(data, env, { evidence: { schema: Memory.SCHEMA, payload: p },
+  const useEnv = extra.mapping ? { ...env, ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...Fixture.map, scope: 'live',
+    mappings: [...Fixture.map.mappings, ...extra.mapping] }) } : env;
+  const served = await quiet(() => Live.applyForServer(data, useEnv, { evidence: { schema: Memory.SCHEMA, payload: p,
+    ...(extra.postedBillReceipts ? { postedBillReceipts: extra.postedBillReceipts } : {}) },
     onObservation: value => { check = value; } }));
   check = check || { qualified: false }; // a refused read reports no observation
   return { data: served, check, current: check.qualified === true && Memory.completeTransactionCohort(served) };
@@ -278,6 +283,134 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   const todayLong = await evaluate(payload({ sync: '2026-08-20T17:55:00.000Z' }));
   eq([todayLong.current, todayLong.data.meta.asOf], [true, '2026-08-20'], 'control: a cohort dated today with a full window is current on today');
   eq(todayShort.data.meta.asOf, '2026-08-20', 'a cohort dated today is judged exactly as before (this change does not touch current-day qualification)');
+
+  // 7c. Review blockers (Gemini, exact head c47277f2): three classes, each reproduced on that head.
+  //  (1) A mapped balance the bank already updated AFTER the cash evidence day is a future
+  //      reading to the dated evaluation; it used to fall back to the stale canonical value
+  //      under a current verdict. One account behind the others is stale (OD-068).
+  const today = '2026-08-20T17:55:00.000Z';
+  const cardToday = payload({ mutate: p => { p.accounts[3] = { ...p.accounts[3], balance: 1800, balance_last_update: today, updated_at: today }; } });
+  const cardYesterday = payload({ mutate: p => { p.accounts[3] = { ...p.accounts[3], balance: 1800 }; } });
+  const cardControl = await evaluate(cardYesterday);
+  eq([cardControl.current, cardControl.data.debts.find(row => row.id === 'travelvisa').balance], [true, 1800],
+    'control: a card dated the same day as the cash evidence is read: the provider balance 1,800 is published as current');
+  const cardHeld = await evaluate(cardToday);
+  eq([cardHeld.current, cardHeld.check.qualified], [false, false],
+    'a card already updated after the cash evidence day is a cohort disagreement: not current (never the stale canonical 2,000 under a current verdict)');
+  const heloc = { providerAccountId: '3008', canonical: { collection: 'debts', id: 'heloc' }, atlasRole: 'heloc' };
+  const withLoan = at => {
+    const data = canonical();
+    data.debts.push({ id: 'heloc', label: 'Invented HELOC', structure: 'Revolving', secured: true, balance: 900, rate: 0 });
+    return [payload({ mutate: p => {
+      p.accounts.push({ id: 3008, name: 'Invented heloc', type: 'loan', subtype: 'line_of_credit', institution_name: 'Invented', currency: 'cad',
+        balance: 800, updated_at: at, balance_last_update: at }); } }), data];
+  };
+  const [loanYesterdayPayload, loanData] = withLoan(SYNC);
+  const loanControl = await evaluate(loanYesterdayPayload, loanData, { mapping: [heloc] });
+  eq([loanControl.current, loanControl.data.debts.find(row => row.id === 'heloc').balance], [true, 800],
+    'control: a loan dated the cash evidence day is read (800)');
+  const [loanTodayPayload, loanData2] = withLoan(today);
+  const loanHeld = await evaluate(loanTodayPayload, loanData2, { mapping: [heloc] });
+  eq(loanHeld.current, false, 'a loan updated after the cash evidence day is not current (never the dated canonical 900 under a current verdict)');
+  // A savings account that is not required (earmarks set up) is judged the same way.
+  const savingsFixture = require('./fixtures/savings-daily-allocation-contract');
+  const earmarked = canonical();
+  earmarked.plan.savingsEarmarks = savingsFixture.advance(savingsFixture.fixture(), '2026-08-20').plan.savingsEarmarks;
+  const O = require('../scripts/provider-observe');
+  eq(O.savingsCashRequired(earmarked.plan, '2026-08-20'), false, 'precondition: this invented plan does not require Savings cash');
+  const savingsToday = await evaluate(payload({ mutate: p => { p.accounts[2] = { ...p.accounts[2], balance: 25, balance_last_update: today, updated_at: today }; } }), earmarked);
+  const savingsYesterday = await evaluate(payload({ mutate: p => { p.accounts[2] = { ...p.accounts[2], balance: 25 }; } }), earmarked);
+  eq([savingsYesterday.current, savingsToday.current], [true, false],
+    'a non-required Savings balance updated after the cash evidence day is held; dated the same day it stays current');
+
+  //  (2) Prior proved posted bill receipts follow the dated evaluation. A bill paid before the
+  //      balance and renamed since stays paid through the next observation, a restart replay
+  //      and the next ordinary refresh, and is never deducted a second time.
+  const lampWorld = () => {
+    const data = canonical();
+    data.plan.bills = data.plan.bills.filter(row => row.id !== 'rent');
+    data.plan.bills.push({ id: 'lamp', label: 'Invented utility', frequency: 'monthly', day: 18, amount: 16, confidence: 'confirmed',
+      payee: 'Invented utility', payingAccount: 'chequing-a' });
+    return data;
+  };
+  const lampPaid = payee => payload({ mutate: p => { p.transactions.push(tx(94001, 1001, '2026-08-18', 16, payee)); } });
+  const mock2 = await helpers.provider({ accountId: 501 });
+  const realNow2 = Date.now;
+  try {
+    const liveEnv = { ...helpers.environment(mock2.base), ATLAS_LIVE_OVERLAY_NOW: REQUEST };
+    Date.now = () => Date.parse(REQUEST);
+    const fetched = async (p, options = {}) => {
+      mock2.payload(p);
+      let check = null;
+      const data = await quiet(() => Live.applyForServer(lampWorld(), liveEnv, { ...options, onObservation: v => { check = v; } }));
+      return { data, check };
+    };
+    // hand figures: 1,215 + 160 = 1,375 on hand; the 16 bill was paid Aug 18 and is already in the balance
+    const first = await fetched(lampPaid('Invented utility'));
+    const receiptsFirst = first.check.evidence && first.check.evidence.postedBillReceipts;
+    eq([first.check.qualified, endCash({ data: first.data })], [true, 1375], 'the paid bill is in the balance: nothing is deducted for it (1,375)');
+    eq(Array.isArray(receiptsFirst) && receiptsFirst.length >= 1, true, 'the previous-day publication carries the bill proved posted receipt');
+    // next observation: Lunch Money renamed the payee; the prior receipts keep it paid
+    const renamedPayload = lampPaid('Invented new display name');
+    const replay = await evaluate(renamedPayload, lampWorld(), { postedBillReceipts: receiptsFirst });
+    eq([replay.current, endCash(replay)], [true, 1375], 'replay with the prior receipts: the renamed bill stays paid, not deducted twice (1,375)');
+    const restart = await fetched(renamedPayload, { priorPostedBillReceipts: { householdAccountId: '501', receipts: receiptsFirst } });
+    eq([restart.check.qualified, endCash({ data: restart.data })], [true, 1375], 'the next ordinary refresh with the held receipts keeps it paid (1,375)');
+    eq(restart.check.evidence && restart.check.evidence.postedBillReceipts, receiptsFirst, 'the receipt continuity is published again, never erased from memory');
+    const lost = await evaluate(renamedPayload, lampWorld());
+    eq([lost.current, endCash(lost)], [true, 1359], 'control: without the prior receipts the renamed bill reads unpaid (1,375 - 16 = 1,359), so the receipts are load-bearing');
+  } finally { Date.now = realNow2; await mock2.close(); }
+
+  //  (3) The payment carry is read from the cash effect Forecast actually walks on the served view.
+  const bareWorld = () => {
+    const data = canonical();
+    data.plan.bills.push({ id: 'side', label: 'Side cost', frequency: 'monthly', day: 20, amount: 70,
+      confidence: 'confirmed', payingAccount: 'held-box' });
+    // Paid from an account held outside joint household cash: the walk takes nothing for it.
+    data.plan.startingCash.heldElsewhere = [{ id: 'held-box', label: 'Invented held account', value: 0 }];
+    return data;
+  };
+  const sideHeld = await evaluate(payload({ mutate: p => { p.transactions.push(tx(94010, 1001, '2026-08-20', 70, 'Synthetic side cost')); } }), bareWorld());
+  eq(sideHeld.current, false, 'a bill paid from an account held outside joint cash is walked at 0, so a 70 debit linked to it is not carried: not current');
+  // Lunch Money v2 split rows are never one proved cash effect. Read through the provider path,
+  // where the raw rows are present (the replay projection keeps only the fields it lists).
+  const mock3 = await helpers.provider({ accountId: 501 });
+  const realNow3 = Date.now;
+  try {
+    const splitEnv = { ...helpers.environment(mock3.base), ATLAS_LIVE_OVERLAY_NOW: REQUEST };
+    Date.now = () => Date.parse(REQUEST);
+    const viaProvider = async p => {
+      mock3.payload(p);
+      let check = null;
+      const data = await quiet(() => Live.applyForServer(canonical(), splitEnv, { onObservation: v => { check = v; } }));
+      return { data, check, current: !!check && check.qualified === true && Memory.completeTransactionCohort(data) };
+    };
+    const plainRent = await viaProvider(payload({ mutate: p => { p.transactions.push(tx(94019, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }));
+    eq(plainRent.current, true, 'control: the same rent row without a split field is current through the provider path');
+    for (const [label, extra] of [['a split piece', { split_parent_id: 94000 }], ['a split parent', { is_split_parent: true }]]) {
+      const r = await viaProvider(payload({ mutate: p => { p.transactions.push(tx(94020, 1001, '2026-08-20', 500, 'Synthetic landlord', extra)); } }));
+      eq(r.current, false, label + ' linked to the rent occurrence is not one proved cash effect: not current');
+    }
+  } finally { Date.now = realNow3; await mock3.close(); }
+
+  // The same class at the proof itself: the walk takes 0 for a bill paid from an account held outside joint cash, but its raw schedule
+  // row reads 70, so the stripped schedule would have called a linked 70 debit carried.
+  const sideView = structuredClone((await evaluate(payload(), bareWorld())).data);
+  const sideGroup = { candidate: { id: 'side', date: '2026-08-20', providerTransactionId: '94011' },
+    rows: [tx(94011, 1001, '2026-08-20', 70, 'Synthetic side cost')] };
+  eq(Live.linkedCashEffectCarried([sideGroup], sideView, {}, '2026-08-19'), false,
+    'a bill paid from an account held outside joint cash is walked at 0 on the served view, so a linked 70 debit is not carried');
+  // A card minimum the card ledger already covered is not walked: a linked debit is not carried.
+  const covered = structuredClone((await evaluate(payload())).data);
+  const group = { candidate: { id: 'card-minimum', date: '2026-08-22', providerTransactionId: '94030' },
+    rows: [tx(94030, 1001, '2026-08-20', 60, 'Synthetic card minimum')] };
+  eq(Live.linkedCashEffectCarried([group], covered, {}, '2026-08-19'), true,
+    'control: an uncovered minimum of 60 is walked at 60, so a linked 60 debit is carried');
+  covered.plan.cardMinimumCategoryEvidence = { source: 'lunchmoney-minimum-category', asOf: '2026-08-19', disagreements: [], payments: [{
+    id: 'card-minimum', debtId: 'travelvisa', debitId: 'a'.repeat(64), confirmed: true, intent: 'minimum', pending: false, currency: 'cad',
+    amount: 60, scheduledDate: '2026-08-22', postedOn: '2026-08-19', cashIncludedAsOf: '2026-08-19', fundingAccountId: 'chequing-a' }] };
+  eq(Live.linkedCashEffectCarried([group], covered, {}, '2026-08-19'), false,
+    'a minimum the ledger already covered is walked at 0 on the served view, so the same linked debit is not carried');
 
   // 8. Cold and warm: the cohort is source-qualified, retained and replayed like any current one.
   const coldPayload = payload();
