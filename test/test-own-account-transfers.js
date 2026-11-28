@@ -110,7 +110,11 @@ assert.ok(paired.movements[0].destinationTransactionId);
 assert.equal(paired.movements[0].householdAssetDelta, 0);
 
 const pendingCredit = { ...credit, pending: true, savingsPostingEvidence: 'pending' };
-assert.equal(observe([...learningPair, debit, pendingCredit]).movements[0].destinationTransactionId, null);
+const pendingCash = observe([...learningPair, debit, pendingCredit]);
+assert.equal(pendingCash.movements.length, 1);
+assert.equal(pendingCash.movements[0].destinationTransactionId, null);
+assert.equal(pendingCash.movements[0].householdAssetDelta, null);
+assert.equal(pendingCash.view.billsAccountPeriodBalance.amount, single.view.billsAccountPeriodBalance.amount);
 const renamedCredit = { ...credit, originalName: 'Invented unrelated credit' };
 const withRenamedCredit = observe([...learningPair, debit, renamedCredit]);
 assert.equal(withRenamedCredit.movements.length, 1);
@@ -144,6 +148,21 @@ for (const [label, rows] of [
 }
 
 const sourceRow = result => result.packet.transactions.find(tx => tx.atlasAccountId === BILLS && tx.date === DAY && tx.amount === 26);
+const pendingNonCash = observe([...learningPair, debit, { ...pendingCredit, providerAccountId: 'fake-heloc' }]);
+const pendingHeloc = pendingNonCash.packet.transactions.find(tx => tx.accountRole === 'heloc');
+assert.equal(pendingHeloc.pending, true);
+assert.equal(pendingHeloc.savingsPostingEvidence, 'pending');
+assert.equal(pendingHeloc.bankTfrReceipt, true);
+assert.equal(sourceRow(pendingNonCash).tfrCounterpartyAccountId, undefined);
+assert.equal(pendingNonCash.movements.length, 0);
+assert.equal(pendingNonCash.view.predictedEndingBalanceTerms.heldOutflowSpending, 26);
+assert.equal(pendingNonCash.view.billsAccountPeriodBalance.observedCash, 574.77);
+assert.equal(pendingNonCash.view.billsAccountPeriodBalance.amount, null);
+assert.ok(pendingNonCash.view.billsAccountPeriodBalance.issues.some(issue => issue.code === 'unpaired-bills-transfer'));
+const pendingNonCashLater = observe([...learningPair, debit,
+  { ...pendingCredit, providerAccountId: 'fake-heloc', date: fx.AS_OF }]);
+assert.equal(sourceRow(pendingNonCashLater).tfrCounterpartyAccountId, WEEKLY);
+assert.equal(pendingNonCashLater.movements[0].destinationTransactionId, null);
 const displayOnlyReceipt = { ...learningPair[1], providerTransactionId: 'history-other-in',
   providerAccountId: 'fake-' + SAVINGS, originalName: null };
 const ambiguous = observe([...learningPair, displayOnlyReceipt, debit]);
@@ -282,7 +301,7 @@ const renderClosing = classic.get('billsAccountPeriodBalanceHtml');
 for (const result of [issuerAlone, issuerBesideReceipt]) {
   assert.match(renderClosing({ advice: result.advice }), /data-bills-closing-amount>\$740\.15</);
 }
-for (const result of [ambiguous, receiptUnknown]) {
+for (const result of [ambiguous, receiptUnknown, pendingNonCash]) {
   assert.match(renderClosing({ advice: result.advice }), /data-bills-closing-amount>Unavailable</);
 }
 const category = view => view.householdBudget.find(row => row.id === 'groceries');

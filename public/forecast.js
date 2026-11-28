@@ -13181,6 +13181,7 @@
 
   function pairHouseholdInternalMovements(transactions, { originalLegs } = {}) {
     const groups = new Map();
+    const pendingNonCashReceipts = new Set();
     const identityCounts = new Map();
     for (const tx of transactions || []) {
       if (tx?.id != null) {
@@ -13197,22 +13198,30 @@
       const date = financialDate(tx.date);
       if (!date || (!loc && parsed.tfrDirection !== 'FR')) continue;
       const amt = Number(tx.amount);
+      const currency = typeof tx.currency === 'string' ? tx.currency.toLowerCase() : null;
+      const unambiguousLeg = identityCounts.get(String(tx.id)) === 1
+        && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
+        && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null
+        && savingsCents(tx.amount, true) != null;
+      const key = parsed.tfrReference + '@' + date;
+      // A pending bank receipt can contradict a cash destination without
+      // becoming a posted pairing candidate.
+      if (tx.pending === true) {
+        if (!loc && tx.savingsPostingEvidence === 'pending' && tx.bankTfrReceipt === true
+            && currency === 'cad' && unambiguousLeg && amt < -EPSILON) {
+          pendingNonCashReceipts.add(key);
+        }
+        continue;
+      }
       const explicitlyPosted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
       // Older packets used explicit pending:false without the posting field.
       // A present posting field owns the decision even when it is unknown.
       const posted = explicitlyPosted || tx.pending === false && !Object.hasOwn(tx, 'savingsPostingEvidence');
-      const admissible = identityCounts.get(String(tx.id)) === 1
+      const admissible = unambiguousLeg
         && [tx.atlasAccountId, tx.accountId, tx.account].every(id => !id || id === loc)
-        && (tx.currency == null || typeof tx.currency === 'string' && tx.currency.toLowerCase() === 'cad')
-        && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
-        && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null
+        && (tx.currency == null || currency === 'cad')
         && !tx.representedBill && !isTdCardPaymentIdentity(tx) && !competingTransferCardEvidence(tx)
-        && savingsCents(tx.amount, true) != null
         && (parsed.tfrDirection === 'TO' ? amt > EPSILON : amt < -EPSILON);
-      // A pending receipt cannot settle a transfer. Every other candidate
-      // stays in its reference/date group until uniqueness is decided.
-      if (tx.pending === true) continue;
-      const key = parsed.tfrReference + '@' + date;
       const list = groups.get(key) || [];
       list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted });
       groups.set(key, list);
@@ -13245,13 +13254,13 @@
       byTxId.set(String(source.tx.id), { movement, role: 'source' });
       if (dest) byTxId.set(String(dest.tx.id), { movement, role: 'destination' });
     }
-    groups.forEach(legs => {
+    groups.forEach((legs, key) => {
       const sources = legs.filter(leg => leg.parsed.tfrDirection === 'TO');
       const receipts = legs.filter(leg => leg.parsed.tfrDirection === 'FR');
       // Keep non-cash receipts long enough to identify a contradiction. A
       // same-reference, same-day receipt with no qualified cash location
       // can never establish or confirm a cash destination.
-      if (receipts.some(receipt => !receipt.loc)) {
+      if (pendingNonCashReceipts.has(key) || receipts.some(receipt => !receipt.loc)) {
         for (const source of sources) {
           if (source.explicitlyPosted) contradictedSources.add(String(source.tx.id));
         }
