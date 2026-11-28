@@ -29,6 +29,8 @@ const { evaluate, observationReader } = require('./witness');
 const { tokensFor, subset, shrink } = require('./shrink');
 const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
+const { historicalLinePayment, linePaymentControl } = require('./line-payment');
+const outstandingConsensus = known.filter((cause) => cause !== 'line-payment');
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -141,6 +143,7 @@ async function run(opts) {
   };
   result.controls = await workedControls();
   if (modes === 'controls') return result;
+  result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
   if (modes === 'campaign')
     result.inventory = await inventory(seeds[0], (c, view) => {
       const output = inspect({ ...c, view });
@@ -169,12 +172,14 @@ async function run(opts) {
         knownOnly: true,
       };
       const out = inspect({ ...c, view });
-      // A changed result needs a current control and an exact historical
-      // witness before the baseline can be reclassified as repaired.
-      assert.ok(
-        out.failures.some((f) => f.cause === cause),
-        'COVERAGE: missing consensus witness for ' + name
-      );
+      if (name === 'line-payment') {
+        result.controls.linePayment.current.push(linePaymentControl(c, view));
+      } else {
+        assert.ok(
+          out.failures.some((f) => f.cause === cause),
+          'COVERAGE: missing consensus witness for ' + name
+        );
+      }
       collect(c, out);
     }
     const historical = {
@@ -376,9 +381,13 @@ async function run(opts) {
         b.observations - a.observations ||
         a.cause.localeCompare(b.cause, 'en')
     );
-  result.consensus = ranked.filter((r) => known.includes(r.cause));
-  result.additional = ranked.filter((r) => !known.includes(r.cause));
-  assert.equal(result.consensus.length, 6, 'partial known-six coverage');
+  result.consensus = ranked.filter((r) => outstandingConsensus.includes(r.cause));
+  result.additional = ranked.filter((r) => !outstandingConsensus.includes(r.cause));
+  assert.deepEqual(
+    result.consensus.map((r) => r.cause).sort(),
+    [...outstandingConsensus].sort(),
+    'partial outstanding consensus coverage'
+  );
   result.reportId = digest(result);
   return result;
 }
@@ -397,12 +406,30 @@ async function replayReport(file) {
   assert.equal(saved.schema, 2, 'schema 2 history-bound report required');
   const { reportId, ...contents } = saved;
   assert.equal(reportId, digest(contents), 'report identity mismatch');
+  const linePayment = saved.controls?.linePayment;
   assert.deepEqual(
     saved.consensus.map((g) => g.cause).sort(),
-    [...known].sort(),
+    [...(linePayment ? outstandingConsensus : known)].sort(),
     'incomplete consensus report'
   );
   let verified = 0;
+  if (linePayment) {
+    assert.deepEqual(linePayment.historical, await historicalLinePayment(), 'historical line-payment mismatch');
+    assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'line-payment control needs a seed');
+    assert.deepEqual(linePayment.current.map((c) => c.seed), saved.seeds, 'missing line-payment control');
+    for (const seed of saved.seeds) {
+      const day = 3;
+      const events = [build(seed, 'line-payment', day)];
+      const baseline = (await replay(seed, day, [])).view;
+      const view = (await replay(seed, day, events)).view;
+      assert.deepEqual(
+        linePayment.current.find((c) => c.seed === seed),
+        linePaymentControl({ seed, day, events, baseline }, view),
+        'line-payment control mismatch'
+      );
+      verified++;
+    }
+  }
   for (const group of [...saved.consensus, ...saved.additional])
     for (const proof of group.witnesses) {
       const events = proof.operations.flatMap((op) =>
