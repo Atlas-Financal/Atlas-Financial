@@ -2118,9 +2118,8 @@
       }
       const occurrenceKey = ids.length === 1 ? ids[0] + '@' + date : null;
       // OD-061/062 name this native occurrence and its Jan 10 return window.
-      const approvedReturnWindow = occurrenceKey === 'christmas-2026@2026-12-25'
-        && ref.kind === 'commitment' && link.effectiveThrough === '2027-01-10';
-      const cutoff = approvedReturnWindow ? link.effectiveThrough : addDays(date, 14);
+      const approvedReturnWindow = occurrenceKey === 'christmas-2026@2026-12-25' && ref.kind === 'commitment';
+      const cutoff = approvedReturnWindow ? '2027-01-10' : addDays(date, 14);
       const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
       const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
       const window = packet.transactionWindow;

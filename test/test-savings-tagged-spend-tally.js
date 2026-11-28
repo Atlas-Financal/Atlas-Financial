@@ -257,8 +257,11 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   assert.deepEqual([ordinary.row.commitmentCost.taggedSpend.amount, ordinary.row.commitmentCost.confirmedLinkedPaid.amount], [20, 15]);
   const shorter = seasonal('christmas-2026', '2027-01-06');
   assert.equal(shorter.evidence.links[0].effectiveThrough, '2027-01-06');
-  const broader = seasonal('christmas-2026', '2027-01-11');
-  assert.equal(broader.evidence.links[0].effectiveThrough, '2027-01-08', 'the exception requires the explicit Jan 10 end');
+  for (const configuredEnd of ['2027-01-11', '2027-01-31']) {
+    const broader = seasonal('christmas-2026', configuredEnd);
+    assert.equal(broader.evidence.links[0].effectiveThrough, '2027-01-10');
+    assert.deepEqual(broader.row.commitmentCost.taggedSpend, spend);
+  }
 }
 { // Tagged rows leave Household Budget and Other Spending in every state.
   for (const txs of [[raw()], [raw({ is_pending: true })],
