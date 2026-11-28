@@ -4164,13 +4164,28 @@ function budgetGoalOwnerConfirmationHtml(owner, observed, paid, original, oversp
   const spending = !fromLinked && seen?.amount != null ? ` · Observed linked spending ${money2(seen.amount)}` : '';
   return ` <small class="budget-goal-owner-confirmation" data-budget-goal-owner-confirmation="${budgetV3Escape(owner.status)}">owner-confirmed${date}${actual}${spending}</small>`;
 }
-function budgetGoalPaidProgressHtml(row) {
+function budgetSavingsDisplaySpend(packet, row, liveOverlay) {
+  if (!['projected', 'historical'].includes(packet.period?.kind) && liveOverlay?.retainedSavingsSpend)
+    return Forecast.savingsLinkTarget.displaySpend(row, packet.asOf, liveOverlay);
+  return row?.commitmentCost?.taggedSpend;
+}
+const budgetSavingsSpendText = spend => spend.retainedAsOf
+  ? `≈${money2(spend.amount)} · as of ${budgetV3Escape(fmtDate(spend.retainedAsOf))}` : money2(spend.amount);
+function budgetSavingsTransactionsHtml(spend, memberLabel) {
+  if (spend?.status !== 'known' || (!spend.recon?.length && !spend.retainedAsOf)) return '';
+  const dated = spend.retainedAsOf ? `<p data-budget-goal-spent-retained>Spent ${budgetSavingsSpendText(spend)}</p>` : '';
+  const heading = memberLabel ? `<p data-budget-goal-transactions-member>${budgetV3Escape(memberLabel)}</p>` : '';
+  const rows = spend.recon?.length ? `<dl>${householdBudgetMetric('Spent', spend.amount, { recon: spend.recon })}</dl>` : '';
+  return `<div hidden data-budget-goal-transactions>${heading}${dated}${rows}</div>`;
+}
+
+function budgetGoalPaidProgressHtml(row, spend = row?.commitmentCost?.taggedSpend) {
   const cost = row?.commitmentCost;
   if (!cost) return '';
   const owner = cost.ownerConfirmation || null;
   const ownerFull = owner?.status === 'full';
   const paid = budgetGoalCostFact(owner ? cost.paid : cost?.confirmedLinkedPaid);
-  const spent = budgetGoalCostFact(cost?.taggedSpend);
+  const spent = budgetGoalCostFact(spend);
   const unpaid = budgetGoalCostFact(cost?.unpaidCost);
   const original = budgetGoalCostFact(cost?.originalCost);
   const stillToFund = budgetGoalStillToFundHtml(row);
@@ -4181,10 +4196,10 @@ function budgetGoalPaidProgressHtml(row) {
   // its segment from Paid, as before. Paid's own status, text and settlement
   // meaning are not changed by any of this.
   const tagKnown = spent?.amount != null;
-  const tagWithheld = !tagKnown && cost.taggedSpend?.status === 'withheld';
+  const tagWithheld = !tagKnown && spend?.status === 'withheld';
   const tagState = tagKnown ? 'known' : tagWithheld ? 'withheld' : null;
   const ownerSettled = budgetGoalOwnerSettled(row);
-  const hasTaggedPurchases = tagKnown && cost.taggedSpend.hasPurchases === true;
+  const hasTaggedPurchases = tagKnown && spend.hasPurchases === true;
   const spentReadout = !ownerSettled && hasTaggedPurchases;
   const barFact = tagState ? (tagKnown ? spent : null) : paid;
   const paidGeometry = paid?.amount != null && original?.amount > 0;
@@ -4207,14 +4222,14 @@ function budgetGoalPaidProgressHtml(row) {
         : '';
   const stamp = (name, fact) => fact?.amount != null ? ` data-budget-goal-${name}-amount="${fact.amount}"` : '';
   const gapStamp = stillToFund.known ? ` data-budget-goal-still-to-fund-amount="${stillToFund.amount}"` : '';
-  const pendingCharge = Number.isFinite(cost.taggedSpend?.pendingAmount) && cost.taggedSpend.pendingAmount > 0 ? cost.taggedSpend.pendingAmount : 0;
-  const pendingRefund = Number.isFinite(cost.taggedSpend?.pendingRefundAmount) && cost.taggedSpend.pendingRefundAmount > 0 ? cost.taggedSpend.pendingRefundAmount : 0;
+  const pendingCharge = Number.isFinite(spend?.pendingAmount) && spend.pendingAmount > 0 ? spend.pendingAmount : 0;
+  const pendingRefund = Number.isFinite(spend?.pendingRefundAmount) && spend.pendingRefundAmount > 0 ? spend.pendingRefundAmount : 0;
   const pendingNote = (pendingCharge ? ` <small data-budget-goal-spent-pending="${pendingCharge}">incl. ${money2(pendingCharge)} pending</small>` : '')
     + (pendingRefund ? ` <small data-budget-goal-spent-pending-refund="${pendingRefund}">${money2(pendingRefund)} pending refund not yet netted</small>` : '');
   const spentHtml = tagWithheld
     ? '<span><small>Spent</small> <span class="budget-goal-paid-amount" data-budget-goal-spent-withheld>Withheld</span></span>'
-    : tagKnown && (spentReadout || spent.amount !== paid?.amount || pendingNote)
-      ? `<span><small>Spent</small> <span class="budget-goal-paid-amount" data-budget-goal-spent>${budgetGoalCostText(spent)}${spentReadout ? ' / ' + budgetV3Money(row.saved, row.savedTrust) : original?.amount > 0 ? ' / ' + money2(original.amount) : ''}</span>${pendingNote}</span>` : '';
+    : tagKnown && (spentReadout || spent.amount !== paid?.amount || pendingNote || spend.retainedAsOf)
+      ? `<span><small>Spent</small> <span class="budget-goal-paid-amount" data-budget-goal-spent>${budgetSavingsSpendText(spend)}${spentReadout ? ' / ' + budgetV3Money(row.saved, row.savedTrust) : original?.amount > 0 ? ' / ' + money2(original.amount) : ''}</span>${pendingNote}</span>` : '';
   const tagStamp = tagState ? ` data-budget-goal-tag-state="${tagState}"` : '';
   const readoutStamp = spentReadout ? ' data-budget-goal-spent-readout="true"' : '';
   const ownerStamp = ownerSettled && hasTaggedPurchases ? ' data-budget-goal-owner-tagged-purchase="true"' : '';
@@ -6332,17 +6347,19 @@ function budgetSavingsGoalsHtml(ctx, period, schedule) {
       const settled = budgetGoalOwnerSettled(row);
       const target = settled ? budgetGoalCostText(budgetGoalCostFact(row.commitmentCost.originalCost))
         : budgetDailyNeededHtml(row);
-      const spend = row.commitmentCost?.taggedSpend;
+      const unique = listed.filter(other => other.key === row.key).length === 1;
+      const spend = unique ? budgetSavingsDisplaySpend(daily, row, ctx.liveOverlay) : null;
       const spentReadout = !settled && spend?.status === 'known' && spend.hasPurchases === true;
       const saved = value(row.saved, row.savedTrust);
-      const first = spentReadout ? `<span class="budget-goal-amount">${money2(spend.amount)}</span><small>Spent</small>`
+      const first = spentReadout ? `<span class="budget-goal-amount">${budgetSavingsSpendText(spend)}</span><small>Spent</small>`
         : settled ? `<span class="budget-goal-amount">${BUDGET_GOAL_OWNER_PAID_WORD}</span><small>${BUDGET_GOAL_OWNER_PAID_NOTE}</small>`
           : `<span class="budget-goal-amount">${saved}</span><small>Saved</small>`;
       const second = spentReadout ? saved : target;
       const secondLabel = spentReadout ? 'Saved' : settled ? 'Planned' : 'Needed';
-      const transactions = spend?.status === 'known' && spend.recon?.length
-        ? `<div hidden data-budget-goal-transactions><dl>${householdBudgetMetric('Spent', spend.amount, { recon: spend.recon })}</dl></div>` : '';
       const group = budgetSavingsRowMembers(daily, row);
+      const transactions = budgetSavingsTransactionsHtml(spend)
+        + (spend?.status !== 'known' && group && !group.historical ? group.members.map(member =>
+          budgetSavingsTransactionsHtml(budgetSavingsDisplaySpend(daily, member.item, ctx.liveOverlay), member.item?.label)).join('') : '');
       const members = group ? `<div class="budget-goal-members">${group.members.map(member => {
         const figures = budgetSavingsMemberFigures(member, row.thisPeriodTrust, group.historical);
         return `<div class="budget-goal-member" data-budget-savings-member="${budgetV3Escape(member.key)}"><span>${budgetV3Escape(figures.name)}${figures.date ? ` <small>${budgetV3Escape(fmtDate(figures.date))}</small>` : ''}</span><span><span data-budget-savings-member-saved>${figures.saved}</span> / <span data-budget-savings-member-needed>${figures.needed}</span><small>Saved / needed</small></span><span><span data-budget-savings-member-proposed>${figures.proposed}</span><small>This period</small></span></div>`;
@@ -6350,7 +6367,7 @@ function budgetSavingsGoalsHtml(ctx, period, schedule) {
       return `<li data-budget-savings-goal="${budgetV3Escape(row.key)}"${savedStamp}${requiredStamp}><button type="button" class="budget-goal-row" data-budget-goal-open="${budgetV3Escape(row.key)}" aria-haspopup="dialog">
       <div class="budget-goal-heading"><strong>${budgetV3Escape(group ? group.title : row.label)}</strong></div>
       <div class="budget-goal-amounts"><span>${first}</span><span aria-hidden="true">/</span><span><span class="budget-goal-amount">${second}</span><small>${secondLabel}</small></span></div>
-      ${budgetGoalPaidProgressHtml(row)}
+      ${budgetGoalPaidProgressHtml(row, spend)}
       <p class="budget-goal-context">${settled ? '' : `${value(row.thisPeriod, row.thisPeriodTrust)} this period`}<span class="budget-goal-evidence">Info <span aria-hidden="true">></span></span></p>${members}
     </button>${transactions}</li>`;
     }).join('');

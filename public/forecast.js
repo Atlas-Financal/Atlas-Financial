@@ -27,11 +27,11 @@
 
   // Capture one coherent card line from the same Forecast publication the
   // Stack reads. The worker keeps this projection outside the source packet.
-  function cardActivityForDisplay(data) {
+  function cardActivityForDisplay(data, advice) {
     const asOf = budgetAsOf(data);
     const period = data?.plan && spendingCycle(data.plan, asOf);
     if (!period || !CardPeriodMovement || !Array.isArray(data.debts)) return null;
-    const advice = recommendWithIncomeTxFacts(data.plan, asOf, budgetRecommendInputs(data));
+    advice ||= recommendWithIncomeTxFacts(data.plan, asOf, budgetRecommendInputs(data));
     const view = advice.payPeriodViews.find(row => row.start === period.start && row.end === period.end);
     const cards = (view?.stackSummary?.credit?.lines || []).filter(card => Number.isFinite(card.spent.amount))
       .map(({ deduction, ...line }) => line);
@@ -1616,7 +1616,7 @@
       ...(tally.recon.length ? { recon: tally.recon, hasPurchases: tally.recon.some(row => row.amount > 0) } : {}) };
   }
   function savingsCommitmentTaggedSpend(plan, row, asOf, opts) {
-    const tallies = savingsTaggedTalliesFor(plan, asOf, currentPeriodActualsPacket(opts));
+    const tallies = savingsTaggedTalliesFor(plan, asOf, currentPeriodActualsPacket(opts))?.tallies;
     return savingsTaggedSpendFact(tallies?.get(row.id + '@' + commitmentCashDate(row)));
   }
   function commitmentPublicationCost(plan, row, asOf, index, configured, opts) {
@@ -1657,7 +1657,7 @@
   // Aggregate only exact native members through the incumbent cents validator.
   // Missing or ambiguous membership withholds the fact, never a subtotal.
   // Projected survivors retain their actual opening asOf, never future payment.
-  function aggregateCommitmentCost(members, asOf) {
+  function aggregateCommitmentCost(members, asOf, unresolvedTag = false) {
     // Historical backing retains inactive intent in its roster. Only the new
     // facts exclude those incumbent retired/disabled occurrences; old roster,
     // needed and saved publications keep their existing semantics.
@@ -1679,7 +1679,7 @@
         status: 'known', amount: ranged ? null : min / 100, range: ranged ? { min: min / 100, max: max / 100 } : null };
     }
     const tagged = members.map(i => i.commitmentCost.taggedSpend).filter(Boolean);
-    if (tagged.some(fact => fact.status === 'withheld')) {
+    if (unresolvedTag || tagged.some(fact => fact.status === 'withheld')) {
       result.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
     } else if (tagged.length && tagged.every(fact => fact.status === 'known'
         && Number.isSafeInteger(savingsCents(fact.amount)))) {
@@ -2094,6 +2094,7 @@
   function savingsTaggedEvidence(plan, asOf, packet, publication = savingsLinkPublication(plan, asOf, packet)) {
     if (!savingsDate(asOf) || publication?.status !== 'available') return null;
     const raw = packet.savingsLinks;
+    const pendingComplete = coverageEvidenceComplete(packet.pendingCoverage, packet);
     const configuredTags = publication.links.filter(link => link.type === 'tag');
     const links = configuredTags.map(link => {
       const input = raw.links.find(row => row.ref === link.ref);
@@ -2123,7 +2124,7 @@
       const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
       const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
       const window = packet.transactionWindow;
-      const history = packet.transactionCoverage === 'complete' && window?.complete === true
+      const history = pendingComplete && packet.transactionCoverage === 'complete' && window?.complete === true
         && window.hasMore === false && window.truncated === false && savingsDate(window.startDate)
         && savingsDate(window.endDate) && window.startDate <= link.effectiveFrom && window.endDate >= through
         ? 'complete' : 'incomplete';
@@ -2151,16 +2152,24 @@
         .filter(link => tagConflict || row.date <= link.effectiveThrough);
       if (!hits.length) continue;
       const input = rawByRef.get(row.transactionRef), tx = txByRef.get(row.transactionRef);
+      // Use established owners before examining retail signs or tag ambiguity.
+      // A transfer hint without identity still leaves the tagged total withheld.
+      if (tx.representedBill === true || tx.cardMinimumOwned === true || isInternalTransferIdentity(tx)
+          || isTdCardPaymentCredit(tx) || isTdRewardsRedemptionCredit(tx) || payingSidePayment(tx)?.cardId
+          || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) continue;
+      const retailAccount = ['household-cash', 'household-reserve', 'household-external', 'revolving-credit'].includes(tx.accountRole);
       const extraState = input.reason === 'conflicting-links' && row.direction === (tx.amount > 0 ? 'charge' : 'refund')
         && ['posted', 'pending'].includes(input.tagPostingState) && input.tagPostingState === tx.savingsPostingEvidence
         ? input.tagPostingState : null;
       const state = extraState || row.state;
       const key = hits[0].occurrenceKey;
-      const qualified = !tagConflict && hits.length === 1 && hits[0].status === 'linked' && state !== 'unresolved'
+      const resolved = retailAccount && !tagConflict && hits.length === 1 && hits[0].status === 'linked' && state !== 'unresolved'
         && (extraState || row.occurrenceKey === key);
+      const qualified = resolved && hits[0].history === 'complete';
       evidence.push({ transactionRef: row.transactionRef, date: row.date, direction: row.direction,
         linkRefs: hits.map(link => link.ref), occurrenceKey: qualified ? key : null, state: qualified ? state : 'unresolved',
-        reason: qualified ? null : tagConflict ? 'conflicting-links' : row.reason || 'conflicting-links' });
+        reason: qualified ? null : resolved ? 'tag-coverage-incomplete'
+          : tagConflict ? 'conflicting-links' : row.reason || 'conflicting-links' });
     }
     return { links, evidence };
   }
@@ -2176,7 +2185,7 @@
     if (!dates.has(asOf)) {
       const tagged = savingsTaggedEvidence(plan, asOf, packet, publication);
       const txById = new Map((packet.transactions || []).map(tx => [tx?.id, tx]));
-      dates.set(asOf, savingsTaggedTallies(tagged, txById));
+      dates.set(asOf, { tagged, tallies: savingsTaggedTallies(tagged, txById) });
     }
     return dates.get(asOf);
   }
@@ -2186,8 +2195,12 @@
     for (const link of tagged?.links || []) {
       const key = link.occurrenceKey;
       if (!key) continue;
-      if (link.status !== 'linked' || link.history !== 'complete') { tallies.set(key, withheld); continue; }
       const rows = tagged.evidence.filter(row => row.linkRefs.includes(link.ref) && row.date <= link.effectiveThrough);
+      if (link.status !== 'linked' || link.history !== 'complete') {
+        const coverageIncomplete = link.status === 'linked' && rows.every(row => row.reason === 'tag-coverage-incomplete');
+        tallies.set(key, coverageIncomplete ? { ...withheld, coverageIncomplete } : withheld);
+        continue;
+      }
       let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
       const recon = [];
       for (const row of rows) {
@@ -2209,6 +2222,50 @@
     }
     return tallies;
   }
+  function savingsUnresolvedGroupTag(tagged, key) {
+    return key?.startsWith('group:') && tagged?.links.some(link => link.goalKey === key && !link.occurrenceKey);
+  }
+
+  // A display projection of current facts, built inside the qualified refresh
+  // worker. The server joins the prior projection using its private attestation.
+  // It returns dated transaction lists, never inputs to Forecast or Budget totals.
+  savingsLinkTarget.taggedDisplay = function (data, advice) {
+    const plan = data?.plan, asOf = budgetAsOf(data);
+    const packet = data?.liveOverlay?.currentPeriodActuals;
+    const { tagged, tallies } = savingsTaggedTalliesFor(plan, asOf, packet) || {};
+    if (!tagged || !advice) return null;
+    const publication = savingsFundingPublication(advice.savingsFunding, { asOf, advice });
+    const current = advice.payPeriodViews.find(view => view.timelineRole === 'current');
+    if (!publication || !current || current.capturedClose) return null;
+    const candidates = [...publication.rows, ...(publication.backing?.items || []), ...(publication.unresolved || [])];
+    const rows = [];
+    for (const row of candidates) {
+      const spend = row.commitmentCost?.taggedSpend;
+      if (!spend || candidates.filter(other => other.key === row.key).length !== 1) continue;
+      const members = [...(row.members || [row.key])].sort();
+      if (new Set(members).size !== members.length) continue;
+      const links = tagged.links.filter(link => members.includes(link.occurrenceKey) || link.goalKey === row.key);
+      if (!links.length || links.some(link => link.status !== 'linked' || !members.includes(link.occurrenceKey))) continue;
+      const scope = links.map(({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough }) =>
+        ({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough })).sort((a, b) => a.ref.localeCompare(b.ref));
+      const coverageGap = spend.status === 'withheld' && links.every(link => tallies.get(link.occurrenceKey)?.coverageIncomplete);
+      rows.push({ key: row.key, members, scope, coverageGap, spend: spend.status === 'known' ? spend : null });
+    }
+    return { asOf, version: packet.savingsLinks.version, anchorRevision: packet.savingsLinks.anchorRevision, rows };
+  };
+  // Renderers may use a dated display row only to fill its own withheld tally.
+  savingsLinkTarget.displaySpend = function (row, asOf, overlay) {
+    const current = row?.commitmentCost?.taggedSpend;
+    const retained = overlay?.retainedSavingsSpend;
+    const links = overlay?.currentPeriodActuals?.savingsLinks;
+    if (current?.status !== 'withheld' || !Array.isArray(retained?.rows) || retained.version !== links?.version
+        || retained.anchorRevision !== links?.anchorRevision) return current;
+    const members = [...(row.members || [row.key])].sort();
+    const matching = retained.rows.filter(entry => entry.key === row.key && entry.members.length === members.length
+      && entry.members.every((key, i) => key === members[i]) && savingsDate(entry.asOf)
+      && entry.asOf <= asOf && entry.spend?.status === 'known');
+    return matching.length === 1 ? { ...matching[0].spend, retainedAsOf: matching[0].asOf } : current;
+  };
   // Descriptive metadata belongs to its existing goal row. Keep the governed
   // Forecast packet roots unchanged, including with the foundation enabled.
   // A4a: an unresolved link that names no goal row is attached to every row,
@@ -2338,7 +2395,7 @@
     const keys = result.status !== 'available' ? []
       : [...new Set(links.links.filter(link => link.status === 'linked').map(link => link.occurrenceKey))];
     const txById = new Map((packet?.transactions || []).map(tx => [tx?.id, tx]));
-    const tallies = savingsTaggedTalliesFor(plan, asOf, packet, links);
+    const tallies = savingsTaggedTalliesFor(plan, asOf, packet, links)?.tallies;
     for (const key of keys) {
       const at = key.lastIndexOf('@'), id = key.slice(0, at), date = key.slice(at + 1);
       const own = links.links.filter(link => link.occurrenceKey === key);
@@ -14024,8 +14081,31 @@
     const allDue = coherent && !out.length && hidden.size > 0;
     const complete = allDue ? left !== null : out.length > 0 && out.every(item => item.saved !== null);
     if (!out.length && !allDue) reasons.push('no-savings-items');
+    // A display-only side of the current card. Preserve the exact roster and
+    // denominator of the pour, and keep owner-paid details out of that pour.
+    const details = role !== 'current' || view.capturedClose ? [] : (funding?.rows || []).flatMap(row => {
+      const visible = rows.find(item => item.key === row.key);
+      const confirmed = row.commitmentCost?.ownerConfirmation?.confirmedOn;
+      const ownerPaid = row.paymentSource === 'owner-confirmed' && row.paymentStatus === 'paid'
+        && savingsDate(confirmed) && confirmed >= pourStart && confirmed <= periodEnd;
+      if ((!visible && !ownerPaid) || (funding.rows || []).filter(item => item.key === row.key).length !== 1) return [];
+      const memberKeys = visible?.members || row.members || [];
+      const memberDetails = memberKeys.flatMap(key => {
+        const matches = fundingItems.filter(item => item.key === key);
+        if (matches.length !== 1 || !matches[0].commitmentCost?.taggedSpend) return [];
+        const { label, commitmentCost } = matches[0];
+        return [{ key, label, commitmentCost: { taggedSpend: commitmentCost.taggedSpend } }];
+      });
+      const cost = memberKeys.length === row.members?.length ? row.commitmentCost : null;
+      if (!cost?.taggedSpend && !memberDetails.length) return [];
+      const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
+      return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+        commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
+        memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
+    });
     return {
       items: out,
+      ...(details.length ? { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue ? { balanceHeadTrust: balance.trust } : {}),
@@ -29996,7 +30076,8 @@
         { paymentStatus: 'paid', paidOn: members.map(i => i.paidOn).sort().at(-1), paymentRetired: false,
           ...(members.every(i => i.paymentSource === 'owner-confirmed') ? { paymentSource: 'owner-confirmed',
             confirmedOn: members.length === 1 ? members[0].confirmedOn : null } : {}) });
-      if(members.some(i=>i.commitmentCost)) row.commitmentCost=aggregateCommitmentCost(members,day);
+      if(members.some(i=>i.commitmentCost)) row.commitmentCost=aggregateCommitmentCost(members,day,
+        savingsUnresolvedGroupTag(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tagged, row.key));
       row.saved=members.every(i=>i.saved!=null)?members.reduce((sum,i)=>sum+savingsCents(i.saved),0)/100:null;
       row.needed=members.every(i=>i.needCents!=null)?members.reduce((sum,i)=>sum+i.needCents,0)/100:null;
       row.trust=members.some(i=>i.trust==='unknown')?'unknown':members.some(i=>i.trust==='estimated')?'estimated':'calculated';
@@ -30202,7 +30283,8 @@
     }
     for (const row of rows) {
       const members = items.filter(item => row.members.includes(item.key));
-      if (members.some(item => item.commitmentCost)) row.commitmentCost = aggregateCommitmentCost(members, day);
+      if (members.some(item => item.commitmentCost)) row.commitmentCost = aggregateCommitmentCost(members, day,
+        savingsUnresolvedGroupTag(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tagged, row.key));
       row.saved = members.every(item => item.saved != null) ? members.reduce((sum, item) => sum + savingsCents(item.saved), 0) / 100 : null;
       row.needed = members.every(item => item.needCents != null) ? members.reduce((sum, item) => sum + item.needCents, 0) / 100 : null;
       if (row.needed == null && members.every(item => item.needed != null || item.neededRange)) row.neededRange = {

@@ -191,8 +191,12 @@
         ? [...contextNodes.slice(0, -1), document.createTextNode(tailLead)] : contextNodes.slice(0, -1));
     }
     if (facts.childNodes.length) content.appendChild(facts);
-    const transactions = row.querySelector('[data-budget-goal-transactions] .household-budget-txs');
-    if (transactions) content.appendChild(explainCopy(transactions));
+    for (const section of row.querySelectorAll('[data-budget-goal-transactions]')) {
+      const member = section.querySelector('[data-budget-goal-transactions-member]');
+      const retainedSpend = section.querySelector('[data-budget-goal-spent-retained]');
+      const transactions = section.querySelector('.household-budget-txs');
+      for (const node of [member, retainedSpend, transactions]) if (node) content.appendChild(explainCopy(node));
+    }
     if (context && !labelled) {
       const line = document.createElement('p');
       line.className = 'blend-explain-context';
@@ -2438,9 +2442,9 @@
         paid.textContent = ownerTaggedPurchase ? text(sides[0]?.node) : 'Paid';
         figures.appendChild(paid);
         const paidNode = row.querySelector('[data-budget-goal-paid]');
-        if (!ownerTaggedPurchase && printedMoney(paidNode)) {
+        if (printedMoney(paidNode)) {
           figures.appendChild(printed('blend-goal-paid-amount', '', paidNode, false));
-          spoken.push('Paid ' + text(paidNode));
+          spoken.push(paid.textContent + ' ' + text(paidNode));
         } else {
           spoken.push(paid.textContent);
           if (planned && (ownerTaggedPurchase || printedMoney(planned.node))) {
