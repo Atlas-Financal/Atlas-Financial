@@ -6,6 +6,47 @@ const { inspect, checks } = require('./oracle');
 const { build } = require('./habits');
 const { date } = require('./household');
 
+function bankDescribedTopup(seed, name, day) {
+  const event = build(seed, name, day);
+  for (const row of event.rows) {
+    const suffix = row.key === 'bills' ? 'INVENTED-WEEKLY-5274' : 'INVENTED-BILLS-1063';
+    row.raw = { ...row.raw, original_name: row.payee.replace(/INVENTED$/, suffix) };
+  }
+  return event;
+}
+
+async function provedTopupControls(seed) {
+  const day = 4;
+  const earlier = bankDescribedTopup(seed, 'topup', 1);
+  const baseline = (await replay(seed, day, [earlier])).view;
+  assert.ok(baseline.qualified && Number.isInteger(baseline.amounts.bad));
+  for (const name of ['topup-late', 'topup-pending']) {
+    const event = bankDescribedTopup(seed, name, day);
+    const fullyPosted = {
+      ...event,
+      rows: event.rows.filter((row) => !row.pending).map((row) => ({ ...row, sync: row.when })),
+    };
+    const settled = (await replay(seed, day, [earlier, fullyPosted])).view;
+    const pending = await replay(seed, day, [earlier, event]);
+    const { view } = pending;
+    const debitIds = new Set(event.transfers.map((move) => move.debit));
+    assert.ok(settled.qualified && Number.isInteger(settled.amounts.billsEnd));
+    assert.ok(view.qualified, name);
+    // The earlier pair already establishes the destination. The new debit
+    // moves cash between accounts and changes neither income nor spending.
+    assert.equal(view.amounts.bad, baseline.amounts.bad, name + ': no extra deduction');
+    assert.equal(view.amounts.income, baseline.amounts.income, name + ': no income');
+    assert.equal(view.amounts.spending, baseline.amounts.spending, name + ': no spending');
+    assert.ok(!view.heldRows.some((row) => debitIds.has(row.id)), name + ': no held debit');
+    assert.equal(view.amounts.billsEnd, settled.amounts.billsEnd, name + ': same Bills close as posted receipt');
+    if (name === 'topup-pending') {
+      const warm = await replay(seed, day + 1, [earlier, event], 'missing-balance', pending.raw);
+      assert.ok(warm.view.retained && warm.view.sourceDay === day, 'retain the qualified pending top-up reading');
+      assert.deepEqual(warm.view.amounts, view.amounts, 'a refused refresh preserves the qualified figures');
+    }
+  }
+}
+
 async function workedControls() {
   const seed = 37,
     day = 5,
@@ -38,6 +79,7 @@ async function workedControls() {
     stable.raw.payload.transactions.filter((r) => r.id !== 410000 + day),
     'the edit cannot add or drop another row'
   );
+  await provedTopupControls(seed);
   const hit = new Set();
   function probe(check, alter, extra = {}) {
     const view = structuredClone(clean.view);
