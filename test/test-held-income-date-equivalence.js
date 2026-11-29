@@ -4,13 +4,13 @@
 // The reference removes only those optimizations, restoring the incumbent
 // per-transaction algorithm (two passes; a date check and a period
 // resolution for every eligible row). No production test seam or cache flag.
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const World = require('./fixtures/held-other-income-search-world');
 const FILE = path.resolve(__dirname, '../public/forecast.js');
-const source = fs.readFileSync(FILE, 'utf8');
+const source = readForecastSource(FILE);
 const BEGIN = '  function computeHeldOtherIncomeKeys(';
 const END = '\n  // Machine-readable settlement fact';
 const begin = source.indexOf(BEGIN), end = source.indexOf(END, begin);

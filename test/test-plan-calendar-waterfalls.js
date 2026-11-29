@@ -11,6 +11,7 @@
  *
  * `node test/test-plan-calendar-waterfalls.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
@@ -511,7 +512,7 @@ console.log('\n=== 6. Current cash identity; no BILLS-minus-spend rewrite ===');
   ok(p2.projected && (p2.opening == null
       || !near(p2.opening, advice.defaultView.liveCurrentBalance)),
     'Next Pay Period does not reuse today\'s current balance as its own opening');
-  const src = read('public/forecast.js');
+  const src = sourceText(readForecastSource());
   ok(!/chequing-a[\s\S]{0,80}minus[\s\S]{0,40}spend|BILLS ACCOUNT[\s\S]{0,80}- posted/i.test(src),
     'Forecast does not redefine current cash as BILLS ACCOUNT minus posted spend');
 }
@@ -848,7 +849,7 @@ console.log('\n=== 12b. Aug 14 and Aug 15 hold the Aug 14–27 cycle exactly onc
 
 console.log('\n=== 12c. unresolved Seaspan cycle fails closed; alreadyHeld stays separate ===');
 {
-  const src = read('public/forecast.js');
+  const src = sourceText(readForecastSource());
   ok(!/alreadyHeld\s*\|\|\s*!picked\.cycle/.test(src),
     'alreadyHeld skip-hold is not OR-ed with a missing cycle');
   ok(/picked\.alreadyHeld/.test(src) && /unresolvedCycle/.test(src),
@@ -1680,7 +1681,7 @@ console.log('\n=== 18. unavailable current period: the next period is an estimat
       && liveP2.budgetHold != null,
     'trusted next payday window lists independent Aug 14 Seaspan, Amanda 15th, Netflix, and Household Budget');
   // The trusted control's printed next-payday window retired (C1 S4 B2); the Forecast control above stays, and test-stack-waterfall.js section 11 prints the trusted current period with its published income.
-  const src = read('public/forecast.js');
+  const src = sourceText(readForecastSource());
   const waterfallFn = /function calendarPeriodWaterfalls\([\s\S]*?\n  \}/.exec(src);
   ok(waterfallFn && /unavailableOpeningLost/.test(waterfallFn[0])
       && /role === 'future' && unavailableOpeningLost/.test(waterfallFn[0])

@@ -334,7 +334,8 @@ console.log('\n=== identity settles one evidenced membership charge ===');
   ok(/Named amazon-prime is the exact payee aliases/.test(identity.owns || '')
       && /Do not use schedule-trust for amazon-prime/.test(identity.owns || ''),
     'the identity contract names this guard and refuses schedule-trust');
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8'));
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   ok(!/isAmazonPrimeMerchant|amazon-prime-bill|amazon-owner-card/.test(forecastSrc),
     'Forecast does not grow a second Prime classifier');
 

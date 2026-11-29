@@ -41,7 +41,8 @@ const ok = (cond, label, detail = '') => {
 };
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = read('public/forecast.js');
+const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const SOURCE = readForecastSource();
 function compile(text, name) {
   const mod = new Module(FILE, module);
   mod.filename = FILE;
@@ -201,7 +202,7 @@ console.log('6. Mutants');
   // The observer: drop the item-side tie. live-plan calls the observer through its exports object, so the mutant's
   // exports stand in for the real ones for this one run, then the real ones are put back.
   const OFILE = path.join(__dirname, '..', 'scripts', 'provider-observe.js');
-  const OSOURCE = read('scripts/provider-observe.js');
+  const OSOURCE = readProviderObserveSource();
   const omod = new Module(OFILE, module);
   omod.filename = OFILE;
   omod.paths = Module._nodeModulePaths(path.dirname(OFILE));

@@ -12,6 +12,7 @@
  * The Credit line's Paid back, its minimum check and (through the same reading) the HELOC settlement all follow.
  * Invented data only: the #1641 fixture world (test/fixtures/card-posted-period-movement-data.js), as of 2026-08-20, a
  * HELOC minimum of 210 and a Travel card minimum of 20, both due 2026-08-22. Expectations are written by hand. */
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -114,7 +115,7 @@ test('2b. the expected minimum is the carried one (future minimums carry the lat
   assert.equal(plan.unassigned, '[20]');
   // Mutant: the carry removed from the one occurrence reader; the 35 no longer matches, which the first check rejects.
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const source = readForecastSource(FILE);
   const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
   assert.equal(source.split(anchor).length, 2, 'carry mutant anchor found exactly once');
   const mod = new Module(FILE, module);

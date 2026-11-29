@@ -34,15 +34,15 @@
 // shown to save nothing on those worlds (the first head of this change did
 // exactly that, and its pin was green only because no world carried a walk).
 // Nothing is printed except counts and case labels.
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const World = require('./fixtures/held-other-income-search-world');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = path.join(ROOT, 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8');
+const SOURCE = readForecastSource(FILE);
 
 const HOLDER = 'const holder = reuse && reuse.plan === plan && Array.isArray(reuse.entries) ? reuse : null;';
 const HIT = 'if (entry.start === start && heldOtherIncomeInputsMatch(entry.opts, given)) return new Set(entry.keys);';

@@ -357,7 +357,8 @@ console.log('\n=== I. unclassified transaction is not dropped or guessed ===');
     { date: PAYDAY, amount: 9.99, pending: false, categoryLabel: null, accountRole: 'household-cash' },
   ];
   const plan = basePlan();
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const helpers = src.slice(src.indexOf('function txMerchantExact'),
     src.indexOf('function classifyCurrentPeriodTransaction'));
   const slice = src.slice(src.indexOf('function classifyCurrentPeriodTransaction'),

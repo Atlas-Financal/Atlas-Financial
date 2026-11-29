@@ -74,7 +74,8 @@ const cardWorld = (rows, opts, runner) => {
 const hold = (h, spent) => Math.max(0, Math.min(h, Math.max(0, h - spent)));
 
 // A mutant copy of Forecast with the row's Remaining restored to planned - spent, and the same chain run on it.
-const SRC = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8');
+const { readForecastSource } = require('./lib/engine-source');
+const SRC = readForecastSource();
 const AUTHORITY = /function budgetRowRemaining\(row\) \{[\s\S]*?\r?\n  \}/;
 assert.ok(AUTHORITY.test(SRC), 'budgetRowRemaining, the one authority for the printed Remaining, is found in forecast.js');
 const mutantFile = path.join(os.tmpdir(), 'forecast-mutant-' + process.pid + '.js');

@@ -174,7 +174,7 @@ const allocFixture = (overrides = {}) => Object.assign({
   asOf: '2026-09-25',
   lines: [{}],
   available: 5000,
-  obligations: { allocated: 2000, shortfall: 0 },
+  obligations: { wanted: 2000, allocated: 2000, shortfall: 0 },
   requiredDebtPayments: { items: [{ id: 'visa-min', label: 'Visa required minimum', amount: 150 }] },
   essentials: { allocated: 800 },
   // Decoy: the raw protectedPath hold. The page must never print it and
@@ -356,8 +356,10 @@ check('B12: the page never prints or derives from the raw protectedPath hold', (
   assert.equal(otherProtectedHits, 1);
 });
 
-check('B13: bills shortfall is disclosed, not hidden', () => {
-  const html = shell({ obligations: { allocated: 2000, shortfall: 150 } });
+check('B13: bills requirement and shortfall are both disclosed', () => {
+  const html = shell({ obligations: { wanted: 2150, allocated: 2000, shortfall: 150 } });
+  assert.match(html, /Bills & required minimums<\/h3><span class="instruction-amount">\$2,150\.00/);
+  assert.doesNotMatch(html, /\$2,000\.00/);
   assert.match(html, /Shortfall of \$150\.00 — bills are not fully covered/);
 });
 
@@ -513,6 +515,7 @@ check('C5: unpublished trust fails closed — figures render unavailable, never 
   const html = f.paydayInstructionShellHtml(advice, currentPeriod, advice.planSpendPaydayFunding);
   assert.match(html, /Money available: unavailable/);
   assert.match(html, /Bills & required minimums: unavailable/);
+  assert.match(html, /Bills & required minimums<\/h3><span class="instruction-state"><span role="img" aria-label="not available">—/);
   assert.match(html, /Current household spending: unavailable/);
   assert.match(html, /Minimum cash floor: unavailable/);
   assert.match(html, /Extra on focus debt: unavailable/);

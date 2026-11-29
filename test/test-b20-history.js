@@ -348,7 +348,8 @@ if (!liveWriterRefused) {
 
 console.log('\n=== 8. snapshots are not an input to Forecast current-state decisions ===');
 {
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = readForecastSource();
   ok(!/snapshots\//.test(forecastSrc) && !/balance-history/.test(forecastSrc),
     'Forecast source does not mention snapshots/ or balance-history');
   ok(!/require\(['"]\.\/scripts\/snapshot-balances/.test(forecastSrc),
