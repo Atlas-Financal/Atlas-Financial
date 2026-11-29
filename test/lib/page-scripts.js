@@ -16,9 +16,11 @@
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('../test-source-text');
+const { ENGINE_SCRIPTS, FORECAST_SCRIPT } = require('./engine-scripts');
 
 const PUBLIC = path.join(__dirname, '..', '..', 'public');
-const ENGINE = ['forecast.js', 'forecast-card-period.js', 'forecast-chequing.js'];
+// Keep the guard's Forecast-first reporting order.
+const ENGINE = [FORECAST_SCRIPT, ...ENGINE_SCRIPTS.filter(name => name !== FORECAST_SCRIPT)];
 
 function indexScripts() {
   const html = sourceText(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8'));

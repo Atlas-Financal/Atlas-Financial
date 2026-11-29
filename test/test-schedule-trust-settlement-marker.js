@@ -7,6 +7,7 @@
 // marker. A payment the observer actually saw never carries it, and the
 // rule's settling behaviour is unchanged.
 // Entirely invented finances and identities; no data.json, no credentials.
+const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
@@ -102,7 +103,7 @@ function page() {
   context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
   vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of ['forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
+  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
     'budget-surface.js', 'plan.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'public', f), 'utf8'), context);
   }
