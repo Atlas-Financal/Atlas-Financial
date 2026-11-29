@@ -254,6 +254,7 @@ async function main(argv) {
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
+    await require('./classic-money-available').proveClassicMoneyAvailable();
   }
   const verdict = judge(report, ledger);
   if (opts.verdict) fs.writeFileSync(opts.verdict, JSON.stringify(verdict, null, 2) + '\n');
