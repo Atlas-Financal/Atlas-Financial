@@ -645,7 +645,8 @@ console.log('\n=== recommend attaches the same result ===');
 
 console.log('\n=== no second planner name ===');
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8')
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource()
     + fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
   ok(!/function paydayEngine|Forecast\.paydayPlan/.test(src),
     'paydayAllocation extends Forecast; it is not a second payday planner');

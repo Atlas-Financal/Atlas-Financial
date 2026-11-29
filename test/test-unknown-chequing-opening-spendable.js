@@ -18,6 +18,7 @@
  *
  * `node test/test-unknown-chequing-opening-spendable.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -405,9 +406,9 @@ console.log('\nNo page file calls the internal walk seed');
   // Opening-gate follow-up: the walk's private seed is
   // postedHouseholdChequingCash; startingCashAmount is the gated export
   // (null while the gate fails; test-opening-gate-no-seed-outside-walk.js).
-  ok(/INTERNAL WALK SEED ONLY[\s\S]{0,600}function postedHouseholdChequingCash\(/.test(read('public/forecast.js')),
+  ok(/INTERNAL WALK SEED ONLY[\s\S]{0,600}function postedHouseholdChequingCash\(/.test(sourceText(readForecastSource())),
     'the internal walk seed carries the internal-seed-only marker');
-  ok(/function startingCashAmount\(plan\) \{\s*return openingCashState\(plan\)\.status === 'unavailable' \? null/.test(read('public/forecast.js')),
+  ok(/function startingCashAmount\(plan\) \{\s*return openingCashState\(plan\)\.status === 'unavailable' \? null/.test(sourceText(readForecastSource())),
     'startingCashAmount is gated: null while the opening is incomplete');
   // The check can fail: a page call is detected.
   ok(/\bstartingCashAmount\s*\(/.test('val: money(Forecast.startingCashAmount(plan))'),

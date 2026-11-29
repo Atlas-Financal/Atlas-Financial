@@ -545,7 +545,8 @@ console.log('\n=== O. Mid-period cutover cash does not double-count pre-cutover 
 
 console.log('\n=== N. No unexplained balancing adjustment ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   ok(!/leftover\s*=\s*operatingCash|plugAdjustment|forceEqual|balancingPlug\s*=/.test(src),
     'Forecast does not introduce a leftover balancing plug');
   const row = activeOf(recommend(fixturePlan(), [groceryTx(100)]));

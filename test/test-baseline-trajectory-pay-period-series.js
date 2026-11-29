@@ -272,7 +272,8 @@ function monthFingerprint(row) {
 
 console.log('=== 1. Forecast is the sole calculator; pay-period helper is not exported ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   const spanFn = src.slice(
     src.indexOf('function seaspanPayPeriodsIntersecting('),
     src.indexOf('function trajectoryUnavailable('));

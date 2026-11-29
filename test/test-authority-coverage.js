@@ -90,7 +90,8 @@ function forecastCoverageProblems(source, table) {
 }
 
 console.log('\n=== Forecast export coverage ===');
-const forecastSource = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const forecastSource = readForecastSource();
 const forecastExports = forecastExportsFrom(forecastSource);
 ok(!!forecastExports, 'Forecast export object is mechanically readable');
 

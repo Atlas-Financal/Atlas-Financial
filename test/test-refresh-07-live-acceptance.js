@@ -315,7 +315,8 @@ console.log('\n=== D. CLI is read-only and sanitized ===');
 console.log('\n=== E. security source bounds still hold ===');
 {
   const loopSrc = fs.readFileSync(SCRIPT, 'utf8');
-  const observeSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'provider-observe.js'), 'utf8');
+  const { readProviderObserveSource } = require('./lib/engine-source');
+  const observeSrc = readProviderObserveSource();
   const refreshSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'canonical-refresh.js'), 'utf8');
   const liveSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'live-plan.js'), 'utf8');
   ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/.test(loopSrc)

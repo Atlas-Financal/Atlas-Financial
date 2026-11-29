@@ -16,6 +16,7 @@
  *
  * `node test/test-plan-cold-refresh-failure.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -58,7 +59,7 @@ const P = vm.runInNewContext(`${source}\n({ liveOperatingPlanUnavailable, liveOp
 // builder, which passes this exact effective verdict to recommend.
 const CALLER_BUILDER = /operatingPlan: overlay && \(liveOperatingPlanUnavailable\(null, overlay\)\s*\? 'unavailable' : overlay\.operatingPlan\),/;
 const CALLER = { test: src => /Forecast\.recommend\(plan, asOf, Forecast\.budgetRecommendInputs\(d,/.test(src)
-  && CALLER_BUILDER.test(require('fs').readFileSync(require('path').join(__dirname, '../public/forecast.js'), 'utf8')) };
+  && CALLER_BUILDER.test(readForecastSource()) };
 P.effectiveLiveOperatingPlan = o => o && (P.liveOperatingPlanUnavailable(null, o) ? 'unavailable' : o.operatingPlan);
 
 // Synthetic fail-closed overlay, as served by a cold process whose first

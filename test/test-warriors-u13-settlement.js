@@ -258,7 +258,8 @@ console.log('=== one $895 Warriors commitment, not a floor ===');
   ok(/Named warriors is the once Logan Warriors Elite Academy U13/.test(identity.owns || '')
       && /Do not invent a prior-period versus current-period surplus split/.test(identity.owns || ''),
     'the identity contract names this one commitment and refuses a surplus split');
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8'));
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   ok(!/warriors/i.test(forecastSrc),
     'Forecast has no Warriors-specific classifier');
 }

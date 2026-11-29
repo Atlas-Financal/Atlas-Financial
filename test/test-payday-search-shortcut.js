@@ -18,8 +18,7 @@
  *
  * Invented inputs only. `node test/test-payday-search-shortcut.js`
  */
-const fs = require('node:fs');
-const path = require('node:path');
+const { readForecastSource } = require('./lib/engine-source');
 const vm = require('node:vm');
 const Snap = require('../scripts/figures-snapshot.js');
 
@@ -29,7 +28,7 @@ const ok = (cond, label, detail = '') => {
   if (!cond) { failures++; console.log(`  FAIL  ${label}${detail !== '' ? ' — ' + detail : ''}`); }
 };
 
-const SOURCE = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8');
+const SOURCE = readForecastSource();
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);

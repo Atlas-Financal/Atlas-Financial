@@ -21,8 +21,7 @@
  *
  * `node test/test-forecast-date-memo.js`
  */
-const fs = require('node:fs');
-const path = require('node:path');
+const { readForecastSource } = require('./lib/engine-source');
 const vm = require('node:vm');
 const F = require('../public/forecast.js');
 
@@ -119,7 +118,7 @@ ok(typeof F.addDays('2026-07-01', 5) === 'string' && typeof F.diffDays('2026-07-
 
 console.log('5. forecast.js still loads as a browser script');
 {
-  const source = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8');
+  const source = readForecastSource();
   const window = {};
   const context = vm.createContext({ window, console, Intl, Date, Math, JSON, Map, Set, WeakMap, Number, String, Object, Array,
     Symbol, Error, TypeError, RangeError, RegExp, Boolean, Promise, structuredClone, isFinite, isNaN, parseFloat, parseInt });
@@ -138,7 +137,7 @@ console.log('6. Each memo stays within its 8,192-entry bound and clears');
 {
   // A private copy whose Map is observed: the two memos are the Maps the
   // module builds on first use of the date functions, after loading.
-  const source = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8');
+  const source = readForecastSource();
   const maps = [];
   class ObservedMap extends Map { constructor(...args) { super(...args); maps.push(this); } }
   const context = { module: { exports: {} }, Map: ObservedMap };

@@ -7,6 +7,7 @@
  *
  * `node test/test-unresolved-pending-posted-spend.js`
  */
+const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -430,8 +431,8 @@ console.log('\n=== 6. Amazon nearby without directed identity is not collapsed =
 
 console.log('\n=== 7. PR #250 directed Plaid identity remains intact ===');
 {
-  const observeSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'scripts/provider-observe.js'), 'utf8'));
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8'));
+  const observeSrc = sourceText(readProviderObserveSource());
+  const forecastSrc = sourceText(readForecastSource());
   ok(/function directedPlaidSettlementMate\(/.test(observeSrc)
       && /pending_transaction_id/.test(observeSrc)
       && /function collapsePendingPostedBySettlementIdentity\(/.test(observeSrc),
@@ -470,8 +471,8 @@ console.log('\n=== 8. currentPeriodActuals / Household Budget stay consistent ==
 
 console.log('\n=== 9. no merchant-name special case in generic reconciliation ===');
 {
-  const observeSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'scripts/provider-observe.js'), 'utf8'));
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8'));
+  const observeSrc = sourceText(readProviderObserveSource());
+  const forecastSrc = sourceText(readForecastSource());
   const observeHelpers = [
     'function pendingPostedSurfaceKey(',
     'function flagUnresolvedPendingPostedDuplicates(',

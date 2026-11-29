@@ -203,7 +203,8 @@ ok(near(mortgageDebt.cashPayment, mortgageObligation.amount),
 // calculator are retired; what is held here is that the engine still counts only
 // cash obligations as household cash, deriving that from the obligation being
 // non-cash rather than reading a field.
-const forecast = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const forecast = sourceText(readForecastSource());
 // Code, not prose. A comment explaining a defect must not read as the defect,
 // and a comment naming a rule must not stand in for the rule.
 const codeOnly = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -421,7 +422,7 @@ const planJs2Code = planJs2.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm
 // Finish-line audit finding 12: the page's recommend inputs come from the one
 // shared builder, which is where the ranked sources are handed over.
 ok(/Forecast\.budgetRecommendInputs\(d,/.test(planJs2Code)
-    && /fundingSources: plan\.funding && plan\.funding\.options/.test(read('public/forecast.js')),
+    && /fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(readForecastSource())),
   'the page hands the ranked sources to the engine rather than choosing one itself');
 ok(/advice\.funding/.test(planJs2), 'and reads the allocation back');
 {
@@ -971,7 +972,7 @@ ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
     'and nothing is restored from it (the old knob key is cleared), so a stale or tampered '
     + 'payload cannot supply its own knobs or balances for the plan to be built on');
 
-  const forecastSrc = read('public/forecast.js');
+  const forecastSrc = sourceText(readForecastSource());
   ok(/function debtPriority\(/.test(forecastSrc) && /sort\(\(a, b\) => b\.rate - a\.rate\)/.test(forecastSrc),
     'the cascade order is computed by Forecast.debtPriority');
   const priority = F.debtPriority(plan, data.debts);

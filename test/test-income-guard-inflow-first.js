@@ -47,7 +47,8 @@ const ok = (cond, label, detail = '') => {
 };
 
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8');
+const { readForecastSource } = require('./lib/engine-source');
+const SOURCE = readForecastSource(FILE);
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);

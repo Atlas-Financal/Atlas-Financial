@@ -11,7 +11,7 @@
  * Invented world: test/acceptance/harness.js as of 2026-10-14, one invented streaming bill of $25 due Oct 12, recurring
  * item 555 (invented), its rule naming Bills (chequing-a). Expectations are written by hand.
  * `node test/test-weekly-paid-recurring-bill.js` */
-const fs = require('fs');
+const { readProviderObserveSource } = require('./lib/engine-source');
 const path = require('path');
 const Module = require('module');
 const F = require('../public/forecast.js');
@@ -104,7 +104,7 @@ console.log('2. Still refused');
 console.log('3. Mutant: the account pin restored');
 {
   const FILE = path.join(__dirname, '..', 'scripts', 'provider-observe.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const source = readProviderObserveSource(FILE);
   // Both linking paths (the posted hit loop and collectIdentityHits) read the one helper; restore the pin in both.
   const anchor = '!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)';
   if (source.split(anchor).length !== 3) throw new Error('mutant anchor not found exactly twice');

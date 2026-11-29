@@ -130,7 +130,8 @@ console.log('2. Unchanged where the feed is current, or no actuals are in play')
 
 console.log('3. Mutant');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const from = "if (useActuals && !lookback && packet && coverage.remainingClaim !== 'precise') {";
   assert.ok(src.includes(from));
   const M1 = engine(src.replace(from, 'if (false) {'));

@@ -1,10 +1,9 @@
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
+const { readForecastSource } = require('./lib/engine-source');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const source = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8');
+const source = readForecastSource();
 let checks = 0, parseCalls = 0;
 const maps = [];
 class ObservedMap extends Map { constructor(...args) { super(...args); maps.push(this); } }

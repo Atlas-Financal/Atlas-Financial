@@ -394,7 +394,8 @@ console.log('\n=== K. no-write CLI + Forecast remains the schedule authority ===
   ok(!/\b600(\.00)?\/wk/.test(out) && !/"weekly":\s*600/.test(JSON.stringify(posting)),
     '$600/week is not encoded as posting or payday policy');
 
-  const forecastSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = readForecastSource();
   ok(/function expandEvents\(plan, start, end, opts\)/.test(forecastSrc),
     'expandEvents is still the Plan schedule expander');
   ok(/representedEvents/.test(forecastSrc)

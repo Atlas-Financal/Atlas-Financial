@@ -9,7 +9,6 @@
  * 2026-08-19 opening (L-006), not a behaviour specification for other
  * households.
  */
-const fs = require('fs');
 const { sourceText } = require('./test-source-text');
 const {
   findCrossingDateClaims,
@@ -25,7 +24,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const clone = x => JSON.parse(JSON.stringify(x));
-const read = p => sourceText(fs.readFileSync(p, 'utf8'));
 const cents = n => Math.round(Number(n) * 100);
 const sameCents = (a, b) => cents(a) === cents(b);
 const money2 = n => '$' + Number(n).toFixed(2);
@@ -176,7 +174,8 @@ ok(scannedPages.some(s => s.file === 'public/plan.js') && scannedPages.some(s =>
 ok(pageSourceClaims.length === 0,
   'No page script (classic or Stack) hardcodes a HELOC crossing calendar day',
   pageSourceClaims.join(' | ') || 'none');
-const forecastSourceClaims = findCrossingDateClaims(read('public/forecast.js'));
+const { readForecastSource } = require('./lib/engine-source');
+const forecastSourceClaims = findCrossingDateClaims(sourceText(readForecastSource('public/forecast.js')));
 ok(forecastSourceClaims.length === 0,
   'Forecast source does not hardcode a HELOC crossing calendar day',
   forecastSourceClaims.join(' | ') || 'none');

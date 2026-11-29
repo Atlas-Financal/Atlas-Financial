@@ -11,6 +11,7 @@
 // through scripts/live-plan.js fromObservation (provider-observe), and the
 // served plan and currentPeriodActuals reach Forecast.recommend and
 // Forecast.savingsFundingPublication exactly as public/plan.js passes them.
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
@@ -286,7 +287,7 @@ const cls = (p, payee) => {
   // still-to-fund parity does) is 100 with or without the link.
   const vm = require('node:vm'), fs = require('node:fs');
   const ctx = { module: { exports: {} }, exports: {}, console };
-  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/forecast.js'), 'utf8')
+  vm.runInNewContext(readForecastSource(path.join(ROOT, 'public/forecast.js'))
     .replace('const Forecast = {', 'const Forecast = { __sumCategoryActuals: sumCategoryActuals,'), ctx);
   const pendingCash = world => { const d = served(world);
     return ctx.module.exports.__sumCategoryActuals(d.plan, AS_OF, null, { currentPeriodActuals: d.liveOverlay.currentPeriodActuals }); };

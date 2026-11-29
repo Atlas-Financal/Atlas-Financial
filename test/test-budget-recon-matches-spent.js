@@ -13,7 +13,7 @@
  * and every other field is byte-equal to a copy that does not publish it); mutants. Invented numbers only.
  * `node test/test-budget-recon-matches-spent.js`
  */
-const fs = require('fs');
+const { readForecastSource } = require('./lib/engine-source');
 const path = require('path');
 const Module = require('module');
 const F = require('../public/forecast.js');
@@ -28,7 +28,7 @@ const ok = (cond, label, detail = '') => {
 };
 
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8');
+const SOURCE = readForecastSource(FILE);
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);

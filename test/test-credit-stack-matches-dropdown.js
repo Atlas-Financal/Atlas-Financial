@@ -207,7 +207,8 @@ console.log('4. A card with nothing to pay back and no payment evidence does not
 
 console.log('5. Mutants: each must fail a check above');
 {
-  const fsrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const fsrc = readForecastSource();
   const fallback = fsrc.replace('    if (!entry || !entry.credit) return null;', '    if (!entry || !entry.credit || !entry.adjusts) return null;');
   const fb = completed(engine(file => (file === 'public/forecast.js' ? fallback : read(file))));
   ok(fallback !== fsrc && fb.drop.get('travelvisa') === 25 && fb.line === '− Credit $25',
