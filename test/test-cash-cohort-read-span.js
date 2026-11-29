@@ -17,6 +17,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const threads = require('node:worker_threads');
 const root = path.join(__dirname, '..');
 const Fixture = require('./fixtures/budget-surface-data');
 
@@ -26,11 +27,14 @@ const identity = { schema: 'atlas-provider-transaction-identity/v1', billPayment
   { eventId: 'payroll', payeePattern: 'Synthetic payroll', atlasAccountId: 'chequing-a', direction: 'credit' },
   { eventId: 'mortgage', payeePattern: 'Synthetic mortgage', atlasAccountId: 'chequing-a', direction: 'debit' },
 ] };
-fs.readFileSync = function (file, ...args) {
-  if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(identity);
-  if (typeof file === 'string' && path.resolve(file) === path.join(root, 'data.json')) throw new Error('invented observations only');
-  return realRead.call(this, file, ...args);
-};
+function useInventedInputs() {
+  fs.readFileSync = function (file, ...args) {
+    if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(identity);
+    if (typeof file === 'string' && path.resolve(file) === path.join(root, 'data.json')) throw new Error('invented observations only');
+    return realRead.call(this, file, ...args);
+  };
+}
+if (!threads.isMainThread) useInventedInputs();
 const Live = require('../scripts/live-plan');
 const Memory = require('../scripts/server-observation-memory');
 
@@ -50,6 +54,7 @@ const canonical = () => {
   return data;
 };
 const REQUEST = '2026-08-20T18:00:00.000Z';   // Aug 20, 11:00 a.m. Pacific: the next household day
+const TRANSFER_DAY = '2026-08-19';
 const tx = (id, account, date, amount, payee, category = 17) => ({ id, account_id: account, date, amount, currency: 'cad',
   payee, category_id: category, is_pending: false, status: 'cleared' });
 // bills (1001) and spending (1002) balances, each with its own read instant; savings (1003) read with bills.
@@ -71,14 +76,101 @@ async function evaluate(p) {
   const cash = served.plan.startingCash.breakdown.filter(row => row.id === 'chequing-a' || row.id === 'chequing-b')
     .reduce((sum, row) => sum + row.value, 0);
   return { observed: !!check, qualified: !!check && check.qualified === true, cohort: Memory.completeTransactionCohort(served),
-    asOf: served.meta.asOf, reason: served.liveOverlay.retainedRefresh?.attempt?.reason || served.liveOverlay.reason || null, cash };
+    asOf: served.meta.asOf, reason: served.liveOverlay.retainedRefresh?.attempt?.reason || served.liveOverlay.reason || null,
+    observedCash: served.liveOverlay.observedCash, cash };
 }
 const pacific = (day, hm) => { // Aug is UTC-7 for the household
   const [h, m] = hm.split(':').map(Number);
   return new Date(Date.parse(day + 'T00:00:00.000Z') + ((h + 7) * 60 + m) * 60000).toISOString();
 };
 
-(async () => {
+const chequing = data => data.plan.startingCash.breakdown
+  .filter(row => row.id === 'chequing-a' || row.id === 'chequing-b').map(row => row.value);
+
+// Run through the real refresh worker and display selection so a rejected
+// fresh reading must serve the independently seeded prior dated picture.
+async function proveServedCashReadSpan() {
+  const { provider, environment } = require('./test-server-observation-memory');
+  const mock = await provider({ accountId: 731016 });
+  const request = pacific(TRANSFER_DAY, '23:10');
+  const priorDay = '2026-08-18';
+  const priorAt = pacific(priorDay, '22:55');
+  const lateAt = pacific(TRANSFER_DAY, '23:00');
+  const earlyAt = pacific(TRANSFER_DAY, '10:00');
+  const serverEnv = { ...environment(mock.base), ATLAS_LIVE_OVERLAY_NOW: request };
+  const Worker = threads.Worker;
+  const realNow = Date.now;
+  const exits = [];
+  threads.Worker = class extends Worker {
+    constructor(file, options) {
+      super(file, { ...options, execArgv: [...process.execArgv, '--require', __filename] });
+      exits.push(new Promise(resolve => this.once('exit', resolve)));
+    }
+  };
+  Date.now = () => Date.parse(request);
+  const refreshPath = require.resolve('../scripts/server-live-refresh');
+  const previousRefresh = require.cache[refreshPath];
+  const newRefresh = () => {
+    delete require.cache[refreshPath];
+    return require(refreshPath);
+  };
+  const serve = async (refresh, answer, options) => {
+    mock.payload(answer);
+    const before = mock.calls.length;
+    let check;
+    const data = await quiet(() => refresh.serve(canonical(), serverEnv, { ...options, onCheck: value => { check = value; } }));
+    await Promise.all(exits);
+    return { data, check, calls: mock.calls.length - before };
+  };
+  try {
+    // Before the two Aug 19 purchases (96.15 and 22.99) and transfer,
+    // spending held 160 + 96.15 + 22.99 = 279.14. Bills held 1,215.
+    const prior = payload({ at: request, bills: 1215, billsAt: priorAt, spending: 279.14,
+      spendingAt: priorAt, transfer: false });
+    prior.transactions = prior.transactions.filter(row => row.date <= priorDay);
+    const refresh = newRefresh();
+    const seed = await serve(refresh, prior, { forceRefresh: true });
+    assert.deepEqual([seed.check.qualified, seed.data.meta.asOf, chequing(seed.data)],
+      [true, priorDay, [1215, 279.14]], 'the preceding coherent bank reading can seed the dated view');
+
+    // A 300 transfer leaves 915 and 460. Reading Bills before and Spending
+    // after it would publish 1,215 + 460 = 1,675 instead of 915 + 460 = 1,375.
+    const straddled = payload({ at: request, bills: 1215, billsAt: earlyAt, spending: 460, spendingAt: lateAt });
+    // Generic record updates and request time must not replace the original
+    // balance times. Both sides can have the same metadata update instant.
+    for (const account of straddled.accounts) account.updated_at = lateAt;
+    const held = await serve(refresh, straddled, { forceRefresh: true });
+    assert.deepEqual([held.check.qualified, held.data.meta.asOf, chequing(held.data),
+      held.data.liveOverlay.retainedRefresh?.attempt?.reason, held.data.refreshTrust.displayState],
+      [false, priorDay, [1215, 279.14], 'stale-live-cash-evidence', 'attention-needed'],
+      '#1716: a same-day transfer straddled by bank reads serves the prior dated picture');
+
+    const cold = await serve(newRefresh(), straddled, { preferObservation: true });
+    assert.deepEqual([cold.check.qualified, cold.data.liveOverlay.operatingPlan, cold.data.liveOverlay.observedCash],
+      [false, 'unavailable', null], 'without a retained picture the incoherent reading stays unavailable');
+    await assert.rejects(() => serve(newRefresh(), straddled, { forceRefresh: true }),
+      { code: 'live-refresh-unavailable' }, 'manual Refresh with no retained picture cannot serve the incoherent reading');
+
+    const coherent = payload({ at: request, bills: 915, billsAt: pacific(TRANSFER_DAY, '22:00'),
+      spending: 460, spendingAt: lateAt });
+    const current = await serve(refresh, coherent, { forceRefresh: true });
+    assert.deepEqual([current.check.qualified, current.data.meta.asOf, chequing(current.data), current.data.liveOverlay.retainedRefresh],
+      [true, TRANSFER_DAY, [915, 460], undefined], 'a later refresh at the 60-minute limit serves the current same-day balances');
+
+    const replay = await serve(refresh, coherent, { preferObservation: true });
+    assert.deepEqual([replay.calls, replay.check.source, replay.check.qualified, chequing(replay.data)],
+      [0, 'memory', true, [915, 460]], 'same-day replay preserves the qualified source balances');
+  } finally {
+    for (const exit of exits) await exit;
+    if (previousRefresh) require.cache[refreshPath] = previousRefresh;
+    else delete require.cache[refreshPath];
+    threads.Worker = Worker;
+    Date.now = realNow;
+    await mock.close();
+  }
+}
+
+async function provePreviousDayReadSpan() {
   // 1. Control: both read at 12:55 p.m., after the transfer. One reading: current, 915 + 460 = 1,375.
   const together = await evaluate(payload({ bills: 915, billsAt: pacific('2026-08-19', '12:55'), spending: 460, spendingAt: pacific('2026-08-19', '12:55') }));
   eq([together.qualified, together.cohort, together.asOf, together.cash], [true, true, '2026-08-19', 1375],
@@ -107,7 +199,33 @@ const pacific = (day, hm) => { // Aug is UTC-7 for the household
   // 5. Order does not matter: spending read first, bills last.
   const reversed = await evaluate(payload({ bills: 915, billsAt: pacific('2026-08-19', '23:00'), spending: 160, spendingAt: pacific('2026-08-19', '10:00') }));
   eq(reversed.qualified, false, '#1716: the spread is measured whichever account was read first');
+}
 
-  fs.readFileSync = realRead;
-  console.log('PASS required cash balances read together (#1716): ' + checks + ' checks');
-})().catch(error => { fs.readFileSync = realRead; console.error(error); process.exitCode = 1; });
+async function proveSameDayReplay() {
+  const at = pacific(TRANSFER_DAY, '23:10');
+  const late = pacific(TRANSFER_DAY, '23:00');
+  const straddled = payload({ at, bills: 1215, billsAt: pacific(TRANSFER_DAY, '10:00'), spending: 460, spendingAt: late });
+  const replay = await evaluate(straddled);
+  eq([replay.qualified, replay.reason, replay.observedCash], [false, 'stale-live-cash-evidence', null],
+    'source retained by an earlier runtime is refused on replay when the balance times are incoherent');
+  const dayOnly = payload({ at, bills: 915, billsAt: TRANSFER_DAY, spending: 460, spendingAt: late });
+  const refused = await evaluate(dayOnly);
+  eq([refused.qualified, refused.reason, refused.observedCash], [false, 'stale-live-cash-evidence', null],
+    'a date-only same-day balance cannot prove a read span');
+}
+
+module.exports = { proveServedCashReadSpan };
+
+if (require.main === module) {
+  (async () => {
+    useInventedInputs();
+    try {
+      await proveServedCashReadSpan();
+      await provePreviousDayReadSpan();
+      await proveSameDayReplay();
+    } finally {
+      fs.readFileSync = realRead;
+    }
+    console.log('PASS required cash balances read together (#1716): served controls and ' + checks + ' source checks');
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+}

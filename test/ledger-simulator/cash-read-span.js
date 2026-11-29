@@ -1,7 +1,9 @@
 'use strict';
 
-// #1716: the simulator's own household, read through the production paginated reader and the server entry
-// (`Live.applyForServer`). On day D + 1 the bank answer's required cash balances are all dated D:
+// #1716: the served same-day transfer, the retained dated picture and the
+// within-span recovery are checked first. Then use the simulator's own
+// household through the production paginated reader and server entry.
+// On day D + 1 the bank answer's required cash balances are all dated D:
 //   - read together (the simulator's own sync instant): current, dated D, at the projected stock;
 //   - Bills read at 08:00 Pacific and the Weekly account at 23:30 Pacific on D: not one reading, held.
 // Expected balances come from the simulator's provider projection, never from the code under test. The server's
@@ -13,10 +15,12 @@ const { world, date, providerId } = require('./household');
 const { fetchPayload } = require('./transport');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
+const { proveServedCashReadSpan } = require('../test-cash-cohort-read-span');
 
 const IDENTITY = path.join(__dirname, '..', '..', 'docs', 'connectivity', 'transaction-identity.json');
 
 async function proveCashReadSpan(seed = 73, day = 5) {
+  await proveServedCashReadSpan();
   const input = world(seed, day, []);
   const sameDay = await fetchPayload(input.payload, day, null);
   const stockOf = role => Number(input.payload.plaid_accounts.find(a => a.id === providerId(role)).balance);

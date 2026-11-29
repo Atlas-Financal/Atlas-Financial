@@ -1716,6 +1716,7 @@ function failedOverlay(canonical, reason, extra) {
   const historicalOpeningAsOf = (canonical.plan && canonical.plan.opening && canonical.plan.opening.asOf)
     || (canonical.meta && canonical.meta.asOf) || null;
   const report = extra && extra.report;
+  const cashReport = extra?.withholdCashEvidence ? null : report;
   const liveAsOf = report ? liveAsOfFrom(report, historicalOpeningAsOf) : null;
   if (Forecast.savingsEarmarksState(canonical.plan, liveAsOf).status !== 'setup-unknown') {
     next.plan.savingsPoolObservation = report && report.savingsPools || { asOf: liveAsOf, accounts: [] };
@@ -1736,7 +1737,7 @@ function failedOverlay(canonical, reason, extra) {
     note: operatingPlan === OPERATING_PLAN_UNAVAILABLE
       ? 'Live overlay failed closed. Current plan unavailable; dated opening is stale.'
       : 'Live overlay failed closed. Dated opening is unchanged.',
-    observedCash: report ? collectObservedCash(report, liveAsOf) : null,
+    observedCash: cashReport ? collectObservedCash(cashReport, liveAsOf) : null,
     observationReceipt: report?.observationReceipt,
     fetchedAt: report && report.fetchedAt || null,
     observedAt: report && report.fetchedAt || null,
@@ -1746,8 +1747,8 @@ function failedOverlay(canonical, reason, extra) {
     report: extra && extra.report,
     cashEvidenceRefusal: extra && extra.cashEvidenceRefusal,
   });
-  if (report) {
-    retainPaydayAccountObservations(next, canonical.plan, liveAsOf, report);
+  if (cashReport) {
+    retainPaydayAccountObservations(next, canonical.plan, liveAsOf, cashReport);
   }
   return next;
 }
@@ -1924,22 +1925,18 @@ function withCarriedSavingsEvidence(served, lastGood) {
 // unchanged observer, overlay and Forecast, and served with the incumbent
 // latest-complete-refresh descriptor. Display only: it is never qualified,
 // never published for replay or retention, and never admits a write.
-// Missing, undated, date-only, future or disagreeing balance dates return
-// null, so the incumbent refusal stands.
-// The newest semantic balance instant across the required cash accounts, when
-// they are all trustworthy, timed and dated on one household day. Shared by
-// the evidence-day view and by a qualified refresh's retained cohort, so both
-// sides of the same-day precedence rule are timed by the same evidence rule.
-// #1716: the longest gap between the read times of the required cash balances that still counts as one reading.
-// Bank-synced accounts share one sync, a few minutes apart at most.
+// #1716: Required balances on one household day can still straddle a transfer.
+// A cohort has a usable instant only if its original balance times are within
+// 60 minutes. The newest such instant also times the display precedence rule.
 const REQUIRED_CASH_READ_SPAN_MS = 60 * 60 * 1000;
+
 function requiredCashEvidence(canonical, report, payload, accountMap) {
   const requestDay = liveAsOfFrom(report, null);
   if (!requestDay) return null;
   const required = new Set();
   let day = null;
   for (const id of POSTED_CASH) {
-    if (id === 'savings' && Forecast.savingsEarmarksState(canonical && canonical.plan, requestDay).status !== 'setup-unknown') continue;
+    if (id === 'savings' && !O.savingsCashRequired(canonical && canonical.plan, requestDay)) continue;
     const rows = postedRowsForLocator(report, `cash:${id}`);
     if (rows.length !== 1 || !trustworthyNumeric(rows[0])) return null;
     const rowDay = liveEvidenceDate(rows[0]);
@@ -1948,7 +1945,11 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
     required.add(id);
   }
   if (!day || day > requestDay) return null;
-  let instant = null, earliest = null;
+  // The observer proved the cohort's date but still needs semantic instants
+  // to prove that the balances belong to the same reading.
+  const incoherent = { day, instant: null };
+  let earliest = Infinity;
+  let latest = -Infinity;
   const seen = new Set();
   for (const raw of Array.isArray(payload && payload.accounts) ? payload.accounts : []) {
     if (!raw || raw.id == null) continue;
@@ -1957,23 +1958,15 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
     if (!target || target.collection !== 'cash' || !required.has(target.id)) continue;
     // The observer's own cash-dating rule, so one authority dates the balance.
     const value = O.cashBalanceEvidenceInstant(O.normalizeLunchMoneyAccount(raw));
-    if (typeof value !== 'string' || !value.includes('T') || Forecast.financialDate(value) !== day) return null;
+    if (typeof value !== 'string' || !value.includes('T') || Forecast.financialDate(value) !== day) return incoherent;
     const at = Date.parse(value);
-    if (!Number.isFinite(at)) return null;
+    if (!Number.isFinite(at)) return incoherent;
     seen.add(target.id);
-    if (instant == null || at > instant) instant = at;
-    if (earliest == null || at < earliest) earliest = at;
+    earliest = Math.min(earliest, at);
+    latest = Math.max(latest, at);
   }
-  if (instant == null || seen.size !== required.size) return null;
-  // #1716: one reading means one read, not one day. Required balances read further apart than the stated span
-  // can straddle a transfer between them (counted on one side only), so they are not one cohort.
-  if (instant - earliest > REQUIRED_CASH_READ_SPAN_MS) return null;
-  return { day, instant: new Date(instant).toISOString() };
-}
-
-function cashEvidenceInstant(canonical, report, payload, accountMap) {
-  const evidence = requiredCashEvidence(canonical, report, payload, accountMap);
-  return evidence && evidence.day < liveAsOfFrom(report, null) ? evidence : null;
+  if (seen.size !== required.size || latest - earliest > REQUIRED_CASH_READ_SPAN_MS) return incoherent;
+  return { day, instant: new Date(latest).toISOString() };
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -2021,9 +2014,8 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
   return { data, datedReport };
 }
 
-function evidenceDayView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts) {
-  const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
-  if (!evidence) return null;
+function evidenceDayView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts) {
+  if (!evidence?.instant || evidence.day >= liveAsOfFrom(report, null)) return null;
   const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts);
   if (!evaluated) return null;
   return withLatestCompleteRefresh({ data: evaluated.data, checkedAt: evidence.instant }, { source: 'provider', qualified: false,
@@ -2034,7 +2026,7 @@ function evidenceDayView(canonical, payload, accountMap, report, provedPayerRece
 // update a day, so a complete, coherent required cash cohort dated the
 // PREVIOUS household day is current. Coherent means exactly what OD-2 already
 // requires (requiredCashEvidence: every required balance trustworthy, timed
-// and dated on ONE household day, no lagging sibling); the household day is
+// and dated on ONE household day within the approved read span); the household day is
 // Forecast's own (America/Vancouver), never the UTC date of the instant.
 // Anything older, mixed, future, unknown or conflicting keeps the incumbent
 // refusal. The plan is evaluated as of the balance's own day, so every
@@ -2074,10 +2066,9 @@ function rowAfterEvidence(payload, evidenceDay) {
   });
 }
 
-function previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts) {
+function previousDayCurrentView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts) {
   const requestDay = liveAsOfFrom(report, null);
-  const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
-  if (!requestDay || !evidence || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
+  if (!requestDay || !evidence?.instant || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
   if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
   if (rowAfterEvidence(payload, evidence.day)) return null;
   if (laterDatedReading(report, evidence.day)) return null;
@@ -2086,18 +2077,22 @@ function previousDayCurrentView(canonical, payload, accountMap, report, provedPa
   return { data: evaluated.data, report: evaluated.datedReport };
 }
 
-// One evaluation of an observation, used by the first read and by its replay
-// check, so both reach the same answer: the incumbent overlay, or, when it is
-// refused only for a previous-day cash cohort, the previous-day current view.
+// Live acquisition and replay use the same original balance times before
+// either can qualify the overlay or the previous-day current view.
 function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts, postedBillReceipts) {
+  const cashEvidence = requiredCashEvidence(canonical, report, payload, accountMap);
+  if (cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null)) {
+    const data = failedOverlay(canonical, 'stale-live-cash-evidence', { report, withholdCashEvidence: true });
+    return { data, report, cashEvidence };
+  }
   const data = applyObservedOverlay(canonical, report, operatingEvaluation);
   if (data.liveOverlay?.applied !== true && data.liveOverlay?.reason === 'stale-live-cash-evidence') {
     let view = null;
-    try { view = previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts); }
+    try { view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts); }
     catch (_) { view = null; }
-    if (view) return { data: view.data, report: view.report, previousDay: true };
+    if (view) return { data: view.data, report: view.report, cashEvidence };
   }
-  return { data, report, previousDay: false };
+  return { data, report, cashEvidence };
 }
 
 async function applyForServer(canonical, env, options) {
@@ -2144,15 +2139,11 @@ async function applyForServer(canonical, env, options) {
     // OD-2: display only. `qualified` stays false and no replay evidence is kept.
     let datedView = null;
     if (data.liveOverlay?.applied !== true && data.liveOverlay?.reason === 'stale-live-cash-evidence') {
-      try { datedView = StageTiming.sync('overlayMs', () => evidenceDayView(canonical, payload, accountMap, report, priorProofs, receipts)); }
+      try { datedView = StageTiming.sync('overlayMs', () => evidenceDayView(canonical, payload, accountMap, report, first.cashEvidence, priorProofs, receipts)); }
       catch (_) { datedView = null; }
     }
     // Display-precedence metadata only: the retained cohort's balance instant.
-    let cashEvidenceAt = null;
-    if (qualified) {
-      try { cashEvidenceAt = requiredCashEvidence(canonical, report, payload, accountMap)?.instant || null; }
-      catch (_) { cashEvidenceAt = null; }
-    }
+    const cashEvidenceAt = qualified ? first.cashEvidence?.instant : null;
     let evidence = null;
     if (qualified && !options?.evidence && options?.onObservation) {
       try {
