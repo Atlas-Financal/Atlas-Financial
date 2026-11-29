@@ -39,14 +39,22 @@ html.stack-view .stack-root button:focus-visible { outline: 2px solid currentCol
 /* The title, and on its row, small and to the right, "as of" with a refresh icon (a 44px tap target). */
 html.stack-view .stack-top { padding-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 html.stack-view .stack-top h1 { margin: 0; font-size: 46px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
-html.stack-view .stack-asof { margin: 0 -10px 0 0; display: flex; align-items: center; gap: 0; font-size: 12.5px; color: var(--stack-muted); white-space: nowrap; }
-html.stack-view .stack-root .stack-refresh {
+html.stack-view .stack-asof { margin: 0 -10px 0 0; display: flex; align-items: center; gap: 0; min-width: 0; font-size: 12.5px; color: var(--stack-muted); white-space: nowrap; }
+html.stack-view .stack-updated { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html.stack-view .stack-root :is(.stack-refresh, .budget-cash-how) {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 22px;
-  color: var(--stack-muted);
+  flex: none; color: var(--stack-muted);
 }
+html.stack-view .stack-root .budget-cash-how { font-size: 20px; }
 html.stack-view .stack-root .stack-refresh:disabled { opacity: .45; cursor: default; }
 /* A small icon (owner: "a small refresh icon"): 16px, not stretched by the page's global svg rule. */
 html.stack-view .stack-root .stack-refresh svg { width: 16px; height: 16px; flex: none; }
+html.stack-view .stack-cash-evidence {
+  padding: 12px; border-radius: 20px; background: var(--stack-panel); color: var(--stack-ink);
+}
+html.stack-view .stack-cash-evidence[hidden] { display: none; }
+html.stack-view .stack-cash-evidence .budget-cash-back { min-height: 44px; padding: 0 12px; }
+html.stack-view .stack-cash-evidence .payday-instruction-shell { margin: 0; padding: 0; }
 
 /* The pile: each block overlaps the one above it. An empty block (a placeholder) takes no space. */
 html.stack-view .stack-pile { display: flex; flex-direction: column; min-width: 0; }
