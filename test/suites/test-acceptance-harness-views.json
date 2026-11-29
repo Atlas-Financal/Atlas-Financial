@@ -1,0 +1,1 @@
+["The acceptance harness opens the classic page by default (/?view=classic) and the Stack page on request; skipped where Playwright is not installed (C1 S4)",793]

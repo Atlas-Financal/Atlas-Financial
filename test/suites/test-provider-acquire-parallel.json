@@ -1,0 +1,1 @@
+["The live Lunch Money acquisition runs its independent reads in parallel (at most four in flight): the same requests and payload, acquire near the slowest read, manual_accounts -> /assets fallback kept, a late required failure and an outer abort fail closed and cancel every read",796]

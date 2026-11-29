@@ -4,6 +4,7 @@
 // them (budgetSurfaceParts: the unavailable surface, or the Today card plus
 // the compact pay-period content). Replaces suite-local copies of plan.js
 // functions and the retired operatingSurfaceHtml composer. Invented data only.
+const { ENGINE_SCRIPTS } = require('./engine-scripts');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -69,7 +70,7 @@ function liveBudgetComposerSource(planSrc) {
 //   page.selectPeriod(key)   the household pressing a period chip; the blocks redraw for it
 //   page.context()           what the shell hands every block ({ data, plan, recommendation, selectedPeriodKey, Forecast })
 //   page.errors              anything the page sent to console.error
-const STACK_SCRIPTS = ['app.js', 'display-name.js', 'forecast-card-period.js', 'forecast.js', 'forecast-chequing.js',
+const STACK_SCRIPTS = ['app.js', 'display-name.js', ...ENGINE_SCRIPTS,
   'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js',
   'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js'];
 

@@ -1,0 +1,1 @@
+["HELOC Paid back from the paying side (Dale, #821 7161929211; Grok Bot rule 17): a Bills debit noted `card payment: HELOC` (the note line, inside any note) counts and covers the minimum, `(by amount)` is estimated, an unnoted debit stays unconfirmed, and the HELOC-side TFR-FR receipt is neither counted twice nor a reversal; the spend cards are unchanged",198]

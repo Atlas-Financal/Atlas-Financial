@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-// Registered in test/suites.json; skips where Playwright is absent (the
+// Registered in test/suites/; skips where Playwright is absent (the
 // hosted npm test runner), like the other registered browser suites.
 let chromium;
 try { require.resolve('playwright'); ({ chromium } = require('playwright')); }

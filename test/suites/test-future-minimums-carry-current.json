@@ -1,0 +1,1 @@
+["Future card minimums carry the card's latest published (statement) minimum, estimated, within the row (a dated successor row and a dated amount schedule keep their own amounts; a malformed, zero or unknown-tagged row is not carried); a card with no statement keeps its plan amount; a fixed interest minimum row takes max(fixed, carried); the HELOC's cash leg is unchanged",189]
