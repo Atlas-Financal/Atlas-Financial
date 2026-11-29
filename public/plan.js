@@ -314,7 +314,7 @@ const STATUS_BAND = {
 
   overrideBreach: { tone: 'crit', text: s =>
     `<b>${money(s.weekly)}/week does not work${s.goesNegative ? ' — the account goes negative' : ''}.</b>
-       Even with the ${money(s.gapAmount)} gap covered, spending at your setting takes the balance to
+       ${s.gapAmount != null ? `Even with the ${money(s.gapAmount)} gap covered, spending` : 'Spending'} at your setting takes the balance to
        ${money(s.low)} by ${fmtDateLong(s.lowDate)}${s.firstBelowBuffer && s.firstBelowBuffer !== s.lowDate
       ? `, first slipping below the buffer on ${fmtDateLong(s.firstBelowBuffer)}` : ''}.
        The forecast supports <b>${money(s.recommended)}/week</b>.` },
