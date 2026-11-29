@@ -256,7 +256,11 @@ function providerText(candidate) {
 }
 function providerTextLeaks(candidate, content) {
   const plan = new Set(strings(candidate.content.evidence?.input?.data?.plan).map(text => text.trim().toLowerCase()));
-  const values = projectedValues(content).filter(({ text }) => !HEX64.test(text) && !DATE.test(text)
+  // project() already validated the digest. Omit only this exact field when
+  // the capture that produced the candidate vouches for its commit.
+  const { commit, ...engine } = content.engine;
+  const scanned = History.isCapturedEngineCommit(candidate, commit) ? { ...content, engine } : content;
+  const values = projectedValues(scanned).filter(({ text }) => !HEX64.test(text) && !DATE.test(text)
     && !/^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d{3})?z$/.test(text) && !plan.has(text.trim()));
   // Provider text identical to an owner plan string is owner vocabulary.
   const own = list => list.filter(value => !plan.has(value));

@@ -434,10 +434,13 @@ capture at rollover below.
 - If nobody opens Atlas near a payday, a late refresh still records the close,
   and the opening is `first-observed`. A period with no refresh at all before
   the next one ends is never captured (no backfill).
-- Engine identity: a Git checkout of this repository must name its HEAD with
-  the engine files clean. Only when no checkout is readable (a deploy without
-  `.git`) may a 40-hex `RENDER_GIT_COMMIT` stand in, beside the recorded file
-  hashes. With neither, capture is refused (`history-engine-version-unavailable`).
+- Engine identity: when `.git` exists, the capture must resolve this checkout's
+  HEAD and verify the engine files are clean. With no `.git`, a Render runtime
+  (`RENDER=true`) can supply its 40-hex `RENDER_GIT_COMMIT`. Capture records file
+  hashes for both paths and refuses unavailable identity as
+  `history-engine-version-unavailable`. The PostgreSQL provider-text check
+  skips only `content.engine.commit` when the original, intact capture attests
+  to that value in the same process. The receipt is never stored.
 
 Nothing reads the archive back into the page yet; that is the next step (#818).
 
