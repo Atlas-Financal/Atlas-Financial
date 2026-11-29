@@ -527,6 +527,147 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       'next sync (balance dated its own day): the posted rent is represented once, 715 + 160 = 875');
   } finally { Date.now = realNowF; await mockF.close(); }
 
+  // 7f. #1719 (analyst's adversarial read of #1695, part 4): tests that catch breaks the suite above missed.
+  //     The refused defects (a), the extra account (b), payday (d) and the receipt seed (e) run through the cold
+  //     provider read, where the replay entry's own input check is not in front of the new rule. The calendar
+  //     cases (c) and the dated-view reads in (e) use the replay entry, whose input check passes them, so the
+  //     previous-day rule itself decides. Every case asserts the qualified flag itself as well as the served
+  //     cohort, so a check that only the suite's own `current` helper performed cannot hide a missing guard.
+  //     Hand figures: every world below keeps bills 1,215 + spending 160 = 1,375 on hand unless stated.
+  const mockH = await helpers.provider({ accountId: 501 });
+  const realNowH = Date.now;
+  try {
+    const coldRead = async (answer, data = canonical(), at = REQUEST, { mode = 'ok', map } = {}) => {
+      Date.now = () => Date.parse(at);
+      mockH.mode(mode); mockH.payload(answer);
+      let check = null;
+      const served = await quiet(() => Live.applyForServer(data, { ...helpers.environment(mockH.base), ATLAS_LIVE_OVERLAY_NOW: at,
+        ...(map ? { ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...Fixture.map, scope: 'live', mappings: [...Fixture.map.mappings, ...map] }) } : {}) },
+      { onObservation: v => { check = v; } }));
+      return { data: served, check: check || { qualified: false }, observed: !!check, qualified: !!check && check.qualified === true,
+        cohort: Memory.completeTransactionCohort(served) };
+    };
+    const control = await coldRead(payload());
+    eq([control.qualified, control.cohort, control.data.meta.asOf, cash(control), endCash(control)], [true, true, '2026-08-19', 1375, 875],
+      'cold provider control: the previous-day cohort is a qualified check, 1,375 on hand and rent still due once (875)');
+
+    // (a) Defects the replay entry refuses first. Through the provider read each must still be refused by the
+    //     previous-day rule itself: never a qualified check, whatever the served document looks like.
+    for (const [label, answer, mode] of [
+      ['the posted-transaction read is incomplete (no end-of-list marker)', payload(), 'postedIncomplete'],
+      ['the pending-transaction read is incomplete', payload(), 'incomplete'],
+      ['a row with no usable date', payload({ mutate: p => { p.transactions.push(tx(96001, 1002, null, 9, 'Synthetic undated')); } }), 'ok'],
+      ['a mapped card account in error', payload({ mutate: p => { p.accounts[3].status = 'error'; } }), 'ok'],
+    ]) {
+      const r = await coldRead(answer, canonical(), REQUEST, { mode });
+      eq([r.observed, r.qualified, r.cohort], [true, false, false], 'cold provider read, ' + label + ': an observation that is not a qualified check and not a complete cohort');
+      eq(r.data.liveOverlay.retainedRefresh?.attempt?.reason || r.data.liveOverlay.reason, 'stale-live-cash-evidence',
+        'cold provider read, ' + label + ': the previous-day cohort keeps the incumbent stale-evidence refusal');
+    }
+
+    // (b) One more household cash account, not one of the three required balances, that the bank already
+    //     updated after the cash evidence day. It is a future reading to the dated evaluation, so the cohort is
+    //     mixed (OD-068: one account behind the others is stale). Dated the same day, it changes nothing.
+    const extraMap = [{ providerAccountId: '3009', canonical: { collection: 'cash', id: 'held-box' }, atlasRole: 'household-cash' }];
+    const extraWorld = () => {
+      const data = canonical();
+      data.plan.startingCash.heldElsewhere = [{ id: 'held-box', label: 'Invented held account', value: 0 }];
+      return data;
+    };
+    const extraAccount = at => payload({ mutate: p => { p.accounts.push({ ...p.accounts[1], id: 3009, name: 'Invented held', balance: 50,
+      balance_last_update: at, updated_at: at }); } });
+    const extraSame = await coldRead(extraAccount(SYNC), extraWorld(), REQUEST, { map: extraMap });
+    eq([extraSame.qualified, extraSame.data.meta.asOf, cash(extraSame), endCash(extraSame)], [true, '2026-08-19', 1375, 875],
+      'control: an extra household cash account dated the cash evidence day keeps the cohort current (1,375; 875 after rent)');
+    const extraLater = await coldRead(extraAccount('2026-08-20T17:55:00.000Z'), extraWorld(), REQUEST, { map: extraMap });
+    eq([extraLater.qualified, extraLater.data.liveOverlay.retainedRefresh?.attempt?.reason], [false, 'stale-live-cash-evidence'],
+      'an extra household cash account already updated after the cash evidence day: a mixed-day cohort, not current');
+
+    // (c) Calendar boundaries. Balance synced 10:55 a.m. Pacific on day E, request 11:00 a.m. Pacific:
+    //     current on E + 1, the incumbent dated view on E + 2. Month end, year end, the end of February, a weekend
+    //     (Friday sync, nothing on Saturday or Sunday) and the two nights the household clock used to change.
+    //     No rows: cash is the provider balances, 1,215 + 160 = 1,375 (hand), on every one of these days.
+    // The household's day and midnight, read from the platform's own zone data (Intl), independent of Forecast.
+    const pacificDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+    // The posted window runs from a week before the balance day through the household day of the request.
+    const shifted = (E, at, sync = E + 'T17:55:00.000Z') => payload({ at, sync, mutate: p => {
+      p.transactions = []; p.transactionWindow = { ...p.transactionWindow, startDate: F.addDays(E, -7), endDate: pacificDay(Date.parse(at)) }; } });
+    const pacificMidnight = day => {
+      for (const hour of [7, 8]) {
+        const ms = Date.parse(day + 'T0' + hour + ':00:00.000Z');
+        if (pacificDay(ms) === day && pacificDay(ms - 1000) !== day) return ms;
+      }
+      throw new Error('no household midnight found for ' + day);
+    };
+    for (const [label, E, next, after] of [
+      ['month end (Aug 31)', '2026-08-31', '2026-09-01', '2026-09-02'],
+      ['year end (Dec 31)', '2026-12-31', '2027-01-01', '2027-01-02'],
+      ['end of February (Feb 28, 2027)', '2027-02-28', '2027-03-01', '2027-03-02'],
+      ['a Friday sync read on Saturday, then Sunday', '2026-08-21', '2026-08-22', '2026-08-23'],
+      ['the old autumn clock-change night (Oct 31)', '2026-10-31', '2026-11-01', '2026-11-02'],
+      ['the old spring clock-change night (Mar 13, 2027)', '2027-03-13', '2027-03-14', '2027-03-15'],
+    ]) {
+      const current = await evaluate(shifted(E, next + 'T18:00:00.000Z'));
+      eq([current.check.qualified, current.current, current.data.meta.asOf, cash(current)], [true, true, E, 1375],
+        label + ': the next household day reads the balance as current, dated ' + E + ' (1,375)');
+      const stale = await evaluate(shifted(E, after + 'T18:00:00.000Z'));
+      eq([stale.check.qualified, stale.data.meta.asOf, stale.data.liveOverlay.retainedRefresh?.attempt?.reason],
+        [false, E, 'stale-live-cash-evidence'], label + ': two household days later it is the dated, never-current view');
+    }
+    // To the second across month end and year end, at the household midnight that ends day E + 1.
+    for (const [label, E, next, after] of [
+      ['month end', '2026-08-31', '2026-09-01', '2026-09-02'],
+      ['year end', '2026-12-31', '2027-01-01', '2027-01-02'],
+    ]) {
+      const midnight = pacificMidnight(after);
+      const before = await evaluate(shifted(E, new Date(midnight - 1000).toISOString()));
+      eq([before.check.qualified, before.data.meta.asOf], [true, E], label + ': one second before the household midnight that ends ' + next + ' is still current');
+      const at = await evaluate(shifted(E, new Date(midnight).toISOString()));
+      eq([at.check.qualified, at.data.meta.asOf], [false, E], label + ': at that midnight the same balance is two days old');
+    }
+
+    // (d) Payday, after the next sync. The 2,600 pay posted on payday (Aug 28) and the bank's next sync, dated
+    //     payday, includes it: own-day, represented once, and the same total as the night before (no pay counted
+    //     twice, none lost). Hand: 1,215 + 2,600 = 3,815 in bills, + 160 = 3,975.
+    const paySynced = payload({ at: '2026-08-28T18:00:00.000Z', sync: '2026-08-28T17:55:00.000Z', balances: [3815],
+      mutate: p => { p.transactions.push(tx(95003, 1001, '2026-08-28', -2600, 'Synthetic payroll')); p.transactionWindow = { ...p.transactionWindow, endDate: '2026-08-28' }; } });
+    const payWorldH = () => {
+      const data = canonical();
+      data.plan.bills = []; data.plan.obligations = []; data.plan.commitments = [];
+      data.plan.budget.categories = [];
+      return data;
+    };
+    const payDay = await coldRead(paySynced, payWorldH(), '2026-08-28T18:00:00.000Z');
+    eq([payDay.qualified, payDay.data.meta.asOf, cash(payDay)], [true, '2026-08-28', 3975],
+      'payday, after the sync that includes the pay: current on payday, 3,815 + 160 = 3,975 on hand');
+    eq(F.simulate(payDay.data.plan, '2026-08-28', { horizonDays: 2, weeklyVariable: 0 }).ending, 3975,
+      'payday: the posted pay is not added again by the schedule (3,975, never 6,575)');
+
+    // (e) The two-days-old dated view (OD-2) also carries the prior posted bill receipts, so a bill paid
+    //     before the balance and renamed since stays paid there too. Hand: the 16 utility bill was paid Aug 18
+    //     and is in the balance: 1,375 on hand and 1,375 after it; read unpaid it would be 1,375 - 16 = 1,359.
+    const utilityWorld = () => {
+      const data = canonical();
+      data.plan.bills = data.plan.bills.filter(row => row.id !== 'rent');
+      data.plan.bills.push({ id: 'lamp', label: 'Invented utility', frequency: 'monthly', day: 18, amount: 16, confidence: 'confirmed',
+        payee: 'Invented utility', payingAccount: 'chequing-a' });
+      return data;
+    };
+    const utilityPaid = (payee, sync = SYNC) => payload({ sync, mutate: p => { p.transactions.push(tx(94101, 1001, '2026-08-18', 16, payee)); } });
+    const proved = await coldRead(utilityPaid('Invented utility'), utilityWorld());
+    const provedReceipts = proved.check.evidence && proved.check.evidence.postedBillReceipts;
+    eq([proved.qualified, Array.isArray(provedReceipts) && provedReceipts.length >= 1], [true, true],
+      'seed: the previous-day publication carries the utility bill proved posted receipt');
+    const twoDaysSync = '2026-08-18T17:55:00.000Z';
+    const datedKept = await evaluate(utilityPaid('Invented new display name', twoDaysSync), utilityWorld(), { postedBillReceipts: provedReceipts });
+    const datedLost = await evaluate(utilityPaid('Invented new display name', twoDaysSync), utilityWorld());
+    const datedEnd = r => F.simulate(r.data.plan, r.data.meta.asOf, { horizonDays: 2, weeklyVariable: 0 }).ending;
+    eq([datedKept.check.qualified, datedKept.data.meta.asOf, datedEnd(datedKept)], [false, '2026-08-18', 1375],
+      'two days old with the prior receipts: the dated view keeps the renamed bill paid (1,375)');
+    eq([datedLost.data.meta.asOf, datedEnd(datedLost)], ['2026-08-18', 1359],
+      'control: the same dated view without the receipts reads it unpaid (1,359), so the receipts are load-bearing there');
+  } finally { Date.now = realNowH; await mockH.close(); }
+
   // 8. Cold and warm: the cohort is source-qualified, retained and replayed like any current one.
   const coldPayload = payload();
   const cold = await evaluate(coldPayload);
@@ -632,6 +773,9 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const older = await serveFixed(W3, morningAnswer, '2026-08-20T18:20:00.000Z', REQUEST, { forceRefresh: true });
     eq([older.calls, older.check.qualified, older.data.meta.asOf, chequing(older)], [PROVIDER_GETS, false, '2026-08-20', 1160],
       'F4: a forced older previous-day answer does not replace the newer picture (still 1,160 as of the own day, not a current check)');
+    // #1719: the refused attempt is recorded as stale bank evidence, not as a generic unavailable read.
+    eq(older.data.liveOverlay.retainedRefresh?.attempt?.reason, 'stale-live-cash-evidence',
+      'F4: the held-back older answer is recorded as a stale-evidence attempt on the saved picture');
     const after = await serveFixed(W3, morningAnswer, '2026-08-20T18:25:00.000Z', REQUEST, { preferObservation: true });
     eq([after.calls, after.check.source, after.check.qualified, after.data.meta.asOf, chequing(after)], [0, 'memory', true, '2026-08-20', 1160],
       'F4: its replay evidence is untouched: the next ordinary load replays the own-day picture with no provider call');

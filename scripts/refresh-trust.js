@@ -215,7 +215,10 @@ function coverageLimitsFrom(parts) {
   }
   const overlay = parts.overlay;
   if (overlay && overlay.applied === false && overlay.reason) {
-    add(overlay.reason, FAIL_CLOSED_COPY[overlay.reason]
+    const reason = overlay.reason === 'stale-live-cash-evidence'
+      && ['conflicting-observations', 'unknown-value'].includes(parts.cashEvidenceRefusal)
+      ? parts.cashEvidenceRefusal : overlay.reason;
+    add(reason, FAIL_CLOSED_COPY[reason]
       || 'Live overlay was not applied. The dated opening remains in force.');
   }
   const reconciliation = parts.reconciliation;
@@ -355,6 +358,7 @@ function fromIncumbent(opts) {
     overlay,
     observation,
     reconciliation,
+    cashEvidenceRefusal: opts.cashEvidenceRefusal,
     preview,
     remainingClaim,
     categoryRemainingClaim: limits.categoryRemainingClaim,

@@ -133,9 +133,10 @@ const OPERATING_PLAN_UNAVAILABLE = 'unavailable';
 const OPERATING_PLAN_UNAVAILABLE_NOTE =
   'Current plan unavailable. The dated opening is stale.';
 
-function fail(message) {
+function fail(message, cashEvidenceRefusal) {
   const err = new Error(message);
   err.code = 'live-plan-failed';
+  if (cashEvidenceRefusal) err.cashEvidenceRefusal = cashEvidenceRefusal;
   throw err;
 }
 
@@ -350,7 +351,10 @@ function assertFreshLivePacket(data, report, liveAsOf) {
       const sample = rows.find(row => trustworthyNumeric(row)) || rows[0];
       if (!sample) fail(`missing-live-cash-evidence: ${locator}`);
       const dated = liveEvidenceDate(sample) || 'unknown (no usable balance date)';
-      fail(`stale-live-cash-evidence: ${locator} dated ${dated}; MATCH is not freshness`);
+      // Keep the cohort refusal used by currentness and replay. The trust
+      // projector can explain the particular evidence refusal separately.
+      const refusal = trustworthyNumeric(sample) ? null : postedRefuseReason(sample);
+      fail(`stale-live-cash-evidence: ${locator} dated ${dated}; MATCH is not freshness`, refusal);
     }
   }
   const mappedDebts = new Set(((report && report.mapped) || [])
@@ -1740,6 +1744,7 @@ function failedOverlay(canonical, reason, extra) {
   RT.attachTo(next, {
     canonical,
     report: extra && extra.report,
+    cashEvidenceRefusal: extra && extra.cashEvidenceRefusal,
   });
   if (report) {
     retainPaydayAccountObservations(next, canonical.plan, liveAsOf, report);
@@ -1798,7 +1803,7 @@ function applyObservedOverlay(canonical, report, operatingEvaluation) {
     return overlayLiveState({ data: canonical, report, operatingEvaluation }).data;
   } catch (err) {
     const message = err && err.message ? err.message : 'overlay-failed';
-    return failedOverlay(canonical, message, { report });
+    return failedOverlay(canonical, message, { report, cashEvidenceRefusal: err?.cashEvidenceRefusal });
   }
 }
 
