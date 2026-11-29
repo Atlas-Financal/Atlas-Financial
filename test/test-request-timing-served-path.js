@@ -117,7 +117,7 @@ async function until(predicate, label) {
     // job's own provider read, though it carries a displayCheck like a
     // retained display. A new process holds no retained cohort, so nothing
     // retained can serve it.
-    const DAY = '2026-08-19', BALANCE_AT = DAY + 'T17:55:00.000Z';
+    const DAY = '2026-08-18', BALANCE_AT = DAY + 'T17:55:00.000Z';
     const lastSync = () => { // the provider's last sync was the day before
       const p = { ...Fixture.payload(), tags: [] };
       p.accounts = p.accounts.map(a => ({ ...a, balance_last_update: BALANCE_AT, updated_at: BALANCE_AT }));
