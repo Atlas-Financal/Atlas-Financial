@@ -528,9 +528,11 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   } finally { Date.now = realNowF; await mockF.close(); }
 
   // 7f. #1719 (analyst's adversarial read of #1695, part 4): tests that catch breaks the suite above missed.
-  //     Every case runs through the cold provider read, where the replay entry's own input check is not in
-  //     front of the new rule, and asserts the qualified flag itself as well as the served cohort, so a
-  //     check that only the suite's own `current` helper performed cannot hide a missing guard.
+  //     The refused defects (a), the extra account (b), payday (d) and the receipt seed (e) run through the cold
+  //     provider read, where the replay entry's own input check is not in front of the new rule. The calendar
+  //     cases (c) and the dated-view reads in (e) use the replay entry, whose input check passes them, so the
+  //     previous-day rule itself decides. Every case asserts the qualified flag itself as well as the served
+  //     cohort, so a check that only the suite's own `current` helper performed cannot hide a missing guard.
   //     Hand figures: every world below keeps bills 1,215 + spending 160 = 1,375 on hand unless stated.
   const mockH = await helpers.provider({ accountId: 501 });
   const realNowH = Date.now;
@@ -542,7 +544,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       const served = await quiet(() => Live.applyForServer(data, { ...helpers.environment(mockH.base), ATLAS_LIVE_OVERLAY_NOW: at,
         ...(map ? { ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...Fixture.map, scope: 'live', mappings: [...Fixture.map.mappings, ...map] }) } : {}) },
       { onObservation: v => { check = v; } }));
-      return { data: served, check: check || { qualified: false }, qualified: !!check && check.qualified === true,
+      return { data: served, check: check || { qualified: false }, observed: !!check, qualified: !!check && check.qualified === true,
         cohort: Memory.completeTransactionCohort(served) };
     };
     const control = await coldRead(payload());
@@ -558,7 +560,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       ['a mapped card account in error', payload({ mutate: p => { p.accounts[3].status = 'error'; } }), 'ok'],
     ]) {
       const r = await coldRead(answer, canonical(), REQUEST, { mode });
-      eq([r.qualified, r.cohort], [false, false], 'cold provider read, ' + label + ': not a qualified check and not a complete cohort');
+      eq([r.observed, r.qualified, r.cohort], [true, false, false], 'cold provider read, ' + label + ': an observation that is not a qualified check and not a complete cohort');
       eq(r.data.liveOverlay.retainedRefresh?.attempt?.reason || r.data.liveOverlay.reason, 'stale-live-cash-evidence',
         'cold provider read, ' + label + ': the previous-day cohort keeps the incumbent stale-evidence refusal');
     }
@@ -585,10 +587,11 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     //     current on E + 1, the incumbent dated view on E + 2. Month end, year end, the end of February, a weekend
     //     (Friday sync, nothing on Saturday or Sunday) and the two nights the household clock used to change.
     //     No rows: cash is the provider balances, 1,215 + 160 = 1,375 (hand), on every one of these days.
-    const shifted = (E, at, sync = E + 'T17:55:00.000Z') => payload({ at, sync, mutate: p => {
-      p.transactions = []; p.transactionWindow = { ...p.transactionWindow, startDate: F.addDays(E, -7), endDate: at.slice(0, 10) }; } });
-    // The household's midnight, read from the platform's own zone data (Intl), independent of Forecast.
+    // The household's day and midnight, read from the platform's own zone data (Intl), independent of Forecast.
     const pacificDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+    // The posted window runs from a week before the balance day through the household day of the request.
+    const shifted = (E, at, sync = E + 'T17:55:00.000Z') => payload({ at, sync, mutate: p => {
+      p.transactions = []; p.transactionWindow = { ...p.transactionWindow, startDate: F.addDays(E, -7), endDate: pacificDay(Date.parse(at)) }; } });
     const pacificMidnight = day => {
       for (const hour of [7, 8]) {
         const ms = Date.parse(day + 'T0' + hour + ':00:00.000Z');
