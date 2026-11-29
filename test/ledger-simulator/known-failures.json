@@ -162,25 +162,6 @@
       }
     },
     {
-      "id": "noteless-transfer-as-minimum",
-      "invariant": "figures",
-      "cause": "false-minimum",
-      "figure": "card Paid back",
-      "habit": "near-minimum",
-      "effect": "too-high",
-      "rootCause": "Consensus 6. An outgoing e-transfer with no card note and no card receipt, sized like a card minimum, is counted as that card's payment.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "near-minimum",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "No PR yet. Touches the OD-044 amount-match case, so rule 17 applies (Grok Bot first); lead to place"
-      }
-    },
-    {
       "id": "ownerless-shopping",
       "invariant": "figures",
       "cause": "shopping",
