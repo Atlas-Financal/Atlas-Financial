@@ -7710,6 +7710,70 @@ function droppedRowInCoverage(date, window) {
   return true;
 }
 
+// Rule 17, OD-073 rank 3. Only ordinary household-cash purchases use this
+// bounded fallback. Native replacements already ran; card holds and bill
+// ownership keep their existing rules. Raw descriptions and IDs stay here.
+const CASH_PURCHASE_REPLACEMENT_DAYS = 3;
+function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCoverage, asOf, linkHits }) {
+  const days = CASH_PURCHASE_REPLACEMENT_DAYS * 86400000;
+  const complete = postedWindowIsComplete(window) && pendingCoverageIsComplete(pendingCoverage)
+    && dateOnly(window.endDate) >= asOf;
+  const idCounts = new Map();
+  for (const row of packet.transactions) idCounts.set(row.id, (idCounts.get(row.id) || 0) + 1);
+
+  const buckets = new Map();
+  for (const [row, raw] of rows) {
+    if (row.amount <= 0 || row.currency !== 'cad' || !row.atlasAccountId
+        || !raw.providerAccountId || !savingsLinkDate(row.date) || row.date > asOf) continue;
+    const cls = Forecast.classifyCurrentPeriodTransaction(row, plan, { packet });
+    const ordinary = cls.householdSpending === true && ['spend', 'unclassified'].includes(cls.kind)
+      && !row.representedBill && !row.nearDueBillCandidate && !row.linkedBillMisfit && !row.pendingBillCopy
+      && !row.provedPayerReceipt && !row.cardPaymentIdentity && !row.internalTransferIdentity
+      && !row.outgoingETransferIdentity && !row.cashWithdrawalIdentity && !row.excludeFromTotals && !row.excludeFromBudget
+      && row.isGroup !== true && row.parentId == null && !raw.splitIdentity && !linkHits.get(row.id)?.length;
+    const retail = ordinary && cls.categoryId !== 'fuel' && !row.confirmedFuel && !row.fuelEvidence;
+    if (ordinary && (row.pending || row.pendingPostedDuplicate)) {
+      // The observer owns this lane. The old payee/date heuristic must
+      // not reinstate a same-day pair that this source cannot prove.
+      row.cashPurchaseReplacement = row.pending && row.pendingPostedAmbiguous ? 'unresolved' : 'checked';
+      row.pendingPostedDuplicate = false;
+    }
+    const cents = Math.round(raw.amount * 100);
+    if (typeof raw.originalName !== 'string' || !raw.originalName.trim() || !Number.isSafeInteger(cents)
+        || cents <= 0 || Math.abs(raw.amount * 100 - cents) > 1e-7) continue;
+    const key = JSON.stringify([row.atlasAccountId, raw.providerAccountId, raw.originalName, cents]);
+    const group = buckets.get(key) || [];
+    const reliable = retail && row.id != null && idCounts.get(row.id) === 1 && !row.coverageCurrencyConflict
+      && !row.pendingPostedAmbiguous && !row.contradictoryEvidence;
+    group.push({ row, raw, at: Date.parse(row.date + 'T00:00:00Z'), reliable });
+    buckets.set(key, group);
+  }
+
+  for (const group of buckets.values()) {
+    for (const pending of group) {
+      if (!pending.reliable || !pending.row.pending || pending.row.savingsPostingEvidence !== 'pending'
+          || pending.row.pendingTreatment !== 'unresolved') continue;
+      const within = group.filter(other => other.at >= pending.at && other.at - pending.at <= days);
+      const posted = within.filter(other => other.reliable && !other.row.pending
+        && other.row.savingsPostingEvidence === 'posted' && other.row.pendingTreatment === 'confirmed-settled'
+        && other.raw.pendingTransactionId == null && !plaidPendingTransactionIdOf(other.raw)
+        && !plaidFieldsFromMetadata(other.raw.plaidMetadata, ['pending_transaction_id', 'pendingTransactionId'])
+          .some(value => value != null && value !== ''));
+      if (!posted.length) continue;
+      const competed = posted.some(final => group.some(other => other !== pending && other.row.pending
+        && other.at <= final.at && final.at - other.at <= days));
+      if (!complete || !dateOnly(window.startDate) || pending.row.date < dateOnly(window.startDate)
+          || within.length !== 2 || posted.length !== 1 || competed) {
+        pending.row.cashPurchaseReplacement = 'unresolved';
+        continue;
+      }
+      pending.row.pendingPostedDuplicate = true;
+      posted[0].row.pendingPostedDuplicate = true;
+      posted[0].row.cashPurchaseReplacement = 'checked';
+    }
+  }
+}
+
 function sanitizedCurrentPeriodActualsPass(report, opts) {
   opts = opts || {};
   const asOf = dateOnly(opts.asOf || (report && report.fetchedAt));
@@ -7760,6 +7824,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   const txs = [];
   const distinctPendingRows = [];
+  const cashPurchaseRawRows = new Map();
   // U5: emitted group-parent id -> the child provider ids Lunch Money lists for
   // it; emitted row id -> its provider id. Internal to this pass; never emitted.
   const groupChildIds = new Map(), providerIdOfRow = new Map();
@@ -8096,6 +8161,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
     }
     txs.push(emittedRow);
+    if (emittedRow.accountRole === 'household-cash') cashPurchaseRawRows.set(emittedRow, tx);
     const distinctPending = distinctPendingByPosted.get(tx);
     if (distinctPending) distinctPendingRows.push([emittedRow, distinctPending.providerTransactionId]);
     if (emittedRow.id != null) {
@@ -8232,6 +8298,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     stripRawTransactionMetadata(tx);
   }
   const classifyPacket = { transactions: txs, representedActuals };
+  qualifyCashPurchaseReplacements(cashPurchaseRawRows, opts.plan, classifyPacket, {
+    window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
+  });
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
   // posted without the purchase's tag or category). Atlas cannot tell which

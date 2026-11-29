@@ -7805,6 +7805,7 @@
       if (tx.pendingPostedDuplicate === true && tx.id != null) {
         flagged.add(String(tx.id));
       }
+      if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement != null) continue;
       const key = spendDuplicateKey(tx);
       if (!key) continue;
       const bucket = transactionPendingState(tx) === 'pending' ? pendingByKey : postedByKey;
@@ -15675,6 +15676,7 @@
     // amount and merchant) stays listed with a possible-duplicate warning.
     // A distinct authorization can contribute to estimated spending.
     const possibleDuplicateCategories = new Set();
+    const unresolvedCashReplacementCategories = new Set();
     // The plan itself is unchanged, so its trust stays as published.
     const possibleDuplicateTrust = { trust: 'estimated', plannedTrust: 'calculated', estimateReason: 'possible-duplicate' };
     const packet = currentPeriodActualsPacket(opts);
@@ -15701,6 +15703,13 @@
       for (const { tx, cls, amount: amt } of householdBudgetSupportingRows(plan, packet, windowStart, through,
         Object.assign({}, opts, { categoryRefunds: true }))) {
         const catId = cls.atlasRow || cls.categoryId;
+        if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
+          const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
+          if (rowId) {
+            withheldCategories.add(rowId);
+            unresolvedCashReplacementCategories.add(rowId);
+          }
+        }
         const isDuplicate = tx.id != null && duplicateIds.has(String(tx.id));
         const pendingAmountEstimated = actualsReady && !withheldCategories.has(catId)
           && tx.id != null && pendingEstimateIds.has(String(tx.id));
@@ -15855,7 +15864,8 @@
         overspend,
         hold,
         projected: role === 'future',
-        ...(withheld ? { withheldReason: 'dropped-row' } : {}),
+        ...(withheld ? { withheldReason: unresolvedCashReplacementCategories.has(id)
+          ? 'pending-replacement-unresolved' : 'dropped-row' } : {}),
         // A carried budget keeps its plan estimated even when Spent is a
         // possible duplicate too: both amounts stay marked (spentTrust), and
         // the plan is never upgraded to calculated.
@@ -15880,13 +15890,14 @@
     // after its posted mate classifies into a named row. That pending stays
     // recon-visible at $0 confirmed spent rather than disappearing.
     const otherTarget = cycleResolved ? otherSpendPayPeriodTarget(plan, windowStart) : null;
+    const otherReplacementUnresolved = withheldCategories.has(OTHER_SPENDING_ID);
     if (otherWithheldReason) {
       items.push({
         id: OTHER_SPENDING_ID,
         label: 'Other spending',
         note: 'Not yet assigned to a budget category',
         monthly: null, plannedPayday: null, planned: null,
-        spent: actualsReady ? confirmationSpent : null,
+        spent: actualsReady && !otherReplacementUnresolved ? confirmationSpent : null,
         remaining: null, overspend: null, hold: null,
         targetEffectiveFrom: null,
         withheldReason: otherWithheldReason,
@@ -15901,13 +15912,13 @@
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
     } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null) {
-      const observed = actualsReady ? confirmationSpent : null;
+      const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
         && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true);
       const targetKnown = otherTarget != null;
+      const knownOther = observed ?? (coverageLost || otherReplacementUnresolved ? confirmationSpent : 0);
       const otherHold = lookback ? roundCent(observed || 0) : targetKnown
-        ? roundCent(Math.max(otherTarget, observed != null ? observed : (coverageLost ? confirmationSpent : 0)))
-        : roundCent(observed != null ? observed : (coverageLost ? confirmationSpent : 0));
+        ? roundCent(Math.max(otherTarget, knownOther)) : roundCent(knownOther);
       items.push({
         id: OTHER_SPENDING_ID,
         label: 'Other spending',
@@ -15923,6 +15934,7 @@
         hold: otherHold,
         targetEffectiveFrom: targetKnown ? byId.get(OTHER_SPEND_ID).targetEffectiveFrom : null,
         ...(role === 'future' && targetKnown ? { confidence: 'estimated', trust: 'estimated' } : {}),
+        ...(otherReplacementUnresolved ? { withheldReason: 'pending-replacement-unresolved' } : {}),
         ...(otherPossibleDuplicate ? possibleDuplicateTrust : {}),
         needsConfirmation: true,
         otherSpending: true,
