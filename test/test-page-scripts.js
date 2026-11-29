@@ -43,7 +43,7 @@ function withPublic(mutate, run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-scripts-'));
   fs.cpSync(path.join(__dirname, '..', 'public'), path.join(root, 'public'), { recursive: true });
   fs.mkdirSync(path.join(root, 'test', 'lib'), { recursive: true });
-  for (const f of ['lib/page-scripts.js', 'test-source-text.js']) {
+  for (const f of ['lib/page-scripts.js', 'lib/engine-scripts.js', 'test-source-text.js']) {
     fs.copyFileSync(path.join(__dirname, f), path.join(root, 'test', f));
   }
   mutate(root);
