@@ -24,8 +24,11 @@
   const date = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? day.format(new Date(`${iso}T12:00:00Z`)) : '');
 
   let ctx = null, lastRow = null, container = null;
-  const view = () => (ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews)
-    ? ctx.recommendation.payPeriodViews.find(v => v && v.start === ctx.selectedPeriodKey) : null) || null;
+  const view = () => {
+    const views = ctx?.recommendation?.payPeriodViews;
+    const selected = Array.isArray(views) ? views.find(v => v && v.start === ctx.selectedPeriodKey) : null;
+    return window.StackBlocks.periodForRender?.(selected) ?? selected ?? null;
+  };
   // cls: the shell's trust treatment for the value (StackBlocks.estClass: now always ''), from the value's published trust.
   // labelCls: the same treatment for a label that carries a figure of its own (Credit's "Minimum $30").
   const row = (label, value, cls = '', labelCls = '') => {

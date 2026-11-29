@@ -11,8 +11,8 @@
  *   1. with the status unavailable, every completed period carries the marker, and each prints no amount anywhere;
  *   2. the current and future periods are unaffected: they print their published figures;
  *   3. control: without the status the same completed periods print their figures (so the dashes are the marker's doing);
- *   4. the shell does no arithmetic on the withheld period (it keeps identity keys only);
- *   5. mutants of public/stack-shell.js (the withholding not applied; a figure key kept on the withheld period) each fail a
+ *   4. the renderer sees only identity keys for the cold period while the blocks receive the original recommendation;
+ *   5. mutants of public/stack-shell.js (the rendering guard disabled; a figure key kept on the withheld period) each fail a
  *      scenario. A completed period that carries a saved close is never marked by Forecast (applyCapturedPeriodHistory), and
  *      the shell's guard on capturedClose is defence in depth, not separately tested here.
  *
@@ -21,6 +21,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const Forecast = require('../public/forecast');
 const fixture = require('./fixtures/savings-daily-consumer-data');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
@@ -32,8 +33,11 @@ const UNAVAILABLE = { status: 'unavailable', reason: 'history-not-loaded' };
 async function scenario(lib, { status } = {}) {
   const data = fixture();
   if (status) data.periodHistoryStatus = status;
-  const page = await lib.loadStackPage({ data });
+  let recommendation;
+  const spy = { ...Forecast, recommend(...args) { return recommendation = Forecast.recommend(...args); } };
+  const page = await lib.loadStackPage({ data, Forecast: spy });
   if (page.status() !== 'rendered') throw new Error('the Stack page did not render: ' + page.status());
+  assert.equal(page.context().recommendation, recommendation, 'the blocks receive the original Forecast recommendation');
   const views = page.context().recommendation.payPeriodViews;
   const out = { views, periods: {} };
   const chips = page.blockHtml('timeline');
@@ -86,7 +90,7 @@ const holds = s => completed(s).length >= 3
 
   console.log('5. mutants of the shell');
   const mutants = [
-    ['the withholding is not applied', '    state.recommendation = withholdUnavailableHistory(state.recommendation);\n', ''],
+    ['the rendering guard is disabled', 'StackBlocks.periodForRender = view => historyUnavailable(view)', 'StackBlocks.periodForRender = view => false'],
     ['a figure key (stackSummary) is kept on the withheld period', "'evidenceState',\n    'savedHistoryUnavailable']", "'evidenceState',\n    'savedHistoryUnavailable', 'stackSummary']"],
   ];
   const harnessSource = fs.readFileSync(path.join(__dirname, 'lib', 'budget-page-harness.js'), 'utf8');

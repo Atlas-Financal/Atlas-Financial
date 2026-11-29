@@ -14564,6 +14564,19 @@
     return { basis, rows, stillToPayBack, total: totalCents / 100, trust };
   }
   const STACK_SURPLUS_UNAVAILABLE = 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.';
+  function historicalStackSurplusKnown(view, billCents) {
+    const progress = view.budgetProgress;
+    if (progress?.source !== 'Forecast.budgetPeriodProgress' || progress.start !== view.start || progress.end !== view.end) return false;
+    // A reconstruction needs complete actuals for its own dates that reconcile
+    // to its terms. A scheduled amount or an unobserved zero cannot close it.
+    return [
+      [progress.income?.actual, stackCents(view.incomeTotal)],
+      [progress.bills?.actual, billCents],
+      [progress.household?.actual, stackCents(view.budgetHold)],
+    ].every(([actual, cents]) => actual?.completeness === 'complete'
+      && (actual.trust === 'calculated' || actual.trust === 'estimated')
+      && isStackFigure(actual.amount) && stackCents(actual.amount) === cents);
+  }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;
@@ -14582,16 +14595,19 @@
     const own = periodCardCreditByPeriod.get(view);
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
-    const cents = stackCents(view.incomeTotal) - stackCents(other) - stackCents(view.budgetHold)
-      - stackCents(mortgage) - creditCents - stackCents(item);
+    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
+    const historicalUnavailable = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
+      && !historicalStackSurplusKnown(view, billCents);
+    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
-      amount: (cents - stackCents(unexplained)) / 100,
+      amount: historicalUnavailable ? null : (cents - stackCents(unexplained)) / 100,
       terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
         mortgage, credit: creditCents / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
         ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
-      trust: view.balanceAfterDeductionsTrust || 'calculated',
+      trust: historicalUnavailable ? 'unavailable' : view.balanceAfterDeductionsTrust || 'calculated',
       projected,
+      ...(historicalUnavailable ? { reason: STACK_SURPLUS_UNAVAILABLE } : {}),
     };
   }
   // A1 (lead ruling F5): Dale's income + Amanda's income + Other income =

@@ -35,7 +35,8 @@
     if (readings.has(ctx)) return readings.get(ctx);
     let out = null;
     const views = ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews) ? ctx.recommendation.payPeriodViews : [];
-    const view = views.find(v => v && v.start === ctx.selectedPeriodKey);
+    const selected = views.find(v => v && v.start === ctx.selectedPeriodKey);
+    const view = window.StackBlocks.periodForRender?.(selected) ?? selected;
     const d = ctx.data;
     // The view's one card-target publication (desk ruling (E), #1573): Forecast builds it with the period and publishes it
     // as stackSummary.credit; the page never recomputes it.

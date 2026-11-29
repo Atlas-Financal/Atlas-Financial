@@ -150,22 +150,17 @@ try {
   const views = () => (state.recommendation && Array.isArray(state.recommendation.payPeriodViews)
     ? state.recommendation.payPeriodViews.filter(v => v && typeof v.start === 'string') : []);
   const keyOf = view => view.start;
-  // With saved history enabled, a completed period with no saved close prints in the same unavailable form while
-  // history is loading and after the archive returns. The reader publishes periodHistory even for an empty archive.
-  // Forecast supplies the period's role and capturedClose. The shell keeps only its identity so each block and chip
-  // uses its existing unpublished form (a dash or nothing, F8).
+  // A loading or failed archive read can mark a completed period unavailable.
+  // The renderers use its identity for the unpublished form (F8) while their
+  // shared context keeps Forecast's published recommendation.
   const HISTORY_IDENTITY_KEYS = ['id', 'label', 'rangeLabel', 'start', 'end', 'role', 'timelineRole', 'lookback', 'evidenceState',
     'savedHistoryUnavailable'];
-  const historyUnavailable = view => !!view && (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
-    && (view.savedHistoryUnavailable?.status === 'unavailable' || Array.isArray(state.data?.periodHistory));
-  function withholdUnavailableHistory(recommendation) {
-    const list = recommendation && Array.isArray(recommendation.payPeriodViews) ? recommendation.payPeriodViews : null;
-    if (!list || !list.some(historyUnavailable)) return recommendation;
-    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => (historyUnavailable(view)
-      ? Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]))
-      : view)) });
-  }
+  const historyUnavailable = view => !view?.capturedClose && view?.savedHistoryUnavailable?.status === 'unavailable';
+  StackBlocks.periodForRender = view => historyUnavailable(view)
+    ? Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.hasOwn(view, key)).map(key => [key, view[key]]))
+    : view;
   const surplusOf = view => {
+    if (historyUnavailable(view)) return null;
     const s = view && view.stackSummary && view.stackSummary.surplus;
     return s && typeof s.amount === 'number' && Number.isFinite(s.amount) ? s.amount : null;
   };
@@ -624,7 +619,6 @@ try {
         periods, settlementEvidence: settlement.kind === 'qualified' ? settlement.evidence : null,
       }));
     if (computeTimer) AtlasClientTiming.computeEnd(computeTimer);
-    state.recommendation = withholdUnavailableHistory(state.recommendation);
     const list = views();
     if (!list.some(v => keyOf(v) === state.selectedPeriodKey)) {
       const active = list.find(v => v.role === 'active');

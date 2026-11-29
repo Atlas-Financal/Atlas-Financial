@@ -300,7 +300,8 @@
   }
 
   function buildCardsHTML(ctx) {
-    var view = selectView(ctx);
+    var selected = selectView(ctx);
+    var view = root.StackBlocks?.periodForRender?.(selected) ?? selected;
     if (!view) return '';
     estView = view;
     buildCtx = ctx;

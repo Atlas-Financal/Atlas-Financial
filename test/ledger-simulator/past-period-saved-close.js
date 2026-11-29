@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { create } = require('../../scripts/period-history-read');
 const { START, END, NEXT, input } = require('../fixtures/private-period-history-input');
+const { fundingHistorical } = require('../fixtures/budget-surface-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const OLDER = '2030-01-18';
@@ -74,9 +75,48 @@ async function provePastPeriodSavedClose() {
         assert.doesNotMatch(blocks, /\$200\b/, 'saved close does not show today’s $200 scheduled pay');
       } else {
         assert.match(chip, /aria-label="not available">—<\/span>/, name + ': dash for ' + key);
-        assert.doesNotMatch(chip + blocks, MONEY, name + ': no redrawn amounts for ' + key);
+        assert.match(blocks, /data-source="stackSummary\.surplus\.amount" data-unpublished="true"/,
+          name + ': withheld surplus in the waterfall');
+        if (name === 'loading') assert.doesNotMatch(chip + blocks, MONEY, 'cold history publishes no amounts');
       }
     }
+  }
+
+  // This period has a covered grocery debit, a covered zero for restaurants,
+  // and a settled bill, but its scheduled $2,600 pay has no received amount.
+  // Those rows remain available independently of the closing surplus.
+  const { loaded: partial } = await archiveResponses(fundingHistorical('full', 'paid'), []);
+  const covered = await loadStackPage({ data: partial });
+  assert.equal(covered.selectPeriod('2026-07-31'), '2026-07-31');
+  const ctx = covered.context();
+  const supported = ctx.recommendation.payPeriodViews.find(view => view.start === '2026-07-31');
+  assert.equal(supported.stackSummary.surplus.amount, null);
+  assert.equal(supported.stackSummary.surplus.trust, 'unavailable');
+  const sheet = covered.sandbox.StackSheet;
+  assert.match(sheet.html(ctx, 'budget:groceries'), /\$47<\/span>/, 'the posted $47.25 grocery debit remains');
+  assert.match(sheet.html(ctx, 'budget:restaurants'), /\$0<\/span>/, 'a covered zero prints as zero');
+  assert.match(covered.blockHtml('cards'), /data-stack-sheet="bill:historical-service@2026-08-07"[\s\S]*?\$105/,
+    'the dated $105 bill remains');
+
+  // One identity-matched posted receipt completes the missing input. The
+  // covered deductions are $105 + $47.25 + $19.50 = $171.75, including
+  // the case where they consume the entire received amount.
+  for (const [received, surplus, printed] of [[2600, 2428.25, '+$2,428'], [171.75, 0, '$0']]) {
+    const complete = structuredClone(partial);
+    const actuals = complete.liveOverlay.currentPeriodActuals;
+    actuals.representedActuals.push({
+      id: 'payroll', date: '2026-07-31', actual: -received, postedOn: '2026-07-31', transactionId: 'history-payroll',
+    });
+    actuals.transactions.push({
+      id: 'history-payroll', date: '2026-07-31', amount: -received, pending: false, categoryLabel: 'Income',
+      accountRole: 'household-cash', atlasAccountId: 'chequing-a', displayedPayee: 'Synthetic payroll',
+    });
+    const page = await loadStackPage({ data: complete });
+    assert.equal(page.selectPeriod('2026-07-31'), '2026-07-31');
+    const view = page.context().recommendation.payPeriodViews.find(row => row.start === '2026-07-31');
+    assert.equal(view.stackSummary.surplus.amount, surplus, 'complete exact-period actuals qualify the surplus');
+    assert.ok(page.blockHtml('waterfall').includes(`data-source="stackSummary.surplus.amount">${printed}</span>`),
+      'the qualified historical surplus is printed');
   }
 }
 

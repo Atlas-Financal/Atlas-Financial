@@ -242,7 +242,8 @@
   }
 
   function html(ctx, state) {
-    const view = selectedView(ctx);
+    const selected = selectedView(ctx);
+    const view = globalThis.StackBlocks?.periodForRender?.(selected) ?? selected;
     if (!view) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
     const surplus = view.stackSummary && view.stackSummary.surplus;
     const amount = surplus && isAmount(surplus.amount) ? surplus.amount : null;
