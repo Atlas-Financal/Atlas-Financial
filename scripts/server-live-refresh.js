@@ -288,7 +288,7 @@ if (!isMainThread) {
       // shown instead (under the banner), if this process still holds it.
       // Precedence checks (preferClear false) read the newest held cohort.
       const newest = observations.readDisplay(context);
-      const retained = preferClear && newest && ObservationMemory.planWithheld(newest.data)
+      const retained = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
         ? observations.readClearDisplay(context) || newest : newest;
       if (!retained || retained.credentialSource !== 'env'
         || (accountId && accountId !== retained.householdAccountId)
@@ -788,11 +788,11 @@ if (!isMainThread) {
         // its shell) as before. A replay of that withheld observation (an
         // ordinary page load) takes the same fallback, but is not a new
         // provider check.
-        if (result?.data && completeDisplay && ObservationMemory.planWithheld(result.data)) {
+        if (result?.data && completeDisplay && ObservationMemory.displayWithheld(result.data)) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
           if (job.evidence) attempt.source = null;
           const clear = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt, false);
-          if (clear && !ObservationMemory.planWithheld(clear.data)) {
+          if (clear && !ObservationMemory.displayWithheld(clear.data)) {
             job.displayCheck = clear.check;
             job.servedRetained = true;
             return finishJob(job, null, clear.data);
