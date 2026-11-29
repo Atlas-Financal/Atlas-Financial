@@ -294,6 +294,29 @@ console.log('4. (B) A pending hold superseded by its posted final charge (#1711:
   ok(sup(pair({}, { savingsPostingEvidence: 'unknown' })).length === 0, 'a non-pending row whose posting evidence is unknown is not a posted final');
   ok(sup(pair({}, { currency: 'usd' })).length === 0, 'a foreign-currency posted row does not supersede a CAD hold');
   ok(sup(pair({}, { kindHint: 'finance-charge' })).length === 0, 'a posted issuer charge never supersedes');
+  // Restored from the pre-#1711 section (unchanged behaviour), on the exact-pair shape so only the flaw differs.
+  ok(sup(pair({}, { amount: 118.305 })).length === 0, 'a posted row with fractional cents does not supersede');
+  {
+    const [hold, final] = pair(); delete final.savingsPostingEvidence;
+    ok(sup([hold, final]).length === 0, 'a non-pending row with no posting evidence is not a posted final');
+  }
+  ok(sup(pair({}, { currency: 'CAD' })).length === 1, 'control: a genuine posted CAD final does supersede');
+  ok(budget(pair({}, { savingsPostingEvidence: 'unknown' })).rows.flatMap(r => r.recon || []).some(r => r.id === 'hold'),
+    'Budget: beside an unknown-evidence final the hold is still a counted line');
+  {
+    const g = budget([row('hold', HOLD, store), row('final', REAL, { ...store, pendingTreatment: 'presumed-settled-for-current-forecast' })]).groceries;
+    ok(cents(g.spent) === cents(HOLD + REAL), 'Budget: beside a presumed-settled pending row the hold still counts, 118.30 + 116.85 = 235.15', String(g.spent));
+  }
+  // Review 7090113373: the card publication's own money qualification (Forecast's cardMoneyCents) gates both rules.
+  const unqualified = [['a missing currency', { currency: undefined }], ['a currency conflict flag', { coverageCurrencyConflict: true }],
+    ['an unconfirmed settlement flag', { currencySettlementUnconfirmed: true }]];
+  for (const [label, flaw] of unqualified) {
+    ok(sup(pair({}, flaw)).length === 0, 'a posted final with ' + label + ' does not supersede a valid CAD hold');
+    ok(pairsOf([row('hold', HOLD), row('release', -HOLD, { category: null, ...flaw })]).length === 0,
+      'a release with ' + label + ' is not consumed, so the valid CAD hold stays');
+    const ids = budget(pair({}, flaw)).rows.flatMap(r => r.recon || []).map(r => r.id);
+    ok(ids.includes('hold'), 'Budget: beside a final with ' + label + ', the valid hold is still a counted line', JSON.stringify(ids));
+  }
   ok(sup([...pair(), posted('final', HOLD, { date: '2026-08-21', ...store })]).length === 0, 'a posted id the packet carries twice supersedes nothing');
   ok(sup(pair({ pendingPostedDuplicate: true })).length === 0,
     'the ledger\'s own pending/posted link runs first: a linked pending row is not superseded again');
