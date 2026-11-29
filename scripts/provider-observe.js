@@ -3309,9 +3309,7 @@ function aboveRangeTiedBillDebit(rule, tx, plan, mapping) {
   if (!(Number.isFinite(amount) && amount > 0) || tx.isIncome === true) return false;
   const noted = billPaidNoteNames(tx.notes || tx.note);
   if (!(noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]))) return false;
-  // Row-local evidence for this bill only: a row whose own recurring link names another item is not identified.
-  const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
-  if (linkedTo && !ruleLunchMoneyRecurringIds(rule).includes(linkedTo)) return false;
+  if (aboveRangeIdentityConflict(rule, tx)) return false;
   if (transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)) return false;
   // The observer's own card-payment and own-account-transfer readings (the same flags the served row carries).
   const input = currentPeriodTransactionFlagInput(tx, mapping, amount, tx.tags);
@@ -3324,6 +3322,27 @@ function aboveRangeTiedBillDebit(rule, tx, plan, mapping) {
   return flags.cardPaymentIdentity !== true && flags.tdCardPaymentIdentity !== true
     && !flags.cardPaymentNoteDestination && !payeeCardDestination(tx, mapping, flags)
     && flags.internalTransferIdentity !== true;
+}
+// Any ledger identity on the row that names something other than this bill (ChatGPT (Atlas) P1 on #1740 7251085887):
+// the row's own recurring link or the recurring item that lists it (foundTransactions, LM_FOUND_ITEM) naming another
+// item, a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
+// "bill paid:" name), or a category another rule claims as its single-bill category. Above the range the note alone
+// identifies the bill, so any disagreement fails closed and the row stays on the incumbent path (the bound applies).
+function aboveRangeIdentityConflict(rule, tx) {
+  const recurringIds = ruleLunchMoneyRecurringIds(rule);
+  const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+  if (linkedTo && !recurringIds.includes(linkedTo)) return true;
+  const foundUnder = LM_FOUND_ITEM.get(tx);
+  if (foundUnder && !recurringIds.includes(String(foundUnder))) return true;
+  const notes = typeof (tx.notes || tx.note) === 'string' ? (tx.notes || tx.note) : '';
+  const itemParts = notes.split(/[;\r\n]+/).map(part => part.trim())
+    .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
+    .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
+  const names = new Set(itemParts.concat(billPaidNoteNames(notes)).filter(Boolean));
+  const own = ruleLunchMoneyItemNames(rule);
+  if ([...names].some(name => !own.includes(name))) return true;
+  const categoryId = tx.categoryId == null ? '' : String(tx.categoryId).trim();
+  return categoryClaimedElsewhere(rule, categoryId);
 }
 // Whether every linked row of an occurrence is within the bound, so its bill-paid tie may stand (representedActuals).
 function occurrenceWithinBillRange(eventId, date, providerIds, collapsed, plan, identityRules) {

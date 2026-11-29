@@ -54,9 +54,9 @@ const september = H.lm({ date: '2026-09-12', amount: 48.20, category: 'Utilities
   originalName: 'INVENTED GLAZE 7731', ...tied });
 const pay = (amount, extra = {}) => H.lm({ date: '2026-10-12', amount, category: 'Utilities', account: 'chequing-a',
   payee: 'Invented glaze', originalName: 'INVENTED GLAZE 7731', ...extra });
-const itemRead = ids => ({ status: 'read', read: { unexpectedPaginationEvidence: false,
+const itemRead = (ids, providerId = ITEM) => ({ status: 'read', read: { unexpectedPaginationEvidence: false,
   requestedWindow: { startDate: '2026-09-01', endDate: '2026-10-14' },
-  items: [{ providerId: ITEM, status: 'reviewed', unavailableFields: [],
+  items: [{ providerId, status: 'reviewed', unavailableFields: [],
     matches: { expectedOccurrenceDates: [], missingTransactionDates: [], foundTransactions: ids.map(id => ({ date: '2026-10-12', transactionId: id })) } }] } });
 
 function worldOf(october, { recurring = null, card = false, bills = [GLAZE, CLAY] } = {}) {
@@ -174,9 +174,31 @@ console.log('3. Outside the boundary: unchanged from main (the debit stays in Ot
     'an own-account transfer (Transfer category), with the note: never the bill', show(transfer));
   const credit = run([pay(-96.40, { notes: NOTE })]);
   ok(credit.linked === 0 && credit.status !== 'PAID', 'a credit (refund) with the note: never the bill', show(credit));
-  const conflict = run([pay(96.40, { notes: NOTE, raw: { recurring_id: Number(OTHER_ITEM) } })]);
-  ok(conflict.linked === 0 && conflict.status !== 'PAID' && conflict.other === 9640,
-    'the note names glaze but the row\'s recurring id names clay: not this bill\'s row-local evidence, stays in Other', show(conflict));
+  // Conflicting ledger identities fail closed (ChatGPT (Atlas) P1 on #1740 7251085887): the row stays on the incumbent
+  // path, so an above-range debit is not linked and stays in Other.
+  for (const [label, txs, opts] of [
+    ['the note names glaze but the row\'s recurring id names clay', [pay(96.40, { notes: NOTE, raw: { recurring_id: Number(OTHER_ITEM) } })]],
+    ['the note names glaze but clay\'s recurring item lists the row (foundTransactions)', [pay(96.40, { notes: NOTE, id: 880201 })],
+      { recurring: itemRead([880201], OTHER_ITEM) }],
+    ['the note names glaze and an `item:` line on the next line names clay', [pay(96.40, { notes: NOTE + '\nitem: Invented clay delivery' })]],
+    ['the note names glaze and an `item:` part after ";" names clay', [pay(96.40, { notes: NOTE + '; item: Invented clay delivery' })]],
+    ['the note names glaze and a second `bill paid:` line names clay', [pay(96.40, { notes: NOTE + '\nbill paid: Invented clay delivery' })]],
+    ['the note names glaze but the row\'s category is clay\'s single-bill category', [pay(96.40, { notes: NOTE, category: 'Gifts' })],
+      { bills: [GLAZE, { ...CLAY, rule: { ...CLAY.rule, lunchMoneyCategoryIds: ['107'], lunchMoneyCategoryNames: { 107: 'Gifts' } } }] }],
+  ]) {
+    const r = run(txs, opts);
+    ok(r.linked === 0 && r.status !== 'PAID' && r.other === 9640,
+      `${label}: conflicting identities, not linked, 96.40 stays in Other (as on main)`, show(r));
+  }
+  const sameItem = run([pay(96.40, { notes: NOTE + '\nitem: Invented glaze service', ...tied })]);
+  ok(sameItem.linked === 1 && sameItem.amount === 9640 && sameItem.other === 0,
+    'control: the note, an `item:` line and the recurring id all name glaze: linked once', show(sameItem));
+  const sameFound = run([pay(96.40, { notes: NOTE, id: 880202 })], { recurring: itemRead([880202]) });
+  ok(sameFound.linked === 1 && sameFound.amount === 9640, 'control: glaze\'s own recurring item lists the noted row: linked once', show(sameFound));
+  const inRangeConflict = run([pay(48.20, { notes: NOTE + '\nitem: Invented clay delivery' })]);
+  // Main 65f7565 reads this in-range row as glaze paid (posted-verified) with Surplus 920.73; #1740 does not change it.
+  ok(inRangeConflict.linked === 1 && inRangeConflict.status === 'PAID' && inRangeConflict.evidence === 'posted-verified'
+    && inRangeConflict.surplus === S0, 'inside the range the incumbent path decides a conflicting note exactly as on main', show(inRangeConflict));
   const inRange = run([pay(60.00, { notes: NOTE })]);
   ok(inRange.linked === 1 && inRange.check === true && inRange.amount === 6000 && inRange.surplus === S0 - 1180,
     'inside the range with the note: the incumbent tie (#1643) is unchanged, paid at 60.00', show(inRange));
@@ -288,9 +310,22 @@ function hasBrowser() {
     ok(!(r.linked === 1 && r.amount === 4820 && r.other === 9640),
       'MUTANT (no sole-candidate rule): the exact-payee control changes, which section 4 rejects', show(r));
   });
-  mutant('conflicting recurring link', '  if (linkedTo && !ruleLunchMoneyRecurringIds(rule).includes(linkedTo)) return false;\n', '', () => {
+  mutant('conflicting recurring link', '  if (linkedTo && !recurringIds.includes(linkedTo)) return true;\n', '', () => {
     const r = run([pay(96.40, { notes: NOTE, raw: { recurring_id: Number(OTHER_ITEM) } })]);
     ok(r.linked === 1, 'MUTANT (another item\'s recurring link allowed): the conflicted row links, which section 3 rejects', show(r));
+  });
+  mutant('conflicting item listing', '  if (foundUnder && !recurringIds.includes(String(foundUnder))) return true;\n', '', () => {
+    const r = run([pay(96.40, { notes: NOTE, id: 880203 })], { recurring: itemRead([880203], OTHER_ITEM) });
+    ok(r.linked === 1, 'MUTANT (another item\'s foundTransactions allowed): the conflicted row links, which section 3 rejects', show(r));
+  });
+  mutant('conflicting item note', '  if ([...names].some(name => !own.includes(name))) return true;\n', '', () => {
+    const r = run([pay(96.40, { notes: NOTE + '\nitem: Invented clay delivery' })]);
+    ok(r.linked === 1, 'MUTANT (another item name in the note allowed): the conflicted row links, which section 3 rejects', show(r));
+  });
+  mutant('conflicting category', '  return categoryClaimedElsewhere(rule, categoryId);\n}', '  return false;\n}', () => {
+    const r = run([pay(96.40, { notes: NOTE, category: 'Gifts' })],
+      { bills: [GLAZE, { ...CLAY, rule: { ...CLAY.rule, lunchMoneyCategoryIds: ['107'], lunchMoneyCategoryNames: { 107: 'Gifts' } } }] });
+    ok(r.linked === 1, 'MUTANT (another bill\'s category allowed): the conflicted row links, which section 3 rejects', show(r));
   });
   mutant('pending allowed', "  if (!tx || typeof tx !== 'object' || tx.pending === true) return false;\n  if (!rule || rule.direction",
     "  if (!tx || typeof tx !== 'object') return false;\n  if (!rule || rule.direction", () => {
