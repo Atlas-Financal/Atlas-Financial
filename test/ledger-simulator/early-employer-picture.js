@@ -58,6 +58,13 @@ async function render(data) {
 
 const displayedAmounts = html => (html.match(/\$[\d,]+(?:\.\d{2})?/g) || []).sort();
 
+function classicTrust(html) {
+  return {
+    keepForLater: html.match(/data-budget-cash-keep>.*?data-budget-cash-trust="([^"]+)"/)?.[1],
+    householdBudgetHold: html.match(/data-bad-term="householdBudgetHold" data-bad-term-trust="([^"]+)"/)?.[1],
+  };
+}
+
 async function proveDatedSavingsStillVisible() {
   const data = savingsFixture('backed-ready');
   const retained = { ...data, liveOverlay: { retainedRefresh: {
@@ -98,6 +105,19 @@ async function proveEarlyEmployerPicture() {
     const shown = await render(prior);
     assert.equal(shown.active.stackSummary.income.total.amount, 2600);
     assert.equal(shown.active.stackSummary.income.total.trust, 'calculated');
+    const clearTrust = { keepForLater: 'calculated', householdBudgetHold: 'calculated' };
+    assert.deepEqual(classicTrust(shown.classic), clearTrust);
+
+    mock.mode('failure');
+    const failed = await seeded.serve(canonical, env, { forceRefresh: true });
+    assert.equal(failed.liveOverlay.retainedRefresh?.attempt?.reason, 'provider-unavailable');
+    assert.equal(failed.liveOverlay.retainedRefresh.figureTrust, undefined);
+    assert.deepEqual(failed.plan, prior.plan);
+    const failedView = await render(failed);
+    assert.equal(failedView.active.stackSummary.income.total.trust, 'calculated');
+    assert.deepEqual(classicTrust(failedView.classic), clearTrust);
+    assert.deepEqual(displayedAmounts(failedView.classic), displayedAmounts(shown.classic));
+    mock.mode('ok');
 
     mock.payload(providerPayload(true));
     const cold = await freshController().serve(canonical, env, { forceRefresh: true });
@@ -122,6 +142,9 @@ async function proveEarlyEmployerPicture() {
       assert.equal(view.active.stackSummary.income.total.amount, 2600);
       assert.equal(view.active.stackSummary.surplus.amount, shown.active.stackSummary.surplus.amount);
       assert.equal(view.active.stackSummary.income.total.trust, 'estimated', '#1713 retained income is at most estimated');
+      assert.deepEqual(classicTrust(view.classic), { keepForLater: 'estimated', householdBudgetHold: 'estimated' },
+        '#1713 retained Classic amounts are at most estimated');
+      assert.doesNotMatch(view.classic + view.waterfall, /\bdata-(?:[\w-]+-)?trust="(?:calculated|verified|confirmed)"/);
       assert.equal(held.refreshTrust.exactFiguresAvailable, false);
       assert.equal(JSON.stringify(view.advice.simOptions), JSON.stringify(shown.advice.simOptions));
       assert.equal(JSON.stringify(view.advice.planOptions), JSON.stringify(shown.advice.planOptions));
@@ -135,7 +158,9 @@ async function proveEarlyEmployerPicture() {
     mock.payload(providerPayload(false, '17:57'));
     const recovered = await seeded.serve(canonical, env, { forceRefresh: true });
     assert.equal(recovered.liveOverlay.retainedRefresh, undefined);
-    assert.equal((await render(recovered)).active.stackSummary.income.total.trust, 'calculated');
+    const recoveredView = await render(recovered);
+    assert.equal(recoveredView.active.stackSummary.income.total.trust, 'calculated');
+    assert.deepEqual(classicTrust(recoveredView.classic), clearTrust);
     await proveDatedSavingsStillVisible();
   } finally {
     Date.now = savedClock;
