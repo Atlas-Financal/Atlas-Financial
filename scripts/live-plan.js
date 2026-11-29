@@ -571,6 +571,11 @@ function applyPostedOverlay(data, change) {
     const row = cashRow(data, parsed.id);
     if (!row) fail(`Missing cash row ${parsed.id}`);
     row.value = round2(change.proposedValue);
+    // #1742: a dated row's value is now the overlaying reading, so its date
+    // is that reading's date, never the opening's. An undated row stays
+    // undated, and an overlay with no usable date leaves the row's date.
+    const evidenceDate = Forecast.financialDate(change.evidenceDate);
+    if (row.evidenceDate != null && evidenceDate) row.evidenceDate = evidenceDate;
     return;
   }
   if (parsed.collection === 'debts' && change.field === 'balance' && !parsed.field) {
