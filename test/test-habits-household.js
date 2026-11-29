@@ -27,8 +27,10 @@ try {
   const Memory = require('../scripts/server-observation-memory');
   const charges = [
     ['card', 80, '2026-09-19', 'purchase', { id: 81001 }],
-    ['card', 37, '2026-09-20', 'purchase', { id: 81002, is_pending: true }],
-    ['card', 37, '2026-09-21', 'purchase', { id: 81003, pending_transaction_id: 81002 }],
+    // One purchase, pending then settled: the bank gives both rows its own description (#1711 pairs a hold with its
+    // settlement only on that description, an equal amount and a posting 0-3 days later).
+    ['card', 37, '2026-09-20', 'purchase', { id: 81002, is_pending: true, original_name: 'INVENTED GROCER 0371' }],
+    ['card', 37, '2026-09-21', 'purchase', { id: 81003, pending_transaction_id: 81002, original_name: 'INVENTED GROCER 0371' }],
     ['card', 52, '2026-10-03', 'purchase', { id: 81004 }],
     ['card', 31, '2026-10-18', 'purchase', { id: 81005 }],
   ];
