@@ -821,22 +821,10 @@ function projectBaselineTrajectoryMonth(month) {
   return row;
 }
 
-// The Forecast.baselineTrajectory call and reprint surface the deleted public/planning.js used (deleted 2026-11-16).
-// Not gated on liveOverlay.operatingPlan — Planning still prints trajectory when
-// current operating verdicts are withheld.
-function projectBaselineTrajectory(data, periods, settlementEvidence, advice) {
-  const plan = data && data.plan;
-  const asOf = Forecast.budgetAsOf(data);
-  if (!plan || !asOf) {
-    return unavailable('baseline-trajectory-unavailable');
-  }
-  // The Budget page's Month-lens inputs (finish-line audit finding 12): the
-  // same knobs and debt facts as recommend, at the recommended weekly figure.
-  const trajectory = Forecast.baselineTrajectory(plan, data.debts, asOf,
-    Forecast.budgetTrajectoryInputs(data, advice, {
-      periods, weekly: advice ? advice.weekly : undefined, weeklyOverride: null, settlementEvidence,
-    }));
-  if (!trajectory || trajectory.status !== 'ready') {
+// Planning reprints the baseline even when current operating verdicts are withheld.
+function projectBaselineTrajectory(trajectory, asOf) {
+  if (!trajectory) return unavailable('baseline-trajectory-unavailable');
+  if (trajectory.status !== 'ready') {
     const reason = clipPacketText(trajectory && trajectory.reason, 500)
       || 'Baseline trajectory unavailable.';
     return {
@@ -1339,7 +1327,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
   };
 }
 
-function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
+function forecastBlock(data, asOf, advice, debtProj, periods, settlement, planEstimate) {
   // ATLAS-080: configured-but-unavailable settlement evidence
   // withholds the whole Forecast block wholesale — every key becomes
   // the same named unavailable shape, so no settlement-dependent
@@ -1388,6 +1376,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
     };
   }
   const horizon = advice.knowledge || Forecast.knowledgeHorizon(data.plan, asOf);
+  const low = planEstimate ? planEstimate.min : advice.knowledge?.min;
   const capMonthly = advice.weekly == null
     ? null
     : money(Forecast.monthlyFromWeekly(advice.weekly));
@@ -1402,28 +1391,32 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       shortfall: money(advice.infeasible.shortfall || advice.infeasible.amount),
     }
     : null;
-  const major = Array.isArray(advice.majorPlans)
-    ? advice.majorPlans.map(item => ({
+  const majorRows = planEstimate?.majorPlans || advice.majorPlans;
+  const majorUnavailable = planEstimate && !planEstimate.majorPlans;
+  const major = Array.isArray(majorRows)
+    ? majorRows.map(item => ({
       id: item.id,
       label: item.label,
       date: item.date || null,
-      verdict: item.verdict || null,
-      ...(item.verdictTrust ? { verdictTrust: item.verdictTrust } : {}),
-      ...(item.verdict == null && item.fundingReason ? { fundingReason: item.fundingReason } : {}),
+      verdict: majorUnavailable ? null : item.verdict || null,
+      ...(!majorUnavailable && item.verdictTrust ? { verdictTrust: item.verdictTrust } : {}),
+      ...(majorUnavailable ? { fundingReason: planEstimate.reason }
+        : item.verdict == null && item.fundingReason ? { fundingReason: item.fundingReason } : {}),
       flexibility: item.flexibility || null,
       confidence: item.confidence || null,
       need: money(item.need),
       amountMin: money(item.amountMin),
       amountMax: money(item.amountMax),
-      margin: money(item.margin),
-      remaining: money(item.remaining),
+      margin: majorUnavailable ? null : money(item.margin),
+      remaining: majorUnavailable ? null : money(item.remaining),
     }))
     : [];
   // N3: verdicts computed while this period's spending is incomplete are estimates, said so
   // with the Forecast-published reason; never 'ok'.
   const coverageEstimate = advice.coverageEstimate && advice.coverageEstimate.status === 'estimated'
     ? advice.coverageEstimate : null;
-  const majorStatus = coverageEstimate ? 'estimated' : 'ok';
+  const majorStatus = majorUnavailable ? 'unavailable' : coverageEstimate || planEstimate ? 'estimated' : 'ok';
+  const majorSource = planEstimate ? 'Forecast.baselineTrajectory' : 'Forecast.majorPlans';
   const majorReason = coverageEstimate ? { reason: coverageEstimate.reason } : {};
   const crossings = debtProj && Array.isArray(debtProj.crossings)
     ? debtProj.crossings.map(row => ({
@@ -1472,16 +1465,14 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
         end: horizon.end || null,
         days: horizon.days || null,
         visibleWindowDays: (data.plan && data.plan.windowDays) || null,
-        minBalance: advice.knowledge && advice.knowledge.min
-          ? money(advice.knowledge.min.balance)
-          : null,
-        minDate: advice.knowledge && advice.knowledge.min
-          ? advice.knowledge.min.date
-          : null,
+        minBalance: low ? money(low.balance) : null,
+        minDate: low ? low.date : null,
+        ...(planEstimate ? { source: 'Forecast.baselineTrajectory',
+          ...(!low ? { minReason: planEstimate.reason } : {}) } : {}),
       }
       : unavailable('knowledge-horizon-unavailable'),
     upcomingModeledCommitments: major.length
-      ? { status: majorStatus, source: 'Forecast.majorPlans', ...majorReason, items: major }
+      ? { status: majorStatus, source: majorSource, ...majorReason, items: major }
       : unavailable('no-major-plans'),
     // ATLAS-077 (B1a): when the debt walk withheld uncertain
     // crossings under the named state, an empty list is an
@@ -1497,7 +1488,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       ? { status: 'ok', source: 'Forecast.projectDebts', items: crossings, ...crossingQualifiers }
       : unavailable('debt-projection-unavailable'),
     majorPlanFunding: major.length
-      ? { status: majorStatus, source: 'Forecast.majorPlans', ...majorReason, items: major }
+      ? { status: majorStatus, source: majorSource, ...majorReason, items: major }
       : unavailable('no-major-plans'),
     currentPeriodAction: action
       ? {
@@ -1961,7 +1952,17 @@ function buildPacket(opts) {
   const qualifiedEvidence = settlement.kind === 'qualified' ? settlement.evidence : null;
   const advice = forecastAdvice(data, periods, qualifiedEvidence);
   const used = Forecast.utilisation(data.debts, data.revolvingExtra, data.plan);
-  const debtProj = projectDebtsFromAdvice(data, Forecast.budgetAsOf(data), advice);
+  const trajectoryAsOf = Forecast.budgetAsOf(data);
+  const debtProj = projectDebtsFromAdvice(data, trajectoryAsOf, advice);
+  const trajectoryInputs = data.plan && trajectoryAsOf && settlement.kind !== 'unavailable'
+    ? Forecast.budgetTrajectoryInputs(data, advice, {
+      periods, weekly: advice?.weekly, weeklyOverride: null, settlementEvidence: qualifiedEvidence,
+      includeFailedPlanEstimate: true,
+    }) : null;
+  const trajectory = trajectoryInputs ? Forecast.baselineTrajectory(data.plan, data.debts, trajectoryAsOf, trajectoryInputs) : null;
+  const planEstimate = trajectoryInputs?.failedPlanCardReserve != null
+    ? trajectory?.failedPlanEstimate || { reason: trajectory?.reason || 'Baseline trajectory unavailable.' }
+    : null;
   const packet = {
     schema: SCHEMA,
     writesCanonicalState: false,
@@ -1983,11 +1984,11 @@ function buildPacket(opts) {
       sourceCheck: opts.sourceCheck,
     }, advice, settlement),
     current: currentBlock(data, asOf, advice, used, settlement),
-    forecast: forecastBlock(data, asOf, advice, debtProj, periods, settlement),
+    forecast: forecastBlock(data, asOf, advice, debtProj, periods, settlement, planEstimate),
     planning: {
       trajectory: settlement.kind === 'unavailable'
         ? { status: 'unavailable', source: 'settlement-evidence', reason: settlement.reason }
-        : projectBaselineTrajectory(data, periods, qualifiedEvidence, advice),
+        : projectBaselineTrajectory(trajectory, trajectoryAsOf),
     },
     actuals: actualsBlock(data, periods, advice, settlement),
     uncertainty: uncertaintyBlock(data, periods, questionsMarkdown, advice),

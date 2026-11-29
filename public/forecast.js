@@ -6381,13 +6381,15 @@
       failures.push({ kind: 'card-coverage', date: asOf, shortfall: null, id: null,
         label: sim.cardPurchaseCoverage.estimateReason });
     }
-    if (!atLeast(sim.min.balance, simulationCashFloor(sim))) {
+    const cashFloor = simulationCashFloor(sim);
+    if (!atLeast(sim.min.balance, cashFloor)) {
       failures.push({
-        kind: simulationCashFloor(sim) > buffer ? 'card-coverage' : 'buffer',
+        kind: cashFloor > buffer ? 'card-coverage' : 'buffer',
         date: sim.min.date,
-        shortfall: simulationCashFloor(sim) - sim.min.balance,
+        shortfall: cashFloor - sim.min.balance,
         id: null,
-        label: 'cash buffer',
+        label: cashFloor > buffer && cardCoverageSupportsPlanEstimate(sim.cardPurchaseCoverage)
+          ? 'Cash held for card purchases' : 'cash buffer',
       });
     }
 
@@ -6475,7 +6477,7 @@
   //   FUNDING GAP  the authoritative/base case is infeasible on this path
   // A dollar margin (surplus after protected principal) or gap travels
   // with the verdict. Weekly = 0 is not the AT RISK test.
-  function majorPlans(plan, asOf, opts) {
+  function majorPlans(plan, asOf, opts, projection) {
     opts = opts || {};
     const horizon = knowledgeHorizon(plan, asOf, opts);
     const seq = fundingSequence(plan, asOf, opts);
@@ -6495,7 +6497,7 @@
     const masterOpts = Object.assign({}, opts, {
       horizonDays: horizon.days, viewDays: horizon.days,
     });
-    const rec = simulateModel(plan, asOf, Object.assign({}, masterOpts, { weeklyVariable: weekly }));
+    const rec = projection?.sim || simulateModel(plan, asOf, Object.assign({}, masterOpts, { weeklyVariable: weekly }));
     const leftover = leftoverAfterBuffer(rec);
     const enc = protectedEncumbered(seq, asOf);
     const fundingMargin = leftover - enc.floor;
@@ -6606,6 +6608,13 @@
         }
       }
 
+      // Dated protected items use cash at their deadline (opening for overdue
+      // items). Optional and undated items need the entire projected walk.
+      const measuredAt = projection && (isOverdueProtectedItem(item, asOf) ? asOf
+        : isCashEventItem(item) || isDatedReserve(item) ? item.date : horizon.end);
+      const cashUnavailable = projection && (measuredAt > horizon.end
+        || (projection.unavailableCash && measuredAt >= projection.unavailableCash.start));
+      const verdictUnavailable = fundingUnknown || cashUnavailable;
       return {
         id: item.id,
         label: item.label,
@@ -6625,7 +6634,7 @@
         adjustable: item.adjustable,
         rank: item.rank,
         verdict,
-        ...(!fundingUnknown && planEstimated ? { verdictTrust: 'estimated' } : {}),
+        ...(!verdictUnavailable && planEstimated ? { verdictTrust: 'estimated' } : {}),
         funded,
         encumbered,
         margin,
@@ -6634,12 +6643,13 @@
         fundingMargin,
         // Flexible items may yield. Non-flexible dates are never rewritten.
         deferred: !!(item.adjustable && verdict !== 'ON TRACK'),
-        ...(fundingUnknown ? { verdict: null, funded: null, margin: null, remaining: null,
+        ...(verdictUnavailable ? { verdict: null, funded: null, margin: null, remaining: null,
           fundingMargin: null, remainingIdentity: null, deferred: null,
           fundingStatus: 'unavailable',
           ...(income.status === 'unavailable' ? { fundingReason: income.reason }
             : coverageState.status === 'unavailable' && coverageState.reason ? { fundingReason: coverageState.reason }
-              : coverageEstimated ? { fundingReason: coverageState.estimateReason } : {}) } : {}),
+              : cashUnavailable ? { fundingReason: projection.unavailableCash?.cash.reason || 'Baseline trajectory unavailable.' }
+                : coverageEstimated ? { fundingReason: coverageState.estimateReason } : {}) } : {}),
       };
     });
   }
@@ -29563,6 +29573,13 @@
       paypalPerMonth: opts.paypalPerMonth,
       settlementEvidence: opts.settlementEvidence,
       periods,
+      // OD-070's failed feasibility check has a measured opening and card
+      // reserve. The planning walk must carry that same evidence.
+      ...(opts.failedPlanCardReserve != null ? {
+        currentPeriodActuals: opts.currentPeriodActuals,
+        observedCash: opts.observedCash,
+        cardLiveOverlay: opts.cardLiveOverlay,
+      } : {}),
       incomeOccurrenceAdjust: (stream, date) => {
         // #823: a plan-supplied bonus row on an accepted replacement's
         // occurrence is the replaced bonus too; Budget drops it the same way.
@@ -32519,6 +32536,12 @@
     const debtPictureStatus = staleCardBalances.length ? 'estimated' : 'calculated';
     const staleCardBalanceNote = staleCardBalances.length ? { staleBalances: staleCardBalances } : {};
     const sim = ctx.sim;
+    const failedPlan = opts.failedPlanCardReserve != null;
+    if (failedPlan && (sim.status === 'unavailable' || !Number.isFinite(sim.min?.balance)
+        || !cardCoverageSupportsPlanEstimate(sim.cardPurchaseCoverage)
+        || sim.cardPurchaseCoverage.reservedCash !== opts.failedPlanCardReserve)) {
+      return trajectoryUnavailable(sim.reason || sim.cardPurchaseCoverage?.reason || CARD_BILLS_SHORTFALL_ESTIMATE_REASON);
+    }
     const events = ctx.events;
     const regime = ctx.regime;
     const regimeReady = ctx.regimeReady;
@@ -32671,6 +32694,7 @@
     applyRoadAheadMonthCloseFunding(series, payPeriods, events, day, plan);
 
 
+    const unavailableCash = failedPlan ? series.find(row => row.cash.status === 'unavailable') : null;
     return {
       status: 'ready',
       calculator: 'Forecast',
@@ -32734,6 +32758,11 @@
       savingsFundingTimeline: savingsFundingTimeline(plan, debts, day, opts),
       months: series,
       payPeriods,
+      ...(failedPlan ? { failedPlanEstimate: {
+        min: unavailableCash ? null : sim.min,
+        reason: unavailableCash?.cash.reason,
+        majorPlans: majorPlans(plan, day, walkOpts, { sim, unavailableCash }),
+      } } : {}),
       additionalCashRequired: additionalCashRequiredPacket(plan, sim.min && sim.min.balance),
       provenance: {
         calculator: 'Forecast',
@@ -32868,6 +32897,10 @@
   // has its own setting).
   function budgetTrajectoryInputs(data, advice, opts) {
     opts = opts || {};
+    const failedPlan = opts.includeFailedPlanEstimate === true
+      && advice?.mode === 'infeasible' && advice.holds === false && advice.weekly === 0
+      && Number.isFinite(advice.infeasible?.shortfall) && advice.infeasible.shortfall > 0
+      && cardCoverageSupportsPlanEstimate(advice.cardPurchaseCoverage);
     return Object.assign(budgetKnobInputs(data, opts), {
       weeklyVariable: opts.weekly,
       weeklyVariableIsRecommendation: opts.weeklyOverride == null,
@@ -32875,6 +32908,11 @@
       periods: opts.periods || null,
       extraFacilities: data && data.revolvingExtra,
       currentPeriodActuals: budgetCurrentActuals(data),
+      ...(failedPlan ? {
+        failedPlanCardReserve: advice.cardPurchaseCoverage.reservedCash,
+        observedCash: advice.simOptions?.observedCash,
+        cardLiveOverlay: advice.simOptions?.cardLiveOverlay,
+      } : {}),
     });
   }
 

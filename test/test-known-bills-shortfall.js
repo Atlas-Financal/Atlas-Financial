@@ -214,11 +214,11 @@ try {
   // Independent 365-day ledger in sevenths of a cent, keeping the weekly
   // amount exact through daily spending. Day 0 pays the minimum, day 12 is
   // the first $1,000 payday, and the trip is 56 days from the opening.
-  function ledger(openingCents, weeklyCents) {
+  function ledger(openingCents, weeklyCents, tripCents = 30000) {
     let balance = (openingCents - 2500) * 7;
     return Array.from({ length: 365 }, (_, day) => {
       if (day % 14 === 12) balance += 100000 * 7;
-      if (day === 56) balance -= 30000 * 7;
+      if (day === 56) balance -= tripCents * 7;
       balance -= weeklyCents;
       return balance;
     });
@@ -376,6 +376,79 @@ try {
   assert.deepEqual(packetFor(shortfall).forecast.recommendation, headline.recommendation,
     'the packet still publishes the evaluated recommendation');
 
+  // A supported $0 cap remains the plan's spending assumption.
+  const atReserve = packetFor(planCase(200, 125));
+  assert.equal(atReserve.forecast.recommendation.holds, true);
+  assert.equal(atReserve.forecast.recommendation.weekly, 0);
+  assert.equal(atReserve.forecast.horizon.minBalance, 300);
+  assert.equal(atReserve.planning.trajectory.weeklyVariable, 0);
+  assert.equal(atReserve.planning.trajectory.months[0].cash.amount, 300);
+
+  const plannedWeeklyCents = 7500;
+  const largerTripCents = 340000;
+  const plannedDeficit = ledger(20000, plannedWeeklyCents, largerTripCents);
+  const partial = planCase(200, 0, input => {
+    input.data.plan.commitments[0].amount = largerTripCents / 100;
+    input.data.plan.commitments.push({ id: 'later-trip', label: 'Later invented trip',
+      amount: 80, date: '2027-01-17', confidence: 'confirmed', flexibility: 'protected' });
+  });
+  const complete = planCase(200, 0, input => {
+    input.data.plan.commitments[0].amount = largerTripCents / 100;
+    input.data.plan.payrollPlanningAssumptions = { salaryRaiseFactor: 1, bonusRate: 0, authorizedThroughYear: 2027 };
+    input.data.plan.income.push({ id: 'invented-january-credit', label: 'Invented January credit',
+      amount: 500, date: '2027-01-01', frequency: 'once', confidence: 'confirmed' });
+  });
+  // The first 103 days end in December. Beyond that, the confirmed extra
+  // credit covers the remaining 262 days of budget even before any payroll,
+  // so a later day cannot displace the independently measured low.
+  const throughDecember = plannedDeficit.slice(0, 103);
+  const lowBeforeJanuary = low(throughDecember);
+  assert(throughDecember.at(-1) + 50000 * 7 - 262 * plannedWeeklyCents > lowBeforeJanuary);
+  for (const observed of [partial, complete]) {
+    const projected = packetFor(observed);
+    const forecast = projected.forecast;
+    assert.deepEqual(forecast.recommendation.infeasible, {
+      date: '2026-09-20', label: 'Cash held for card purchases', shortfall: 125,
+    });
+    assert.equal(forecast.recommendation.weekly, 0);
+    assert.equal(forecast.recommendation.mode, 'infeasible');
+    assert.equal(forecast.recommendation.holds, false);
+    assert.equal(projected.planning.trajectory.weeklyVariable, plannedWeeklyCents / 100);
+    assert.equal(projected.planning.trajectory.months[0].cash.amount, dollars(plannedDeficit[10]));
+    const projectedTrip = forecast.majorPlanFunding.items.find(row => row.id === 'invented-trip');
+    assert.equal(forecast.majorPlanFunding.source, 'Forecast.baselineTrajectory');
+    assert.deepEqual(forecast.upcomingModeledCommitments, forecast.majorPlanFunding);
+    assert.equal(projectedTrip.verdict, 'FUNDING GAP');
+    assert.equal(projectedTrip.verdictTrust, 'estimated');
+    assert.equal(projectedTrip.margin, dollars(plannedDeficit[56] - fullReserve));
+    assert.equal(projectedTrip.remaining, dollars(fullReserve - plannedDeficit[56]));
+    assert.equal(forecast.payPeriodTotals.periods[0].billsEndingBalance.amount, 200 - 25 - 300);
+    assert.equal(forecast.currentPeriodAction.weeklyCap, null);
+    assert.equal(forecast.currentPeriodAction.noMovementToday, null);
+    assert.equal(projected.current.spendableHouseholdCash.value, null);
+    const answer = Operating.fromRefreshedState(observed.data, { mode: 'live-overlay' });
+    assert.equal(answer.recommendMode, 'infeasible');
+    assert.equal(answer.currentSpendingPermission.weekly, null);
+    assert.equal(answer.currentSpendingPermission.weeklyCap, null);
+    assert.equal(answer.currentSpendingPermission.spendPermission, null);
+    assert.equal(answer.extraDebtAllocation.allocated, null);
+    assert(answer.futureCostProtection.futureCosts.every(row => row.allocated == null && row.verdict == null));
+    assert.equal(forecast.horizon.source, 'Forecast.baselineTrajectory');
+    if (observed === partial) {
+      const unknown = projected.planning.trajectory.months.find(row => row.cash.status === 'unavailable');
+      assert.equal(unknown.month, '2027-01');
+      assert.equal(forecast.horizon.minBalance, null);
+      assert.equal(forecast.horizon.minDate, null);
+      assert.equal(forecast.horizon.minReason, unknown.cash.reason);
+      const later = forecast.majorPlanFunding.items.find(row => row.id === 'later-trip');
+      assert.deepEqual([later.need, later.verdict, later.margin, later.remaining], [80, null, null, null]);
+      assert.equal(later.fundingReason, unknown.cash.reason);
+    } else {
+      assert.equal(forecast.horizon.minBalance, dollars(lowBeforeJanuary));
+      assert(['2026-10-01', '2026-11-26'].includes(forecast.horizon.minDate), 'both dates tie to the cent');
+    }
+  }
+
   for (const bills of [200, 10]) {
     const short = planCase(bills, 0, input => {
       input.data.plan.funding = { options: [{ id: 'invented-transfer', label: 'Invented transfer', available: 500 }] };
@@ -387,7 +460,7 @@ try {
     assert.equal(failed.recommendation.mode, 'infeasible');
     assert.equal(failed.recommendation.holds, false);
     assert.equal(failed.recommendation.infeasible.shortfall, dollars(fullReserve - zeroLow));
-    assert.equal(failed.horizon.minBalance, dollars(zeroLow));
+    assert.equal(failed.horizon.minBalance, null, 'the original fixture has no qualified 2027 payroll');
     assert.equal(Forecast.planStatus(short.advice).shortfall, dollars(fullReserve - zeroLow));
     const failedHtml = render(short);
     assert.match(failedHtml['status-band'], /INFEASIBLE — the protected plan cannot work/);
