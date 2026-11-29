@@ -33,7 +33,7 @@ const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 // 1. The observer's emitted names, read from its source: the ordered gates of
 // linkedBillFirstFailedCheck and every literal `check: '...'` in
 // linkedBillMisfitIds.
-const observerSrc = readProviderObserveSource();
+const observerSrc = readProviderObserveSource(require.resolve('../scripts/provider-observe-bills.js'));
 const body = name => {
   const start = observerSrc.indexOf(`function ${name}(`);
   assert.ok(start >= 0, `${name} is in provider-observe.js`);

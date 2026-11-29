@@ -7,7 +7,7 @@
  *
  * `node test/test-unresolved-pending-posted-spend.js`
  */
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastSource, readProviderObserveSource, readProviderObserveSources } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -431,7 +431,7 @@ console.log('\n=== 6. Amazon nearby without directed identity is not collapsed =
 
 console.log('\n=== 7. PR #250 directed Plaid identity remains intact ===');
 {
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   const forecastSrc = sourceText(readForecastSource());
   ok(/function directedPlaidSettlementMate\(/.test(observeSrc)
       && /pending_transaction_id/.test(observeSrc)
