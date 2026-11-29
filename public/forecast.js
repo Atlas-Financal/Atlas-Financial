@@ -10609,14 +10609,17 @@
       if (row && row.id && row.date) byKey.set(row.id + '@' + row.date, row);
     }
     const items = [];
-    for (const item of (alloc && alloc.obligations && alloc.obligations.items) || []) {
+    // At the calendar cutover the cash allocation still belongs to the bank
+    // day. The new window can list its own scheduled dues without allocations.
+    const due = alloc ? alloc.obligations?.items || [] : bills || [];
+    for (const item of due) {
       if (!item) continue;
-      if (item.settlement === 'represented') continue;
+      if (item.settlement === 'represented' && (alloc || item.partlyPaidRemainder !== true)) continue;
       if (item.id && skip.has(item.id)) continue;
       const bill = byKey.get((item.id || '') + '@' + item.date);
       // D2: a fixed bill paid in part is still due this payday for its remainder.
       if (bill && bill.settlement === 'represented' && bill.partlyPaidRemainder !== true) continue;
-      const amount = roundCent(item.amount);
+      const amount = roundCent(alloc ? item.amount : item.planned);
       const remaining = bill && bill.remaining != null ? bill.remaining : amount;
       items.push({
         id: item.id,
@@ -10627,7 +10630,7 @@
         amount,
         allocated: item.allocated != null ? item.allocated : null,
         remaining,
-        actual: bill && bill.actual != null ? bill.actual : null,
+        actual: bill && (alloc || bill.settlement === 'represented') && bill.actual != null ? bill.actual : null,
         settlement: (bill && bill.settlement) || item.settlement,
         ...(item.fundingAccount ? { fundingAccount: item.fundingAccount,
           payingAccount: item.payingAccount, merchantPayingAccount: item.merchantPayingAccount,
@@ -13004,6 +13007,8 @@
       if (invalidAdjustedEvents.has(event)) invalidAdjustedRows.add(row);
       return row;
     }
+    const confidence = suppliedConfidence(event.confidence);
+    const awaitingPaydayEvidence = !received && event.date === opts?.paydayViewAsOf;
     const finalRow = applyIncomeClass(plan, {
       id: event.id,
       label: event.label,
@@ -13018,7 +13023,7 @@
       ...missingDepositState(plan, event, asOf, opts, paid || received),
       glanceKind: 'in',
       movement: householdMovement(amt, 'in'),
-      confidence: suppliedConfidence(event.confidence),
+      confidence: awaitingPaydayEvidence && PERIOD_WATERFALL_ROW_TRUST.has(confidence) ? 'estimated' : confidence,
       alreadyInCash: received,
       incomeClass,
       otherIncome: incomeClass === 'other',
@@ -15906,6 +15911,7 @@
         : (role === 'future' && start ? start : asOf)));
     const cycleResolved = !!(cycle && cycle.start);
     const useActuals = (role === 'active' || lookback) && cycleResolved;
+    const coverageAsOf = role === 'active' ? opts.paydayViewAsOf || asOf : asOf;
     const coverageOrigin = cycle && cycle.start && asOf && cycle.start <= asOf
       ? cycle.start : asOf;
     // C1: the active window opts in to localised drops. A drop is localised
@@ -15922,10 +15928,10 @@
     let coverage = useActuals
       ? (lookback
         ? lookbackActualsCoverageState(cycle.start, cycle.end, opts)
-        : actualsCoverageState(asOf, coverageOrigin, Object.assign({}, opts, { localizedDrops: true })))
+        : actualsCoverageState(coverageAsOf, coverageOrigin, Object.assign({}, opts, { localizedDrops: true })))
       : { remainingClaim: 'unavailable' };
     if (coverage.droppedCategoryRows && coverage.droppedCategoryRows.some(row => !printedCategoryIds.has(row.categoryId))) {
-      coverage = actualsCoverageState(asOf, coverageOrigin, opts);
+      coverage = actualsCoverageState(coverageAsOf, coverageOrigin, opts);
     }
     const actualsReady = useActuals && (coverage.remainingClaim === 'precise'
       || coverage.remainingClaim === 'posted-only');
@@ -19703,7 +19709,7 @@
         // hold as today's waterfall, and do not invent a later cycle.
         budgetOpts.skipHold = true;
       } else {
-        const seedAsOf = role === 'future' ? window.start : asOf;
+        const seedAsOf = role === 'future' || window.start === opts.paydayViewAsOf ? window.start : asOf;
         const picked = uniqueSpendingCycle(plan, seedAsOf, heldCycleStarts);
         if (picked.alreadyHeld) {
           budgetOpts.skipHold = true;
@@ -20710,12 +20716,14 @@
   }
 
   function planDefaultView(plan, asOf, alloc, action, plans, debts, opts) {
+    const viewAsOf = opts?.paydayViewAsOf || asOf;
+    const calendarAdvanced = viewAsOf !== asOf;
     // An unknown chequing opening withholds the allocation; its null
     // available amount is never a $0.00 leftover (roundCent(null) is 0).
     // H2-10: so does a live payday balance that cannot tell whether today's payroll is in it.
     const openingUnknown = !!(alloc && ((alloc.openingCash && alloc.openingCash.status === 'unavailable')
       || (alloc.paydayBalance && alloc.paydayBalance.status === 'unavailable')));
-    const leftover = openingUnknown ? { currentBalance: null, afterBills: null,
+    const leftover = openingUnknown || calendarAdvanced ? { currentBalance: null, afterBills: null,
       afterHouseholdBudget: null, afterDebtRepayment: null, afterBigPurchases: null }
       : (alloc && alloc.runningLeftover) || runningLeftoverFromAlloc(
       alloc && alloc.available,
@@ -20727,15 +20735,15 @@
     );
     const paydayDate = action && action.thisPayday;
     const periodLast = (action && action.periodEnd) || (alloc && alloc.periodEnd);
-    const cycle = spendingCycle(plan, asOf);
+    const cycle = spendingCycle(plan, viewAsOf);
     const periodStart = (cycle && cycle.start) || paydayDate || null;
     const cycleEnd = (cycle && cycle.end) || periodLast || null;
     // One printer call for the whole Budget timeline. calendarPeriods
     // stays the first two rows — the same objects — so Budget "Show both"
     // does not gain future cycles. Further rows are returned beside that
     // pair for payPeriodViews; they are not a second waterfall.
-    const bound = payPeriodTimelineBound(plan, asOf, opts);
-    const timelineWindows = timelinePayPeriodWindows(plan, asOf, bound.through);
+    const bound = payPeriodTimelineBound(plan, viewAsOf, opts);
+    const timelineWindows = timelinePayPeriodWindows(plan, viewAsOf, bound.through);
     const operatingWindows = timelineWindows.slice(0, 2);
     // One card-coverage holder for every Bills list on this view (Astra A4).
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
@@ -20786,9 +20794,9 @@
       operatingCashExplanation: waterfalls.operatingCashExplanation || null,
       paydayBoundaryBillsObservation: waterfalls.paydayBoundaryBillsObservation || null,
       postedBillsAccountMovements: waterfalls.postedBillsAccountMovements || null,
-      householdBudget: householdBudgetGlance(plan, alloc),
+      householdBudget: calendarAdvanced ? [] : householdBudgetGlance(plan, alloc),
       budgetDigest: householdBudgetDigest(
-        plan, asOf, periodStart, cycleEnd, opts),
+        plan, viewAsOf, periodStart, cycleEnd, opts),
       firstCard: cards.firstCard,
       otherCards: cards.otherCards,
       bigPurchases: bigPurchasesGlance(plans, alloc),
@@ -21750,7 +21758,7 @@
 
   function planPastPeriodViews(plan, asOf, alloc, plans, debts, opts) {
     opts = opts || {};
-    const windows = completedPayPeriodWindows(plan, asOf, 6);
+    const windows = completedPayPeriodWindows(plan, opts.paydayViewAsOf || asOf, 6);
     const views = [];
     for (const window of windows) {
       const waterfalls = calendarPeriodWaterfalls(
@@ -21954,17 +21962,19 @@
 
   function currentPeriodAction(plan, asOf, opts) {
     opts = opts || {};
+    const actionDay = opts.paydayViewAsOf || asOf;
+    const calendarAdvanced = actionDay !== asOf;
     const income = incomeReconciliationState(plan, asOf);
-    const cal = opts.paydayCalendar || paydayCalendar(plan, asOf, opts);
+    const cal = opts.paydayCalendar || paydayCalendar(plan, actionDay, opts);
     const obligationStates = currentPeriodObligationStates(
-      plan, asOf, Object.assign({}, opts, { paydayCalendar: cal }));
+      plan, asOf, { ...opts, paydayCalendar: cal, ...(calendarAdvanced ? { periodOrigin: actionDay } : {}) });
     // The opening lookback can reach into a previous spending cycle.
     // Household target/actual comparison instead belongs to this Seaspan
     // cycle: priorAsOf may span several cycles and is not a spending period.
-    const cycle = spendingCycle(plan, asOf);
+    const cycle = spendingCycle(plan, actionDay);
     const origin = cycle ? cycle.start : obligationStates.periodStart;
     const periodLast = obligationStates.periodEnd;
-    const coverage = actualsCoverageState(asOf, origin, opts);
+    const coverage = actualsCoverageState(actionDay, origin, opts);
     const useActuals = coverage.remainingClaim === 'precise'
       || coverage.remainingClaim === 'posted-only';
     const alloc = opts.paydayAllocation || paydayAllocation(plan, asOf, opts);
@@ -21974,15 +21984,12 @@
     const actuals = useActuals
       ? sumCategoryActuals(plan, asOf, origin, opts)
       : emptyCategoryActuals();
-    const needStart = useActuals ? origin : asOf;
+    const needStart = useActuals ? origin : actionDay;
     const needDays = Math.max(1, diffDays(needStart, periodLast) + 1);
-    const essentialNeed = essentialNeedBreakdown(plan, opts.periods, Object.assign({}, opts, { budgetTargetAsOf: asOf }));
+    const essentialNeed = essentialNeedBreakdown(plan, opts.periods, Object.assign({}, opts, { budgetTargetAsOf: actionDay }));
     const categories = [];
     const seenCat = new Set();
-    const cycleStart = (() => {
-      const cycle = spendingCycle(plan, asOf);
-      return cycle && cycle.start;
-    })();
+    const cycleStart = cycle && cycle.start;
     const pushCategory = (row, monthly, source) => {
       if (!row || !row.id || seenCat.has(row.id)) return;
       seenCat.add(row.id);
@@ -22013,7 +22020,7 @@
       });
     };
     if (opts.periods) {
-      const bd = budgetBreakdown(plan, opts.periods, Object.assign({}, opts, { budgetTargetAsOf: asOf }));
+      const bd = budgetBreakdown(plan, opts.periods, Object.assign({}, opts, { budgetTargetAsOf: actionDay }));
       if (bd && Array.isArray(bd.categories)) {
         for (const c of bd.categories) {
           const monthly = roundCent((Number(c.planned) || 0) + (Number(c.reserved) || 0));
@@ -22036,7 +22043,7 @@
     const noAdvice = cardCoverageNoAdvice(alloc.cardPurchaseCoverage);
     const todayActions = [];
     for (const bill of noAdvice ? [] : bills) {
-      if (bill.settlement === 'upcoming' && bill.date === asOf) {
+      if (bill.settlement === 'upcoming' && bill.date === actionDay) {
         todayActions.push({
           kind: 'pay',
           id: bill.id,
@@ -22046,7 +22053,7 @@
         });
       }
     }
-    const moneyMovementRequired = noAdvice ? null : cal.todayIsPayday
+    const moneyMovementRequired = noAdvice ? null : cal.todayIsPayday && !calendarAdvanced
       ? ((alloc.lines || []).some(l => Number(l.amount) > EPSILON))
       : todayActions.length > 0;
     // Unverified is reserved, not a shortfall. A current-period shortfall is
@@ -22055,14 +22062,16 @@
       || (useActuals && essentialRemaining < -EPSILON)
       || (Number(alloc.obligations && alloc.obligations.shortfall) > EPSILON)
       || (Number(alloc.essentials && alloc.essentials.shortfall) > EPSILON);
-    const paydayDate = thisPaydayDate(plan, asOf, opts, cal);
+    const paydayDate = thisPaydayDate(plan, actionDay, opts, cal);
+    const paydayAlloc = calendarAdvanced ? null : alloc;
     const thisPaydayPaid = thisPaydayPaidFrom(inflows, bills, paydayDate);
-    const thisPaydayDue = thisPaydayDueFrom(plan, paydayDate, alloc, bills);
+    const thisPaydayDue = thisPaydayDueFrom(plan, paydayDate, paydayAlloc, bills);
     const thisPeriodGlance = thisPeriodGlanceFrom(
-      plan, paydayDate, periodLast, asOf, alloc, inflows, bills);
+      plan, paydayDate, periodLast, actionDay, paydayAlloc, inflows, bills);
     const result = {
-      asOf,
+      asOf: actionDay,
       mode: cal.mode,
+      ...(calendarAdvanced ? { scheduledActionsOnly: true } : {}),
       periodStart: origin,
       periodEnd: periodLast,
       nextPayday: cal.subsequent,
@@ -22081,12 +22090,12 @@
       },
       excluded: actuals.excluded,
       essentialRemaining: useActuals ? roundCent(essentialRemaining) : null,
-      spendPermission: alloc.spendPermission,
-      weeklyCap: alloc.weeklyCap,
+      spendPermission: calendarAdvanced ? null : alloc.spendPermission,
+      weeklyCap: calendarAdvanced ? null : alloc.weeklyCap,
       moneyMovementRequired,
       todayActions,
       noMovementToday: noAdvice ? null : !cal.todayIsPayday && !moneyMovementRequired,
-      currentShortfall,
+      currentShortfall: calendarAdvanced ? null : currentShortfall,
       remainingClaim: coverage.remainingClaim,
       categoryRemainingClaim: categoryRemainingClaimFrom(
         coverage.remainingClaim, actuals.unclassified),
@@ -24630,9 +24639,10 @@
       && savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, asOf)
       && (savingsDailyBackingContexts.get(plan) || savingsPolicyBacking(plan, asOf, opts || {})).holdKind === 'movement-qualification';
     publishBudgetPeriodFundingCore(plan, asOf, periods, opts, movementHold);
-    if (movementHold) withholdBudgetPeriodFunding(periods, asOf, reserves.reason);
+    if (movementHold) withholdBudgetPeriodFunding(periods, opts.paydayViewAsOf || asOf, reserves.reason);
   }
   function publishBudgetPeriodFundingCore(plan, asOf, periods, opts, movementHold) {
+    const viewAsOf = opts.paydayViewAsOf || asOf;
     const coverage = cardCoverageState(plan, asOf, opts);
     const reserves = savingsEarmarksEnabled(plan) ? reserveFundingState(plan, asOf, opts) : null;
     if (reserves && reserves.status !== 'ready' && !movementHold) {
@@ -24640,9 +24650,9 @@
       for (const period of periods || []) {
         period.plannedCostFunding = { status: 'unavailable', reason,
           contribution: null, trust: 'unavailable', actualSaved: null, items: [] };
-        if (period.start <= asOf && period.end >= asOf) period.paydaySchedule = paydayScheduleUnavailable(reason);
-        if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = {
-          status: 'unavailable', reason, asOf,
+        if (period.start <= viewAsOf && period.end >= viewAsOf) period.paydaySchedule = paydayScheduleUnavailable(reason);
+        if (period.start <= viewAsOf && period.end >= viewAsOf) period.fromTodayFunding = {
+          status: 'unavailable', reason, asOf: viewAsOf,
           basis: 'Budget-from-today', contribution: null, trust: 'unavailable',
           actualSaved: null, items: [], periods: [], evidenceFailures: [],
         };
@@ -24675,11 +24685,11 @@
         contribution: null, cumulativeProposed: null, remainingGap: null, actualSaved: null })));
     const unscheduled = roster.filter(row => !row.date);
     const datedRoster = roster.filter(row => row.date);
-    const ordered = (periods || []).filter(p => p && p.end >= asOf)
+    const ordered = (periods || []).filter(p => p && p.end >= viewAsOf)
       .sort((a, b) => a.start.localeCompare(b.start));
-    const current = ordered.find(p => p.start <= asOf && p.end >= asOf);
-    const full = ordered.filter(p => p.start >= asOf && diffDays(p.start, p.end) === 13);
-    const todayUnavailable = (reason, failures = []) => ({ status: 'unavailable', asOf,
+    const current = ordered.find(p => p.start <= viewAsOf && p.end >= viewAsOf);
+    const full = ordered.filter(p => p.start >= viewAsOf && diffDays(p.start, p.end) === 13);
+    const todayUnavailable = (reason, failures = []) => ({ status: 'unavailable', asOf: viewAsOf,
       source: 'Forecast.planSpendPaydayFunding', basis: 'Budget-from-today',
       reason, contribution: null, trust: 'unavailable', actualSaved: null,
       originalPaydayPlan: null,
@@ -24828,27 +24838,27 @@
       const issues = [];
       const add = (code, message, context) => issues.push(failure(code, message, context));
       if (opts.operatingPlan === 'unavailable') add('operating-plan-unavailable', 'The current account observation could not support an operating plan.');
-      if (plan.opening?.asOf !== asOf) add('cash-opening-date', 'The chequing opening is not dated to this proposal.', { date: safeDate(plan.opening?.asOf) });
+      if (plan.opening?.asOf !== viewAsOf) add('cash-opening-date', 'The chequing opening is not dated to this proposal.', { date: safeDate(plan.opening?.asOf) });
       for (const id of HOUSEHOLD_CHEQUING_IDS) {
         const rows = cashRows.filter(r => r.id === id), context = { accountLabel: accountLabel(id) };
         if (rows.length !== 1) add('cash-account-missing-or-duplicate', 'This chequing account needs one uniquely identified balance.', context);
         for (const row of rows) {
           if (!trustedCash(row)) add('cash-account-untrusted', 'This chequing balance is missing or its evidence is not trusted.', context);
-          if (row.evidenceDate && financialDate(row.evidenceDate) !== asOf) add('cash-account-stale', 'This chequing balance is not current for the proposal date.', context);
+          if (row.evidenceDate && financialDate(row.evidenceDate) !== viewAsOf) add('cash-account-stale', 'This chequing balance is not current for the proposal date.', context);
         }
       }
       if (observed || opts.operatingPlan === 'live') {
         if (!observed) add('cash-observation-missing', 'The live observation does not supply chequing balance evidence.');
         else {
           if (observed.complete !== true) add('cash-observation-incomplete', 'The chequing balance observation is incomplete.');
-          if (financialDate(observed.asOf) !== asOf) add('cash-observation-date', 'The chequing balance observation is not dated to this proposal.');
+          if (financialDate(observed.asOf) !== viewAsOf) add('cash-observation-date', 'The chequing balance observation is not dated to this proposal.');
           for (const id of HOUSEHOLD_CHEQUING_IDS) {
             const rows = Array.isArray(observed.accounts) ? observed.accounts.filter(r => r && r.id === id) : [];
             const opening = cashRows.find(r => r.id === id), context = { accountLabel: accountLabel(id) };
             if (rows.length !== 1) add('cash-observation-account', 'The observation must include this chequing account exactly once.', context);
             else {
               if (!trustedCash(rows[0])) add('cash-observation-account-untrusted', 'The observed balance for this chequing account is missing or untrusted.', context);
-              if (financialDate(rows[0].evidenceDate) !== asOf) add('cash-observation-account-stale', 'The observed balance for this chequing account is not current for the proposal date.', context);
+              if (financialDate(rows[0].evidenceDate) !== viewAsOf) add('cash-observation-account-stale', 'The observed balance for this chequing account is not current for the proposal date.', context);
               if (!opening || Math.round(rows[0].value * 100) !== Math.round(opening.value * 100)) {
                 add('cash-observation-mismatch', 'The observed chequing balance does not match the balance used by Forecast.', context);
               }
@@ -25248,6 +25258,10 @@
       base.operatingPlan = 'unavailable';
       if (income.status !== 'unavailable') base.operatingPlanNote = openingCash.reason;
     }
+    if (base.paydayViewAsOf && (base.operatingPlan !== 'live' || plan.opening?.asOf !== asOf
+        || base.paydayViewAsOf !== addDays(asOf, 1) || spendingCycle(plan, base.paydayViewAsOf)?.start !== base.paydayViewAsOf)) {
+      delete base.paydayViewAsOf;
+    }
     // ATLAS-077: an unknown scheduled amount is carried as its own
     // named state and withholds recommend's dependent claims at the
     // publication boundary (withholdCurrentOperatingClaims). It does
@@ -25557,7 +25571,7 @@
       // a fresh, completely reconciled observation can seed a future sweep.
       // Qualify the current stock once. No historical account-share inference,
       // reconstruction exemption, or funding-status/deduction bypass.
-      const s1RiskWindow = (operatingPayPeriodWindows(plan, asOf) || [])
+      const s1RiskWindow = base.paydayViewAsOf ? null : (operatingPayPeriodWindows(plan, asOf) || [])
         .find(w => w && w.role === 'active');
       const s1BasisOpening = s1RiskWindow
         ? resolvePaydayPeriodOpening(plan, asOf, s1RiskWindow, paydayOpts, null, null) : null;
@@ -25777,7 +25791,7 @@
       publishBudgetBillDisplayTrust(asOf, payPeriodTimelinePack.views, paydayOpts);
       applyCapturedPeriodHistory(payPeriodTimelinePack.views, base.periodHistory, base.periodHistoryStatus);
       prependSavedOnlyCloses(payPeriodTimelinePack, base.periodHistory);
-      publishBudgetPeriodBankCheck(plan, asOf, payPeriodTimelinePack.views, paydayOpts, base.periodHistory);
+      publishBudgetPeriodBankCheck(plan, paydayOpts.paydayViewAsOf || asOf, payPeriodTimelinePack.views, paydayOpts, base.periodHistory);
       let savingsFunding, savingsSchedule = planSpendFunding;
       if (plan.savingsEarmarks?.allocationPolicy != null) {
         // Reuse the funding built before the waterfalls (S1 repair: the
@@ -33109,6 +33123,7 @@
       fundingSources: plan.funding && plan.funding.options,
       periods: opts.periods,
       currentPeriodActuals: budgetCurrentActuals(data),
+      ...(overlay?.applied === true && overlay.paydayViewAsOf ? { paydayViewAsOf: overlay.paydayViewAsOf } : {}),
       // The card-target publication's own evidence (desk ruling (E)): the inputs the Credit tile read for itself.
       cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,
       // Only what the card publication reads of the overlay (its applied flag and per-account overlays).

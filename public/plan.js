@@ -6787,6 +6787,14 @@ function paydayAnswerHtml(ctx) {
   const coverageClass = remainingClaim === 'unavailable' || !action
     ? 'payday-status warn'
     : 'payday-status';
+  // A payday calendar supported only by prior-day cash has scheduled actions
+  // but no new cash allocations to print in the payday instructions.
+  if (action?.scheduledActionsOnly === true) {
+    return `<p class="payday-span">${periodLine}</p>
+      <p class="${coverageClass}">${coverageNote}</p>
+      ${alreadyPaidHtml(action)}
+      ${mustLeaveHtml(null, action)}`;
+  }
   const unclassifiedNote = action && action.unclassified && Number(action.unclassified.count) > 0
     ? `<p class="payday-qual">${escapeHtml(action.unclassified.count)} transaction${
         action.unclassified.count === 1 ? '' : 's'
