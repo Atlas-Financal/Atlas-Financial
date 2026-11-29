@@ -5,7 +5,7 @@
 //   C2 one closing per period and one baseline; every repeat is a no-op
 //   C3 original only on the opening household day, otherwise first-observed
 //   C4 store failures stay code-only and never throw
-//   C5 engine identity: Git checkout, deploy-commit fallback, refusal
+//   Engine identity is exercised through the PostgreSQL writer in P3-commit and P3-deploy.
 //   C6 offer() is fire-and-forget: never throws, single-flight, throttled
 //   C7 a real qualified refresh is served while the store hangs (timing)
 //   C9 an in-flight capture worker never holds process shutdown
@@ -17,7 +17,6 @@ const http = require('node:http');
 const threads = require('node:worker_threads');
 const { performance } = require('node:perf_hooks');
 const Capture = require('../scripts/period-history-refresh-capture');
-const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
 const { pgWorld, URL_VALUE } = require('./fixtures/period-history-pg-double');
 const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
@@ -102,28 +101,6 @@ test('C4 store failures are fixed codes and never throw', async () => {
   const invalid = { ...a.raw, accountMap: { ...a.raw.accountMap, scope: 'fixture' } };
   const result = await Capture.captureOnce({ input: invalid, store: { read: async () => [], append: async () => assert.fail('no append') }, now: a.now });
   assert.match(result.closing, /^history-[a-z-]+$/); assert.match(result.opening, /^history-[a-z-]+$/);
-});
-
-test('C5 engine identity: checkout, deploy fallback, refusal', () => {
-  const sha = 'a'.repeat(40), deploy = 'b'.repeat(40);
-  const root = require('node:path').resolve(__dirname, '..');
-  const checkout = (head, dirty = false) => args => {
-    if (args[0] === 'rev-parse') return root + '\n' + head + '\n';
-    if (dirty) throw new Error('dirty'); return '';
-  };
-  const noGit = () => { throw Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }); };
-  const refused = fn => assert.throws(fn, e => e.code === 'history-engine-version-unavailable');
-  assert.equal(History.engineCommit({ git: checkout(sha), env: {} }), sha, 'clean checkout');
-  assert.equal(History.engineCommit({ git: checkout(sha), env: { RENDER_GIT_COMMIT: deploy } }), sha, 'checkout wins over the deploy variable');
-  refused(() => History.engineCommit({ git: checkout(sha, true), env: { RENDER_GIT_COMMIT: deploy } }));
-  refused(() => History.engineCommit({ git: checkout('not-a-commit'), env: { RENDER_GIT_COMMIT: deploy } }));
-  assert.equal(History.engineCommit({ git: noGit, env: { RENDER_GIT_COMMIT: deploy } }), deploy, 'no checkout: deploy commit');
-  const foreign = args => args[0] === 'rev-parse' ? '/\n' + sha + '\n' : '';
-  assert.equal(History.engineCommit({ git: foreign, env: { RENDER_GIT_COMMIT: deploy } }), deploy, 'an enclosing foreign repository is not this engine');
-  refused(() => History.engineCommit({ git: foreign, env: {} }));
-  for (const env of [{}, { RENDER_GIT_COMMIT: '' }, { RENDER_GIT_COMMIT: 'B'.repeat(40) }, { RENDER_GIT_COMMIT: 'b'.repeat(39) }, { RENDER_GIT_COMMIT: deploy + '\n' }]) {
-    refused(() => History.engineCommit({ git: noGit, env }));
-  }
 });
 
 test('C6 offer() is fire-and-forget: never throws, single-flight, throttled, done per day', async () => {

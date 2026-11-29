@@ -7,7 +7,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
 const { createSettlementEvidencePostgresConnection: openOwner } = require('../scripts/settlement-evidence-postgres-connection');
@@ -83,6 +85,82 @@ test('P3 provider-text guard refuses a provider string inside an allowlisted fie
   benign.payload.transactions[0].id = 1500; // the period opening amount
   benign.payload.transactions.push({ ...benign.payload.transactions[0], id: 'sourceFingerprint', payee: 'closingState', notes: 'periodBillLoadTrust' });
   assert.equal(Pg.project(capture(benign)).schema, Pg.PROJECTION_SCHEMA);
+});
+
+test('P3-commit only the original captured commit can overlap provider text', { skip }, async () => {
+  const expected = process.env.ATLAS_TEST_HISTORY_DEPLOY_COMMIT
+    || execFileSync('git', ['rev-parse', 'HEAD'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }).trim();
+  const data = input();
+  const providerId = expected.slice(0, 8);
+  data.payload.transactions[0].external_id = providerId;
+  const candidate = capture(data);
+  const w = pgWorld();
+  const store = await Pg.openPeriodHistoryPostgres({ env: env(), Client: w.Client });
+  const append = value => store.append({ enabled: true, candidate: value });
+  const result = await append(candidate);
+  assert.equal(result.status, 'appended');
+  const stored = JSON.parse(w.committed[0].record);
+  assert.equal(stored.content.engine.commit, expected);
+  assert.equal(Object.hasOwn(stored.content, 'evidence'), false);
+  assert.deepEqual(await store.read({ revisionId: result.revisionId }), stored);
+
+  // These candidates still have valid digests, including the edited original
+  // object. Only the exact original capture has the commit receipt.
+  const forged = capture(data);
+  forged.content.engine.commit = providerId + (expected.endsWith('0') ? '1' : '0').repeat(32);
+  Object.assign(forged, reseal(forged));
+  const resealed = capture(data);
+  resealed.content.reason = 'invented revision explanation';
+  Object.assign(resealed, reseal(resealed));
+  const leaked = capture({ ...data, reason: expected }); // SHA-shaped provider text in a different field
+  const queryCount = w.queries.length;
+  for (const refused of [structuredClone(candidate), forged, resealed, leaked]) {
+    History.contract.validateCandidate(refused);
+    await rejectsWith(append(refused), 'history-projection-provider-text');
+    assert.equal(w.queries.length, queryCount, 'refused before even BEGIN');
+  }
+  await store.retire();
+});
+
+test('P3-deploy deployed capture requires Render metadata and the absence of a checkout', t => {
+  const root = path.join(__dirname, '..');
+  const release = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-history-release-'));
+  t.after(() => fs.rmSync(release, { recursive: true, force: true }));
+  for (const dir of ['public', 'scripts']) {
+    fs.cpSync(path.join(root, dir), path.join(release, dir), {
+      recursive: true, filter: file => file.endsWith('.js') || fs.statSync(file).isDirectory(),
+    });
+  }
+  fs.mkdirSync(path.join(release, 'test', 'fixtures'), { recursive: true });
+  for (const file of ['test-private-period-history-postgres.js', 'fixtures/private-period-history-input.js', 'fixtures/period-history-pg-double.js']) {
+    fs.copyFileSync(path.join(root, 'test', file), path.join(release, 'test', file));
+  }
+  const expected = 'e7bc92a3' + 'd'.repeat(32);
+  const runtimeEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+    RENDER: 'true', RENDER_GIT_COMMIT: expected };
+  const verifyCollision = settings => execFileSync(process.execPath,
+    ['--test', '--test-name-pattern=^P3-commit', 'test/test-private-period-history-postgres.js'], { cwd: release, env: settings });
+  verifyCollision({ ...runtimeEnv, ATLAS_TEST_HISTORY_DEPLOY_COMMIT: expected });
+
+  const expectRefusal = settings => execFileSync(process.execPath, ['-e', `
+    const assert = require('node:assert/strict');
+    const { capture, input } = require('./test/fixtures/private-period-history-input');
+    assert.throws(() => capture(input()), { code: 'history-engine-version-unavailable' });
+  `], { cwd: release, env: settings });
+  expectRefusal({ ...runtimeEnv, RENDER: 'false' });
+  expectRefusal({ ...runtimeEnv, RENDER_GIT_COMMIT: expected + '\n' });
+  fs.writeFileSync(path.join(release, '.git'), 'gitdir: missing-checkout\n');
+  expectRefusal(runtimeEnv);
+
+  fs.unlinkSync(path.join(release, '.git'));
+  const git = args => execFileSync('git', args, { cwd: release, env: runtimeEnv, encoding: 'utf8' });
+  git(['init', '--quiet']);
+  git(['-c', 'core.autocrlf=false', 'add', '--', 'public', 'scripts']);
+  git(['-c', 'user.name=Atlas Fixture', '-c', 'user.email=atlas-fixture@example.test', '-c', 'commit.gpgsign=false',
+    'commit', '--quiet', '-m', 'Invented checkout']);
+  verifyCollision(runtimeEnv); // The real HEAD wins over a different deploy value.
+  fs.appendFileSync(path.join(release, 'public', 'forecast.js'), '\n// Invented dirty engine file.\n');
+  expectRefusal(runtimeEnv);
 });
 
 function richInput(sentinel) {
