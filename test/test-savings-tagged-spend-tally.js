@@ -120,7 +120,9 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
     [NEAR, 'charge', 'posted'], [NEAR, 'refund', 'posted'], [NEAR, 'refund', 'pending'],
   ]);
   assert.ok(packet.savingsLinks.evidence.every(row => row.state === 'unresolved'));
-  assert.ok(packet.transactions.every(tx => F.classifyCurrentPeriodTransaction(tx, x.plan, { packet }).kind !== 'savings-item'));
+  assert.deepEqual(packet.transactions
+    .filter(tx => F.classifyCurrentPeriodTransaction(tx, x.plan, { packet }).kind === 'savings-item')
+    .map(tx => tx.id), shared.evidence.map(row => row.transactionRef));
   const spend = costItem.commitmentCost.taggedSpend;
   assert.deepEqual([spend.amount, spend.pendingAmount, spend.pendingRefundAmount], [80, undefined, 5]);
   assert.deepEqual(spend.recon.map(tx => [tx.amount, tx.pending]), [[105, false], [-25, false], [-5, true]]);
