@@ -338,11 +338,14 @@ console.log('\n=== 4. Month and Pay Period are one Forecast authority; the walk 
 
 console.log('\n=== 5. Assistant packet and figures snapshot label cumulative cash, not stage cents ===');
 {
-  const packet = Assistant.projectBaselineTrajectory({
-    plan: basePlan(),
-    debts: [],
-    meta: { asOf: '2026-10-02' },
-  }, periodsFixture());
+  const packet = Assistant.buildPacket({
+    data: {
+      plan: basePlan(),
+      debts: [],
+      meta: { asOf: '2026-10-02' },
+    },
+    periods: periodsFixture(),
+  }).planning.trajectory;
   const packetB = (packet.months || []).find(row => row.month === '2026-10');
   ok(packet && packet.roadAheadSurplusDeficit
     && packet.roadAheadSurplusDeficit.identity === IDENTITY
