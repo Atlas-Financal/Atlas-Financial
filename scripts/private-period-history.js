@@ -98,6 +98,7 @@ function capturePayload(source) {
 }
 const ENTRY = /^\d{8}-[a-f0-9]{64}\.json$/;
 const STAGE = /^\.stage-[a-f0-9]{32}$/;
+const capturedEngineCommits = new WeakMap();
 
 function fail(code) { const e = new Error(code); e.code = code; throw e; }
 function safeJson(value) {
@@ -157,29 +158,29 @@ function fingerprintFiles(files) {
 function runGit(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
-// Engine identity. A Git checkout must name a 40-hex HEAD with the loaded
-// financial engine files unchanged; a dirty engine is refused, never
-// attributed. Only when no Git checkout is readable at all (a deployed
-// runtime without .git) may the host's deploy commit stand in, and then only
-// as a 40-hex RENDER_GIT_COMMIT; the engine file hashes recorded beside it
-// remain the content identity. With neither, capture is refused.
-function engineCommit({ git = runGit, env = process.env } = {}) {
-  let commit;
+// A local .git directory or worktree marker must resolve to this checkout.
+// Render's runtime metadata is used only in a deployment without that marker.
+function engineCommit(files) {
+  let marker;
   try {
-    // A checkout counts only when its top level is this repository; a Git
-    // repository above an unversioned deploy directory is not this engine.
-    const [top, head] = String(git(['rev-parse', '--show-toplevel', 'HEAD'])).trim().split(/\r?\n/);
-    commit = fs.realpathSync(path.resolve(top)) === fs.realpathSync(ROOT) ? head : null;
-  } catch (_) { commit = null; }
-  if (commit === null) {
-    const deployed = env && env.RENDER_GIT_COMMIT;
-    if (typeof deployed === 'string' && /^[a-f0-9]{40}$/.test(deployed)) return deployed;
+    marker = fs.lstatSync(path.join(ROOT, '.git'), { throwIfNoEntry: false });
+  } catch (_) { fail('history-engine-version-unavailable'); }
+  if (!marker) {
+    const deployed = process.env.RENDER_GIT_COMMIT;
+    if (process.env.RENDER === 'true' && /^[a-f0-9]{40}$/.test(deployed || '')) return deployed;
     fail('history-engine-version-unavailable');
   }
-  if (!/^[a-f0-9]{40}$/.test(commit)) fail('history-engine-version-unavailable');
-  try { git(['diff', '--quiet', 'HEAD', '--', ...engineFiles().map(file => file.path)]); }
-  catch (_) { fail('history-engine-version-unavailable'); }
-  return commit;
+  try {
+    const [top, commit] = runGit(['rev-parse', '--show-toplevel', 'HEAD^{commit}']).trim().split(/\r?\n/);
+    if (fs.realpathSync(top) !== fs.realpathSync(ROOT) || !/^[a-f0-9]{40}$/.test(commit)) fail('history-engine-version-unavailable');
+    runGit(['diff', '--quiet', commit, '--', ...files.map(file => file.path)]);
+    return commit;
+  } catch (_) { fail('history-engine-version-unavailable'); }
+}
+
+function isCapturedEngineCommit(candidate, commit) {
+  const receipt = capturedEngineCommits.get(candidate);
+  return !!receipt && receipt.commit === commit && receipt.captureId === candidate.captureId;
 }
 function selectedPublication(advice, period) {
   const row = (advice.payPeriodViews || []).find(p => p.start === period.start && p.end === period.end);
@@ -472,13 +473,15 @@ function capture(input, { now = () => new Date() } = {}) {
   const sourceCompleteness = sourceCompletenessFor({ period, fetchedAt,
     transactionWindow: normalized.transactionWindow, pendingCoverage: normalized.pendingCoverage,
     report: refreshed.report, publication });
+  const files = engineFiles();
+  const commit = engineCommit(files);
   const content = safeJson({
     period, kind, asOf, declaredAt, effectiveFrom,
     reason: clean.reason || null,
     planBasis: kind === 'original' ? 'first-qualified-opening-day-observation'
       : kind === 'reconstructed' ? 'current-policy-reconstruction'
       : kind === 'first-observed' ? 'first-observed-original-unavailable' : 'see-baseline-revision',
-    engine: { commit: engineCommit(), files: engineFiles() },
+    engine: { commit, files },
     provenance: {
       provider: normalized.provider, fetchedAt,
       sourceFingerprint: digest(stablePayload), policyFingerprint: digest(clean.data.plan),
@@ -497,7 +500,11 @@ function capture(input, { now = () => new Date() } = {}) {
     evidence: { input: evidenceInput, refreshedData: refreshed.data, forecastOptions },
   });
   const candidate = { schema: SCHEMA, capturedAt, content };
-  return { ...candidate, captureId: digest(candidate) };
+  candidate.captureId = digest(candidate);
+  // The digest detects changes. This process-local receipt attests who set the
+  // commit on the original candidate, and is deliberately absent from JSON.
+  capturedEngineCommits.set(candidate, { commit, captureId: candidate.captureId });
+  return candidate;
 }
 
 function dayBefore(day) {
@@ -769,8 +776,6 @@ function replayPublication(row) {
   return actual;
 }
 module.exports = { SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
-  read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication,
+  read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
-  contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }),
-  // Engine identity seam: injected git/env for tests; capture uses the defaults.
-  engineCommit };
+  contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

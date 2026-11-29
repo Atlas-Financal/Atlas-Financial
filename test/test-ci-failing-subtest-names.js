@@ -15,6 +15,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const Capture = require('../scripts/ci-output');
+const { writeSuiteRegistrations } = require('./lib/suite-registration-fixture');
 
 const ROOT = path.join(__dirname, '..');
 const PLANTED = 'PLANTED_FIGURE 947.31';
@@ -66,9 +67,9 @@ try {
   fs.writeFileSync(path.join(root, 'test/test-fixture-names-fail.js'), failing);
   fs.writeFileSync(path.join(root, 'test/test-fixture-names-pass.js'), passing);
   fs.writeFileSync(path.join(root, 'test/test-refresh-isolation.js'), passing);
-  fs.writeFileSync(path.join(root, 'test/suites.json'), JSON.stringify([
+  writeSuiteRegistrations(root, [
     ['invented failing', 'test-fixture-names-fail.js'], ['invented passing', 'test-fixture-names-pass.js'],
-    ['invented isolation', 'test-refresh-isolation.js']]));
+    ['invented isolation', 'test-refresh-isolation.js']]);
   const env = { ...process.env, ATLAS_CI_DIAGNOSTICS_DIR: diagnostics, GITHUB_ACTIONS: 'true' };
   delete env.ATLAS_CI_SHARD; delete env.ATLAS_CI_PART;
   const forbidden = out => !out.includes('947') && !out.includes('PLANTED') && !out.includes('1234')

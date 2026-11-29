@@ -1,0 +1,1 @@
+["Per-request server timing: one closed atlas-timing line per authenticated request (allowlisted route, status class, cold, whole-ms total/data/serialize/other, source, cacheHit, jobStarted) and one atlas-startup line; unauthenticated requests unlogged; canaries in data, query, headers, cookie and path never reach the log; nothing sent to the browser",681]

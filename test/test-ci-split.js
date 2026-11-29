@@ -13,6 +13,8 @@ const { SUITES: B92_SUITES, CASES: B92_CASES, PART_COUNT,
   partSuites: b92PartSuites, partFromEnv } = require('./test-refresh-isolation');
 const { sourceText } = require('./test-source-text');
 const Capture = require('../scripts/ci-output');
+const { loadSuiteRegistrations } = require('../scripts/suite-registrations');
+const { writeSuiteRegistrations } = require('./lib/suite-registration-fixture');
 const ROOT = path.join(__dirname, '..');
 function assertRuntimeDriver(version, driverVersion, Client) {
   assert.equal(version, 'v24.22.1');
@@ -64,9 +66,51 @@ check('npm test remains the complete ordered serial reference', () => {
 });
 
 check('every top-level test/*.js on disk is registered or carries a reviewed exclusion reason', () => {
+  assert.ok(!fs.existsSync(path.join(__dirname, 'suites.json')), 'the retired shared manifest must stay absent');
   const result = manifestCompleteness(fs.readdirSync(__dirname));
   assert.deepEqual(result, { unregistered: [], staleExclusions: [], excludedButRegistered: [],
     missingReasons: [] }, JSON.stringify(result));
+});
+
+check('independent suite registrations merge and run in stable serial order', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-suite-registration-'));
+  try {
+    fs.mkdirSync(path.join(root, 'scripts'));
+    const incumbent = [['first', 'test-z-first.js'], ['second', 'probe-a-second.js'],
+      ['isolation', 'test-refresh-isolation.js']];
+    const dir = writeSuiteRegistrations(root, incumbent);
+    fs.copyFileSync(path.join(ROOT, 'scripts/ci-output.js'), path.join(root, 'scripts/ci-output.js'));
+    fs.copyFileSync(path.join(__dirname, 'test.js'), path.join(root, 'test/test.js'));
+    const writeSuite = name => fs.writeFileSync(path.join(root, 'test', `${name}.js`), '');
+    for (const [, file] of incumbent) writeSuite(file.slice(0, -'.js'.length));
+    const env = { ...process.env };
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
+      'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete env[key];
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=invented', '-c', 'user.email=invented@example.invalid',
+      '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-qm', 'base');
+    for (const branch of ['test-z-added', 'test-a-added']) {
+      git('checkout', '-qb', branch, 'main');
+      writeSuite(branch);
+      fs.writeFileSync(path.join(dir, `${branch}.json`), JSON.stringify([branch]) + '\n', { flag: 'wx' });
+      assert.deepEqual(loadSuiteRegistrations(dir), [...incumbent, [branch, `${branch}.js`]]);
+      git('add', '-A');
+      git('commit', '-qm', branch);
+    }
+    git('merge', '-q', '--no-edit', 'test-z-added');
+    assert.equal(git('diff', '--name-only', '--diff-filter=U'), '');
+    const expected = [...incumbent, ['test-a-added', 'test-a-added.js'], ['test-z-added', 'test-z-added.js']];
+    assert.deepEqual(loadSuiteRegistrations(dir), expected);
+
+    const run = spawnSync(process.execPath, ['test/test.js', '--group', 'all'], { cwd: root, encoding: 'utf8',
+      timeout: 15000, env: { ...process.env, ATLAS_PUBLIC_CI: '1', ATLAS_CI_DIAGNOSTICS_DIR: path.join(root, 'private') } });
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(publicRecords(run.stdout).filter(row => row.type === 'ci-suite-start').map(row => row.identity), files(expected));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 check('the completeness comparison fails on an unregistered suite, a stale or overlapping exclusion and a blank reason', () => {
@@ -456,7 +500,7 @@ check('both selected groups keep real child streams and runner errors private wi
     const runnerFile = path.join(root, 'test/test.js');
     const writeManifest = entries => {
       fs.writeFileSync(runnerFile, original);
-      fs.writeFileSync(path.join(root, 'test/suites.json'), JSON.stringify(entries));
+      return writeSuiteRegistrations(root, entries);
     };
     const channels = ['GITHUB_STEP_SUMMARY', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE'];
     const env = { ...process.env, GITHUB_ACTIONS: 'true', ATLAS_PUBLIC_CI: '1', ATLAS_CI_DIAGNOSTICS_DIR: diagnostics };
@@ -494,7 +538,8 @@ check('both selected groups keep real child streams and runner errors private wi
     assert.equal(rejected.stdout, '');
     assert(!rejected.stderr.includes(canary));
     assert.equal(JSON.parse(rejected.stderr).category, 'runner-failed');
-    writeManifest([[canary, canary], rows[2]]);
+    const invalidDir = writeManifest(rows);
+    fs.writeFileSync(path.join(invalidDir, 'test-Invalid.json'), JSON.stringify([canary]));
     const malformed = child([]);
     assert.equal(malformed.status, 1);
     assert.equal(malformed.stdout, '');
@@ -540,7 +585,7 @@ check('exact worker entrypoints capture parse/load/launcher failures before Node
     function reset() {
       for (const [file, source] of Object.entries(originals)) fs.writeFileSync(path.join(root, 'scripts', file), source);
       fs.writeFileSync(path.join(root, 'test/test.js'), tiny);
-      fs.writeFileSync(path.join(root, 'test/suites.json'), JSON.stringify(rows));
+      writeSuiteRegistrations(root, rows);
       for (const [, file] of rows) fs.writeFileSync(path.join(root, 'test', file), 'console.log(' + JSON.stringify(canary) + ');');
     }
     function run(group, extra = {}) {
@@ -566,7 +611,7 @@ check('exact worker entrypoints capture parse/load/launcher failures before Node
       for (const fault of ['parse', 'pre-handler', 'missing-runner', 'capture-helper', 'launcher-parse', 'launcher-pre-handler', 'missing-launcher', 'launcher-exit']) {
         reset();
         if (fault === 'parse') fs.writeFileSync(path.join(root, 'test/test.js'), tiny.replace(
-          "const suites = require('./suites.json');", 'const suites = [ [' + JSON.stringify(canary) + ', );'));
+          'const suites = loadSuiteRegistrations();', 'const suites = [ [' + JSON.stringify(canary) + ', );'));
         if (fault === 'pre-handler') fs.writeFileSync(path.join(root, 'test/test.js'), 'throw new Error(' + JSON.stringify(canary) + ');\n' + tiny);
         if (fault === 'missing-runner') fs.unlinkSync(path.join(root, 'test/test.js'));
         if (fault === 'capture-helper') fs.writeFileSync(path.join(root, 'scripts/ci-output.js'), 'const broken = [' + JSON.stringify(canary) + ', );');
@@ -675,8 +720,8 @@ check('record protocol requires complete coherent all-pass evidence and one succ
       fs.writeFileSync(path.join(root, 'scripts', file), sourceText(fs.readFileSync(path.join(ROOT, 'scripts', file), 'utf8')));
     for (const file of ['test-fixture-first.js', 'test-fixture-second.js', 'test-refresh-isolation.js'])
       fs.writeFileSync(path.join(root, 'test', file), '');
-    fs.writeFileSync(path.join(root, 'test/suites.json'), JSON.stringify(
-      ['test-fixture-first.js', 'test-fixture-second.js', 'test-refresh-isolation.js'].map(file => ['synthetic', file])));
+    writeSuiteRegistrations(root,
+      ['test-fixture-first.js', 'test-fixture-second.js', 'test-refresh-isolation.js'].map(file => ['synthetic', file]));
     const canary = 'SYNTHETIC_PROTOCOL_PRIVATE_2041_947_31';
     let ordinal = 0;
     const start = identity => ({ type: 'ci-suite-start', identity });
@@ -844,7 +889,6 @@ check('public failed-suite annotation uses only the inert manifest through the a
     const canary = 'synthetic-private-2041-947-31';
     const rows = [[canary, 'test-fixture-first.js'], [canary, 'probe-fixture-second.js'],
       [canary, 'test-refresh-isolation.js']];
-    const manifest = path.join(root, 'test/suites.json');
     const runner = path.join(root, 'test/test.js');
     const channels = ['GITHUB_STEP_SUMMARY', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE'];
     const env = { ...process.env, ATLAS_CI_DIAGNOSTICS_DIR: path.join(dir, 'private').replace(/\\/g, '/') };
@@ -863,7 +907,7 @@ check('public failed-suite annotation uses only the inert manifest through the a
     }
     const realRunner = fs.readFileSync(path.join(__dirname, 'test.js'), 'utf8');
     fs.writeFileSync(runner, realRunner);
-    fs.writeFileSync(manifest, JSON.stringify(rows));
+    const registrations = writeSuiteRegistrations(root, rows);
     for (const [, file] of rows) fs.writeFileSync(path.join(root, 'test', file),
       'console.log(' + JSON.stringify(canary) + ');console.error("::error::"+' + JSON.stringify(canary) + ');'
       + 'for(const key of ' + JSON.stringify(channels) + ')require("fs").writeFileSync(process.env[key],'
@@ -894,26 +938,36 @@ check('public failed-suite annotation uses only the inert manifest through the a
       assert.equal(refused.records.find(row => row.type === 'ci-worker-outcome').status, 'fail');
     }
     spoof('test-fixture-first.js');
-    const badManifests = [canary, '{"' + canary + '":', JSON.stringify(canary), 'null', '{}', '[]',
-      JSON.stringify([[canary, 'test-fixture-first.js']]), // missing isolation
-      JSON.stringify([...rows, rows[0]]), // duplicate identity
-      JSON.stringify([[canary, 'test-x.js\r\n::error::' + canary], rows[2]]),
-      JSON.stringify([[canary, { identity: canary }], rows[2]]),
-      JSON.stringify([[canary, 'test-' + 'x'.repeat(181) + '.js'], rows[2]]),
-      JSON.stringify([[canary, 'test-fixture-first.js', canary], rows[2]]),
-      JSON.stringify([[null, 'test-fixture-first.js'], rows[2]]),
-      JSON.stringify(rows) + ' '.repeat(1048576),
-      JSON.stringify([...Array.from({ length: 400 }, (_, i) => [canary,
+    const first = 'test-fixture-first.json';
+    const write = (file, source) => fs.writeFileSync(path.join(registrations, file), source);
+    const badInventories = [
+      ...[canary, '{"' + canary + '":', JSON.stringify(canary), 'null', '{}', '[]',
+        JSON.stringify([canary, { identity: canary }]), JSON.stringify([canary, 1, canary]),
+        JSON.stringify([null]), JSON.stringify([canary, 0]), JSON.stringify([canary, 1.5]),
+        JSON.stringify([canary, 1]) + ' '.repeat(1048576)].map(source => () => write(first, source)),
+      () => fs.unlinkSync(path.join(registrations, 'test-refresh-isolation.json')),
+      () => write('test-duplicate-order.json', JSON.stringify([canary, 1])),
+      () => write('test-fixture-first.js.json', JSON.stringify([canary])),
+      () => write('test-x%0A' + canary + '.json', JSON.stringify([canary])),
+      () => write('test-' + 'x'.repeat(181) + '.json', JSON.stringify([canary])),
+      () => writeSuiteRegistrations(root, [...Array.from({ length: 400 }, (_, i) => [canary,
         'test-' + i + '-' + 'x'.repeat(160) + '.js']), rows[2]]),
     ];
-    for (const source of badManifests) {
-      fs.writeFileSync(manifest, source);
+    for (const mutate of badInventories) {
+      writeSuiteRegistrations(root, rows);
+      mutate();
       assert.deepEqual(run().annotations, [], 'malformed manifest stays red without diagnostics or annotations');
     }
-    fs.rmSync(manifest);
+    writeSuiteRegistrations(root, []);
+    assert.deepEqual(run().annotations, [], 'empty inventory stays red');
+    fs.rmdirSync(registrations);
     assert.deepEqual(run().annotations, [], 'missing authority stays red');
-    fs.mkdirSync(manifest);
+    fs.writeFileSync(registrations, JSON.stringify([canary]));
     assert.deepEqual(run().annotations, [], 'authority read error stays private and red');
+    fs.unlinkSync(registrations);
+    writeSuiteRegistrations(root, rows);
+    fs.mkdirSync(path.join(registrations, 'test-unreadable.json'));
+    assert.deepEqual(run().annotations, [], 'non-file registration stays private and red');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -988,7 +1042,7 @@ check('pooled standard run through ci-test.sh publishes serial manifest-order re
     const env = { ...process.env, GITHUB_ACTIONS: 'true', ATLAS_CI_DIAGNOSTICS_DIR: diagnostics.replace(/\\/g, '/') };
     for (const key of channels) env[key] = path.join(dir, 'official-' + key);
     fs.writeFileSync(path.join(root, 'test/test.js'), original);
-    fs.writeFileSync(path.join(root, 'test/suites.json'), JSON.stringify(rows));
+    writeSuiteRegistrations(root, rows);
     const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
     const standard = files(rows).filter(file => file !== 'test-refresh-isolation.js');
     function go(failing, remove, shard) {

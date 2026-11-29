@@ -110,13 +110,15 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
   fs.mkdirSync(path.join(fixtureRoot, 'scripts'));
   fs.copyFileSync(HELPER, path.join(fixtureRoot, 'scripts/ci-output.js'));
   const runnerSource = fs.readFileSync(path.join(__dirname, 'test.js'), 'utf8');
-  const registered = require('./suites.json');
+  const { loadSuiteRegistrations } = require('../scripts/suite-registrations');
+  const { writeSuiteRegistrations } = require('./lib/suite-registration-fixture');
+  const registered = loadSuiteRegistrations();
   registered.forEach((row, i) => assert.strictEqual(Capture.suiteIdentity(row[1], i + 1), row[1],
     'every incumbent registry identity remains executable'));
   const fixtures = [[CANARY, 'test-fixture-pass.js'], [CANARY, 'test-fixture-fail.js'],
     [CANARY, 'probe-fixture-pass.js'], [CANARY, 'test-fixture-missing.js'], [CANARY, 'test-refresh-isolation.js']];
   fs.writeFileSync(path.join(fixtureRoot, 'test/test.js'), runnerSource);
-  fs.writeFileSync(path.join(fixtureRoot, 'test/suites.json'), JSON.stringify(fixtures));
+  writeSuiteRegistrations(fixtureRoot, fixtures);
   fs.writeFileSync(path.join(fixtureRoot, 'test/test-fixture-pass.js'), streams);
   fs.writeFileSync(path.join(fixtureRoot, 'test/test-fixture-fail.js'), streams + 'process.exit(7);');
   fs.writeFileSync(path.join(fixtureRoot, 'test/probe-fixture-pass.js'), streams);
@@ -138,7 +140,8 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
     failedSuites: ['test-fixture-fail.js', 'test-fixture-missing.js'], exitCode: 1 });
   // Strict split-manifest preflight rejects a malformed identity before any
   // child runs, through the same private runner exception boundary.
-  fs.writeFileSync(path.join(fixtureRoot, 'test/suites.json'), JSON.stringify([[CANARY, CANARY]]));
+  const invalidDir = writeSuiteRegistrations(fixtureRoot, fixtures);
+  fs.writeFileSync(path.join(invalidDir, 'test-Invalid.json'), JSON.stringify([CANARY]));
   const invalidManifest = spawnSync(process.execPath, [path.join(fixtureRoot, 'test/test.js')],
     { cwd: fixtureRoot, env: { ...env, GITHUB_ACTIONS: 'true' }, encoding: 'utf8' });
   assert.strictEqual(invalidManifest.status, 1);
@@ -157,7 +160,7 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
   // duplicate standing-correction workflow is removed (#822) and must not
   // return as a second runner of the same suites.
   assert.ok(!fs.existsSync(path.join(ROOT, '.github/workflows/standing-correction-test.yml')));
-  const npmTestSuites = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'test/suites.json'), 'utf8')).map(row => row[1]));
+  const npmTestSuites = new Set(loadSuiteRegistrations().map(row => row[1]));
   for (const name of ['lunchmoney', 'cleanup', 'routine-cleanup', 'interface'])
     assert.ok(npmTestSuites.has('test-assistant-' + name + '.js'), name);
   assert.ok(fs.readFileSync(path.join(ROOT, 'test/test-assistant-lunchmoney.js'), 'utf8')

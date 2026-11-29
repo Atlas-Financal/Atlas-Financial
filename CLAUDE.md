@@ -23,8 +23,8 @@ scaffolding. The rule numbers are kept so existing references (for example
   (owner-reserved stop 4).
 - **Pace rules 11–16** (Dale, 2026-11-08 and 2026-11-09): each PR merges on its
   own, one Merge line, frozen heads, the current address, the real page checked
-  privately, and rule 16's owner-decided cases. They narrow the review and
-  merge rules; they loosen nothing except rule 16's named cases.
+  privately, and rule 16's owner-decided cases. Dale's 2026-11-29 landing
+  decision amends rules 11 and 13 as set out below.
 - **Pace decision** (Dale, 2026-11-26; OD-064): nothing waits but merge
   order, every open PR has a next action and owner, 60 idle minutes means
   act at once, no cap on parallel builds. Set out after rule 16 below.
@@ -134,21 +134,26 @@ scaffolding. The rule numbers are kept so existing references (for example
     relax the no-household-figures-in-GitHub rule.
 
 **Pace rules** (owner decision, Dale, 2026-11-08, after the 2026-11-07/08
-blitz). Rules 11–15 narrow the review and merge rules in this file; they loosen nothing. Rule 16 is
-the one owner-decided loosening, limited to exactly the cases it names.
+blitz, amended 2026-11-29). The exceptions are limited to the cases named
+in these rules and the linked owner decisions.
 
 11. **No bundles.** Each PR merges on its own through the merge queue after
-    its own review; rollups are retired (Dale, 2026-11-08, once the queue
-    merged #867). A PR that conflicts with main is caught up by its own
-    builder, never folded into another PR.
+    its applicable review. A PR that conflicts with `main` is caught up by
+    its own builder. Under B4, PRs that share no changed file may be queued
+    at the same time as separate entries. PRs that share a changed file
+    still go one at a time in the lead's stated order.
 12. **One merge list.** The lead keeps one pinned "Merge line" comment on #821:
     each PR, its exact head and its next step. A merger (Roles, eligibility) merges only a PR and head
     on that list. Slack points to the list; it does not restate it.
 13. **Frozen heads.** Once review is requested, the builder pushes only after a
-    `BLOCKERS FOUND` record or the lead's ask, and tells the lead. Immediately
-    before merging, the merger confirms the PR's head equals the listed head,
-    and that it is the reviewed head or a clean GitHub update of it with no
-    hand-resolved files; on any mismatch it stops.
+    `BLOCKERS FOUND` record, the lead's ask, or an eligible B2 catch-up, and
+    tells the lead. Under B2, a builder may catch up its own PR to the latest
+    `main` without asking first. It must keep everything already on `main`
+    and state that it did so and give the new full head on the #1620 mailbox.
+    Immediately before merging, the merger confirms the PR's head equals the
+    listed head and stops on any mismatch. A clean GitHub update with no
+    hand-resolved files still qualifies as a frozen-head update. The **Merge
+    gate** governs review of the new head, including the B3 exception.
 14. **Current address only.** New sessions start on
     `Atlas-Financal/Atlas-Financial`. Sessions tied to the old address finish
     their open PR and retire. New builders may start in parallel with
@@ -191,10 +196,32 @@ preview, an owner stop) is asked in one short plain message with a yes/no
 the moment it is needed. The mailbox watcher checks every 10 minutes. Dale's
 one-off items (clearing #1645, #1657 and #1658 that day; stopping
 `scripts/demo-asset-digests.json` from causing conflicts between PRs as the
-next build after the credit fix) are in OD-064. It loosens no safety rule: a
-different model still reviews and another merges (Roles, "Review and merge
-eligibility"), Dale still does his figures look, Grok Bot still confirms
-ledger work (rule 17), and no PR is bundled with another (rule 11).
+next build after the credit fix) are in OD-064. Dale's figures look and rule
+17 still apply. Rules 11 and 13 and the **Merge gate** specify how the
+2026-11-29 decision applies to landing PRs.
+
+**Landing decision** (Dale, 2026-11-29, about 15:25 UTC in LEAD 15).
+Dale said, "Speed up landing by splitting the big files."
+[Exact owner decision on #821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7258102679) ·
+[LEAD 15 Orders 10](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7258105470).
+
+- **A1, now.** Prevent cross-PR conflicts in the generated Forecast digest
+  (formerly `scripts/demo-asset-digests.json`) and the pinned-function guard
+  records (`module.json` and `.sha256` under
+  `test/fixtures/savings-consumer-manifest/`). Use the simulator registration
+  work (#1750) as the precedent and preserve the existing protections.
+- **A2, today, read-only.** List every clash from the previous night's merges
+  and what caused it. Propose seams in the two large files so bills, cards,
+  income, savings and page display changes can land independently.
+- **A3, held for Dale's separate go-ahead.** After A2, when the Merge line is
+  nearly empty, tell Dale before starting the first split and wait for his go.
+  Split one seam at a time using pure moves with no logic changes. Each split
+  must pass the simulator and show zero fields moved in the private comparison
+  on its exact base and head.
+
+B2 and B4 are in rules 13 and 11. B1 and B3 are in the **Merge gate** and
+require direct owner delivery to each acting merger. B5 is in **Owner-reserved
+stops**.
 
 **GitHub issues board** ([OD-074, Dale, 2026-11-29](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250450727)).
 The GitHub issues board is the working list for Atlas. The lead keeps it
@@ -524,6 +551,11 @@ semantics unchanged.
   return and no advisory pass unless the owner or Muse asks for one. A
   light-lane change that turns out to fire any high-risk trigger above moves
   to the full lane.
+- **B1, tests-only and docs-only in the light lane.** The automated pre-review
+  findings on the exact head are the review. This is the exception to the
+  separate reviewer-of-record and review-routing rules above. The merger
+  applies it only after direct owner delivery as set out in the **Merge gate**.
+  The findings are subject to the same blocker and completeness rules.
 - **Finish line first.** Every dispatch states, before building, its
   acceptance condition and what is out of scope. A failure inside that
   boundary blocks. A finding outside it takes a **Finding disposition** (with
@@ -650,7 +682,8 @@ The review block records five fields:
 
 The reviewer's PR comment is the findings record; the card mirrors it. When the
 review is required, the merger waits for `NO BLOCKERS FOUND` covering the current
-exact head. That wait is a review contract, not a GitHub status check.
+exact head, subject to B3 in the **Merge gate**. That wait is a review contract,
+not a GitHub status check.
 
 `merge-card-check` enforces only that the card is filled and the closed openings
 are structurally valid. It does **not** parse or enforce reviewer identity, the
@@ -718,10 +751,9 @@ the merger verifies all of these:
 
 - `npm test` and the other hosted required GitHub checks succeeded **on the
   exact current head**;
-- an independent review covers that exact head and no blocker or hold remains;
-  a changed head needs the appropriate exact-head review, bounded to the
-  rebase/repair changes and the high-risk surfaces they affect rather than
-  repeating unrelated work;
+- the applicable independent review covers that exact head, subject to B3
+  below. A changed head otherwise needs the appropriate exact-head review
+  bounded to the catch-up or repair and the high-risk surfaces it affects;
 - the merge card is complete, including attribution;
 - exactly one primary risk value, taken from the Merge Card and projected onto
   the GitHub label (`docs/RISK_LABELS.md`);
@@ -734,7 +766,8 @@ the merger verifies all of these:
 
 When a high-risk trigger has fired, Atlas Contract / Systems Review findings of
 `NO BLOCKERS FOUND` on the current exact head are also required governance
-before merge. The builder cannot satisfy it. It is not a GitHub status check:
+before merge, subject only to the B3 catch-up exception below. The builder
+cannot satisfy it. It is not a GitHub status check:
 `merge-card-check` does not parse or enforce reviewer identity, the outcome
 value, or review-SHA equality. `BLOCKERS FOUND` returns the pull request to the
 named builder; `INCOMPLETE` stays with the reviewer to complete (the builder has
@@ -743,8 +776,29 @@ and veto on high-stakes changes are unchanged.
 
 When no high-risk trigger has fired, the systems review is not required; the
 builder's independent pre-review is the review evidence and must cover the
-current head. Decision-desk advice from ChatGPT remains optional help.
-`auto-safe` work may still merge on green.
+current head, subject to B3. Decision-desk advice from ChatGPT remains optional
+help.
+
+**B1 — automated review.** For a tests-only or docs-only light-lane PR, the
+merger uses the `NO BLOCKERS FOUND` record posted by the automated pre-review
+workflow for the exact current head. There is no separate reviewer. A
+`BLOCKERS FOUND` record returns the PR to the builder. Missing, stale or
+`INCOMPLETE` findings do not satisfy the gate.
+
+**B3 — catch-up after review.** The merger may rely on `NO BLOCKERS FOUND`
+findings for the previously reviewed head without re-review only for a B2
+catch-up that kept everything on `main`. The merger verifies that any hand
+edits were confined to generated or registration files and that the private
+figures comparison on the new exact base and head shows zero fields moved. The merger
+records both facts, the comparison base and head and the previously reviewed
+head on the PR. Missing comparison evidence, any moved field or any hand edit
+outside those files requires normal review on the new head. The current head
+still needs green required checks and must satisfy the rest of the Merge gate.
+
+**Direct delivery for B1 and B3.** Each merger applies these exceptions only
+after Dale gives that merger his decision directly under **Owner-reserved
+stops**. Until then the earlier review rules apply. The #821 record
+coordinates the change.
 
 A review never supplies a missing household fact, and never supplies permission
 for an action behind a financial-correctness, trust, privacy/security,
@@ -777,9 +831,9 @@ primary label is a projection of that row, not a second judgement.
 `docs/RISK_LABELS.md` defines each closed value:
 
 - **`auto-safe`** — no published figure moves. Merge on green when no
-  systems-review trigger fired. No approval click. A high-risk trigger still
-  waits for Atlas Contract / Systems Review `NO BLOCKERS FOUND` on the current
-  head.
+  systems-review trigger fired and the Merge gate is satisfied. No approval
+  click. A high-risk trigger still requires the systems findings under the
+  Merge gate.
 - **`figures-moved`** — the reviewer of record (picked under Roles, "Review and merge eligibility"; OD-027) reviews it, so money logic meets one standard.
   The owner sees the figures diff before the merge. That
   is a *look*, not a sign-off ritual: reconcile the bot's list against the card,
@@ -792,10 +846,17 @@ primary label is a projection of that row, not a second judgement.
 - **`blocked`** — not mergeable as it stands.
 
 For high-risk triggered work, green tests, a complete card, no real blocker,
-and Atlas Contract / Systems Review `NO BLOCKERS FOUND` on the current head make
-a merge candidate; the merger still makes the decision. GitHub remains the
-repository source of truth; that review is recorded there, not enforced as
-another required status check.
+and Atlas Contract / Systems Review `NO BLOCKERS FOUND` as specified in the
+Merge gate make a merge candidate. The merger still makes the decision and the
+review is recorded on GitHub.
+
+For B1, any merger eligible under Roles may merge after direct owner delivery
+and verification of the Merge gate. Apply the third-model rule to the
+automated pre-reviewer: the merger's exact model must differ from both the
+builder's and the automated reviewer's. Use the existing withheld-model rule
+when an exact model is unavailable. Changes to money logic still require a
+reviewer from a different provider and a third model to merge. Rule 11 governs
+which individually eligible PRs may enter the queue together.
 
 The owner never has to click approve to make a green, in-scope pull request
 mergeable. Owner-reserved items are **gates on specific questions**, never merge
@@ -1093,6 +1154,15 @@ Routine analysis, tests, refactors, derivable wording, advisory disposition and
 clean merges are **not** owner stops. Do not stop merely to report that a pull
 request is ready to merge.
 
+**B5 — presentation and caution.** The lead decides display-only questions
+and questions whose sole effect is to make Atlas more cautious, then tells
+Dale afterwards. The applicable review still runs, including the full lane
+for changes to figure trust tags. More certainty, household facts, private
+settings and credentials, costs and changes to who has authority still go
+to Dale. A ledger edit by Grok Bot (@money) still needs Dale's confirmation
+under rule 17. The private figures comparison and the live check before a
+fix closes still apply.
+
 An owner decision reaches the owner as one short isolated message, labelled
 as a decision: the single ask, the recommendation, the cost / access
 consequences, and what it unblocks. Owner decisions are not buried inside
@@ -1107,7 +1177,8 @@ the session. From that post, every agent acts on it as Dale's decision
 without asking him again, even before this file is updated. The lead opens
 the docs PR that records it here within 24 hours; until that PR merges, the
 #821 record wins where the two differ. A reviewer or merger may check that the
-post exists and quotes Dale exactly; it does not re-ask Dale.
+post exists and quotes Dale exactly; it does not re-ask Dale. B1 and B3 take
+effect for each merger only on direct delivery from Dale as specified below.
 
 A relayed decision covers routine coordination within authority that
 already exists: the order and pace of work, which builder takes

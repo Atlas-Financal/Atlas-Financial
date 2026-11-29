@@ -41,22 +41,11 @@ try {
   if (!['standard', 'refresh-isolation', 'install-runtime', 'install-test'].includes(group) || !process.env.ATLAS_CI_BOOTSTRAP_DIR)
     throw new Error('invalid-configuration');
   if (!installGroup) {
-    // Read the runner's single inert manifest, never execute runner code or
+    // Read the runner's inert registrations, never execute runner code or
     // promote arbitrary filenames found on disk into public suite identities.
-    const source = fs.readFileSync(path.join(__dirname, '..', 'test', 'suites.json'), 'utf8');
-    if (source.length > 1048576) throw new Error('invalid-configuration');
-    const manifest = JSON.parse(source);
-    suiteNames = new Set();
-    if (!Array.isArray(manifest) || !manifest.length) throw new Error('invalid-configuration');
-    for (const row of manifest) {
-      if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' || !row[0].trim()
-          || typeof row[1] !== 'string' || row[1].length > 180
-          || !/^(test|probe)-[a-z0-9-]+\.js$/.test(row[1]) || suiteNames.has(row[1]))
-        throw new Error('invalid-configuration');
-      suiteNames.add(row[1]);
-    }
-    if (!suiteNames.has('test-refresh-isolation.js')
-        || [...suiteNames].join(', ').length > 60000) throw new Error('invalid-configuration');
+    const { loadSuiteRegistrations } = require('./suite-registrations');
+    suiteNames = new Set(loadSuiteRegistrations().map(([, name]) => name));
+    if (!suiteNames.has('test-refresh-isolation.js')) throw new Error('invalid-configuration');
     suiteNames = new Set([...suiteNames].filter(name => group === 'refresh-isolation'
       ? name === 'test-refresh-isolation.js' : name !== 'test-refresh-isolation.js'));
   }
