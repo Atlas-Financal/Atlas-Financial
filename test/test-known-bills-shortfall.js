@@ -357,6 +357,7 @@ try {
     const status = Forecast.planStatus(shortfall.advice, { weeklyOverride: weekly, sim });
     assert.equal(status.id, expected);
     const overrideHtml = render(shortfall, weekly);
+    assert.match(overrideHtml['hero-tiles'], /the forecast supports ≈ \$515\/wk/);
     if (expected === 'onPlan') {
       assert.match(overrideHtml['status-band'], /On plan/);
     } else {

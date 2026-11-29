@@ -7443,7 +7443,7 @@ function renderPlan(d, periods, history) {
       : capView.hasFeasibleCap
       ? { lab: 'Weekly household cap', val: (planEstimated ? '≈ ' : '') + money(weekly) + '/wk', tone: gap ? 'warn' : '',
           note: state.weeklyVariable != null && state.weeklyVariable !== recommended
-            ? `your setting — the forecast supports ${money(recommended)}/wk`
+            ? `your setting — the forecast supports ${planEstimated ? '≈ ' : ''}${money(recommended)}/wk`
             : gap
               ? `${capQualifier}. Food and fuel come out of this first.`
               : `≈ ${money(capMonthly)} a month. Food and fuel come out of this first.` }
