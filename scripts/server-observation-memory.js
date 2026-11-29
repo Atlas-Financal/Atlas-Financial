@@ -145,8 +145,11 @@ function billPaymentHistory(value) {
 // A group parent's children: only their ids, account ids and parent id
 // (provider-observe groupParentAccountId). No payee, note, amount or metadata.
 const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id'];
-function transaction(row) {
+function transaction(row, fetchedAt) {
   const out = pick(row, TRANSACTION);
+  // A replay can use the observer's pending absence only on the exact reading
+  // it came from. The same stamp on another evidence date never qualifies.
+  if (out.is_pending === true && row.atlasPendingAbsentAt === fetchedAt) out.atlasPendingAbsentAt = fetchedAt;
   if (Object.hasOwn(row, 'children')) {
     if (!Array.isArray(row.children)) throw new Error('observation-input-invalid');
     out.children = row.children.map(child => pick(child, CHILD_ACCOUNT));
@@ -206,7 +209,7 @@ function sourceInputs(payload) {
   const out = { provider: 'lunchmoney', fetchedAt: payload.fetchedAt,
     accounts: payload.accounts.map(row => pick(row, ACCOUNT)),
     categories: payload.categories.map(category), tags: payload.tags.map(tag),
-    transactions: payload.transactions.map(transaction),
+    transactions: payload.transactions.map(row => transaction(row, payload.fetchedAt)),
     transactionWindow: pick(payload.transactionWindow, WINDOW),
     pendingCoverage: pick(payload.pendingCoverage, PENDING),
     ...(Object.hasOwn(payload, 'recurringItems') ? { recurringItems: recurring(payload.recurringItems) } : {}),

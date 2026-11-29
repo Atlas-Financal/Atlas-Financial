@@ -3364,6 +3364,7 @@ function calendarWaterfallHtml(period, liveOverlay, alloc, plan, compactOverview
   // contribution. Neither a held daily packet nor old balance evidence may
   // grant funding permission or erase a valid, truthfully dated report.
   const stock = compactOverview ? savingsInventory?.reportedStock : dailySavings?.stock ?? savingsInventory?.observedStock;
+  const retainedEstimate = liveOverlay?.retainedRefresh?.figureTrust === 'estimated';
   const stockPools = savingsInventory?.pools?.length === 2 ? savingsInventory.pools : dailySavings?.backing?.pools;
   const stockKnown = stock?.status === 'ready' && stock.basis === (compactOverview ? 'reported-savings-stock' : 'observed-savings-stock')
     && stock.nonAdditive === true && stock.currency === 'CAD' && stock.asOf === savingsContext.asOf
@@ -3517,9 +3518,10 @@ function calendarWaterfallHtml(period, liveOverlay, alloc, plan, compactOverview
           const needed = typeof goal.targetMax === 'number' && Number.isFinite(goal.targetMax) && goal.targetMax >= goal.target
             ? amount(goal.target, goal.targetTrust) + (goal.targetMax > goal.target ? ' – ' + amount(goal.targetMax, goal.targetTrust) : '')
             : '<span class="budget-v3-unknown">Unknown</span>';
+          const savedTrust = retainedEstimate && goal.backedTrust === 'calculated' ? 'estimated' : goal.backedTrust;
           return `<li data-budget-savings-total-goal="${budgetBrowseEscape(goal.key)}">
             <span>${budgetBrowseEscape(goal.label || 'Goal name not confirmed')}</span>
-            <span><span data-budget-savings-total-saved>${amount(goal.backedTrust === 'calculated' ? goal.backed : null, goal.backedTrust)}</span> / <span data-budget-savings-total-needed>${needed}</span><small>Saved / needed</small></span>
+            <span><span data-budget-savings-total-saved>${amount(goal.backedTrust === 'calculated' ? goal.backed : null, savedTrust)}</span> / <span data-budget-savings-total-needed>${needed}</span><small>Saved / needed</small></span>
             <span><span data-budget-savings-proposed${projection ? ' data-budget-savings-projection' : ''}>${projection ? amount(projectedAmount, 'estimated') : proposed(contribution)}</span><small>${projection ? projectionLabel : 'This period'}</small></span>
           </li>`;
         }).join('');
@@ -3669,7 +3671,9 @@ function calendarWaterfallHtml(period, liveOverlay, alloc, plan, compactOverview
   const badTermRow = (key, label, trust, nullIsCalculated, faceLabel) => {
     const value = badTermsKnown ? badTerms[key] : null;
     const raw = trust == null && nullIsCalculated ? 'calculated' : trust;
-    const stamp = historicalBadEstimated && key === 'balanceAfterDeductions' ? 'estimated' : raw;
+    const estimated = (retainedEstimate && raw === 'calculated')
+      || (historicalBadEstimated && key === 'balanceAfterDeductions');
+    const stamp = estimated ? 'estimated' : raw;
     const known = !(historicalBadWithheld && key === 'balanceAfterDeductions')
       && numeric(value) && (stamp === 'calculated' || stamp === 'estimated');
     return `<div class="operating-line" data-bad-term="${key}" data-bad-term-trust="${known ? stamp : 'unavailable'}"${faceLabel ? ` data-bad-term-face-label="${escapeHtml(faceLabel)}"` : ''}><span data-bad-term-label>${label}</span><span data-bad-term-value>${known ? '' : 'Unavailable'}<span data-bad-term-amount>${known ? money2(value) : ''}</span></span></div>`;
@@ -3700,7 +3704,8 @@ function calendarWaterfallHtml(period, liveOverlay, alloc, plan, compactOverview
   const todayHtml = calendarFromTodayEvidenceHtml(period, plan);
   const savingsRow = () => q('savings', compactOverview ? 'Reported combined savings' : 'Proposed savings', planUnavailable ? unavailable : fundingBody, null,
     compactOverview ? { stock: true, amount: stockKnown ? stock.amount : null,
-      trust: stockKnown ? stock.trust : 'unavailable', trustRequired: true, discloseUnknown: true,
+      trust: !stockKnown ? 'unavailable' : retainedEstimate ? 'estimated' : stock.trust,
+      trustRequired: true, discloseUnknown: true,
       note: 'Combined observed savings balance; item funding is separate' }
     : { amount: savingsFundingKnown ? funding.contribution : null, trust: savingsFundingKnown ? funding.trust : 'unavailable',
       trustRequired: true, discloseUnknown: true, barStart: savingsFundingKnown && fundedBalanceKnown ? funding.afterProposedFunding : null,
@@ -5688,9 +5693,10 @@ function budgetTodayCashCardHtml(ctx) {
   // after obligations/essentials, not a newly calculated period carryover.
   const protection = alloc.protectedPath;
   const protectionKnown = protection?.status === 'calculated' && strict(protection.allocated) && protection.allocated >= 0;
+  const protectionTrust = ctx.liveOverlay?.retainedRefresh?.figureTrust === 'estimated' ? 'estimated' : 'calculated';
   const keep = `<div class="budget-cash-keep" data-budget-cash-keep><span>Keep for later</span><strong>${!protectionKnown && protection?.floor?.trust === 'calculated' && strict(protection.floor.amount) && protection.floor.amount > 0
     ? `At least ${money2(protection.floor.amount)}`
-    : print(protectionKnown ? protection.allocated : null, protectionKnown ? 'calculated' : 'unavailable')}</strong><small>${!protectionKnown && protection?.floor?.trust === 'calculated' && strict(protection.floor.amount) && protection.floor.amount > 0
+    : print(protectionKnown ? protection.allocated : null, protectionKnown ? protectionTrust : 'unavailable')}</strong><small>${!protectionKnown && protection?.floor?.trust === 'calculated' && strict(protection.floor.amount) && protection.floor.amount > 0
     ? 'Pending debits only; the rest is unknown until transactions catch up'
     : 'After bills &amp; essentials · across chequing'}</small></div>`;
   return `<div class="budget-today-cash" data-budget-today-cash data-live-current-balance>
