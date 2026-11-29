@@ -37,7 +37,7 @@ const READER = {
   balanceAfterDeductions: x => t(x, 'periodIncome') - t(x, 'assignedBills') - t(x, 'householdBudgetHold')
     - t(x, 'savingsItemSpending') - t(x, 'heldOutflowSpending') - t(x, 'manualCardPaymentBeyondMinimum'),
   stackSurplus: x => t(x, 'income') - t(x, 'bills') - t(x, 'household') - t(x, 'mortgage') - t(x, 'credit')
-    - t(x, 'savingsItemSpending'),
+    - t(x, 'savingsItemSpending') - t(x, 'unexplainedPostedCash'),
   billsEndingBalance: x => t(x, 'observedCash') + t(x, 'futureIncome') - t(x, 'remainingBills')
     - t(x, 'householdRemaining') - t(x, 'otherOutflows') - t(x, 'additionalCardCash'),
 };
@@ -124,8 +124,8 @@ check('held outflows and linked savings spending are named terms of the current 
   assert.equal(bad.amount, 400);
   assert.deepEqual(bad.terms, { periodIncome: 1400, assignedBills: 0, householdBudgetHold: 400,
     savingsItemSpending: 200, heldOutflowSpending: 400 });
-  // The surplus subtracts the linked savings spending but not the held
-  // outflow (owner rule): 1,400 - 400 - 200 = 800, which is 400 + 400.
+  // The mortgage-labelled hold stays outside Surplus under OD-072:
+  // 1,400 - 400 - 200 = 800, which is 400 + 400.
   const surplus = s.periods[0].stackSurplus;
   assert.equal(surplus.amount, 800);
   assert.deepEqual(surplus.terms, { income: 1400, bills: 0, household: 400, mortgage: 0, credit: 0, savingsItemSpending: 200 });
@@ -134,6 +134,18 @@ check('held outflows and linked savings spending are named terms of the current 
   assert.equal(ending.amount, 1600);
   assert.deepEqual(ending.terms, { observedCash: 2000, futureIncome: 0, remainingBills: 0, householdRemaining: 400,
     otherOutflows: 0, additionalCardCash: 0 });
+});
+
+check('the packet carries the qualified posted outflow term from Forecast', () => {
+  const w = householdWorld();
+  w.accounts.find(row => row.id === 'chequing-a').value -= 27.75;
+  w.transactions.push(H.lm({ date: '2026-10-12', amount: 27.75, category: 'Transfer', account: 'chequing-a',
+    originalName: 'SEND E-TFR INVENTED' }));
+  const [current] = reconciles(packetOfHousehold(w)).periods;
+  assert.equal(current.stackSurplus.amount, 972.25);
+  assert.equal(current.stackSurplus.terms.unexplainedPostedCash, 27.75);
+  assert.equal(current.balanceAfterDeductions.amount, 972.25);
+  assert.equal(current.balanceAfterDeductions.terms.heldOutflowSpending, 27.75);
 });
 
 check('a manual card payment beyond the minimum is its own term', () => {

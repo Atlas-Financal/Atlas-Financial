@@ -550,7 +550,7 @@ function projectPredictedEndingBalance(advice) {
 //     - savingsItemSpending - heldOutflowSpending - manualCardPaymentBeyondMinimum
 //     (Forecast's predictedEndingBalanceTerms; an absent adjustment is 0)
 //   stackSurplus = income - bills - household - mortgage - credit
-//     - savingsItemSpending (Forecast's stackSummary.surplus terms)
+//     - savingsItemSpending - unexplainedPostedCash (Forecast's stackSummary.surplus terms)
 //   billsEndingBalance = observedCash + futureIncome - remainingBills
 //     - householdRemaining - otherOutflows - additionalCardCash
 //     (Forecast.billsAccountPeriodBalance, which Forecast publishes for the
@@ -563,7 +563,7 @@ const BAD_TERM_KEYS = ['periodIncome', 'assignedBills', 'householdBudgetHold',
   'savingsItemSpending', 'heldOutflowSpending', 'manualCardPaymentBeyondMinimum',
   // Desk ruling (E) (#1573): the card targets less the minimums the bills hold, signed, copied as published.
   'cardRepaymentAdjustment'];
-const SURPLUS_TERM_KEYS = ['income', 'bills', 'household', 'mortgage', 'credit', 'savingsItemSpending'];
+const SURPLUS_TERM_KEYS = ['income', 'bills', 'household', 'mortgage', 'credit', 'savingsItemSpending', 'unexplainedPostedCash'];
 const BILLS_ENDING_TERM_KEYS = ['observedCash', 'futureIncome', 'remainingBills', 'householdRemaining',
   'otherOutflows', 'additionalCardCash'];
 // Lead ruling on PR 2: these rows are new packet paths, so they publish at
