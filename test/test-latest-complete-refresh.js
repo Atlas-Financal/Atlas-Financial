@@ -167,9 +167,9 @@ async function controllerProof() {
   const env = helpers.environment(mock.base), canonical = Fixture.canonical();
   const originalNow = Date.now; let now = helpers.CLOCK;
   Date.now = () => Date.parse(now);
-  const read = async (source = env, options = {}) => {
+  const read = async (source = env, options = {}, input = canonical) => {
     let check;
-    const data = await Refresh.serve(canonical, source, { ...options, onCheck(value) { check = value; } });
+    const data = await Refresh.serve(input, source, { ...options, onCheck(value) { check = value; } });
     await drain(); return { data, check };
   };
   const seed = async () => {
@@ -241,22 +241,51 @@ async function controllerProof() {
         label + ': retained stock independently matches the earlier complete source');
       mock.mode('failure'); sameCohort(await read(env, { forceRefresh: true }), whole, label + ': later failure cannot reveal a poisoned cohort');
     }
-    // Unknown outside transaction coverage is legitimate content of a complete
-    // cohort, not a reason to fall back to a less cautious earlier plan.
-    for (const unknownKind of ['scheduled amount', 'card backing']) {
+    // A missing scheduled amount is legitimate content of a complete picture.
+    {
       await seed(); const unknownCanonical = Fixture.canonical();
-      if (unknownKind === 'scheduled amount') unknownCanonical.plan.bills.find(row => row.id === 'internet').amount = null;
-      else delete unknownCanonical.plan.cardPurchaseCoverage;
-      let check;
-      const currentUnknown = await Refresh.serve(unknownCanonical, env, { onCheck(value) { check = value; } }); await drain();
-      eq(check.qualified, true, unknownKind + ': source remains qualified');
-      eq(currentUnknown.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', unknownKind + ': transaction coverage is complete');
+      unknownCanonical.plan.bills.find(row => row.id === 'internet').amount = null;
+      const current = await read(env, {}, unknownCanonical);
+      eq(current.check.qualified, true, 'scheduled amount: source remains qualified');
+      eq(current.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', 'scheduled amount: transaction coverage is complete');
       mock.mode('failure');
-      const datedUnknown = await Refresh.serve(unknownCanonical, env); await drain();
-      yes(datedUnknown.liveOverlay.retainedRefresh, unknownKind + ': legitimate Unknown cohort remains retainable');
-      eq(datedUnknown.plan, currentUnknown.plan, unknownKind + ': no earlier plan or invented zero replaces Unknown');
-      if (unknownKind === 'scheduled amount') eq(datedUnknown.plan.bills.find(row => row.id === 'internet').amount, null, 'scheduled Unknown remains null');
-      else eq(datedUnknown.plan.cardPurchaseCoverage, undefined, 'unknown card backing is not invented');
+      const dated = await read(env, {}, unknownCanonical);
+      yes(dated.data.liveOverlay.retainedRefresh, 'scheduled amount: legitimate Unknown cohort remains retainable');
+      eq(dated.data.plan, current.data.plan, 'scheduled amount: the complete plan remains intact');
+      eq(dated.data.plan.bills.find(row => row.id === 'internet').amount, null, 'scheduled Unknown remains null');
+    }
+    // A complete source with a card hold remains eligible for replay, while
+    // the served picture and its date stay with the earlier clear display.
+    {
+      const warm = await seed(), unknownCanonical = Fixture.canonical();
+      delete unknownCanonical.plan.cardPurchaseCoverage;
+      const heldPayload = { ...Fixture.payload(), tags: [] };
+      heldPayload.accounts[0].balance += 300;
+      mock.payload(heldPayload);
+      now = '2026-08-20T19:00:00.000Z';
+      const laterEnv = { ...env, ATLAS_LIVE_OVERLAY_NOW: now };
+      let sourceCheck;
+      const newest = await Live.applyForServer(unknownCanonical, laterEnv, { onObservation(value) { sourceCheck = value; } });
+      eq(sourceCheck.qualified, true, 'card backing: source remains qualified');
+      eq(newest.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', 'card backing: transaction coverage is complete');
+      yes(newest.refreshTrust.coverageLimits.some(limit => limit.id === 'card-purchase-coverage-unconfirmed'),
+        'card backing: Forecast reports an explicit card hold');
+      eq(newest.plan.cardPurchaseCoverage, undefined, 'card backing: the newest source has no invented backing');
+      eq(newest.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value, 1215 + 300,
+        'card backing: the newest source really has a different invented balance');
+
+      const held = await read(laterEnv, { forceRefresh: true }, unknownCanonical);
+      sameCohort(held, warm, 'card backing: held while serving the last full picture');
+      eq(held.check.reason, 'current-plan-withheld', 'card backing: the attempt is a display hold');
+      const beforeReplay = mock.calls.length;
+      const replay = await read(laterEnv, { preferObservation: true }, unknownCanonical);
+      eq(mock.calls.length, beforeReplay, 'card backing: ordinary replay makes no provider request');
+      eq([replay.check.source, replay.check.checkedAt], [null, now], 'card backing: replay retains the newest source timestamp');
+      sameCohort(replay, warm, 'card backing: replay serves the earlier full picture');
+
+      mock.mode('failure');
+      const failed = await read(laterEnv, { forceRefresh: true }, unknownCanonical);
+      sameCohort(failed, warm, 'card backing: subsequent failure preserves the full picture');
     }
     // STALE FIRST. The failed packet contains visibly different values; none
     // can enter the earlier complete display packet.

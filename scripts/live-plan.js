@@ -1671,11 +1671,23 @@ function observeInput(opts) {
   };
 }
 
-function fromObservation(opts) {
-  const report = O.observe({ ...observeInput(opts),
+function fromObservation(opts, { previousDayClosing = false } = {}) {
+  const input = observeInput(opts);
+  const report = O.observe({ ...input,
     ...(opts && Object.hasOwn(opts, 'provedPayerReceipts') ? { provedPayerReceipts: opts.provedPayerReceipts } : {}) });
-  const overlaid = overlayLiveState({ data: opts.data, report, closingDay: opts.closingDay });
-  return Object.assign({ report }, overlaid);
+  try {
+    const overlaid = overlayLiveState({ data: opts.data, report, closingDay: opts.closingDay });
+    return { report, ...overlaid };
+  } catch (error) {
+    if (!previousDayClosing || !opts.closingDay
+        || sanitizeLiveFailureReason(error.message) !== 'stale-live-cash-evidence') throw error;
+    // Archive admission also requires the bank date to match its closing edge.
+    const cashEvidence = requiredCashEvidence(opts.data, report, opts.payload, opts.accountMap);
+    const view = previousDayCurrentView(opts.data, opts.payload, opts.accountMap, report,
+      cashEvidence, opts.provedPayerReceipts, opts.priorPostedBillReceipts, input.identity);
+    if (!view || view.effectiveAsOf !== opts.closingDay) throw error;
+    return view;
+  }
 }
 
 function forecastFrom(data, opts) {
@@ -1781,12 +1793,13 @@ function fixturePathsFromEnv(env) {
   return { fixture, mapPath };
 }
 
-function observeForOverlay(canonical, payload, accountMap, onCoverageDiagnostic, priorPostedBillReceipts, provedPayerReceipts) {
+function observeForOverlay(canonical, payload, accountMap, onCoverageDiagnostic, priorPostedBillReceipts, provedPayerReceipts,
+  identity = loadIdentity()) {
   return O.observe({ ...observeInput({
     data: canonical,
     payload,
     accountMap,
-    identity: loadIdentity(),
+    identity,
     priorPostedBillReceipts,
   }), onCoverageDiagnostic,
     // Explicit server list only. A field on the provider payload is not proof.
@@ -1994,7 +2007,7 @@ function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) 
 // The one evaluation of the provider's answer as of its own evidence day.
 // Shared by the display-only dated view (OD-2) and the previous-day current
 // view (OD-068), so both read the same observer, overlay and Forecast.
-function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts) {
+function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts, identity) {
   const dated = { ...payload, fetchedAt: evidence.instant,
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
@@ -2005,8 +2018,9 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
       ? payload.transactionWindow.endDate : evidence.day } };
   // The prior proved posted bill receipts follow the evaluation, so a bill paid before the balance and renamed
   // since stays paid (the same continuity the full-day read has); never dropped for the dated read.
-  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts);
-  const data = applyObservedOverlay(canonical, datedReport, OA.createRefreshEvaluation());
+  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts, identity);
+  const overlaid = overlayLiveState({ data: canonical, report: datedReport, operatingEvaluation: OA.createRefreshEvaluation() });
+  const data = overlaid.data;
   if (data.liveOverlay?.applied !== true || datedReport.observationReceipt?.readyForReconciliation !== true
     || data.meta?.asOf !== evidence.day) return null;
   // "Last updated" (OD-1) is the same answer's newest bank contact, judged
@@ -2017,7 +2031,7 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
     const at = report.currentPeriodActuals && report.currentPeriodActuals.lastSuccessfulSyncAt;
     if (at) actuals.lastSuccessfulSyncAt = at;
   }
-  return { data, datedReport };
+  return { report: datedReport, ...overlaid };
 }
 
 function evidenceDayView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts) {
@@ -2072,15 +2086,15 @@ function rowAfterEvidence(payload, evidenceDay) {
   });
 }
 
-function previousDayCurrentView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts) {
+function previousDayCurrentView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts, identity) {
   const requestDay = liveAsOfFrom(report, null);
   if (!requestDay || !evidence?.instant || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
   if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
   if (rowAfterEvidence(payload, evidence.day)) return null;
   if (laterDatedReading(report, evidence.day)) return null;
-  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts);
+  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts, identity);
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
-  return { data: evaluated.data, report: evaluated.datedReport };
+  return evaluated;
 }
 
 // Live acquisition and replay use the same original balance times before
