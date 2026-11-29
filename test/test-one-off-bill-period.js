@@ -132,9 +132,10 @@ async function checkStandIns() {
     const paidDate = '2026-09-16';
     const data = served({ day: 10, firstDue: '2026-10-10' }, { id, date: paidDate });
     data.meta.asOf = paidDate;
+    // The invented $5,000 payday snapshot already includes the Sep 11 payroll.
     data.plan.opening = { asOf: paidDate, priorAsOf: ACTIVE,
       paydaySnapshot: { periodStart: ACTIVE, asOf: ACTIVE, opening: data.plan.income[0].amount },
-      representedEvents: [{ id, date: paidDate }] };
+      representedEvents: [{ id: 'payroll', date: ACTIVE }, { id, date: paidDate }] };
     const paidSections = await checkWindows(data, [[id, paidDate], hydro], []);
     const paid = paidSections.find(s => s.start === ACTIVE).rows.find(r => r.id === id);
     assert.equal(paid.scheduledDue, id === 'phone-one-off' ? '2026-09-10' : undefined);

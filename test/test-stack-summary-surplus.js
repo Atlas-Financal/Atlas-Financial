@@ -46,6 +46,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const H = require('./acceptance/harness.js');
+const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
 const Snap = require('../scripts/figures-snapshot.js');
 
 let failures = 0, checks = 0;
@@ -326,7 +327,8 @@ function audit(F) {
         if (sum !== cents(v.periodBillLoad) || b.trust !== (v.periodBillLoadTrust || 'calculated')
           || b.cardMinimums.some(c => !(c.amount > 0) || typeof c.debtId !== 'string')) r.splitFail++;
       }
-      const termsKnown = finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
+      const termsKnown = !unreceivedOverdueStackPayroll(v)
+        && finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
       if (!s || (s.amount === null) === termsKnown) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;
       if (!s || s.amount === null) { r.withheld++; continue; }
@@ -356,7 +358,7 @@ ok(shippedAudit.splitNullRule === 0, 'the split is null exactly when the load is
 ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identityFail === 0 && shippedAudit.heldOrBeyond > 0,
   `surplus = BAD + held + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
-ok(shippedAudit.nullRule === 0, 'surplus is null exactly when income, bills, the hold or BAD is withheld', String(shippedAudit.nullRule));
+ok(shippedAudit.nullRule === 0, 'surplus is null exactly when Stack income, bills, the hold or BAD is withheld', String(shippedAudit.nullRule));
 ok(shippedAudit.trustFail === 0 && shippedAudit.projectedFail === 0, 'its trust is BAD\'s and projected follows the period\'s evidence state',
   JSON.stringify({ trust: shippedAudit.trustFail, projected: shippedAudit.projectedFail }));
 

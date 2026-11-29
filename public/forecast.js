@@ -13978,8 +13978,17 @@
         && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
         && row.depositStatus === 'to-confirm' && row.actual == null);
       const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
+      const surplus = stackSurplus(view, bills);
+      if (overduePayroll && surplus.terms) {
+        // The waterfall also reads its independent deductions here. Keep
+        // those terms, withhold the income term and the result.
+        delete surplus.terms.income;
+        surplus.amount = null;
+        surplus.trust = 'unavailable';
+        surplus.reason = STACK_SURPLUS_UNAVAILABLE;
+      }
       view.stackSummary = Object.assign(view.stackSummary || {},
-        { income: stackIncome(stackIncomeView), bills, surplus: stackSurplus(stackIncomeView, bills), savings: stackSavings(view, result),
+        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;

@@ -93,7 +93,7 @@ function run(pay2Date, { bills = 2500, pending = false, account = 3001, amount =
   const p3 = a.payPeriodViews.find(v => v.start === '2026-10-16');
   const closing = s => F.savingsFundingPublication(a.savingsFunding, { asOf: '2026-10-06', advice: a, periodId: a.savingsFunding.periodViews.find(v => v.start === s).id }).forecastClosing;
   const c3 = closing('2026-10-16'), c4 = closing('2026-10-30');
-  return { p2DepositStatus: p2.income[0].depositStatus || 'ok', p2SurplusTrust: p2.stackSummary.surplus.trust, p3Opening: p3.opening, p3Sweep: p3.paydaySweep, c3Stock: c3.stock, c3OpCash: c3.operatingCash, c4Stock: c4.stock, c4Total: c4.stock + c4.operatingCash };
+  return { p2DepositStatus: p2.income[0].depositStatus || 'ok', p2Surplus: p2.stackSummary.surplus, p3Opening: p3.opening, p3Sweep: p3.paydaySweep, c3Stock: c3.stock, c3OpCash: c3.operatingCash, c4Stock: c4.stock, c4Total: c4.stock + c4.operatingCash };
 }
 
 const pick = r => [r.p3Opening, r.p3Sweep, r.c3Stock, r.c3OpCash, r.c4Stock, r.c4Total];
@@ -108,9 +108,9 @@ ok(JSON.stringify(pick(early)) === JSON.stringify(pick(onTime)),
 ok(JSON.stringify(pick(late)) === JSON.stringify(pick(onTime)), 'control: a late Monday paycheque is unchanged', show(late));
 
 console.log('2. The To confirm hold (H2-1a) is unchanged');
-ok(early.p2DepositStatus === 'to-confirm' && early.p2SurplusTrust === 'estimated',
-  'the early credit is still held To confirm, and the Surplus is still estimated', JSON.stringify([early.p2DepositStatus, early.p2SurplusTrust]));
-ok(onTime.p2DepositStatus === 'ok' && onTime.p2SurplusTrust === 'calculated', 'control: on time stays confirmed and calculated');
+ok(early.p2DepositStatus === 'to-confirm' && early.p2Surplus.trust === 'unavailable' && early.p2Surplus.amount === null,
+  'the early credit is still held To confirm and overdue unreceived income cannot support Stack Surplus', JSON.stringify([early.p2DepositStatus, early.p2Surplus]));
+ok(onTime.p2DepositStatus === 'ok' && onTime.p2Surplus.trust === 'calculated', 'control: on time stays confirmed and calculated');
 
 console.log('3. Controls: cash the leg does not prove is still counted as unreceived');
 {
