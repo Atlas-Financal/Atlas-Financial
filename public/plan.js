@@ -314,10 +314,10 @@ const STATUS_BAND = {
 
   overrideBreach: { tone: 'crit', text: s =>
     `<b>${money(s.weekly)}/week does not work${s.goesNegative ? ' — the account goes negative' : ''}.</b>
-       Even with the ${money(s.gapAmount)} gap covered, spending at your setting takes the balance to
+       ${s.gapAmount == null ? 'Spending' : `Even with the ${money(s.gapAmount)} gap covered, spending`} at your setting takes the balance to
        ${money(s.low)} by ${fmtDateLong(s.lowDate)}${s.firstBelowBuffer && s.firstBelowBuffer !== s.lowDate
       ? `, first slipping below the buffer on ${fmtDateLong(s.firstBelowBuffer)}` : ''}.
-       The forecast supports <b>${money(s.recommended)}/week</b>.` },
+       The forecast supports <b>${s.trust === 'estimated' ? est(money(s.recommended)) : money(s.recommended)}/week</b>.` },
 
   // Two openings, and the engine decides which is true — the allocation taking
   // two sources does not prove that none could have covered the gap alone.
@@ -7762,7 +7762,7 @@ function renderPlan(d, periods, history) {
     (T.extra > 0 ? row('Planned extra debt payments', '− ' + money2(T.extra), 'out', ' <span class="chip">planned</span>') : '') +
     (T.noncash ? row('HELOC interest — capitalised, not paid',
       money2(T.noncash) + ' <span class="mutedtext">added to the balance</span>', '', ' <span class="chip">non-cash</span>') : '') +
-    row('<b>Projected ending cash</b>', `<b>${money2(sim.ending)}</b>`, 'sum') +
+    row('<b>Projected ending cash</b>', `<b>${planEstimated ? est(money2(sim.ending)) : money2(sim.ending)}</b>`, 'sum') +
     row('Lowest projected balance', `${planEstimated ? est(money2(sim.min.balance)) : money2(sim.min.balance)} <span class="mutedtext">on ${fmtDate(sim.min.date)}</span>`,
       Forecast.below(sim.min.balance, 0) ? 'neg' : '') +
     row('Target emergency buffer', money2(sim.buffer)) +

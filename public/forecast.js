@@ -27882,7 +27882,7 @@
     if (income) return { id: 'unavailable', status: 'unavailable', reason: income.reason };
     const walk = shownSimUnavailable(advice, opts);
     if (walk) return { id: 'unavailable', status: 'unavailable', reason: walk.reason };
-    const { gap, funding, fundingShort, overrideBreaches, weekly, recommended, sim }
+    const { gap, funding, fundingShort, overrideBreaches, override, weekly, recommended, sim }
       = planContext(advice, opts);
     // Every verdict reads the buffer, the low or the ending off the simulation
     // being shown. Without one the unfunded verdict would still render — and
@@ -27913,12 +27913,17 @@
       return { id: 'unfunded', gapAmount, floorDate: gap.floorDate,
         allocated: funding.allocated, shortfall: funding.shortfall, buffer };
     }
-    if (gap && overrideBreaches) {
+    // The shown override must also hold the full reserve in a verified Bills estimate.
+    const overrideBreachesReserve = Number.isFinite(override) && Number.isFinite(recommended)
+      && cardCoverageSupportsPlanEstimate(advice.cardPurchaseCoverage)
+      && below(sim.min.balance, simulationCashFloor(sim));
+    if ((gap && overrideBreaches) || overrideBreachesReserve) {
       // From the funding date onward, matching how the floor is measured — the
       // days before it are the acknowledged squeeze, not a consequence of the
       // spending setting being tested here.
-      const firstBad = daily.find(p => p.date >= gap.date && below(p.balance, buffer));
-      return { id: 'overrideBreach', weekly, recommended, gapAmount,
+      const firstBad = gap ? daily.find(p => p.date >= gap.date && below(p.balance, buffer)) : null;
+      return { id: 'overrideBreach', weekly, recommended, gapAmount: gap ? gapAmount : null,
+        ...(overrideBreachesReserve ? { trust: 'estimated' } : {}),
         goesNegative: below(sim.min.balance, 0),
         low: sim.min.balance, lowDate: sim.min.date,
         firstBelowBuffer: firstBad ? firstBad.date : null };

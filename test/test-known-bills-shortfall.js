@@ -304,21 +304,28 @@ try {
   const operating = Operating.fromRefreshedState(shortfall.data, { mode: 'live-overlay' });
   assert.equal(operating.moneyAvailable.value, null);
   assert.equal(operating.currentSpendingPermission.weekly, null);
+  assert.equal(operating.currentSpendingPermission.weeklyCap, null);
   assert.equal(operating.currentSpendingPermission.spendPermission, null);
 
-  function render(observed) {
+  function render(observed, weeklyOverride) {
+    const states = weeklyOverride == null ? undefined : [
+      { id: 'default', set: {} },
+      { id: 'override', set: { 'state.weeklyVariable': weeklyOverride } },
+    ];
     const { runs: [page] } = capturePages(observed.data, periods, path.join(__dirname, '..'), {
-      instrument: false, recordHtml: true,
+      instrument: false, recordHtml: true, states,
     });
     assert.deepEqual(page.loadErrors, []);
-    assert.equal(page.states[0].error, null);
-    return page.states[0].html;
+    const shown = page.states.at(-1);
+    assert.equal(shown.error, null);
+    return shown.html;
   }
   const html = render(shortfall);
   assert.match(html['status-band'], /On plan/);
   assert.match(html['cap-headline'], /≈ \$515/);
   assert.match(html['budget-out'], /≈ \$515/);
   assert.match(html['hero-ledger'], /Lowest projected balance<\/span><span><span class="est">≈ \$1,362\.14/);
+  assert.match(html['hero-ledger'], /Projected ending cash<\/b><\/span><span><b><span class="est">≈ \$2,215\.00/);
   assert.match(html['major-plans-list'], /Invented trip[\s\S]+≈ ON TRACK/);
   assert.match(html['risk-list'], /Invented card goes over its limit on September 24/);
   assert.match(html['operating-surface-body'], /data-bills-closing-state="estimated"/);
@@ -329,6 +336,44 @@ try {
   assert.match(html['nextmove-card'], /Budget funding schedule unavailable/);
   assert.doesNotMatch(html['score-note'], /the cap is a cash instruction/);
   assert.match(html['priorities-ledger'], /Unallocated[\s\S]+Not established/);
+
+  // The shown four-week window bottoms out after 26 daily spends, one 1,000
+  // payday and the opening 25 minimum. Solve that cash identity at the 300
+  // floor, and cross it on both sides without changing the account evidence.
+  const overrideAtFloor = (2300 - 25 + 1000 - 300) * 7 / 26;
+  for (const [weekly, expected] of [
+    [overrideAtFloor - 0.01, 'onPlan'],
+    [overrideAtFloor, 'onPlan'],
+    [overrideAtFloor + 0.01, 'overrideBreach'],
+    [850, 'overrideBreach'],
+  ]) {
+    const windowLow = low(ledger(230000, weekly * 100).slice(0, 28));
+    const sim = Forecast.simulate(shortfall.data.plan, shortfall.input.asOf, {
+      ...shortfall.advice.simOptions, weeklyVariable: weekly,
+    });
+    assert(Math.abs(sim.min.balance - windowLow / 700) < 1e-8, 'the shown low agrees with the independent ledger');
+    assert.equal(sim.requiredCashFloor, 300);
+    assert.equal(sim.buffer, 0, 'the configured buffer is unchanged');
+    const status = Forecast.planStatus(shortfall.advice, { weeklyOverride: weekly, sim });
+    assert.equal(status.id, expected);
+    const overrideHtml = render(shortfall, weekly);
+    if (expected === 'onPlan') {
+      assert.match(overrideHtml['status-band'], /On plan/);
+    } else {
+      assert.equal(status.gapAmount, null);
+      assert.equal(status.recommended, 515);
+      assert.match(overrideHtml['status-band'], /\/week does not work/);
+      assert.doesNotMatch(overrideHtml['status-band'], /On plan|gap covered|INFEASIBLE/);
+      assert.match(overrideHtml['status-band'], /≈ \$515/);
+    }
+    assert.match(overrideHtml['payday-answer-body'], /data-spend-decision="unavailable"/);
+    if (weekly === 850) {
+      assert.equal(dollars(windowLow), 117.86);
+      assert.match(overrideHtml['hero-ledger'], /Lowest projected balance<\/span><span><span class="est">≈ \$117\.86/);
+    }
+  }
+  assert.deepEqual(packetFor(shortfall).forecast.recommendation, headline.recommendation,
+    'the packet still publishes the evaluated recommendation');
 
   for (const bills of [200, 10]) {
     const short = planCase(bills, 0, input => {
