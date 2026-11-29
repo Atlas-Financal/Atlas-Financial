@@ -533,9 +533,8 @@ const MUTATIONS = [
     from: `    if (gap && fundingShort) {
       return { id: 'unfunded', gapAmount, floorDate: gap.floorDate,
         allocated: funding.allocated, shortfall: funding.shortfall, buffer };
-    }
-    if (gap && overrideBreaches) {`,
-    to: `    if (gap && overrideBreaches) {`,
+    }`,
+    to: '',
     check: m => m.planStatus(UNFUNDABLE, { weeklyOverride: 1500,
       sim: sim({ buffer: 5000, min: { date: '2026-09-10', balance: -809.12 } }) }).id === 'overrideBreach',
     real: () => unfundedWithOverride.id === 'unfunded' },
@@ -549,8 +548,8 @@ const MUTATIONS = [
     real: () => realStatus.belowBuffer.id === 'belowBuffer' },
 
   { label: 'dropping the funding-date floor picks a breach the funding already fixes',
-    from: '      const firstBad = daily.find(p => p.date >= gap.date && below(p.balance, buffer));',
-    to: '      const firstBad = daily.find(p => below(p.balance, buffer));',
+    from: '      const firstBad = gap ? daily.find(p => p.date >= gap.date && below(p.balance, buffer)) : null;',
+    to: '      const firstBad = gap ? daily.find(p => below(p.balance, buffer)) : null;',
     check: m => m.planStatus(FUNDABLE, { weeklyOverride: 1500, sim: BREACHING_SIM })
       .firstBelowBuffer === '2026-08-10',
     real: () => realStatus.breach.firstBelowBuffer === '2026-08-27' },
