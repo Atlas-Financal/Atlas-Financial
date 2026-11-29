@@ -21,6 +21,12 @@ const assert = require('node:assert/strict');
 const Fixture = require('./fixtures/budget-surface-data');
 const helpers = require('./test-server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const Capture = require('../scripts/period-history-refresh-capture');
+
+// Every period-capture offer the server makes, counted at the module boundary
+// (no archive is opened; the real offer is never called).
+const offers = [];
+Capture.create = () => Object.freeze({ offer(input) { offers.push(input); return 'counted'; } });
 
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; console.log('  PASS  ' + label); };
@@ -55,12 +61,14 @@ const line = (cards, label, next) => {
   const env = helpers.environment(mock.base);
   const realNow = Date.now;
   Date.now = () => Date.parse(helpers.CLOCK);
-  const serve = async (Refresh, payload) => {
+  const serve = async (Refresh, payload, options = {}) => {
     mock.payload(payload);
     let check = null;
-    const data = await quiet(() => Refresh.serve(Fixture.canonical(), env, { onCheck(value) { check = value; } }));
+    const data = await quiet(() => Refresh.serve(Fixture.canonical(), env, { ...options, onCheck(value) { check = value; } }));
     return { data, check };
   };
+  // An ordinary page load: replay is preferred when the server holds evidence.
+  const reload = (Refresh, payload) => serve(Refresh, payload, { preferObservation: true });
   const page = async data => {
     const p = await loadStackPage({ data });
     assert.equal(p.status(), 'rendered', 'the Stack page renders the served document');
@@ -96,14 +104,32 @@ const line = (cards, label, next) => {
       eq(coldPage.cards.replace(/\$[\d,]+|—|\//g, '').split(/\s+/).filter(word => !cleanPage.cards.includes(word)), [],
         name + ': no word the clean page does not already use');
 
-      console.log('3. ' + name + ', warm process (a full picture retained)');
+      console.log('3. ' + name + ', then a clean ledger on the next ordinary load, same process');
+      const Cold = freshProcess();
+      offers.length = 0;
+      await serve(Cold, answer(edit));
+      eq(offers.length, 0, name + ': the held-out reading is never offered to period capture');
+      const next = await reload(Cold, answer());
+      eq(next.check?.source, 'provider', name + ': the next ordinary load asks the provider, not a replay of the held-out reading');
+      eq(next.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', name + ': the clean ledger is picked up');
+      eq(line((await page(next.data)).cards, 'Groceries', 'Fuel'), 'Groceries $309 / $450', name + ': with its clean figures');
+      eq(offers.length, 1, name + ': the clean reading is offered to period capture as before');
+
+      console.log('4. ' + name + ', warm process (a full picture retained)');
       const Warm = freshProcess();
+      offers.length = 0;
       await serve(Warm, answer());
+      eq(offers.length, 1, name + ': control: the clean reading is offered to period capture');
       const warm = await serve(Warm, answer(edit));
+      eq(offers.length, 1, name + ': the held-out reading is not offered to period capture');
       const warmPage = await page(warm.data);
       eq(warm.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', name + ': the retained full picture is served');
       eq(typeof warm.data.liveOverlay.retainedRefresh?.observedAt, 'string', name + ': as the retained reading');
       eq(line(warmPage.cards, 'Groceries', 'Fuel'), 'Groceries $309 / $450', name + ': its figures stand unchanged');
+      const again = await reload(Warm, answer(edit));
+      eq(again.check?.source, 'provider', name + ': the held-out reading never becomes replay evidence');
+      eq(again.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', name + ': the retained full picture still stands');
+      eq(offers.length, 1, name + ': and is still not offered to period capture');
     }
   } finally {
     Date.now = realNow;

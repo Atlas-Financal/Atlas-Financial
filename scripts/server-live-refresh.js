@@ -691,6 +691,10 @@ if (!isMainThread) {
           && olderThanRetainedEvidence(canonical, env, result, result.check?.householdAccountId || job.householdAccountId);
         const completeDisplay = result?.check?.qualified === true && !olderThanHeld
           && ObservationMemory.completeTransactionCohort(result?.data);
+        // #1715: a held-row cohort is shown only in place of the blank. It is
+        // never replay evidence or a period-capture offer, so the next ordinary
+        // load asks the provider again and a clean ledger is picked up.
+        const heldRowOnly = !completeDisplay && ObservationMemory.heldRowCohort(result?.data);
         // Distinct valid callers retain their incumbent independent response.
         // An older completion cannot mutate the newer singleton's source,
         // household attestation, complete display cohort or last attempt.
@@ -714,7 +718,7 @@ if (!isMainThread) {
           // Held evidence, replay evidence, receipts and the replay hold stay exactly as they were.
         } else if (!job.evidence && result?.data) {
           let published = false;
-          if (job.cacheable && metadata.readable && matches && result.check?.qualified === true && result.check.evidence
+          if (job.cacheable && metadata.readable && matches && result.check?.qualified === true && result.check.evidence && !heldRowOnly
             && Forecast.financialDate(result.check.checkedAt) === financialDay()) {
             try {
               const accountId = result.check.householdAccountId;
