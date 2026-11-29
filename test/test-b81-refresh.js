@@ -329,7 +329,8 @@ console.log('\n=== J. live preview CLI does not write, and secrets stay out ==='
     'Render Lunch Money token is owner-supplied');
   ok(!/key:\s*LUNCHMONEY_ACCESS_TOKEN[\s\S]*?value:/.test(render),
     'Render still has no Lunch Money token value');
-  const observe = fs.readFileSync(path.join(ROOT, 'scripts', 'provider-observe.js'), 'utf8');
+  const { readProviderObserveSource } = require('./lib/engine-source');
+  const observe = readProviderObserveSource();
   ok(/method:\s*'GET'/.test(observe), 'observer remains GET-only');
   ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/.test(fs.readFileSync(SCRIPT, 'utf8')),
     'refresh script issues no Lunch Money write method');

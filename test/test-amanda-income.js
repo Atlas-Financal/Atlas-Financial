@@ -786,7 +786,8 @@ console.log('\n=== 8. reconciliation performs no writes ===');
 
 console.log('\n=== Forecast.expandEvents remains the household-cash authority ===');
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   ok(/function expandEvents\(plan, start, end, opts\)/.test(src),
     'expandEvents is still the Plan schedule expander');
   ok(!/function expandAmanda|amandaLedger|amandaPayrollEngine/.test(src),

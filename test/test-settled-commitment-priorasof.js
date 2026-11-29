@@ -27,7 +27,6 @@ const ok = (cond, label, detail = '') => {
 const near = (a, b, tol = 0.005) => Math.abs(Number(a) - Number(b)) <= tol;
 const clone = x => JSON.parse(JSON.stringify(x));
 const hashFile = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
 const liveHash = hashFile(DATA);
 
@@ -185,7 +184,8 @@ function liveOverlayPlan() {
 
 console.log('=== 1. Carry helper settles commitments against the current opening ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   const start = src.indexOf('function carriedUnresolvedJointCashOutflows(');
   const end = src.indexOf('function streamAmount(', start);
   const body = start >= 0 && end > start ? src.slice(start, end) : '';

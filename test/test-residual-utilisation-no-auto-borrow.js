@@ -94,7 +94,8 @@ console.log('2. Controls');
 
 console.log('3. Mutant');
 {
-  const src = fs.readFileSync(path.join(ROOT, 'public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const from = 'if (available > 0) markExtraHeadroom();';
   assert.ok(src.includes(from));
   const mutant = engine(src.replace(from, 'if (available > 0 && byId.has(row.id)) markExtraHeadroom();'));

@@ -2611,7 +2611,7 @@ function isValidIsoCalendarDate(value) {
   return day <= dim;
 }
 
-function paydayInstructionShellHtml(advice, period, schedule, liveOverlay) {
+function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onlyMoneyAndBills = false } = {}) {
   // AMANDA SLICE 14 — PAYDAY ACTION IDENTITY & FUNDING PARITY.
   // The shell now keeps three identities visibly separate:
   //   1. Current position (today) — the paydayAllocation current-cash
@@ -2658,8 +2658,8 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay) {
   // as unavailable. Nothing here is a transfer or a payment made.
   //
   // A missing trust publication withholds the amount. A known amount may carry its evidence date.
-  const alloc = advice && advice.paydayAllocation;
-  if (!alloc || !alloc.lines) return '';
+  const alloc = advice?.paydayAllocation || {};
+  if (!alloc.lines && !onlyMoneyAndBills) return '';
   const shellTrust = (advice && advice.paydayShellTrust) || {};
   const shellCause = (advice && advice.paydayShellEstimateCause) || {};
   const cardAsOf = cardEstimateAsOfHtml(liveOverlay);
@@ -2701,15 +2701,21 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay) {
       : `<p class="instruction-amount">${money2(available)}${availableTag}</p>`);
 
   const obligations = alloc.obligations || {};
-  const billsValue = known(obligations.allocated);
-  const billsShortfall = known(obligations.shortfall);
+  // The heading names the requirement. The amount allocated toward it can
+  // legitimately be zero while this same Forecast bucket reports a shortfall.
+  const billsValue = obligations.wanted;
+  const billsShortfall = obligations.shortfall;
   const billsTag = asOfFor('obligations');
-  const billsAttention = billsShortfall != null && billsShortfall > 0
+  const billsKnown = billsTag != null && Number.isFinite(billsValue);
+  const billsAttention = billsTag != null && Number.isFinite(billsShortfall) && billsShortfall > 0
     ? `<p class="operating-note">Shortfall of ${money2(billsShortfall)} — bills are not fully covered.</p>` : '';
   const billsBlock = block('Bills & required minimums',
-    (billsValue == null || billsTag == null ? unavailableNote('Bills & required minimums')
-      : `<p class="instruction-amount">${money2(billsValue)}${billsTag}</p>`)
-    + billsAttention, { attention: billsAttention });
+    (billsKnown ? `<p class="instruction-amount">${money2(billsValue)}${billsTag}</p>`
+      : unavailableNote('Bills & required minimums'))
+    + billsAttention, { attention: billsAttention, headline: '<span role="img" aria-label="not available">—</span>' });
+  if (onlyMoneyAndBills) {
+    return `<div class="payday-instruction-shell"><div class="instruction-blocks">${availableBlock}${billsBlock}</div></div>`;
+  }
 
   const essentials = alloc.essentials || {};
   const householdValue = known(essentials.allocated);
@@ -5598,6 +5604,10 @@ function budgetPayPeriodContentHtml(ctx) {
   return defaultWaterfalls || historical || carryoverTrend || `${picker}<div class="plan-sheet">${tenBlock}</div>`;
 }
 
+function budgetCashInfoButtonHtml(retained, evidenceId, evidenceOpen) {
+  return `<button type="button" class="budget-cash-how" data-budget-cash-how aria-controls="${evidenceId}" aria-expanded="${evidenceOpen}"><span aria-hidden="true">ⓘ</span><span class="budget-cash-sr">${retained ? 'Dated balance and funding details' : 'Current balance and funding details'}</span></button>`;
+}
+
 // Compact #480 Today overview. Reprint Forecast's dated current-cash proposal,
 // never add payday income to observed cash or substitute the selected period.
 // All current-position instructions remain whole in the native disclosure.
@@ -5691,7 +5701,7 @@ function budgetTodayCashCardHtml(ctx) {
     : 'After bills &amp; essentials · across chequing'}</small></div>`;
   return `<div class="budget-today-cash" data-budget-today-cash data-live-current-balance>
     <header><p class="budget-cash-eyebrow">${retained ? 'Dated refresh' : 'Today'}${asOf ? ' · ' + escape(fmtDateLong(asOf)) : ''}</p>
-      <button type="button" class="budget-cash-how" data-budget-cash-how aria-controls="budget-today-evidence" aria-expanded="${evidenceOpen}"><span aria-hidden="true">ⓘ</span><span class="budget-cash-sr">${retained ? 'Dated balance and funding details' : 'Current balance and funding details'}</span></button><h2>${retained ? 'Balance at this refresh' : 'Current balance'}</h2></header>
+      ${budgetCashInfoButtonHtml(retained, 'budget-today-evidence', evidenceOpen)}<h2>${retained ? 'Balance at this refresh' : 'Current balance'}</h2></header>
     <p class="budget-cash-hero" data-budget-cash-hero data-live-current-balance-amount${balanceKnown && publication.amount < 0 ? ' data-sign="negative"' : ''}>${balanceKnown ? money2(publication.amount) : 'Unavailable'}</p>
     <p class="budget-cash-sub">Bills account only${balanceKnown && publication.trust === 'planned-unconfirmed' ? ' · payday receipt unconfirmed' : ''}${balanceKnown && publication.trust === 'estimated' ? ' · balance not provider-confirmed' : ''}${selected && selected.timelineRole !== 'current' ? ' · current position, not the selected period opening' : ''}</p>
     ${shortfallMarker}${notice}${next}

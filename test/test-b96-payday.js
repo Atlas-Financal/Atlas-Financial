@@ -8,6 +8,7 @@
  *
  * `node test/test-b96-payday.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -401,7 +402,7 @@ console.log('\n=== I. household-facing composed answer agrees with Forecast ==='
   ok(liveRun.html.includes(String(advice.weekly)),
     'HTML carries Forecast.recommend weekly', String(advice.weekly));
   ok(advice.weekly !== 600, '$600/week is not the payday output');
-  ok(!/function paydayEngine|Forecast\.paydayPlan/.test(read('public/plan.js') + read('public/forecast.js')),
+  ok(!/function paydayEngine|Forecast\.paydayPlan/.test(read('public/plan.js') + sourceText(readForecastSource())),
     'no second payday planner exists');
   const action = advice.currentPeriodAction;
   ok(action && action.mode === 'between-paydays',
@@ -707,7 +708,7 @@ console.log('\n=== M. homepage leads with the decision-first operating surface =
     ok(liveRun.html.includes(paydayDate.slice(8)) || liveRun.html.includes(paydayDate),
       'front door names the next payday', paydayDate);
   }
-  ok(!/function paydayEngine|Forecast\.paydayPlan/.test(read('public/plan.js') + read('public/forecast.js')),
+  ok(!/function paydayEngine|Forecast\.paydayPlan/.test(read('public/plan.js') + sourceText(readForecastSource())),
     'front-door work did not add a second payday planner');
 }
 
@@ -776,7 +777,7 @@ console.log('\n=== N. current-period action hierarchy, itemization, and fail-clo
   ok(!/startingCashAmount\(plan\)\s*[-+]/.test(read('public/plan.js')),
     'the page still does not invent spendable as cash minus bills');
   const planJs = read('public/plan.js');
-  const forecastJs = read('public/forecast.js');
+  const forecastJs = sourceText(readForecastSource());
   ok(!/function paydayEngine|Forecast\.paydayPlan/.test(planJs + forecastJs),
     'no second payday planner was added for the current-period card');
 }

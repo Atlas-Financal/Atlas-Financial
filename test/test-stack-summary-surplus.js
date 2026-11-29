@@ -41,7 +41,7 @@
  *
  * Invented data only. `node test/test-stack-summary-surplus.js`
  */
-const fs = require('node:fs');
+const { readForecastSource } = require('./lib/engine-source');
 const path = require('node:path');
 const Module = require('node:module');
 const H = require('./acceptance/harness.js');
@@ -57,7 +57,7 @@ const ok = (cond, label, detail = '') => {
 };
 
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8');
+const SOURCE = readForecastSource(FILE);
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
@@ -410,6 +410,9 @@ async function unexplainedCashProof() {
     account: 'chequing-a', payee: 'Invented transfer', originalName: 'SEND E-TFR INVENTED' });
   const withdrawal = H.lm({ id: 530102, date: '2026-10-13', amount: 19.25, category: 'Transfer',
     account: 'chequing-a', payee: 'Invented withdrawal', originalName: 'ATM W/D INVENTED' });
+  const unproved = H.lm({ id: 530104, date: '2026-10-12', amount: 37, category: 'Transfer',
+    account: 'chequing-a', payee: 'Invented bank debit' });
+  const pendingUnproved = { ...unproved, id: 530105, is_pending: true, status: 'pending' };
   // Baseline 1,400 − 400 = 1,000. Both posted debits together leave 953.
   // A named grocery charge below its 300 reserve adds no new deduction.
   for (const [label, rows, bankDebit, expected, unexplained] of [
@@ -417,6 +420,11 @@ async function unexplainedCashProof() {
     ['posted e-transfer', [transfer], 27.75, 972.25, 27.75],
     ['posted withdrawal', [withdrawal], 19.25, 980.75, 19.25],
     ['both posted', [transfer, withdrawal], 47, 953, 47],
+    ['generic unproved transfer still pending', [pendingUnproved], 0, 1000, null],
+    ['generic unproved transfer posted', [unproved], 37, 963, 37],
+    ['generic unproved transfer replaces pending', [pendingUnproved,
+      { ...unproved, pending_transaction_id: pendingUnproved.id }], 37, 963, 37],
+    ['generic and bank-identified posted debits', [unproved, transfer], 64.75, 935.25, 64.75],
     ['pending only', [{ ...transfer, is_pending: true, status: 'pending' }], 0, 1000, null],
     ['pending and posted replacement', [
       { ...transfer, id: 530100, is_pending: true, status: 'pending' },

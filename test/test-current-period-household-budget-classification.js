@@ -8,6 +8,7 @@
  *
  * `node test/test-current-period-household-budget-classification.js`
  */
+const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -962,7 +963,7 @@ console.log('\n=== 9. excluded Business Walmart / Meridian Farm stay out of Hous
 
 console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amanda ===');
 {
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8'));
+  const forecastSrc = sourceText(readForecastSource());
   const billSetStart = forecastSrc.indexOf('const BILL_CATEGORY_LABELS = new Set([');
   const billSetEnd = forecastSrc.indexOf(']);', billSetStart);
   const billSet = forecastSrc.slice(billSetStart, billSetEnd + 3);
@@ -1404,7 +1405,7 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     'pending→posted Shopify with directed Plaid pending_transaction_id linkage counts once',
     JSON.stringify({ shopifyIds, spent: shopifyOther && shopifyOther.spent }));
 
-  const observeSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'scripts/provider-observe.js'), 'utf8'));
+  const observeSrc = sourceText(readProviderObserveSource());
   ok(observeSrc.includes('SHOPIFY INC/578523914'),
     'observer names the owner-confirmed Shopify originalMerchant exactly');
   ok(!/skipPendingPostedDuplicate|spendIdentityKey/.test(observeSrc),
@@ -2466,7 +2467,7 @@ console.log('\n=== 15. CAN TIRE MC card-payment identity reaches unmatched-house
     ],
   };
   const unresolvedAmt = 12.34;
-  const observeSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'scripts/provider-observe.js'), 'utf8'));
+  const observeSrc = sourceText(readProviderObserveSource());
   ok(/function unmatchedHouseholdCash[\s\S]*cardPaymentIdentity/.test(observeSrc),
     'unmatchedHouseholdCash carries Forecast cardPaymentIdentity into classify');
   const flags = F.classifyCurrentPeriodTransaction.derivedFlags(canTireMcTx());

@@ -289,7 +289,8 @@ function checkScheduledDueReaders() {
     }
   }
   ok(offenders.length === 0, 'Forecast writes scheduledDue once and nothing but the printers reads it', offenders.join(', '));
-  const forecast = fs.readFileSync(path.join(ROOT, 'public/forecast.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecast = readForecastSource().replace(/^\s*\/\/.*$/gm, '');
   ok(forecast.split('row.scheduledDue = scheduleDate;').length - 1 === 1, 'positive control: the one write is there',
     String(forecast.split('row.scheduledDue = scheduleDate;').length - 1));
 }

@@ -271,7 +271,8 @@ console.log('\n=== 5. Represented current paycheck adds $0; later-cycle salary i
 
 console.log('\n=== 6. Pay Periods do not own payroll cadence ===');
 {
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   // Every page script, the Stack page included, not plan.js and app.js alone (test/lib/page-scripts.js).
   const pages = require('./lib/page-scripts').pageScripts().map(s => [s.file, s.source]);
   ok(pages.some(([name]) => name === 'public/plan.js') && pages.some(([name]) => name === 'public/app.js')

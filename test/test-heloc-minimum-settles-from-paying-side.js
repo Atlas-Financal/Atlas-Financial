@@ -15,7 +15,6 @@
  * carries the HELOC minimum due 2026-08-22 (planned 210) as it does live. Expectations are written by hand. */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const Forecast = require('../public/forecast');
@@ -117,7 +116,8 @@ test('3. a noted payment below the minimum is partly covered: the remainder stay
 
 test('4. mutant: removing the HELOC branch restores the independent verdict and is caught', async () => {
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const source = readForecastSource(FILE);
   const anchor = "    if (event.debtId === 'heloc') {\n";
   assert.equal(source.split(anchor).length, 2, 'anchor found exactly once');
   const mod = new Module(FILE, module);

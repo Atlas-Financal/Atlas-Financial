@@ -272,7 +272,8 @@ console.log('\n=== firstDue omits a mid-cycle date without shifting the phase ==
 
 console.log('\n=== no second recurrence or calendar authority ===');
 {
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8'));
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   const icsSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'calendar-ics.js'), 'utf8'));
   ok(/function quarterlyDates/.test(forecastSrc)
     && /item\.frequency === 'quarterly'/.test(forecastSrc),

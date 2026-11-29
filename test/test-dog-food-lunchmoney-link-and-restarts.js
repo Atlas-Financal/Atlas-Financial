@@ -60,7 +60,8 @@ console.log('\n=== config: ids live in data.json pets, not in forecast.js ===');
   ok(livePets && Array.isArray(livePets.dogFoodLunchMoneyCategoryIds)
       && livePets.dogFoodLunchMoneyCategoryIds.includes(CATEGORY_ID),
     'pets.dogFoodLunchMoneyCategoryIds holds the Pet supplies category');
-  const src = require('fs').readFileSync(require.resolve('../public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource(require.resolve('../public/forecast.js'));
   ok(!src.includes(RECURRING_ID) && !src.includes(CATEGORY_ID),
     'forecast.js carries no Lunch Money id literal');
 }

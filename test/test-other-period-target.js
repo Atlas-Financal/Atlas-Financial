@@ -110,7 +110,8 @@ assert.equal(later.budgetProgress.household.planned.amount,900+datedFuel+200+150
  'next dog-food OFF cycle omits 100; later owner fuel restatements select that period\'s dated input');
 const {execFileSync}=require('node:child_process'),fs=require('node:fs'),path=require('node:path');
 const vm=require('node:vm'),ctx={module:{exports:{}},console};
-const forecastSource=fs.readFileSync(path.join(__dirname,'../public/forecast.js'),'utf8');
+const { readForecastSource } = require('./lib/engine-source');
+const forecastSource=readForecastSource();
 assert.ok(forecastSource.includes('const Forecast = {'));
 vm.runInNewContext(forecastSource.replace('const Forecast = {','globalThis.otherSpanProof = { ownerTargetHoldForSpan, householdBudgetScaled }; const Forecast = {'),ctx);
 for(const [start,end,days,expected] of [['2026-09-11','2026-09-24',14,367.97],['2026-09-25','2026-10-08',14,450],
