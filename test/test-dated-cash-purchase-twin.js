@@ -67,8 +67,12 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
 }
 
 {
+  const sameDay = read([purchase(asOf, true), purchase(asOf)]);
+  assert.equal(spending(sameDay), 28.15);
+  assert.equal(sameDay.row('groceries').estimateReason, 'possible-duplicate');
+  assert.ok(sameDay.purchases.every(tx => tx.cashPurchaseReplacement == null),
+    'same-day evidence keeps its incumbent trust path');
   for (const [pendingDate, postedDate, expected] of [
-    [asOf, asOf, 28.15],
     ['2026-10-11', asOf, 28.15],
     ['2026-10-10', asOf, 56.30],
     [asOf, '2026-10-13', 56.30],
@@ -88,6 +92,15 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
     account: 'chequing-a', raw: { plaid_metadata: authorized },
   }), final]);
   assert.equal(differentAccount.purchases.length, 2, 'native reference cannot join different accounts');
+
+  const conflicting = read([
+    purchase('2026-10-12', true, { raw: { plaid_metadata: authorized } }),
+    final,
+    purchase('2026-10-13', false, { raw: { plaid_metadata: { ...posted, transaction_id: 'invented-other-posting' } } }),
+  ]);
+  assert.equal(conflicting.purchases.length, 3, 'competing native postings cannot choose a successor');
+  assert.equal(spending(conflicting), null);
+  assert.equal(conflicting.row('groceries').withheldReason, 'pending-replacement-unresolved');
 }
 
 {
@@ -97,13 +110,10 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
   assert.equal(spending(read([posted])), 28.15, 'a lone posting counts');
   assert.equal(spending(read([purchase('2026-10-12'), posted])), 56.30, 'two genuine postings stay separate');
   const controls = [
-    [purchase(asOf, true, { raw: { original_name: null } }), posted],
+    [purchase('2026-10-12', true, { raw: { original_name: null } }), posted],
     [purchase('2026-10-12', true, { originalName: descriptor + ' 2' }), posted],
     [purchase('2026-10-12', true, { account: 'chequing-a' }), posted],
     [purchase('2026-10-12', true, { raw: { plaid_metadata: { transaction_id: 'invented-auth-a' } } }),
-      purchase(asOf, false, { raw: { plaid_metadata: { transaction_id: 'invented-posted',
-        pending_transaction_id: 'invented-auth-b' } } })],
-    [purchase(asOf, true, { raw: { plaid_metadata: { transaction_id: 'invented-auth-a' } } }),
       purchase(asOf, false, { raw: { plaid_metadata: { transaction_id: 'invented-posted',
         pending_transaction_id: 'invented-auth-b' } } })],
   ];
@@ -148,7 +158,7 @@ const duplicateFlags = view => view.purchases.map(tx => tx.pendingPostedDuplicat
   const rawHold = purchase('2026-10-12', true, { ...fuel, amount: 114.25 });
   const fill = purchase(asOf, false, { ...fuel, amount: 22.85 });
   assert.deepEqual(duplicateFlags(read([rawHold, fill])), [false, false], 'unequal fuel requires a native link');
-  const equalFuel = read([purchase(asOf, true, fuel), purchase(asOf, false, fuel)]);
+  const equalFuel = read([purchase('2026-10-12', true, fuel), purchase(asOf, false, fuel)]);
   assert.deepEqual(duplicateFlags(equalFuel), [false, false], 'cash Fuel is excluded even at equal amounts');
 }
 

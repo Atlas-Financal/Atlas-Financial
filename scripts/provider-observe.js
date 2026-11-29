@@ -7710,9 +7710,9 @@ function droppedRowInCoverage(date, window) {
   return true;
 }
 
-// Rule 17, OD-073 rank 3. Only ordinary household-cash purchases use this
-// bounded fallback. Native replacements already ran; card holds and bill
-// ownership keep their existing rules. Raw descriptions and IDs stay here.
+// Rule 17, OD-073 rank 3. This fallback handles ordinary household-cash
+// purchases across dates. The existing same-day and native evidence keeps
+// its own rules. Raw descriptions and IDs stay here.
 const CASH_PURCHASE_REPLACEMENT_DAYS = 3;
 function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCoverage, asOf, linkHits }) {
   const days = CASH_PURCHASE_REPLACEMENT_DAYS * 86400000;
@@ -7732,11 +7732,16 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
       && !row.outgoingETransferIdentity && !row.cashWithdrawalIdentity && !row.excludeFromTotals && !row.excludeFromBudget
       && row.isGroup !== true && row.parentId == null && !raw.splitIdentity && !linkHits.get(row.id)?.length;
     const retail = ordinary && cls.categoryId !== 'fuel' && !row.confirmedFuel && !row.fuelEvidence;
-    if (ordinary && (row.pending || row.pendingPostedDuplicate)) {
-      // The observer owns this lane. The old payee/date heuristic must
-      // not reinstate a same-day pair that this source cannot prove.
-      row.cashPurchaseReplacement = row.pending && row.pendingPostedAmbiguous ? 'unresolved' : 'checked';
-      row.pendingPostedDuplicate = false;
+    if (ordinary && row.pending && row.pendingPostedAmbiguous) {
+      for (const [posted, other] of rows) {
+        if (!posted.pending && posted.pendingPostedAmbiguous && posted.date !== row.date
+            && posted.atlasAccountId === row.atlasAccountId && other.providerAccountId === raw.providerAccountId
+            && directedPlaidSettlementMate(other, raw)) {
+          row.cashPurchaseReplacement = 'unresolved';
+          row.pendingPostedDuplicate = false;
+          break;
+        }
+      }
     }
     const cents = Math.round(raw.amount * 100);
     if (typeof raw.originalName !== 'string' || !raw.originalName.trim() || !Number.isSafeInteger(cents)
@@ -7745,7 +7750,8 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
     const group = buckets.get(key) || [];
     const reliable = retail && row.id != null && idCounts.get(row.id) === 1 && !row.coverageCurrencyConflict
       && !row.pendingPostedAmbiguous && !row.contradictoryEvidence;
-    group.push({ row, raw, at: Date.parse(row.date + 'T00:00:00Z'), reliable });
+    group.push({ row, raw, at: Date.parse(row.date + 'T00:00:00Z'), reliable,
+      sameDayDuplicate: row.pendingPostedDuplicate === true });
     buckets.set(key, group);
   }
 
@@ -7759,15 +7765,26 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
         && other.raw.pendingTransactionId == null && !plaidPendingTransactionIdOf(other.raw)
         && !plaidFieldsFromMetadata(other.raw.plaidMetadata, ['pending_transaction_id', 'pendingTransactionId'])
           .some(value => value != null && value !== ''));
-      if (!posted.length) continue;
-      const competed = posted.some(final => group.some(other => other !== pending && other.row.pending
+      const competitors = posted.flatMap(final => group.filter(other => other !== pending && other.row.pending
         && other.at <= final.at && final.at - other.at <= days));
+      // A group with only same-day evidence stays on the incumbent path.
+      if (!posted.some(final => final.at > pending.at) && !competitors.some(other => other.at < pending.at)) continue;
       if (!complete || !dateOnly(window.startDate) || pending.row.date < dateOnly(window.startDate)
-          || within.length !== 2 || posted.length !== 1 || competed) {
+          || within.length !== 2 || posted.length !== 1 || competitors.length
+          || pending.sameDayDuplicate || posted[0].sameDayDuplicate) {
         pending.row.cashPurchaseReplacement = 'unresolved';
+        pending.row.pendingPostedDuplicate = false;
+        // Keep the hold conservative when the cross-date case also contains
+        // a same-day look-alike. No posted row gets paired in that group.
+        for (const final of posted) {
+          if (final.at !== pending.at) continue;
+          final.row.pendingPostedDuplicate = false;
+          final.row.cashPurchaseReplacement = 'checked';
+        }
         continue;
       }
       pending.row.pendingPostedDuplicate = true;
+      pending.row.cashPurchaseReplacement = 'checked';
       posted[0].row.pendingPostedDuplicate = true;
       posted[0].row.cashPurchaseReplacement = 'checked';
     }
