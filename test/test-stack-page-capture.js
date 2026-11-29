@@ -103,7 +103,10 @@ const MUTANTS = [
   ['the shell\'s routing turned off (as ?view=classic)', { 'stack-shell.js': ["new URLSearchParams(location.search).get('view') !== 'classic'", "new URLSearchParams(location.search).get('view') === 'stack'"] }, s => s === 'shell-off'],
   ['the shell\'s context seam removed', { 'stack-shell.js': ['StackBlocks.context = context;', ''] }, s => s === 'shell-off'],
   ['the shell\'s input step failing', { 'stack-shell.js': ['const settlement = typeof planSettlementOutcome', "throw new Error('input step'); const settlement = typeof planSettlementOutcome"] }, s => s === 'no-recommendation'],
-  ['the Credit block failing', { 'stack-credit.js': ['function cardHtml(reading) {', "function cardHtml(reading) { throw new Error('credit');"] }, s => s === 'blocks-failed'],
+  ['the Credit block failing', { 'stack-credit.js': [
+    'const t = reading.totals, view = reading.view;',
+    "throw new Error('credit'); const t = reading.totals, view = reading.view;",
+  ] }, s => s === 'blocks-failed'],
   ['the Waterfall block not registered', { 'stack-waterfall.js': ["root.StackBlocks.register('waterfall'", "root.StackBlocks.registerOff('waterfall'"] }, s => s === 'block-missing:waterfall'],
 ];
 for (const [label, edit, expectStatus] of MUTANTS) {
