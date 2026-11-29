@@ -211,6 +211,15 @@ register('pass-through-gift pass-through-reimbursement', 0.007, (b, n) => {
     payee: 'INTERAC E-TRANSFER SENT',
   });
 });
+// #1705 (Budget page truth audit, part 3 item 2): the invented kiln bill paid from the Bills account under its own
+// name and at its own amount, one or two days before or after its due date (the 12th). Frequency zero: never drawn
+// in the timeline, so no existing draw or row id moves; the runner places each once (run.js offDayBills).
+register(
+  'bill-due-early-2 bill-due-early-1 bill-due-late-1 bill-due-late-2',
+  0,
+  (b) => b.out('bills', b.t.bill, 'Utilities', { payee: 'Invented kiln' }),
+  (d, n) => Number(date(d).slice(-2)) === { 'bill-due-early-2': 10, 'bill-due-early-1': 11, 'bill-due-late-1': 13, 'bill-due-late-2': 14 }[n]
+);
 
 function build(seed, name, start) {
   const seq = Object.keys(habits).indexOf(name);

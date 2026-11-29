@@ -66,7 +66,7 @@
     }
     return out;
   }
-  function cardPeriodMovements(plan, debts, asOf, window, opts) {
+  function cardPeriodMovements(plan, debts, asOf, window, opts, captureHelocPayerDebits) {
     opts = opts || {};
     const cycle = savingsDate(window?.start) ? spendingCycle(plan, window.start) : null;
     const packet = currentPeriodActualsPacket(opts);
@@ -84,6 +84,7 @@
       balanceEvidence: opts.cardPeriodBalanceEvidence || null, overlay: opts.liveOverlay || null }, {
       date: savingsDate, cents: savingsCents, money: cardMoneyCents, addDays, skipParent: skipSplitParent,
       payingSidePayment,
+      captureHelocPayerDebits,
       // The one qualified TD "PAYMENT - THANK YOU" receipt identity (Grok Bot ruling, rule 17, 2026-11-17): a signed credit on a
       // mapped TD card. The card publication reads it for a posted card-side credit only; it never decides the payer's side.
       tdCardPaymentCredit: tx => isTdCardPaymentCredit(tx),
@@ -2636,7 +2637,7 @@
       // Grok Bot condition 3: whether the card-minimum owner counts this debit
       // is unknown, so the term is Unavailable, never summed as 0.
       if (cls.cardMinimumUnknown === true) return null;
-      const cents = savingsCents(Number(tx.amount), true);
+      const cents = savingsCents(cls.heldAmount ?? Number(tx.amount), true);
       if (cents == null) return null;
       if (!(cents > 0)) continue;
       out.cents += cents;
@@ -7805,6 +7806,7 @@
       if (tx.pendingPostedDuplicate === true && tx.id != null) {
         flagged.add(String(tx.id));
       }
+      if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement != null) continue;
       const key = spendDuplicateKey(tx);
       if (!key) continue;
       const bucket = transactionPendingState(tx) === 'pending' ? pendingByKey : postedByKey;
@@ -8679,7 +8681,7 @@
       || normalizeCategoryLabel(tx.kindHint) === 'card-payment') return true;
     return !!definiteNotedCard(tx);
   }
-  function unprovenTransferDebit(tx, cls, plan, classifyOpts, pairedToCard) {
+  function unprovenTransferDebit(tx, cls, plan, classifyOpts, pairedToCard, remainingHelocHold) {
     if (!tx || !cls || transactionPendingState(tx) !== 'posted') return null;
     if (tx.accountRole !== 'household-cash'
       || HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(tx)) === -1) return null;
@@ -8693,9 +8695,15 @@
       || (cls.kind === 'card-payment' && cls.reason === 'kind-hint' && (hint === 'payment' || hint === 'bill-payment'));
     // A payee identity contradicted by its note proves nothing (obs 4 b).
     const conflicted = cardPaymentDestinationConflict(tx);
+    if (!generic && !conflicted && cls.reason !== 'proved-payer-receipt') return null;
+    // An exact recurring-bill link already accounts for this cash debit.
+    if (txMatchesRepresentedBill(tx, classifyOpts)) return null;
+    const heldAmount = remainingHelocHold(tx);
+    if (heldAmount != null) {
+      return heldAmount > 0 ? heldOutflowResult('heloc-payment-above-minimum', { heldAmount }) : null;
+    }
     if (!generic && !conflicted) return null;
     if (cardPaymentOtherSideEvidence(tx)) return null;
-    if (txMatchesRepresentedBill(tx, classifyOpts)) return null;
     if (tx.cardMinimumOwned === true) return null;
     const nearDue = tx.nearDueBillCandidate;
     const nearDueCycle = nearDue ? spendingCycle(plan, tx.date) : null;
@@ -8721,6 +8729,60 @@
   function heldOutflowReader(plan, packet, opts, asOf) {
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
     let accepted = null;
+    const helocHoldsByPeriod = new Map();
+    const remainingHelocHold = tx => {
+      if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || payingSidePayment(tx)?.cardId !== 'heloc') return null;
+      const observedAsOf = packet.observationAsOf;
+      if (!savingsDate(tx.date) || !savingsDate(observedAsOf) || tx.date > observedAsOf) return null;
+      const cycle = spendingCycle(plan, tx.date);
+      if (!cycle) return null;
+      if (!helocHoldsByPeriod.has(cycle.start)) {
+        const billOpts = { ...classifyOpts, periodWindows: [{ ...cycle, id: cycle.start,
+          role: cycle.end < observedAsOf ? 'lookback' : 'active' }] };
+        // Read the same settlement that owns the Bills deduction. An accepted
+        // payer debit without a single eligible minimum keeps its hold.
+        billOpts.cardCoverageReuse = cardCoverageHolderFor(plan, observedAsOf, billOpts);
+        const billParts = stackBillPartContext(plan);
+        const bills = calendarBillSections(plan, observedAsOf, billOpts).bills;
+        const minima = bills.filter(row => stackBillPartOf(row, billParts)?.debtId === 'heloc');
+        const coverage = minima.length === 1 ? minima[0].minimumCoverage : null;
+        let countedCents = coverage?.source === 'Forecast.periodPayerPayments' ? savingsCents(coverage.covered) : null;
+        const payerEvidence = billOpts.cardCoverageReuse.helocPaid?.get(cycle.start);
+        const holds = new Map();
+        if (countedCents > 0 && payerEvidence) {
+          // Apply the one minimum to qualified Bills debits in posting order,
+          // retaining each uncovered portion as cash already paid.
+          const billsDebits = payerEvidence.debits.filter(row => householdCashLocationId(row) === BILLS_ACCOUNT_ID
+            && !txMatchesRepresentedBill(row, classifyOpts));
+          billsDebits.sort((a, b) => a.date.localeCompare(b.date)
+            || String(a.coverageRef || a.id).localeCompare(String(b.coverageRef || b.id)));
+          for (const debit of billsDebits) {
+            const debitCents = cardMoneyCents(debit);
+            const overlap = debit.helocRecurringBillOverlap;
+            if (overlap && debit.provedPayerReceipt?.cardId === 'heloc'
+              && !debit.pendingPostedAmbiguous && !debit.nearDueBillCandidate && !debit.linkedBillMisfit
+              && !debit.cardMinimumDisagreement && !debit.cardMinimumUnknown) {
+              const matching = bills.filter(row => row.id === overlap.id && row.date === overlap.date);
+              const bill = matching.length === 1 ? matching[0] : null;
+              // Only the ordinary Bills row's existing deduction can displace the hold.
+              if (bill?.kind === 'bill' && bill.payingAccount === BILLS_ACCOUNT_ID && bill.cardPaid !== true
+                && billInPeriodAssignedLoad(bill) && !bill.scheduledFeeAllowance && bill.status !== 'pending'
+                && (bill.settlement === 'upcoming' || bill.settlement === 'unverified')
+                && savingsCents(bill.remaining) === debitCents
+                && savingsCents(billAssignedAmount(bill, observedAsOf, billOpts)) === debitCents) {
+                holds.set(debit, 0);
+                continue;
+              }
+            }
+            const counted = Math.min(debitCents, countedCents);
+            holds.set(debit, (debitCents - counted) / 100);
+            countedCents -= counted;
+          }
+        }
+        helocHoldsByPeriod.set(cycle.start, holds);
+      }
+      return helocHoldsByPeriod.get(cycle.start).get(tx);
+    };
     const pairedToCard = tx => {
       if (!tx.coverageRef) return false;
       if (!accepted) {
@@ -8733,7 +8795,7 @@
     return (tx, cls) => {
       const base = cls || classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
       if (!base || base.kind === 'held-outflow') return base;
-      const held = unprovenTransferDebit(tx, base, plan, classifyOpts, pairedToCard);
+      const held = unprovenTransferDebit(tx, base, plan, classifyOpts, pairedToCard, remainingHelocHold);
       return held || base;
     };
   }
@@ -8786,6 +8848,12 @@
         amount: movement.amount,
         date: movement.date,
       };
+    }
+    // A native receiving leg can change an account balance without qualifying
+    // as either household income or a refund while its source is unresolved.
+    if (householdCashLocationId(tx) && tx.bankTfrReceipt === true && !competingTransferCardEvidence(tx)
+        && Number(tx.amount) < -EPSILON) {
+      return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'transfer-label' };
     }
     if (tx.isIncome === true) {
       // A debit in an income category is money leaving, never income. It is
@@ -9684,10 +9752,8 @@
     const unproven = cls.kind === 'transfer' && (cls.reason === 'transfer-label' || cls.reason === 'kind-hint');
     if (!unproven && cls.kind !== 'card-payment') return false;
     if (provenInternalMovementForTx(tx, classifyOpts || {})) return false;
-    // A pending leg of a household internal movement: the same TD reference
-    // pairing as a posted one (pairHouseholdInternalMovements), read with the
-    // pending flag set aside, so an own-account transfer is not a card payment.
-    // Its counterpart must be observable by the consumer's as-of (Atlas, #1413).
+    // A uniquely paired pending transfer does not encumber cash as a card
+    // payment. Its counterpart must be observable by this as-of (Atlas, #1413).
     if (pendingInternalMovementLeg(tx, classifyOpts, asOf)) return false;
     if (txMatchesRepresentedBill(tx, classifyOpts || {})) return false;
     return true;
@@ -9702,15 +9768,14 @@
     const key = typeof asOf === 'string' && asOf ? asOf : '';
     let byAsOf = pendingInternalMovementCache.get(packet);
     if (!byAsOf) { byAsOf = new Map(); pendingInternalMovementCache.set(packet, byAsOf); }
-    let index = byAsOf.get(key);
-    if (!index) {
+    let pairedSources = byAsOf.get(key);
+    if (!pairedSources) {
       const observable = packet.transactions.filter(row => row && typeof row.date === 'string' && row.date
         && (!key || row.date <= key));
-      index = pairHouseholdInternalMovements(observable.map(row => (row.pending === true
-        ? Object.assign({}, row, { pending: false }) : row))).byTxId;
-      byAsOf.set(key, index);
+      pairedSources = pairHouseholdInternalMovements(observable, { pendingEncumbranceOnly: true }).pairedPendingSourceIds;
+      byAsOf.set(key, pairedSources);
     }
-    return index.has(String(tx.id));
+    return pairedSources.has(String(tx.id));
   }
 
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
@@ -9840,7 +9905,7 @@
         if (state === 'pending' && tx.accountRole === 'household-cash' && amt > 0) {
           out.pendingCash = roundCent(out.pendingCash + amt);
         }
-        out.excluded.heldOutflows = roundCent((out.excluded.heldOutflows || 0) + amt);
+        out.excluded.heldOutflows = roundCent((out.excluded.heldOutflows || 0) + (cls.heldAmount ?? amt));
         out.unclassified.count += 1;
         recordHeld(tx, cls);
         continue;
@@ -12119,15 +12184,16 @@
     if (!cycle || !savingsDate(cycle.start) || !savingsDate(cycle.end) || cycle.start > asOf) return null;
     holder.helocPaid = holder.helocPaid || new Map();
     if (!holder.helocPaid.has(cycle.start)) {
+      let debits = [];
       const publication = cardPeriodMovements(plan, opts.debts, asOf, { start: cycle.start, end: cycle.end }, {
         currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null,
         liveOverlay: opts.cardLiveOverlay || null,
-      });
+      }, rows => { debits = rows; });
       const card = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row && row.id === 'heloc') : [];
-      holder.helocPaid.set(cycle.start, card.length === 1 ? card[0].payerPaid : null);
+      holder.helocPaid.set(cycle.start, { paid: card.length === 1 ? card[0].payerPaid : null, debits });
     }
-    const paid = holder.helocPaid.get(cycle.start);
+    const { paid } = holder.helocPaid.get(cycle.start);
     if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
       || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
     const paidCents = savingsCents(paid.amount);
@@ -12987,6 +13053,7 @@
   // movement is a higher bar than TFR identity: unique opposite TO/FR legs
   // of the same reference, matching amount, both household cash locations.
   const TD_INTERNAL_TRANSFER_RE = /\b([A-Z]{2}\d{3})\s+TFR-(TO|FR)\b/i;
+  const TD_BANK_TRANSFER_RE = /^([A-Z]{2}\d{3})\s+TFR-(TO|FR)(?:\s+(.+))?$/i;
   // Dale's recorded Q2 answer identifies this bank form as payment to a known
   // card. It identifies recipient class only, never an individual card/purpose.
   const TD_CARD_RECIPIENT_RE = /^\s*([A-Z]{2}\d{3})\s+TFR-TO\s+C\/C\s*$/i;
@@ -13009,12 +13076,19 @@
         && (stampedDir === 'TO' || stampedDir === 'FR')) {
       return { tfrReference: stampedRef, tfrDirection: stampedDir };
     }
-    const match = TD_INTERNAL_TRANSFER_RE.exec(txTypeIdentityBlob(tx));
+    const original = [tx.original_name, tx.originalName]
+      .find(value => typeof value === 'string' && value.trim() !== '');
+    const match = original ? bankTdTransferDescriptor(original)
+      : Object.hasOwn(tx, 'tfrReference') ? null : TD_INTERNAL_TRANSFER_RE.exec(txTypeIdentityBlob(tx));
     if (!match) return null;
     return {
       tfrReference: match[1].toUpperCase(),
       tfrDirection: match[2].toUpperCase(),
     };
+  }
+
+  function bankTdTransferDescriptor(original) {
+    return typeof original === 'string' ? TD_BANK_TRANSFER_RE.exec(original.trim()) : null;
   }
 
   function isInternalTransferIdentity(tx) {
@@ -13087,7 +13161,7 @@
   const CARD_PAYMENT_NOTE_IDS = new Set(Object.values(CARD_PAYMENT_NOTE_CARDS));
   // The paying side alone also reads the HELOC (Dale, #821 7161929211: "It can be counted when it leaves the bills account";
   // Grok Bot, rule 17, Plan #6: Grok notes each HELOC payment leaving Bills with the line `card payment: HELOC`, Dale-confirmed).
-  // The card table above stays the spend cards': Budget's held-transfer rule and the card-coverage pairing are unchanged.
+  // The table above is for spend-card coverage. The HELOC hold reads the paying-side publication.
   const PAYING_SIDE_NOTE_CARDS = Object.freeze({ ...CARD_PAYMENT_NOTE_CARDS, 'heloc': 'heloc' });
   const PAYING_SIDE_NOTE_IDS = new Set(Object.values(PAYING_SIDE_NOTE_CARDS));
   // Card coverage's note path is for TD "TFR-TO C/C" transfers, which pay a TD
@@ -13308,6 +13382,13 @@
     return /^\s*[A-Z]{2}\d{3}\s+TFR-(?:TO|FR)\s+C\/C\s*$/i.test(txBankDescriptor(tx));
   }
 
+  function competingTransferCardEvidence(tx) {
+    // The paying-side credit reader already names the explicit card signals.
+    // The matched payer receipt and owned minimum can also survive a rename.
+    return incomingCardReversalIdentity(tx) || !!provedPayerReceiptMatches(tx) || tx.cardMinimumOwned === true
+      || (typeof tx.minimumCategoryDebt === 'string' && tx.minimumCategoryDebt !== '');
+  }
+
   function householdCashLocationId(tx) {
     if (!tx) return null;
     if (tx.accountRole === 'household-external' || tx.accountRole === 'unmapped') {
@@ -13321,62 +13402,190 @@
     return null;
   }
 
-  function pairHouseholdInternalMovements(transactions) {
+  function pairHouseholdInternalMovements(transactions, { originalLegs, pendingEncumbranceOnly = false } = {}) {
     const groups = new Map();
+    const pendingNonCashReceipts = new Set();
+    const identityCounts = new Map();
     for (const tx of transactions || []) {
-      if (!tx || tx.pending === true) continue;
-      if (isTdCardPaymentIdentity(tx)) continue;
+      if (tx?.id != null) {
+        const id = String(tx.id);
+        identityCounts.set(id, (identityCounts.get(id) || 0) + 1);
+      }
+    }
+    for (const tx of transactions || []) {
+      if (!tx) continue;
       if (tx.id == null || tx.id === '') continue;
-      const loc = householdCashLocationId(tx);
-      if (!loc) continue;
       const parsed = parseTdInternalTransferIdentity(tx);
       if (!parsed) continue;
+      const loc = householdCashLocationId(tx);
+      const date = financialDate(tx.date);
+      if (!date || (!loc && parsed.tfrDirection !== 'FR')) continue;
       const amt = Number(tx.amount);
-      if (!isFinite(amt) || amt === 0) continue;
-      if (parsed.tfrDirection === 'TO' && !(amt > EPSILON)) continue;
-      if (parsed.tfrDirection === 'FR' && !(amt < -EPSILON)) continue;
-      const list = groups.get(parsed.tfrReference) || [];
-      list.push({ tx, loc, parsed, amt });
-      groups.set(parsed.tfrReference, list);
+      const currency = typeof tx.currency === 'string' ? tx.currency.toLowerCase() : null;
+      const unambiguousLeg = identityCounts.get(String(tx.id)) === 1
+        && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
+        && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null
+        && savingsCents(tx.amount, true) != null;
+      const key = parsed.tfrReference + '@' + date;
+      // A pending bank receipt can contradict a cash destination without
+      // becoming a posted pairing candidate.
+      if (tx.pending === true && !loc) {
+        if (tx.savingsPostingEvidence === 'pending' && tx.bankTfrReceipt === true
+            && currency === 'cad' && unambiguousLeg && amt < -EPSILON) {
+          pendingNonCashReceipts.add(key);
+        }
+        continue;
+      }
+      if (tx.pending === true && !pendingEncumbranceOnly && parsed.tfrDirection !== 'FR') continue;
+      const explicitlyPosted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
+      // Older packets had the explicit pending flag alone.
+      // A present posting field owns the decision even when it is unknown.
+      const hasPostingEvidence = Object.hasOwn(tx, 'savingsPostingEvidence');
+      const posted = explicitlyPosted || tx.pending === false && !hasPostingEvidence;
+      const observedPending = tx.pending === true && (tx.savingsPostingEvidence === 'pending' || !hasPostingEvidence);
+      const admissible = unambiguousLeg
+        && [tx.atlasAccountId, tx.accountId, tx.account].every(id => !id || id === loc)
+        && (tx.currency == null || currency === 'cad')
+        && !tx.representedBill && !isTdCardPaymentIdentity(tx) && !competingTransferCardEvidence(tx)
+        && (parsed.tfrDirection === 'TO' ? amt > EPSILON : amt < -EPSILON);
+      const unsettledCashReceipt = loc && admissible && tx.bankTfrReceipt === true && currency === 'cad'
+        && (observedPending || tx.savingsPostingEvidence === 'unknown');
+      const list = groups.get(key) || [];
+      list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted, observedPending, unsettledCashReceipt });
+      groups.set(key, list);
     }
     const movements = [];
     const byTxId = new Map();
-    groups.forEach((legs, tfrReference) => {
-      if (!legs || legs.length !== 2) return;
-      const left = legs[0];
-      const right = legs[1];
-      if (left.parsed.tfrDirection === right.parsed.tfrDirection) return;
-      if (left.loc === right.loc) return;
-      if (roundCent(Math.abs(left.amt)) !== roundCent(Math.abs(right.amt))) return;
-      if (String(left.tx.id) === String(right.tx.id)) return;
-      const source = left.parsed.tfrDirection === 'TO' ? left : right;
-      const dest = left.parsed.tfrDirection === 'FR' ? left : right;
-      if (source === dest) return;
-      const amount = roundCent(Math.abs(source.amt));
+    const contradictedSources = new Set();
+    const pairedPendingSourceIds = new Set();
+    const transferCounterparty = leg => leg.tx.tfrCounterpartyAccountId || null;
+    function recordInternalMovement(source, dest, destinationAccountId) {
       const movement = {
-        amount,
-        date: source.tx.date || dest.tx.date || null,
-        sourceDate: source.tx.date || null,
-        destinationDate: dest.tx.date || null,
+        amount: roundCent(source.amt),
+        date: source.date,
+        sourceDate: source.date,
+        destinationDate: dest?.date ?? null,
         sourceAccountId: source.loc,
-        destinationAccountId: dest.loc,
+        destinationAccountId,
         sourceTransactionId: String(source.tx.id),
-        destinationTransactionId: String(dest.tx.id),
-        tfrReference,
+        destinationTransactionId: dest ? String(dest.tx.id) : null,
+        tfrReference: source.parsed.tfrReference,
         householdIncome: 0,
         householdConsumption: 0,
-        householdAssetDelta: 0,
+        householdAssetDelta: dest ? 0 : null,
         provenance: {
-          evidence: 'td-tfr-reference-pair',
+          evidence: dest ? 'td-tfr-reference-pair' : 'td-tfr-known-destination',
           calculator: 'Forecast',
           source: 'Forecast.householdInternalMovements',
         },
       };
       movements.push(movement);
       byTxId.set(String(source.tx.id), { movement, role: 'source' });
-      byTxId.set(String(dest.tx.id), { movement, role: 'destination' });
+      if (dest) byTxId.set(String(dest.tx.id), { movement, role: 'destination' });
+    }
+    groups.forEach((legs, key) => {
+      const sources = legs.filter(leg => leg.parsed.tfrDirection === 'TO');
+      const receiptLegs = legs.filter(leg => leg.parsed.tfrDirection === 'FR');
+      const receipts = pendingEncumbranceOnly ? receiptLegs : receiptLegs.filter(leg => leg.tx.pending !== true);
+      // Keep non-cash receipts long enough to identify a contradiction. A
+      // same-reference, same-day receipt with no qualified cash location
+      // can never establish or confirm a cash destination.
+      if (pendingNonCashReceipts.has(key) || receipts.some(receipt => !receipt.loc)) {
+        for (const source of sources) {
+          if (source.explicitlyPosted) contradictedSources.add(String(source.tx.id));
+        }
+        return;
+      }
+      const compatibleReceipt = (source, receipt) => source.loc !== receipt.loc
+        && (!transferCounterparty(source) || transferCounterparty(source) === receipt.loc)
+        && (!transferCounterparty(receipt) || transferCounterparty(receipt) === source.loc);
+      for (const source of sources) {
+        if (!source.admissible || !(pendingEncumbranceOnly ? source.observedPending : source.posted)
+            || sources.some(other => other !== source && other.loc === source.loc)) continue;
+        const destination = transferCounterparty(source);
+        const candidates = receipts.filter(receipt => compatibleReceipt(source, receipt));
+        const dest = candidates.length === 1 ? candidates[0] : null;
+        const sendingAccount = dest && transferCounterparty(dest);
+        const uniqueMatch = dest?.admissible && (sources.length === 1 || sendingAccount === source.loc)
+          && sources.filter(other => compatibleReceipt(other, dest)).length === 1
+          && savingsCents(source.amt, true) === -savingsCents(dest.amt, true);
+        if (pendingEncumbranceOnly) {
+          // Encumbrance reads identity from both legs without recording a
+          // movement. A learned destination alone cannot exempt the debit.
+          if (uniqueMatch && sources.length === 1 && receipts.length === 1 && (dest.observedPending || dest.posted)) {
+            pairedPendingSourceIds.add(String(source.tx.id));
+          }
+          continue;
+        }
+        const canTeach = !originalLegs || source.explicitlyPosted && dest?.explicitlyPosted
+          && originalLegs.has(source.tx) && originalLegs.has(dest.tx);
+        const typedReceipt = dest?.explicitlyPosted && dest.tx.bankTfrReceipt === true;
+        if (uniqueMatch && canTeach && dest.posted
+            && ((!destination && !sendingAccount) || source.explicitlyPosted && typedReceipt)) {
+          recordInternalMovement(source, dest, dest.loc);
+        } else if (!originalLegs && source.explicitlyPosted && !source.tx.outgoingETransferIdentity
+            && source.tx.currency?.toLowerCase() === 'cad' && destination && source.loc !== destination
+            && (receipts.length === 0 || uniqueMatch && !typedReceipt)
+            && householdCashLocationId({ atlasAccountId: destination, accountRole: 'household-reserve' })) {
+          // Unsettled receipts can disprove the inference without joining the
+          // posted pair or teaching a destination. Check before filtering by
+          // account so a contrary or second receipt cannot disappear.
+          const sourceCents = savingsCents(source.amt, true);
+          const plausible = receiptLegs.filter(receipt => receipt.unsettledCashReceipt
+            && -savingsCents(receipt.amt, true) === sourceCents);
+          if (!plausible.length || plausible.length === 1 && plausible[0].loc === destination) {
+            recordInternalMovement(source, null, destination);
+          }
+        }
+      }
     });
-    return { movements, byTxId };
+    return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
+  }
+
+  // Resolve original bank suffixes before the observer strips transaction
+  // text. The suffix is never stored in the packet. An earlier pair teaches
+  // the mapping and any conflicting pair in the observation invalidates it.
+  function observeTdTransferCounterparties(transactions, originalDescriptors) {
+    const descriptors = new Map();
+    const originalLegs = new Set();
+    for (const tx of transactions) {
+      const match = bankTdTransferDescriptor(originalDescriptors.get(tx));
+      const native = match && match[1].toUpperCase() === tx.tfrReference
+        && match[2].toUpperCase() === tx.tfrDirection && !tx.outgoingETransferIdentity;
+      if (!native) continue;
+      originalLegs.add(tx);
+      const id = String(tx.id);
+      // Learn a literal account suffix. Generic labels such as SAVINGS,
+      // ACCT, CHQ, LOC and CC carry no account-specific ending digits.
+      const suffix = native && match[3];
+      if (suffix && /^(?=.{3,24}$)[A-Z0-9.*-]*\d{3}$/i.test(suffix)) {
+        descriptors.set(id, suffix.toUpperCase());
+      }
+    }
+    const suffixes = new Map();
+    const learn = (suffix, accountId, date) => {
+      if (!suffix) return;
+      const prior = suffixes.get(suffix);
+      if (!prior || prior.accountId !== accountId) {
+        suffixes.set(suffix, { accountId: prior ? null : accountId, date });
+      } else if (date < prior.date) prior.date = date;
+    };
+    // Preserve all candidates, including display-only descriptions. Only
+    // the pair left after uniqueness can qualify as original bank evidence.
+    const { movements, contradictedSources } = pairHouseholdInternalMovements(transactions, { originalLegs });
+    for (const pair of movements) {
+      learn(descriptors.get(pair.sourceTransactionId), pair.destinationAccountId, pair.date);
+      learn(descriptors.get(pair.destinationTransactionId), pair.sourceAccountId, pair.date);
+    }
+    for (const id of contradictedSources) suffixes.delete(descriptors.get(id));
+    const counterparties = new Map();
+    for (const leg of originalLegs) {
+      if (!householdCashLocationId(leg) || leg.pending || leg.savingsPostingEvidence !== 'posted' || leg.representedBill
+          || competingTransferCardEvidence(leg)) continue;
+      const known = suffixes.get(descriptors.get(String(leg.id)));
+      if (known?.accountId && known.date < leg.date) counterparties.set(leg.id, known.accountId);
+    }
+    return counterparties;
   }
 
   function householdInternalMovementIndex(opts) {
@@ -15432,6 +15641,7 @@
     const confirmedGrocery = isConfirmedGroceryMerchant(tx);
     const amandaAmazonTravelVisa = amazonMerchant && isTravelVisaAccount(tx);
     const parsedTfr = parseTdInternalTransferIdentity(tx);
+    const bankTfr = bankTdTransferDescriptor(tx.original_name ?? tx.originalName);
     const internalTransferIdentity = isInternalTransferIdentity(tx);
     const card = derivedCardFlags(tx);
     const paymentNote = cardPaymentNoteEvidence(tx);
@@ -15465,6 +15675,8 @@
       cashWithdrawalIdentity,
       tfrReference: parsedTfr ? parsedTfr.tfrReference : null,
       tfrDirection: parsedTfr ? parsedTfr.tfrDirection : null,
+      ...(bankTfr?.[2].toUpperCase() === 'FR' && parsedTfr?.tfrDirection === 'FR'
+        && bankTfr[1].toUpperCase() === parsedTfr.tfrReference ? { bankTfrReceipt: true } : {}),
       personalOwner: daleGuiltFreeMerchant ? 'dale'
         : (amandaAmazonTravelVisa ? 'amanda' : personalSpendOwner(tx)),
     };
@@ -15690,6 +15902,7 @@
     // amount and merchant) stays listed with a possible-duplicate warning.
     // A distinct authorization can contribute to estimated spending.
     const possibleDuplicateCategories = new Set();
+    const unresolvedCashReplacementCategories = new Set();
     // The plan itself is unchanged, so its trust stays as published.
     const possibleDuplicateTrust = { trust: 'estimated', plannedTrust: 'calculated', estimateReason: 'possible-duplicate' };
     const packet = currentPeriodActualsPacket(opts);
@@ -15716,6 +15929,13 @@
       for (const { tx, cls, amount: amt } of householdBudgetSupportingRows(plan, packet, windowStart, through,
         Object.assign({}, opts, { categoryRefunds: true }))) {
         const catId = cls.atlasRow || cls.categoryId;
+        if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
+          const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
+          if (rowId) {
+            withheldCategories.add(rowId);
+            unresolvedCashReplacementCategories.add(rowId);
+          }
+        }
         const isDuplicate = tx.id != null && duplicateIds.has(String(tx.id));
         const pendingAmountEstimated = actualsReady && !withheldCategories.has(catId)
           && tx.id != null && pendingEstimateIds.has(String(tx.id));
@@ -15768,7 +15988,9 @@
         if (!isFinite(amount) || !(amount > 0)) continue;
         const cls = heldOf(tx);
         if (cls.kind !== 'held-outflow') continue;
-        heldOutflowRows.push(reconTxFrom(tx, cls));
+        const row = reconTxFrom(tx, cls);
+        row.amount = cls.heldAmount ?? row.amount;
+        heldOutflowRows.push(row);
       }
     }
     // LEDGER A item 3: posted refunds the ledger does not link to a purchase.
@@ -15870,7 +16092,8 @@
         overspend,
         hold,
         projected: role === 'future',
-        ...(withheld ? { withheldReason: 'dropped-row' } : {}),
+        ...(withheld ? { withheldReason: unresolvedCashReplacementCategories.has(id)
+          ? 'pending-replacement-unresolved' : 'dropped-row' } : {}),
         // A carried budget keeps its plan estimated even when Spent is a
         // possible duplicate too: both amounts stay marked (spentTrust), and
         // the plan is never upgraded to calculated.
@@ -15895,13 +16118,14 @@
     // after its posted mate classifies into a named row. That pending stays
     // recon-visible at $0 confirmed spent rather than disappearing.
     const otherTarget = cycleResolved ? otherSpendPayPeriodTarget(plan, windowStart) : null;
+    const otherReplacementUnresolved = withheldCategories.has(OTHER_SPENDING_ID);
     if (otherWithheldReason) {
       items.push({
         id: OTHER_SPENDING_ID,
         label: 'Other spending',
         note: 'Not yet assigned to a budget category',
         monthly: null, plannedPayday: null, planned: null,
-        spent: actualsReady ? confirmationSpent : null,
+        spent: actualsReady && !otherReplacementUnresolved ? confirmationSpent : null,
         remaining: null, overspend: null, hold: null,
         targetEffectiveFrom: null,
         withheldReason: otherWithheldReason,
@@ -15916,13 +16140,13 @@
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
     } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null) {
-      const observed = actualsReady ? confirmationSpent : null;
+      const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
         && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true);
       const targetKnown = otherTarget != null;
+      const knownOther = observed ?? (coverageLost || otherReplacementUnresolved ? confirmationSpent : 0);
       const otherHold = lookback ? roundCent(observed || 0) : targetKnown
-        ? roundCent(Math.max(otherTarget, observed != null ? observed : (coverageLost ? confirmationSpent : 0)))
-        : roundCent(observed != null ? observed : (coverageLost ? confirmationSpent : 0));
+        ? roundCent(Math.max(otherTarget, knownOther)) : roundCent(knownOther);
       items.push({
         id: OTHER_SPENDING_ID,
         label: 'Other spending',
@@ -15938,6 +16162,7 @@
         hold: otherHold,
         targetEffectiveFrom: targetKnown ? byId.get(OTHER_SPEND_ID).targetEffectiveFrom : null,
         ...(role === 'future' && targetKnown ? { confidence: 'estimated', trust: 'estimated' } : {}),
+        ...(otherReplacementUnresolved ? { withheldReason: 'pending-replacement-unresolved' } : {}),
         ...(otherPossibleDuplicate ? possibleDuplicateTrust : {}),
         needsConfirmation: true,
         otherSpending: true,
@@ -25387,7 +25612,8 @@
             if (!operating || tx.date < s1RiskWindow.start) continue;
             if (tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
                 || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence
-                || isInternalHouseholdTransfer(tx) && !movements.byTxId.has(String(tx.id))) return null;
+                || isInternalHouseholdTransfer(tx)
+                  && !movements.byTxId.get(String(tx.id))?.movement.destinationTransactionId) return null;
             // A qualified split parent is counted through its children,
             // never in addition to them (the incumbent packet-scoped rule,
             // as in postedAccountMovements and the daily-funding bridge).
@@ -32879,7 +33105,7 @@
   const Forecast = { earlyReceiptLegMembership, earlyReceiptOpeningSeed, earlyReceiptSweptSeed, cardPaymentNoteDestination, cardPaymentDestinationConflict, cardNotePaymentReceipts, periodBankCheck, billPaymentState, fixedBillPartialPayment, billPaymentHistorySummary, savingsLinkTarget, savingsItemLedger, billsAccountPeriodBalance, minimumCategoryAllocationConflict, incomeReconciliationState, cardMinimumState, cardMinimumOwnedDebits, scheduledAmountState, cardMinimumReceiptIdentity, obligationOccurrences, obligationAmountScheduleSelect, debtPrincipalShareFor, statementOccurrenceDate, statementOccurrenceIdentity, statementPaymentsReflectedThrough, representedOccurrence, savingsInventory, savingsFundingTimeline, savingsDailyFunding, savingsEarmarksState, HOUSEHOLD_TIMEZONE, financialDate, cardBalanceFreshness, withCardBalanceFreshness, addDays, diffDays, businessDaysAfter, occurrences, commitmentSettledOn, commitmentSettledBy, commitmentCashDate, scheduledInputState, billNeedsDate, billIsHouseholdObligation, billAffectsJointCash, isCardPaidBill, carriedOnceJointCashOutflow, prepaidJointCashOutflow, prepaidIncomeOccurrence, liveOperatingPlanUnavailable, budgetAsOf, budgetKnobInputs, budgetRecommendInputs, budgetTrajectoryInputs, budgetBreakdownInputs, representedEventEffectiveBy, expandEvents, simulate, establishPaydaySnapshot, paydayBoundaryAccountObservation, postedAccountMovements, prePaydayBillsAccountCash,
     cardPeriodMovements, payingSidePayment, carriedPayerReceipt, nextProvedPayerReceipts, stackCardSummary, stackCreditLines, stackCreditBreakdown, pendingHoldReleases, cardActivityForDisplay, heldCardLineCoversPayerGap,
     knowledgeHorizon, viewRange, commitmentNeed, fundingSequence, majorPlans, planSpendPaydayFunding, savingsFundingPublication, budgetPeriodProgress, plannedDebt, debtPriority, paydayAllocation,
-    classifyCurrentPeriodTransaction, bankFeedFreshness, householdInternalMovements, paydayPeriodOrigin, currentPeriodObligationStates, currentPeriodAction,
+    classifyCurrentPeriodTransaction, bankFeedFreshness, householdInternalMovements, observeTdTransferCounterparties, paydayPeriodOrigin, currentPeriodObligationStates, currentPeriodAction,
     spendingCycle, incomeReceivedAmount, calendarIncomeContribution,
     recommendWeekly, recommend, incomeDeadline, amandaHouseholdIncomeDeadline, counterfactuals,
     budgetBreakdown, monthlyFromWeekly, withLunchMoneyBudgets, lunchMoneyTargetCarried, LUNCH_MONEY_BUDGET_CARRIED,

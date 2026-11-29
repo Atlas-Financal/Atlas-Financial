@@ -1833,14 +1833,17 @@ function ruleLunchMoneyItemNames(rule) {
 // Grok Bot's note can only be appended to, so a later "bill not verified" line withdraws an earlier "bill verified":
 // the LAST marker line decides (Grok Bot, Plan #6 thread, after ts 1795212883.667279).
 const BILL_VERIFIED_LINE = /^bill (not )?verified(?:$| - | \()/;
-function billVerifiedMarker(notes) {
-  if (typeof notes !== 'string') return false;
-  let verified = false;
+function lastBillVerification(notes) {
+  if (typeof notes !== 'string') return null;
+  let verified = null;
   for (const line of notes.split(/\r\n|\r|\n/)) {
     const m = BILL_VERIFIED_LINE.exec(line);
     if (m) verified = m[1] === undefined;
   }
   return verified;
+}
+function billVerifiedMarker(notes) {
+  return lastBillVerification(notes) === true;
 }
 
 function noteItemNames(notes) {
@@ -1876,8 +1879,11 @@ function billPaidNoteNames(notes) {
 // Fail closed: only a complete read with no pagination doubt; a row listed twice under one item, or under two items,
 // is no tie; a pending row is never tied from the item side (its tie is the note line alone).
 const LM_FOUND_ITEM = new WeakMap();
+// A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
+// the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
+const LM_FOUND_AMBIGUOUS = new WeakSet();
 function stampRecurringFoundTransactions(transactions, rawRecurring) {
-  for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_FOUND_ITEM.delete(tx);
+  for (const tx of transactions || []) if (tx && typeof tx === 'object') { LM_FOUND_ITEM.delete(tx); LM_FOUND_AMBIGUOUS.delete(tx); }
   const read = rawRecurring && rawRecurring.status === 'read' ? rawRecurring.read : null;
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const owners = new Map();
@@ -1897,6 +1903,7 @@ function stampRecurringFoundTransactions(transactions, rawRecurring) {
     if (!tx || typeof tx !== 'object' || tx.pending === true || tx.providerTransactionId == null) continue;
     const itemId = owners.get(String(tx.providerTransactionId));
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
+    else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
   }
 }
 // A pending row is tied only by the note line (lead 13 on Grok Bot's 10:13 MST finding): no recurring-match path is
@@ -2161,10 +2168,11 @@ function claimProvedPayerReceipts(transactions, proofs, accountMap, plan) {
 
 // Pending-bill disclosure and replacement inheritance can find an identity
 // here. Only a posted receipt can settle it.
-function transactionIdentityEvidence(tx, rule, previouslyProvedPayee = false) {
+function transactionIdentityEvidence(tx, rule, previouslyProvedPayee = false, readRetainedRecurring = false) {
   if (!tx || !rule) return null;
-  // A proved payer receipt is that card payment, not a bill, whatever the new category says.
-  if (provedPayerReceiptClaims.has(tx)) return null;
+  // Settlement respects the payer claim. The cash overlap probe can read an explicit recurring link.
+  const payerClaimed = provedPayerReceiptClaims.has(tx);
+  if (payerClaimed && !readRetainedRecurring) return null;
   // A near-amount-and-payday rule is matched only by nearPaydaySalaryHits.
   if (rule.settlesWhen === SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY) return null;
   // An explicit posting qualifier also constrains candidate-only paths.
@@ -2181,6 +2189,7 @@ function transactionIdentityEvidence(tx, rule, previouslyProvedPayee = false) {
   const itemNames = ruleLunchMoneyItemNames(rule);
   const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
   if (recurringIds.length && linkedTo && recurringIds.includes(linkedTo)) return 'recurring';
+  if (payerClaimed) return null;
   const items = noteItemNames(tx.notes);
   // Matched even when the row's recurring link names another bill: the two
   // deliberate links then disagree and neither wins (To confirm).
@@ -3270,11 +3279,101 @@ function cardMinimumNeedsConfirmation(plan, eventId, accountMap) {
 // exact-scheduled-amount, two-leg-sum, schedule trust) keep them, and an
 // occurrence with no positive scheduled amount has nothing to compare.
 const BILL_IDENTITY_AMOUNT_SHARE = 1.5;
-function billDebitAmountConsistent(rule, amount, scheduledAmount, tx, date) {
+// `admission` ({ tx, plan, mapping }) is passed only where a posted debit is linked to its one occurrence
+// (representedEventHitGroups). Every other caller (the pending and off-day to-confirm candidates, Lunch Money's item
+// pairing, the identity hits other paths use, the linked-bill diagnostic) passes none and keeps the bound unchanged.
+function billDebitAmountConsistent(rule, amount, scheduledAmount, admission) {
+  if (billDebitWithinRange(rule, amount, scheduledAmount)) return true;
+  return !!admission && aboveRangeTiedBillDebit(rule, admission.tx, admission.plan, admission.mapping);
+}
+function billDebitWithinRange(rule, amount, scheduledAmount) {
   if (!rule || rule.direction !== 'debit' || rule.settlesWhen || rule.transactionKind === 'transfer') return true;
   const need = Math.abs(Number(scheduledAmount));
   if (!(Number.isFinite(need) && need > 0)) return true;
   return Number.isFinite(amount) && Math.abs(amount) <= need * BILL_IDENTITY_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON;
+}
+// Count a bill and its bank debit once (OD-071 rank 1, #1698; Dale, #821 7250055833; Grok Bot, rule 17, Plan #6
+// thread, ts 1795922955.712329). A debit above the bound is not this bill on its payee alone: it could be a catch-up,
+// two periods or another charge, so Grok Bot identifies it first. That identification is Grok Bot's deliberate note
+// line on the row itself, the exact "bill paid: <item name>" naming this bill's item (billPaidNoteNames). Lunch Money's
+// automatic recurring match alone does not lift the bound (the served-price contract, #1510 review 7073788253, is
+// unchanged). Then the one posted debit links to its one occurrence like any other, so the bill and the debit count
+// once: the occurrence takes the posted amount, the excess above the plan stays in it (never suppressed), and the
+// debit leaves Other spending. It never settles more than that one occurrence (the link's uniqueness is unchanged;
+// beside any other candidate it is dropped, representedEventHitGroups), and it never invents Paid: the link carries no
+// paidTie (representedActuals), so the row reads "payment not confirmed" with no check until the exact "bill verified"
+// line is on the payment.
+// Never: a pending row (its deduction stands until it posts; a pending row that drops off restores nothing it took), a
+// non-bill rule (card minimum, mortgage, other obligation), a transfer or schedule rule, a row whose own recurring link
+// names another item, an own-account transfer, an outgoing e-transfer, a card payment, a refund or credit. The display
+// payee, category, recurring match or amount alone never admit it.
+function aboveRangeTiedBillDebit(rule, tx, plan, mapping) {
+  if (!tx || typeof tx !== 'object' || tx.pending === true) return false;
+  if (!rule || rule.direction !== 'debit' || rule.settlesWhen || rule.transactionKind) return false;
+  if (!(plan && Array.isArray(plan.bills) && plan.bills.some(bill => bill && bill.id === rule.eventId))) return false;
+  const amount = lunchMoneyDebitAmount(tx.amount);
+  if (!(Number.isFinite(amount) && amount > 0) || tx.isIncome === true) return false;
+  const noted = billPaidNoteNames(tx.notes || tx.note);
+  if (!(noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]))) return false;
+  if (aboveRangeIdentityConflict(rule, tx)) return false;
+  if (transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)) return false;
+  // The observer's own card-payment and own-account-transfer readings (the same flags the served row carries).
+  const input = currentPeriodTransactionFlagInput(tx, mapping, amount, tx.tags);
+  if (['payment', 'card-payment', 'transfer'].includes(input.kindHint)) return false;
+  const flags = Forecast.classifyCurrentPeriodTransaction.derivedFlags({
+    ...input,
+    categoryId: tx.categoryId,
+    recurringId: tx.recurringId,
+  }, plan);
+  return flags.cardPaymentIdentity !== true && flags.tdCardPaymentIdentity !== true
+    && !flags.cardPaymentNoteDestination && !payeeCardDestination(tx, mapping, flags)
+    && flags.internalTransferIdentity !== true;
+}
+// Any ledger identity on the row that names something other than this bill (ChatGPT (Atlas) P1 on #1740 7251085887):
+// the row's own recurring link or the recurring item that lists it (foundTransactions, LM_FOUND_ITEM) naming another
+// item, a complete read listing it ambiguously (LM_FOUND_AMBIGUOUS: under two items, or twice under one), a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
+// "bill paid:" name), or a category another rule claims as its single-bill category. Above the range the note alone
+// identifies the bill, so any disagreement fails closed and the row stays on the incumbent path (the bound applies).
+function aboveRangeIdentityConflict(rule, tx) {
+  const recurringIds = ruleLunchMoneyRecurringIds(rule);
+  const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+  if (linkedTo && !recurringIds.includes(linkedTo)) return true;
+  if (LM_FOUND_AMBIGUOUS.has(tx)) return true;
+  const foundUnder = LM_FOUND_ITEM.get(tx);
+  if (foundUnder && !recurringIds.includes(String(foundUnder))) return true;
+  const notes = typeof (tx.notes || tx.note) === 'string' ? (tx.notes || tx.note) : '';
+  const itemParts = notes.split(/[;\r\n]+/).map(part => part.trim())
+    .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
+    .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
+  const names = new Set(itemParts.concat(billPaidNoteNames(notes)).filter(Boolean));
+  const own = ruleLunchMoneyItemNames(rule);
+  if ([...names].some(name => !own.includes(name))) return true;
+  const categoryId = tx.categoryId == null ? '' : String(tx.categoryId).trim();
+  return categoryClaimedElsewhere(rule, categoryId);
+}
+// Whether every linked row of an occurrence is within the bound, so its bill-paid tie may stand (representedActuals).
+function occurrenceWithinBillRange(eventId, date, providerIds, collapsed, plan, identityRules) {
+  const rule = (Array.isArray(identityRules) ? identityRules : []).find(item => item && item.eventId === eventId);
+  const scheduled = scheduledOccurrence(plan, eventId, date);
+  if (!rule || scheduled.length !== 1) return true;
+  return providerIds.every(id => (collapsed || []).filter(tx => tx && String(tx.providerTransactionId) === String(id))
+    .every(tx => billDebitWithinRange(rule, lunchMoneyDebitAmount(tx.amount), scheduled[0].amount)));
+}
+
+// Outgoing e-transfer descriptor identity (Atlas decision, 2026-10-12):
+// computed from tx.originalName alone — never tx.payee, never the
+// originalMerchant fallback (which falls back to payee), never a
+// Payment/Transfer category inference. Normalized as trim + collapse
+// whitespace + uppercase, anchored at the start: 'SEND E-TFR' followed by
+// end-of-string or a non-alphanumeric boundary, so SEND E-TFRXYZ and
+// SEND E-TFR2 do not qualify. SEND E-TFR FEE is a fee, not a transfer
+// (the scripts/interac.js precedent), and is excluded. Boolean only —
+// the raw descriptor is never retained.
+function outgoingETransferDescriptorIdentity(originalName) {
+  const name = typeof originalName === 'string'
+    ? originalName.trim().replace(/\s+/g, ' ').toUpperCase() : '';
+  return /^SEND E-TFR(?=$|[^A-Z0-9])/.test(name)
+    && !/^SEND E-TFR FEE(?=$|[^A-Z0-9])/.test(name);
 }
 
 function collectIdentityHits(tx, input, rules, payeeRulesByHit) {
@@ -3312,7 +3411,7 @@ function collectIdentityHits(tx, input, rules, payeeRulesByHit) {
           continue;
         }
       }
-      if (!billDebitAmountConsistent(rule, amount, scheduled[0].amount, tx, scheduledDate)) continue;
+      if (!billDebitAmountConsistent(rule, amount, scheduled[0].amount)) continue;
       if (rule.transactionKind === 'transfer') {
         const counterpartCount = countTransferCounterparts(tx, rule, input, amount);
         if (counterpartCount !== 1) continue;
@@ -3889,7 +3988,7 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
 
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
-  const empty = { unique: [], ambiguous: [], postedBillReceipts: [] };
+  const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [] };
   if (input.transactionWindow && input.transactionWindow.complete === false) {
     diagnostic?.window(false, 'WINDOW_INCOMPLETE');
     return empty;
@@ -3912,6 +4011,8 @@ function representedEventHitGroups(input) {
   const receiptByHit = new WeakMap();
   const eventHits = new Map();
   const counterpartAmbiguous = new Map();
+  const retainedBillHits = new Map();
+  const window = input.transactionWindow;
   for (const hit of nearPaydaySalaryHits(input, rules).concat(salaryReceiptTransferHits(input, rules))) {
     const key = hit.id + '@' + hit.date;
     const list = eventHits.get(key) || [];
@@ -3934,6 +4035,16 @@ function representedEventHitGroups(input) {
     if (!mapping || !mapping.canonical || !mapping.canonical.id) continue;
     const amount = lunchMoneyDebitAmount(tx.amount);
     const uniquePosted = postedIdCount.get(String(tx.providerTransactionId)) === 1;
+    const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+    const foundItem = LM_FOUND_ITEM.get(tx);
+    const readRetainedRecurring = linkedTo && input.captureRetainedBillOverlaps === true && provedPayerReceiptClaims.has(tx)
+      && window?.complete === true && tx.date >= window.startDate && tx.date <= window.endDate
+      && mapping.canonical.id === 'chequing-a' && atlasAccountRole(mapping) === 'household-cash'
+      && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed && amount > 0;
+    const unambiguousDebit = readRetainedRecurring && uniquePosted
+      && !tx.isGroup && tx.parentId == null && !tx.pendingPostedAmbiguous && !tx.pendingReplacementHit
+      && !noteItemNames(tx.notes).length && !LM_FOUND_AMBIGUOUS.has(tx)
+      && (!foundItem || foundItem === linkedTo);
     const receipt = payeeOnlyRules.size && uniquePosted && priorReceipts.size
       ? postedBillReceiptKey(tx, input.transactionWindow, mapping, input.plan, priorReceipts) : null;
     const prior = priorReceipts.get(receipt);
@@ -3944,7 +4055,12 @@ function representedEventHitGroups(input) {
       if (cardMinimumNeedsConfirmation(input.plan, rule.eventId, mapDoc) && !lmMatchedCardMinimum(tx, rule)) continue;
       if (!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)) continue;
       const reuse = carry?.id === rule.eventId && payeeOnlyRules.has(rule);
-      if (!(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
+      const overlap = readRetainedRecurring && billIds.has(rule.eventId)
+        && rule.direction === 'debit' && rule.transactionKind !== 'transfer' && !rule.sameAccountSplitLegs
+        && rule.settlesWhen !== SETTLES_WHEN_TWO_LEG_SUM
+        && rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED
+        && transactionIdentityEvidence(tx, rule, false, true) === 'recurring';
+      if (!overlap && !(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
       if (!ruleCurrencyQualified(tx, rule)) continue;
       if (rule.direction === 'credit' && !(amount < 0)) continue;
       if (rule.direction === 'debit' && !(amount > 0)) continue;
@@ -3970,7 +4086,8 @@ function representedEventHitGroups(input) {
             continue;
           }
         }
-        if (!billDebitAmountConsistent(rule, amount, scheduled[0].amount, tx, scheduledDate)) continue;
+        const admission = overlap ? undefined : { tx, plan: input.plan, mapping };
+        if (!billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission)) continue;
         if (rule.transactionKind === 'transfer') {
           const counterpartCount = countTransferCounterparts(tx, rule, input, amount,
             diagnostic?.forDate(tx.date)?.forOccurrence(rule.eventId, scheduledDate));
@@ -3988,6 +4105,15 @@ function representedEventHitGroups(input) {
           }
         }
         const key = rule.eventId + '@' + scheduledDate;
+        if (overlap) {
+          // Keep these out of every settlement, verification and Paid input.
+          const id = String(tx.providerTransactionId);
+          const candidates = retainedBillHits.get(id) || new Map();
+          const unambiguous = unambiguousDebit && rule[RULE_SET_RECURRING_OWNERS]?.get(linkedTo)?.size === 1;
+          candidates.set(key, { id: rule.eventId, date: scheduledDate, unambiguous });
+          retainedBillHits.set(id, candidates);
+          continue;
+        }
         const list = eventHits.get(key) || [];
         // The stronger salary packet and its legacy same-day transfer are
         // one credit, not two compatible receipts for the same occurrence.
@@ -4013,6 +4139,8 @@ function representedEventHitGroups(input) {
           atlasAccountId: mapping.canonical.id,
           settlesWhen: rule.settlesWhen || null,
           sameAccountSplitLegs: rule.sameAccountSplitLegs === true,
+          // Linked only through the above-range bill tie (aboveRangeTiedBillDebit): it must stand alone (below).
+          ...(!billDebitWithinRange(rule, amount, scheduled[0].amount) ? { aboveRangeTie: true } : {}),
           ...(rule.singleLegSettles === true && rule.settlesWhen === SETTLES_WHEN_TWO_LEG_SUM
             ? { singleLegSettles: true,
               ...((postedIdCount.get(String(tx.providerTransactionId)) || 0) > 1 ? { singleLegDuplicateId: true } : {}) }
@@ -4038,6 +4166,20 @@ function representedEventHitGroups(input) {
     }
     list.push(inherited);
     eventHits.set(key, list);
+  }
+  // Two candidate debits for one occurrence cancel nothing (Grok Bot, rule 17, ts 1795922955.712329): an above-range
+  // debit links only as its occurrence's one candidate. Beside any other candidate it is dropped, so that occurrence is
+  // decided exactly as before the above-range tie existed and the debit stays counted where it was (Other spending).
+  const removedAboveRangeClaims = new Set();
+  for (const [key, list] of eventHits) {
+    if (list.length < 2 || !list.some(hit => hit && hit.aboveRangeTie === true)) continue;
+    const rest = list.filter(hit => !(hit && hit.aboveRangeTie === true));
+    if (rest.length) eventHits.set(key, rest);
+    else {
+      eventHits.delete(key);
+      // The rejected candidates still make this occurrence unsafe for a HELOC cash-overlap veto.
+      removedAboveRangeClaims.add(key);
+    }
   }
   for (const hit of scheduleTrustCandidates(input)) {
     if (cardMinimumNeedsConfirmation(input.plan, hit.id, input.accountMap)) continue;
@@ -4195,10 +4337,27 @@ function representedEventHitGroups(input) {
     });
   }
   diagnostic?.resolve();
+  const retainedBillOverlaps = [];
+  if (retainedBillHits.size) {
+    const claimCounts = new Map();
+    for (const candidates of retainedBillHits.values()) {
+      for (const key of candidates.keys()) claimCounts.set(key, (claimCounts.get(key) || 0) + 1);
+    }
+    const ordinarilyClaimed = new Set([...eventHits.values()].flatMap(hits =>
+      hits.flatMap(candidateTransactionIds).map(String)));
+    for (const [providerId, candidates] of retainedBillHits) {
+      if (candidates.size !== 1 || ordinarilyClaimed.has(providerId)) continue;
+      const [[key, { id, date, unambiguous }]] = candidates;
+      if (unambiguous && claimCounts.get(key) === 1 && !eventHits.has(key)
+        && !removedAboveRangeClaims.has(key) && !counterpartAmbiguous.has(key)) {
+        retainedBillOverlaps.push([providerId, { id, date }]);
+      }
+    }
+  }
   return { unique: uniqueOnce.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, postedBillReceipts: uniqueOnce.map(hit => receiptByHit.get(hit)).filter(Boolean) };
+  }), ambiguous, postedBillReceipts: uniqueOnce.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps };
 }
 
 function sanitizedSameDayInboundAmbiguity(groups) {
@@ -5308,6 +5467,7 @@ function observeCore(input, capture) {
     salaryDiagnostic,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
     provedPayerReceipts: input.provedPayerReceipts,
+    captureRetainedBillOverlaps: true,
   });
   const represented = hitGroups.unique.map(c => classifyRepresentedCandidate(c, openingAsOf));
   const explicitlyPostedCounts = new Map();
@@ -5410,6 +5570,7 @@ function observeCore(input, capture) {
     recurringRefused: recurringReview.refused,
     onCoverageDiagnostic: input.onCoverageDiagnostic,
     provedPayerReceipts: input.provedPayerReceipts,
+    retainedBillOverlaps: hitGroups.retainedBillOverlaps,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
@@ -5582,8 +5743,19 @@ function stripRawTransactionMetadata(tx) {
 
 function transactionLooksSanitized(tx) {
   if (!tx || typeof tx !== 'object') return false;
+  if (Object.hasOwn(tx, 'tfrCounterpartyAccountId')
+      && (typeof tx.tfrCounterpartyAccountId !== 'string'
+        || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
+  if (Object.hasOwn(tx, 'bankTfrReceipt') && tx.bankTfrReceipt !== true) return false;
   for (const key of RAW_TX_METADATA_KEYS) {
     if (Object.prototype.hasOwnProperty.call(tx, key)) return false;
+  }
+  if (Object.hasOwn(tx, 'helocRecurringBillOverlap')) {
+    const overlap = tx.helocRecurringBillOverlap;
+    if (!overlap || typeof overlap.id !== 'string' || !overlap.id || !parseIsoDate(overlap.date)
+      || Object.keys(overlap).length !== 2 || tx.atlasAccountId !== 'chequing-a'
+      || tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
+      || tx.provedPayerReceipt?.cardId !== 'heloc') return false;
   }
   // #962 C1: a bank description survives only on a refund (a credit), bounded
   // and free of control, invisible text-direction and zero-width characters. Any other row carrying one is unsanitized.
@@ -7710,6 +7882,87 @@ function droppedRowInCoverage(date, window) {
   return true;
 }
 
+// Rule 17, OD-073 rank 3. This fallback handles ordinary household-cash
+// purchases across dates. The existing same-day and native evidence keeps
+// its own rules. Raw descriptions and IDs stay here.
+const CASH_PURCHASE_REPLACEMENT_DAYS = 3;
+function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCoverage, asOf, linkHits }) {
+  const days = CASH_PURCHASE_REPLACEMENT_DAYS * 86400000;
+  const complete = postedWindowIsComplete(window) && pendingCoverageIsComplete(pendingCoverage)
+    && dateOnly(window.endDate) >= asOf;
+  const idCounts = new Map();
+  for (const row of packet.transactions) idCounts.set(row.id, (idCounts.get(row.id) || 0) + 1);
+
+  const buckets = new Map();
+  for (const [row, raw] of rows) {
+    if (row.amount <= 0 || row.currency !== 'cad' || !row.atlasAccountId
+        || !raw.providerAccountId || !savingsLinkDate(row.date) || row.date > asOf) continue;
+    const cls = Forecast.classifyCurrentPeriodTransaction(row, plan, { packet });
+    const ordinary = cls.householdSpending === true && ['spend', 'unclassified'].includes(cls.kind)
+      && !row.representedBill && !row.nearDueBillCandidate && !row.linkedBillMisfit && !row.pendingBillCopy
+      && !row.provedPayerReceipt && !row.cardPaymentIdentity && !row.internalTransferIdentity
+      && !row.outgoingETransferIdentity && !row.cashWithdrawalIdentity && !row.excludeFromTotals && !row.excludeFromBudget
+      && row.isGroup !== true && row.parentId == null && !raw.splitIdentity && !linkHits.get(row.id)?.length;
+    const retail = ordinary && cls.categoryId !== 'fuel' && !row.confirmedFuel && !row.fuelEvidence;
+    if (ordinary && row.pending && row.pendingPostedAmbiguous) {
+      for (const [posted, other] of rows) {
+        if (!posted.pending && posted.pendingPostedAmbiguous && posted.date !== row.date
+            && posted.atlasAccountId === row.atlasAccountId && other.providerAccountId === raw.providerAccountId
+            && directedPlaidSettlementMate(other, raw)) {
+          row.cashPurchaseReplacement = 'unresolved';
+          row.pendingPostedDuplicate = false;
+          break;
+        }
+      }
+    }
+    const cents = Math.round(raw.amount * 100);
+    if (typeof raw.originalName !== 'string' || !raw.originalName.trim() || !Number.isSafeInteger(cents)
+        || cents <= 0 || Math.abs(raw.amount * 100 - cents) > 1e-7) continue;
+    const key = JSON.stringify([row.atlasAccountId, raw.providerAccountId, raw.originalName, cents]);
+    const group = buckets.get(key) || [];
+    const reliable = retail && row.id != null && idCounts.get(row.id) === 1 && !row.coverageCurrencyConflict
+      && !row.pendingPostedAmbiguous && !row.contradictoryEvidence;
+    group.push({ row, raw, at: Date.parse(row.date + 'T00:00:00Z'), reliable,
+      sameDayDuplicate: row.pendingPostedDuplicate === true });
+    buckets.set(key, group);
+  }
+
+  for (const group of buckets.values()) {
+    for (const pending of group) {
+      if (!pending.reliable || !pending.row.pending || pending.row.savingsPostingEvidence !== 'pending'
+          || pending.row.pendingTreatment !== 'unresolved') continue;
+      const within = group.filter(other => other.at >= pending.at && other.at - pending.at <= days);
+      const posted = within.filter(other => other.reliable && !other.row.pending
+        && other.row.savingsPostingEvidence === 'posted' && other.row.pendingTreatment === 'confirmed-settled'
+        && other.raw.pendingTransactionId == null && !plaidPendingTransactionIdOf(other.raw)
+        && !plaidFieldsFromMetadata(other.raw.plaidMetadata, ['pending_transaction_id', 'pendingTransactionId'])
+          .some(value => value != null && value !== ''));
+      const competitors = posted.flatMap(final => group.filter(other => other !== pending && other.row.pending
+        && other.at <= final.at && final.at - other.at <= days));
+      // A group with only same-day evidence stays on the incumbent path.
+      if (!posted.some(final => final.at > pending.at) && !competitors.some(other => other.at < pending.at)) continue;
+      if (!complete || !dateOnly(window.startDate) || pending.row.date < dateOnly(window.startDate)
+          || within.length !== 2 || posted.length !== 1 || competitors.length
+          || pending.sameDayDuplicate || posted[0].sameDayDuplicate) {
+        pending.row.cashPurchaseReplacement = 'unresolved';
+        pending.row.pendingPostedDuplicate = false;
+        // Keep the hold conservative when the cross-date case also contains
+        // a same-day look-alike. No posted row gets paired in that group.
+        for (const final of posted) {
+          if (final.at !== pending.at) continue;
+          final.row.pendingPostedDuplicate = false;
+          final.row.cashPurchaseReplacement = 'checked';
+        }
+        continue;
+      }
+      pending.row.pendingPostedDuplicate = true;
+      pending.row.cashPurchaseReplacement = 'checked';
+      posted[0].row.pendingPostedDuplicate = true;
+      posted[0].row.cashPurchaseReplacement = 'checked';
+    }
+  }
+}
+
 function sanitizedCurrentPeriodActualsPass(report, opts) {
   opts = opts || {};
   const asOf = dateOnly(opts.asOf || (report && report.fetchedAt));
@@ -7733,6 +7986,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // the minimum evidence is qualified (restampCardMinimumOwnership).
   const minimumOwnership = cardMinimumOwnership(opts.plan, report && report.cardMinimumCategoryEvidence, asOf);
   const cardMinimumMark = tx => minimumOwnership.mark(tx && tx.providerTransactionId);
+  const retainedBillOverlaps = new Map(opts.retainedBillOverlaps);
   const linkBlock = mapDoc?.savingsLinks;
   const privateLinks = (linkBlock?.links || []).map((link, i) => ({ ...link, ref: 'link-' + (i + 1),
     target: Forecast.savingsLinkTarget(opts.plan, link.goalRef, link.occurrenceDate, linkBlock.anchorRevision, asOf) }));
@@ -7760,10 +8014,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   const txs = [];
   const distinctPendingRows = [];
+  const cashPurchaseRawRows = new Map();
   // U5: emitted group-parent id -> the child provider ids Lunch Money lists for
   // it; emitted row id -> its provider id. Internal to this pass; never emitted.
   const groupChildIds = new Map(), providerIdOfRow = new Map();
   const bankDescriptions = new Map();
+  const transferDescriptors = new Map();
   const join = [];
   const currencyUnconfirmed = [];
   let droppedCoverageRows = 0;
@@ -7779,23 +8035,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const rawAmountDrops = [];
   const cardCoverageUnconfirmed = [];
   const outgoingETransferUnconfirmed = [];
-  // Outgoing e-transfer descriptor identity (Atlas decision, 2026-10-12),
-  // shared by the surviving-row boolean below and the unprocessable-
-  // candidate diagnostic in the amount guard: computed from
-  // tx.originalName alone — never tx.payee, never the originalMerchant
-  // fallback (which falls back to payee), never a Payment/Transfer
-  // category inference. Normalized as trim + collapse whitespace +
-  // uppercase, anchored at the start: 'SEND E-TFR' followed by
-  // end-of-string or a non-alphanumeric boundary, so SEND E-TFRXYZ and
-  // SEND E-TFR2 do not qualify. SEND E-TFR FEE is a fee, not a transfer
-  // (the scripts/interac.js precedent), and is excluded. Boolean only —
-  // the raw descriptor is never retained.
-  const outgoingETransferDescriptorIdentity = originalName => {
-    const name = typeof originalName === 'string'
-      ? originalName.trim().replace(/\s+/g, ' ').toUpperCase() : '';
-    return /^SEND E-TFR(?=$|[^A-Z0-9])/.test(name)
-      && !/^SEND E-TFR FEE(?=$|[^A-Z0-9])/.test(name);
-  };
+  // Outgoing e-transfer descriptor identity: outgoingETransferDescriptorIdentity (module level), shared by the
+  // surviving-row boolean below, the unprocessable-candidate diagnostic in the amount guard and the above-range bill
+  // tie's exclusions (aboveRangeTiedBillDebit).
   const postingByProviderId = new Map();
   const sourceTransactions = report && report.transactions || [];
   const provenPostingTransitions = new Set((report && report.identityEvidence || []).filter(row => {
@@ -8003,6 +8245,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const bankDescription = bankDescriptionText(tx.originalName);
     if (bankDescription) bankDescriptions.set(localId, bankDescription);
     const payeeDestination = payeeCardDestination(tx, mapping, flags);
+    const posting = postingByProviderId.get(String(tx.providerTransactionId));
+    const savingsPostingEvidence = posting === 'transition'
+      ? tx.pending === false && tx.savingsPostingEvidence === 'posted' ? 'posted' : 'unknown'
+      : posting || 'unknown';
+    // A note withdrawal still decides. The exact tag qualifies only on a proved posted debit.
+    const billVerified = tx.pending !== true && (lastBillVerification(tx.notes || tx.note)
+      ?? (savingsPostingEvidence === 'posted' && amount > 0 && Array.isArray(derivedInput.tags)
+        && derivedInput.tags.some(tag => tag?.name === 'bill verified')));
     const emittedRow = {
       id: localId,
       coverageRef: cardCoverageReference(tx),
@@ -8011,9 +8261,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       currency: tx.currency || null,
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,
-      savingsPostingEvidence: postingByProviderId.get(String(tx.providerTransactionId)) === 'transition'
-        ? tx.pending === false && tx.savingsPostingEvidence === 'posted' ? 'posted' : 'unknown'
-        : postingByProviderId.get(String(tx.providerTransactionId)) || 'unknown',
+      savingsPostingEvidence,
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
       categoryLabel: tx.categoryLabel || null,
@@ -8065,18 +8313,21 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       cashWithdrawalIdentity: flags.cashWithdrawalIdentity,
       tfrReference: flags.tfrReference || null,
       tfrDirection: flags.tfrDirection || null,
+      ...(flags.bankTfrReceipt === true ? { bankTfrReceipt: true } : {}),
       personalOwner,
       isGroup: tx.isGroup === true,
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,
-      // Grok Bot's "bill verified" marker, on a posted row only (a pending row never verifies); the boolean, never
-      // the note text.
-      ...(tx.pending !== true && billVerifiedMarker(tx.notes || tx.note) ? { billVerifiedNote: true } : {}),
+      // Only the existing verification boolean leaves the observer. The field name is retained for existing readers.
+      ...(billVerified ? { billVerifiedNote: true } : {}),
       // The posted minimum category's card, present only on such a row, so the
       // held reader can see a category/note conflict (cardPaymentDestinationConflict).
       ...(typeof tx.minimumCategoryDebt === 'string' ? { minimumCategoryDebt: tx.minimumCategoryDebt } : {}),
     };
+    if (typeof tx.originalName === 'string' && emittedRow.tfrReference) {
+      transferDescriptors.set(emittedRow, tx.originalName);
+    }
     // On a posted credit, retain the payee destination only when it exposes contradictory card evidence.
     if (amount < 0 && emittedRow.savingsPostingEvidence === 'posted' && payeeDestination
       && Forecast.cardPaymentDestinationConflict({ ...emittedRow, cardPaymentDestination: payeeDestination })) {
@@ -8085,6 +8336,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // Server-held proof only. A provider field on the raw row never reaches this list.
     const carried = Forecast.carriedPayerReceipt(emittedRow, opts.provedPayerReceipts);
     if (carried) emittedRow.provedPayerReceipt = carried;
+    const overlap = retainedBillOverlaps.get(String(tx.providerTransactionId));
+    if (overlap && carried?.cardId === 'heloc' && hasPostedReceipt(tx) && !emittedRow.pendingPostedAmbiguous
+      && Forecast.payingSidePayment(emittedRow)?.cardId === 'heloc') {
+      emittedRow.helocRecurringBillOverlap = overlap;
+    }
     const explicitCardKind = kindHint === 'payment' && String(tx.kind).toLowerCase() === 'card-payment';
     if (amount !== 0 && emittedRow.savingsPostingEvidence === 'posted' && (flags.cardPaymentNoteDestination || explicitCardKind)) {
       const payment = Forecast.payingSidePayment(emittedRow);
@@ -8096,6 +8352,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
     }
     txs.push(emittedRow);
+    if (emittedRow.accountRole === 'household-cash') cashPurchaseRawRows.set(emittedRow, tx);
     const distinctPending = distinctPendingByPosted.get(tx);
     if (distinctPending) distinctPendingRows.push([emittedRow, distinctPending.providerTransactionId]);
     if (emittedRow.id != null) {
@@ -8152,7 +8409,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       if (candidate.postingDateRelation === LM_MATCHED_RELATION && localIds.length === 1) row.occurrenceLink = 'provider-matched';
       // The bill-paid tie on every linked row (billPaidTie): Forecast then counts the occurrence paid in full at the
       // posted amount. The boolean only.
-      if (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)) row.paidTie = true;
+      // An occurrence linked through an above-range debit (aboveRangeTiedBillDebit) carries no paidTie: it counts once at
+      // the posted amount, unconfirmed, until the exact "bill verified" line (OD-071 rank 1, #1698).
+      if (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
+        && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
+          opts.plan, opts.identityRules)) row.paidTie = true;
     } else if (candidate.settlesWhen === SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE) {
       // The owner's rule settles this occurrence on its due date at the
       // scheduled amount; no bank transaction was seen. Say so on the
@@ -8231,7 +8492,103 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
     stripRawTransactionMetadata(tx);
   }
+  // C1: a raw dated row with an unreadable amount that the collapsed pass
+  // did not localise (or never saw) withholds coverage globally.
+  for (const tx of rawAmountDrops) {
+    if (tx.providerTransactionId == null || !localizedDropIds.has(String(tx.providerTransactionId))) droppedCoverageRows += 1;
+  }
+  const pending = report && report.pendingCoverage;
+  let pendingCoverage = 'unknown';
+  if (pending && pending.complete === true) pendingCoverage = 'complete';
+  else if (pending && pending.status === 'bounded-window') pendingCoverage = 'partial';
+  const syncEvidence = accountSyncEvidence((opts && opts.accounts) || (report && report.accounts), mapDoc, dateOnly(window.endDate) || asOf);
+  // A1: the stamp is earned by positive evidence, never by the absence of a
+  // named failure. Each gap below withholds 'complete'.
+  const sourceRole = tx => atlasAccountRole(mapDoc ? mappingFor(mapDoc, tx && tx.providerAccountId) : null);
+  const evidenceRows = Array.isArray(report && report.transactions) ? report.transactions
+    : (report && report.collapsedTransactions) || [];
+  const inWindowCoverageRows = evidenceRows.filter(tx => tx
+    && COVERAGE_ACCOUNT_ROLES.has(sourceRole(tx)) && droppedRowInCoverage(tx.date, window));
+  const collectionPresent = Object.hasOwn(opts, 'transactionsPresent')
+    ? opts.transactionsPresent === true
+    : Array.isArray(report && report.transactions) || Array.isArray(report && report.collapsedTransactions);
+  // A2: Forecast suppresses a split parent once any child is present, so the
+  // present children must reconcile to the parent to the cent.
+  // U5 (lead dispatch): a cross-account group parent has no account of its own
+  // (#1306) and every consumer skips it once its children are present
+  // (skipSplitParent). It is not an unmapped-account gap when exactly the
+  // children Lunch Money lists for it (by id, each once) are present as rows
+  // and every one of them is individually mapped. A parent with any child
+  // missing, duplicated, unlisted or unmapped, or with no listed children,
+  // stays a gap.
+  const completeGroupParent = parent => {
+    if (!parent || parent.isGroup !== true || parent.id == null) return false;
+    const expected = groupChildIds.get(String(parent.id));
+    if (!Array.isArray(expected) || !expected.length || expected.some(id => id == null)
+      || new Set(expected).size !== expected.length) return false;
+    const children = txs.filter(child => child && child !== parent && child.parentId != null
+      && String(child.parentId) === String(parent.id));
+    const present = children.map(child => providerIdOfRow.get(String(child.id)));
+    return children.length === expected.length && new Set(present).size === present.length
+      && present.every(id => id != null && expected.includes(id))
+      && children.every(child => child.accountRole && child.accountRole !== 'unmapped');
+  };
+  const splitUnreconciled = txs.some(parent => {
+    if (!parent || parent.isGroup !== true || !COVERAGE_ACCOUNT_ROLES.has(parent.accountRole)) return false;
+    const children = txs.filter(child => child && child !== parent && child.parentId != null
+      && (parent.id == null || String(child.parentId) === String(parent.id)));
+    if (!children.length) return false;
+    if (parent.id == null) return true;
+    const cents = v => Math.round(Number(v) * 100);
+    return children.reduce((sum, child) => sum + cents(child.amount), 0) !== cents(parent.amount);
+  });
+  const positiveEvidenceGap = window.complete !== true
+    || !collectionPresent
+    // The Bills account identity, as the incumbent salary attribution reads it.
+    || !((mapDoc && mapDoc.mappings) || []).some(m => atlasAccountRole(m) === 'household-cash'
+      && m.canonical && m.canonical.id === 'chequing-a')
+    || !dateOnly(window.startDate) || !dateOnly(window.endDate)
+    || inWindowCoverageRows.some(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence))
+    // Rule 6 reads the rows that survive pending/posted replacement: a
+    // superseded pending leg does not feed any figure.
+    || collapsed.some(tx => tx && ['household-cash', 'household-reserve'].includes(sourceRole(tx))
+      && droppedRowInCoverage(tx.date, window) && tx.currency !== 'cad')
+    || splitUnreconciled;
+  let transactionCoverage = 'complete';
+  // C1: every gap except a localised category drop. The stamp itself still
+  // reads 'incomplete' for a localised drop, so every consumer that reads it
+  // alone keeps withholding as before; only the category actuals path reads
+  // droppedCategoryRows (Forecast actualsCoverageState, localizedDrops opt-in).
+  const otherCoverageGap = cardCoverageUnconfirmed.length || currencyUnconfirmed.length || droppedCoverageRows > 0
+      || syncEvidence.some(row => row.syncEvidence === 'failed')
+      || txs.some(tx => tx && tx.accountRole === 'unmapped' && !completeGroupParent(tx))
+      || positiveEvidenceGap;
+  if (window.truncated === true || window.complete === false || window.hasMore === true) {
+    transactionCoverage = 'truncated';
+  } else if (otherCoverageGap || droppedCategoryRows.length) {
+    transactionCoverage = 'incomplete';
+  }
+  const coverageExceptCategories = transactionCoverage === 'incomplete' && !otherCoverageGap
+    && droppedCategoryRows.length > 0;
+  // Reuse the settled coverage decision before handing any suffix to Forecast.
+  // A dropped or unresolved row could be the one that contradicts the suffix.
+  if (transactionCoverage === 'complete' && pendingCoverageIsComplete(pending)
+      && !savingsMovementUnconfirmed.length && window.startDate <= asOf && asOf <= window.endDate) {
+    const inWindow = txs.filter(tx => tx.date >= window.startDate && tx.date <= asOf);
+    const rawCoverageReady = collapsed.every(tx => !tx || !droppedRowInCoverage(tx.date, window)
+      || (dateOnly(tx.date) && lunchMoneyDebitAmount(tx.amount) != null && tx.currency === 'cad'
+        && !tx.coverageCurrencyConflict && ['posted', 'pending'].includes(tx.savingsPostingEvidence)));
+    if (rawCoverageReady && inWindow.every(tx => !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate)) {
+      const counterparties = Forecast.observeTdTransferCounterparties(inWindow, transferDescriptors);
+      for (const tx of inWindow) {
+        if (counterparties.has(tx.id)) tx.tfrCounterpartyAccountId = counterparties.get(tx.id);
+      }
+    }
+  }
   const classifyPacket = { transactions: txs, representedActuals };
+  qualifyCashPurchaseReplacements(cashPurchaseRawRows, opts.plan, classifyPacket, {
+    window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
+  });
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
   // posted without the purchase's tag or category). Atlas cannot tell which
@@ -8336,84 +8693,6 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && Forecast.classifyCurrentPeriodTransaction.linkedCategoryRefund(row, cls, opts.plan,
         { packet: classifyPacket, currentPeriodActuals: classifyPacket })) row.bankDescription = bankDescriptions.get(row.id);
   }
-  // C1: a raw dated row with an unreadable amount that the collapsed pass
-  // did not localise (or never saw) withholds coverage globally.
-  for (const tx of rawAmountDrops) {
-    if (tx.providerTransactionId == null || !localizedDropIds.has(String(tx.providerTransactionId))) droppedCoverageRows += 1;
-  }
-  const pending = report && report.pendingCoverage;
-  let pendingCoverage = 'unknown';
-  if (pending && pending.complete === true) pendingCoverage = 'complete';
-  else if (pending && pending.status === 'bounded-window') pendingCoverage = 'partial';
-  const syncEvidence = accountSyncEvidence((opts && opts.accounts) || (report && report.accounts), mapDoc, dateOnly(window.endDate) || asOf);
-  // A1: the stamp is earned by positive evidence, never by the absence of a
-  // named failure. Each gap below withholds 'complete'.
-  const sourceRole = tx => atlasAccountRole(mapDoc ? mappingFor(mapDoc, tx && tx.providerAccountId) : null);
-  const evidenceRows = Array.isArray(report && report.transactions) ? report.transactions
-    : (report && report.collapsedTransactions) || [];
-  const inWindowCoverageRows = evidenceRows.filter(tx => tx
-    && COVERAGE_ACCOUNT_ROLES.has(sourceRole(tx)) && droppedRowInCoverage(tx.date, window));
-  const collectionPresent = Object.hasOwn(opts, 'transactionsPresent')
-    ? opts.transactionsPresent === true
-    : Array.isArray(report && report.transactions) || Array.isArray(report && report.collapsedTransactions);
-  // A2: Forecast suppresses a split parent once any child is present, so the
-  // present children must reconcile to the parent to the cent.
-  // U5 (lead dispatch): a cross-account group parent has no account of its own
-  // (#1306) and every consumer skips it once its children are present
-  // (skipSplitParent). It is not an unmapped-account gap when exactly the
-  // children Lunch Money lists for it (by id, each once) are present as rows
-  // and every one of them is individually mapped. A parent with any child
-  // missing, duplicated, unlisted or unmapped, or with no listed children,
-  // stays a gap.
-  const completeGroupParent = parent => {
-    if (!parent || parent.isGroup !== true || parent.id == null) return false;
-    const expected = groupChildIds.get(String(parent.id));
-    if (!Array.isArray(expected) || !expected.length || expected.some(id => id == null)
-      || new Set(expected).size !== expected.length) return false;
-    const children = txs.filter(child => child && child !== parent && child.parentId != null
-      && String(child.parentId) === String(parent.id));
-    const present = children.map(child => providerIdOfRow.get(String(child.id)));
-    return children.length === expected.length && new Set(present).size === present.length
-      && present.every(id => id != null && expected.includes(id))
-      && children.every(child => child.accountRole && child.accountRole !== 'unmapped');
-  };
-  const splitUnreconciled = txs.some(parent => {
-    if (!parent || parent.isGroup !== true || !COVERAGE_ACCOUNT_ROLES.has(parent.accountRole)) return false;
-    const children = txs.filter(child => child && child !== parent && child.parentId != null
-      && (parent.id == null || String(child.parentId) === String(parent.id)));
-    if (!children.length) return false;
-    if (parent.id == null) return true;
-    const cents = v => Math.round(Number(v) * 100);
-    return children.reduce((sum, child) => sum + cents(child.amount), 0) !== cents(parent.amount);
-  });
-  const positiveEvidenceGap = window.complete !== true
-    || !collectionPresent
-    // The Bills account identity, as the incumbent salary attribution reads it.
-    || !((mapDoc && mapDoc.mappings) || []).some(m => atlasAccountRole(m) === 'household-cash'
-      && m.canonical && m.canonical.id === 'chequing-a')
-    || !dateOnly(window.startDate) || !dateOnly(window.endDate)
-    || inWindowCoverageRows.some(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence))
-    // Rule 6 reads the rows that survive pending/posted replacement: a
-    // superseded pending leg does not feed any figure.
-    || collapsed.some(tx => tx && ['household-cash', 'household-reserve'].includes(sourceRole(tx))
-      && droppedRowInCoverage(tx.date, window) && tx.currency !== 'cad')
-    || splitUnreconciled;
-  let transactionCoverage = 'complete';
-  // C1: every gap except a localised category drop. The stamp itself still
-  // reads 'incomplete' for a localised drop, so every consumer that reads it
-  // alone keeps withholding as before; only the category actuals path reads
-  // droppedCategoryRows (Forecast actualsCoverageState, localizedDrops opt-in).
-  const otherCoverageGap = cardCoverageUnconfirmed.length || currencyUnconfirmed.length || droppedCoverageRows > 0
-      || syncEvidence.some(row => row.syncEvidence === 'failed')
-      || txs.some(tx => tx && tx.accountRole === 'unmapped' && !completeGroupParent(tx))
-      || positiveEvidenceGap;
-  if (window.truncated === true || window.complete === false || window.hasMore === true) {
-    transactionCoverage = 'truncated';
-  } else if (otherCoverageGap || droppedCategoryRows.length) {
-    transactionCoverage = 'incomplete';
-  }
-  const coverageExceptCategories = transactionCoverage === 'incomplete' && !otherCoverageGap
-    && droppedCategoryRows.length > 0;
   let coverageStart = window.startDate || null;
   let coverageThrough = window.endDate || null;
   if (!coverageStart || !coverageThrough) {
@@ -8806,6 +9085,7 @@ const api = {
   billVerifiedMarker,
   billPaidNoteNames,
   __ruleAccountAccepts: ruleAccountAccepts,
+  __aboveRangeTiedBillDebit: aboveRangeTiedBillDebit,
   postedBalanceEvidenceInstant,
   cashBalanceEvidenceInstant,
   genericAccountEvidenceInstant,
