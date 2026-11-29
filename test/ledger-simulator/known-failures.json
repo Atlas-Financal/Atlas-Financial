@@ -293,6 +293,25 @@
         "status": "backlog",
         "ref": "BACKLOG.md work list, Root causes: 'The rest of the whole-refresh refusals' (#1611 7224186247; list added by #1689)"
       }
+    },
+    {
+      "id": "bill-paid-off-due-date",
+      "invariant": "lists",
+      "cause": "bill-off-day",
+      "figure": "bill paid off its due date shows unpaid",
+      "habit": "bill-off-day",
+      "effect": "lists",
+      "rootCause": "The bill's identity rule has no date window, so the default ties a payment only on the scheduled day; the same payment from the right account, under the right name and at the bill's amount one or two days early or late is not tied, so the bill shows no paid check and its full amount still due. Totals do not move.",
+      "witness": {
+        "seed": 73,
+        "day": "2026-10-14",
+        "panel": "bill-due-early-2",
+        "fault": null
+      },
+      "clearedBy": {
+        "status": "unplaced",
+        "ref": "#1705 A bill paid a day or two off its due date still shows unpaid; rule 17 applies (Grok Bot decides the window), observer code at T3's shared slot; lead to place"
+      }
     }
   ]
 }
