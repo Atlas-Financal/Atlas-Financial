@@ -70,8 +70,8 @@ function compile(text, name) {
 }
 // Each copy exposes its own stackSavings, so the pure pour can be called on an invented packet.
 // Today defaults to the card's start (a current card read on its first day) unless a case passes one.
-const EXPOSE = ['  function stackSavings(view, result, asOf) {',
-  '  globalThis.__stackSavings = (view, result, asOf) => stackSavings(view, result, asOf === undefined ? view.start : asOf);\n  function stackSavings(view, result, asOf) {'];
+const EXPOSE = ['  function stackSavings(view, result, asOf, plan) {',
+  '  globalThis.__stackSavings = (view, result, asOf, plan) => stackSavings(view, result, asOf === undefined ? view.start : asOf, plan);\n  function stackSavings(view, result, asOf, plan) {'];
 function copy(text, name) {
   const F = compile(replaceOnce(text, ...EXPOSE, 'expose ' + name), name);
   const pour = globalThis.__stackSavings;
@@ -80,11 +80,13 @@ function copy(text, name) {
 }
 const mutant = (from, to, label) => copy(replaceOnce(SOURCE, from, to, label), label.replace(/\W+/g, '-'));
 const ORDER = '        return da < db ? -1 : da > db ? 1 : a.rank - b.rank;';
-const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 14) < shownOn).map(item => item.key));';
+const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)\n'
+  + '      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));';
+const CUTOFF = "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);";
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
   shipped,
-  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf),', '', 'pass off'), 'without') },
+  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf, plan),', '', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
   noCap: mutant('      const take = Math.min(savingsFigureCents(item.needed), left);', '      const take = savingsFigureCents(item.needed);', 'no cap'),
@@ -107,8 +109,10 @@ const copies = {
     "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date <= periodEnd).map(item => item.key));", 'leaves in its period'),
   leavesOnDate: mutant(OFF_CARD,
     "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < shownOn).map(item => item.key));", 'leaves on date'),
-  leavesLate: mutant(OFF_CARD,
-    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 15) < shownOn).map(item => item.key));", 'leaves late'),
+  leavesLate: mutant(CUTOFF, "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 15);", 'leaves late'),
+  // The card keeping a cutoff of its own instead of the tally's (lead ruling on #1805: one cutoff for both).
+  ownCutoff: mutant(OFF_CARD,
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 14) < shownOn).map(item => item.key));", 'own cutoff'),
   // The next card reads its own start, not today.
   nextReadsToday: mutant("    const shownOn = role === 'current' ? financialDate(asOf) : typeof view.start === 'string' ? view.start : null;",
     "    const shownOn = financialDate(asOf);", 'next reads today'),
@@ -598,6 +602,30 @@ console.log('8. An item stays on the card until two weeks after its date, then l
   ok(!same(at(copies.handsOnward, '2026-11-01', '2026-11-30', '2026-11-28', LONG), pick(long)), 'mutant caught: an item that left hands its money onward (b 10)');
   ok(!same(atNext(copies.goneByOwnStart, ['2026-11-12', '2026-11-25'], '2026-11-26', '2026-12-09', '2026-11-20'), pick(next)),
     'mutant caught: the next card dropping a current-period item from the pour');
+  // One cutoff (lead ruling on #1805): through the date plus 14 days inclusive, leaving the day after, with no
+  // rounding to a card's start or end. c dated 11-20 has its cutoff 12-04, mid-way through the 11-26 to 12-09 card.
+  const MID = { backing: { items: [{ key: 'c@2026-11-20', date: '2026-11-20', needed: 5, trust: 'calculated' },
+    { key: 'a@2026-12-20', date: '2026-12-20', needed: 40, trust: 'calculated' }] },
+    rows: [{ key: 'row:c', label: 'C', members: ['c@2026-11-20'] }, { key: 'row:a', label: 'A', members: ['a@2026-12-20'] }] };
+  const midOn = at(shipped, '2026-11-26', '2026-12-09', '2026-12-04', MID);
+  const midAfter = at(shipped, '2026-11-26', '2026-12-09', '2026-12-05', MID);
+  ok(same(midOn, { items: [['row:c', null, null, 'unavailable'], ['row:a', 40, 40, 'calculated']], totals: [50, 40, 40, 10, 'calculated'] })
+    && same(midAfter, { items: [['row:a', 40, 40, 'calculated']], totals: [50, 40, 40, 10, 'calculated'] }) && midAfter.totals.reasons.includes(LEFT),
+    'a cutoff mid-period: on the card through 12-04, gone on 12-05, on the same card', JSON.stringify([pick(midOn), pick(midAfter)]));
+  ok(!same(at(copies.leavesLate, '2026-11-26', '2026-12-09', '2026-12-05', MID), pick(midAfter)), 'mutant caught: a cutoff one day late keeps c on 12-05');
+  // Christmas 2026 (OD-061/062): the card reads the tally's own window through 2027-01-10, for the commitment only.
+  const XMAS = { backing: { items: [
+    { key: 'christmas-2026@2026-12-25', id: 'christmas-2026', date: '2026-12-25', needed: 5, trust: 'calculated' },
+    { key: 'a@2027-02-01', id: 'a', date: '2027-02-01', needed: 40, trust: 'calculated' }] },
+    rows: [{ key: 'commitment:christmas-2026', label: 'Christmas', members: ['christmas-2026@2026-12-25'] },
+      { key: 'row:a', label: 'A', members: ['a@2027-02-01'] }] };
+  const XPLAN = { commitments: [{ id: 'christmas-2026', date: '2026-12-25' }, { id: 'a', date: '2027-02-01' }] };
+  const xmas = (copyOf, asOf, plan) => copyOf.pour({ timelineRole: 'current', start: '2027-01-07', end: '2027-01-20' },
+    { savingsFunding: withAccounts(packet(XMAS)) }, asOf, plan).items.map(x => x.id).includes('commitment:christmas-2026');
+  ok(xmas(shipped, '2027-01-10', XPLAN) && !xmas(shipped, '2027-01-11', XPLAN),
+    'Christmas 2026: on the card through 2027-01-10 (its tally window), gone on 01-11');
+  ok(!xmas(shipped, '2027-01-09', null), 'the window is the commitment\'s only: without the plan commitment it reads date plus 14 (gone 01-09)');
+  ok(!xmas(copies.ownCutoff, '2027-01-10', XPLAN), 'mutant caught: a card cutoff of its own drops Christmas on 01-10 while its tally still counts');
   ok(audit(copies.leavesInItsPeriod.F).nameFail > 0, 'the corpus audit also catches (#1802): leaving from the pay period that contains the date');
 }
 

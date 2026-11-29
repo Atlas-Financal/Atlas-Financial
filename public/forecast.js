@@ -2090,6 +2090,20 @@
     result.status = 'available';
     return result;
   }
+  // The one cutoff for a savings item's tally and its place on the Savings
+  // card (OD-061/062; lead ruling on #1805): the item counts and stays through
+  // its date plus 14 days inclusive and leaves the day after. OD-061/062 name
+  // Christmas 2026's own window, through 2027-01-10.
+  function savingsOccurrenceCutoff(occurrenceKey, date, isCommitment) {
+    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);
+  }
+  // A plan commitment that is not also a bill or a budget category: the
+  // commitment kind of a savings item.
+  function savingsCommitmentId(plan, id) {
+    return (plan?.commitments || []).some(row => row?.id === id)
+      && !(plan?.bills || []).some(bill => bill?.id === id)
+      && !(plan?.budget?.categories || []).some(category => category?.id === id);
+  }
   // Exact tag and native occurrence qualify the display independently of
   // the pool and anchor. Keep the observer's one posting/duplicate decision.
   function savingsTaggedEvidence(plan, asOf, packet, publication = savingsLinkPublication(plan, asOf, packet)) {
@@ -2118,9 +2132,7 @@
         }
       }
       const occurrenceKey = ids.length === 1 ? ids[0] + '@' + date : null;
-      // OD-061/062 name this native occurrence and its Jan 10 return window.
-      const approvedReturnWindow = occurrenceKey === 'christmas-2026@2026-12-25' && ref.kind === 'commitment';
-      const cutoff = approvedReturnWindow ? '2027-01-10' : addDays(date, 14);
+      const cutoff = savingsOccurrenceCutoff(occurrenceKey, date, ref.kind === 'commitment');
       const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
       const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
       const window = packet.transactionWindow;
@@ -14243,7 +14255,7 @@
         surplus.reason = STACK_SURPLUS_UNAVAILABLE;
       }
       view.stackSummary = Object.assign(view.stackSummary || {},
-        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result, asOf),
+        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result, asOf, plan),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;
@@ -14293,14 +14305,15 @@
     if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, trust: 'unavailable', reason: 'balance-negative' };
     return { cents, trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness };
   }
-  function stackSavings(view, result, asOf) {
+  function stackSavings(view, result, asOf, plan) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next') return null;
     const funding = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
     // When an item leaves the card (OD-062, Dale 2026-11-26; #1802): it stays
-    // on the card, with its tally and list, until two weeks after its date,
-    // then leaves. The current card reads today; the next card reads its own
-    // start. An item with no date stays on the card.
+    // on the card, with its tally and list, through the tally's own cutoff
+    // (savingsOccurrenceCutoff: its date plus 14 days inclusive), then leaves.
+    // The current card reads today; the next card reads its own start. An
+    // item with no date stays on the card.
     // Its money keeps the lead's ruling (#1505, ATLAS REVIEWER 7056773000):
     // while it can still be unpaid it keeps its nearest-first share of the
     // balance, in the period that holds its date and in the next period's card
@@ -14322,7 +14335,8 @@
     const allItems = fundingItems.filter(item => item?.paymentStatus !== 'paid');
     const dated = item => item && typeof item.key === 'string' && typeof item.date === 'string';
     const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
-    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 14) < shownOn).map(item => item.key));
+    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
+      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const items = allItems.filter(item => !(item && gone.has(item.key)));
     const allRows = (funding && Array.isArray(funding.rows) ? funding.rows : [])
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
