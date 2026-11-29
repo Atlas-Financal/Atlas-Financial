@@ -357,7 +357,11 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
     // Retained as declared: a non-CAD or currency-less actuals row is a gap
     // in CAD evidence even when the native publication still counts it.
     if (!Array.isArray(packet.transactions) || packet.transactions.some(tx => tx
-        && (typeof tx.currency !== 'string' || tx.currency.trim().toLowerCase() !== 'cad'))) add('evidence:non-cad-transaction');
+        && (typeof tx.currency !== 'string' || tx.currency.trim().toLowerCase() !== 'cad'))
+      // #1715: a non-CAD row the observer held out of its one category is
+      // the same CAD-evidence gap, though it is no longer in the list.
+      || (Array.isArray(packet.droppedCategoryRows)
+        && packet.droppedCategoryRows.some(row => row && row.reason === 'currency-unconfirmed'))) add('evidence:non-cad-transaction');
   }
 
   const pub = publication || {};
