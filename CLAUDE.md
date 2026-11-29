@@ -180,6 +180,18 @@ different model still reviews and another merges (Roles, "Review and merge
 eligibility"), Dale still does his figures look, Grok Bot still confirms
 ledger work (rule 17), and no PR is bundled with another (rule 11).
 
+**GitHub issues board** ([OD-074, Dale, 2026-11-29](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250450727)).
+The GitHub issues board is the working list for Atlas. The lead keeps it
+current and reads it at the start of every session and before going idle.
+
+- File every finding, follow-up, and new piece of work as an issue within the
+  hour. Link relevant mailbox discussion from its issue.
+- Give every open issue an owner, a next step, and a checkpoint time.
+- Update the linked issue within the same hour a pull request merges. Close
+  the issue only after the fix is live and checked.
+- LEAD 13 files new items that come up in Dale's conversations and reads the
+  board twice a day.
+
 **Ledger rule** (owner decision, Dale, 2026-11-11; recorded on #821
 6804776747 and 6805059178).
 
