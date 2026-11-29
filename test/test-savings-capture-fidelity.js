@@ -16,7 +16,7 @@
  *     table for the reconstruction, the formatter and the workflow mirror;
  *  4. the reference attacks; 5. the S1-S4 forms.
  *
- * Inputs: the six funded invented inputs, the two committed invented repros
+ * Inputs: the seven funded invented inputs, the two committed invented repros
  * (test/fixtures/savings-capture: S1, S2), two output PERTURBATIONS of
  * savings-live-ready (S3, S4), and an explicitly option-only publisher-stage
  * perturbation of that ready input. No frozen-fixture coverage is claimed
@@ -551,7 +551,7 @@ test('reconstruction from lossless originals equals the evidence exactly', async
     assert.deepEqual(keys, Snapshot.PERIOD_CLASS_KEYS[cls] || [...Snapshot.PERIOD_CLASS_KEYS['v1-ready'], 'reason'], cls);
     assert.deepEqual(keys, Comment.CAPTURE_PERIOD_CLASSES[cls], cls);
   }
-  assert.equal(FUNDED.length, 6, 'six funded invented inputs');
+  assert.equal(FUNDED.length, 7, 'seven funded invented inputs');
   for (const spec of CASES) {
     await t.test(spec.label, st => {
       const c = caseData(spec.id);
