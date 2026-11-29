@@ -1,0 +1,25 @@
+{
+  "revision": "240cbbb8004457efb490c46357b87d952a7fd0b4",
+  "seed": 73,
+  "day": 3,
+  "inputDigest": "18dd320d4d4a1d3fe9ad1c7b2a82a6d468fc233a5e222472c14ba61f6ecfe3a8",
+  "baseline": {
+    "qualified": true,
+    "amounts": { "billLoad": 20520, "bad": 163206 }
+  },
+  "view": {
+    "qualified": true,
+    "sourceDay": 3,
+    "amounts": { "billLoad": 20520, "bad": 155116, "linePaid": 8090 },
+    "bills": [{ "id": "sim-line-minimum", "amount": 8090 }],
+    "heldRows": [{ "id": 1301217, "cents": 8090 }]
+  },
+  "finding": {
+    "cause": "line-payment",
+    "figure": "line minimum and held outflows",
+    "expected": { "extraDeduction": 0 },
+    "actual": { "paid": 8090, "extraDeduction": 8090 },
+    "habit": "line-payment",
+    "check": "figures"
+  }
+}

@@ -249,9 +249,12 @@ async function main(argv) {
   } else {
     const sim = require('./run');
     assert.equal(ledger.run.mode, 'advisory', 'the in-process gate runs the fixed advisory sample');
+    // OD-076 simulator case for #1740: an above-range bill debit with Grok Bot's named note counts once.
+    await require('./bill-above-named-note').proveBillAboveNamedNote();
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
+    await require('./classic-money-available').proveClassicMoneyAvailable();
   }
   const verdict = judge(report, ledger);
   if (opts.verdict) fs.writeFileSync(opts.verdict, JSON.stringify(verdict, null, 2) + '\n');

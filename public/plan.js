@@ -2687,7 +2687,14 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay) {
     </details>`;
   };
 
-  const available = known(alloc.available);
+  // #1720: while the Bills account holds less than the card purchases still to
+  // repay (Forecast's Bills-backing shortfall estimate), alloc.available is the
+  // full pooled cash with nothing held back for the cards. It is withheld here,
+  // as #1696 withholds it in the packet, the operating answer and the hidden
+  // payday answer. The basis is Forecast's own published one; nothing is computed.
+  const cardBillsBackingShort = Forecast.cardCoverageEstimateBasis(advice && advice.cardPurchaseCoverage)
+    === Forecast.CARD_BILLS_SHORTFALL_ESTIMATE_BASIS;
+  const available = cardBillsBackingShort ? null : known(alloc.available);
   const availableTag = asOfFor('available');
   const availableBlock = block('Money available',
     available == null || availableTag == null ? unavailableNote('Money available')

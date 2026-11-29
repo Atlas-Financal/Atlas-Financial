@@ -307,13 +307,18 @@ function taggedCardWorld(rows) {
     const billsCash = data.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value;
     assert.notEqual(result.classOf(-100).kind, 'savings-item');
     assert.equal(result.classOf(-4).kind, 'savings-item');
+    assert.equal(result.period.plannedPeriodCloseTerms.heldOutflowSpending, 100 - 70,
+      'only the payment above the scheduled HELOC minimum is a held outflow');
     return [billsCash, heloc.balance.amount, heloc.paidBack.amount, cost(result).taggedSpend.amount,
       result.period.plannedPeriodCloseTerms.savingsItemSpending, result.period.balanceAfterDeductions, result.period.plannedPeriodClose];
   };
   const tagged = structuredClone(input);
   tagged.payload.transactions.at(-1).tag_ids = [201];
   const ordinary = observeInput(input);
-  assert.deepEqual(ordinary, [275, 5900, 100, 160, 160, 520, 995]);
+  const retailNet = 129 + 35 - 4;
+  const periodRemainder = 1000 - 150 - retailNet - 100;
+  const billsClose = 500 + periodRemainder - 25;
+  assert.deepEqual(ordinary, [500 - 129 + 4 - 100, 6000 - 100, 100, retailNet, retailNet, periodRemainder, billsClose]);
   assert.deepEqual(observeInput(tagged), ordinary, 'a redundant HELOC receiving tag changes neither cash nor repayment nor actual retail spending');
 }
 
