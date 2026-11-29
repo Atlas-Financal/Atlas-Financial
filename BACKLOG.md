@@ -118,7 +118,7 @@ the repository are used; no household figures.
 | Keep savings item spending out of the household budget (#1680) | Merge line; #1611 7234070782 | Existing builder | After #1682 lands: catch up, regenerate the demo digest once, use the real shared evidence reader in the test instead of a stand-in, then exact-head review |
 | Count a HELOC payment once in Budget (#1679) | Merge line; #1611 7234076063 | Existing builder; regular Claude reviews (#1620 7234089110) | After both Savings outcomes: catch up, check Astra's two cases, renew exact-head review and private figures. Rule 17 governs the competing settlement claims |
 | Keep own-account transfers out of spending and income (#1681) | Merge line; #1611 7234083964 | Existing builder; Gemini reviews | After both Savings outcomes: catch up carrying the tested pairing repair, renew exact-head review and private figures |
-| Pending-twin coverage repair | Merge line; #1620 7230563770 | Claude Code builder; Gemini reviews | Build in progress in parallel; it keeps the PR order. Target by 12-04 with a qualified live Forecast (#1620 7234089110) |
+| Pending-twin coverage repair | Merge line; #1620 7230563770 | Claude Code builder; Gemini reviews | Build in progress in parallel; it keeps the PR order. Target by 12-04 with a qualified live Forecast (#1620 7234089110). On 2026-11-29 the Budget audit found no open pull request for it; its target is §9d rank 3, plus the one-twin blind spot in §9a |
 | Pin the day card coverage runs out of history (#1686) | #1620 7234317440 | LEAD 13 builder; Meta Muse reviewed; Grok 4.7 merges | `NO BLOCKERS FOUND` on its head (#1620 7234441203). Merge decision when its row is reached |
 | Repair guide and exit checklist (#1688) | #1620 7234280729 | LEAD 13 builder; Muse reviews | Review once its checks are green |
 | Clarify that Codex can build under the new rule (#1687) | OD-065 | T3 lead | Per the Merge line once listed |
@@ -139,7 +139,7 @@ the repository are used; no household figures.
 |---|---|---|---|
 | Rolling card opening, so card coverage does not stop on 2027-03-07 | #1620 7233385595, 7233619845; #1611 7234072548 | Lead (dated work) | Reconciled opening that rolls forward and keeps unsettled purchases. Turns case 3 of #1686's test from withheld to ready. Target by 12-10 |
 | Separate cash-opening-to-payday proof cutoff on 2026-12-19 | #1611 7234055667; #1620 7234197077 | Lead (dated work) | Confirmed by the lead; not fixed by rolling the card opening. Needs its own fix before that date |
-| Proof that period closes are saved | #1620 7233385595, 7233619845 | Lead | No stored receipt for the close of the period that ended 2026-11-19 was found; route recovery if it is missing. Require a dated stored receipt for the 2026-12-03 close |
+| Proof that period closes are saved | #1620 7233385595, 7233619845 | Lead | No stored receipt for the close of the period that ended 2026-11-19 was found; route recovery if it is missing. Require a dated stored receipt for the 2026-12-03 close. Related: §9b F6 (with a late-evening sync no scheduled window sees a same-day balance) and §9d rank 7 (an unsaved past period is redrawn and printed like history) |
 | 2027 statutory tables and the dated pay step | #1620 7233617162 (item 9) | Lead to place | Do before January; the lead targets January prerequisites by 12-10 |
 | Astra's calendar items | #1611 7233167483 | Lead to place | Statutory source review due 2026-12-15; insurance terms to confirm in February 2027; Node 24 support ends 2028-04-30. Give each an owner and a reminder or an automatic rollover |
 
@@ -150,13 +150,13 @@ the repository are used; no household figures.
 | Identity rule for the streaming subscription | #1611 7224156180 | Lead to place | A target by 12-10 if its evidence clears |
 | Home-insurance item off the bill load | #1611 7224156180 | Lead to place | Full lane: figures move, so Dale's figures look applies |
 | App-store combined charges | #1620 7233063943 (point 4), 7233283301 | Lead to place; Grok Bot for the ledger side | A reliably identified bundle settles once as one item; separate settlement needs Dale's split and evidence for each part. Not urgent: the next yearly renewal is months away |
-| The rest of the bills audit | #1611 7224156180 | Lead to place | Four bills with no identity rule; five that settle by schedule and can also count the real debit in spending |
+| The rest of the bills audit | #1611 7224156180 | Lead to place | Four bills with no identity rule; five that settle by schedule and can also count the real debit in spending. The Budget audit's items 1 and 2 (§9d ranks 1 and 8) are the page effect, and its private check 2 sizes them |
 
 ### 5. Root causes not yet covered by a pull request
 
 | Item | Source | Owner | Next action |
 |---|---|---|---|
-| One cash balance a day behind refuses the whole refresh | #1620 7224662833; #1611 7224186247 | Lead to place | Top of the twelve ranked whole-refresh refusals |
+| One cash balance a day behind refuses the whole refresh | #1620 7224662833; #1611 7224186247 | Lead to place | Top of the twelve ranked whole-refresh refusals. Also §9a (the overlay is all or nothing) and §9d's second blank-page situation |
 | Early income with no unique occurrence holds the plan until payday | #1620 7224662833; #1611 7224186247 | Lead to place | Third of the ranked refusals |
 | The twelve-month consumer-debt series disappeared when one card's pending turned unknown | #1620 7229672205 (point 1) | Lead to place | Decide under OD-045 whether the posted-only total publishes at its existing tag while the pending is unresolved |
 | The rest of the whole-refresh refusals | #1611 7224186247 | Lead to place | Includes one malformed optional savings link rejecting the whole live map |
@@ -188,6 +188,151 @@ a check before any build.
 | A future-dated view publishes "available for extra debt payments" despite an earlier unknown payment | `public/forecast.js` | Reproduce; if real it is an estimate reaching a decision surface |
 | A one-day view reports no shortfall while its own weekly row shows a negative low | `public/forecast.js` | Reproduce; two published figures that contradict each other |
 | Two snapshot writers for the same date can both report written | `scripts/snapshot-balances.js` | Matters only if two writers can run at once; check that first |
+
+### 9. Analyst findings of 2026-11-28/29 with no pull request yet
+
+**Status for these items lives on the GitHub issues board**, under the label
+`truth-audit` and its tracking issue ("Make the Budget page true: findings from
+28 Nov"). The rows here are the record of what was found and where.
+
+Four advisory analyst reads on #1620, all on invented data, recorded here so
+none lives only in the mailbox. Each line was checked on 2026-11-29 against
+open pull requests (#1679, #1681, #1694, #1696) and against #1695, which
+merged at `727fe507`. "Rule 17" means Grok Bot is asked first (ledger-side
+work, or matching); "Dale" means an owner decision is needed before a build.
+Lanes are the analyst's proposal; the lead confirms each. Owner "lead to
+assign" means nobody is assigned yet. The links use
+`https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-<id>`;
+only the comment id is written below.
+
+**What already changed since the reads.**
+- #1695 merged with the analyst's F1 guard (a row dated after the balance
+  keeps the dated view) and with repairs for F2 (an evening sync now shows
+  without pressing Refresh) and F4 (an older read no longer replaces a newer
+  saved picture). Its F3, F5, F6 and test gaps remain (table 9b).
+- #1696's current head `159ae2b1` (open, not merged) repairs its F1 (verdicts
+  and the low point no longer assume zero spending) and F6 (the "infeasible"
+  sentence now names the money held for card purchases). The rest of that read
+  remains (table 9c).
+- Grok Bot's morning routine now explains e-transfers and other unexplained
+  debits from mail evidence, or lists them for Dale (LEAD 13, 7250056791).
+  That shortens audit item 6's unexplained window to about a day and gives
+  items 1 and 4 a ledger note or `bill verified` marker to read.
+- LEAD 13 reports that Dale sent the T3 lead two decisions directly: priority,
+  and that Surplus should go down for unexplained money out (7250056791). They
+  are not recorded here; the lead records owner decisions in
+  `docs/OWNER_DECISIONS.md`.
+- Dale's test for the site (7249610589): no spending recommendations on the
+  page, only figures "true enough that can plan". The hidden advice sections
+  stay hidden; #1696 is packet-only (T3, 7249634430 and 7249722127).
+
+#### 9a. Forecast withholding map (7247541465 to 7247610236)
+
+Changes 1 and 3 of part 5 (publish the plan under a verified Bills shortfall;
+stop printing "infeasible" on that basis) are #1696. Not repeated here.
+
+| Item | Source | Lane, rule 17, Dale | Owner | Next action |
+|---|---|---|---|---|
+| The "keep the last full picture" rule does not see a card hold, so a blank is served while a good picture is in memory (change 2) | 7247596049 (b3, change 2); 7247541465 (point 6) | Full lane. No new owner stop in the analyst's reading (Dale 2026-11-18, OD-025, OD-045); the lead confirms and records it | Lead to assign | Widen `planWithheld` in `scripts/server-observation-memory.js` to a card-coverage hold, choosing the exact test (the served `exactFiguresAvailable` flag is also false for lost spending coverage and strict estimates). Not a stand-in for a verified shortfall. The picture is in memory only and lost on restart |
+| A new day is all or nothing: one required account without a reading dated that day, or one card without fresh pending, discards the whole overlay; the code `stale-live-cash-evidence` also covers unknown or conflicting rows | 7247610236 (overlay 1) | Full lane | Lead to assign | Extends §5 "One cash balance a day behind refuses the whole refresh". Decide whether the overlay can keep the accounts that did read, and give unknown and conflicting rows their own code |
+| An unknown card pending total is not carried forward, the opposite of OD-045 at the overlay | 7247610236 (overlay 3) | Full lane | Lead to assign | Same root as §5 "The twelve-month consumer-debt series disappeared…"; decide both together |
+| A scheduled amount or date that cannot be read blanks all eight outputs while the block still reads `ok` | 7247554630 (gate 6); 7247596049 (a) | Light lane if it only adds a block-level reason | Lead to assign | Give the Forecast block a block-level reason when gate 6 fires |
+| A total card hold keeps the trajectory, a milder estimate removes it | 7247554630; 7247596049 (c) | Lead or desk ruling. Publishing more is owner stop 2 | Lead | Rule which is intended. Withholding it under a full hold too is the cautious direction |
+| The one-twin relief has a blind spot: a card whose balance matches the plan has no overlay row, so a twin on it stays a full hold | 7247610236 (overlay 6) | Full lane | With the pending-twin repair (§1) | The pending-twin builder checks this case |
+| `contradictoryEvidence` is read from the raw row but never written, so one duplicate test has no source | 7247610236 (observer) | Light lane (dead input) | Lead to assign | Either write the flag through or remove the test, with a test |
+| The coverage stamp is one bare word, so the packet cannot say why `coverage-history-incomplete` fired | 7247610236 (observer) | Light lane | Lead to assign | Publish a sanitized cause beside the stamp |
+| May cash in the second chequing account stand behind card purchases when Bills alone is short? | 7247596049 (c); 7247575324 (caution 1) | Dale (household rule) | Lead asks Dale | One yes/no. #1696 pools both accounts today |
+| Early deposit to confirm blanks the whole plan (gate 4) | 7247596049 (c) | Dale (stop 2) | Dale | Already the "U6 blanks the whole plan…" entry below, awaiting owner decision. Not repeated |
+| L, V and T under an ordinary card estimate stay withheld (#1358 B2) | 7247596049 (c) | Lead or desk. Publishing any is stop 2 | Lead | Ruling only if the lead wants to reopen it |
+| A card minimum sent but unconfirmed blanks all eight; a cautious bound (treat it as still due) may be possible | 7247596049 (c) | Desk | Lead to place | Desk tests the bound against the minimum contract's cases before any build |
+| A card on pay-down shows a new purchase (`coverage-pay-down-card-activity-unexpected`) | 7247596049 (c) | Dale (household fact, stop 1) | Dale | Ask only when it fires |
+| A card charge the ledger has not sorted (`coverage-purchase-purpose-unconfirmed`) | 7247596049 (c) | Rule 17: a ledger fix, not code | Grok Bot | Grok Bot sorts the row |
+| The weekly figure is nulled when spending coverage is lost, although a seeded estimate is computed | 7247596049 (c) | Desk, then Dale (stop 2) | Lead | Moot for the page (no spending recommendations, 7249610589); packet only |
+| The funding schedule is withheld for any pending debit on a chequing account | 7247596049 (c) | Desk | Lead to place | Desk rules whether holding the pending amount back is possible; the code comment gives a reason it is not today |
+| Private checks owed (unknowns 2, 3, 5, 8, 9 of part 6) | 7247610236 | Private only (rule 15); nothing posted | LEAD 13 / the lead | Unknown 1 is answered (7247685161). Unknowns 6 and 10 fall to #1696's figures look and a re-run after merges |
+
+#### 9b. Adversarial read of #1695 (7248993647, 7248993859, 7248996528, 7248999598)
+
+F1, F2 and F4 are fixed in the merged #1695 (`52035bd2`, `7181b9b7`).
+
+| Item | Source | Lane, rule 17, Dale | Owner | Next action |
+|---|---|---|---|---|
+| F3. Two accounts read hours apart on the same day pass as one reading, so a transfer seen on one side only can be counted, now for the whole next day | 7248993859 | Full lane | Lead to assign | In `requiredCashEvidence`, also refuse when the required balances' read times are more than a short, stated span apart. Low likelihood today (one shared sync time) |
+| F5. On payday morning the page shows the period that ended yesterday as the current one, with its weekly figure, under "Now"; the action list names yesterday's bill, not today's | 7248993859 | No code if Dale accepts it | Lead | One plain line to Dale before Dec 4. Overlaps audit item 10 (9d) |
+| F6. Six other callers still judge freshness by the old same-day rule: the open-tab "Reload for today" note, the scheduled and on-refresh period writers, the settlement acquisition, the cleanup-effects proof and the ledger simulator, and the day the saved opening is dated | 7248996528 | Full lane | Lead to assign | One shared "is this reading fresh" function that every caller uses. Date the next saved opening by its balance day. The period-close part joins §3 "Proof that period closes are saved": with a late-evening sync no scheduled window sees a same-day balance |
+| The tests prove the code's premise, not the bank's behaviour | 7248999598 | Light lane (tests only) | Lead to assign | Real-time fixtures were added for F1 and F2. Still open: "still refused" cases that an older input check rejects first, the suite's own `current` masking a condition, 11 of 16 deliberate breaks unnoticed, and no payday, month-end or year-end boundary |
+| Private check: does a late-evening sync ever carry a row dated the next day already in the balance? | 7248993647; 7249101444 | Private only | LEAD 13 | Night of Dec 3 into Dec 4; report yes/no on #1620 (T3, 7249203478) |
+
+#### 9c. Adversarial read of #1696 (7249562052, 7249564949, 7249567455, 7249570343, 7249572577)
+
+F1 and F6 are repaired on #1696's head `159ae2b1`. Everything below is not.
+
+| Item | Source | Lane, rule 17, Dale | Owner | Next action |
+|---|---|---|---|---|
+| F2. When the shortfall clears, two older checks measure against the bare buffer, not the full cash floor: a weekly setting reads "On plan" and a buffer gap reads as a smaller timing gap | 7249564949 | Full lane, its own PR. Pre-existing | Lead to assign | Measure both against the walk's full cash floor |
+| F3. The last payday step the packet prints is above the cash actually free (the card amount is not taken off) | 7249564949 | Lead's call (the owner approved the payday leftover) | Lead | Decide whether the packet prints only the first two steps in this state |
+| F4. Classic "Money available" prints full pooled cash with no estimate mark under a card estimate | 7249564949 | Full lane. Pre-existing (#1678) | Lead to assign | Same guard at `public/plan.js` where it prints `alloc.available` |
+| F5. Trajectory month cells keep `calculated` inside a section tagged estimated; hidden-page figures print with no estimate mark | 7249567455 | Light (cosmetic while hidden) | Lead to assign | Tag the month cells; the hidden page only if it is ever shown (see "If #payday-answer … is ever shown again" below) |
+| F7. The packet and the operating answer disagree on the trip verdict and on "nothing moves today" | 7249567455 | Light | With #1696's builder | Re-check on `159ae2b1`, since the verdict basis changed |
+| F8. Two older one-minimum disagreements: Balance After Deductions and the Stack surplus count the minimum inside the card amount; the trajectory takes a minimum again after a payment covered it | 7249567455 | Full lane, figures moved. Pre-existing | Lead to assign | One PR each |
+| F9. "Infeasible" is printed with no reached verdict for an unresolved twin and for an unreadable income amount | 7249567455 | Full lane (cautious direction, not an owner stop) | Lead to assign | The twin case is #1696's own NEXT PR; the income case is its own |
+| Test gaps: page assertions read mounts the served page hides; "no available cash is invented" passes because its fixture has no cash; one configuration only; 11 page-side breaks unnoticed | 7249572577 | Light (tests only) | Lead to assign | Assert the served view, add a fixture with cash in the second account, add one more configuration |
+| Classic "Money available", the payday step and the two older disagreements are pre-existing on main | 7249564949, 7249567455 | As above | As above | Kept above so they are not lost when #1696 merges |
+
+#### 9d. Budget page truth audit (7249956600 to 7249972178)
+
+The 14 items no open pull request covers, in the analyst's ranked order. Item
+numbers are the audit's own. Covered in part elsewhere: item 3 by #1694
+(payment tagged `bill verified`), item 10 by #1695 (changed, not removed),
+item 15 by #1681 and #1679.
+
+| Rank | Item | Source | Lane, rule 17, Dale | Owner | Next action |
+|---|---|---|---|---|---|
+| 1 | Item 1. A bill paid in a way the page cannot tie to it is taken off twice: as the bill and again in Other spending (other account, changed payee, more than 1.5 times the plan, a processor's name) | 7249962603; 7249969782 | Full lane, figures moved. Rule 17 (bill-payment confirmation): answered in the Plan #6 thread (T3, 7250099760) | T3 lead (build started as OD-071 rank 1, branch `agent/count-bill-debit-once`); Grok Bot (ledger rules) | In build (7250099760). Ledger side: §4 "The rest of the bills audit". Code: a debit that matches a bill's payee but fails only the account or amount test stays out of Other spending, "To confirm". Check that a `bill verified` e-transfer from the other account ties through #1694 (7250056791) |
+| 2 | Item 6. Default-page Surplus never goes down for money out that nobody has explained | 7249962603; 7249969782 | Dale first (recorded owner decision today), then full lane, figures moved | Lead | LEAD 13 reports Dale has answered the T3 lead directly (7250056791); the lead records it. If yes: one term in one sum, landing after #1681 and after noteless card payments are fixed, and releasing once when Grok Bot sorts the row |
+| 3 | Item 7. A pending row and its posted twin on different dates are both counted (a fuel hold too) | 7249962603 | Full lane, figures moved. Rule 17 (matching) | Pending-twin builder (§1) | §1 lists this repair as in progress, but the audit found no open pull request. Accept a posted row dated on or a stated few days after its pending row when account, merchant text and amount match one to one |
+| 4 | Item 9. Pay that has not arrived still shows as income, with nothing to mark it | 7249962603 | Full lane (cautious direction). One yes/no to Dale is sensible, since it removes a number he sees | Lead to assign | Past the existing payroll late window, print the income row and Surplus as a dash |
+| 5 | Item 4. An e-transfer the size of a card minimum marks that minimum paid | 7249962603 | Full lane, figures moved. Rule 17 and OD-044 | Lead to assign | In the amount-only inference, do not accept an e-transfer to a person. Add a fixture where a noted e-transfer beats the amount match (7250056791) |
+| 6 | Item 5. Two equal payments to one card read as nothing paid back | 7249962603 | Full lane, figures moved. Rule 17 and OD-044 | Lead to assign | Two payments to one card is not the two-candidate case; count both |
+| 7 | Item 12. A past period with no saved close is redrawn from today's plan and printed like history | 7249965616 | Full lane | Lead | Joins §3 "Proof that period closes are saved". Mark a redraw apart from a saved close |
+| 8 | Item 2. A bill paid on a different day than its schedule still shows unpaid (totals stay right) | 7249962603 | Rule 17 (identity rules) | Grok Bot; lead | Part of §4 "The rest of the bills audit": widen the window on the rules that need it |
+| 9 | Item 8. A refund the ledger has not grouped with its purchase is ignored | 7249962603 | Rule 17 | Grok Bot; lead | The existing "NEXT PR (LEDGER A item 3, option B)" entry below. Grok Bot groups refunds meanwhile |
+| 10 | Item 11. A card whose feed is days old shows on the Credit card with no date | 7249965616 | Light lane if it only prints an existing date | Lead to assign | Print the card's own reading date on the Credit card |
+| 11 | Item 16. The sum printed on the classic page does not add up (the card adjustment is not shown) | 7249965616 | Light lane (display) | Lead to assign | Print the missing term |
+| 12 | Item 17. Classic "left" counts a bill settled by schedule as paid with no payment seen | 7249965616 | Full lane | Lead to assign | Count only observed payments in "left", or say so |
+| 13 | Item 13. A savings-item purchase whose tag is lost when it posts is counted twice | 7249965616 | Rule 17 | Grok Bot | Ledger side first; rare |
+| 14 | Item 14. One purchase delivered twice under a new id is counted twice | 7249965616 | Rule 17 (Atlas does not dedupe by itself) | Grok Bot | Ledger side; rare |
+| Extra | The word "now" on the Bills account card when the reading is not dated today | 7249969782 | Light lane; the lead confirms | Lead to assign | Drop the word when the reading is not today's (`public/stack-cards.js`) |
+
+**Three blank-page situations** ("last known stands" does not hold, run in a
+fresh process; 7249965616):
+
+| Situation | Lane | Owner | Next action |
+|---|---|---|---|
+| A second employer deposit before payday (an extra, or the next pay a day early) blanks every figure on both views | Dale (stop 2), the "U6" entry below | Dale | Likeliest next on a payday that falls on a statutory holiday. See also §5 "Early income with no unique occurrence…" |
+| One cash balance a day behind the others, or missing, blanks the current period | Full lane | Lead | §5 "One cash balance a day behind refuses the whole refresh" |
+| One posted row in a foreign currency, or with an unreadable amount, blanks everything | Full lane | Lead to assign | Decide under OD-045 whether that row alone can be held |
+
+The last good reading lives in process memory only and is lost on every
+restart (the hosting plan sleeps when idle).
+
+**Private checks owed** (part 6, 7249972178). Each is one private look on the
+real page or feed, done privately under rule 15, with nothing posted to
+GitHub. Owner: LEAD 13 or the lead.
+
+1. Which past periods have a saved close (sizes item 12).
+2. Which bills post untied, and whether each also appears in Other spending (items 1 and 2).
+3. Whether the feed holds a pending row and its posted twin at once on different dates (item 7).
+4. Whether every relied-on account reports a last-sync time (the "as of" time by the refresh icon).
+5. How far card syncs lag the chequing sync (item 11).
+6. Whether pay lands early before a holiday payday (blank situation 1).
+7. Whether the savings tag map is live (§2 "The corrected savings tag map goes live").
+8. How often the service restarts between opens (the remembered last-good picture).
+9. Whether e-transfers ever come within tolerance of a card minimum (item 4).
+10. Whether planned budget amounts come from Lunch Money's monthly budgets and move at month end.
+
+Not exercised by the audit at all: the second earner's income row, the
+Mortgage row and the Savings card.
 
 ---
 
