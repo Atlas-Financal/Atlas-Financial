@@ -81,6 +81,9 @@
       const byLine = new Map();
       for (const d of noteless) {
         if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
+        // An explicit e-transfer descriptor vetoes amount-only inference.
+        // The exact note and two-sided evidence are already handled above.
+        if (d.tx.eTransferDescriptor === true || d.tx.outgoingETransferIdentity === true) continue;
         // A minimum that an already-named payment matches is taken: it is never claimed again by a second debit.
         const taken = (cardId, amount) => assigned.some(a => a.cardId === cardId && Math.abs(a.value - amount) <= INFER_TOLERANCE(amount));
         const lines = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)

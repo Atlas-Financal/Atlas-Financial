@@ -105,7 +105,7 @@ async function main() {
   const report = await run(flags);
   assert.equal(report.stats.habits['manual-row'], 7);
   assert.deepEqual(report.consensus.map((group) => group.cause).sort(), [
-    'bill', 'equal-card', 'false-minimum', 'shopping', 'topup',
+    'bill', 'equal-card', 'shopping', 'topup',
   ]);
   const linePayment = report.controls.linePayment;
   assert.equal(linePayment.historical.finding.cause, 'line-payment');
