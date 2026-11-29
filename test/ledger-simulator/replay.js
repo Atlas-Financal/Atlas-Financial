@@ -36,6 +36,13 @@ async function observation(seed, day, events, fault, input = world(seed, day, ev
     result.report?.observationReceipt?.readyForReconciliation === true &&
     Memory.completeTransactionCohort(data) &&
     !Memory.planWithheld(data);
+  // #1715: the server serves a qualified refresh whose only gap is a held-out
+  // row in place of the whole-plan hold when no full picture is retained.
+  const heldRow =
+    data.liveOverlay.applied === true &&
+    result.report?.observationReceipt?.readyForReconciliation === true &&
+    Memory.heldRowCohort(data) &&
+    !Memory.planWithheld(data);
   let join = [];
   if (qualified) {
     // Row IDs printed in a list are local. Translate via the observer's actual
@@ -48,7 +55,7 @@ async function observation(seed, day, events, fault, input = world(seed, day, ev
     );
     join = acquisition.join;
   }
-  return { day, data, qualified, join, exception, fault, payload: input.payload, inputDigest: digest(input) };
+  return { day, data, qualified, heldRow, join, exception, fault, payload: input.payload, inputDigest: digest(input) };
 }
 function remember(today, prior) {
   const history = prior?.history || [];
@@ -101,7 +108,7 @@ function display(today, prior) {
       reason: data.liveOverlay.reason,
     });
     data = memory.withLastKnownCardActivity(context, context, retained.checkedAt, display);
-  } else if (!today.qualified) data = Live.withoutCompleteRefresh(data);
+  } else if (!today.qualified && !today.heldRow) data = Live.withoutCompleteRefresh(data);
   const opts = F.budgetRecommendInputs(data, { periods: [], settlementEvidence: null });
   let advice;
   try {

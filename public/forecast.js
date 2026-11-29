@@ -20762,6 +20762,7 @@
     ) || null;
     return {
       asOf: (alloc && alloc.cashBasis && alloc.cashBasis.asOf) || asOf,
+      ...(calendarAdvanced ? { calendarAsOf: viewAsOf } : {}),
       span: 'pay-period',
       title: 'This pay period',
       billsHeading: 'Bills',
@@ -21662,6 +21663,12 @@
 
   function sealHistoricalBillRow(row) {
     if (!row) return row;
+    // A bill due on the bank evidence day can enter history when the
+    // household calendar reaches payday. Its upcoming zero is a placeholder.
+    if (row.settlement === 'upcoming' && row.actual === 0) {
+      row.actual = null;
+      row.settlement = 'unverified';
+    }
     // A qualified partial payment establishes the paid part only. Keep the
     // scheduled cost and the unconfirmed remainder together in this close.
     if (row.partlyPaidRemainder === true && historicalSettlementProven(row)) return row;

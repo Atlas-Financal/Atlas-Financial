@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Fixture = require('../fixtures/budget-surface-data');
 const { loadBudgetPage, loadStackPage } = require('../lib/budget-page-harness');
+const { assertBillPeriod } = require('../lib/stack-bill-payment');
 const { provider } = require('../test-server-observation-memory');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
@@ -15,12 +16,16 @@ const YESTERDAY = '2026-08-27';
 const PAYDAY = '2026-08-28';
 const BEFORE = '2026-08-14';
 const END = '2026-09-10';
+const OLD_UTILITY = { id: 'invented-yesterday', label: 'Invented Old Utility', date: YESTERDAY, amount: 70 };
+const IDENTITY_RULES = { ...Fixture.identity, rules: [...Fixture.identity.rules, {
+  eventId: OLD_UTILITY.id, payeePattern: OLD_UTILITY.label, atlasAccountId: 'chequing-a', direction: 'debit',
+}] };
 
 function inventedPlan() {
   const data = Fixture.canonical();
   data.plan.income = data.plan.income.filter(row => row.id === 'payroll');
   data.plan.bills = [
-    { id: 'invented-yesterday', label: 'Invented Old Utility', date: YESTERDAY, amount: 70 },
+    OLD_UTILITY,
     { id: 'invented-today', label: 'Invented New Utility', date: PAYDAY, amount: 90 },
   ].map(row => ({ ...row, frequency: 'once', confidence: 'confirmed', payingAccount: 'chequing-a' }));
   data.plan.obligations = [];
@@ -29,7 +34,7 @@ function inventedPlan() {
   return data;
 }
 
-function bankReading({ evidenceDay = YESTERDAY, requestDay = PAYDAY, paydayPosted = false } = {}) {
+function bankReading({ evidenceDay = YESTERDAY, requestDay = PAYDAY, paydayPosted = false, utilityPosted = false } = {}) {
   const payload = Fixture.payload();
   payload.fetchedAt = requestDay + 'T18:00:00.000Z';
   payload.tags = [];
@@ -40,6 +45,11 @@ function bankReading({ evidenceDay = YESTERDAY, requestDay = PAYDAY, paydayPoste
   }
   payload.accounts[0].balance = paydayPosted ? 3815 : 1215;
   if (paydayPosted) payload.transactions.push({ ...payload.transactions[0], id: 921717, date: PAYDAY });
+  if (utilityPosted) {
+    payload.accounts[0].balance -= OLD_UTILITY.amount;
+    payload.transactions.push({ ...payload.transactions[1], id: 921719, date: YESTERDAY,
+      amount: OLD_UTILITY.amount, payee: OLD_UTILITY.label, original_name: OLD_UTILITY.label });
+  }
   return payload;
 }
 
@@ -66,11 +76,31 @@ async function render(data) {
   return { page, current, action: recommendation.currentPeriodAction, recommendation };
 }
 
+function periodDateFacts(html) {
+  const progress = html.match(/<div class="budget-window-progress"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/)?.[0] || '';
+  return {
+    day: progress.match(/data-as-of="([^"]+)"/)?.[1],
+    dayCount: progress.match(/<b>(Day \d+)<\/b> of (\d+)/)?.slice(1),
+    today: Array.from(progress.matchAll(/<span class="([^"]*)"><\/span>/g), match => match[1]).indexOf('is-today'),
+    nextPayday: progress.match(/Next payday <b>([^<]+)<\/b>[^<]* in (\d+) days/)?.slice(1),
+  };
+}
+
+function historicalBillFacts(ended) {
+  const bill = ended.bills.find(row => row.id === OLD_UTILITY.id);
+  const actual = ended.budgetProgress.bills.actual;
+  return {
+    bill: [bill.status, bill.paidState, bill.stackBillPaid, bill.amount, bill.actual, bill.remaining],
+    totals: [ended.totalBillsThisPeriod, ended.unconfirmedBills, ended.remainingBills],
+    actual: [actual.amount, actual.trust, actual.completeness, actual.evidence.length],
+  };
+}
+
 async function provePaydayPreviousDayBudget() {
   const mock = await provider({ accountId: 731717 });
   const realRead = fs.readFileSync;
   fs.readFileSync = (file, ...args) => {
-    if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(Fixture.identity);
+    if (typeof file === 'string' && path.resolve(file) === IDENTITY) return JSON.stringify(IDENTITY_RULES);
     if (typeof file === 'string' && path.resolve(file) === path.join(ROOT, 'data.json')) throw new Error('invented input required');
     return realRead.call(fs, file, ...args);
   };
@@ -104,8 +134,10 @@ async function provePaydayPreviousDayBudget() {
       [['invented-today', PAYDAY, 90]], '#1717: the payday action names the $90 bill and leaves the $70 bill on its own day');
     assert.deepEqual(Array.from(morningView.action.thisPaydayDue, row => [row.id, row.planned, row.remaining, row.actual, row.allocated]),
       [['invented-today', 90, 90, null, null]], 'the review list shows scheduled dues at their own amounts without a cash allocation');
-    const classicHtml = loadBudgetPage().get('paydayAnswerHtml')({ plan: morning.data.plan, asOf: morning.data.meta.asOf,
-      advice: morningView.recommendation, liveOverlay: morning.data.liveOverlay });
+    const classic = loadBudgetPage();
+    const classicContext = { plan: morning.data.plan, asOf: morning.data.meta.asOf,
+      advice: morningView.recommendation, liveOverlay: morning.data.liveOverlay };
+    const classicHtml = classic.get('paydayAnswerHtml')(classicContext);
     assert.match(classicHtml, /Invented New Utility/, 'the served Classic action list names today’s bill');
     assert.doesNotMatch(classicHtml, /Invented Old Utility|Bills currently reserved:/,
       'the served Classic action list omits yesterday’s action and dated allocation');
@@ -125,6 +157,15 @@ async function provePaydayPreviousDayBudget() {
     const ended = morningView.recommendation.payPeriodViews.find(row => row.start === BEFORE);
     assert.equal(ended.timelineRole, 'past', 'the previous cycle is shown in history');
     assert.equal(ended.fromTodayFunding, undefined, 'the previous cycle does not own Today funding');
+    const expectedDates = { day: PAYDAY, dayCount: ['Day 1', '14'], today: 0, nextPayday: ['Sep 11', '14'] };
+    const unposted = { bill: ['planned', 'not-paid', false, 70, null, 70], totals: [70, 70, 0],
+      actual: [null, 'unavailable', 'partial', 0] };
+    assert.deepEqual({
+      dates: periodDateFacts(classic.get('budgetWindowHeaderHtml')(classicContext)),
+      historicalBill: historicalBillFacts(ended),
+    }, { dates: expectedDates, historicalBill: unposted },
+    'the household day drives the header and Payday tile while the $70 historical bill stays outstanding and unconfirmed');
+    assertBillPeriod(morningView.page, BEFORE, OLD_UTILITY, { paid: false, trust: 'calculated' });
     const unknownIncome = structuredClone(morning.data);
     unknownIncome.plan.income[0].confidence = 'unknown';
     const unknownView = await render(unknownIncome);
@@ -133,6 +174,15 @@ async function provePaydayPreviousDayBudget() {
     assert.ok(morning.observation.evidence, 'the provider read qualifies its original source for replay');
     const replayed = await serve(atLimit, { replay: morning.observation.evidence });
     assert.deepEqual(replayed.data, morning.data, 'replay preserves the calendar and the original bank date');
+
+    const paidMorning = await serve(bankReading({ utilityPosted: true }));
+    assert.equal(paidMorning.observation.qualified, true, 'the prior-day payment is covered by the bank reading');
+    const paidView = await render(paidMorning.data);
+    const paidEnded = paidView.recommendation.payPeriodViews.find(row => row.start === BEFORE);
+    assert.deepEqual(historicalBillFacts(paidEnded), {
+      bill: ['PAID', 'paid', true, 70, 70, 0], totals: [70, 0, 0], actual: [70, 'calculated', 'complete', 1],
+    }, 'a matched posted debit in the prior-day reading settles the old utility once');
+    assertBillPeriod(paidView.page, BEFORE, OLD_UTILITY, { paid: true, trust: 'calculated' });
 
     const overLimit = structuredClone(atLimit);
     overLimit.accounts[1].balance_last_update = YESTERDAY + 'T16:54:00.000Z';
@@ -153,6 +203,13 @@ async function provePaydayPreviousDayBudget() {
     assert.equal(after.data.meta.asOf, PAYDAY, 'the same-day reading keeps its own date');
     const afterView = await render(after.data);
     assert.deepEqual([afterView.current.start, afterView.current.end], [PAYDAY, END], 'the period stays selected after sync');
+    assert.deepEqual(periodDateFacts(classic.get('budgetWindowHeaderHtml')({
+      ...classicContext, plan: after.data.plan, asOf: after.data.meta.asOf, advice: afterView.recommendation,
+      liveOverlay: after.data.liveOverlay,
+    })), expectedDates, 'the same-day reading keeps the same header, today marker and next-payday countdown');
+    const afterEnded = afterView.recommendation.payPeriodViews.find(row => row.start === BEFORE);
+    assert.deepEqual(historicalBillFacts(afterEnded), unposted, 'payroll posting does not settle the prior utility');
+    assertBillPeriod(afterView.page, BEFORE, OLD_UTILITY, { paid: false, trust: 'calculated' });
     const income = afterView.current.income.find(row => row.id === 'payroll' && row.date === PAYDAY);
     assert.equal(income.status, 'received', 'the matching posted payroll is received after sync');
     assert.equal(after.data.liveOverlay.paydayViewAsOf, undefined, 'the same-day path needs no separate display date');

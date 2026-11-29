@@ -5736,24 +5736,25 @@ function budgetWindowModel(ctx) {
 function budgetWindowProgressHtml(model, advice) {
   // Date chrome only: use Forecast's published bounds and shared date helper.
   // Browser time, income dates reconstructed from recurrence and money are absent.
+  const asOf = advice.defaultView?.calendarAsOf ?? model.asOf;
   if (!isValidIsoCalendarDate(model.start) || !isValidIsoCalendarDate(model.end)
-    || !isValidIsoCalendarDate(model.asOf)) return '<p class="budget-window-note">Date progress unavailable</p>';
+    || !isValidIsoCalendarDate(asOf)) return '<p class="budget-window-note">Date progress unavailable</p>';
   const count = Forecast.diffDays(model.start, model.end) + 1;
   if (!Number.isInteger(count) || count < 1 || count > 366) return '<p class="budget-window-note">Date progress unavailable</p>';
-  const inside = model.asOf >= model.start && model.asOf <= model.end;
-  const day = inside ? Forecast.diffDays(model.start, model.asOf) + 1 : null;
+  const inside = asOf >= model.start && asOf <= model.end;
+  const day = inside ? Forecast.diffDays(model.start, asOf) + 1 : null;
   const line = inside ? `<b>Day ${day}</b> of ${count}`
-    : `${model.end < model.asOf ? 'Completed' : 'Upcoming'} · ${count} days`;
+    : `${model.end < asOf ? 'Completed' : 'Upcoming'} · ${count} days`;
   const action = advice.currentPeriodAction;
   const payday = action && Object.prototype.hasOwnProperty.call(action, 'nextPayday')
     ? action.nextPayday : advice.nearBoundary?.payday;
-  const next = model.kind === 'pay-period' && model.current && isValidIsoCalendarDate(payday) && payday >= model.asOf
-    ? `Next payday <b>${fmtDate(payday)}</b> · in ${Forecast.diffDays(model.asOf, payday)} days`
+  const next = model.kind === 'pay-period' && model.current && isValidIsoCalendarDate(payday) && payday >= asOf
+    ? `Next payday <b>${fmtDate(payday)}</b> · in ${Forecast.diffDays(asOf, payday)} days`
     : model.past ? 'Completed pay period' : 'Selected pay period';
-  return `<div class="budget-window-progress" data-budget-window-progress data-start="${escapeHtml(model.start)}" data-end="${escapeHtml(model.end)}" data-as-of="${escapeHtml(model.asOf)}">
+  return `<div class="budget-window-progress" data-budget-window-progress data-start="${escapeHtml(model.start)}" data-end="${escapeHtml(model.end)}" data-as-of="${escapeHtml(asOf)}">
     <p><span>${line}</span><span>${next}</span></p>
     <div class="budget-window-days" style="--budget-day-count:${count}" aria-hidden="true">${Array.from({ length: count }, (_, index) =>
-      `<span class="${inside && index + 1 === day ? 'is-today' : model.end < model.asOf || inside && index + 1 < day ? 'is-past' : ''}"></span>`).join('')}</div>
+      `<span class="${inside && index + 1 === day ? 'is-today' : model.end < asOf || inside && index + 1 < day ? 'is-past' : ''}"></span>`).join('')}</div>
   </div>`;
 }
 
