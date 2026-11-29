@@ -243,6 +243,32 @@ try {
   // fresh from the state it holds. It sets nothing and draws nothing.
   StackBlocks.context = context;
 
+  const CASH_EVIDENCE_ID = 'stack-budget-today-evidence';
+
+  function showCashEvidence(el, open) {
+    const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
+    const trigger = el.querySelector('[data-budget-cash-how]');
+    panel.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    (open ? panel.querySelector('[data-budget-cash-back]') : trigger).focus();
+  }
+
+  function drawCashEvidence(el) {
+    if (typeof budgetCashInfoButtonHtml !== 'function' || typeof paydayInstructionShellHtml !== 'function') return;
+    const liveOverlay = state.data?.liveOverlay;
+    const controls = el.querySelector('[data-stack-cash-info]');
+    const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
+    const focused = document.activeElement;
+    const triggerFocused = focused?.closest('[data-stack-cash-info]') === controls;
+    const panelFocused = focused?.closest('#' + CASH_EVIDENCE_ID) === panel;
+    controls.innerHTML = budgetCashInfoButtonHtml(!!liveOverlay?.retainedRefresh, CASH_EVIDENCE_ID, !panel.hidden);
+    // This disclosure describes today's cash even while a different pay period is selected.
+    panel.innerHTML = '<button type="button" class="budget-cash-back" data-budget-cash-back>‹ Back to overview</button>'
+      + paydayInstructionShellHtml(state.recommendation, null, null, liveOverlay, { onlyMoneyAndBills: true });
+    if (triggerFocused) controls.querySelector('button').focus();
+    if (panelFocused) panel.querySelector('[data-budget-cash-back]').focus();
+  }
+
   function mount() {
     let el = document.getElementById('stack-root');
     if (el) return el;
@@ -251,10 +277,12 @@ try {
     el.className = 'stack-root';
     // The top (owner, Dale, 2026-11-20: "declutter the top"): the title, and on its row a small "as of" time with a
     // refresh icon. The site's own header bar is hidden on the Stack page (stack.css).
-    el.innerHTML = '<header class="stack-top"><h1>Budget</h1><p class="stack-asof"><span class="stack-updated" data-stack-updated></span>'
+    el.innerHTML = '<header class="stack-top"><h1>Budget</h1><div class="stack-asof"><span class="stack-updated" data-stack-updated></span>'
       + '<button type="button" class="stack-refresh" data-stack-refresh aria-label="Refresh">'
       + '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 9a7 7 0 1 0 0 6M19 4v5h-5"'
-      + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></p></header>'
+      + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
+      + '<span data-stack-cash-info></span></div></header>'
+      + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Current balance and funding evidence" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
       // The waterfall sits under the shell's period header (range and when-label) in one white block; the block
@@ -274,6 +302,14 @@ try {
         if (manual && !manual.disabled) manual.click();
         return;
       }
+      if (event.target.closest('[data-budget-cash-how]')) {
+        showCashEvidence(el, el.querySelector('#' + CASH_EVIDENCE_ID).hidden);
+        return;
+      }
+      if (event.target.closest('[data-budget-cash-back]')) {
+        showCashEvidence(el, false);
+        return;
+      }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
       const active = views().find(v => v.role === 'active');
@@ -284,6 +320,11 @@ try {
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
       if (pressed) pressed.focus({ preventScroll: true });
+    });
+    el.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
+      event.preventDefault();
+      showCashEvidence(el, false);
     });
     return el;
   }
@@ -337,13 +378,14 @@ try {
     if (el && el.parentNode) el.parentNode.removeChild(el);
     if (typeof console !== 'undefined') console.error('stack page failed; showing the classic page', error);
   }
-  function renderAll() {
+  function renderAll(refreshCashEvidence = false) {
     if (failed) return;
-    try { drawAll(); } catch (error) { fallBack(error); }
+    try { drawAll(refreshCashEvidence); } catch (error) { fallBack(error); }
   }
-  function drawAll() {
+  function drawAll(refreshCashEvidence) {
     const el = mount();
     el.querySelector('[data-stack-updated]').textContent = lastUpdated(state.data);
+    if (refreshCashEvidence) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
     timeline.innerHTML = timelineHtml();
@@ -601,7 +643,7 @@ try {
   function render(d, periods) {
     if (failed) return;
     try { prepare(d, periods); } catch (error) { fallBack(error); return; }
-    renderAll();
+    renderAll(true);
   }
   function prepare(d, periods) {
     // A retained (dated) refresh must always show its freshness: when no date can be printed, the previous page, which

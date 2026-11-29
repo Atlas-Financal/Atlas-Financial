@@ -262,7 +262,8 @@ function packetKeys(obj) {
 
 const composer = loadComposer();
 const planSrc = read('public/plan.js');
-const forecastSrc = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const forecastSrc = sourceText(readForecastSource());
 
 console.log('=== A. Leftover and Current Balance are different contracts ===');
 {

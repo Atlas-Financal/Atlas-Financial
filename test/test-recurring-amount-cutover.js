@@ -283,7 +283,8 @@ console.log('10. The operating answer uses the forecast day only for bounded bil
     'without an explicit or carried forecast day the bounded bill still withholds');
 
   const forecastFile = require.resolve('../public/forecast.js');
-  const src = fs.readFileSync(forecastFile, 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource(forecastFile);
   const marker = 'scheduleWindow(opts.budgetTargetAsOf)';
   const mutant = new Module(forecastFile, module);
   mutant.filename = forecastFile;

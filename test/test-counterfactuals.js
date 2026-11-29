@@ -556,7 +556,8 @@ console.log('\n=== 12. mutation: breaking the engine breaks the answer ===');
 /* Each mutation targets one decision this authority makes. The mutant engine
  * must disagree with the real one on a case above. A decision that survives
  * being broken was not being tested. */
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);

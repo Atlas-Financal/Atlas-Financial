@@ -19,6 +19,7 @@
  * borrowing. Available credit is not cash.
  * `node test/test-baseline-trajectory.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -240,7 +241,7 @@ function ask(plan, debts, extraOpts) {
 
 console.log('=== 1. Forecast is the sole calculator ===');
 {
-  const src = read('public/forecast.js');
+  const src = sourceText(readForecastSource());
   ok(/function baselineTrajectory\(/.test(src),
     'Forecast.baselineTrajectory is defined in public/forecast.js');
     const body = src.slice(src.indexOf('function plannedWeeklyVariable('),
@@ -461,9 +462,9 @@ console.log('\n=== 4. Named dated split — 2026 modelled, 2027 Dale unavailable
   ok(traj.provenance.expandEvents2027DaleIncome === 'not-published',
     'provenance says expandEvents 2027 Dale income is not published');
 
-  const trajBody = read('public/forecast.js').slice(
-    read('public/forecast.js').indexOf('function baselineTrajectory('),
-    read('public/forecast.js').indexOf('function liveOperatingPlanUnavailable('));
+  const trajBody = sourceText(readForecastSource()).slice(
+    sourceText(readForecastSource()).indexOf('function baselineTrajectory('),
+    sourceText(readForecastSource()).indexOf('function liveOperatingPlanUnavailable('));
   ok(/regimeReady/.test(trajBody),
     'trajectory publishes estimated 2027 Dale net only when the Seaspan regime is ready');
 }

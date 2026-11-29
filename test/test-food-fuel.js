@@ -212,7 +212,8 @@ ok(never(/id === 'groceries'/, /id === 'fuel'/).length === 0,
 ok(never(/target\s*\|\|\s*\w*\.?historical/).length === 0,
   'the page no longer chooses target || historical (no page script, classic or Stack)', never(/target\s*\|\|\s*\w*\.?historical/).join(', ') || 'none');
 
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const againstStart = FORECAST_SRC.indexOf('function againstCap(');
 const againstEnd = FORECAST_SRC.indexOf('function projectDebts', againstStart);
 const againstSrc = againstStart >= 0 && againstEnd > againstStart

@@ -11,6 +11,7 @@
  * canonical opening. Posted refresh remains a B81 preview/approve write,
  * not a new cutover — proved by the existing test-b81-refresh.js suite.
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -494,7 +495,7 @@ console.log('\n=== CASE 10 — carried once cash debt obligation survives absorp
 
 console.log('\n=== mutation: window-only once outflows recreate the defect ===');
 {
-  const src = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8'));
+  const src = sourceText(readForecastSource());
   const from = '    if (item.nonCash) return [];\n    return [item.date];';
   const to = '    if (item.nonCash) return [];\n    return [];';
   ok(src.split(from).length - 1 === 1,
@@ -519,7 +520,7 @@ console.log('\n=== mutation: window-only once outflows recreate the defect ===')
 
 console.log('\n=== mutation: debt walk that ignores dates before start recreates the blocker ===');
 {
-  const src = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8'));
+  const src = sourceText(readForecastSource());
   const from = '      const applyOn = e.omittedRepayment && e.date < start ? start : cashWalkDate(e, start);';
   const to = '      const applyOn = e.date;';
   ok(src.split(from).length - 1 === 1,

@@ -23,7 +23,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
 };
 const near = (a, b, tol = 0.005) => Math.abs(a - b) <= tol;
-const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 const hashFile = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
 const liveHash = hashFile(DATA);
@@ -207,7 +206,8 @@ function lineSum(lines) {
 
 console.log('=== 1. Publisher is Forecast-owned and unexported ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   ok(/function baselineTrajectoryEventLines\(/.test(src),
     'commitment lines live inside public/forecast.js via the event-lines helper');
   ok(typeof F.baselineTrajectoryEventLines !== 'function'

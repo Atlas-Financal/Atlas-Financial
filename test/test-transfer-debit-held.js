@@ -223,6 +223,9 @@ console.log('\n=== Grok Bot condition 2: a disagreement is held To confirm and n
   ok(cents(disagree.cur.balanceAfterDeductions) === cents(BEFORE - MIN) && heldAmount(disagree) === MIN
     && row && row.cardMinimumDisagreement === true && disagree.held.total === MIN,
     'the 60 is held once, named as a disagreement, and the term is a number', JSON.stringify([disagree.cur.balanceAfterDeductions, disagree.held]));
+  const surplus = disagree.cur.stackSummary.surplus;
+  ok(surplus.amount === BEFORE && surplus.terms.unexplainedPostedCash == null,
+    'the disputed minimum keeps its existing Stack treatment', JSON.stringify(surplus));
   ok(F.cardMinimumState(world(leg, options).plan, '2026-08-20').payments.length === 0, 'neither minimum is marked sent');
   const agree = run(leg, { minimumOwner: true, durableMinimum: true });
   ok(cents(agree.cur.balanceAfterDeductions) === cents(BEFORE) && !heldAmount(agree), 'same debit and occurrence: the owner record wins, nothing held');

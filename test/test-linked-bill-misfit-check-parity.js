@@ -21,6 +21,7 @@
  */
 const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
+const { readProviderObserveSource } = require('./lib/engine-source');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -32,7 +33,7 @@ const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 // 1. The observer's emitted names, read from its source: the ordered gates of
 // linkedBillFirstFailedCheck and every literal `check: '...'` in
 // linkedBillMisfitIds.
-const observerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'provider-observe.js'), 'utf8');
+const observerSrc = readProviderObserveSource();
 const body = name => {
   const start = observerSrc.indexOf(`function ${name}(`);
   assert.ok(start >= 0, `${name} is in provider-observe.js`);

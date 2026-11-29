@@ -204,7 +204,8 @@ console.log('\n=== mutation: summing the day is what the suite now reaches ===')
 /* B73's recorded mutation, at its new home: replace the day sum with the
  * single largest outflow. On the fixture that publishes $320.00 instead of
  * $623.00. A decision that survives being broken is not being tested. */
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM = '    const dayTotal = sameDay.reduce((cash, event) => cash + event.amount, 0);';
 const TO = '    const dayTotal = sameDay.reduce((cash, event) => event.amount < cash ? event.amount : cash, 0);';
 ok(FORECAST_SRC.split(FROM).length - 1 === 1,

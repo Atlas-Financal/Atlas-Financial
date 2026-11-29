@@ -10,6 +10,7 @@
  * below are the owner's period arithmetic, not a replay of that helper.
  * `node test/test-standalone-road-ahead-surplus.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -18,7 +19,6 @@ const { buildFiguresSnapshot } = require('../scripts/figures-snapshot.js');
 const { sourceText } = require('./test-source-text');
 
 const ROOT = path.join(__dirname, '..');
-const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -323,7 +323,7 @@ console.log('\n=== 4. Month and Pay Period are one Forecast authority; the walk 
     && traj.roadAheadSurplusDeficit.source === 'stage3.result',
     'Month and Pay Period series come from the one baselineTrajectory result');
 
-  const src = read('public/forecast.js');
+  const src = sourceText(readForecastSource());
   const funding = src.slice(
     src.indexOf('function baselineTrajectoryMonthFunding('),
     src.indexOf('function baselineTrajectorySpanPicture('),

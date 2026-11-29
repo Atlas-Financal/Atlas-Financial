@@ -343,7 +343,8 @@ const PAYER_100 = { amount: 100, trust: 'calculated', reasons: [] };
 
 console.log('3. Mutants: each must fail a check above');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   // The removed row restored on the page (main's waterfall row, read from main's breakdown): section 2 rejects it.
   const wsrcRow = read('public/stack-waterfall.js');
   const rowBack = wsrcRow.replace('    return caption + cards;',

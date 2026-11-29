@@ -160,7 +160,8 @@ ok(/Owner-authorized Atlas Coordinator Talk Slice 5/i.test(posture.provenanceNot
 
 console.log('\n=== 4. Forecast remains the sole planner and does not apply this row ===');
 {
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   ok(!/decisionPosture/.test(forecastSrc),
     'public/forecast.js does not read plan.decisionPosture');
   const withRow = planningSlice(liveData);

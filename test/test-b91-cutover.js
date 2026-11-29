@@ -392,7 +392,8 @@ console.log('\n=== I. existing Forecast produces the payday plan from the pinned
 
 console.log('\n=== J. no second forecast/budget engine was introduced ===');
 {
-  const forecastSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = readForecastSource();
   const reconSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'reconcile.js'), 'utf8');
   ok(/function expandEvents\(plan, start, end, opts\)/.test(forecastSrc),
     'expandEvents remains the Plan schedule expander');
