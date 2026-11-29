@@ -1,7 +1,7 @@
 {
  "mode": "module",
  "reason": "registers callbacks the capture never invokes, not modelled by the state matrix",
- "sha256": "d2367fb62316f838402e31855a4b697c2a2721847f284fe8fe309d5c411c88b7",
+ "sha256": "ba8de604c3ac3927bcd2e90f8de68b7f9499afa84e79db8d7a6984d6e59db37d",
  "deferred": [
   "document-listener:click",
   "document-listener:keydown"
