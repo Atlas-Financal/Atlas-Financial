@@ -10,12 +10,13 @@ assets and fixture. Startup verifies those digests before opening the port.
 
 Each asset has one approved whole-file SHA-256 digest under
 `scripts/demo-asset-digests/`. Most records use `<asset-path>.sha256`.
-Forecast uses `public/forecast.js/<sha256>.sha256`, with the same hash in the
-filename and file contents. Branches that make compatible source changes to
-Forecast can merge in Git with both branches' digest records intact. The
-digest check, packager, and demo startup refuse the two records. Review the
-combined prepared asset and explicitly refresh its whole-file digest before
-the combined revision can pass. Missing, stray, symlinked, multi-line, or
+Forecast and Plan use `public/forecast.js/<sha256>.sha256` and
+`public/plan.js/<sha256>.sha256`. The hash in each filename must match the file
+contents. Branches that make compatible source changes to the same asset
+can merge in Git with both branches' digest records intact. The digest check,
+packager, and demo startup refuse the two records. Review the combined
+prepared asset and explicitly refresh its whole-file digest before the
+combined revision can pass. Missing, stray, symlinked, multi-line, or
 malformed digest files fail closed at packaging and startup.
 
 When a shared asset changes, review the prepared asset before updating its
@@ -24,9 +25,12 @@ digest:
   output differs from `scripts/demo-asset-digests/` (read-only; exits 1 on diff).
 - `node scripts/demo-asset-digests.js --write` checks privacy on every prepared
   asset, prints the exact assets that changed, and updates only their `.sha256`
-  records. For Forecast it writes the new approval and removes obsolete
-  records. Review the prepared demo asset before committing. CI never runs
-  `--write`.
+  records. For Forecast and Plan it writes the new approval and removes
+  obsolete records. Review the prepared demo asset before committing. CI never
+  runs `--write`.
+- If a branch still edits `public/plan.js.sha256` after catching up, review
+  the combined prepared Plan and run `--write`. The writer replaces the
+  flat file with the matching approval record.
 - A branch created before the directory layout that still carries the retired
   `scripts/demo-asset-digests.json` resolves the rename once after merging
   `main` with `git rm -f scripts/demo-asset-digests.json` and then running
