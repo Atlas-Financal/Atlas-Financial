@@ -104,6 +104,12 @@ async function main() {
   };
   const report = await run(flags);
   assert.equal(report.stats.habits['manual-row'], 7);
+  assert.deepEqual(report.consensus.map((group) => group.cause).sort(), [
+    'bill', 'equal-card', 'shopping', 'topup',
+  ]);
+  const linePayment = report.controls.linePayment;
+  assert.equal(linePayment.historical.finding.cause, 'line-payment');
+  assert.deepEqual(linePayment.current.map((control) => [control.seed, control.extraDeduction]), [[seed, 0]]);
   const held = report.consensus
     .find((g) => g.cause === 'topup')
     .witnesses.find((p) => p.panel === 'retained-pending-topup');
@@ -121,6 +127,18 @@ async function main() {
   try {
     fs.writeFileSync(file, JSON.stringify(report));
     assert.ok((await replayReport(file)).verified >= 10);
+    for (const [record, field, altered, error] of [
+      [linePayment.historical, 'inputDigest', '0'.repeat(64), /historical line-payment mismatch/],
+      [linePayment.current[0], 'extraDeduction', 1, /line-payment control mismatch/],
+    ]) {
+      const original = record[field];
+      record[field] = altered;
+      delete report.reportId;
+      report.reportId = digest(report);
+      fs.writeFileSync(file, JSON.stringify(report));
+      await assert.rejects(() => replayReport(file), error);
+      record[field] = original;
+    }
     // Even a re-signed report cannot remove evidence used only yesterday.
     held.reads.find((o) => o.day === date(4) && o.role === 'history').rows = [];
     delete report.reportId;

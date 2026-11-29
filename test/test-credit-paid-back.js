@@ -27,6 +27,7 @@ const vm = require('node:vm');
 const F = require('../public/forecast');
 const M = require('../public/forecast-card-period');
 const fx = require('./fixtures/stack-card-week');
+const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
 
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -158,16 +159,24 @@ ok(!Object.hasOwn(b, 'alreadyCounted') && cents(travel.deduction.alreadyCounted)
   'no "Already counted above" row is published (main published −343.95); each card keeps its counted charges on its line (229.75, 114.20)',
   JSON.stringify(Object.keys(b)));
 ok(cents(b.total) === 625 && b.total === oldView.stackSummary.creditBreakdown.total, 'the Credit line is (E)\'s 6.25, as main');
-// Credit, Balance After Deductions and Surplus byte-equal to main, on every view.
+// Compare every view. The overdue payroll change withholds only the income
+// term and the Surplus result. Its independent deductions still equal main.
 const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodViews.length && rec.payPeriodViews.every((v, i) => {
   const o = old.payPeriodViews[i];
+  const prior = o.stackSummary?.surplus;
+  let expected = prior;
+  if (unreceivedOverdueStackPayroll(v) && prior?.terms) {
+    const { income: _income, ...deductions } = prior.terms;
+    expected = { amount: null, terms: deductions, trust: 'unavailable', projected: prior.projected,
+      reason: 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.' };
+  }
   return JSON.stringify([v.balanceAfterDeductions, v.balanceAfterDeductionsTrust, v.predictedEndingBalanceTerms, v.stackSummary && v.stackSummary.surplus])
-    === JSON.stringify([o.balanceAfterDeductions, o.balanceAfterDeductionsTrust, o.predictedEndingBalanceTerms, o.stackSummary && o.stackSummary.surplus])
+    === JSON.stringify([o.balanceAfterDeductions, o.balanceAfterDeductionsTrust, o.predictedEndingBalanceTerms, expected])
     && JSON.stringify(v.stackSummary && v.stackSummary.credit && v.stackSummary.credit.totals.deduction)
     === JSON.stringify(o.stackSummary && o.stackSummary.credit && o.stackSummary.credit.totals.deduction);
 });
 ok(sameAsMain(advice, oldAdvice),
-  `Credit, Balance After Deductions (its trust and terms) and Surplus are byte-equal to main on all ${advice.payPeriodViews.length} views`);
+  `Credit and Balance After Deductions are byte-equal to main and only overdue payroll withholds Stack Surplus on ${advice.payPeriodViews.length} views`);
 
 // The page: the real Stack shell, the real Credit card and the real waterfall, reading the view Forecast published (no stub,
 // no stand-in publication).
@@ -252,7 +261,7 @@ let overAdvice;
     'the card: target lower bound 200.00, 35.00 beyond netted, deduction 165.00, positive remainder 200.00, coverage unknown',
     JSON.stringify([m.target.amount, m.deduction, m.stillToPayBack]));
   ok(!Object.hasOwn(v.stackSummary.creditBreakdown, 'alreadyCounted'), 'no "Already counted above" figure is published', JSON.stringify(Object.keys(v.stackSummary.creditBreakdown)));
-  ok(cents(v.stackSummary.creditBreakdown.total) === 16500 && sameAsMain(overAdvice, oldOver), 'Credit 165.00, and Credit, BAD and Surplus are byte-equal to main on every view');
+  ok(cents(v.stackSummary.creditBreakdown.total) === 16500 && sameAsMain(overAdvice, oldOver), 'Credit 165.00, with the same Credit, BAD and scoped Surplus comparison on every view');
   const pg = render(read, overAdvice, OVER.world), mpg = render(show, oldOver, OVER.world);
   ok(!/Already counted above|Not yet known|At least|As of/i.test(text(pg.wf)) && /Still to pay back on each card.*\$200\b/.test(text(pg.wf))
     && deductionCell(pg.wf) !== '' && deductionCell(pg.wf) === deductionCell(mpg.wf) && /^− Credit \$200 \/ \$165$/.test(text(creditLine(pg.wf))),
@@ -277,7 +286,7 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
     && JSON.stringify(yv.stackSummary.credit.totals.minimumsPaid) === JSON.stringify(view.stackSummary.credit.totals.minimumsPaid)
     && JSON.stringify(t.minimumCovered) === JSON.stringify(travel.minimumCovered),
     'reversing the receiving row changes neither the minimum check nor the sum of due cards’ payer payments');
-  ok(sameAsMain(yr, yOld), 'Credit, Balance After Deductions and Surplus are byte-equal to main with the debit too');
+  ok(sameAsMain(yr, yOld), 'the same Credit, Balance After Deductions and scoped Surplus comparison holds with the debit too');
   const pg = render(read, yr);
   const row = (pg.card.match(/<li><button class="stack-credit-line" type="button" data-stack-sheet="card:travelvisa">[\s\S]*?<\/li>/) || [''])[0];
   ok(/\+\$100 \/ \$236/.test(text(row)) && items(pg.wf).some(r => /\$136\b/.test(r)),

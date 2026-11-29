@@ -45,28 +45,36 @@ scaffolding. The rule numbers are kept so existing references (for example
   and advises Dale, and posts a correction where it sees a rule or figure
   problem. It does not dispatch, review of record or merge unless the lead
   or Dale asks.
-- **Review and merge eligibility (OD-063): the one home.** Every other line
-  in this file that names a reviewer of record, a default reviewer, a default
-  merger, a backup merger or a fallback merger means whoever is eligible
-  here, and points here.
-  1. *Reviewer of record:* the lead picks it for each PR. Its model must
-     differ from the model that built the PR, not only its session. ChatGPT
-     (Atlas) and Muse are the usual picks (OD-027); the lead may pick another
-     model that is not barred below.
-  2. *Merger:* the lead picks it for each PR. It is neither the builder's
-     model nor the PR's reviewer, and it makes the merge decision only
-     through the full Merge gate. A merger on a model the builder or the
-     reviewer used is not eligible, whether it is a default, a backup or a
-     10-minute fallback merger, and whether or not it is a separate session.
-     With no eligible merger, the PR waits.
-  3. *A model assignment never lifts a standing limit.* Nobody reviews or
-     merges their own build; Atlas never merges; Astra never reviews of
-     record or merges; Muse does not merge a PR it reviewed; Codex remains
-     paused for review-of-record and merge assignments. Dale's example
+- **Review and merge eligibility (OD-063, amended by OD-080): the one home.**
+  Every other line in this file that names a reviewer of record, a default
+  reviewer, a default merger, a backup merger or a fallback merger means
+  whoever is eligible here, and points here.
+  [Dale's decision on #821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251141399).
+  1. *Reviewer of record.* The lead picks a reviewer whose model differs from
+     the builder's. A change that moves figures or touches money logic also
+     requires a reviewer whose provider differs from the builder's. For
+     low-risk changes such as tests and docs, a different exact model from
+     the same provider is sufficient. ChatGPT (Atlas) and Muse are the usual
+     picks (OD-027). The lead may pick another eligible model.
+  2. *Merger.* The lead picks a merger who neither built nor reviewed the PR
+     and whose exact model differs from both the builder's and the reviewer's.
+     In Dale's words, "A different model within the same provider counts as a
+     different model for merging." The default, backup and 10-minute fallback
+     mergers each follow this rule and the full Merge gate. With no eligible
+     merger, the PR waits.
+  3. *Withheld models.* If the PR omits the builder's exact model, every model
+     from the builder's provider is ineligible to review or merge it. If the
+     review record omits the reviewer's exact model, the merger's provider
+     must differ from the reviewer's.
+     [LEAD 15 Orders 4](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7251147430).
+  4. *Standing role limits.* Nobody reviews or merges their own build. Atlas
+     never merges. Astra never reviews of record or merges. A Muse session that
+     reviewed a PR cannot merge it. Codex remains paused for review-of-record
+     and merge assignments. Dale's example
      (Claude builds, ChatGPT reviews, Grok merges)
      names models the lead may choose within these limits. It grants no
      role to the Grok Bot app and expands no agent's authority.
-  4. *Unchanged:* the review contract, findings format, Merge gate, private
+  5. *Unchanged:* the review contract, findings format, Merge gate, private
      figures diff, Dale's figures look and rule 15.
 - **Reviewers of record:** the reviewer picked under "Review and merge
   eligibility" above, on a PR whose builder used a different model,
@@ -81,6 +89,14 @@ scaffolding. The rule numbers are kept so existing references (for example
 - **Muse:** reviewer of record (OD-027) and merger under the merge gate,
   each only when eligible, plus routine monitoring. Muse does not merge a PR
   it reviewed. Planning and dispatch move to the lead.
+  Under OD-081, James uses Muse Wonder. Hammy and Sunny both use Muse Spark
+  and count as the same exact model for independence. Each may build,
+  review or merge eligible PRs under OD-080 and the Merge gate. The lead
+  contacts them through their established mailbox. Each acting agent needs
+  the direct owner authority required for the role. Sunny and Hammy each
+  need Dale's direct instruction before merging.
+  [Dale's OD-081 decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251281880) ·
+  [LEAD 15 Orders 5](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7251262730).
 - **Grok Bot (ledger app):** owns the ledger-side work under rule 17 below. Grok
   Bot writes no code. It is the ledger app, not a reviewer or merger; OD-063
   does not give it either role.
@@ -179,6 +195,18 @@ next build after the credit fix) are in OD-064. It loosens no safety rule: a
 different model still reviews and another merges (Roles, "Review and merge
 eligibility"), Dale still does his figures look, Grok Bot still confirms
 ledger work (rule 17), and no PR is bundled with another (rule 11).
+
+**GitHub issues board** ([OD-074, Dale, 2026-11-29](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250450727)).
+The GitHub issues board is the working list for Atlas. The lead keeps it
+current and reads it at the start of every session and before going idle.
+
+- File every finding, follow-up, and new piece of work as an issue within the
+  hour. Link relevant mailbox discussion from its issue.
+- Give every open issue an owner, a next step, and a checkpoint time.
+- Update the linked issue within the same hour a pull request merges. Close
+  the issue only after the fix is live and checked.
+- LEAD 13 files new items that come up in Dale's conversations and reads the
+  board twice a day.
 
 **Ledger rule** (owner decision, Dale, 2026-11-11; recorded on #821
 6804776747 and 6805059178).

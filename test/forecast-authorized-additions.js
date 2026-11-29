@@ -120,11 +120,27 @@ function proveStackBillParts(view, bills) {
   }
   for (const row of marked) for (const key of STACK_BILL_MARKS) delete row[key];
 }
+function unreceivedOverdueStackPayroll(view) {
+  return view.timelineRole === 'current' && (view.income || []).some(row => row
+    && row.incomeClass === 'dale' && row.settlement === 'relied-upon'
+    && row.depositStatus === 'to-confirm' && row.businessDaysLate >= 2 && row.actual == null);
+}
+
 function proveStackSurplus(view, surplus, bills) {
   assert.ok(surplus && typeof surplus === 'object', 'authorized addition: stackSummary.surplus is published');
   assert.equal(typeof surplus.projected, 'boolean', 'authorized addition: surplus.projected is a flag');
   if (surplus.amount === null) {
-    assert.equal(surplus.terms, null, 'authorized addition: a withheld surplus lists no terms');
+    if (surplus.terms && unreceivedOverdueStackPayroll(view)) {
+      const deductions = surplus.terms;
+      const breakdown = view.stackSummary.creditBreakdown;
+      const credit = breakdown ? cents(breakdown.total) : bills.cardMinimums.reduce((sum, row) => sum + cents(row.amount), 0);
+      const item = view.predictedEndingBalanceTerms.savingsItemSpending;
+      assert.deepEqual(deductions, { bills: bills.other, household: view.budgetHold, mortgage: bills.mortgage,
+        credit: credit / 100, ...(finite(item) && item > 0 ? { savingsItemSpending: item } : {}) },
+      'authorized addition: overdue payroll withholds the income term and retains only the independent deductions');
+    } else {
+      assert.equal(surplus.terms, null, 'authorized addition: a withheld surplus lists no terms when its basis is unproved');
+    }
     assert.equal(surplus.trust, 'unavailable', 'authorized addition: a withheld surplus reads unavailable');
     assert.equal(typeof surplus.reason, 'string', 'authorized addition: a withheld surplus says why');
     return;
@@ -139,8 +155,12 @@ function proveStackSurplus(view, surplus, bills) {
   assert.ok(bills.other === t.bills && bills.mortgage === t.mortgage && creditCents === cents(t.credit),
     'authorized addition: the surplus\'s bills and mortgage terms are the bills split, and its credit term the Credit breakdown (else the minimums)');
   const item = finite(t.savingsItemSpending) ? t.savingsItemSpending : 0;
-  assert.equal(cents(surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit) - cents(item),
-    'authorized addition: surplus = income - bills - household - mortgage - credit - item spending, its own terms');
+  const unexplained = t.unexplainedPostedCash ?? 0;
+  assert.ok(finite(unexplained) && unexplained >= 0, 'authorized addition: unexplained posted cash is a nonnegative deduction');
+  assert.equal(unexplained, view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0,
+    'authorized addition: the deduction copies the held-outflow subtotal');
+  assert.equal(cents(surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage)
+    - cents(t.credit) - cents(item) - cents(unexplained), 'authorized addition: surplus reconciles to its own terms');
   assert.ok(['calculated', 'estimated'].includes(surplus.trust), 'authorized addition: a published surplus is calculated or estimated');
 }
 
@@ -235,6 +255,14 @@ function proveStackCredit(view, credit, breakdown, surplus) {
 
 const INCOME_LINES = ['dale', 'amanda', 'other'];
 function proveStackIncome(view, income) {
+  if (unreceivedOverdueStackPayroll(view)) {
+    assert.equal(view.stackSummary.surplus.amount, null, 'authorized addition: overdue payroll withholds Stack Surplus');
+    for (const key of [...INCOME_LINES, 'total']) {
+      assert.equal(income[key].amount, null, 'authorized addition: overdue payroll withholds Stack income');
+      assert.equal(income[key].trust, 'unavailable', 'authorized addition: overdue Stack income reads unavailable');
+    }
+    return;
+  }
   if (view.capturedClose && typeof view.incomeTotal === 'number') {
     // A saved close: its total stands as saved; the lines are withheld (the archive keeps no income class).
     assert.equal(income.total.amount, view.incomeTotal, 'authorized addition: a saved close keeps its income total');
@@ -336,6 +364,7 @@ function withoutStackSummary(node, seen = new Set()) {
     proveStackBillsAccount(node, node.stackSummary.billsAccount);
     proveStackCredit(node, node.stackSummary.credit, node.stackSummary.creditBreakdown, node.stackSummary.surplus);
     delete node.stackSummary;
+    delete node.heldOutflowsToConfirm?.unexplainedPostedCash;
   }
   for (const value of Object.values(node)) withoutStackSummary(value, seen);
 }
@@ -492,4 +521,4 @@ function authorizedTagKey(key, value) {
   return true;
 }
 
-module.exports = { withoutAuthorizedAdditions, authorizedTagKey };
+module.exports = { withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll };

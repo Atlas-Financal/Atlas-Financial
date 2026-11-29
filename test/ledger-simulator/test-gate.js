@@ -2,8 +2,8 @@
 
 // Proves the known-failure gate's exit status with a small invented stand-in
 // invariant, so these tests do not depend on Atlas's current defects staying
-// put. Each case writes an invented ledger and an invented report, runs the
-// real gate command on them and checks its exit code and message.
+// put. These tests run the real gate CLI against invented reports and tiny
+// stand-in simulator modules, and check its exit code and message.
 //
 //   node test/ledger-simulator/test-gate.js
 
@@ -177,6 +177,131 @@ test('the pure judgement matches the command', () => {
     { verdict: v.verdict, expected: v.expected, stale: v.stale, unrecorded: v.unrecorded.length },
     { verdict: 'FAIL', expected: ['stand-in-dropped-row'], stale: ['stand-in-double-count'], unrecorded: 0 }
   );
+});
+
+// Exercise the production discovery and gate together in a small isolated
+// copy. Make directory order deliberately backwards and record when each
+// module loads and when its asynchronous proof completes.
+function gateWithCases({ registrations = {}, modules = {}, sample = report([brokenA]), useReport = false } = {}) {
+  const fixture = fs.mkdtempSync(path.join(dir, 'discovery-'));
+  const registry = path.join(fixture, 'gate-cases');
+  fs.mkdirSync(registry);
+  for (const name of ['gate.js', 'gate-cases.js', 'signature.js'])
+    fs.copyFileSync(path.join(__dirname, name), path.join(fixture, name));
+  for (const [name, phase] of Object.entries(registrations))
+    fs.writeFileSync(path.join(registry, name + '.json'), JSON.stringify({ phase, export: 'prove' }));
+  for (const [name, code] of Object.entries(modules))
+    fs.writeFileSync(path.join(fixture, name + '.js'), code);
+
+  const trace = path.join(fixture, 'trace.txt');
+  fs.writeFileSync(trace, '');
+  fs.writeFileSync(path.join(fixture, 'record.js'), `
+    module.exports = (event) => require('node:fs').appendFileSync(${JSON.stringify(trace)}, event + '\\n');
+  `);
+  fs.writeFileSync(path.join(fixture, 'run.js'), `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const record = require('./record');
+    const readdir = fs.readdirSync;
+    fs.readdirSync = (...args) => readdir(...args).sort().reverse();
+    exports.options = (args) => {
+      assert.deepEqual(args, ['--advisory']);
+      return { mode: 'advisory' };
+    };
+    exports.run = (opts) => {
+      assert.deepEqual(opts, { mode: 'advisory', tolerateMissingConsensus: true });
+      record('sample');
+      return require('./sample.json');
+    };
+  `);
+  const sampleFile = path.join(fixture, 'sample.json');
+  const output = path.join(fixture, 'output.json');
+  const verdict = path.join(fixture, 'verdict.json');
+  fs.writeFileSync(path.join(fixture, 'known-failures.json'), JSON.stringify(ledger([entry(brokenA)])));
+  fs.writeFileSync(sampleFile, JSON.stringify(sample));
+  const args = [path.join(fixture, 'gate.js'), '--output', output, '--verdict', verdict];
+  if (useReport) args.push('--report', sampleFile);
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
+  return {
+    code: result.status,
+    text: result.stdout + result.stderr,
+    events: fs.readFileSync(trace, 'utf8').split('\n').filter(Boolean),
+    wroteReport: fs.existsSync(output),
+    wroteVerdict: fs.existsSync(verdict),
+  };
+}
+
+function caseModule(name) {
+  return `
+    const record = require('./record');
+    record('load ${name}');
+    exports.prove = async () => {
+      await Promise.resolve();
+      record('run ${name}');
+    };
+  `;
+}
+
+test('discovers independent cases in filename order within their gate phases', () => {
+  const r = gateWithCases({
+    registrations: {
+      'z-last': 'after-report-validation',
+      'm-early': 'before-sample',
+      'a-first': 'after-report-validation',
+    },
+    modules: { 'z-last': caseModule('z-last'), 'm-early': caseModule('m-early'), 'a-first': caseModule('a-first') },
+  });
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(r.events, [
+    'load m-early', 'run m-early', 'sample', 'load a-first', 'run a-first', 'load z-last', 'run z-last',
+  ]);
+  assert.ok(r.wroteReport && r.wroteVerdict);
+});
+
+test('holds post-validation cases when the in-process report is invalid', () => {
+  const r = gateWithCases({
+    registrations: { early: 'before-sample', late: 'after-report-validation' },
+    modules: { early: caseModule('early'), late: caseModule('late') },
+    sample: { ...report([brokenA]), reportId: 'wrong-digest' },
+  });
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /report identity mismatch/);
+  assert.deepEqual(r.events, ['load early', 'run early', 'sample']);
+  assert.ok(r.wroteReport && !r.wroteVerdict);
+});
+
+test('a supplied report can be judged without discovering or running cases', () => {
+  const r = gateWithCases({ useReport: true });
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(r.events, []);
+  assert.ok(!r.wroteReport && r.wroteVerdict);
+});
+
+test('fails closed when there are no simulator case registrations', () => {
+  const r = gateWithCases();
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /HARNESS OR COVERAGE FAILURE.*No simulator case registrations found/);
+  assert.deepEqual(r.events, []);
+  assert.ok(!r.wroteReport && !r.wroteVerdict);
+});
+
+test('fails closed when a registered simulator case module is missing', () => {
+  const r = gateWithCases({ registrations: { missing: 'after-report-validation' } });
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /HARNESS OR COVERAGE FAILURE.*Missing registered simulator case module: missing\.js/);
+  assert.deepEqual(r.events, ['sample']);
+  assert.ok(r.wroteReport && !r.wroteVerdict);
+});
+
+test('fails closed when a registered simulator case module throws on load', () => {
+  const r = gateWithCases({
+    registrations: { broken: 'before-sample' },
+    modules: { broken: "throw new Error('invented simulator module load error');" },
+  });
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /HARNESS OR COVERAGE FAILURE.*invented simulator module load error/);
+  assert.deepEqual(r.events, []);
+  assert.ok(!r.wroteReport && !r.wroteVerdict);
 });
 
 // The checked-in ledger is well formed and names the fixed CI sample.
