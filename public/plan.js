@@ -938,7 +938,7 @@ function weeklyCapView(advice, weeklyOverride) {
   } else if (modeInfeasible) {
     reason = 'There is no safe weekly spend until the protected bills are funded.';
   } else if (permissionUnavailable) {
-    reason = advice.currentPeriodAction?.reason || advice.sim?.reason
+    reason = (advice.mode === null && advice.weeklyReason) || advice.currentPeriodAction?.reason || advice.sim?.reason
       || 'Weekly spending permission is unavailable.';
   }
   const settingLine = override != null
@@ -7235,6 +7235,7 @@ function renderPlan(d, periods, history) {
   const status = planUnavailable
     ? null
     : Forecast.planStatus(advice, { weeklyOverride: state.weeklyVariable, sim });
+  const verdictUnavailable = status?.id === 'unavailable' && advice.mode === null;
   // Print-only hook: data-plan-status (dataset.planStatus) is the engine's
   // verdict id, or 'unavailable' on the live-unavailable path. It is set on
   // every paint so a stale value cannot survive a re-render. Text and class
@@ -7644,7 +7645,7 @@ function renderPlan(d, periods, history) {
     </div>`;
   }).join('');
 
-  $('score-note').innerHTML =
+  $('score-note').innerHTML = verdictUnavailable ? escapeHtml(status.reason) :
     (debtStaleNote ? `<b>${escapeHtml(debtStaleNote.replace(/^estimate — /, 'Estimate: '))}</b> — the debt lines are walked from it. ` : '') +
     (gap && fundingPlan ? `Assumes the opening gap is covered by ` +
       `<b>${fundingPlan.parts.map(p => `${money2(p.amount)} from ${escapeHtml(p.short)}`).join(' plus ')}</b>` +
@@ -7678,7 +7679,7 @@ function renderPlan(d, periods, history) {
   const phase = (range, title, body) =>
     `<div class="phase"><div class="phase-range">${range}</div>
       <div class="phase-title">${escapeHtml(title)}</div><p>${escapeHtml(body)}</p></div>`;
-  if (diagnosticsVisible) $('phases').innerHTML = outlook.phases.map(p => {
+  if (diagnosticsVisible) $('phases').innerHTML = (verdictUnavailable ? [] : outlook.phases).map(p => {
     const body = p.rangeId === '61-90'
       ? PHASE_BODY[p.rangeId](Object.assign({}, p, {
           nextDollarSummary: plan.nextDollar ? plan.nextDollar.summary : '',

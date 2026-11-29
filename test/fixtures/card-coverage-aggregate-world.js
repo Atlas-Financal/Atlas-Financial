@@ -12,7 +12,7 @@ const RULE = 'aggregate-per-card-per-pay-period';
 const ACCOUNT = { bills: 3001, weekly: 3002, savings: 3003, card: 3004, card2: 3005 };
 let nextId = 90001;
 function world(rows, opts = {}) {
-  const x = source(opts.card || 'travelvisa', opts.card ? opts.card + '-minimum' : 'travel');
+  const x = source(opts.card || 'travelvisa', opts.card ? opts.card + '-minimum' : 'travel', opts.identity);
   x.asOf = opts.asOf || '2026-09-20';
   // The 25 card minimum (fixture obligation 'travel', debtId travelvisa).
   x.data.plan.obligations[0].date = opts.minimumDate || x.asOf;
