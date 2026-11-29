@@ -256,6 +256,7 @@ async function main(argv) {
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
     await require('./classic-money-available').proveClassicMoneyAvailable();
+    await require('./dated-bills-reading').proveDatedBillsReading(); // #1712
   }
   const verdict = judge(report, ledger);
   if (opts.verdict) fs.writeFileSync(opts.verdict, JSON.stringify(verdict, null, 2) + '\n');

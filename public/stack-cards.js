@@ -292,7 +292,11 @@
       var rows = ba.transactions.filter(function (r) { return r && typeof r === 'object'; }).map(accountRow).join('');
       body = rows ? '<ul class="sc-list">' + rows + '</ul>' : '';
     }
-    return strip('billsacct', 'Bills account', sub, now, now == null ? null : '', 0, body, ' now', null, false, true, null, true);
+    // "now" says the reading is current: a bank sync dated today or the previous household day (OD-068). A dated or
+    // retained view (liveOverlay.retainedRefresh, the same signal that turns the current-period chip from "Now" to
+    // "As of", plan.js budgetSurfaceHtml) drops the word, and the bank-reading date beside the figure stands alone (#1712).
+    var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']);
+    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true);
   }
 
   function buildCardsHTML(ctx) {
