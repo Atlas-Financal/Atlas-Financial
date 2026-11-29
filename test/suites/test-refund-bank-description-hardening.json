@@ -1,0 +1,1 @@
+["refunds: the bank description drops only invisible text-direction and zero-width characters (case and punctuation kept) and is kept only on a ledger-linked refund; a linked refund's shown name is unchanged; a standalone refund prints only on Refunds not linked; the sanitizer rejects those characters and any non-refund row",30]

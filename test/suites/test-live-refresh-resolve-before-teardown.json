@@ -1,0 +1,1 @@
+["A live refresh resolves its waiter before worker cleanup: a slow stubbed teardown never delays the response, cleanup still completes, and the lifecycle line splits cleanupMs into resolve, main-thread busy and teardown (response-phase timing)",795]

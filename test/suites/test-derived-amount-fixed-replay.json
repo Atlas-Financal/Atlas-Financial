@@ -1,0 +1,1 @@
+["A fixed bill's derived amountFixed replays from observation memory as its outcome record only (no history rows): the warm read makes 0 provider GETs and equals the live publication; a malformed record fixes nothing (#1355 lead ask c)",36]
