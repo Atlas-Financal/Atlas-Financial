@@ -376,6 +376,29 @@ try {
   assert(rivalPacket.representedActuals.some(row => row.id === ordinaryBillId && row.transactionId !== rivalPayer.id));
   assertHelocCash(rivalDebit, { ...sameDebit, bank: 172, movements: [-164, -164], close: 997 });
 
+  const competingAboveRange = refreshWithoutPayerNote(competing, input => {
+    const rule = input.identity.rules.find(row => row.eventId === ordinaryBillId);
+    rule.lunchMoneyItemNames = ['Invented lamp service'];
+    const payer = input.payload.transactions[0];
+    const rivals = [300, 310].map((amount, index) => ({
+      id: 81180 + index, account_id: payer.account_id, date: payer.date, amount, currency: 'cad',
+      payee: 'Invented lamp service', category_name: 'Utilities', is_pending: false, status: 'reviewed',
+      notes: 'bill paid: Invented lamp service',
+    }));
+    input.payload.transactions.push(...rivals);
+    input.data.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value += 1000;
+    input.payload.accounts[0].balance += 1000 - 300 - 310;
+  });
+  const aboveRangePacket = competingAboveRange.observed.liveOverlay.currentPeriodActuals;
+  const aboveRangePayer = aboveRangePacket.transactions.find(row => row.coverageRef === firstLinkedPayer.coverageRef);
+  assert.equal(aboveRangePayer.provedPayerReceipt.coverageRef, firstLinkedPayer.coverageRef);
+  assert.equal(aboveRangePayer.helocRecurringBillOverlap, undefined, 'competing bill debits cannot clear the HELOC hold');
+  assert.equal(aboveRangePacket.representedActuals.some(row => row.id === ordinaryBillId), false);
+  assert.deepEqual(competingAboveRange.period.postedBillsAccountMovements.movements.map(row => row.amount).sort((a, b) => a - b),
+    [-310, -300, -164]);
+  assert.equal(competingAboveRange.period.liveCurrentBalance, 1500 - 164 - 300 - 310);
+  assert.equal(competingAboveRange.period.heldOutflowsToConfirm?.total, 164 - 70);
+
   const carriedDistinct = refreshWithoutPayerNote(distinctHeloc);
   assertHelocCash(carriedDistinct, { bank: 243, movements: [-164, -93], paid: 257, covered: 70, held: 23, close: 1068 });
 
