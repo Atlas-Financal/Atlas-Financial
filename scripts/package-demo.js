@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   ASSET_FILES, FIXTURE_PATH, DIGESTS_REL, TEXT_ASSET, DEMO_SCRIPT_MARKER,
-  loadApprovedAssets, verifyAsset,
+  digestRecordPath, loadApprovedAssets, verifyAsset,
 } = require('./demo-server');
 const privacy = require('./privacy-guard');
 const { mask } = require('./js-scan');
@@ -129,7 +129,7 @@ function packageDemo(destination, sourceRoot = root) {
   }
   const files = [
     'server.js', 'package.json', 'package-lock.json', 'scripts/demo-server.js',
-    ...assetFiles.map(name => `${DIGESTS_REL}/${name}.sha256`),
+    ...assetFiles.map(name => `${DIGESTS_REL}/${digestRecordPath(name, approved.get(name))}`),
   ];
   fs.mkdirSync(destination);
   for (const name of files) {

@@ -11,7 +11,7 @@
  *                                                 .sha256 files under scripts/demo-asset-digests/
  *
  * Uses scripts/package-demo.js (prepareAsset, checkDemoPrivacy) and
- * scripts/demo-server.js (ASSET_FILES, assetDigest, formatDigest, parseDigest)
+ * scripts/demo-server.js (asset inventory, digest records and hashing)
  * directly; this file holds no second redactor or hash implementation.
  * CI never runs --write. Running --write does not replace reviewing the
  * prepared demo asset for privacy before committing.
@@ -21,11 +21,11 @@ const path = require('node:path');
 const {
   ASSET_FILES, FIXTURE_PATH, DIGESTS_REL,
   assetDigest, formatDigest, parseDigest, listDigestFiles,
+  digestRecordPath, digestRecordAsset, parseDigestRecord,
 } = require('./demo-server');
 const { prepareAsset, checkDemoPrivacy } = require('./package-demo');
 
 const ROOT = path.join(__dirname, '..');
-const ASSET_FILE_SET = new Set(ASSET_FILES);
 const HASH_RE = /^[0-9a-f]{64}$/;
 
 const shortHash = hash => {
@@ -63,22 +63,23 @@ function readExistingDigests(digestsDir, { allowMalformedKnown = false } = {}) {
   if (!fs.existsSync(digestsDir)) return { existing, stale };
   for (const rel of listDigestFiles(digestsDir)) {
     if (!rel.endsWith('.sha256')) throw new Error(`Unexpected demo digest file: ${rel}`);
-    const name = rel.slice(0, -'.sha256'.length);
+    const name = digestRecordAsset(rel);
     const raw = fs.readFileSync(path.join(digestsDir, rel), 'utf8');
-    if (!ASSET_FILE_SET.has(name)) {
-      let hash = null;
+    if (!name) {
+      let hash;
       try { hash = parseDigest(raw, rel); } catch { hash = 'invalid'; }
-      stale.push({ name, rel, hash });
+      stale.push({ name: rel.slice(0, -'.sha256'.length), rel, hash });
       continue;
     }
     let hash;
     try {
-      hash = parseDigest(raw, rel);
+      hash = parseDigestRecord(raw, rel, name);
     } catch (error) {
       if (!allowMalformedKnown) throw error;
       hash = 'invalid';
     }
-    existing.set(name, hash);
+    if (!existing.has(name)) existing.set(name, []);
+    existing.get(name).push({ rel, hash });
   }
   return { existing, stale };
 }
@@ -86,23 +87,31 @@ function readExistingDigests(digestsDir, { allowMalformedKnown = false } = {}) {
 function diffDigests(existing, stale, expected) {
   const rows = [];
   for (const name of ASSET_FILES) {
-    const oldHash = existing.has(name) ? existing.get(name) : null;
     const newHash = expected.get(name);
-    if (oldHash === newHash) continue;
+    const rel = digestRecordPath(name, newHash);
+    const records = existing.get(name) || [];
+    const current = records.find(record => record.rel === rel);
+    const obsolete = records.filter(record => record.rel !== rel);
+    const update = current?.hash !== newHash;
+    if (!update && !obsolete.length) continue;
+    const previous = update && current ? current : obsolete[0];
     rows.push({
-      change: oldHash === null ? 'added' : 'changed',
+      change: records.length ? 'changed' : 'added',
       name,
-      oldHash,
+      oldHash: previous?.hash ?? null,
       newHash,
+      write: update ? rel : null,
+      remove: obsolete.map(record => record.rel),
     });
   }
   for (const entry of stale) {
     rows.push({
       change: 'removed',
       name: entry.name,
-      rel: entry.rel,
       oldHash: entry.hash,
       newHash: null,
+      write: null,
+      remove: [entry.rel],
     });
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name));
@@ -117,22 +126,22 @@ function formatDiff(rows) {
 function writeDigests(digestsDir, rows) {
   const touched = [];
   for (const row of rows) {
-    if (row.change === 'removed') {
-      const target = path.join(digestsDir, row.rel);
+    if (row.write) {
+      const target = path.join(digestsDir, row.write);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, formatDigest(row.newHash));
+      touched.push(row.write);
+    }
+    for (const rel of row.remove) {
+      const target = path.join(digestsDir, rel);
       fs.rmSync(target);
-      touched.push(row.rel);
+      touched.push(rel);
       for (let dir = path.dirname(target);
         dir.startsWith(digestsDir) && dir !== digestsDir && !fs.readdirSync(dir).length;
         dir = path.dirname(dir)) {
         fs.rmdirSync(dir);
       }
-      continue;
     }
-    const rel = row.name + '.sha256';
-    const target = path.join(digestsDir, rel);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, formatDigest(row.newHash));
-    touched.push(rel);
   }
   return touched.sort();
 }
