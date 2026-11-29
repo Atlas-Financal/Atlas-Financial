@@ -9,9 +9,11 @@
  *       days of each other, where the credit is uncategorized or carries the charge's own ledger category (lead ruling
  *       (b): in the live ledger the release carries its hold's category). Both legs are dropped. A credit in another
  *       category, or with payment or refund identity, is never consumed; a posted refund stays unlinked (LEDGER A).
- *   (B) a pending charge superseded by a posted charge from the same merchant on the same account, 0-7 days later,
- *       within the larger of 20% and $25: the pending hold is dropped, the posted charge counts.
- *   Posted rows are never paired with each other. Ambiguity resolves deterministically.
+ *   (B) narrowed by #1711 (LEAD 15 under Dale's B5, within Grok Bot's rank-3 boundary): a pending charge and a posted
+ *       charge on the same card account with the bank's own identical original description, exactly equal amount,
+ *       posted 0-3 days after the pending one, each the other's only candidate: the pending hold is dropped, the posted
+ *       charge counts. A fuel row is never paired this way. Any doubt pairs nothing, so both count.
+ *   Posted rows are never paired with each other. (A)'s ambiguity resolves deterministically; (B)'s pairs nothing.
  *
  * Failure it detects: a hold and its release counted as spending, or the release withholding the card's Spent; the
  * Stack card and a Budget category disagreeing about the same pair; a categorized refund, an unmatched credit, an
@@ -116,7 +118,7 @@ console.log('1b. Only card purchases are legs: issuer charges, bills, transfers 
     ok(pairsOf([row('charge', HOLD, fields), row('credit', -HOLD, fields)]).length === 0,
       label + ' and its exact opposite pending credit are not a hold and its release');
   }
-  const store = { displayedPayee: 'Example warehouse', originalMerchant: 'Example warehouse' };
+  const store = { displayedPayee: 'Example warehouse', originalMerchant: 'EXAMPLE WAREHOUSE 12', originalDescriptionKnown: true };
   ok(F.pendingHoldReleases({ transactions: [row('hold', HOLD, store),
     row('fee', REAL, { ...store, pending: false, pendingTreatment: 'confirmed-settled', kindHint: 'finance-charge' })] }).superseded.length === 0,
     'a posted issuer charge never supersedes a purchase hold');
@@ -203,12 +205,18 @@ function budget(txs) {
 
 console.log("3b. Dale's timeline: one number per purchase at every stage (hold -> release -> final)");
 {
-  const store = { displayedPayee: 'Example warehouse', originalMerchant: 'Example warehouse' };
+  const store = { displayedPayee: 'Example warehouse', originalMerchant: 'EXAMPLE WAREHOUSE 12', originalDescriptionKnown: true };
+  // #1711: stage 3 with a different final amount is no longer provably the same purchase, so for the day or two until
+  // the bank drops the hold both count (118.30 + 116.85 = 235.15): a little less available, never more. With an
+  // exactly equal final it is one purchase, as before.
   const stages = [
     ['1. hold only', [row('hold', HOLD, store)], HOLD],
     ['2. hold + its release + the pending final', [row('hold', HOLD, store), row('release', -HOLD, { ...store, category: 'Groceries' }),
       row('final', REAL, store)], REAL],
-    ['3. hold still pending + the posted final', [row('hold', HOLD, store), row('final', REAL, { ...store, pending: false })], REAL],
+    ['3. hold still pending + a posted final of another amount (#1711: both count)', [row('hold', HOLD, store),
+      row('final', REAL, { ...store, pending: false })], 235.15],
+    ['3. hold still pending + a posted final of the same amount', [row('hold', HOLD, store),
+      row('final', HOLD, { ...store, pending: false })], HOLD],
     ['4. only the posted final', [row('final', REAL, { ...store, pending: false })], REAL],
   ];
   for (const [label, txs, want] of stages) {
@@ -232,94 +240,74 @@ console.log('4a. One native id, one row (review 7089951090, finding 3)');
     'a repeated charge id is never a leg either');
 }
 
-console.log('4. (B) A pending hold superseded by its posted final charge');
+console.log('4. (B) A pending hold superseded by its posted final charge (#1711: the rank-3 boundary)');
 {
   const posted = (id, amount, extra = {}) => row(id, amount, { pending: false, ...extra });
   const sup = txs => F.pendingHoldReleases({ transactions: txs }).superseded.map(p => p.pendingId + '>' + p.postedId);
-  // Same merchant (the row helper's payee is per id, so give both legs one merchant name).
-  const store = { displayedPayee: 'Example warehouse', originalMerchant: 'Example warehouse' };
-  ok(JSON.stringify(sup([row('hold', HOLD, { date: '2026-08-19', ...store }), posted('final', REAL, { date: '2026-08-20', ...store })])) === JSON.stringify(['hold>final']),
-    'a posted 116.85 from the same merchant and account, a day later, supersedes the 118.30 hold');
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, displayedPayee: 'Example grocer', originalMerchant: 'Example grocer' })]).length === 0,
-    'a different merchant does not supersede');
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, account: 'otherVisa' })]).length === 0,
-    'another account does not supersede');
-  // Review 7089951090, finding 2: only a row the ledger itself posted is a final, in CAD and whole cents.
-  ok(sup([row('hold', HOLD, { ...store }), row('final', REAL, { ...store, pendingTreatment: 'presumed-settled-for-current-forecast' })]).length === 0,
-    'a second pending row Forecast only presumes settled is not a posted final: the hold is not superseded');
-  // Review 7092825238: the observer emits pending false with posting evidence 'unknown' when the source's posting
-  // evidence is missing or unqualified. Only native posted evidence ('posted') makes a final.
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, savingsPostingEvidence: 'unknown' })]).length === 0,
-    'a non-pending row whose posting evidence is unknown is not a posted final: the hold is not superseded');
-  {
-    const noEvidence = posted('final', REAL, { ...store }); delete noEvidence.savingsPostingEvidence;
-    ok(sup([row('hold', HOLD, { ...store }), noEvidence]).length === 0, 'a non-pending row with no posting evidence is not a posted final');
-    ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, savingsPostingEvidence: 'posted' })]).length === 1,
-      'control: pending false with posting evidence posted supersedes');
-    const g = budget([row('hold', HOLD, store), posted('final', REAL, { ...store, savingsPostingEvidence: 'unknown' })]).groceries;
-    ok(budget([row('hold', HOLD, store), posted('final', REAL, { ...store, savingsPostingEvidence: 'unknown' })]).rows
-      .flatMap(r => r.recon || []).some(r => r.id === 'hold'), 'Budget: beside an unknown-evidence final the hold is still a counted line', String(g.spent));
-  }
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, currency: 'usd' })]).length === 0,
-    'a foreign-currency posted row does not supersede a CAD hold');
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', 116.855, { ...store })]).length === 0,
-    'a posted row with fractional cents does not supersede');
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, currency: 'CAD' })]).length === 1,
-    'control: a genuine posted CAD final does supersede');
-  // Review 7090113373: the card publication's own money qualification (Forecast's cardMoneyCents) gates both rules.
-  const unqualified = [['a missing currency', { currency: undefined }], ['a currency conflict flag', { coverageCurrencyConflict: true }],
-    ['an unconfirmed settlement flag', { currencySettlementUnconfirmed: true }]];
-  for (const [label, flaw] of unqualified) {
-    ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store, ...flaw })]).length === 0,
-      'a posted final with ' + label + ' does not supersede a valid CAD hold');
-    ok(pairsOf([row('hold', HOLD), row('release', -HOLD, { category: null, ...flaw })]).length === 0,
-      'a release with ' + label + ' is not consumed, so the valid CAD hold stays');
-    const bb = budget([row('hold', HOLD, store), posted('final', REAL, { ...store, ...flaw })]);
-    const ids = bb.rows.flatMap(r => r.recon || []).map(r => r.id);
-    ok(ids.includes('hold'), 'Budget: beside a final with ' + label + ', the valid hold is still a counted line', JSON.stringify(ids));
-  }
-  ok(sup([row('hold', HOLD, { ...store }), posted('final', REAL, { ...store }), posted('final', REAL, { ...store, date: '2026-08-21' })]).length === 0,
-    'a posted id the packet carries twice supersedes nothing');
-  {
-    const g = budget([row('hold', HOLD, store), row('final', REAL, { ...store, pendingTreatment: 'presumed-settled-for-current-forecast' })]).groceries;
-    ok(cents(g.spent) === cents(HOLD + REAL), 'Budget: beside a presumed-settled pending row the hold still counts, 118.30 + 116.85 = 235.15', String(g.spent));
-  }
-  ok(sup([row('hold', HOLD, { date: '2026-08-20', ...store }), posted('final', REAL, { date: '2026-08-19', ...store })]).length === 0,
-    'a posted charge dated before the hold does not supersede it');
-  ok(sup([row('hold', HOLD, { date: '2026-08-10', ...store }), posted('final', REAL, { date: '2026-08-18', ...store })]).length === 0
-    && sup([row('hold', HOLD, { date: '2026-08-11', ...store }), posted('final', REAL, { date: '2026-08-18', ...store })]).length === 1,
-    'the window is 0 to 7 days after the hold, inclusive');
-  // Tolerance: the larger of 20% of the pending amount and $25. For 50.00: max(10.00, 25.00) = 25.00.
-  ok(sup([row('gas', 50, { ...store }), posted('pump', 75, { ...store })]).length === 1
-    && sup([row('gas', 50, { ...store }), posted('pump', 75.01, { ...store })]).length === 0,
-    'tolerance on 50.00 is $25 (larger than 20%): 75.00 supersedes, 75.01 does not');
-  // For 200.00: max(40.00, 25.00) = 40.00.
-  ok(sup([row('big', 200, { ...store }), posted('final', 240, { ...store })]).length === 1
-    && sup([row('big', 200, { ...store }), posted('final', 240.01, { ...store })]).length === 0,
-    'tolerance on 200.00 is 20% = $40: 240.00 supersedes, 240.01 does not');
-  // Two same-merchant pending trips, one posted: the closest amount wins; the other stays pending (documented).
-  const two = sup([row('trip-a', 60, { date: '2026-08-18', ...store }), row('trip-b', 100, { date: '2026-08-19', ...store }),
-    posted('final', 98, { date: '2026-08-20', ...store })]);
-  ok(JSON.stringify(two) === JSON.stringify(['trip-b>final']), 'two trips, one posted: the closest amount is superseded, the other still counts', JSON.stringify(two));
-  // Closest amount beats closest date: trip-a is 1.00 off but 2 days earlier; trip-b is 18.00 off but 1 day earlier.
-  const amountFirst = sup([row('trip-a', 97, { date: '2026-08-18', ...store }), row('trip-b', 80, { date: '2026-08-19', ...store }),
-    posted('final', 98, { date: '2026-08-20', ...store })]);
-  ok(JSON.stringify(amountFirst) === JSON.stringify(['trip-a>final']), 'the closest amount wins before the closest date', JSON.stringify(amountFirst));
-  const tie = sup([row('a', 100, { date: '2026-08-18', ...store }), row('b', 100, { date: '2026-08-19', ...store }),
-    posted('final', 100, { date: '2026-08-20', ...store })]);
-  ok(JSON.stringify(tie) === JSON.stringify(['b>final']), 'an amount tie goes to the closest date', JSON.stringify(tie));
-  const one = sup([row('a', 100, { date: '2026-08-19', ...store }), row('b', 100, { date: '2026-08-19', ...store }),
-    posted('p1', 100, { date: '2026-08-20', ...store }), posted('p2', 100, { date: '2026-08-20', ...store })]);
-  ok(one.length === 2 && new Set(one.join('>').split('>')).size === 4, 'one posted charge supersedes at most one hold', JSON.stringify(one));
-  ok(sup([row('hold', HOLD, { ...store, pendingPostedDuplicate: true }), posted('final', REAL, { ...store })]).length === 0,
+  // The bank's own original description, identical on both rows.
+  const store = { displayedPayee: 'Example warehouse', originalMerchant: 'EXAMPLE WAREHOUSE 12', originalDescriptionKnown: true };
+  const pair = (holdExtra = {}, postExtra = {}) => [row('hold', HOLD, { date: '2026-08-19', ...store, ...holdExtra }),
+    posted('final', HOLD, { date: '2026-08-20', ...store, ...postExtra })];
+  ok(JSON.stringify(sup(pair())) === JSON.stringify(['hold>final']),
+    'a posted 118.30 with the same original description on the same card, a day later, supersedes the 118.30 hold');
+  // #1711, the hidden distinct authorization: the old rule paired any same-merchant posting within the larger of 20%
+  // and $25 (here 116.85 against 118.30). A different amount is no longer the same purchase: both count.
+  ok(sup([row('hold', HOLD, { date: '2026-08-19', ...store }), posted('final', REAL, { date: '2026-08-20', ...store })]).length === 0,
+    '#1711: a posted charge of another amount (116.85 against 118.30) does not supersede the hold');
+  ok(sup(pair({}, { amount: HOLD + 0.01 })).length === 0 && sup(pair({}, { amount: HOLD - 0.01 })).length === 0,
+    'one cent either way does not supersede');
+  ok(sup(pair({}, { originalMerchant: 'EXAMPLE WAREHOUSE 13' })).length === 0, 'another original description does not supersede');
+  ok(sup(pair({}, { originalMerchant: 'example warehouse 12' })).length === 0,
+    'the description is compared exactly: a case change is another description');
+  ok(sup(pair({ originalDescriptionKnown: undefined })).length === 0 && sup(pair({}, { originalDescriptionKnown: undefined })).length === 0,
+    'a row whose description is only the payee fallback (no bank original description) does not pair');
+  ok(sup(pair({ originalMerchant: null, displayedPayee: 'Example warehouse' })).length === 0,
+    'a hold with no description does not pair on the displayed payee');
+  ok(sup(pair({}, { account: 'otherVisa' })).length === 0, 'another account does not supersede');
+  // The window: 0 to 3 days after the hold, inclusive.
+  ok(sup(pair({ date: '2026-08-20' }, { date: '2026-08-19' })).length === 0, 'a posted charge dated before the hold does not supersede it');
+  // A same-day copy is the incumbent same-day pending/posted pairing's (it runs first), and still counts once.
+  ok(cents(card(pair({ date: '2026-08-20' }, { date: '2026-08-20' })).travel.spent.amount) === cents(BASE_SPENT + HOLD),
+    'a same-day copy counts once (the incumbent same-day pairing)');
+  ok(sup(pair({ date: '2026-08-17' }, { date: '2026-08-20' })).length === 1 && sup(pair({ date: '2026-08-16' }, { date: '2026-08-20' })).length === 0,
+    'the window is 0 to 3 days after the hold, inclusive: 3 days pairs, 4 days does not');
+  // Exactly one candidate on each side, or nothing pairs and both count.
+  ok(sup([row('a', HOLD, { date: '2026-08-18', ...store }), row('b', HOLD, { date: '2026-08-19', ...store }),
+    posted('final', HOLD, { date: '2026-08-20', ...store })]).length === 0, 'two equal holds for one posted charge: nothing pairs');
+  ok(sup([row('hold', HOLD, { date: '2026-08-19', ...store }), posted('p1', HOLD, { date: '2026-08-20', ...store }),
+    posted('p2', HOLD, { date: '2026-08-21', ...store })]).length === 0, 'two equal posted charges for one hold: nothing pairs');
+  ok(sup([row('a', HOLD, { date: '2026-08-19', ...store }), row('b', HOLD, { date: '2026-08-19', ...store }),
+    posted('p1', HOLD, { date: '2026-08-20', ...store }), posted('p2', HOLD, { date: '2026-08-20', ...store })]).length === 0,
+    'two holds and two posted charges of one amount: nothing pairs (no tie-break)');
+  ok(JSON.stringify(sup([row('a', HOLD, { date: '2026-08-19', ...store }), posted('pa', HOLD, { date: '2026-08-20', ...store }),
+    row('b', 50, { date: '2026-08-19', ...store }), posted('pb', 50, { date: '2026-08-20', ...store })])) === JSON.stringify(['a>pa', 'b>pb']),
+    'two unrelated amounts each with one candidate: each pairs once');
+  // Never a fuel row.
+  ok(sup(pair({ categoryLabel: 'Fuel' }, { categoryLabel: 'Fuel' })).length === 0, 'a Fuel hold and an equal Fuel posting are never paired by amount');
+  ok(sup(pair({}, { fuelEvidence: true })).length === 0 && sup(pair({ fuelEvidence: true })).length === 0,
+    'fuel evidence on either row: never paired');
+  ok(sup(pair({ originalMerchant: 'PITT MEADOWS CE', displayedPayee: 'PITT MEADOWS CE' },
+    { originalMerchant: 'PITT MEADOWS CE', displayedPayee: 'PITT MEADOWS CE' })).length === 0, 'a confirmed fuel merchant: never paired');
+  // Unchanged qualifications on the posted final.
+  ok(sup(pair({}, { pendingTreatment: 'presumed-settled-for-current-forecast', pending: true, savingsPostingEvidence: 'pending' })).length === 0,
+    'a second pending row is not a posted final');
+  ok(sup(pair({}, { savingsPostingEvidence: 'unknown' })).length === 0, 'a non-pending row whose posting evidence is unknown is not a posted final');
+  ok(sup(pair({}, { currency: 'usd' })).length === 0, 'a foreign-currency posted row does not supersede a CAD hold');
+  ok(sup(pair({}, { kindHint: 'finance-charge' })).length === 0, 'a posted issuer charge never supersedes');
+  ok(sup([...pair(), posted('final', HOLD, { date: '2026-08-21', ...store })]).length === 0, 'a posted id the packet carries twice supersedes nothing');
+  ok(sup(pair({ pendingPostedDuplicate: true })).length === 0,
     'the ledger\'s own pending/posted link runs first: a linked pending row is not superseded again');
   const both = F.pendingHoldReleases({ transactions: [row('hold', HOLD, { date: '2026-08-19', ...store }),
-    row('release', -HOLD, { date: '2026-08-20', category: null, ...store }), posted('final', REAL, { date: '2026-08-20', ...store })] });
+    row('release', -HOLD, { date: '2026-08-20', category: null, ...store }), posted('final', HOLD, { date: '2026-08-20', ...store })] });
   ok(both.pairs.length === 1 && both.superseded.length === 0, 'a hold already consumed by (A) is never superseded by (B) too');
-  const { travel } = card([row('hold', HOLD, { date: '2026-08-19', ...store }), posted('final', REAL, { date: '2026-08-20', ...store })]);
-  ok(cents(travel.spent.amount) === cents(BASE_SPENT + REAL), 'Stack card: the superseded hold is not counted, the posted final is (207.40 + 116.85)', JSON.stringify(travel.spent));
-  const b = budget([row('hold', HOLD, store), posted('final', REAL, store)]);
-  ok(cents(b.groceries.spent) === cents(REAL), 'Budget: Groceries counts the posted 116.85 only', String(b.groceries.spent));
+  // Through the Stack card and the Budget.
+  ok(cents(card(pair().map(tx => ({ ...tx, date: '2026-08-20' }))).travel.spent.amount) === cents(BASE_SPENT + HOLD),
+    'Stack card: a true hold and its final count once (207.40 + 118.30)');
+  const distinct = [row('hold', HOLD, { ...store }), posted('final', REAL, { ...store })];
+  ok(cents(card(distinct.map(tx => ({ ...tx, date: '2026-08-20' }))).travel.spent.amount) === cents(BASE_SPENT + HOLD + REAL),
+    '#1711 Stack card: a distinct authorization beside another posting both count (207.40 + 118.30 + 116.85 = 442.55)');
+  ok(cents(budget(pair()).groceries.spent) === cents(HOLD), 'Budget: Groceries counts the true pair once, 118.30');
+  ok(cents(budget(distinct).groceries.spent) === cents(HOLD + REAL), '#1711 Budget: Groceries counts both, 118.30 + 116.85 = 235.15');
 }
 
 console.log('5. The card line shows the ledger payee, never the generic fallback where the ledger has a name');
