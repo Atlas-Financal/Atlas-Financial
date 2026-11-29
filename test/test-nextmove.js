@@ -507,7 +507,8 @@ console.log('\n=== 10. mutation: breaking the engine breaks the answer ===');
  * not being tested — which is exactly what B73 recorded about this block while
  * it lived in the page. The first mutation below is that recorded one, at its
  * new home. */
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);

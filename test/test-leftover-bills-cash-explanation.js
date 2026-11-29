@@ -280,7 +280,8 @@ function forbiddenGapKeys(obj) {
 
 const composer = loadComposer();
 const planSrc = read('public/plan.js');
-const forecastSrc = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const forecastSrc = sourceText(readForecastSource());
 
 const billsToSavings = [
   tfrLeg({

@@ -221,7 +221,8 @@ console.log('\n=== 4. ownerTargets lock includes Other spend $800/month ===');
 
 console.log('\n=== 5. Forecast Other spending confirmation row is not the planning home ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   ok(/const OTHER_SPENDING_ID = 'other-spending'/.test(src),
     'Forecast confirmation actuals still use OTHER_SPENDING_ID other-spending');
   ok(OTHER_ID !== 'other-spending',

@@ -21,7 +21,7 @@
  * Invented world (test/fixtures/card-coverage-aggregate-world.js): pay periods 09-18..10-01, 10-02..10-15,
  * 10-16..10-29; Bills 500; one 25 card minimum due 2026-09-25. Every expectation is written by hand.
  * `node test/test-card-remainder-rolls-once.js` */
-const fs = require('node:fs');
+const { readForecastSource } = require('./lib/engine-source');
 const path = require('node:path');
 const Module = require('node:module');
 const F = require('../public/forecast');
@@ -222,7 +222,7 @@ console.log('9. Only a payment noted to the card makes or pays a carry (Grok Bot
 console.log('6. Mutants');
 {
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const source = readForecastSource(FILE);
   const compile = (from, to, tag) => {
     if (source.split(from).length !== 2) throw new Error('mutant anchor not found exactly once: ' + tag);
     const mod = new Module(FILE, module);
@@ -244,7 +244,7 @@ console.log('6. Mutants');
 
 {
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const source = readForecastSource(FILE);
   const compile = (from, to, tag) => {
     if (source.split(from).length !== 2) throw new Error('mutant anchor not found exactly once: ' + tag);
     const mod = new Module(FILE, module);

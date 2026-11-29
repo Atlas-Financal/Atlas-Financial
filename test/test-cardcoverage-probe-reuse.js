@@ -11,13 +11,14 @@
 // textually disabled (the incumbent once-per-probe behaviour), evaluated in
 // its own module instance. Counts come from counters injected into a private
 // copy of the source; public/forecast.js exposes no test hook.
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
 
 const SRC_PATH = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = sourceText(fs.readFileSync(SRC_PATH, 'utf8'));
+const SOURCE = sourceText(readForecastSource(SRC_PATH));
 const INPUTS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'cardcov-probe-inputs.json'), 'utf8'));
 const clone = v => structuredClone(v);
 // A confirmed synthetic commitment 20 days out makes paydayAllocation's cent

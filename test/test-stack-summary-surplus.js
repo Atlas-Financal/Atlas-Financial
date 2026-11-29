@@ -41,7 +41,7 @@
  *
  * Invented data only. `node test/test-stack-summary-surplus.js`
  */
-const fs = require('node:fs');
+const { readForecastSource } = require('./lib/engine-source');
 const path = require('node:path');
 const Module = require('node:module');
 const H = require('./acceptance/harness.js');
@@ -57,7 +57,7 @@ const ok = (cond, label, detail = '') => {
 };
 
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8');
+const SOURCE = readForecastSource(FILE);
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);

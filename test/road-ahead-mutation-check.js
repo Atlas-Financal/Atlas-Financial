@@ -1,9 +1,10 @@
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const Module = require('module');
 const path = require('path');
 const forecastPath = path.resolve('public/forecast.js');
 const testPath = path.resolve('test/test-road-ahead-reconciliation.js');
-const original = fs.readFileSync(forecastPath, 'utf8');
+const original = readForecastSource(forecastPath);
 const tests = fs.readFileSync(testPath, 'utf8');
 const cases = [
   ['independent span rounding', /const householdBudgetAmount = roundCent\(\s*trajectoryVariableThrough\(weekly, priorWalkDays \+ walkDays\)\s*- trajectoryVariableThrough\(weekly, priorWalkDays\)\);/, 'const householdBudgetAmount = roundCent(weekly * walkDays / 7);'],

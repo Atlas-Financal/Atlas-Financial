@@ -15,8 +15,7 @@
  *
  * `node test/test-groceries-payday-monthly.js`
  */
-const fs = require('fs');
-const path = require('path');
+const { readForecastSource } = require('./lib/engine-source');
 const F = require('../public/forecast.js');
 const live = require('./fixtures/retired-fuel-policy')(
   require('./fixtures/retired-other-policy')(require('../data.json')));
@@ -550,7 +549,7 @@ console.log('\n=== 7. Month and trajectory consume the payday authority, not a s
   ok(!((july.stage1.householdBudget.lines) || []).some(row => /travel/i.test(row.label || '')),
     'historical Travel is not a second grocery or household-budget line');
 
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const src = readForecastSource();
   const trajFn = src.slice(
     src.indexOf('function baselineTrajectoryHouseholdBudgetLines'),
     src.indexOf('function baselineTrajectoryWalkVariableDays'));

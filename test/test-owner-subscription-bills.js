@@ -14,8 +14,6 @@ const data = require('../data.json');
 const periods = require('../public/periods.json');
 const identityRules = require('../docs/connectivity/transaction-identity.json').rules;
 const { sourceText } = require('./test-source-text');
-const fs = require('fs');
-const path = require('path');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -354,7 +352,8 @@ console.log('\n=== dated subtraction uses yearly amount/12, not $50/month ===');
 
 console.log('\n=== no second bill engine, calendar, or payday map ===');
 {
-  const forecastSrc = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8'));
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   ok(/function yearlyDates/.test(forecastSrc)
       && /item\.frequency === 'yearly'/.test(forecastSrc),
     'yearly cadence lives inside Forecast.occurrences');

@@ -11,12 +11,12 @@
  * two internal functions, so this exercises the shipped code.
  * `node test/test-trajectory-trust-fails-closed.js`
  */
-const fs = require('fs');
+const { readForecastSource } = require('./lib/engine-source');
 const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
-const SRC = fs.readFileSync(path.join(ROOT, 'public', 'forecast.js'), 'utf8');
+const SRC = readForecastSource();
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
