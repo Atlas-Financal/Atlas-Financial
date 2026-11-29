@@ -49,8 +49,11 @@ async function runtime() {
   const w = world();
   H.productionOpening(w);
   const canonical = H.canonicalOf(w, H.planOf(w));
-  const span = O.postedHistoryDaysForCarriedSettlement({ now: instant, plan: canonical.plan, debts: canonical.debts, identity: { rules: [] } });
-  w.links[0].effectiveFrom = F.addDays(DAY, -span);
+  // The read reaches back to an active link's start (#1801), up to the 120-day
+  // cap. A link starting exactly at today's capped read start is reached today
+  // and falls outside the capped read after the next rollover: the withheld
+  // tally the retained display stands in for.
+  w.links[0].effectiveFrom = O.lunchMoneyTransactionsUrl(instant, 120).startDate;
   const map = { ...H.accountMapOf(w), scope: 'live' };
   const acquire = (data = canonical, mapping = map, replay = false) => Refresh.serve(data, {
     ...Mock.environment(mock.base), ATLAS_LIVE_OVERLAY_NOW: instant,
