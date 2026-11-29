@@ -80,11 +80,37 @@ function payload({ at = REQUEST, sync = SYNC, balances, mutate } = {}) {
   if (mutate) mutate(p);
   return p;
 }
+// Production shape of Savings: a configured purpose-reserve pool mapped with the household-reserve role,
+// plus a separate optional reserve account (same shape as test/fixtures/card-coverage-aggregate-world.js).
+function reserveMap() {
+  const mappings = Fixture.map.mappings.map(m => (m.canonical.id === 'savings' ? { ...m, atlasRole: 'household-reserve' } : m));
+  mappings.push({ providerAccountId: '3006', canonical: { collection: 'cash', id: 'savings-dont-touch' }, atlasRole: 'household-reserve' });
+  return { ...Fixture.map, scope: 'live', mappings };
+}
+function reserveWorld() {
+  const data = canonical();
+  data.plan.startingCash.heldElsewhere = [{ id: 'savings-dont-touch', value: 0, class: 'purpose-reserve' }];
+  data.plan.savingsEarmarks = { version: 1, currency: 'CAD',
+    history: [{ revision: 1, confirmedAt: '2026-08-01', source: 'Invented anchor confirmation',
+      pools: [{ poolId: 'pool', allocations: [] }, { poolId: 'reserve', allocations: [] }] }],
+    allocationPolicy: { order: 'due-date-first-combined-pool', effectiveFrom: '2026-08-01', source: 'Invented owner policy' },
+    pools: [{ id: 'pool', accountId: 'savings', label: 'Invented pool', role: 'purpose-reserve', purpose: 'Invented items', goalRefs: [] },
+      { id: 'reserve', accountId: 'savings-dont-touch', label: 'Invented reserve', role: 'purpose-reserve',
+        purpose: 'Invented reserve', reconciledOn: '2026-08-19', goalRefs: [] }] };
+  return data;
+}
+// Reserve payload: Savings (1003) and the optional reserve (3006), each dated as given.
+function reservePayload({ savingsAt = SYNC, reserveAt = SYNC } = {}) {
+  return payload({ mutate: p => {
+    p.accounts[2] = { ...p.accounts[2], balance: 25, balance_last_update: savingsAt, updated_at: savingsAt };
+    p.accounts.push({ ...p.accounts[2], id: 3006, name: 'Invented reserve', balance: 0, balance_last_update: reserveAt, updated_at: reserveAt });
+  } });
+}
 // One evaluation through the real server entry, from source inputs (a cold read).
 async function evaluate(p, data = canonical(), extra = {}) {
   let check = null;
   const useEnv = extra.mapping ? { ...env, ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...Fixture.map, scope: 'live',
-    mappings: [...Fixture.map.mappings, ...extra.mapping] }) } : env;
+    mappings: [...Fixture.map.mappings, ...extra.mapping] }) } : extra.reserve ? { ...env, ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(reserveMap()) } : env;
   const served = await quiet(() => Live.applyForServer(data, useEnv, { evidence: { schema: Memory.SCHEMA, payload: p,
     ...(extra.postedBillReceipts ? { postedBillReceipts: extra.postedBillReceipts } : {}) },
     onObservation: value => { check = value; } }));
@@ -411,6 +437,52 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     amount: 60, scheduledDate: '2026-08-22', postedOn: '2026-08-19', cashIncludedAsOf: '2026-08-19', fundingAccountId: 'chequing-a' }] };
   eq(Live.linkedCashEffectCarried([group], covered, {}, '2026-08-19'), false,
     'a minimum the ledger already covered is walked at 0 on the served view, so the same linked debit is not carried');
+
+  // 7d. Review blocker (Gemini, d047e738): a household-reserve balance carries no operating-cash observation,
+  //     only a Savings pool row. One already updated after the cash evidence day is a future reading: Forecast
+  //     rejects it and the Savings Funds denominator turns Unknown, so the cohort is held (mixed day), while the
+  //     same-evidence-day control stays current with Savings Funds known.
+  const fundsKnown = r => F.savingsInventory(r.data.plan, r.data.meta.asOf).reportedStock?.status === 'ready';
+  const reserveControl = await evaluate(reservePayload(), reserveWorld(), { reserve: true });
+  eq([reserveControl.current, fundsKnown(reserveControl), reserveControl.data.meta.asOf], [true, true, '2026-08-19'],
+    'control: Savings and the optional reserve dated the cash evidence day are current, with Savings Funds known');
+  for (const [label, dates] of [
+    ['the Savings reserve updated after the cash evidence day', { savingsAt: today }],
+    ['the optional reserve updated after the cash evidence day', { reserveAt: today }],
+    ['both reserves updated after the cash evidence day', { savingsAt: today, reserveAt: today }],
+  ]) {
+    const held = await evaluate(reservePayload(dates), reserveWorld(), { reserve: true });
+    eq([held.current, held.check.qualified], [false, false], label + ': a mixed-day cohort, not current');
+  }
+  // Older reserve readings keep their existing treatment: dated before the cash evidence day does not hold it.
+  const olderReserve = await evaluate(reservePayload({ reserveAt: '2026-08-18T17:55:00.000Z' }), reserveWorld(), { reserve: true });
+  eq(olderReserve.current, reserveControl.current, 'a reserve older than the cash evidence day is judged exactly as before this guard');
+  // The real worker path (Refresh.serve) with the same invented payloads.
+  const mockR = await helpers.provider({ accountId: 501 });
+  const realNowR = Date.now;
+  try {
+    Date.now = () => Date.parse(REQUEST);
+    const reserveEnv = { ...helpers.environment(mockR.base), ATLAS_LIVE_OVERLAY_NOW: REQUEST,
+      ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(reserveMap()) };
+    const viaWorker = async answer => {
+      for (const key of Object.keys(require.cache)) {
+        if (/scripts[\\/](server-live-refresh|server-observation-memory)\.js$/.test(key)) delete require.cache[key];
+      }
+      const Refresh = require('../scripts/server-live-refresh');
+      mockR.payload(answer);
+      let check = null;
+      const data = await quiet(() => Refresh.serve(reserveWorld(), reserveEnv, { preferObservation: true, onCheck(value) { check = value; } }));
+      await Promise.all(exits);
+      return { data, check };
+    };
+    const workerControl = await viaWorker(reservePayload());
+    eq([workerControl.check.qualified, workerControl.data.meta.asOf, fundsKnown(workerControl)], [true, '2026-08-19', true],
+      'worker path control: the same-evidence-day reserves are a current check with Savings Funds known');
+    const workerHeld = await viaWorker(reservePayload({ reserveAt: today }));
+    eq(workerHeld.check.qualified, false, 'worker path: the optional reserve updated after the cash evidence day is not a current check');
+    eq(workerHeld.data.liveOverlay.retainedRefresh?.attempt?.reason === 'stale-live-cash-evidence' || workerHeld.data.liveOverlay.applied === false
+      || workerHeld.data.liveOverlay.operatingPlan === 'unavailable', true, 'worker path: the held answer is the dated or refused response, never a current one');
+  } finally { Date.now = realNowR; await mockR.close(); }
 
   // 8. Cold and warm: the cohort is source-qualified, retained and replayed like any current one.
   const coldPayload = payload();

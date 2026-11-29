@@ -2058,9 +2058,15 @@ function evidenceCandidateIds(candidate) {
 // and leaves the canonical opening value standing, under an applied overlay. OD-068
 // says one account behind the others is stale, so such a cohort is not current.
 function laterDatedReading(report, evidenceDay) {
-  return ((report && report.observations) || []).some(row => row && row.canonical
-    && (row.canonical.collection === 'cash' || row.canonical.collection === 'debts')
-    && row.fact !== 'pending' && !!liveEvidenceDate(row) && liveEvidenceDate(row) > evidenceDay);
+  // A household-reserve (purpose-reserve) balance emits no operating-cash observation: its only
+  // evidence is the Savings pool row, dated by its own balance instant. Such a row already updated
+  // after the evidence day is the same future reading, and it leaves the Savings Funds denominator
+  // Unknown under a current verdict, so it holds the cohort too.
+  const reserveRows = (report && report.savingsPools && Array.isArray(report.savingsPools.accounts)) ? report.savingsPools.accounts : [];
+  return reserveRows.some(row => row && typeof row.evidenceDate === 'string' && row.evidenceDate > evidenceDay)
+    || ((report && report.observations) || []).some(row => row && row.canonical
+      && (row.canonical.collection === 'cash' || row.canonical.collection === 'debts')
+      && row.fact !== 'pending' && !!liveEvidenceDate(row) && liveEvidenceDate(row) > evidenceDay);
 }
 
 function activityAfterEvidence(report, payload, evidenceDay) {
