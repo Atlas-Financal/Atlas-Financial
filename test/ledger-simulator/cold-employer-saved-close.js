@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { fork } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -91,7 +92,7 @@ async function withRestart(mock, canonical, history, run) {
   const child = fork(__filename, ['--invented-server', history], {
     windowsHide: true, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     env: { ...environment(mock.base), SITE_PASSWORD: PASS,
-      SESSION_SECRET: 'invented-cold-budget-session-secret',
+      SESSION_SECRET: randomBytes(32).toString('hex'),
       ATLAS_PERIOD_HISTORY_CAPTURE: 'on', ATLAS_INVENTED_EARLY_EMPLOYER: '1',
       ATLAS_SYNTHETIC_OBSERVATION_PRELOAD: '1', ATLAS_SYNTHETIC_OBSERVATION_CANONICAL: JSON.stringify(canonical),
       NODE_OPTIONS: [reload, holdFixture].map(preload).join(' '),
