@@ -1,0 +1,61 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { date, ids, providerId, terms, world } = require('./household');
+const { observation } = require('./replay');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+// #1701, audit item 9. The simulator places the scheduled pay on Fri Oct 9.
+// Supply neither its provider row nor its cash until the invented short pay.
+async function readStack(day, receiptCents = 0) {
+  const seed = 73;
+  const input = world(seed, day, []);
+  const salary = input.payload.transactions.find(row => row.category_id === ids.Payroll);
+  assert.ok(salary, 'the simulator fixture must have a payday to displace');
+  assert.equal(salary.date, date(0));
+  const bills = input.payload.plaid_accounts.find(account => account.id === providerId('bills'));
+  assert.ok(bills);
+  const observedCents = Math.round(Number(bills.balance) * 100) - terms(seed).pay + receiptCents;
+  bills.balance = (observedCents / 100).toFixed(2);
+  if (receiptCents) {
+    salary.date = date(3); // Monday, one business day late and within the plain receipt window.
+    salary.amount = (-receiptCents / 100).toFixed(2);
+  } else {
+    input.payload.transactions = input.payload.transactions.filter(row => row !== salary);
+  }
+  const reading = await observation(seed, day, [], null, input);
+  assert.ok(reading.qualified, 'the late-pay case needs a qualified simulator observation');
+  const page = await loadStackPage({ data: reading.data });
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectedKey(), date(0));
+  const period = page.context().recommendation.payPeriodViews.find(view => view.start === date(0));
+  return { period, payroll: period.income.find(row => row.id === 'payroll'), html: page.blockHtml('waterfall') };
+}
+
+async function proveOverduePayroll() {
+  const grace = await readStack(3);
+  assert.equal(grace.payroll.actual, null);
+  assert.equal(grace.payroll.depositStatus, undefined);
+  assert.equal(grace.period.stackSummary.income.total.amount, terms(73).pay / 100);
+  assert.match(grace.html, /data-source="stackSummary\.income\.dale\.amount">\$2,314</);
+
+  const late = await readStack(5);
+  assert.equal(late.payroll.actual, null);
+  assert.equal(late.payroll.depositStatus, 'to-confirm');
+  assert.equal(late.payroll.businessDaysLate, 3);
+  assert.deepEqual(
+    [late.period.stackSummary.income.total.amount, late.period.stackSummary.surplus.amount],
+    [null, null],
+    '#1701 overdue unpaid payroll cannot supply active Stack income or Surplus',
+  );
+  assert.match(late.html, /data-source="stackSummary\.income\.dale\.amount" data-unpublished="true"><\/span>/);
+  assert.match(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u);
+
+  const short = await readStack(5, 200_000);
+  assert.equal(short.payroll.actual, -2000);
+  assert.equal(short.payroll.status, 'received');
+  assert.equal(short.period.stackSummary.income.total.amount, 2000);
+  assert.match(short.html, /data-source="stackSummary\.income\.dale\.amount">\$2,000</);
+}
+
+module.exports = { proveOverduePayroll };

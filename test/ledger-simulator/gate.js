@@ -249,6 +249,7 @@ async function main(argv) {
   } else {
     const sim = require('./run');
     assert.equal(ledger.run.mode, 'advisory', 'the in-process gate runs the fixed advisory sample');
+    await require('./overdue-payroll').proveOverduePayroll();
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
