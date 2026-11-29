@@ -115,6 +115,38 @@ assert.equal(pendingCash.movements.length, 1);
 assert.equal(pendingCash.movements[0].destinationTransactionId, null);
 assert.equal(pendingCash.movements[0].householdAssetDelta, null);
 assert.equal(pendingCash.view.billsAccountPeriodBalance.amount, single.view.billsAccountPeriodBalance.amount);
+const competingReserveCredit = { ...credit, providerAccountId: 'fake-' + SAVINGS };
+const reservePending = { ...competingReserveCredit, pending: true, savingsPostingEvidence: 'pending' };
+const anotherPending = { ...pendingCredit, providerTransactionId: 'another-pending-in' };
+for (const [label, receipts, posted, destination, weeklyFunding, close] of [
+  ['other account', [reservePending], competingReserveCredit, SAVINGS, 0, 740.15],
+  ['multiple receipts', [pendingCredit, anotherPending], credit, WEEKLY, 26, 766.15],
+]) {
+  const unsettled = observe([...learningPair, debit, ...receipts]);
+  const packetReceipts = unsettled.packet.transactions.filter(tx => tx.date === DAY && tx.bankTfrReceipt === true);
+  assert.equal(packetReceipts.filter(tx => tx.pending && tx.savingsPostingEvidence === 'pending').length, receipts.length, label);
+  assert.equal(unsettled.movements.length, 0, label + ': no inferred destination');
+  assert.equal(unsettled.view.predictedEndingBalanceTerms.heldOutflowSpending, 26, label);
+  assert.equal(unsettled.view.billsAccountPeriodBalance.observedCash, 574.77, label);
+  assert.equal(unsettled.view.billsAccountPeriodBalance.household.weeklyFunding, 0, label);
+  assert.equal(unsettled.view.billsAccountPeriodBalance.amount, null, label);
+  assert.ok(unsettled.view.billsAccountPeriodBalance.issues.some(issue => issue.code === 'unpaired-bills-transfer'), label);
+
+  // The actual receipt posts. In the duplicate case the extra pending row
+  // disappears, so it supplies no cash or extra settlement.
+  const settled = observe([...learningPair, debit, posted]);
+  assert.equal(settled.movements.length, 1, label);
+  assert.equal(settled.movements[0].destinationAccountId, destination, label);
+  assert.ok(settled.movements[0].destinationTransactionId, label);
+  assert.equal(settled.view.billsAccountPeriodBalance.household.weeklyFunding, weeklyFunding, label);
+  assert.equal(settled.view.billsAccountPeriodBalance.amount, close, label);
+  assert.equal(settled.view.otherIncome.amount, 9, label);
+}
+const postedBesidePending = observe([...learningPair, debit, credit,
+  { ...reservePending, providerTransactionId: 'reserve-pending-alternative' }]);
+assert.equal(postedBesidePending.movements[0].destinationAccountId, WEEKLY);
+assert.ok(postedBesidePending.movements[0].destinationTransactionId, 'an exact posted pair keeps its measurement');
+assert.equal(postedBesidePending.view.billsAccountPeriodBalance.amount, paired.view.billsAccountPeriodBalance.amount);
 const renamedCredit = { ...credit, originalName: 'Invented unrelated credit' };
 const withRenamedCredit = observe([...learningPair, debit, renamedCredit]);
 assert.equal(withRenamedCredit.movements.length, 1);
@@ -250,6 +282,15 @@ assert.equal(stillOneLeg.householdAssetDelta, null);
 assert.equal(stillOneLeg.householdIncome, 0);
 assert.equal(stillOneLeg.householdConsumption, 0);
 assert.equal(F.recommend(pendingReadback.plan, fx.AS_OF, readbackOpts).defaultView.billsAccountPeriodBalance.amount, null);
+const disputedPendingReadback = structuredClone(pendingReadback);
+const reservePendingRow = observe([...learningPair, debit, reservePending]).packet.transactions
+  .find(tx => tx.date === DAY && tx.atlasAccountId === SAVINGS && tx.bankTfrReceipt === true);
+disputedPendingReadback.liveOverlay.currentPeriodActuals.transactions.push({
+  ...reservePendingRow, id: 'invented-unknown-reserve', savingsPostingEvidence: 'unknown',
+});
+const disputedOpts = F.budgetRecommendInputs(disputedPendingReadback, {});
+assert.ok(!F.householdInternalMovements(disputedPendingReadback.plan, disputedOpts).some(movement => movement.date === DAY),
+  'contrary or competing uncertain receipts cannot reuse a previously learned cash destination');
 
 for (const account of ['external', 'unknown', 'travelvisa', 'heloc']) {
   const result = observe([...learningPair, debit, { ...credit, providerAccountId: 'fake-' + account }]);

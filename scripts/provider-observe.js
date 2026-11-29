@@ -1833,14 +1833,17 @@ function ruleLunchMoneyItemNames(rule) {
 // Grok Bot's note can only be appended to, so a later "bill not verified" line withdraws an earlier "bill verified":
 // the LAST marker line decides (Grok Bot, Plan #6 thread, after ts 1795212883.667279).
 const BILL_VERIFIED_LINE = /^bill (not )?verified(?:$| - | \()/;
-function billVerifiedMarker(notes) {
-  if (typeof notes !== 'string') return false;
-  let verified = false;
+function lastBillVerification(notes) {
+  if (typeof notes !== 'string') return null;
+  let verified = null;
   for (const line of notes.split(/\r\n|\r|\n/)) {
     const m = BILL_VERIFIED_LINE.exec(line);
     if (m) verified = m[1] === undefined;
   }
   return verified;
+}
+function billVerifiedMarker(notes) {
+  return lastBillVerification(notes) === true;
 }
 
 function noteItemNames(notes) {
@@ -8008,6 +8011,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const bankDescription = bankDescriptionText(tx.originalName);
     if (bankDescription) bankDescriptions.set(localId, bankDescription);
     const payeeDestination = payeeCardDestination(tx, mapping, flags);
+    const posting = postingByProviderId.get(String(tx.providerTransactionId));
+    const savingsPostingEvidence = posting === 'transition'
+      ? tx.pending === false && tx.savingsPostingEvidence === 'posted' ? 'posted' : 'unknown'
+      : posting || 'unknown';
+    // A note withdrawal still decides. The exact tag qualifies only on a proved posted debit.
+    const billVerified = tx.pending !== true && (lastBillVerification(tx.notes || tx.note)
+      ?? (savingsPostingEvidence === 'posted' && amount > 0 && Array.isArray(derivedInput.tags)
+        && derivedInput.tags.some(tag => tag?.name === 'bill verified')));
     const emittedRow = {
       id: localId,
       coverageRef: cardCoverageReference(tx),
@@ -8016,9 +8027,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       currency: tx.currency || null,
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,
-      savingsPostingEvidence: postingByProviderId.get(String(tx.providerTransactionId)) === 'transition'
-        ? tx.pending === false && tx.savingsPostingEvidence === 'posted' ? 'posted' : 'unknown'
-        : postingByProviderId.get(String(tx.providerTransactionId)) || 'unknown',
+      savingsPostingEvidence,
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
       categoryLabel: tx.categoryLabel || null,
@@ -8076,9 +8085,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,
-      // Grok Bot's "bill verified" marker, on a posted row only (a pending row never verifies); the boolean, never
-      // the note text.
-      ...(tx.pending !== true && billVerifiedMarker(tx.notes || tx.note) ? { billVerifiedNote: true } : {}),
+      // Only the existing verification boolean leaves the observer. The field name is retained for existing readers.
+      ...(billVerified ? { billVerifiedNote: true } : {}),
       // The posted minimum category's card, present only on such a row, so the
       // held reader can see a category/note conflict (cardPaymentDestinationConflict).
       ...(typeof tx.minimumCategoryDebt === 'string' ? { minimumCategoryDebt: tx.minimumCategoryDebt } : {}),

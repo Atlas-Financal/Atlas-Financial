@@ -13366,13 +13366,14 @@
       const key = parsed.tfrReference + '@' + date;
       // A pending bank receipt can contradict a cash destination without
       // becoming a posted pairing candidate.
-      if (tx.pending === true && (!pendingEncumbranceOnly || !loc)) {
-        if (!loc && tx.savingsPostingEvidence === 'pending' && tx.bankTfrReceipt === true
+      if (tx.pending === true && !loc) {
+        if (tx.savingsPostingEvidence === 'pending' && tx.bankTfrReceipt === true
             && currency === 'cad' && unambiguousLeg && amt < -EPSILON) {
           pendingNonCashReceipts.add(key);
         }
         continue;
       }
+      if (tx.pending === true && !pendingEncumbranceOnly && parsed.tfrDirection !== 'FR') continue;
       const explicitlyPosted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
       // Older packets had the explicit pending flag alone.
       // A present posting field owns the decision even when it is unknown.
@@ -13384,8 +13385,10 @@
         && (tx.currency == null || currency === 'cad')
         && !tx.representedBill && !isTdCardPaymentIdentity(tx) && !competingTransferCardEvidence(tx)
         && (parsed.tfrDirection === 'TO' ? amt > EPSILON : amt < -EPSILON);
+      const unsettledCashReceipt = loc && admissible && tx.bankTfrReceipt === true && currency === 'cad'
+        && (observedPending || tx.savingsPostingEvidence === 'unknown');
       const list = groups.get(key) || [];
-      list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted, observedPending });
+      list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted, observedPending, unsettledCashReceipt });
       groups.set(key, list);
     }
     const movements = [];
@@ -13419,7 +13422,8 @@
     }
     groups.forEach((legs, key) => {
       const sources = legs.filter(leg => leg.parsed.tfrDirection === 'TO');
-      const receipts = legs.filter(leg => leg.parsed.tfrDirection === 'FR');
+      const receiptLegs = legs.filter(leg => leg.parsed.tfrDirection === 'FR');
+      const receipts = pendingEncumbranceOnly ? receiptLegs : receiptLegs.filter(leg => leg.tx.pending !== true);
       // Keep non-cash receipts long enough to identify a contradiction. A
       // same-reference, same-day receipt with no qualified cash location
       // can never establish or confirm a cash destination.
@@ -13460,7 +13464,15 @@
             && source.tx.currency?.toLowerCase() === 'cad' && destination && source.loc !== destination
             && (receipts.length === 0 || uniqueMatch && !typedReceipt)
             && householdCashLocationId({ atlasAccountId: destination, accountRole: 'household-reserve' })) {
-          recordInternalMovement(source, null, destination);
+          // Unsettled receipts can disprove the inference without joining the
+          // posted pair or teaching a destination. Check before filtering by
+          // account so a contrary or second receipt cannot disappear.
+          const sourceCents = savingsCents(source.amt, true);
+          const plausible = receiptLegs.filter(receipt => receipt.unsettledCashReceipt
+            && -savingsCents(receipt.amt, true) === sourceCents);
+          if (!plausible.length || plausible.length === 1 && plausible[0].loc === destination) {
+            recordInternalMovement(source, null, destination);
+          }
         }
       }
     });

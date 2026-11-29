@@ -47,6 +47,51 @@ async function provedTopupControls(seed) {
   }
 }
 
+async function competingTopupControls(seed) {
+  const day = 4;
+  const earlier = bankDescribedTopup(seed, 'topup', 1);
+  const baseline = (await replay(seed, day, [earlier])).view;
+  const afterPosting = (await replay(seed, day + 2, [earlier])).view;
+  assert.ok(baseline.qualified && afterPosting.qualified && Number.isInteger(baseline.amounts.billsEnd));
+
+  for (const shape of ['different account', 'two pending receipts']) {
+    const event = bankDescribedTopup(seed, 'topup-pending', day);
+    const [move] = event.transfers;
+    const posted = event.rows.find((row) => row.id === move.receipt);
+    const pending = event.rows.find((row) => row.pending && row.payee === posted.payee);
+    if (shape === 'different account') {
+      pending.key = posted.key = move.to = 'pool';
+    } else {
+      event.rows.push({ ...pending, id: 9100004 });
+    }
+    for (const transfer of event.transfers) {
+      const receipt = event.rows.find((row) => row.id === transfer.receipt);
+      const cash = event.entries.find((entry) => entry.id === transfer.receipt);
+      // The receipt keeps its bank effective date, but cash arrives only
+      // on posting. The pending alternatives never enter the cash ledger.
+      cash.key = receipt.key;
+      cash.day = receipt.sync;
+    }
+
+    const unsettled = await replay(seed, day, [earlier, event]);
+    const { view } = unsettled;
+    assert.ok(view.qualified, shape);
+    assert.equal(view.amounts.bad, baseline.amounts.bad - move.cents, shape + ': hold the debit once');
+    assert.deepEqual(view.heldRows.filter((row) => row.id === move.debit).map((row) => row.cents), [move.cents]);
+    assert.equal(view.amounts.billsEnd, null, shape + ': withhold Bills close');
+    assert.ok(view.tileIssues.includes('unpaired-bills-transfer'), shape);
+    assert.equal(view.amounts.income, baseline.amounts.income, shape + ': no income');
+    assert.equal(view.amounts.spending, baseline.amounts.spending, shape + ': no spending');
+
+    const settled = (await replay(seed, day + 2, [earlier, event], null, unsettled.raw)).view;
+    assert.ok(settled.qualified && Number.isInteger(settled.amounts.billsEnd), shape + ': a real posting resolves the close');
+    assert.equal(settled.amounts.bad, afterPosting.amounts.bad, shape + ': settled transfer is neutral');
+    assert.ok(!settled.heldRows.some((row) => row.id === move.debit), shape + ': release the hold');
+    assert.equal(settled.amounts.income, afterPosting.amounts.income, shape + ': posted leg is not income');
+    assert.equal(settled.amounts.spending, afterPosting.amounts.spending, shape + ': posted leg is not spending');
+  }
+}
+
 async function workedControls() {
   const seed = 37,
     day = 5,
@@ -80,6 +125,7 @@ async function workedControls() {
     'the edit cannot add or drop another row'
   );
   await provedTopupControls(seed);
+  await competingTopupControls(seed);
   const hit = new Set();
   function probe(check, alter, extra = {}) {
     const view = structuredClone(clean.view);
