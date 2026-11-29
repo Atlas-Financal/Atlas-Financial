@@ -8116,11 +8116,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // (the G3a rule), or null. Only a dated, posted, CAD row on a household
   // cash or card account, with a provider category, no payment / transfer /
   // income / split identity, and a stable provider id qualifies.
-  const droppedRowCategory = (tx, mapping, amount) => {
+  // #1715: with `foreign`, the same test for a dated, posted row on a
+  // household cash account in a named currency other than CAD, whose amount
+  // is readable but not in plan currency. It is held out the same way.
+  const droppedRowCategory = (tx, mapping, amount, { foreign = false } = {}) => {
     const role = atlasAccountRole(mapping);
-    if (amount != null || !dateOnly(tx.date) || !['household-cash', 'revolving-credit'].includes(role)) return null;
+    if (!dateOnly(tx.date)) return null;
+    if (foreign ? role !== 'household-cash' : amount != null || !['household-cash', 'revolving-credit'].includes(role)) return null;
     if (tx.providerTransactionId == null || tx.providerTransactionId === '' || tx.pending === true) return null;
-    if (tx.currency !== 'cad' || tx.coverageCurrencyConflict === true) return null;
+    if (foreign ? !(typeof tx.currency === 'string' && /^[a-z]{3}$/.test(tx.currency) && tx.currency !== 'cad')
+      : tx.currency !== 'cad') return null;
+    if (tx.coverageCurrencyConflict === true) return null;
     if (tx.isIncome === true || tx.excludeFromTotals === true || tx.excludeFromBudget === true) return null;
     if (tx.isGroup === true || tx.parentId != null || tx.splitIdentity === true) return null;
     if (kindHintFromTransaction(tx) || isMbnaCardPayment(tx) || outgoingETransferDescriptorIdentity(tx.originalName)) return null;
@@ -8190,6 +8196,22 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         }
       }
       continue;
+    }
+    // #1715: a dated, posted household-cash row in another currency is
+    // spending the packet cannot count in plan currency. When its one
+    // household budget category is certain it is held out and only that
+    // category is withheld, as for an unreadable amount; otherwise it stays
+    // in the packet and the global withhold below stands.
+    if (atlasAccountRole(mapping) === 'household-cash' && tx.currency !== 'cad'
+        && droppedRowInCoverage(tx.date, window)) {
+      const categoryId = droppedRowCategory(tx, mapping, amount, { foreign: true });
+      if (categoryId) {
+        markSavingsUnconfirmed(mapping, 'native-plan-currency-unconfirmed');
+        noteDroppedRow(tx);
+        droppedCategoryRows.push({ date: dateOnly(tx.date), categoryId, reason: 'currency-unconfirmed' });
+        localizedDropIds.add(String(tx.providerTransactionId));
+        continue;
+      }
     }
     const currencyRules = currencyRulesForTransaction(tx, mapDoc, opts.identityRules,
       opts.planForIdentity || opts.plan);
@@ -8559,7 +8581,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // Rule 6 reads the rows that survive pending/posted replacement: a
     // superseded pending leg does not feed any figure.
     || collapsed.some(tx => tx && ['household-cash', 'household-reserve'].includes(sourceRole(tx))
-      && droppedRowInCoverage(tx.date, window) && tx.currency !== 'cad')
+      && droppedRowInCoverage(tx.date, window) && tx.currency !== 'cad'
+      && !(tx.providerTransactionId != null && localizedDropIds.has(String(tx.providerTransactionId))))
     || splitUnreconciled;
   let transactionCoverage = 'complete';
   // C1: every gap except a localised category drop. The stamp itself still

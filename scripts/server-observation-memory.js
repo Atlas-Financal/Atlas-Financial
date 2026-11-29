@@ -244,6 +244,17 @@ function completeTransactionCohort(data) {
   return data?.liveOverlay?.applied === true
     && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete';
 }
+// #1715: a refresh whose only transaction gap is a row the observer held out
+// of its one certain budget category (coverageExceptCategories). The stamp
+// still reads 'incomplete', so it is never a complete cohort: it is not kept
+// in memory and never replaces a retained picture. It is only served in place
+// of the whole-plan hold, where Forecast withholds what the row touches.
+function heldRowCohort(data) {
+  const packet = data?.liveOverlay?.applied === true ? data.liveOverlay.currentPeriodActuals : null;
+  return !!packet && packet.transactionCoverage === 'incomplete' && packet.coverageExceptCategories === true
+    && Array.isArray(packet.droppedCategoryRows) && packet.droppedCategoryRows.length > 0
+    && packet.pendingCoverage === 'complete';
+}
 // A publication under a whole-plan hold (liveOverlay.operatingPlan
 // 'unavailable', e.g. income reconciliation on a complete refresh) is still a
 // complete cohort, but it is not a full picture of the plan.
@@ -409,4 +420,4 @@ function create() {
     },
   });
 }
-module.exports = { SCHEMA, sourceInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort, planWithheld, create };
+module.exports = { SCHEMA, sourceInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort, heldRowCohort, planWithheld, create };

@@ -2142,6 +2142,11 @@ async function applyForServer(canonical, env, options) {
       catch (_) { cashEvidenceAt = null; }
     }
     let evidence = null;
+    // #1715: whether this observation itself qualified, before the replay
+    // check below. A row the replay record cannot hold (an unreadable amount)
+    // makes it unreplayable, never untrue; the server may still show a cohort
+    // whose only gap is that held-out row, and keeps nothing of it.
+    const observedReady = qualified;
     if (qualified && !options?.evidence && options?.onObservation) {
       try {
         StageTiming.sync('sourceReplayMs', () => {
@@ -2174,6 +2179,7 @@ async function applyForServer(canonical, env, options) {
       }
     }
     options?.onObservation?.({ qualified, checkedAt: report.fetchedAt || null, evidence, coverageDiagnostics,
+      ...(observedReady && !qualified ? { observedReady: true } : {}),
       ...(householdAccountId ? { householdAccountId } : {}),
       ...(credentialSource ? { credentialSource } : {}),
       ...(datedView ? { evidenceDayView: true } : {}),

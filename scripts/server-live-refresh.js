@@ -327,6 +327,13 @@ if (!isMainThread) {
     if (viewFetch <= heldFetch) return false;
     return viewBalance >= heldBalance;
   }
+  // #1715: a qualified refresh whose only gap is a held-out row
+  // (ObservationMemory.heldRowCohort). Never retained, never a full picture.
+  function heldRowDisplay(result) {
+    return (result?.check?.qualified === true || result?.check?.observedReady === true)
+      && ObservationMemory.heldRowCohort(result.data)
+      && !ObservationMemory.planWithheld(result.data);
+  }
   function evidenceDayDisplay(canonical, env, result, accountId) {
     const data = result?.data;
     if (result?.check?.evidenceDayView !== true || result.check.qualified === true
@@ -695,6 +702,7 @@ if (!isMainThread) {
             const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId,
               failedAttempt(result.check, result.data.liveOverlay?.reason), false);
             if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
+            if (heldRowDisplay(result)) return finishJob(job, null, result.data);
             return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
           }
           return finishJob(job, null, result.data);
@@ -775,6 +783,9 @@ if (!isMainThread) {
           if (job.evidence) attempt.source = null; // A replay is not a new provider check.
           const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt);
           if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
+          // #1715: with no last full picture retained, one held-out row does
+          // not blank the page; Forecast withholds only what it touches.
+          if (!olderThanHeld && heldRowDisplay(result)) return finishJob(job, null, result.data);
           return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
         }
         // Remember a qualified replay result only after every barrier above
