@@ -8214,6 +8214,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // Outgoing e-transfer identity: the shared descriptor test above,
     // stamped as one boolean — only this boolean enters the packet.
     const outgoingETransferIdentity = outgoingETransferDescriptorIdentity(tx.originalName);
+    // Rule 17 (#1702): include e-transfer fees and explicit Interac wording
+    // for the card minimum veto. The outgoing transfer review keeps its own
+    // narrower population.
+    const bankDescriptor = typeof tx.originalName === 'string' ? tx.originalName.trim() : '';
+    const eTransferDescriptor = amount > 0 && (outgoingETransferIdentity
+      || /^(?:SEND\s+E-TFR\s+FEE|(?:INTERAC\s+)?E[-\s]?TRANSFER)(?=$|[^A-Z0-9])/i.test(bankDescriptor));
     const coverageRelevant = movementEvidenceRole(mapping)
       || (atlasAccountRole(mapping) === 'household-cash'
         && (kindHint === 'card-payment' || flags.cardPaymentIdentity === true));
@@ -8293,6 +8299,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       cardPaymentIdentity: flags.cardPaymentIdentity,
       ...(amount > 0 && tx.pending !== true ? cardMinimumFlags(cardMinimumMark(tx)) : {}),
       outgoingETransferIdentity,
+      ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),
       // TD "PAYMENT - THANK YOU" card credit (Grok Bot ruling): only the
       // boolean enters the packet, never the bank description.

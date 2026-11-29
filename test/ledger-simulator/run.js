@@ -31,7 +31,7 @@ const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
 const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
-const outstandingConsensus = known.filter((cause) => cause !== 'line-payment');
+const outstandingConsensus = known.filter((cause) => cause !== 'line-payment' && cause !== 'false-minimum');
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -42,7 +42,6 @@ const panel = {
   'bill-above': 'bill',
   'subscription-paypal': 'bill',
   shopping: 'shopping',
-  'near-minimum': 'false-minimum',
 };
 // #1705: a bill paid one or two days off its due date (the kiln bill, due day 3). Each is placed on its own day and
 // read on day 5, after the latest one has posted. Not a consensus case: once the observer ties these payments,
