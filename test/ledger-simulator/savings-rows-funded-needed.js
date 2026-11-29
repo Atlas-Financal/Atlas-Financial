@@ -6,7 +6,9 @@
 // and the served Stack scripts, loom's row prints Forecast's published saved over needed, the same as it does with
 // no tagged purchase at all, and its bar is saved over needed. Invented household only.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const F = require('../../public/forecast');
 const { observation, publish } = require('./replay');
 const { world } = require('./household');
@@ -37,7 +39,22 @@ async function served(tagged) {
   assert.equal(state?.blocks.cards, 'ok', 'the Stack cards render');
   const rows = state.html.blocks.cards.match(/<li class="sc-row[^"]*"[^>]*data-stack-sheet="savings:[^"]*"[\s\S]*?<\/li>/g) || [];
   const loomRow = rows.find(li => li.includes('data-stack-sheet="savings:' + LOOM + '"'));
-  return { savings: current.stackSummary.savings, loomRow, purchase };
+  return { savings: current.stackSummary.savings, loomRow, purchase, sheet: openSheet(data, advice, current) };
+}
+
+// The opened item, from the real page scripts (the figures capture lists no Savings sheet keys): Stack's shell,
+// DisplayName and the sheet, given Forecast and the same data and recommendation the page holds.
+function openSheet(data, advice, current) {
+  const box = { console: { log() {}, warn() {}, error() {}, info() {} }, URLSearchParams, Intl, Map, Set, WeakMap,
+    Number, String, Object, Array, JSON, Math, Date, location: { search: '' },
+    document: { addEventListener: () => {}, getElementById: () => null } };
+  box.window = box;
+  vm.createContext(box);
+  for (const file of ['public/stack-shell.js', 'public/display-name.js', 'public/stack-sheet.js']) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), box, { filename: file });
+  }
+  return box.StackSheet.html({ data, plan: data.plan, recommendation: advice, selectedPeriodKey: current.start, Forecast: F },
+    'savings:' + LOOM);
 }
 
 async function proveSavingsRowsFundedNeeded() {
@@ -52,6 +69,18 @@ async function proveSavingsRowsFundedNeeded() {
   const width = Number((withTag.loomRow.match(/width:([\d.]+)%/) || [])[1]);
   assert.ok(Math.abs(width - Math.min(100, 100 * item.saved / item.needed)) < 1e-6, 'the bar follows funding');
   assert.ok(!withTag.loomRow.includes(whole(spend.amount) + '<'), 'the spent amount is not on the row');
+
+  // The opened item: Funded (Forecast's saved), then Spent (its tagged tally), then the tagged purchase. No
+  // Remaining in this change (lead ruling on #1808: a separate Forecast PR after #1804), and no Saved label.
+  assert.ok(typeof withTag.sheet === 'string', 'loom opens');
+  const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
+  const cents = v => '$' + (Number.isInteger(Math.round(v * 100) / 100) ? v.toLocaleString('en-CA') : v.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  assert.deepEqual(terms, [['Funded', cents(item.saved)], ['Spent', cents(spend.amount)]],
+    'the opened item shows funded, then spent, from the published figures');
+  assert.ok(!/Remaining|Saved/.test(walk(withTag.sheet).text), 'no remaining figure and no Saved label');
+  assert.ok(withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')
+    && withTag.sheet.indexOf('>Spent<') < withTag.sheet.indexOf('<li'), 'funded, then spent, then the purchase list');
+  assert.equal((withTag.sheet.match(/<li/g) || []).length, spend.recon.length, 'one list row per tagged purchase');
 
   // Control: with no tagged purchase the row is the same shape, from that run's own published funded and needed.
   const without = await served(false);
