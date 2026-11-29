@@ -91,7 +91,11 @@ async function provePastPeriodSavedClose() {
   const ctx = covered.context();
   const supported = ctx.recommendation.payPeriodViews.find(view => view.start === '2026-07-31');
   assert.equal(supported.stackSummary.surplus.amount, null);
+  assert.equal(supported.stackSummary.surplus.terms, null, 'an unsupported result has no formula');
   assert.equal(supported.stackSummary.surplus.trust, 'unavailable');
+  assert.equal(supported.stackSummary.surplus.deductions.credit, 0, 'an independent zero Credit deduction is still known');
+  assert.match(covered.blockHtml('waterfall'), /data-source="stackSummary\.surplus\.deductions\.credit">\$0<\/span>/,
+    'the independent Credit zero is still shown');
   const sheet = covered.sandbox.StackSheet;
   assert.match(sheet.html(ctx, 'budget:groceries'), /\$47<\/span>/, 'the posted $47.25 grocery debit remains');
   assert.match(sheet.html(ctx, 'budget:restaurants'), /\$0<\/span>/, 'a covered zero prints as zero');

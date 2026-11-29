@@ -696,12 +696,12 @@ function putPayPeriods(put, putField, advice) {
         putField(p + '.' + key, surplus, field);
     }
     // Its bills split: the mortgage and the other bills, with the split's
-    // trust, and the Credit line as Forecast publishes it
-    // (stackSummary.surplus.terms.credit), never summed here.
+    // trust, and the Credit line as Forecast publishes it in the surplus
+    // terms or independent deductions, never summed here.
     const split = view.stackSummary && view.stackSummary.bills;
     if (split) {
-      const terms = surplus && surplus.terms;
-      const record = { mortgage: split.mortgage, credit: terms ? terms.credit : null, other: split.other, trust: split.trust,
+      const credit = surplus?.terms?.credit ?? surplus?.deductions?.credit ?? null;
+      const record = { mortgage: split.mortgage, credit, other: split.other, trust: split.trust,
         paid: split.paid, paidTrust: split.paidTrust };
       // The Bills paid figure (stackSummary.bills.paid, Dale 2026-11-20), copied as published.
       for (const [field, key] of [['mortgage', 'stackMortgage'], ['credit', 'stackCredit'], ['other', 'stackOtherBills'], ['trust', 'stackBillsTrust'],

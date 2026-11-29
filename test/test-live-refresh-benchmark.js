@@ -16,8 +16,9 @@ const { CASE_NAMES, runCase } = require('../scripts/live-refresh-benchmark');
 // already-withheld remainders, and the corresponding dropdown cells reproduces that head's digests exactly.
 // All three refresh-publication digests are unchanged.
 // Re-pinned for #1704: each case has six completed periods without a saved
-// close or complete actuals. Restoring their preceding Stack surplus amount,
-// trust and reason reproduces the full 3499b891 recommendation digests.
+// close or complete actuals. Restoring only those Stack surplus objects
+// reproduces the full 3499b891 recommendation digests. The unavailable
+// results omit the formula and preserve the independent deductions.
 const snapshots = {
   budget: {
     data: '05b6f393c7b83e81d8bba130f9d6d7834b7c850e9b0dc942093834e60a8cf8bd',
@@ -48,7 +49,7 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: '910a5058afab986ab89c88a2049d3ea3dcff20b8bfa59871eb087d4cddf19d22',
+    forecast: 'f43254c160066317164a0802ecef6a1081578a370346a4dbc2b71762d535ed86',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -73,7 +74,7 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: '55e5aa47a7b3e8c7f2b2b5100316339b813b3065c657df3b0de69c99412c9ef6',
+    forecast: '0eef1e16fcbdf4023083b75bcb140b098e58661e99c4b99c0bf1b29c358dc4eb',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -98,7 +99,7 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: '11cdbb70fc1d368e91ed63ae9c4ecf0db8107f34409eabc323ef0ff8f8476194',
+    forecast: '9f3646b1d846d8185eb04cbfee3acdb49a3b52ad69aafc3f7cc2edfa63f740fd',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

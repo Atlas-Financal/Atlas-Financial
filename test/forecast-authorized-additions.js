@@ -126,9 +126,42 @@ function unreceivedOverdueStackPayroll(view) {
     && row.depositStatus === 'to-confirm' && row.businessDaysLate >= 2 && row.actual == null);
 }
 
+function exactHistoricalStackActuals(view, totals) {
+  const proof = view.budgetProgress;
+  return proof?.source === 'Forecast.budgetPeriodProgress' && proof.start === view.start && proof.end === view.end
+    && Object.entries(totals).every(([part, expected]) => {
+      const actual = proof[part]?.actual;
+      return actual?.completeness === 'complete' && ['calculated', 'estimated'].includes(actual.trust)
+        && finite(actual.amount) && cents(actual.amount) === expected;
+    });
+}
+
+function historicalStackSurplusExpected(view, prior) {
+  if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || !prior?.terms) return prior;
+  const { income, bills, mortgage, credit, household, savingsItemSpending } = prior.terms;
+  if (exactHistoricalStackActuals(view, { income: cents(income), bills: cents(bills) + cents(mortgage) + cents(credit),
+    household: cents(household) })) return prior;
+  return { amount: null, terms: null, trust: 'unavailable', projected: prior.projected,
+    reason: 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.',
+    deductions: { credit, ...(savingsItemSpending > 0 ? { savingsItemSpending, savingsItemSpendingTrust: prior.trust } : {}) } };
+}
+
 function proveStackSurplus(view, surplus, bills) {
   assert.ok(surplus && typeof surplus === 'object', 'authorized addition: stackSummary.surplus is published');
   assert.equal(typeof surplus.projected, 'boolean', 'authorized addition: surplus.projected is a flag');
+  if (Object.hasOwn(surplus, 'deductions')) {
+    assert.ok((view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
+      && surplus.amount === null && surplus.terms === null, 'authorized addition: display deductions belong to an unproved historical surplus only');
+    const credit = view.stackSummary.creditBreakdown?.total
+      ?? bills.cardMinimums.reduce((sum, row) => sum + cents(row.amount), 0) / 100;
+    const item = view.predictedEndingBalanceTerms?.savingsItemSpending;
+    assert.deepEqual(surplus.deductions, { credit, ...(finite(item) && item > 0
+      ? { savingsItemSpending: item, savingsItemSpendingTrust: view.balanceAfterDeductionsTrust || 'calculated' } : {}) },
+    'authorized addition: only independently published Credit and Savings item deductions are carried');
+    assert.ok(!exactHistoricalStackActuals(view, { income: cents(view.incomeTotal),
+      bills: cents(bills.other) + cents(bills.mortgage) + cents(credit), household: cents(view.budgetHold) }),
+    'authorized addition: matching completed actuals keep their historical surplus');
+  }
   if (surplus.amount === null) {
     if (surplus.terms && unreceivedOverdueStackPayroll(view)) {
       const deductions = surplus.terms;
@@ -521,4 +554,5 @@ function authorizedTagKey(key, value) {
   return true;
 }
 
-module.exports = { withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll };
+module.exports = { withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll,
+  historicalStackSurplusExpected };

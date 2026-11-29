@@ -60,6 +60,11 @@
     savingsItem: 'stackSummary.surplus.terms.savingsItemSpending',
     surplus: 'stackSummary.surplus.amount',
   });
+  const DEDUCTION_SOURCES = Object.freeze({
+    credit: 'stackSummary.surplus.deductions.credit',
+    savingsItem: 'stackSummary.surplus.deductions.savingsItemSpending',
+  });
+  const lineSource = (view, key) => view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
   // B5: the published trust of each row's figure, for the shell's one trust treatment (StackBlocks.estClass).
   const TRUST_SOURCES = Object.freeze({
     dale: 'stackSummary.income.dale.trust',
@@ -102,12 +107,15 @@
   };
 
   // The Credit line's trust is its breakdown's where Forecast publishes one (the targets), else the bills split's.
-  const trustSource = (view, key) => key === 'credit' && view.stackSummary && view.stackSummary.creditBreakdown
-    ? 'stackSummary.creditBreakdown.trust' : TRUST_SOURCES[key];
+  function trustSource(view, key) {
+    if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
+    if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
+    return TRUST_SOURCES[key];
+  }
   // One amount cell: the published value, or nothing (F8).
   function amountCell(view, key, { sign = false } = {}) {
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
-    const source = LINE_SOURCES[key];
+    const source = lineSource(view, key);
     const value = readPath(view, source);
     return isAmount(value)
       ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(sign ? signed(value) : money(value))}</span>`
@@ -227,7 +235,7 @@
       ? `<span class="n${est(view, 'stackSummary.creditBreakdown.stillToPayBack.trust')}" data-source="${STILL_SOURCE}">${escape(money(still))}</span>`
       : `<span class="n" data-source="${STILL_SOURCE}" data-unpublished="true"></span>${DASH}`;
     // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
-    const deduction = isAmount(readPath(view, LINE_SOURCES.credit)) ? '' : DASH;
+    const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
     return `<span class="wf-of">${stillCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
   }
 
@@ -265,7 +273,7 @@
     const dash = amount === null ? DASH : '';
     // Surplus subtracts linked savings-item spending, so the rows show it: its own line, the published term as is, only when
     // Forecast published it and it is not zero. A zero or absent term adds nothing, so the markup is exactly what it was.
-    const itemTerm = readPath(view, LINE_SOURCES.savingsItem);
+    const itemTerm = readPath(view, lineSource(view, 'savingsItem'));
     const savingsItem = isAmount(itemTerm) && itemTerm !== 0
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
     return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>

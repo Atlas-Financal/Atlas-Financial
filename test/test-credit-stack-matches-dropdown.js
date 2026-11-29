@@ -86,7 +86,7 @@ function read2(card, wf) {
   }
   const line = (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(wf) || [''])[0];
   const lineStill = (/data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount">([^<]*)</.exec(line) || [])[1];
-  const lineCredit = (/data-source="stackSummary\.surplus\.terms\.credit">([^<]*)</.exec(line) || [])[1];
+  const lineCredit = (/data-source="stackSummary\.surplus\.(?:terms|deductions)\.credit">([^<]*)</.exec(line) || [])[1];
   return { card, wf, head: text(headHtml), headPaid: headPaid === '—' ? null : dollars(headPaid), headTarget: dollars(headTarget),
     headGreen: /data-stack-credit-total><span class="stack-credit-x is-good"/.test(card), tiles, drop,
     caption: /Still to pay back on each card/.test(wf), line: text(line), lineStill: dollars(lineStill), lineCredit: dollars(lineCredit) };
@@ -127,7 +127,8 @@ console.log('1. A completed pay period: the dropdown prints the remainder Foreca
   ok(p.caption && p.drop.get('travelvisa') === 5 && p.drop.size === 1, 'the dropdown keeps its caption and prints the card\'s 5.00 (25.00 − 20.00), not the 25.00 minimum', JSON.stringify([...p.drop]));
   ok(p.line === '− Credit $5 / $25' && p.lineCredit === 25, 'the Credit line reads $5 / $25: still to pay back over the historical cash deduction, the minimum', p.line);
   ok(p.head === '$20 / $25' && !p.headGreen, 'the head reads $20 / $25, plain (the target is not paid back)', p.head);
-  ok(v.stackSummary.surplus.terms.credit === 25, 'the Surplus still takes the 25.00 minimum for that period (unchanged)');
+  ok(v.stackSummary.surplus.terms === null && v.stackSummary.surplus.deductions.credit === 25,
+    'the unavailable surplus has no formula and preserves the independent 25.00 Credit deduction');
   agree(p, 'completed');
 }
 

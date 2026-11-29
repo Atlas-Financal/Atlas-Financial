@@ -456,6 +456,12 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   const withheld = withItem();
   withheld.stackSummary.surplus = { amount: null, terms: null, trust: 'unavailable', projected: false, reason: 'withheld' };
   ok(!/savings-item/.test(W.html(ctxOf([withheld]), {})), 'a withheld Surplus (terms null) prints no savings-item row');
+  withheld.stackSummary.surplus.deductions = { credit: 0, savingsItemSpending: 200, savingsItemSpendingTrust: 'calculated' };
+  const independent = W.html(ctxOf([withheld]), {});
+  ok(/data-source="stackSummary\.surplus\.deductions\.savingsItemSpending">\$200</.test(independent)
+    && /data-source="stackSummary\.surplus\.deductions\.credit">\$0</.test(independent)
+    && sumsOnScreen(independent).surplus === null,
+  'an unavailable close keeps the independently published Savings item and Credit zero without a surplus');
 
   // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget hold, a linked $200 savings item).
   {

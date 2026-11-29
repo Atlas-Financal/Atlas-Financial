@@ -14596,18 +14596,25 @@
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
     const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
-    const historicalUnavailable = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
-      && !historicalStackSurplusKnown(view, billCents);
+    if ((view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
+      && !historicalStackSurplusKnown(view, billCents)) {
+      // The unavailable close has no formula. Keep the separately published
+      // deductions the waterfall reads for its Credit and Savings item lines.
+      return { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE,
+        deductions: {
+          credit: creditCents / 100,
+          ...(item > 0 ? { savingsItemSpending: roundCent(item), savingsItemSpendingTrust: view.balanceAfterDeductionsTrust || 'calculated' } : {}),
+        } };
+    }
     const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
-      amount: historicalUnavailable ? null : (cents - stackCents(unexplained)) / 100,
+      amount: (cents - stackCents(unexplained)) / 100,
       terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
         mortgage, credit: creditCents / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
         ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
-      trust: historicalUnavailable ? 'unavailable' : view.balanceAfterDeductionsTrust || 'calculated',
+      trust: view.balanceAfterDeductionsTrust || 'calculated',
       projected,
-      ...(historicalUnavailable ? { reason: STACK_SURPLUS_UNAVAILABLE } : {}),
     };
   }
   // A1 (lead ruling F5): Dale's income + Amanda's income + Other income =
