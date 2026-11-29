@@ -2923,6 +2923,29 @@ console.log('\n=== 21. named paycheck identity supplies actuals and applies when
   filesUnchanged('named paycheck identity overlay');
 }
 
+console.log('\n=== 22. an overlaid cash row takes the date of the reading that replaced it (#1742) ===');
+{
+  // Hand-stated expectation: the opening is dated 2026-08-19, today's reading LIVE_AS_OF. A dated Bills row whose
+  // value the overlay replaces is dated LIVE_AS_OF; a dated row whose value is unchanged keeps the opening date; an
+  // undated row stays undated (the committed fixture's shape, unchanged).
+  const canonical = clone(liveData);
+  const opening = canonical.plan.opening.asOf;
+  ok(opening < LIVE_AS_OF, '#1742 fixture: the opening is older than the live reading');
+  for (const row of canonical.plan.startingCash.breakdown) if (row.id !== 'chequing-b') row.evidenceDate = opening;
+  const before = cashValue(canonical, 'chequing-a');
+  const result = overlay(canonical, { tweaks: { 'chequing-a': before - CASH_PURCHASE } });
+  ok(result.data.liveOverlay.applied === true, '#1742: the cash CHANGE overlay applies');
+  const row = id => result.data.plan.startingCash.breakdown.find(r => r.id === id);
+  ok(near(row('chequing-a').value, before - CASH_PURCHASE), '#1742: the Bills row holds today\'s reading');
+  ok(row('chequing-a').evidenceDate === LIVE_AS_OF, '#1742: the dated Bills row is dated by the overlaying reading',
+    String(row('chequing-a').evidenceDate));
+  ok(!Object.prototype.hasOwnProperty.call(row('chequing-b'), 'evidenceDate'), '#1742: an undated row stays undated');
+  ok(row('savings').evidenceDate === opening, '#1742: a row no reading replaced keeps its own date');
+  ok(canonical.plan.startingCash.breakdown.find(r => r.id === 'chequing-a').evidenceDate === opening,
+    '#1742: the cached opening row is not rewritten');
+  filesUnchanged('#1742 overlaid cash row date');
+}
+
 console.log('\n' + '═'.repeat(60));
 if (failures) {
   console.log(`FAILED — ${failures} live-plan check(s)`);
