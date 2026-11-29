@@ -1925,6 +1925,9 @@ function withCarriedSavingsEvidence(served, lastGood) {
 // they are all trustworthy, timed and dated on one household day. Shared by
 // the evidence-day view and by a qualified refresh's retained cohort, so both
 // sides of the same-day precedence rule are timed by the same evidence rule.
+// #1716: the longest gap between the read times of the required cash balances that still counts as one reading.
+// Bank-synced accounts share one sync, a few minutes apart at most.
+const REQUIRED_CASH_READ_SPAN_MS = 60 * 60 * 1000;
 function requiredCashEvidence(canonical, report, payload, accountMap) {
   const requestDay = liveAsOfFrom(report, null);
   if (!requestDay) return null;
@@ -1940,7 +1943,7 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
     required.add(id);
   }
   if (!day || day > requestDay) return null;
-  let instant = null;
+  let instant = null, earliest = null;
   const seen = new Set();
   for (const raw of Array.isArray(payload && payload.accounts) ? payload.accounts : []) {
     if (!raw || raw.id == null) continue;
@@ -1954,8 +1957,12 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
     if (!Number.isFinite(at)) return null;
     seen.add(target.id);
     if (instant == null || at > instant) instant = at;
+    if (earliest == null || at < earliest) earliest = at;
   }
   if (instant == null || seen.size !== required.size) return null;
+  // #1716: one reading means one read, not one day. Required balances read further apart than the stated span
+  // can straddle a transfer between them (counted on one side only), so they are not one cohort.
+  if (instant - earliest > REQUIRED_CASH_READ_SPAN_MS) return null;
   return { day, instant: new Date(instant).toISOString() };
 }
 

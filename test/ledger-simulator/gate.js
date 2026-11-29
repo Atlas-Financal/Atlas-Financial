@@ -247,6 +247,7 @@ async function main(argv) {
     report = parsed;
     validateReport(report, ledger, { checkIdentity: true });
   } else {
+    await require('./cash-read-span').proveCashReadSpan();
     const sim = require('./run');
     assert.equal(ledger.run.mode, 'advisory', 'the in-process gate runs the fixed advisory sample');
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
