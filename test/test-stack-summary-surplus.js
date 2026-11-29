@@ -10,11 +10,10 @@
  *             (mortgage obligations, revolving-card minimum payments, the
  *             rest), summing to it to the cent, null exactly where it is null;
  *   surplus = income − other bills − Household hold − mortgage − Σ card
- *             minimums − savings-item spending, with its terms, the trust of
- *             Balance After Deductions and projected. Held (To confirm)
- *             outflows and card payments beyond the minimum are NOT
- *             subtracted, so wherever both are published,
- *             surplus = Balance After Deductions + held + beyond.
+ *             minimums − savings-item spending − qualifying unexplained
+ *             posted cash, with its terms, the trust of Balance After
+ *             Deductions and projected. Other held outflows and card
+ *             payments beyond the minimum stay exclusive to BAD.
  *
  *   1. hand-derived invented worlds (test/acceptance/harness.js): pay 1,400
  *      on Oct 9, Groceries 300 + Eating out 100 (hold 400), as of Oct 14:
@@ -48,6 +47,7 @@ const Module = require('node:module');
 const H = require('./acceptance/harness.js');
 const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
 const Snap = require('../scripts/figures-snapshot.js');
+const { loadBudgetPage, loadStackPage } = require('./lib/budget-page-harness');
 
 let failures = 0, checks = 0;
 const ok = (cond, label, detail = '') => {
@@ -343,7 +343,8 @@ function audit(F) {
       const held = (v.heldOutflowsToConfirm && finite(v.heldOutflowsToConfirm.total)) ? v.heldOutflowsToConfirm.total : 0;
       const beyond = (v.manualCardPaymentsBeyondMinimum && finite(v.manualCardPaymentsBeyondMinimum.total)) ? v.manualCardPaymentsBeyondMinimum.total : 0;
       if (held || beyond) r.heldOrBeyond++;
-      if (Math.abs(s.amount - (v.balanceAfterDeductions + held + beyond)) <= 0.005) r.identity++; else r.identityFail++;
+      const unexplained = v.heldOutflowsToConfirm?.unexplainedPostedCash || 0;
+      if (Math.abs(s.amount - (v.balanceAfterDeductions + held + beyond - unexplained)) <= 0.005) r.identity++; else r.identityFail++;
       if (s.trust !== (v.balanceAfterDeductionsTrust || 'calculated')) r.trustFail++;
     }
   }
@@ -356,7 +357,7 @@ ok(shippedAudit.split > 100 && shippedAudit.withMortgage > 20 && shippedAudit.wi
   JSON.stringify(shippedAudit));
 ok(shippedAudit.splitNullRule === 0, 'the split is null exactly when the load is', String(shippedAudit.splitNullRule));
 ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identityFail === 0 && shippedAudit.heldOrBeyond > 0,
-  `surplus = BAD + held + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
+  `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
 ok(shippedAudit.nullRule === 0, 'surplus is null exactly when Stack income, bills, the hold or BAD is withheld', String(shippedAudit.nullRule));
 ok(shippedAudit.trustFail === 0 && shippedAudit.projectedFail === 0, 'its trust is BAD\'s and projected follows the period\'s evidence state',
@@ -401,5 +402,98 @@ ok(surplusOf(hand(copies.ignoresWithheld, {}, { incomeOverrides: { payroll: 'not
   ok(p.projectedFail > 0, 'projected read from the timeline role is caught (the next period is projected too)', String(p.projectedFail));
 }
 
-console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} stack surplus checks passed`);
-process.exit(failures ? 1 : 0);
+async function unexplainedCashProof() {
+  const F = copies.shipped;
+  const classic = loadBudgetPage({ Forecast: F });
+  const renderClassic = classic.get('calendarWaterfallHtml');
+  const transfer = H.lm({ id: 530101, date: '2026-10-12', amount: 27.75, category: 'Transfer',
+    account: 'chequing-a', payee: 'Invented transfer', originalName: 'SEND E-TFR INVENTED' });
+  const withdrawal = H.lm({ id: 530102, date: '2026-10-13', amount: 19.25, category: 'Transfer',
+    account: 'chequing-a', payee: 'Invented withdrawal', originalName: 'ATM W/D INVENTED' });
+  // Baseline 1,400 − 400 = 1,000. Both posted debits together leave 953.
+  // A named grocery charge below its 300 reserve adds no new deduction.
+  for (const [label, rows, bankDebit, expected, unexplained] of [
+    ['no debit', [], 0, 1000, null],
+    ['posted e-transfer', [transfer], 27.75, 972.25, 27.75],
+    ['posted withdrawal', [withdrawal], 19.25, 980.75, 19.25],
+    ['both posted', [transfer, withdrawal], 47, 953, 47],
+    ['pending only', [{ ...transfer, is_pending: true, status: 'pending' }], 0, 1000, null],
+    ['pending and posted replacement', [
+      { ...transfer, id: 530100, is_pending: true, status: 'pending' },
+      { ...transfer, pending_transaction_id: 530100 },
+    ], 27.75, 972.25, 27.75],
+    ['e-transfer explained as groceries', [{ ...transfer, category_id: 101, notes: 'item: invented groceries' }, withdrawal],
+      47, 980.75, 19.25],
+  ]) {
+    const w = world();
+    w.accounts.find(row => row.id === 'chequing-a').value -= bankDebit;
+    w.transactions.push(...rows);
+    const { data, error } = H.dataOf(w);
+    if (error) throw error;
+    const page = await loadStackPage({ data, Forecast: F });
+    const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+    ok(page.status() === 'rendered' && view.stackSummary.surplus.amount === expected
+      && (view.stackSummary.surplus.terms.unexplainedPostedCash ?? null) === unexplained,
+    `${label}: Stack publishes the independent ledger result`, JSON.stringify(view.stackSummary.surplus));
+    const stackText = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'))?.[1];
+    ok(Number(stackText?.replace(/[^\d.-]/g, '')) === Math.round(expected), `${label}: the Stack row renders the rounded Surplus`, stackText);
+    const classicHtml = renderClassic(view, null, null, data.plan, false);
+    const classicText = /data-bad-term="balanceAfterDeductions"[^>]*>.*?<span data-bad-term-amount>([^<]+)</s.exec(classicHtml)?.[1];
+    ok(view.balanceAfterDeductions === expected && Number(classicText?.replace(/[^\d.-]/g, '')) === expected,
+      `${label}: the Classic result stays at its existing independent amount`, classicText);
+    if (label === 'e-transfer explained as groceries') {
+      const groceries = view.householdBudget.find(row => row.id === 'groceries');
+      ok(groceries.spent === 27.75 && groceries.recon.length === 1, 'the explained debit is counted once by Groceries');
+    }
+  }
+
+  for (const [state, receiptDate, pending, weeklyCredit] of [
+    ['posted', '2026-10-12', false, 31], ['pending', '2026-10-12', true, 0], ['late', '2026-10-15', false, 0],
+  ]) {
+    const movement = (date, ref, amount, account, direction) => H.lm({ date, amount, account, category: 'Transfer',
+      originalName: `${ref} TFR-${direction} ${direction === 'TO' ? 'WEEKLY-5274' : 'BILLS-1063'}` });
+    const w = world();
+    w.accounts.find(row => row.id === 'chequing-a').value -= 23 + 31 + 27.75;
+    w.accounts.find(row => row.id === 'chequing-b').value += 23 + weeklyCredit;
+    w.transactions.push(transfer, movement('2026-10-08', 'AA101', 23, 'chequing-a', 'TO'),
+      movement('2026-10-08', 'AA101', -23, 'chequing-b', 'FR'),
+      movement('2026-10-12', 'AA102', 31, 'chequing-a', 'TO'),
+      { ...movement(receiptDate, 'AA102', -31, 'chequing-b', 'FR'), is_pending: pending,
+        status: pending ? 'pending' : 'cleared' });
+    const { data, error } = H.dataOf(w);
+    if (error) throw error;
+    const page = await loadStackPage({ data, Forecast: F });
+    const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+    ok(view.stackSummary.surplus.amount === 972.25 && view.balanceAfterDeductions === 972.25
+      && view.stackSummary.surplus.terms.unexplainedPostedCash === 27.75,
+    `${state} own-account receipt: only the external e-transfer is deducted`, JSON.stringify(view.stackSummary.surplus));
+  }
+
+  const cardWorld = world();
+  cardWorld.obligations = [structuredClone(OBLIGATIONS.find(row => row.debtId === 'mbna'))];
+  cardWorld.accounts.find(row => row.id === 'chequing-a').value -= 25 + 27.75;
+  cardWorld.transactions.push(transfer, { ...transfer, id: 530103, amount: '25.00',
+    original_name: 'SEND E-TFR CARD', notes: 'card payment: MBNA' });
+  const observed = H.dataOf(cardWorld);
+  if (observed.error) throw observed.error;
+  const current = data => F.recommend(data.plan, cardWorld.asOf, F.budgetRecommendInputs(data, {}))
+    .payPeriodViews.find(row => row.role === 'active');
+  const owned = current(observed.data);
+  // Payroll 1,400 minus the one 25 minimum, 400 household and 27.75 held.
+  ok(owned.stackSummary.surplus.amount === 947.25 && owned.stackSummary.surplus.terms.credit === 25
+    && owned.stackSummary.surplus.terms.unexplainedPostedCash === 27.75,
+  'a card-named e-transfer stays in the existing Credit deduction', JSON.stringify(owned.stackSummary.surplus));
+  const unreadable = structuredClone(observed.data);
+  unreadable.liveOverlay.currentPeriodActuals.cardMinimumOwnership = 'unavailable';
+  const unavailable = current(unreadable);
+  ok(unavailable.balanceAfterDeductions === null && unavailable.stackSummary.surplus.amount === null
+    && unavailable.stackSummary.surplus.trust === 'unavailable', 'unreadable ownership still withholds both figures');
+}
+
+unexplainedCashProof().then(() => {
+  console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} stack surplus checks passed`);
+  process.exitCode = failures ? 1 : 0;
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -2623,7 +2623,7 @@
   // conservative side; a replaced pending and a split parent never count.
   function heldOutflowCycleSpend(plan, asOf, opts, cycle) {
     const packet = currentPeriodActualsPacket(opts);
-    const out = { cents: 0, count: 0 };
+    const out = { cents: 0, count: 0, unexplainedPostedCashCents: 0 };
     if (!packet || !Array.isArray(packet.transactions) || !cycle || !savingsDate(cycle.start)) return out;
     const through = savingsDate(cycle.end) && cycle.end < asOf ? cycle.end : asOf;
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
@@ -2642,6 +2642,12 @@
       if (!(cents > 0)) continue;
       out.cents += cents;
       out.count += 1;
+      // OD-072 takes only this subset of the existing hold into Stack Surplus.
+      // The held reader has already excluded transfers and payments with an owner.
+      if (tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.currency?.toLowerCase() === 'cad'
+          && (tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true)) {
+        out.unexplainedPostedCashCents += cents;
+      }
       if (!Number.isSafeInteger(out.cents)) return null;
     }
     return out;
@@ -14506,11 +14512,9 @@
   }
   // "Surplus after deductions": Income − Bills (other) − Budget (the Household
   // budget hold) − Mortgage − Credit (the card minimums), less savings-item
-  // spending. The three bill terms are the bills split, so together they are
-  // the period's whole bill load. Unlike Balance After Deductions it does not
-  // subtract the held (To confirm) outflows or manual card payments beyond the
-  // minimum (owner decision), so wherever both are published it equals
-  // Balance After Deductions plus exactly those two terms. Withheld whenever
+  // spending and the qualifying unexplained posted e-transfers and withdrawals
+  // (OD-072). The remaining held outflows and manual card payments beyond the
+  // minimum stay exclusive to Balance After Deductions. Withheld whenever
   // any term it sums is withheld, or Balance After Deductions (whose published
   // terms carry the item spending) is. Shape, shared with the other
   // stackSummary keys: { amount, trust, ... }, with `reason` only when
@@ -14564,27 +14568,28 @@
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
+    const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
     const { mortgage, cardMinimums, other } = bills || {};
     const known = isStackFigure(view.incomeTotal) && isStackFigure(view.budgetHold)
       && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
-      && isStackFigure(view.balanceAfterDeductions) && !!terms && view.operatingPlanUnavailable !== true;
+      && isStackFigure(view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
+      && !!terms && view.operatingPlanUnavailable !== true;
     if (!known) {
       return { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
     }
-    // Credit: the view's Credit deduction where Balance After Deductions takes it (desk ruling (E)), else the minimums. The
-    // same term in both, so Surplus = Balance After Deductions + the held outflows + the cash paid beyond a minimum (the
-    // owner decision above is unchanged: Surplus does not subtract those two).
+    // Credit uses the same deduction as Balance After Deductions when the
+    // period uses card targets (desk ruling (E)). Other periods use minimums.
     const own = periodCardCreditByPeriod.get(view);
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
     const cents = stackCents(view.incomeTotal) - stackCents(other) - stackCents(view.budgetHold)
       - stackCents(mortgage) - creditCents - stackCents(item);
     return {
-      amount: cents / 100,
+      amount: (cents - stackCents(unexplained)) / 100,
       terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
         mortgage, credit: creditCents / 100,
-        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
-      // The same terms as Balance After Deductions, so the same trust.
+        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
+        ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
       trust: view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };
@@ -20527,6 +20532,8 @@
         // computed (actuals not ready) the listed rows have no published total.
         ...(!planUnavailable && budget.heldOutflows ? { heldOutflowsToConfirm: {
           total: heldSpendComputed && heldSpend != null ? heldSpend.cents / 100 : null, recon: budget.heldOutflows,
+          ...(heldSpend?.unexplainedPostedCashCents > 0
+            ? { unexplainedPostedCash: heldSpend.unexplainedPostedCashCents / 100 } : {}),
           // Grok Bot condition 3: the term is Unavailable because the
           // card-minimum owner could not read a record; name what, never 0.
           ...(budget.heldOutflows.some(row => row && row.cardMinimumUnknown === true)

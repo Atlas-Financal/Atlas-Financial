@@ -155,8 +155,12 @@ function proveStackSurplus(view, surplus, bills) {
   assert.ok(bills.other === t.bills && bills.mortgage === t.mortgage && creditCents === cents(t.credit),
     'authorized addition: the surplus\'s bills and mortgage terms are the bills split, and its credit term the Credit breakdown (else the minimums)');
   const item = finite(t.savingsItemSpending) ? t.savingsItemSpending : 0;
-  assert.equal(cents(surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit) - cents(item),
-    'authorized addition: surplus = income - bills - household - mortgage - credit - item spending, its own terms');
+  const unexplained = t.unexplainedPostedCash ?? 0;
+  assert.ok(finite(unexplained) && unexplained >= 0, 'authorized addition: unexplained posted cash is a nonnegative deduction');
+  assert.equal(unexplained, view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0,
+    'authorized addition: the deduction copies the held-outflow subtotal');
+  assert.equal(cents(surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage)
+    - cents(t.credit) - cents(item) - cents(unexplained), 'authorized addition: surplus reconciles to its own terms');
   assert.ok(['calculated', 'estimated'].includes(surplus.trust), 'authorized addition: a published surplus is calculated or estimated');
 }
 
@@ -360,6 +364,7 @@ function withoutStackSummary(node, seen = new Set()) {
     proveStackBillsAccount(node, node.stackSummary.billsAccount);
     proveStackCredit(node, node.stackSummary.credit, node.stackSummary.creditBreakdown, node.stackSummary.surplus);
     delete node.stackSummary;
+    delete node.heldOutflowsToConfirm?.unexplainedPostedCash;
   }
   for (const value of Object.values(node)) withoutStackSummary(value, seen);
 }
