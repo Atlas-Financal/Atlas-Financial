@@ -59,6 +59,12 @@ const itemRead = (ids, providerId = ITEM) => ({ status: 'read', read: { unexpect
   items: [{ providerId, status: 'reviewed', unavailableFields: [],
     matches: { expectedOccurrenceDates: [], missingTransactionDates: [], foundTransactions: ids.map(id => ({ date: '2026-10-12', transactionId: id })) } }] } });
 
+// A complete read with several items: [[providerId, [transaction ids]], ...]; an id may repeat within one item.
+const itemsRead = entries => ({ status: 'read', read: { unexpectedPaginationEvidence: false,
+  requestedWindow: { startDate: '2026-09-01', endDate: '2026-10-14' },
+  items: entries.map(([providerId, ids]) => ({ providerId, status: 'reviewed', unavailableFields: [],
+    matches: { expectedOccurrenceDates: [], missingTransactionDates: [], foundTransactions: ids.map(id => ({ date: '2026-10-12', transactionId: id })) } })) } });
+
 function worldOf(october, { recurring = null, card = false, bills = [GLAZE, CLAY] } = {}) {
   const w = H.baseWorld();
   w.bills = JSON.parse(JSON.stringify(bills));
@@ -180,6 +186,10 @@ console.log('3. Outside the boundary: unchanged from main (the debit stays in Ot
     ['the note names glaze but the row\'s recurring id names clay', [pay(96.40, { notes: NOTE, raw: { recurring_id: Number(OTHER_ITEM) } })]],
     ['the note names glaze but clay\'s recurring item lists the row (foundTransactions)', [pay(96.40, { notes: NOTE, id: 880201 })],
       { recurring: itemRead([880201], OTHER_ITEM) }],
+    ['a complete read lists the noted row under both glaze and clay (ambiguous listing)', [pay(96.40, { notes: NOTE, id: 880211 })],
+      { recurring: itemsRead([[ITEM, [880211]], [OTHER_ITEM, [880211]]]) }],
+    ['a complete read lists the noted row twice under glaze (ambiguous listing)', [pay(96.40, { notes: NOTE, id: 880212 })],
+      { recurring: itemsRead([[ITEM, [880212, 880212]]]) }],
     ['the note names glaze and an `item:` line on the next line names clay', [pay(96.40, { notes: NOTE + '\nitem: Invented clay delivery' })]],
     ['the note names glaze and an `item:` part after ";" names clay', [pay(96.40, { notes: NOTE + '; item: Invented clay delivery' })]],
     ['the note names glaze and a second `bill paid:` line names clay', [pay(96.40, { notes: NOTE + '\nbill paid: Invented clay delivery' })]],
@@ -317,6 +327,10 @@ function hasBrowser() {
   mutant('conflicting item listing', '  if (foundUnder && !recurringIds.includes(String(foundUnder))) return true;\n', '', () => {
     const r = run([pay(96.40, { notes: NOTE, id: 880203 })], { recurring: itemRead([880203], OTHER_ITEM) });
     ok(r.linked === 1, 'MUTANT (another item\'s foundTransactions allowed): the conflicted row links, which section 3 rejects', show(r));
+  });
+  mutant('ambiguous item listing', '  if (LM_FOUND_AMBIGUOUS.has(tx)) return true;\n', '', () => {
+    const r = run([pay(96.40, { notes: NOTE, id: 880213 })], { recurring: itemsRead([[ITEM, [880213]], [OTHER_ITEM, [880213]]]) });
+    ok(r.linked === 1, 'MUTANT (an ambiguous item listing read as no listing): the row links, which section 3 rejects', show(r));
   });
   mutant('conflicting item note', '  if ([...names].some(name => !own.includes(name))) return true;\n', '', () => {
     const r = run([pay(96.40, { notes: NOTE + '\nitem: Invented clay delivery' })]);

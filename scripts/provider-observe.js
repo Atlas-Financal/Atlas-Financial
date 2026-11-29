@@ -1879,8 +1879,11 @@ function billPaidNoteNames(notes) {
 // Fail closed: only a complete read with no pagination doubt; a row listed twice under one item, or under two items,
 // is no tie; a pending row is never tied from the item side (its tie is the note line alone).
 const LM_FOUND_ITEM = new WeakMap();
+// A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
+// the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
+const LM_FOUND_AMBIGUOUS = new WeakSet();
 function stampRecurringFoundTransactions(transactions, rawRecurring) {
-  for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_FOUND_ITEM.delete(tx);
+  for (const tx of transactions || []) if (tx && typeof tx === 'object') { LM_FOUND_ITEM.delete(tx); LM_FOUND_AMBIGUOUS.delete(tx); }
   const read = rawRecurring && rawRecurring.status === 'read' ? rawRecurring.read : null;
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const owners = new Map();
@@ -1900,6 +1903,7 @@ function stampRecurringFoundTransactions(transactions, rawRecurring) {
     if (!tx || typeof tx !== 'object' || tx.pending === true || tx.providerTransactionId == null) continue;
     const itemId = owners.get(String(tx.providerTransactionId));
     if (itemId) LM_FOUND_ITEM.set(tx, itemId);
+    else if (itemId === null) LM_FOUND_AMBIGUOUS.add(tx);
   }
 }
 // A pending row is tied only by the note line (lead 13 on Grok Bot's 10:13 MST finding): no recurring-match path is
@@ -3325,13 +3329,14 @@ function aboveRangeTiedBillDebit(rule, tx, plan, mapping) {
 }
 // Any ledger identity on the row that names something other than this bill (ChatGPT (Atlas) P1 on #1740 7251085887):
 // the row's own recurring link or the recurring item that lists it (foundTransactions, LM_FOUND_ITEM) naming another
-// item, a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
+// item, a complete read listing it ambiguously (LM_FOUND_AMBIGUOUS: under two items, or twice under one), a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
 // "bill paid:" name), or a category another rule claims as its single-bill category. Above the range the note alone
 // identifies the bill, so any disagreement fails closed and the row stays on the incumbent path (the bound applies).
 function aboveRangeIdentityConflict(rule, tx) {
   const recurringIds = ruleLunchMoneyRecurringIds(rule);
   const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
   if (linkedTo && !recurringIds.includes(linkedTo)) return true;
+  if (LM_FOUND_AMBIGUOUS.has(tx)) return true;
   const foundUnder = LM_FOUND_ITEM.get(tx);
   if (foundUnder && !recurringIds.includes(String(foundUnder))) return true;
   const notes = typeof (tx.notes || tx.note) === 'string' ? (tx.notes || tx.note) : '';
