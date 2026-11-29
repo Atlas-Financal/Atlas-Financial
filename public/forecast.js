@@ -14080,17 +14080,48 @@
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
+    const estimatedDisplay = opts?.retainedFigureTrust === 'estimated';
+    if (estimatedDisplay) {
+      opts = { ...opts };
+      delete opts.retainedFigureTrust;
+    }
     if (incomeTxFactsDepth === 0) incomeTxFactsMemo = new WeakMap();
     const outer = recommendationReads;
     incomeTxFactsDepth++;
     try {
       recommendationReads = openRecommendationReads(plan, asOf, opts);
-      return publishReconMatchesSpent(publishBillHistory(publishBillPaidStates(publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts))));
+      const result = publishReconMatchesSpent(publishBillHistory(publishBillPaidStates(publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts))));
+      if (!estimatedDisplay) return result;
+      // These are inputs when the caller re-simulates with an override.
+      const { simOptions, planOptions, ...published } = result;
+      return { ...estimateRetainedFigures(published), simOptions, planOptions };
     } finally {
       recommendationReads = outer;
       incomeTxFactsDepth--;
       if (incomeTxFactsDepth === 0) incomeTxFactsMemo = null;
     }
+  }
+
+  // A retained income-hold picture carries the old numbers and at most
+  // estimated display trust. Keep the dated evidence that qualifies those
+  // numbers for display, including Savings stock and the pending-debit floor.
+  function estimateRetainedFigures(node, seen = new WeakMap(), trustFields = false) {
+    if (!node || typeof node !== 'object') return node;
+    if (node.basis === 'observed-savings-stock' || node.basis === 'reported-savings-stock'
+      || node.basis === PENDING_CASH_FLOOR_BASIS) return node;
+    const array = Array.isArray(node), prototype = Object.getPrototypeOf(node);
+    if (!array && prototype !== Object.prototype && prototype !== null) return node;
+    if (seen.has(node)) return seen.get(node);
+    const copy = array ? node.slice() : { ...node };
+    if (prototype === null) Object.setPrototypeOf(copy, null);
+    seen.set(node, copy);
+    for (const [key, value] of Object.entries(copy)) {
+      const tag = trustFields || /(?:trust|confidence)$/i.test(key);
+      const evidence = key === 'evidenceTrust' || key === 'observedTrust' || key === 'backedTrust';
+      copy[key] = tag && !evidence && (value === 'verified' || value === 'calculated' || value === 'confirmed')
+        ? 'estimated' : estimateRetainedFigures(value, seen, tag);
+    }
+    return copy;
   }
 
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
@@ -22338,6 +22369,7 @@
       designatedSavingsBacking: 'not-used',
     };
   }
+  const PENDING_CASH_FLOOR_BASIS = 'known unresolved household cash debits (pending principal)';
   function protectedPathPacket(wanted, allocated, movable) {
     return {
       wanted: roundCent(wanted),
@@ -23312,7 +23344,7 @@
       // cash debits already observed are promised to merchants whatever the spending turns out
       // to be: they are a known floor under it, never the whole keep.
       result.protectedPath.coverageFloor = { amount: roundCent(Math.max(0, pendingCash)),
-        trust: 'calculated', basis: 'known unresolved household cash debits (pending principal)' };
+        trust: 'calculated', basis: PENDING_CASH_FLOOR_BASIS };
     }
     // Lead dispatch 2026-11-18 (Dale): with a card payment's destination
     // unconfirmed, the cautious figures stay live as ESTIMATES (available,
@@ -33086,6 +33118,7 @@
         ? 'unavailable' : overlay.operatingPlan),
       observedCash: overlay && overlay.observedCash,
       operatingPlanNote: overlay && overlay.operatingPlanNote,
+      ...(overlay?.retainedRefresh?.figureTrust === 'estimated' ? { retainedFigureTrust: 'estimated' } : {}),
       periodHistory: Array.isArray(data && data.periodHistory) ? data.periodHistory : null,
       periodHistoryStatus: data && data.periodHistoryStatus && typeof data.periodHistoryStatus === 'object'
         ? data.periodHistoryStatus : null,
