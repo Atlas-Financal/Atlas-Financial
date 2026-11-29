@@ -1770,12 +1770,13 @@ function failedOverlay(canonical, reason, extra) {
   return next;
 }
 
-function livePostedHistoryDays(canonical, now, identity) {
+function livePostedHistoryDays(canonical, now, identity, accountMap) {
   return O.postedHistoryDaysForCarriedSettlement({
     now,
     plan: canonical && canonical.plan,
     debts: canonical && canonical.debts,
     identity: identity || loadIdentity(),
+    savingsLinks: accountMap && accountMap.savingsLinks && accountMap.savingsLinks.links,
   });
 }
 
@@ -2131,7 +2132,7 @@ async function applyForServer(canonical, env, options) {
     const payload = options?.evidence?.schema === ObservationMemory.SCHEMA
       ? StageTiming.sync('sourceReplayMs', () => ObservationMemory.sourceInputs(options.evidence.payload))
        : await StageTiming.async('providerAcquireMs', () => acquireServerObservation(canonical, env, {
-        ...options, onCoverageDiagnostic: noteCoverage,
+        ...options, accountMap, onCoverageDiagnostic: noteCoverage,
         onCredentialSource(value) { credentialSource = value; }, onHouseholdIdentity(value) {
           householdAccountId = value;
           options?.onHouseholdIdentity?.(value);
@@ -2269,7 +2270,7 @@ async function acquireServerObservation(canonical, env, options) {
   return O.fetchLunchMoneyLive(
     credential.token,
     now,
-    livePostedHistoryDays(canonical, now),
+    livePostedHistoryDays(canonical, now, undefined, options && options.accountMap),
     { env: env || process.env, signal: options && options.signal, amountHistory: true,
       onHouseholdIdentity: options?.onHouseholdIdentity,
       onCoverageDiagnostic: options?.onCoverageDiagnostic }
@@ -2346,7 +2347,7 @@ async function run(argv) {
     const payload = await O.fetchLunchMoneyLive(
       await O.resolveLiveToken(),
       now,
-      livePostedHistoryDays(data, now, identity),
+      livePostedHistoryDays(data, now, identity, accountMap),
       { amountHistory: true }
     );
     result = fromObservation({ data, payload, accountMap, identity });
