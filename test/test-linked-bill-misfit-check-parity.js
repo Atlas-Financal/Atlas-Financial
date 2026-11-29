@@ -19,6 +19,7 @@
  * Invented rows only; no household data.
  *   node test/test-linked-bill-misfit-check-parity.js
  */
+const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -91,7 +92,7 @@ const sb = {
 // No-op timers: only the row renderer is exercised, nothing is scheduled.
 sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {} });
 vm.createContext(sb);
-for (const f of ['app.js', 'display-name.js', 'forecast-card-period.js', 'forecast.js', 'forecast-chequing.js', 'balance-history.js',
+for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
   'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
 }

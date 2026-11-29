@@ -22,6 +22,7 @@
 //   B1 no complete refresh retained (live-plan withoutCompleteRefresh);
 //   B2 a live refresh that failed closed on a later observation date;
 //   B3 income reconciliation unavailable (an early deposit to confirm).
+const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
@@ -47,7 +48,7 @@ const sb = {
 sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout, clearTimeout });
 vm.createContext(sb);
 // The page's own script order (public/index.html), up to plan.js.
-for (const f of ['app.js', 'display-name.js', 'forecast-card-period.js', 'forecast.js', 'forecast-chequing.js', 'balance-history.js',
+for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
   'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js'])
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
 const page = name => vm.runInContext(name, sb);

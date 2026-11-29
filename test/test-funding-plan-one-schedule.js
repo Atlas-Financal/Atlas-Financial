@@ -10,6 +10,7 @@
 // every expected figure below is read from Forecast's published periods and
 // the hand-written fixture costs (School trip 400 due Sep 12, Winter tires 900
 // due Oct 15), never from the sheet.
+const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -46,7 +47,7 @@ function page() {
   context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of ['forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
+  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
     'budget-surface.js', 'plan.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), context);
   }

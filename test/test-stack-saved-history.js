@@ -102,6 +102,7 @@ const holds = s => completed(s).length >= 3
       }
       fs.writeFileSync(path.join(tmp, 'public', 'stack-shell.js'), shell.replace(from, to));
       fs.writeFileSync(path.join(tmp, 'test', 'lib', 'budget-page-harness.js'), harnessSource);
+      fs.copyFileSync(path.join(__dirname, 'lib', 'engine-scripts.js'), path.join(tmp, 'test', 'lib', 'engine-scripts.js'));
       const mutated = require(path.join(tmp, 'test', 'lib', 'budget-page-harness.js'));
       // The mutated page must RENDER (scenario throws otherwise, which fails this test loudly: a broken harness is not a
       // catch), and then the withholding checks must fail on what it printed.
