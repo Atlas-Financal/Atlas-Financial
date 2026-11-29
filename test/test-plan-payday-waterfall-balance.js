@@ -99,9 +99,9 @@ function incomeRow(p, id) {
 }
 
 const planSrc = read('public/plan.js');
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastSource, readProviderObserveSources } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
-const observeSrc = sourceText(readProviderObserveSource());
+const observeSrc = sourceText(readProviderObserveSources());
 
 console.log('=== 1. Provider balance date and fetchedAt stay distinct ===');
 {
