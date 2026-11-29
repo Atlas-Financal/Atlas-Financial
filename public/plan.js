@@ -3364,7 +3364,8 @@ function calendarWaterfallHtml(period, liveOverlay, alloc, plan, compactOverview
   // contribution. Neither a held daily packet nor old balance evidence may
   // grant funding permission or erase a valid, truthfully dated report.
   const stock = compactOverview ? savingsInventory?.reportedStock : dailySavings?.stock ?? savingsInventory?.observedStock;
-  const retainedEstimate = liveOverlay?.retainedRefresh?.figureTrust === 'estimated';
+  const retainedEstimate = liveOverlay?.retainedRefresh?.figureTrust === 'estimated'
+    || period.displayFigureTrust === 'estimated';
   const stockPools = savingsInventory?.pools?.length === 2 ? savingsInventory.pools : dailySavings?.backing?.pools;
   const stockKnown = stock?.status === 'ready' && stock.basis === (compactOverview ? 'reported-savings-stock' : 'observed-savings-stock')
     && stock.nonAdditive === true && stock.currency === 'CAD' && stock.asOf === savingsContext.asOf
@@ -5449,7 +5450,7 @@ function unavailableOperatingSurfaceHtml(ctx) {
   const alloc = advice.paydayAllocation || null;
   const note = liveOperatingPlanNote(advice, liveOverlay);
   const incomeUnknown = advice.incomeReconciliation?.status === 'unavailable';
-  const posted = incomeUnknown && alloc && alloc.currentBalancePublication;
+  const posted = !ctx.savedBudgetClose && incomeUnknown && alloc && alloc.currentBalancePublication;
   const openingAsOf = (liveOverlay && liveOverlay.historicalOpeningAsOf)
     || view.asOf
     || (alloc && ((alloc.cashBasis && alloc.cashBasis.asOf) || alloc.asOf))
@@ -6684,17 +6685,22 @@ function budgetEstimatedLaterPeriodsHtml(ctx) {
   </div>`;
 }
 
+function savedBudgetCloseHtml(period) {
+  return calendarWaterfallHtml(period, null, null, null);
+}
+
 function budgetSurfaceParts() {
   return {
     planUnavailable: ctx => liveOperatingPlanUnavailable(ctx.advice || {}, ctx.liveOverlay),
-    unavailableHtml: ctx => unavailableOperatingSurfaceHtml(ctx) + billsAccountPeriodBalanceHtml(ctx) + budgetCarriedSavingsUnavailableHtml(ctx),
-    unavailablePeriodHtml: ctx => unavailablePeriodShellHtml(ctx),
-    estimatedLaterHtml: ctx => budgetEstimatedLaterPeriodsHtml(ctx),
+    unavailableHtml: ctx => unavailableOperatingSurfaceHtml(ctx)
+      + (ctx.savedBudgetClose ? '' : billsAccountPeriodBalanceHtml(ctx) + budgetCarriedSavingsUnavailableHtml(ctx)),
+    unavailablePeriodHtml: ctx => ctx.savedBudgetClose ? '' : unavailablePeriodShellHtml(ctx),
+    estimatedLaterHtml: ctx => ctx.savedBudgetClose ? '' : budgetEstimatedLaterPeriodsHtml(ctx),
       headerHtml: ctx => budgetWindowHeaderHtml(ctx),
       detailSheetHtml: () => budgetDetailSheetHtml(),
     todayHtml: ctx => budgetTodayCashCardHtml(ctx) + billsAccountPeriodBalanceHtml(ctx),
     periodHtml: ctx => budgetPayPeriodContentHtml(Object.assign({}, ctx, { budgetCompactOverview: true })),
-    cardMovementsHtml: ctx => budgetCardMovementsHtml(ctx),
+    cardMovementsHtml: ctx => ctx.savedBudgetClose ? '' : budgetCardMovementsHtml(ctx),
     browseHtml: ctx => budgetBrowseSectionsHtml(ctx),
     fundingHtml: ctx => budgetUpcomingFundingHtml(ctx),
   };
@@ -6721,7 +6727,8 @@ function budgetCardMovementsHtml(ctx) {
 }
 
 function budgetSurfaceHtml(ctx) {
-  const syncAt = ctx.liveOverlay?.applied === true ? ctx.liveOverlay.currentPeriodActuals?.lastSuccessfulSyncAt : null;
+  const syncAt = !ctx.savedBudgetClose && ctx.liveOverlay?.applied === true
+    ? ctx.liveOverlay.currentPeriodActuals?.lastSuccessfulSyncAt : null;
   const updated = typeof syncAt === 'string' && syncAt.includes('T') && Forecast.financialDate(syncAt)
     ? formatCompleteRefreshTime(syncAt) : null;
   // OD-3 (#821, owner 2026-11-11): a dated or retained view is signalled by
@@ -6735,7 +6742,8 @@ function budgetSurfaceHtml(ctx) {
   // "As of <day>", never "Now" (public/budget-blend.js).
   const evidenceDay = ctx.liveOverlay?.retainedRefresh && Forecast.financialDate(ctx.asOf) ? Forecast.financialDate(ctx.asOf) : null;
   const body = budgetSavedHistoryUnavailableHtml(payPeriodSelection(ctx.advice || {}, ctx.planPayPeriodId).period)
-    + BudgetSurface.html(ctx, budgetSurfaceParts());
+    + BudgetSurface.html(ctx, budgetSurfaceParts())
+    + (ctx.savedBudgetClose ? savedBudgetCloseHtml(ctx.savedBudgetClose) : '');
   return (evidenceDay ? `<span hidden data-budget-evidence-dated="${escapeHtml(evidenceDay)}"></span>` : '')
     + (dated ? `<p class="note-box" data-latest-complete-refresh>${escapeHtml(dated)}</p>` : '')
     // A retained picture is shown unchanged, in a muted page state.
@@ -8057,6 +8065,7 @@ function renderPlan(d, periods, history) {
       refreshTrust: d.refreshTrust, periods,
       revolvingExtra: d.revolvingExtra,
       planLook, planCalendarShow, planPayPeriodId, planView,
+      savedBudgetClose: Forecast.savedBudgetCloseDisplay(d, advice),
     };
     budgetRemount(operatingMount, surfaceCtx);
     wirePlanLookPicker(operatingMount, surfaceCtx);

@@ -1,0 +1,231 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { fork } = require('node:child_process');
+const { EventEmitter, once } = require('node:events');
+const path = require('node:path');
+const vm = require('node:vm');
+const Fixture = require('../fixtures/budget-surface-data');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const { provider, environment, PASS } = require('../test-server-observation-memory');
+const { providerPayload } = require('./early-employer-picture');
+
+const start = '2026-07-31';
+const end = '2026-08-13';
+const capturedAt = '2026-08-14T08:12:00.000Z';
+const activeStart = '2026-08-14';
+// Independent ledger in cents. The saved period includes neither the held
+// deposit nor the current period's planned payroll.
+const ledger = { income: 240025, bills: 19311, budget: 25731, remainder: 194983 };
+
+function savedClose(closingState = 'complete-at-capture') {
+  return {
+    schema: 'atlas-private-period-history-projection/v1', capturedAt, revisionId: 'invented-close',
+    content: {
+      kind: 'closing', closingState, asOf: end,
+      period: { start, end, timezone: 'America/Vancouver' },
+      publication: {
+        start, end, openingKnown: true, currentBalance: 6789.12,
+        incomeTotal: ledger.income / 100, available: ledger.income / 100, incomeTrust: 'calculated',
+        periodBillLoad: ledger.bills / 100, periodBillLoadTrust: 'calculated',
+        afterBills: (ledger.income - ledger.bills) / 100, afterBillsTrust: 'calculated',
+        budgetHold: ledger.budget / 100, budgetHoldTrust: null,
+        balanceAfterDeductions: ledger.remainder / 100,
+        balanceAfterDeductionsTrust: null, predictedEndingBalance: ledger.remainder / 100,
+        predictedEndingBalanceTerms: {
+          identity: 'balance-after-deductions', closes: true, periodIncome: ledger.income / 100,
+          assignedBills: ledger.bills / 100, householdBudgetHold: ledger.budget / 100,
+          balanceAfterDeductions: ledger.remainder / 100,
+        },
+        income: [{ id: 'payroll', label: 'Invented payroll', date: start, amount: ledger.income / 100, confidence: 'calculated' }],
+        bills: [], householdBudget: [],
+      },
+    },
+  };
+}
+
+async function serveInvented(history) {
+  const Capture = require('../../scripts/period-history-refresh-capture');
+  const Archive = require('../../scripts/private-period-history-postgres');
+  const createCapture = Capture.create;
+  let offered = false, released = false, opens = 0;
+  // Model an incumbent capture's session without starting a writer or using
+  // credentials. The real gate must give the first browser request its
+  // read after that offer settles.
+  Capture.create = () => createCapture({ spawn() {
+    offered = true;
+    const worker = new EventEmitter();
+    setImmediate(() => {
+      released = true;
+      worker.emit('message', { closing: 'already-captured', opening: 'history-forecast-capture-failed' });
+    });
+    return worker;
+  } });
+  const records = history === 'saved' ? [savedClose()]
+    : history === 'provisional' ? [savedClose('provisional')] : [];
+  Archive.openPeriodHistoryPostgres = async () => {
+    opens++;
+    assert.ok(offered && released, 'browser read waits for the existing capture session to retire');
+    return {
+      async read(opts) {
+        return opts ? records.find(row => row.revisionId === opts.revisionId) : records.map(row => ({
+          revisionId: row.revisionId, kind: row.content.kind,
+        }));
+      },
+      async retire() {},
+    };
+  };
+  const { createApplication } = require('../../server');
+  const server = createApplication().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  process.send({ port: server.address().port });
+  process.on('message', message => {
+    if (message === 'archive-status') process.send({ offered, released, opens });
+  });
+}
+
+async function withRestart(mock, canonical, history, run) {
+  const reload = require.resolve('../test-server-observation-memory');
+  const holdFixture = require.resolve('./early-employer-picture');
+  const preload = file => '--require "' + file.split(path.sep).join('/') + '"';
+  const child = fork(__filename, ['--invented-server', history], {
+    windowsHide: true, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    env: { ...environment(mock.base), SITE_PASSWORD: PASS,
+      SESSION_SECRET: 'invented-cold-budget-session-secret',
+      ATLAS_PERIOD_HISTORY_CAPTURE: 'on', ATLAS_INVENTED_EARLY_EMPLOYER: '1',
+      ATLAS_SYNTHETIC_OBSERVATION_PRELOAD: '1', ATLAS_SYNTHETIC_OBSERVATION_CANONICAL: JSON.stringify(canonical),
+      NODE_OPTIONS: [reload, holdFixture].map(preload).join(' '),
+    },
+  });
+  const timeout = setTimeout(() => child.kill(), 60000);
+  try {
+    const [{ port }] = await Promise.race([
+      once(child, 'message'),
+      once(child, 'exit').then(([code]) => { throw Error('Invented Budget server exited before listening: ' + code); }),
+    ]);
+    const base = 'http://127.0.0.1:' + port;
+    assert.equal((await fetch(base + '/data.json')).status, 401);
+    const login = await fetch(base + '/login', {
+      method: 'POST', body: new URLSearchParams({ password: PASS }), redirect: 'manual',
+    });
+    assert.equal(login.status, 302);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    const pageData = async (force = false) => {
+      const response = await fetch(base + (force ? '/data.json?refresh=force' : '/data.json'), { headers: { cookie } });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    await run(pageData);
+    const report = once(child, 'message');
+    child.send('archive-status');
+    assert.deepEqual((await report)[0], { offered: true, released: true, opens: 1 });
+  } finally {
+    clearTimeout(timeout);
+    if (child.exitCode === null && child.signalCode === null) {
+      const exit = once(child, 'exit');
+      child.kill();
+      await exit;
+    }
+  }
+}
+
+function assertHeld(data) {
+  assert.equal(data.liveOverlay.operatingPlan, 'unavailable');
+  assert.equal(data.liveOverlay.retainedRefresh, undefined);
+  assert.equal(data.refreshTrust.exactFiguresAvailable, false);
+  assert.deepEqual(data.plan.opening.incomeReconciliation.issues, [
+    { id: 'payroll', date: '2026-08-28', reason: 'posted-income-occurrence-unresolved' },
+  ]);
+}
+
+async function proveColdEmployerSavedClose() {
+  const canonical = Fixture.canonical();
+  canonical.plan.income = canonical.plan.income.filter(row => row.id === 'payroll');
+  const mock = await provider({ accountId: 731101 });
+  function classic(page, data) {
+    page.sandbox.inventedData = data;
+    return vm.runInContext(`(() => {
+      const { plan, liveOverlay, refreshTrust } = inventedData;
+      const { recommendation: advice } = StackBlocks.context();
+      return budgetSurfaceHtml({ plan, liveOverlay, refreshTrust, advice, asOf: inventedData.meta.asOf,
+        savedBudgetClose: Forecast.savedBudgetCloseDisplay(inventedData, advice) });
+    })()`, page.sandbox);
+  }
+  try {
+    mock.payload(providerPayload(true));
+    await withRestart(mock, canonical, 'saved', async read => {
+      const data = await read(); // The first browser response, with empty process memory.
+      assertHeld(data);
+      assert.ok(Array.isArray(data.periodHistory), 'the first authenticated response carries the saved close');
+      assert.deepEqual(data.periodHistory.map(row => row.content.publication), [savedClose().content.publication]);
+      const page = await loadStackPage({ data });
+      assert.equal(page.status(), 'rendered');
+      assert.equal(page.context().selectedPeriodKey, start);
+      const active = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+      assert.equal(active.stackSummary.income.total.amount, null);
+      assert.equal(page.context().recommendation.weekly, null);
+      assert.equal(ledger.income - ledger.bills - ledger.budget, ledger.remainder);
+      for (const html of [page.blockHtml('waterfall'), classic(page, data)]) {
+        assert.match(html, /data-budget-captured-close/);
+        assert.match(html, /Jul 31|2026-07-31/);
+        assert.match(html, /data-bad-term="periodIncome" data-bad-term-trust="estimated"[^]*?\$2,400\.25/);
+        assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
+        assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
+        assert.doesNotMatch(html, /733\.11|3,333\.11|6,789\.12|\$2,600\.00|data-live-current-balance|data-account-last-updated/);
+      }
+      page.selectPeriod(activeStart);
+      assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|733\.11/);
+      const calls = mock.calls.length;
+      const replay = await read();
+      assertHeld(replay);
+      assert.equal(mock.calls.length, calls, 'ordinary replay uses the same incumbent observation');
+      assert.deepEqual(replay.plan, data.plan);
+      assert.deepEqual(replay.periodHistory, data.periodHistory);
+    });
+    for (const history of ['empty', 'provisional']) {
+      await withRestart(mock, canonical, history, async read => {
+        const data = await read();
+        assertHeld(data);
+        const page = await loadStackPage({ data });
+        assert.equal(page.status(), 'rendered');
+        assert.equal(page.context().selectedPeriodKey, activeStart);
+        assert.match(page.blockHtml('waterfall'), /wf-dash/);
+        const unavailable = classic(page, data);
+        assert.match(unavailable, /data-budget-surface="unavailable"/);
+        assert.doesNotMatch(unavailable, /\$1,949\.83|data-budget-captured-close/);
+      });
+    }
+    mock.payload(providerPayload(false));
+    await withRestart(mock, canonical, 'saved', async read => {
+      const clear = await read();
+      assert.equal(clear.liveOverlay.operatingPlan, 'live');
+      mock.mode('failure');
+      try {
+        const failed = await read(true);
+        assert.equal(failed.liveOverlay.retainedRefresh.attempt.reason, 'provider-unavailable');
+        assert.equal(failed.liveOverlay.retainedRefresh.figureTrust, undefined);
+        const failedPage = await loadStackPage({ data: failed });
+        assert.equal(failedPage.status(), 'rendered');
+        assert.equal(failedPage.context().selectedPeriodKey, activeStart);
+        assert.equal(failedPage.context().recommendation.payPeriodViews
+          .find(row => row.role === 'active').stackSummary.income.total.trust, 'calculated');
+      } finally { mock.mode('ok'); }
+      mock.payload(providerPayload(true));
+      const warm = await read(true);
+      assert.equal(warm.liveOverlay.retainedRefresh.figureTrust, 'estimated');
+      assert.deepEqual(warm.plan, clear.plan);
+      const warmPage = await loadStackPage({ data: warm });
+      assert.equal(warmPage.status(), 'rendered');
+      assert.equal(warmPage.context().selectedPeriodKey, activeStart);
+      assert.match(warmPage.blockHtml('waterfall'), /\$2,600/);
+      assert.doesNotMatch(warmPage.blockHtml('waterfall'), /data-budget-captured-close|\$1,949\.83/);
+    });
+  } finally { await mock.close(); }
+}
+
+if (require.main === module) {
+  const work = process.argv[2] === '--invented-server'
+    ? serveInvented(process.argv[3]) : proveColdEmployerSavedClose();
+  work.catch(error => { console.error(error); process.exit(1); });
+}
+module.exports = { proveColdEmployerSavedClose };
