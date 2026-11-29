@@ -42,6 +42,12 @@ const { walk, servedBudget, DIAGNOSTIC_MOUNTS: DIAGNOSTIC, money } = require('./
   eq([probe.ids.get('a').hidden, probe.ids.get('b').hidden, probe.ids.get('c').hidden, probe.ids.has('t')], [false, true, true, false],
     'walker control: a hidden element hides itself and its children; aria-hidden and data-*-hidden are not the hidden attribute');
   eq(probe.text, 'one | three & four', 'walker control: hidden subtrees, templates and scripts contribute no shown text');
+  // The word inside a quoted value is not the attribute (automated pre-review finding on ae2f1aa9).
+  const values = walk('<div id="v1" class="panel hidden wide"><p title="x hidden y">five</p><p data-state=\'a hidden b\'>six</p>'
+    + '<span class=hidden-note>seven</span></div><div id=\'v2\' hidden="">eight</div><div id=v3 hidden>nine</div>');
+  eq([values.ids.get('v1').hidden, values.ids.get('v2').hidden, values.ids.get('v3').hidden], [false, true, true],
+    'walker control: hidden in a class, title or data value is not the attribute; single-quoted, unquoted and valued hidden are');
+  eq(values.text, 'five | six | seven', 'walker control: text under value-only matches is shown');
 }
 
 // ---- 1. what `/` serves --------------------------------------------------------------------------------------
@@ -53,7 +59,7 @@ ok(/app\.get\(\['\/', '\/index\.html'\], \(_req, res\) => res\.type\('html'\)\.e
 const served = servedBudget(root);
 for (const id of ['road-ahead', 'payday-answer']) {
   const row = served.ids.get(id);
-  ok(row && row.self && /(?:^|\s)inert(?=[\s=/>]|$)/.test(row.attrs) && /aria-hidden="true"/.test(row.attrs),
+  ok(row && row.self && row.names.has('inert') && row.names.get('aria-hidden') === 'true',
     'served page: #' + id + ' carries hidden, inert and aria-hidden="true"');
 }
 // The mounts the plan page writes its diagnostic estimates into (the ones PR 1696's page checks read).

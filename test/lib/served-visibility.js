@@ -8,8 +8,20 @@ const path = require('node:path');
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const RAW = new Set(['script', 'style', 'template']);
-const hasHidden = attrs => /(?:^|\s)hidden(?=[\s=/>]|$)/i.test(attrs);
-const idOf = attrs => { const m = /(?:^|\s)id\s*=\s*"([^"]*)"/i.exec(attrs); return m ? m[1] : null; };
+// Attribute names and values, read one attribute at a time, so a word inside a quoted value (class="panel hidden",
+// title='x hidden') is never taken for an attribute name.
+function attributes(raw) {
+  const out = new Map();
+  const attr = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = attr.exec(raw))) {
+    const name = m[1].toLowerCase();
+    if (!out.has(name)) out.set(name, m[2] ?? m[3] ?? m[4] ?? '');
+  }
+  return out;
+}
+const hasHidden = attrs => attributes(attrs).has('hidden');
+const idOf = attrs => { const value = attributes(attrs).get('id'); return value == null || value === '' ? null : value; };
 const decode = text => text.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
   .replace(/&#39;/g, "'").replace(/&#x27;/g, "'").replace(/&minus;/g, '−').replace(/&amp;/g, '&');
 
@@ -27,7 +39,7 @@ function walk(html) {
       const name = m[2].toLowerCase(), attrs = m[3] || '';
       const self = hasHidden(attrs), under = stack.some(row => row.hidden);
       const id = idOf(attrs);
-      if (id) ids.set(id, { hidden: self || under, self, attrs });
+      if (id) ids.set(id, { hidden: self || under, self, attrs, names: attributes(attrs) });
       if (RAW.has(name)) {
         const end = new RegExp('</' + name + '\\s*>', 'ig');
         end.lastIndex = token.lastIndex;
@@ -55,4 +67,4 @@ const DIAGNOSTIC_MOUNTS = ['status-band', 'cap-headline', 'budget-out', 'hero-le
 
 const money = n => (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-module.exports = { walk, servedBudget, DIAGNOSTIC_MOUNTS, money };
+module.exports = { walk, attributes, servedBudget, DIAGNOSTIC_MOUNTS, money };
