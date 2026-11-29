@@ -485,7 +485,8 @@ console.log('\n=== paying-account report: one, shared, and conflicting payers ==
 
 console.log('\n=== H. Forecast.expandEvents remains the schedule authority ===');
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   ok(/function expandEvents\(plan, start, end, opts\)/.test(src),
     'expandEvents is still the Plan schedule expander');
   ok(/billAffectsJointCash\(b, plan\)/.test(src)

@@ -172,7 +172,8 @@ ok(/const consumer = today\.consumer/.test(page),
   'consumer debt on the same strip is still the projected day-zero figure');
 
 console.log('\n=== mutation: annual / 12 → / 6 now fails ===');
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM = '    return annual === null || annual === undefined ? null : annual / 12;';
 const TO = '    return annual === null || annual === undefined ? null : annual / 6;';
 ok(FORECAST_SRC.split(FROM).length - 1 === 1,

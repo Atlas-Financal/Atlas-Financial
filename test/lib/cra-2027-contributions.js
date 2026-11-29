@@ -11,10 +11,8 @@
 // `taxParams` read, and the trajectory's `statutory2027` provenance label. Every other line of the frozen engine is untouched, so
 // every other field is still compared. Each splice point must occur exactly
 // once in both sources, or this throws (no silent pass on a moved engine).
-const fs = require('node:fs');
-const path = require('node:path');
-
-const CURRENT = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'forecast.js'), 'utf8');
+const { readForecastSource } = require('./engine-source');
+const CURRENT = readForecastSource();
 
 function once(text, needle, where) {
   const at = text.indexOf(needle);

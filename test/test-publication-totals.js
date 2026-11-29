@@ -12,6 +12,7 @@
  * the stored total left npm test green, because the suite reconciled the
  * stored copy against itself.
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const vm = require('vm');
 const { sourceText } = require('./test-source-text');
@@ -277,9 +278,9 @@ const zero = F.publicationTotals(Object.assign({}, FIX, { incomeCaptureMonths: 0
 ok(zero.incomeMonths === null && zero.incomePerMonth === null,
   'a zero capture window does not invent 18 months');
 
-ok(!/\bINCOME_CAPTURE_MONTHS\b/.test(read('public/forecast.js')),
+ok(!/\bINCOME_CAPTURE_MONTHS\b/.test(sourceText(readForecastSource('public/forecast.js'))),
   'forecast.js no longer declares INCOME_CAPTURE_MONTHS');
-ok(!/incomeTotal\s*\/\s*18\b/.test(read('public/forecast.js')),
+ok(!/incomeTotal\s*\/\s*18\b/.test(sourceText(readForecastSource('public/forecast.js'))),
   'forecast.js does not hardcode incomeTotal / 18');
 
 const extraPlan = {
@@ -414,7 +415,7 @@ const recOpts = {
 const advice = F.recommend(data.plan, data.meta.asOf, recOpts);
 ok(advice && advice.weekly != null,
   'Forecast.recommend still returns a weekly cap on this plan');
-const forecastSrc = read('public/forecast.js');
+const forecastSrc = sourceText(readForecastSource('public/forecast.js'));
 const recMark = 'function recommend(plan, asOf, opts)';
 const recStart = forecastSrc.indexOf(recMark);
 const recEnd = forecastSrc.indexOf('function incomeDeadline(', recStart);
@@ -424,7 +425,7 @@ ok(recommendSrc.indexOf(recMark) === 0 && !/\bassets\b/.test(recommendSrc),
   'recommend does not read the assets list, so safe-to-spend cannot move with this row');
 
 console.log('\n=== mutation: breaking the engine formula fails ===');
-const FORECAST_SRC = read('public/forecast.js');
+const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM = '      else totalDebt += balance;';
 const TO = '      else if (debt.id !== \'mortgage\') totalDebt += balance;';
 ok(FORECAST_SRC.split(FROM).length - 1 === 1,

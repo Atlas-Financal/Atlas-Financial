@@ -183,7 +183,8 @@ console.log('4c. The one home for the boundary records this exception');
 console.log('5. MUTANTS: the sanitizer and the projection each keep a leaked field out');
 {
   const file = require.resolve('../scripts/provider-observe.js');
-  const src = fs.readFileSync(file, 'utf8');
+  const { readProviderObserveSource } = require('./lib/engine-source');
+  const src = readProviderObserveSource(file);
   const load = mutated => {
     const m = new Module(file, null);
     m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file));

@@ -153,7 +153,8 @@ function publishedCurrentBalance(plan, asOf) {
 const composer = loadComposer();
 const livePlanSrc = read('scripts/live-plan.js');
 const planSrc = read('public/plan.js');
-const forecastSrc = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const forecastSrc = sourceText(readForecastSource());
 
 console.log('=== 1. Planning hub is Current Balance ===');
 {

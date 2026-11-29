@@ -223,7 +223,8 @@ console.log('\n=== 5. Forecast carries the field display-only; figures and class
   const cls = n => F.classifyCurrentPeriodTransaction(mk(n)[0], plan);
   ok(JSON.stringify(cls(null)) === JSON.stringify(cls('amanda')) && JSON.stringify(cls(null)) === JSON.stringify(cls('Disney+')),
     'classification is unchanged by displayedNote, including an owner-tag value');
-  const fsrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const fsrc = readForecastSource();
   const uses = fsrc.split('\n').filter(l => /displayedNote/.test(l));
   const reconFn = grab(fsrc, /function reconTxFrom\([\s\S]*?\n  \}\n/, 'reconTxFrom');
   ok(uses.length > 0 && uses.length === reconFn.split('\n').filter(l => /displayedNote/.test(l)).length,

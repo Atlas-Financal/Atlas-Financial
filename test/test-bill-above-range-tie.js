@@ -26,7 +26,7 @@
  * Invented world: test/acceptance/harness.js as of 2026-10-14, one invented service bill of $48.20 due Oct 12 on the
  * Bills account, invented recurring item 8811. Every expected figure is written by hand. No household value is read.
  * `node test/test-bill-above-range-tie.js` */
-const fs = require('fs');
+const { readProviderObserveSource } = require('./lib/engine-source');
 const path = require('path');
 const Module = require('module');
 const F = require('../public/forecast.js');
@@ -281,7 +281,7 @@ async function pages() {
 
 function mutant(label, anchor, replacement, check) {
   const FILE = path.join(__dirname, '..', 'scripts', 'provider-observe.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const source = readProviderObserveSource(FILE);
   if (source.split(anchor).length !== 2) throw new Error(`mutant anchor not found exactly once: ${label}`);
   const mod = new Module(FILE, module);
   mod.filename = FILE;

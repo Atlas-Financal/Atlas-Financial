@@ -140,7 +140,8 @@ const W = ['2027-01-01', '2027-04-30'];
 }
 // ------------------------------------------------- C5–C7 (helper + site pins)
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   const body = name => {
     const i = src.indexOf('  function ' + name + '(');
     if (i < 0) return '';

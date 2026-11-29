@@ -293,7 +293,8 @@ console.log('\n=== 6. Forecast still computes the chain past the household-budge
       && alloc.runningLeftover && typeof alloc.runningLeftover.afterDebtRepayment === 'number'
       && typeof alloc.runningLeftover.afterBigPurchases === 'number',
     'paydayAllocation.extraDebt and runningLeftover.afterDebtRepayment / afterBigPurchases remain');
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   ok(/projectedEnding:\s*afterBigPurchases/.test(forecastSrc)
       && /afterDebtRepayment,/.test(forecastSrc)
       && /bigPurchases:\s*purchases\.items/.test(forecastSrc),

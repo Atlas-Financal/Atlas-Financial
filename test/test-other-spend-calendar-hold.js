@@ -171,7 +171,8 @@ ok(near(INDEPENDENT_CYCLE, 367.97),
 
 console.log('\n=== 1. Allowlist / labels / glance membership ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   const calendarIds = src.slice(
     src.indexOf('const CALENDAR_PERIOD_BUDGET_IDS = ['),
     src.indexOf('function householdBudgetSupportingSpendEligible('));

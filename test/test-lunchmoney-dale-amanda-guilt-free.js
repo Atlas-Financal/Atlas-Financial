@@ -414,7 +414,8 @@ console.log('\n=== live plan maps Lunch Money Dale/Amanda onto existing guilt-fr
 
 console.log('\n=== Lunch Money Dale/Amanda does not invent a second planner ===');
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   ok(/function lunchMoneyGuiltFreeCategoryOwner\(/.test(src)
       && /lunchmoney-category-dale/.test(src)
       && /lunchmoney-category-amanda/.test(src),

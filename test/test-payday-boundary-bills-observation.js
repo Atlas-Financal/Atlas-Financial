@@ -27,7 +27,6 @@ const ok = (cond, label, detail = '') => {
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
 const clone = x => JSON.parse(JSON.stringify(x));
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 const hashFile = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
 const ROOT = path.join(__dirname, '..');
@@ -617,7 +616,8 @@ console.log('=== K. Stale cash overlay on payday fails closed for this packet ==
 
 console.log('=== L. Page does not calculate or reprint the observation ===');
 {
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   const { pageScriptsMatching } = require('./lib/page-scripts');
   const hits = pageScriptsMatching(/paydayBoundaryBillsObservation/, /paydayBoundaryAccountObservation/, /paydayAccountObservations/);
   ok(hits.length === 0,

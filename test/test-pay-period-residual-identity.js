@@ -8,6 +8,7 @@
  *
  * `node test/test-pay-period-residual-identity.js`
  */
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -144,7 +145,7 @@ console.log('\n=== 2. Budget keeps full-cycle This Pay Period ===');
   const planSrc = read('public/plan.js');
   ok(/\$\{escapeHtml\(period\.label\)\}/.test(planSrc)
       && /period\.rangeLabel \? ` · \$\{escapeHtml\(period\.rangeLabel\)\}`/.test(planSrc)
-      && /label: 'This Pay Period'/.test(read('public/forecast.js')),
+      && /label: 'This Pay Period'/.test(sourceText(readForecastSource())),
     'Budget page still prints Forecast This Pay Period · rangeLabel');
 }
 
@@ -247,7 +248,7 @@ console.log('\n=== 6. Pre-residual obligation stays carried; identity stays resi
 
 console.log('\n=== 7. Helper stays inside Forecast; months do not absorb the identity ===');
 {
-  const src = read('public/forecast.js');
+  const src = sourceText(readForecastSource());
   ok(/function seaspanPayPeriodIdentity\(/.test(src)
       && typeof F.seaspanPayPeriodIdentity !== 'function'
       && typeof F.seaspanPayPeriodsIntersecting !== 'function',

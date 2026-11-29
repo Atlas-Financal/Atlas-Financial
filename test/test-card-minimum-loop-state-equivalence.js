@@ -10,6 +10,7 @@
 // (which carries paydayAllocation and its cent search) or the same thrown
 // error, across the committed plan and a seeded corpus of invented card
 // evidence. Nothing is printed except counts and case labels.
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,7 +19,7 @@ const H = require('./acceptance/harness');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = path.join(ROOT, 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8');
+const SOURCE = readForecastSource(FILE);
 // The two loop call sites that now pass a loop state. The reference strips
 // that argument, so minimumPaymentFor builds the state per event exactly as
 // the incumbent did, whatever the shipped loop state or its arguments do.
