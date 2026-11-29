@@ -18,6 +18,7 @@ const DIGESTS_REL = 'scripts/demo-asset-digests';
 const DIGESTS_DIR = path.join(ROOT, DIGESTS_REL);
 const TEXT_ASSET = /\.(?:js|json|html|css|svg|webmanifest)$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
+const FORECAST_ASSET = 'public/forecast.js';
 const HOUSEHOLD_PATHS = ['data.json', 'public/periods.json', 'raw', 'derived', 'snapshots'];
 const CREDENTIAL_PATHS = ['scripts/local-config.json', 'docs/connectivity/provider-account-map.local.json'];
 const DEMO_SCRIPT_MARKER = '/* Atlas demo asset */\n';
@@ -63,6 +64,26 @@ function parseDigest(text, label) {
   return lines[0];
 }
 
+function digestRecordPath(name, hash) {
+  // Distinct Forecast approvals have distinct Git paths. The loader still
+  // requires exactly one approval before it will verify the prepared bytes.
+  return name === FORECAST_ASSET ? `${name}/${hash}.sha256` : `${name}.sha256`;
+}
+
+function digestRecordAsset(rel) {
+  if (!rel.endsWith('.sha256')) return null;
+  const stem = rel.slice(0, -'.sha256'.length);
+  const forecastDir = `${FORECAST_ASSET}/`;
+  if (stem.startsWith(forecastDir) && HASH_RE.test(stem.slice(forecastDir.length))) return FORECAST_ASSET;
+  return stem !== FORECAST_ASSET && ASSET_FILE_SET.has(stem) ? stem : null;
+}
+
+function parseDigestRecord(text, rel, name) {
+  const hash = parseDigest(text, rel);
+  if (rel !== digestRecordPath(name, hash)) throw new Error(`Malformed demo asset digest: ${rel}`);
+  return hash;
+}
+
 function listDigestFiles(dir) {
   const baseStat = fs.lstatSync(dir);
   if (!baseStat.isDirectory()) throw new Error('Unexpected demo digest directory');
@@ -88,11 +109,11 @@ function loadApprovedAssets(dir = DIGESTS_DIR) {
   const files = listDigestFiles(dir);
   const approved = new Map();
   for (const rel of files) {
-    if (!rel.endsWith('.sha256')) throw new Error(`Unexpected demo digest file: ${rel}`);
-    const name = rel.slice(0, -'.sha256'.length);
-    if (!ASSET_FILE_SET.has(name)) throw new Error(`Unexpected demo digest file: ${rel}`);
+    const name = digestRecordAsset(rel);
+    if (!name) throw new Error(`Unexpected demo digest file: ${rel}`);
+    if (approved.has(name)) throw new Error(`Multiple demo asset digests: ${name}`);
     const text = fs.readFileSync(path.join(dir, rel), 'utf8');
-    approved.set(name, parseDigest(text, rel));
+    approved.set(name, parseDigestRecord(text, rel, name));
   }
   for (const name of ASSET_FILES) {
     if (!approved.has(name)) throw new Error(`Missing demo asset digest: ${name}`);
@@ -222,5 +243,6 @@ function start(environment) {
 module.exports = {
   start, ASSETS, ASSET_FILES, FIXTURE_PATH, DIGESTS_REL, DIGESTS_DIR, TEXT_ASSET,
   DEMO_SCRIPT_MARKER, assetDigest, formatDigest, parseDigest, listDigestFiles,
+  digestRecordPath, digestRecordAsset, parseDigestRecord,
   loadApprovedAssets, verifyAsset,
 };

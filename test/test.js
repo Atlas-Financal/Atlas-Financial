@@ -39,14 +39,17 @@ if (process.env.GITHUB_ACTIONS === 'true' || process.env.ATLAS_PUBLIC_CI === '1'
   process.on('unhandledRejection', failRunner);
 }
 const CiOutput = require('../scripts/ci-output');
+const { loadSuiteRegistrations } = require('../scripts/suite-registrations');
 
 const ROOT = path.join(__dirname, '..');
 
-// Inert data shared with the independent public CI record relay.
-const suites = require('./suites.json');
+// Inert data shared with the independent public CI record relay. Register a
+// new test-example.js in suites/test-example.json with ["Description"].
+// Existing numbered registrations retain their serial order.
+const suites = loadSuiteRegistrations();
 
 
-// Every top-level test/*.js file is either in the manifest in suites.json or listed
+// Every top-level test/*.js file is either registered in test/suites/ or listed
 // here with the reason it is not run by `npm test`. test-ci-split.js compares
 // this against the disk, so a new suite that nobody registers fails the
 // required run instead of silently never executing. Adding a name here is a

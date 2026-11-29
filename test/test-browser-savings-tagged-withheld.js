@@ -4,7 +4,7 @@
 // Chromium; a known zero and a normal tagged item never say Withheld. Source
 // rows are the real plan.js Budget Savings goals markup over invented Forecast
 // packets; budget-blend.js runs unmodified on them. Invented values only; no
-// network, no household data. Registered in test/suites.json; skips where
+// network, no household data. Registered in test/suites/; skips where
 // Playwright is absent (the hosted npm test runner), like the other browser suites.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
