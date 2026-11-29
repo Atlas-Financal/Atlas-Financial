@@ -4,13 +4,13 @@
 // counts) once per packet. The reference removes only the reuse: no
 // recommend() scope is ever opened, so every call derives afresh, exactly
 // as before. No production test seam or cache flag.
+const { readForecastSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const World = require('./fixtures/held-other-income-search-world');
 const FILE = path.resolve(__dirname, '../public/forecast.js');
-const source = fs.readFileSync(FILE, 'utf8');
+const source = readForecastSource(FILE);
 const OPEN = '    incomeTxFactsDepth++;\n';
 const CLOSE = '      incomeTxFactsDepth--;\n';
 const DERIVE = '    const facts = { duplicateIds: pendingPostedDuplicateIdSet(packet), idCounts: incomeTxIdCounts(packet) };';

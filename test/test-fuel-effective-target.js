@@ -2,8 +2,6 @@
 // Independent synthetic cents prove date selection and max(plan, actual).
 // The separate canonical assertions prove Dale's explicit 555/Oct 9 policy.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const F = require('../public/forecast');
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -114,7 +112,8 @@ assert.equal(completed.budgetProgress.household.planned.amount, null,
 
 // The same live Forecast helpers feed Plan's named spans. An October month
 // starts before Oct 9; its two payday holds must still both use the new target.
-const source = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8');
+const { readForecastSource } = require('./lib/engine-source');
+const source = readForecastSource();
 const context = { module: { exports: {} }, console };
 vm.runInNewContext(source.replace('const Forecast = {',
   'globalThis.fuelSpanProof = { ownerTargetHoldForSpan, householdBudgetScaled }; const Forecast = {'), context);

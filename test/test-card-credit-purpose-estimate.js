@@ -165,7 +165,8 @@ console.log('2. Credit-purpose bounds and the oversize linked refund');
 console.log('2b. The from-today remainder of a row is never below nothing and never above its hold');
 {
   // Direct unit check of heldRemainder (not exported: read its source and evaluate it).
-  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const m = /function heldRemainder\(row\) \{[\s\S]*?\n  \}/.exec(src);
   assert.ok(m, 'heldRemainder is found in forecast.js');
   const heldRemainder = new Function(m[0] + '; return heldRemainder;')();

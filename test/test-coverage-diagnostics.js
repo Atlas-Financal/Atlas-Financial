@@ -2,8 +2,6 @@
 // Invented inputs only. Diagnostics name the failed evidence without changing
 // the packet or qualification, and never serialize source fields or identifiers.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const threads = require('node:worker_threads');
 const D = require('../scripts/coverage-diagnostics');
@@ -60,7 +58,8 @@ for (const [code, mutate] of [
 }
 
 // Execute the real paging function with an in-memory transport, not a provider.
-const source = fs.readFileSync(path.join(__dirname, '../scripts/provider-observe.js'), 'utf8');
+const { readProviderObserveSource } = require('./lib/engine-source');
+const source = readProviderObserveSource();
 const withPage = source.slice(source.indexOf('function withPage('), source.indexOf('\nfunction coverageDate('));
 const paged = source.slice(source.indexOf('async function fetchLunchMoneyTransactionsPaged('), source.indexOf('\nasync function resolveLiveToken('));
 async function pagingProof() {

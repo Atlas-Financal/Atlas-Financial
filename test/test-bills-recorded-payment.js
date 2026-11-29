@@ -76,7 +76,8 @@ const oldF = prior.module.exports;
 // 7173859561; proved in test-future-minimums-carry-current). The frozen comparisons hold every other monetary field to
 // BASE by switching only that carry off in the current engine.
 const noCarryF = (() => {
-  const src = fs.readFileSync(require.resolve('../public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource(require.resolve('../public/forecast.js'));
   const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
   assert.equal(src.split(anchor).length, 2, 'carry anchor found exactly once');
   const context = { module: { exports: {} }, console };

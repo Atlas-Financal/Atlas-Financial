@@ -284,7 +284,8 @@ test('page options mirror the Budget page call as an engine-input parity subset'
   // that builder and the page is pinned to call it.
   const planSrc = fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8');
   assert.match(planSrc, /Forecast\.recommend\(plan, asOf, Forecast\.budgetRecommendInputs\(d, \{/);
-  const forecastSrc = fs.readFileSync(path.join(ROOT, 'public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./engine-source');
+  const forecastSrc = readForecastSource();
   const body = name => {
     const start = forecastSrc.indexOf('  function ' + name + '(');
     assert.ok(start >= 0, name + ' is defined in forecast.js');

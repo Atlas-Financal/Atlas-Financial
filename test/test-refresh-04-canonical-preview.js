@@ -565,7 +565,8 @@ console.log('\n=== H. CLI preview is non-writing and incumbents remain ===');
     'CLI preview proposes the same independently proven locator');
   ok(C.identityProofLooksSanitized(printed), 'CLI preview is sanitized');
   ok(hashFile(dest) === beforeDest, 'preview CLI left the temp dest untouched');
-  const observeSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'provider-observe.js'), 'utf8');
+  const { readProviderObserveSource } = require('./lib/engine-source');
+  const observeSrc = readProviderObserveSource();
   const refreshSrc = fs.readFileSync(SCRIPT, 'utf8');
   ok(/function reconciliationReceipt/.test(observeSrc),
     'incumbent obligation-reconciliation receipt remains');

@@ -324,7 +324,8 @@ console.log('\n=== 5. page prints structured Planned / Spent / Remaining and Oth
       && !/needs confirmation/.test(html),
     'Other spending is labelled as unassigned, not as a total of spending outside the planned rows');
   const planSrc = read('public/plan.js');
-  const engineSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const engineSrc = readForecastSource();
   // Every page script, the Stack page included, and the engine.
   const { neverRaw } = require('./lib/page-scripts');
   ok(neverRaw(/Spending outside the budget categories above/).length === 0

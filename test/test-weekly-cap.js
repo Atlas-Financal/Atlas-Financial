@@ -327,7 +327,8 @@ console.log('\n=== 7. the published plan reconciles ===');
 }
 
 console.log('\n=== 8. mutation: breaking the engine breaks the answer ===');
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);

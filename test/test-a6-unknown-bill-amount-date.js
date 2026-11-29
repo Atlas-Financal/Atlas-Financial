@@ -24,7 +24,7 @@
  *
  * `node test/test-a6-unknown-bill-amount-date.js`
  */
-const fs = require('fs');
+const { readForecastSource } = require('./lib/engine-source');
 const path = require('path');
 const F = require('../public/forecast.js');
 
@@ -312,7 +312,7 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
   // a provider price cutover (#1583) are each ignored on an undated bill).
   // The schedule-only sites are named by enclosing function and each is
   // checked for that schedule guard, so a new unguarded site fails here.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8').split('\n');
+  const src = readForecastSource().split('\n');
   const SCHEDULE_ONLY = {
     billScheduleBlocksNormalization: /if \(!billHasAmountSchedule\(bill\)\) return false;/,
     firstEligibleYearlyCardPaidOccurrence: /if \(billPricedPerOccurrence\(bill\)\) \{/,
@@ -338,7 +338,7 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
 
 console.log('=== one authority for the date state ===');
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const src = readForecastSource();
   const start = src.indexOf('function billNeedsDate(bill)');
   const end = src.indexOf('\n  }\n', start);
   const outside = (src.slice(0, start) + src.slice(end)).match(/\b(?:b|bill|item)\.needsDate\b/g) || [];

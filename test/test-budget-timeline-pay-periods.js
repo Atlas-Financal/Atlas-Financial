@@ -771,7 +771,8 @@ console.log('\n=== unavailable operating plan nulls timeline operating-cash clai
 
 console.log('\n=== timeline source does not read Road Ahead ===');
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   function body(name, nextName) {
     const start = src.indexOf('function ' + name);
     const end = src.indexOf('function ' + nextName);

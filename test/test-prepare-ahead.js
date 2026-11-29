@@ -152,7 +152,8 @@ function leftoverAfterOE(alloc) {
   return roundCent(alloc.available - alloc.obligations.allocated - alloc.essentials.allocated);
 }
 
-const src = sourceText(fs.readFileSync(path.join(__dirname, '..', 'public/forecast.js'), 'utf8'));
+const { readForecastSource } = require('./lib/engine-source');
+const src = sourceText(readForecastSource());
 const architecture = sourceText(fs.readFileSync(path.join(__dirname, '..', 'ARCHITECTURE.md'), 'utf8'));
 
 console.log('=== authority: protectedPath is Prepare Ahead; ACR is not ===');

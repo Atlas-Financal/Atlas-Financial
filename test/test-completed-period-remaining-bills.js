@@ -125,7 +125,8 @@ for (const mixed of [false, true]) {
 // An unknown amount makes the remainder unknown, never a smaller known sum.
 // Exercise the row reducer directly for mixed and undated inputs.
 {
-  const fnSrc = s => { const m = fs.readFileSync(path.join(__dirname, '../public/forecast.js'), 'utf8')
+  const { readForecastSource } = require('./lib/engine-source');
+  const fnSrc = s => { const m = readForecastSource()
     .match(new RegExp('^  function ' + s + '\\([\\s\\S]*?\\n  \\}$', 'm')); assert.ok(m, s); return m[0]; };
   const lib = vm.runInNewContext(`const roundCent = n => Math.round(n * 100) / 100;
 ${fnSrc('historicalUnconfirmedBills')}

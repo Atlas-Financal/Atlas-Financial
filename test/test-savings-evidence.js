@@ -3,7 +3,6 @@
 // immutable prior engine on every identical input and compares its ENTIRE
 // publication, removing only the new evidenceFailures disclosure.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const { execFileSync } = require('node:child_process');
@@ -207,7 +206,8 @@ function main() {
 
   // Exercise predicates on their real publication seam that recommend
   // ordinarily prevents: missing category values and a mismatched sum.
-  const engine = loadEngine(fs.readFileSync(path.join(ROOT, 'public/forecast.js'), 'utf8'));
+  const { readForecastSource } = require('./lib/engine-source');
+  const engine = loadEngine(readForecastSource());
   for (const [name, mutate, code] of [
     ['category spent missing', p => { p.householdBudget[0].spent = null; }, 'budget-category-amount-unavailable'],
     ['category total mismatch', p => { p.householdBudget[0].hold++; }, 'budget-category-total-mismatch'],

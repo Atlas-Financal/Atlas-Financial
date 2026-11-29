@@ -312,7 +312,8 @@ console.log('\n=== 5. trusted control keeps the normal This payday waterfall ===
 console.log('\n=== 6. page remains a renderer; Forecast is unchanged ===');
 {
   const planSrc = read('public/plan.js');
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   const surfaceFn = /function budgetSurfaceParts\([\s\S]*?\n\}/.exec(planSrc);
   const unavailableFn = /function unavailableOperatingSurfaceHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(surfaceFn && /liveOperatingPlanUnavailable/.test(surfaceFn[0])

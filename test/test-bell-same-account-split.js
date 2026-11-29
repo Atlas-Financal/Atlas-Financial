@@ -297,8 +297,8 @@ console.log('\n=== rule is explicit and TD fees do not opt in ===');
       && fees.some(r => r.atlasAccountId === 'chequing-a')
       && fees.some(r => r.atlasAccountId === 'chequing-b'),
     'tdfees stays two accounts and does not opt into same-account combining');
-  const src = sourceText(fs.readFileSync(
-    path.join(__dirname, '..', 'scripts', 'provider-observe.js'), 'utf8'));
+  const { readProviderObserveSource } = require('./lib/engine-source');
+  const src = sourceText(readProviderObserveSource());
   ok(/accounts\.size === 2/.test(src) && /sameAccountSplitLegs === true/.test(src),
     'the two-account gate remains; same-account combining requires the explicit flag');
 }

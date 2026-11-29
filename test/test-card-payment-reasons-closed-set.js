@@ -68,7 +68,8 @@ console.log('2. Ledger to page: every published reason has its line (served path
   }
   ok(seen.has('payment-intent-unconfirmed'), 'the served path reaches payment-intent-unconfirmed', JSON.stringify([...seen]));
   // Every literal reason the card ledger writes on an unreconciled publication row is in the set.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const literals = [...src.matchAll(/status: 'unreconciled', reason: '([a-z-]+)'/g)].map(m => m[1]);
   ok(literals.length > 0 && literals.every(code => Object.hasOwn(SET, code)), 'every unreconciled reason literal in forecast.js is in the set',
     JSON.stringify(literals));

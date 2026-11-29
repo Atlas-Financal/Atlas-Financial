@@ -14,6 +14,7 @@
  * Source only (no change to either file); invented series only.
  *   node test/test-bill-history-reason-parity.js
  */
+const { readProviderObserveSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,7 +24,7 @@ let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
 // 1. What the observer emits, read from billPaymentHistory's source.
-const observerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'provider-observe.js'), 'utf8');
+const observerSrc = readProviderObserveSource();
 const start = observerSrc.indexOf('function billPaymentHistory(');
 check(start >= 0, 'billPaymentHistory is in provider-observe.js');
 const end = observerSrc.indexOf('\nfunction ', start + 1);
