@@ -1,0 +1,67 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { date, terms, world } = require('./household');
+const { build } = require('./habits');
+const { observation } = require('./replay');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+// #1802 (OD-062). On the invented simulator household, the kite savings item is dated 2026-10-21, in the middle of
+// the 10-09 to 10-22 pay period, and carries one tagged purchase. Read through the served Stack page, it stays on the
+// Savings card, with its tally and list, until two weeks after its date (11-04), then leaves. In its own period it
+// keeps its share (saved / needed); once it is dated before the current period it shows its tally only, as the
+// balance already reflects the spend (the #1505 money ruling). Before #1802 it left the card from 10-09.
+const SEED = 73, PURCHASE_DAY = 5;
+const KITE = 'commitment:kite';
+const money = cents => '$' + Math.round(cents / 100).toLocaleString('en-US');
+
+async function readCard(day, event) {
+  const input = world(SEED, day, [event]);
+  // The invented items are savings goals here (sinking funds), so the card pours into them.
+  for (const item of input.data.plan.commitments) item.sinkingFund = true;
+  const reading = await observation(SEED, day, [event], null, input);
+  assert.ok(reading.qualified, 'the savings card case needs a qualified simulator observation');
+  const page = await loadStackPage({ data: reading.data });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(v => v.timelineRole === 'current');
+  const html = page.blockHtml('cards');
+  const row = (html.match(/<li[^>]*savings:commitment:kite[\s\S]*?<\/li>/) || [null])[0];
+  return { view, savings: view.stackSummary.savings, html, row: row && row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() };
+}
+
+async function proveSavingsItemTwoWeeks() {
+  const event = build(SEED, 'savings-purchase', PURCHASE_DAY);
+  const [purchase] = event.entries;
+  assert.ok(purchase && purchase.cents > 0, 'the simulator must have one tagged kite purchase');
+  const goal = terms(SEED).goal, need = goal - purchase.cents;
+  assert.equal(world(SEED, 13, []).data.plan.commitments.find(c => c.id === 'kite').date, '2026-10-21');
+
+  // Its own period, on the period's last day (after its date): on the card with its share and its tally.
+  const own = await readCard(13, event);
+  assert.equal(own.view.start, date(0));
+  const ownItem = own.savings.items.find(item => item.id === KITE);
+  assert.ok(ownItem, '#1802: the item stays on the card in the pay period that holds its date');
+  assert.deepEqual([ownItem.saved, ownItem.needed], [need / 100, need / 100]);
+  assert.equal(own.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100);
+  assert.equal(own.row, `Invented kite ${money(purchase.cents)} / ${money(need)}`, 'the served card prints the tally over the saved share');
+
+  // The following period, on the last day of its two weeks (11-04): tally only, outside the card's totals.
+  const after = await readCard(26, event);
+  assert.equal(after.view.start, date(14));
+  const afterItem = after.savings.items.find(item => item.id === KITE);
+  assert.ok(afterItem, '#1802: the item stays on the card until two weeks after its date');
+  assert.deepEqual([afterItem.saved, afterItem.needed], [null, null], 'dated before the period: gone from the pour');
+  assert.equal(after.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100,
+    'its tally and list stay');
+  assert.equal(after.row, `Invented kite ${money(purchase.cents)}`);
+  const loom = after.savings.items.find(item => item.id === 'commitment:loom');
+  assert.equal(after.savings.totals.needed, loom.needed, 'the tally-only row is outside the card totals');
+
+  // The day after (11-05): it leaves the card.
+  const gone = await readCard(27, event);
+  assert.equal(gone.savings.items.some(item => item.id === KITE), false, 'the item leaves the card the day after its two weeks');
+  assert.equal(gone.row, null);
+  assert.ok(gone.savings.totals.reasons.includes('items-two-weeks-after-date-left'));
+}
+
+module.exports = { proveSavingsItemTwoWeeks };

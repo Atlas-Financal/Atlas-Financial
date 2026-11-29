@@ -69,8 +69,9 @@ function compile(text, name) {
   return mod.exports;
 }
 // Each copy exposes its own stackSavings, so the pure pour can be called on an invented packet.
-const EXPOSE = ['  function stackSavings(view, result) {',
-  '  globalThis.__stackSavings = (view, result) => stackSavings(view, result);\n  function stackSavings(view, result) {'];
+// Today defaults to the card's start (a current card read on its first day) unless a case passes one.
+const EXPOSE = ['  function stackSavings(view, result, asOf) {',
+  '  globalThis.__stackSavings = (view, result, asOf) => stackSavings(view, result, asOf === undefined ? view.start : asOf);\n  function stackSavings(view, result, asOf) {'];
 function copy(text, name) {
   const F = compile(replaceOnce(text, ...EXPOSE, 'expose ' + name), name);
   const pour = globalThis.__stackSavings;
@@ -79,10 +80,11 @@ function copy(text, name) {
 }
 const mutant = (from, to, label) => copy(replaceOnce(SOURCE, from, to, label), label.replace(/\W+/g, '-'));
 const ORDER = '        return da < db ? -1 : da > db ? 1 : a.rank - b.rank;';
+const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 14) < shownOn).map(item => item.key));';
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
   shipped,
-  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result),', '', 'pass off'), 'without') },
+  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf),', '', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
   noCap: mutant('      const take = Math.min(savingsFigureCents(item.needed), left);', '      const take = savingsFigureCents(item.needed);', 'no cap'),
@@ -99,13 +101,22 @@ const copies = {
   paidKept: mutant("      .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')",
     "      .filter(row => row && typeof row.key === 'string')", 'paid kept'),
   noUnresolved: mutant("      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])];", '];', 'no unresolved'),
-  neverLeaves: mutant("    const hidden = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !gone.has(item.key) && item.date <= periodEnd).map(item => item.key));",
-    "    const hidden = new Set();", 'never leaves'),
-  leavesByStart: mutant("    const hidden = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !gone.has(item.key) && item.date <= periodEnd).map(item => item.key));",
-    "    const hidden = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !gone.has(item.key) && item.date < view.start).map(item => item.key));", 'leaves by start'),
+  neverLeaves: mutant(OFF_CARD, "    const offCard = new Set();", 'never leaves'),
+  // The defect #1802 repairs: leaving from the pay period that contains the date.
+  leavesInItsPeriod: mutant(OFF_CARD,
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date <= periodEnd).map(item => item.key));", 'leaves in its period'),
+  leavesOnDate: mutant(OFF_CARD,
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < shownOn).map(item => item.key));", 'leaves on date'),
+  leavesLate: mutant(OFF_CARD,
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 15) < shownOn).map(item => item.key));", 'leaves late'),
+  // The next card reads its own start, not today.
+  nextReadsToday: mutant("    const shownOn = role === 'current' ? financialDate(asOf) : typeof view.start === 'string' ? view.start : null;",
+    "    const shownOn = financialDate(asOf);", 'next reads today'),
+  // A row gone from the pour still counted in the card's totals.
+  afterDateCounted: mutant('    const pourOut = out.filter(item => !afterDate.has(item.id));', '    const pourOut = out;', 'after date counted'),
   // The repaired defect (ATLAS REVIEWER 7056773000): an item that has left hands its money onward.
   handsOnward: mutant("    const items = allItems.filter(item => !(item && gone.has(item.key)));",
-    "    const items = allItems.filter(item => !(item && (gone.has(item.key) || hidden.has(item.key))));", 'hands onward'),
+    "    const items = allItems.filter(item => !(item && (gone.has(item.key) || offCard.has(item.key))));", 'hands onward'),
   // The next card pours today's balance, so a current-period item must not count as gone there.
   goneByOwnStart: mutant("    const pourStart = current && typeof current.start === 'string' ? current.start : null;",
     "    const pourStart = typeof view.start === 'string' ? view.start : null;", 'gone by own start'),
@@ -161,12 +172,13 @@ console.log('1. Hand-derived invented worlds');
     && missing.totals.reasons.includes('balance-unavailable'),
     'regression: a withheld balance on the current period keeps every goal name, every figure a dash (never hidden)', JSON.stringify(missing));
   const r = run(shipped.F, input('savings-live-ready'));
-  // Owner rule (Dale, 2026-11-21): an item leaves the card from the pay period that contains its date. The next
-  // period here runs Oct 16-29 and holds every goal's date (near 10-21, home 10-25, far 10-28): no goal is left.
+  // OD-062 (#1802): an item stays on the card until two weeks after its date. The next period here runs Oct 16-29
+  // and holds every goal's date (near 10-21, home 10-25, far 10-28): every goal stays on its card, nearest first.
+  // Hand: 119 covers near 60, home 24 and 35 of far 170; club = near + far = 95 of 230, home 24 of 24.
   const next = sav(byRole(r, 'next')[0]);
   ok(byRole(r, 'next')[0].start === '2026-10-16' && byRole(r, 'next')[0].end === '2026-10-29'
-    && same(next, { items: [], totals: [119, 0, 0, 0, 'calculated'] }) && !next.totals.reasons.includes('no-savings-items'),
-    'next period: the due goals hold 60, 24 and 35 of the reported 119, with nothing left unallocated',
+    && same(next, { items: [['group:club', 95, 230, 'calculated'], ['yearly-bill:home-cost', 24, 24, 'calculated']], totals: [119, 119, 254, 0, 'calculated'] }),
+    'next period: every goal due in it stays on the card (club 95 of 230, home 24 of 24, nothing unallocated)',
     JSON.stringify(next));
   const others = r.payPeriodViews.filter(v => !['current', 'next'].includes(v.timelineRole));
   ok(others.length > 2 && others.every(v => v.stackSummary && v.stackSummary.savings === null), `no other period publishes a card (${others.length} periods)`);
@@ -279,7 +291,7 @@ for (const inp of INPUTS) for (const shift of [0, 3, 7, 14]) corpus.push(F => ru
 }
 const REASONS = new Set(['owner-rule:balance-poured-nearest-due-first', 'balance-current', 'balance-dated', 'balance-carried', 'balance-unavailable',
   'balance-negative', 'rows-items-mismatch',
-  'pour-stopped-at-unknown-need', 'no-savings-items', 'items-due-this-period-left', 'period-bounds-unknown']);
+  'pour-stopped-at-unknown-need', 'no-savings-items', 'items-two-weeks-after-date-left', 'period-bounds-unknown']);
 const TRUST = new Set(['calculated', 'estimated', 'unavailable']);
 const cents = v => Math.round(v * 100);
 function audit(F) {
@@ -293,15 +305,21 @@ function audit(F) {
       if (!['current', 'next'].includes(v.timelineRole)) { if (s !== null) r.roleFail++; continue; }
       if (!s) { r.roleFail++; continue; }
       r.cards++;
-      // An item leaves the card from the pay period that contains its date, but keeps its share of the balance
-      // until it is dated before the current period (independent of the page's filters).
+      // An item stays on the card until two weeks after its date (OD-062, #1802): the current card reads today, the
+      // next card its own start. It keeps its share of the balance until it is dated before the current period;
+      // after that it shows its tally only, with no saved or needed figure (independent of the page's filters).
       const curStart = res.payPeriodViews.find(p => p.timelineRole === 'current').start;
+      const shownOn = v.timelineRole === 'current' ? res.defaultView.asOf : v.start;
+      const dayAfter = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 864e5).toISOString().slice(0, 10);
       const every = [...(funding && funding.backing ? funding.backing.items : []), ...((funding && funding.unresolved) || [])];
       const gone = new Set(every.filter(i => typeof i.date === 'string' && i.date < curStart).map(i => i.key));
-      const spent = new Set(every.filter(i => typeof i.date === 'string' && i.date <= v.end).map(i => i.key));
+      const spent = new Set(every.filter(i => typeof i.date === 'string' && dayAfter(i.date, 14) < shownOn).map(i => i.key));
       const rows = (funding && Array.isArray(funding.rows) ? funding.rows.filter(row => row.paymentStatus !== 'paid') : [])
-        .map(row => ({ ...row, members: row.members.filter(m => !spent.has(m)) })).filter(row => row.members.length > 0);
+        .map(row => ({ ...row, members: row.members.filter(m => !spent.has(m)) })).filter(row => row.members.length > 0)
+        .map(row => ({ ...row, pouring: row.members.filter(m => !gone.has(m)) }));
       if (s.items.length !== rows.length || s.items.some(x => !rows.some(row => row.key === x.id && x.label === row.label))) r.nameFail++;
+      const pourItems = s.items.filter(x => rows.find(row => row.key === x.id)?.pouring.length > 0);
+      for (const x of s.items) if (!pourItems.includes(x) && (x.saved !== null || x.needed !== null)) r.capFail++;
       for (const x of s.items) {
         if ((x.saved === null) !== (x.needed === null) || x.saved !== null && (x.saved < 0 || x.saved > x.needed)) r.capFail++;
         if (!TRUST.has(x.trust) || (x.saved === null) !== (x.trust === 'unavailable')) r.trustFail++;
@@ -309,7 +327,7 @@ function audit(F) {
       const t = s.totals;
       if (t.saved !== null) {
         r.poured++;
-        if (cents(t.saved) !== s.items.reduce((c, x) => c + cents(x.saved), 0) || cents(t.needed) !== s.items.reduce((c, x) => c + cents(x.needed), 0)
+        if (cents(t.saved) !== pourItems.reduce((c, x) => c + cents(x.saved), 0) || cents(t.needed) !== pourItems.reduce((c, x) => c + cents(x.needed), 0)
             || cents(t.saved) + cents(t.unallocated) > cents(t.balance)) r.sumFail++;
         // The balance is the reported stock, both accounts summed, as published.
         const stock = funding.stock.reportedStock;
@@ -328,12 +346,12 @@ function audit(F) {
         // What the hidden items hold is not handed onward: shown + held + unallocated = balance.
         const held = items.filter(i => spent.has(i.key)).reduce((c, i) => c + pours.get(i.key), 0);
         if (cents(t.saved) + held + cents(t.unallocated) !== cents(t.balance) || left !== cents(t.unallocated)) r.sumFail++;
-        for (const x of s.items) {
+        for (const x of pourItems) {
           const row = rows.find(rw => rw.key === x.id);
           if (!row) { r.nameFail++; continue; }
-          if (row.members.reduce((c, m) => c + pours.get(m), 0) !== cents(x.saved)) r.orderFail++;
+          if (row.pouring.reduce((c, m) => c + pours.get(m), 0) !== cents(x.saved)) r.orderFail++;
           // Never more certain than the balance and every need poured up to this goal's members.
-          if (row.members.some(m => trusts.get(m) === 'estimated') && x.trust !== 'estimated') r.trustFail++;
+          if (row.pouring.some(m => trusts.get(m) === 'estimated') && x.trust !== 'estimated') r.trustFail++;
         }
       } else if (t.needed !== null || t.unallocated !== null || t.trust !== 'unavailable') r.sumFail++;
       if (!t.reasons.every(c => REASONS.has(c))) r.reasonFail++;
@@ -395,8 +413,11 @@ console.log('6. The figures snapshot captures every figure and tag');
   }
   ok(s.items.length > 1 && missing === 0, 'the balance, the head, unallocated and each goal\'s saved, needed and trust are captured as published', String(missing));
   ok(snap['period.' + view.start + '.stackSavingsGoal.group:club.saved'] === 95, 'club saved 95 is in the snapshot');
-  ok(snap['period.2026-10-16.stackSavingsBalanceHeadTrust'] === 'calculated' && snap['period.2026-10-16.stackSavingsUnallocated'] === 0,
-    'the all-due next period captures the trust of the reported balance and the exhausted remainder');
+  // #1802: the next period (Oct 16-29) holds every goal's date, and every goal stays on its card, so it has goal rows
+  // and no balance-only head.
+  ok(snap['period.2026-10-16.stackSavingsGoal.group:club.saved'] === 95 && snap['period.2026-10-16.stackSavingsUnallocated'] === 0
+    && !Object.hasOwn(snap, 'period.2026-10-16.stackSavingsBalanceHeadTrust'),
+    'the next period captures its goals and the exhausted remainder, with no balance-only head');
 }
 
 console.log('7. The card pours the reported total as is (owner ruling, Dale 2026-11-21)');
@@ -471,92 +492,113 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
     'control: no purchase: trip 600 / 600, gift 400 / 600', JSON.stringify(pick(none.s)));
 }
 
-console.log('8. An item leaves the card from the pay period that contains its date, and keeps its money until then (owner rule, Dale 2026-11-21; lead ruling on ATLAS REVIEWER 7056773000)');
+console.log('8. An item stays on the card until two weeks after its date, then leaves (OD-062, #1802); its money keeps the lead ruling (ATLAS REVIEWER 7056773000)');
 {
-  // Invented packet: balance 50; c 5 due 11-25, a 40 and b 40 due 12-01. Hand-derived per period. A current card
-  // pours from its own start; a next card pours today's balance, so it needs the current period beside it.
-  const at = (copyOf, start, end, over = {}) => copyOf.pour({ timelineRole: 'current', start, end }, { savingsFunding: withAccounts(packet(over)) });
-  const atNext = (copyOf, cur, start, end, over = {}) => copyOf.pour({ timelineRole: 'next', start, end },
-    { savingsFunding: withAccounts(packet(over)), payPeriodViews: cur ? [{ timelineRole: 'current', start: cur[0], end: cur[1] }] : [] });
-  const before = at(shipped, '2026-11-12', '2026-11-24');
-  ok(same(before, TIE), 'a period ending before every date: nothing leaves (c 5, a 40, b 5 of 50)', JSON.stringify(pick(before)));
-  // c's date is the period's last day: c leaves the card but still holds its 5; a 40, b 5 of 40 (b does NOT rise to 10).
-  const onEnd = at(shipped, '2026-11-12', '2026-11-25');
-  ok(same(onEnd, { items: [['row:a', 40, 40, 'calculated'], ['row:b', 5, 40, 'estimated']], totals: [50, 45, 80, 0, 'estimated'] })
-    && onEnd.totals.reasons.includes('items-due-this-period-left'),
-  'an item due on the period\'s last day leaves the card but keeps its 5: a 40, b 5 of 40, not 10', JSON.stringify(pick(onEnd)));
-  const middle = at(shipped, '2026-11-19', '2026-11-30');
-  ok(same(middle, { items: [['row:a', 40, 40, 'calculated'], ['row:b', 5, 40, 'estimated']], totals: [50, 45, 80, 0, 'estimated'] }),
-    'an item due inside the period leaves the card and keeps its share (b 5 of 40)', JSON.stringify(pick(middle)));
-  const onStart = at(shipped, '2026-11-25', '2026-12-08');
-  ok(same(onStart, { items: [], totals: [50, 0, 0, 0, 'estimated'] }) && onStart.totals.balanceHeadTrust === 'calculated'
-    && !onStart.totals.reasons.includes('no-savings-items'),
-    'current period: the hidden items hold 5, 40 and the last 5; the remaining zero depends on an estimated need');
-  const excess = at(shipped, '2026-11-25', '2026-12-08',
-    { stock: { reportedStock: { status: 'ready', amount: 100.75, freshness: 'dated' } } });
-  ok(same(excess, { items: [], totals: [100.75, 0, 0, 15.75, 'estimated'] }) && excess.totals.balanceHeadTrust === 'estimated',
-    'all due: 100.75 less 5, 40 and 40 leaves 15.75 unallocated');
-  const unknownDue = packet({});
-  unknownDue.backing.items[2].needed = null;
-  const unknown = at(shipped, '2026-11-25', '2026-12-08', unknownDue);
-  ok(same(unknown, { items: [], totals: [50, null, null, null, 'unavailable'] }) && !unknown.totals.reasons.includes('no-savings-items'),
-    'all due with an unknown need: the balance stands and the remainder is withheld');
-  const noBalance = at(shipped, '2026-11-25', '2026-12-08', { stock: {} });
-  ok(same(noBalance, { items: [], totals: [null, null, null, null, 'unavailable'] }) && noBalance.totals.balanceHeadTrust === 'unavailable'
-    && !noBalance.totals.reasons.includes('no-savings-items'),
-    'all due without a reported balance: the card is present with withheld figures');
-  const noGoals = at(shipped, '2026-11-25', '2026-12-08', { backing: { items: [] }, rows: [] });
-  ok(noGoals.totals.balance === 50 && !Object.hasOwn(noGoals.totals, 'balanceHeadTrust') && noGoals.totals.reasons.includes('no-savings-items'),
-    'a genuinely empty roster still publishes no balance head');
-  // Once an item is dated before the current period, it is gone from the pour too (the balance reflects the spend).
-  const GONE = { backing: { items: [
-    { key: 'c@2026-11-25', date: '2026-11-25', needed: 5, trust: 'calculated' },
-    { key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' },
-    { key: 'd@2026-12-20', date: '2026-12-20', needed: 30, trust: 'calculated' }] },
-    rows: [{ key: 'row:c', label: 'C', members: ['c@2026-11-25'] }, { key: 'row:a', label: 'A', members: ['a@2026-12-01'] },
-      { key: 'row:d', label: 'D', members: ['d@2026-12-20'] }] };
-  const gone = at(shipped, '2026-11-26', '2026-12-09', GONE);
-  ok(same(gone, { items: [['row:d', 10, 30, 'calculated']], totals: [50, 10, 30, 0, 'calculated'] }),
-    'an item dated before the current period is gone from the pour; one in it holds its share: d 10 of 30', JSON.stringify(pick(gone)));
-  // A grouped row loses only its members that have left; the one that left still holds its 5.
+  // Invented packet: balance 50; c 5 due 11-25, a 40 and b 40 due 12-01 (b estimated). Hand-derived per case. A current
+  // card reads today; a next card reads its own start and pours today's balance, so it needs the current period beside it.
+  // Its money: in the pour while dated in or after the current period; dated before it, gone from the pour (the balance
+  // reflects the spend) and shown with its tally only (saved and needed null).
+  const at = (copyOf, start, end, asOf, over = {}) => copyOf.pour({ timelineRole: 'current', start, end }, { savingsFunding: withAccounts(packet(over)) }, asOf);
+  const atNext = (copyOf, cur, start, end, asOf, over = {}) => copyOf.pour({ timelineRole: 'next', start, end },
+    { savingsFunding: withAccounts(packet(over)), payPeriodViews: cur ? [{ timelineRole: 'current', start: cur[0], end: cur[1] }] : [] }, asOf);
+  const LEFT = 'items-two-weeks-after-date-left';
+  // The period holding c's date: c stays on the card with its share (the #1802 defect hid it).
+  const inPeriod = at(shipped, '2026-11-12', '2026-11-25', '2026-11-20');
+  ok(same(inPeriod, TIE) && !inPeriod.totals.reasons.includes(LEFT),
+    'in the period holding its date the item stays on the card with its share: c 5, a 40, b 5 of 50', JSON.stringify(pick(inPeriod)));
+  const onEnd = at(shipped, '2026-11-12', '2026-11-25', '2026-11-25');
+  ok(same(onEnd, TIE), 'on its date (the period\'s last day) it is still on the card', JSON.stringify(pick(onEnd)));
+  // The next period, first day: c (11-25) is dated before it, so it is gone from the pour, still on the card, tally only.
+  const AFTER = { items: [['row:c', null, null, 'unavailable'], ['row:a', 40, 40, 'calculated'], ['row:b', 10, 40, 'estimated']],
+    totals: [50, 50, 80, 0, 'estimated'] };
+  const after = at(shipped, '2026-11-26', '2026-12-09', '2026-11-26');
+  ok(same(after, AFTER) && !after.totals.reasons.includes(LEFT),
+    'the next period: c stays on the card with no saved or needed figure, outside the totals (a 40, b 10 of 50)', JSON.stringify(pick(after)));
+  const lastDay = at(shipped, '2026-11-26', '2026-12-09', '2026-12-09');
+  ok(same(lastDay, AFTER), 'two weeks after its date (12-09) it is still on the card', JSON.stringify(pick(lastDay)));
+  const gone = at(shipped, '2026-11-26', '2026-12-09', '2026-12-10');
+  ok(same(gone, { items: [['row:a', 40, 40, 'calculated'], ['row:b', 10, 40, 'estimated']], totals: [50, 50, 80, 0, 'estimated'] })
+    && gone.totals.reasons.includes(LEFT), 'the day after (12-10) it leaves the card; the pour is unchanged', JSON.stringify(pick(gone)));
+  // A next card reads its own start: c (window to 12-09) is on the next card that starts 11-26 and holds its 5 there,
+  // because that card pours today's balance; it is not on the next card that starts 12-10, even read on 11-30.
+  const next = atNext(shipped, ['2026-11-12', '2026-11-25'], '2026-11-26', '2026-12-09', '2026-11-20');
+  ok(same(next, TIE), 'next card: c is on it and still holds its 5 (c 5, a 40, b 5)', JSON.stringify(pick(next)));
+  const nextGone = atNext(shipped, ['2026-11-26', '2026-12-09'], '2026-12-10', '2026-12-23', '2026-11-30');
+  ok(same(nextGone, { items: [['row:a', 40, 40, 'calculated'], ['row:b', 10, 40, 'estimated']], totals: [50, 50, 80, 0, 'estimated'] })
+    && nextGone.totals.reasons.includes(LEFT), 'a next card that starts after c\'s two weeks does not show c', JSON.stringify(pick(nextGone)));
+  // A grouped row keeps every member still on the card; its figures come from the members still in the pour.
   const GROUPED = { backing: { items: [
     { key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' },
     { key: 'c@2026-11-25', date: '2026-11-25', needed: 5, trust: 'calculated' }] },
     rows: [{ key: 'row:ac', label: 'AC', members: ['a@2026-12-01', 'c@2026-11-25'] }] };
-  const grouped = at(shipped, '2026-11-19', '2026-11-30', GROUPED);
-  ok(same(grouped, { items: [['row:ac', 40, 40, 'calculated']], totals: [50, 40, 40, 5, 'calculated'] }),
-    'a grouped row keeps only the members still to come (a 40 of 40; c holds 5; 5 left)', JSON.stringify(pick(grouped)));
-  // The next card pours today's balance: an item in the current period is not yet spent there, so it still holds its share.
-  const next = atNext(shipped, ['2026-11-12', '2026-11-25'], '2026-11-26', '2026-11-30');
-  ok(same(next, { items: [['row:a', 40, 40, 'calculated'], ['row:b', 5, 40, 'estimated']], totals: [50, 45, 80, 0, 'estimated'] }),
-    'next card: an item due in the current period still holds its 5 (a 40, b 5 of 40)', JSON.stringify(pick(next)));
+  const grouped = at(shipped, '2026-11-26', '2026-12-09', '2026-11-30', GROUPED);
+  ok(same(grouped, { items: [['row:ac', 40, 40, 'calculated']], totals: [50, 40, 40, 10, 'calculated'] }),
+    'a grouped row with one member gone from the pour reads only the other (a 40 of 40; 10 left)', JSON.stringify(pick(grouped)));
+  // Rows whose items are all dated before the current period stay first, in date order, tally only.
+  const MIXED = { backing: { items: [
+    { key: 'c@2026-11-25', date: '2026-11-25', needed: 5, trust: 'calculated' },
+    { key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' },
+    { key: 'd@2026-12-20', date: '2026-12-20', needed: 30, trust: 'calculated' }] },
+    rows: [{ key: 'row:d', label: 'D', members: ['d@2026-12-20'] }, { key: 'row:a', label: 'A', members: ['a@2026-12-01'] },
+      { key: 'row:c', label: 'C', members: ['c@2026-11-25'] }] };
+  const mixed = at(shipped, '2026-12-02', '2026-12-15', '2026-12-02', MIXED);
+  ok(same(mixed, { items: [['row:c', null, null, 'unavailable'], ['row:a', null, null, 'unavailable'], ['row:d', 30, 30, 'calculated']],
+    totals: [50, 30, 30, 20, 'calculated'] }), 'items dated before the period stay first, in date order; d 30 of 30, 20 left', JSON.stringify(pick(mixed)));
+  // Only tally rows on the card: the head is the reported balance, all of it unallocated.
+  const ONLY = { backing: { items: [{ key: 'c@2026-11-25', date: '2026-11-25', needed: 5, trust: 'calculated' }] },
+    rows: [{ key: 'row:c', label: 'C', members: ['c@2026-11-25'] }] };
+  const only = at(shipped, '2026-11-26', '2026-12-09', '2026-11-30', ONLY);
+  ok(same(only, { items: [['row:c', null, null, 'unavailable']], totals: [50, 0, 0, 50, 'calculated'] })
+    && only.totals.balanceHeadTrust === 'calculated' && !only.totals.reasons.includes('no-savings-items'),
+    'only a tally row on the card: the head is the balance, 50 unallocated', JSON.stringify(only.totals));
+  const onlyGone = at(shipped, '2026-11-26', '2026-12-09', '2026-12-10', ONLY);
+  ok(onlyGone.items.length === 0 && onlyGone.totals.reasons.includes('no-savings-items') && !Object.hasOwn(onlyGone.totals, 'balanceHeadTrust'),
+    'once that row leaves, the roster is genuinely empty: no balance head');
+  // A pay period longer than two weeks (invented): c (11-05) is off the card on 11-28 but, dated inside the current
+  // period, still holds its 5; leaving the list does not hand its money onward (b stays 5, not 10).
+  const LONG = { backing: { items: [
+    { key: 'a@2026-12-01', date: '2026-12-01', needed: 40, trust: 'calculated' },
+    { key: 'b@2026-12-01', date: '2026-12-01', needed: 40, trust: 'estimated' },
+    { key: 'c@2026-11-05', date: '2026-11-05', needed: 5, trust: 'calculated' }] },
+    rows: [{ key: 'row:a', label: 'A', members: ['a@2026-12-01'] }, { key: 'row:b', label: 'B', members: ['b@2026-12-01'] },
+      { key: 'row:c', label: 'C', members: ['c@2026-11-05'] }] };
+  const long = at(shipped, '2026-11-01', '2026-11-30', '2026-11-28', LONG);
+  ok(same(long, { items: [['row:a', 40, 40, 'calculated'], ['row:b', 5, 40, 'estimated']], totals: [50, 45, 80, 0, 'estimated'] })
+    && long.totals.reasons.includes(LEFT), 'an item off the card but still in the pour keeps its 5 (b 5 of 40, not 10)', JSON.stringify(pick(long)));
+  // Bounds: no today, no period end, or a next card with no current period beside it withholds the figures.
+  const noToday = at(shipped, '2026-11-12', '2026-11-25', null);
+  ok(noToday.items.every(x => x.saved === null) && noToday.totals.reasons.includes('period-bounds-unknown'), 'a current card with no today withholds the figures');
   const noCurrent = atNext(shipped, null, '2026-11-26', '2026-12-09');
   ok(noCurrent.items.every(x => x.saved === null) && noCurrent.totals.reasons.includes('period-bounds-unknown'),
     'a next card with no current period beside it withholds the figures');
+  const noEnd = shipped.pour({ timelineRole: 'current', start: '2026-11-19' }, { savingsFunding: withAccounts(packet({})) });
+  ok(noEnd.items.every(x => x.saved === null) && noEnd.totals.reasons.includes('period-bounds-unknown'), 'a period with no end withholds the figures');
   // An item with no date never leaves (it stops the pour where it is).
   const UNDATED = { backing: { items: [{ key: 'c@2026-11-25', date: '2026-11-25', needed: 5, trust: 'calculated' }] },
     unresolved: [{ key: 'roof', needed: null, trust: 'unknown' }],
     rows: [{ key: 'row:c', label: 'C', members: ['c@2026-11-25'] }, { key: 'row:roof', label: 'Roof', members: ['roof'] }] };
-  const undated = at(shipped, '2026-11-19', '2026-11-30', UNDATED);
+  const undated = at(shipped, '2026-12-10', '2026-12-23', '2026-12-20', UNDATED);
   ok(undated.items.length === 1 && undated.items[0].id === 'row:roof' && undated.items[0].saved === null, 'an undated goal stays on the card');
-  // No period end: the figures are withheld rather than guessed.
-  const noEnd = shipped.pour({ timelineRole: 'current', start: '2026-11-19' }, { savingsFunding: withAccounts(packet({})) });
-  ok(noEnd.items.every(x => x.saved === null) && noEnd.totals.reasons.includes('period-bounds-unknown'), 'a period with no end withholds the figures');
-  // The reviewer's case on the committed invented input: in the next period the three items that left are short, so the
+  // The reviewer's case on the committed invented input: in the next period every goal stays on the card, and the
   // later trip does not read fully funded (hand: balance 119 covers near 60, home 24 and 35 of far 170; the trip gets 0).
   const chained = r => sav(byRole(r, 'next')[0]);
   const ch = chained(run(shipped.F, input('savings-chained-closes')));
-  ok(same(ch, { items: [['commitment:trip', 0, 37, 'calculated']], totals: [119, 0, 37, 0, 'calculated'] }),
+  ok(same(ch, { items: [['group:club', 95, 230, 'calculated'], ['yearly-bill:home-cost', 24, 24, 'calculated'], ['commitment:trip', 0, 37, 'calculated']],
+    totals: [119, 119, 291, 0, 'calculated'] }),
     'savings-chained-closes, next period: the trip reads 0 of 37, not 37 of 37', JSON.stringify(pick(ch)));
   // Mutants.
-  ok(!same(at(copies.neverLeaves, '2026-11-12', '2026-11-25'), pick(onEnd)), 'mutant caught: an item never leaving the card');
-  ok(!same(at(copies.leavesByStart, '2026-11-19', '2026-11-30'), pick(middle)), 'mutant caught: leaving only after the period that contains the date');
-  ok(!same(at(copies.handsOnward, '2026-11-12', '2026-11-25'), pick(onEnd)), 'mutant caught: an item that left hands its money onward (b 10)');
-  ok(!same(chained(run(copies.handsOnward.F, input('savings-chained-closes'))), pick(ch)), 'mutant caught on chained-closes: the trip reads 37 of 37');
-  ok(!same(atNext(copies.goneByOwnStart, ['2026-11-12', '2026-11-25'], '2026-11-26', '2026-11-30'), pick(next)),
+  ok(!same(at(copies.neverLeaves, '2026-11-26', '2026-12-09', '2026-12-10'), pick(gone)), 'mutant caught: an item never leaving the card');
+  ok(!same(at(copies.leavesInItsPeriod, '2026-11-12', '2026-11-25', '2026-11-20'), pick(inPeriod)),
+    'mutant caught (#1802): an item leaving from the pay period that contains its date');
+  ok(!same(at(copies.leavesOnDate, '2026-11-26', '2026-12-09', '2026-11-26'), pick(after)), 'mutant caught: an item leaving the day after its date');
+  ok(!same(at(copies.leavesLate, '2026-11-26', '2026-12-09', '2026-12-10'), pick(gone)), 'mutant caught: an item staying a day past its two weeks');
+  ok(!same(atNext(copies.nextReadsToday, ['2026-11-26', '2026-12-09'], '2026-12-10', '2026-12-23', '2026-11-30'), pick(nextGone)),
+    'mutant caught: a next card reading today instead of its own start');
+  ok(!same(at(copies.afterDateCounted, '2026-11-26', '2026-12-09', '2026-11-26'), pick(after)), 'mutant caught: a tally-only row withholding the card totals');
+  ok(!same(at(copies.handsOnward, '2026-11-01', '2026-11-30', '2026-11-28', LONG), pick(long)), 'mutant caught: an item that left hands its money onward (b 10)');
+  ok(!same(atNext(copies.goneByOwnStart, ['2026-11-12', '2026-11-25'], '2026-11-26', '2026-12-09', '2026-11-20'), pick(next)),
     'mutant caught: the next card dropping a current-period item from the pour');
-  ok(audit(copies.neverLeaves.F).nameFail > 0, 'the corpus audit also catches: never leaves');
-  ok(audit(copies.handsOnward.F).sumFail > 0, 'the corpus audit also catches: an item that left hands its money onward');
+  ok(audit(copies.leavesInItsPeriod.F).nameFail > 0, 'the corpus audit also catches (#1802): leaving from the pay period that contains the date');
 }
 
 console.log('9. The Travel Visa annual fee is not a savings item (owner fact, Dale 2026-11-21)');
