@@ -17,6 +17,27 @@ async function workedControls() {
   assert.equal(prior.view.amounts.groceries, 1188);
   assert.equal(clean.view.amounts.groceries, 1344);
   assert.equal(clean.view.amounts.cardSpent, 211);
+
+  // #1700: one Weekly grocery purchase. The journal posts one debit, while
+  // the provider still exposes the unlinked authorization two days later.
+  const replacement = build(seed, 'pending-new-date', 3);
+  const purchase = replacement.purchases[0];
+  const [authorization, posting] = purchase.versions;
+  assert.deepEqual(replacement.entries.map(({ cents }) => cents), [2142]);
+  const datedCash = await replay(seed, day, [replacement]);
+  assert.ok(datedCash.raw.qualified);
+  const rawRows = purchase.ids.map((id) => datedCash.raw.payload.transactions.find((row) => row.id === id));
+  assert.deepEqual(rawRows.map((row) => [row.date, row.is_pending]), [
+    ['2026-10-12', true],
+    ['2026-10-14', false],
+  ]);
+  assert.ok(rawRows[0].plaid_account_id != null && rawRows[0].plaid_account_id === rawRows[1].plaid_account_id);
+  assert.ok(rawRows[0].original_name && rawRows[0].original_name === rawRows[1].original_name);
+  assert.equal(rawRows[1].pending_transaction_id, undefined);
+  assert.equal(datedCash.view.amounts.groceries - clean.view.amounts.groceries, 2142, 'Weekly cash purchase counts once across dates');
+  assert.deepEqual(datedCash.view.buys.filter((row) => row.id === authorization.id || row.id === posting.id)
+    .map((row) => [row.id, row.cents]), [[posting.id, 2142]]);
+
   const cold = await replay(seed, day, [], 'thin-card'),
     warm = await replay(seed, day, [], 'thin-card', prior.raw);
   assert.equal(cold.view.amounts.cardSpent, null, 'never observed');
