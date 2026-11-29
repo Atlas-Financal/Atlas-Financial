@@ -69,15 +69,16 @@ const planPage = vm.runInNewContext([
   '({ currentOperatingCashHeroTiles, money, money2 });',
 ].join('\n'), { Forecast: F });
 
-// The payday "Money available" figure: the exact spendable expression and
-// hero markup from paydayAnswerHtml, evaluated against the real engine.
-const SPENDABLE_EXPR = grab(planSrc,
-  /const spendable = alloc && alloc\.available != null\n\s+\? alloc\.available\n\s+: Forecast\.spendableHouseholdCash\(plan\);/,
+// The payday "Money available" figure: the real coverage guard, spendable
+// expression, and hero markup from paydayAnswerHtml.
+const paydaySrc = grab(planSrc, /^function paydayAnswerHtml\([\s\S]*?\n\}$/m, 'paydayAnswerHtml');
+const SPENDABLE_EXPR = grab(paydaySrc,
+  /^  const billsShortfall = [^\n]+\n  const spendable = [^;]+;/m,
   'paydayAnswerHtml spendable');
-const HERO_MARKUP = grab(planSrc, /<p class="payday-hero" data-fig="spendable">\$\{[^\n]*\}<\/p>/, 'payday hero');
+const HERO_MARKUP = grab(paydaySrc, /<p class="payday-hero" data-fig="spendable">\$\{[^\n]*\}<\/p>/, 'payday hero');
 const paydayHero = (plan, alloc) => vm.runInNewContext(
   `${SPENDABLE_EXPR}\n\`${HERO_MARKUP}\`;`,
-  { Forecast: F, plan, alloc, money2: planPage.money2 });
+  { Forecast: F, plan, alloc, advice: {}, money2: planPage.money2 });
 
 const PRECISE = /\$\s?\d/;
 
