@@ -170,10 +170,18 @@
   // shows a list that disagrees with the figure) and Spent is proven for this exact period: not a saved close (its
   // recon is borrowed from today's recomputed row), nothing withheld, not a projected period. Otherwise nothing, with
   // no explanation. Newest first (display order of rows Forecast already assigned, not categorisation); name, date
-  // and amount as published (Lunch Money's own name); no category logic and no arithmetic here.
+  // and amount as published (the "item:" note name when the row carries one, else Lunch Money's own name); no category logic and no arithmetic here.
   function budgetTransactionsHtml(item, v) {
     if (!v || v.capturedClose || item.reconMatchesSpent !== true || item.withheldReason || item.projected === true) return '';
-    return transactionList(item.recon);
+    // A purchase marked with an "item:" note is shown by that item alone
+    // (DisplayName, display only), as in the Spent and Savings lists; the
+    // payee is not shown beside it. Without it the sheet showed the processor
+    // payee for a processor-paid purchase (#1762 item 3).
+    const displayName = tx => {
+      const payee = tx.displayedPayee || tx.originalMerchant || '';
+      return window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
+    };
+    return transactionList(item.recon, displayName);
   }
 
   function transactionList(recon, name = r => r.displayedPayee || r.originalMerchant || '') {
