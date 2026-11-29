@@ -7,6 +7,7 @@
 // says "Saved history unavailable. This period is rebuilt from today's plan, not the saved
 // close." for that period. A rebuilt figure is never presented as the saved close. What gets
 // saved is not changed. Invented data only; the real page and Forecast, no archive access.
+const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,7 +44,7 @@ function page() {
   context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of ['forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
+  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
     'budget-surface.js', 'plan.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), context);
   }

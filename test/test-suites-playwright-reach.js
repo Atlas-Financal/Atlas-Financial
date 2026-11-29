@@ -6,7 +6,7 @@
  * has Playwright, and fails only on the hosted runner (#930's savings suite,
  * #870). This is a static check, so it fails locally too.
  *
- * Predicate (text only, deterministic). For every suite in suites.json, walk
+ * Predicate (text only, deterministic). For every registered suite, walk
  * its relative `require(...)` graph. The suite reaches the browser when any
  * file in that graph requires `playwright` / `playwright-core`, or calls the
  * acceptance harness's browser entry points (`withBudget(` / `openBudget(`
@@ -156,7 +156,7 @@ check('a harness that requires playwright at load time is reported', () => {
 });
 
 console.log('Registered suites on this checkout');
-const suites = require('./suites.json').map(row => row[1]);
+const suites = require('../scripts/suite-registrations').loadSuiteRegistrations().map(row => row[1]);
 const real = reachReport(ROOT, suites);
 check('every registered suite that reaches playwright carries a skip guard', () => {
   assert.deepEqual(real.problems, []);

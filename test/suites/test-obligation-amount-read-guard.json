@@ -1,0 +1,1 @@
+["Obligation .amount / .cashPayment are read only through the dated-schedule resolver (static guard; catches direct, destructured and aliased reads)",802]

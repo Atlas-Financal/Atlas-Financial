@@ -28,6 +28,7 @@
 // the packet through its Node builder, the Budget page through
 // a vm harness that loads the real classic scripts with a recording
 // fake DOM (the same globals mechanism index.html uses).
+const { ENGINE_PATHS } = require('./lib/engine-scripts');
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -497,9 +498,7 @@ function snapshotMounts(dom) {
 function loadPlan() {
   return loadBrowserScripts([
     'public/app.js',
-    'public/forecast-card-period.js',
-    'public/forecast.js',
-    'public/forecast-chequing.js',
+    ...ENGINE_PATHS,
     'public/balance-history.js',
     'public/bill-detail.js',
     'public/savings-inventory.js',
