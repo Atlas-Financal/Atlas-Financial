@@ -998,13 +998,14 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
   if (Number.isSafeInteger(me?.account_id) && me.account_id >= 0) {
     options?.onHouseholdIdentity?.(String(me.account_id));
   }
-  // The remaining reads do not depend on each other, so they run in
+  // Other than the ordered transaction reads below, the remaining reads run in
   // parallel under a small concurrency cap (LIVE_READ_CONCURRENCY). Each read
   // makes exactly the requests it made when run in sequence: pagination stays
   // sequential within a read, and manual_accounts still falls back to /assets
   // only after its own 404. Fail-closed is unchanged: the first required
   // read to fail aborts every read still in flight, and the fetch rejects with
   // the earliest-listed genuine failure. An outer abort cancels everything.
+  let datedTransactionsRead;
   const reads = await liveParallelReads([
     ['plaidBalances', signal => tryGetJson(new URL(`${base}/plaid_accounts`), token, { ...options, signal })],
     ['manualBalances', async signal => {
@@ -1024,28 +1025,56 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
     // evidence, a tag named for a household member assigns the personal
     // owner), so a tags failure must reject the whole fetch (ATLAS-067 tags).
     ['tags', signal => httpsGetJson(new URL(`${base}/tags`), token, { ...options, signal })],
-    ['transactions', signal => fetchLunchMoneyTransactionsPaged(txUrl, token, { ...options, signal })],
-    ['pending', signal => fetchLunchMoneyTransactionsPaged(lunchMoneyPendingUniverseUrl(base), token, { ...options, signal })],
+    ['transactions', signal => {
+      datedTransactionsRead = fetchLunchMoneyTransactionsPaged(txUrl, token, { ...options, signal });
+      return datedTransactionsRead;
+    }],
     ['recurring', signal => fetchRecurringEvidence(token, txUrl, base, { ...options, signal })],
     ['budgets', signal => fetchBudgetEvidence(token, base, now, { ...options, signal })],
     ...(options && options.amountHistory === true
       ? [['amountHistory', signal => fetchAmountHistory(token, now, base, { ...options, signal })]] : []),
+    ['pending', async signal => {
+      // Rule 17, #1748: absence has to follow the dated view that still
+      // contains the authorization. An overlapping read can miss a new row.
+      await datedTransactionsRead;
+      if (signal.aborted) fail('Live refresh cancelled.');
+      return fetchLunchMoneyTransactionsPaged(lunchMoneyPendingUniverseUrl(base), token, { ...options, signal });
+    }],
   ], options && options.signal);
   const plaid = reads.plaidBalances, manuals = reads.manualBalances;
   const categoriesPayload = reads.categories, tagsPayload = reads.tags;
   const txPage = reads.transactions, pendingPage = reads.pending;
   const recurringItems = reads.recurring, lunchMoneyBudgets = reads.budgets;
   const amountHistory = reads.amountHistory;
+  const activePendingIds = new Set();
+  const activePlaidIds = new Set();
+  const pendingUniverseIdentified = pendingPage.complete === true && pendingPage.transactions.every(tx => {
+    if (tx?.is_pending !== true || !isTrustworthyTransactionId(tx.id) || activePendingIds.has(String(tx.id))) return false;
+    activePendingIds.add(String(tx.id));
+    const plaidId = plaidTransactionIdFromRaw(tx);
+    if (plaidId) activePlaidIds.add(plaidId);
+    return true;
+  });
+  const transactions = mergeTransactionsById(txPage.transactions, pendingPage.transactions).map(tx => {
+    if (!tx || typeof tx !== 'object' || Array.isArray(tx)) return tx;
+    const absent = txPage.complete === true && pendingUniverseIdentified && tx.is_pending === true
+      && isTrustworthyTransactionId(tx.id) && !activePendingIds.has(String(tx.id))
+      && !activePlaidIds.has(plaidTransactionIdFromRaw(tx));
+    if (!absent && !Object.hasOwn(tx, 'atlasPendingAbsentAt')) return tx;
+    // Only the acquisition can write this private evidence; the provider's
+    // transaction cannot assert its own absence from a later read.
+    const stamped = { ...tx };
+    delete stamped.atlasPendingAbsentAt;
+    if (absent) stamped.atlasPendingAbsentAt = now;
+    return stamped;
+  });
   return {
     provider: 'lunchmoney',
     fetchedAt: now,
     accounts: accountsFromLivePayloads(plaid, manuals),
     categories: (categoriesPayload && (categoriesPayload.categories || categoriesPayload)) || [],
     tags: (tagsPayload && (tagsPayload.tags || tagsPayload)) || [],
-    transactions: mergeTransactionsById(
-      txPage.transactions,
-      pendingPage.transactions
-    ),
+    transactions,
     transactionWindow: {
       startDate: txUrl.startDate,
       endDate: txUrl.endDate,
@@ -5552,6 +5581,9 @@ function observeCore(input, capture) {
     identityRules,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
   });
+  const absentPendingIds = new Set((input.payload.transactions || [])
+    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === normalized.fetchedAt)
+    .map(tx => String(tx.id)));
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
     accountMap: mapDoc,
     transactionsPresent: normalized.transactionsPresent,
@@ -5571,6 +5603,7 @@ function observeCore(input, capture) {
     onCoverageDiagnostic: input.onCoverageDiagnostic,
     provedPayerReceipts: input.provedPayerReceipts,
     retainedBillOverlaps: hitGroups.retainedBillOverlaps,
+    absentPendingIds,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
@@ -7882,11 +7915,12 @@ function droppedRowInCoverage(date, window) {
   return true;
 }
 
-// Rule 17, OD-073 rank 3. This fallback handles ordinary household-cash
-// purchases across dates. The existing same-day and native evidence keeps
-// its own rules. Raw descriptions and IDs stay here.
+// Rule 17, OD-073 rank 3. The dated household-cash fallback also serves
+// #1748, where both copies have the same Savings tag and the later pending
+// read proves the authorization is gone. The tag scopes the affected rows.
+// The existing same-day and native paths keep their own rules.
 const CASH_PURCHASE_REPLACEMENT_DAYS = 3;
-function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCoverage, asOf, linkHits }) {
+function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCoverage, asOf, linkHits, absentPendingIds }) {
   const days = CASH_PURCHASE_REPLACEMENT_DAYS * 86400000;
   const complete = postedWindowIsComplete(window) && pendingCoverageIsComplete(pendingCoverage)
     && dateOnly(window.endDate) >= asOf;
@@ -7898,12 +7932,16 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
     if (row.amount <= 0 || row.currency !== 'cad' || !row.atlasAccountId
         || !raw.providerAccountId || !savingsLinkDate(row.date) || row.date > asOf) continue;
     const cls = Forecast.classifyCurrentPeriodTransaction(row, plan, { packet });
-    const ordinary = cls.householdSpending === true && ['spend', 'unclassified'].includes(cls.kind)
+    const hits = linkHits.get(row.id) || [];
+    const tag = hits.length === 1 && Object.hasOwn(hits[0], 'tagId') ? hits[0].ref : null;
+    const cashPurchase = cls.householdSpending === true && ['spend', 'unclassified'].includes(cls.kind)
       && !row.representedBill && !row.nearDueBillCandidate && !row.linkedBillMisfit && !row.pendingBillCopy
       && !row.provedPayerReceipt && !row.cardPaymentIdentity && !row.internalTransferIdentity
       && !row.outgoingETransferIdentity && !row.cashWithdrawalIdentity && !row.excludeFromTotals && !row.excludeFromBudget
-      && row.isGroup !== true && row.parentId == null && !raw.splitIdentity && !linkHits.get(row.id)?.length;
-    const retail = ordinary && cls.categoryId !== 'fuel' && !row.confirmedFuel && !row.fuelEvidence;
+      && row.isGroup !== true && row.parentId == null && !raw.splitIdentity;
+    const ordinary = cashPurchase && !hits.length;
+    const tagged = cashPurchase && tag != null;
+    const retail = (ordinary || tagged) && cls.categoryId !== 'fuel' && !row.confirmedFuel && !row.fuelEvidence;
     if (ordinary && row.pending && row.pendingPostedAmbiguous) {
       for (const [posted, other] of rows) {
         if (!posted.pending && posted.pendingPostedAmbiguous && posted.date !== row.date
@@ -7922,7 +7960,7 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
     const group = buckets.get(key) || [];
     const reliable = retail && row.id != null && idCounts.get(row.id) === 1 && !row.coverageCurrencyConflict
       && !row.pendingPostedAmbiguous && !row.contradictoryEvidence;
-    group.push({ row, raw, at: Date.parse(row.date + 'T00:00:00Z'), reliable,
+    group.push({ row, raw, tag, at: Date.parse(row.date + 'T00:00:00Z'), reliable,
       sameDayDuplicate: row.pendingPostedDuplicate === true });
     buckets.set(key, group);
   }
@@ -7931,8 +7969,9 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
     for (const pending of group) {
       if (!pending.reliable || !pending.row.pending || pending.row.savingsPostingEvidence !== 'pending'
           || pending.row.pendingTreatment !== 'unresolved') continue;
+      if (pending.tag != null && !absentPendingIds?.has(pending.raw.providerTransactionId)) continue;
       const within = group.filter(other => other.at >= pending.at && other.at - pending.at <= days);
-      const posted = within.filter(other => other.reliable && !other.row.pending
+      const posted = within.filter(other => other.reliable && other.tag === pending.tag && !other.row.pending
         && other.row.savingsPostingEvidence === 'posted' && other.row.pendingTreatment === 'confirmed-settled'
         && other.raw.pendingTransactionId == null && !plaidPendingTransactionIdOf(other.raw)
         && !plaidFieldsFromMetadata(other.raw.plaidMetadata, ['pending_transaction_id', 'pendingTransactionId'])
@@ -7944,6 +7983,7 @@ function qualifyCashPurchaseReplacements(rows, plan, packet, { window, pendingCo
       if (!complete || !dateOnly(window.startDate) || pending.row.date < dateOnly(window.startDate)
           || within.length !== 2 || posted.length !== 1 || competitors.length
           || pending.sameDayDuplicate || posted[0].sameDayDuplicate) {
+        if (pending.tag != null) continue;
         pending.row.cashPurchaseReplacement = 'unresolved';
         pending.row.pendingPostedDuplicate = false;
         // Keep the hold conservative when the cross-date case also contains
@@ -8595,6 +8635,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const classifyPacket = { transactions: txs, representedActuals };
   qualifyCashPurchaseReplacements(cashPurchaseRawRows, opts.plan, classifyPacket, {
     window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
+    absentPendingIds: transactionCoverage === 'complete' ? opts.absentPendingIds : null,
   });
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
