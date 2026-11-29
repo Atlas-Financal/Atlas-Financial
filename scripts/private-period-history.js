@@ -421,9 +421,8 @@ function capture(input, { now = () => new Date() } = {}) {
   const payload = capturePayload(clean.payload);
   const fetchedAt = instant(payload.fetchedAt);
   if (fetchedAt > capturedAt) fail('history-source-time-invalid');
-  // A close is judged fresh against its own closing day (the end of the
-  // period it records), not the fetch day: balances dated that day are
-  // current for the close; an account dated before it still withholds.
+  // Keep the closing edge explicit. The live previous-day qualification can
+  // supply a new close only when that reading is dated to this exact edge.
   const closingCycle = ['closing', 'actual-correction'].includes(kind) && clean.periodStart
     ? Forecast.spendingCycle(clean.data.plan, date(clean.periodStart)) : null;
   const evidenceInput = { data: clean.data, payload, accountMap: clean.accountMap, identity: clean.identity, periods: clean.periods,
@@ -438,7 +437,8 @@ function capture(input, { now = () => new Date() } = {}) {
     // Rebuild the served receipt linkage for this capture. The archive retains
     // the resulting sanitized evidence; the process-local receipt keys stay out.
     refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
-      ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) });
+      ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
+    { previousDayClosing: kind === 'closing' });
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
     // The bill sheet's payment series is a page view, never period history:
     // a captured close keeps no per-bill payment rows (Dale, 2026-11-18).
@@ -516,7 +516,7 @@ function latestClosedPeriod(clean) {
   // The named period is the most recent one that has fully ended; earlier
   // missed periods are not backfilled by this seam and stay not-captured.
   const payload = capturePayload(clean.payload);
-  let refreshed, asOf;
+  let refreshed, asOf, priorCycle;
   try {
     Observer.assertLiveMap(clean.accountMap, { data: clean.data });
     // The candidate close (the cycle ending before the fetch day's cycle) is
@@ -524,13 +524,17 @@ function latestClosedPeriod(clean) {
     // then re-checks against the exact selected period.
     const fetchDay = Forecast.financialDate(payload.fetchedAt);
     const fetchCycle = fetchDay ? Forecast.spendingCycle(clean.data.plan, fetchDay) : null;
-    const priorCycle = fetchCycle && fetchCycle.start ? Forecast.spendingCycle(clean.data.plan, dayBefore(fetchCycle.start)) : null;
+    priorCycle = fetchCycle && fetchCycle.start ? Forecast.spendingCycle(clean.data.plan, dayBefore(fetchCycle.start)) : null;
     refreshed = Live.fromObservation({ data: clean.data, payload, accountMap: clean.accountMap,
       identity: clean.identity, periods: clean.periods,
       priorPostedBillReceipts: clean.priorPostedBillReceipts,
-      ...(priorCycle && priorCycle.end ? { closingDay: date(priorCycle.end) } : {}) });
+      ...(priorCycle && priorCycle.end ? { closingDay: date(priorCycle.end) } : {}) },
+    { previousDayClosing: true });
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
   } catch (_) { fail('history-forecast-capture-failed'); }
+  // At the first post-rollover read, a qualified closing-day balance is
+  // already in the period being closed. Walking back from it skips a cycle.
+  if (priorCycle && asOf === priorCycle.end) return { start: date(priorCycle.start), end: date(priorCycle.end) };
   const current = Forecast.spendingCycle(refreshed.data.plan, asOf);
   if (!current || !current.start) fail('history-closing-period-unavailable');
   const previous = Forecast.spendingCycle(refreshed.data.plan, dayBefore(current.start));
