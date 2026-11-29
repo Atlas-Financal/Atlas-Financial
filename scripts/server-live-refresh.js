@@ -273,6 +273,10 @@ if (!isMainThread) {
     }));
     return { accountMap: map, categoryMapping: categories };
   }
+  function unresolvedIncomeHold(data) {
+    return ObservationMemory.planWithheld(data)
+      && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
+  }
   function retainedDisplay(canonical, env, accountId, attempt, persist = true, preferClear = true) {
     try {
       // Lead ruling: the normal production provider environment is assumed
@@ -296,7 +300,11 @@ if (!isMainThread) {
       if (attempt && persist) observations.noteAttempt(context, attempt);
       const receipt = attempt || retained.attempt || { source: null, qualified: false,
         checkedAt: null, attemptedAt: null, reason: 'current-observation-unavailable' };
-      const display = require('./live-plan').withLatestCompleteRefresh(retained, receipt);
+      // OD-045 and #1713: the unresolved deposit limits trust in the clear
+      // picture. Its amounts and source evidence remain the older publication.
+      const estimated = !ObservationMemory.planWithheld(retained.data)
+        && (attempt?.incomeHold === true || unresolvedIncomeHold(newest?.data));
+      const display = require('./live-plan').withLatestCompleteRefresh(retained, receipt, estimated);
       const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display);
       const data = observations.withLastKnownSavingsDisplay(context, retained.householdAccountId, retained.checkedAt, withCards);
       return { data, check: data.liveOverlay.retainedRefresh.attempt,
@@ -790,6 +798,7 @@ if (!isMainThread) {
         // provider check.
         if (result?.data && completeDisplay && ObservationMemory.displayWithheld(result.data)) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
+          if (unresolvedIncomeHold(result.data)) attempt.incomeHold = true;
           if (job.evidence) attempt.source = null;
           const clear = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt, false);
           if (clear && !ObservationMemory.displayWithheld(clear.data)) {
