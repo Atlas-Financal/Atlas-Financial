@@ -52,10 +52,10 @@
   // A bill: its published amount, and a green check only when its payment is confirmed (billHistory paidConfirmed: posted,
   // exactly the plan; owner, Dale 2026-11-20 on #1465, 7046237901; no Paid or Not paid word, nothing otherwise). An unpaid bill also shows its scheduled date and planned paying account, each
   // alone with no label word (owner, 2026-11-20: no explanatory text). A paid bill shows neither: next to the check they
-  // would read as when and from where it was paid, which they are not (bill.date is the schedule, payerLabel the plan;
-  // Atlas on #1444). The observed payment fields (postedOn, paidFromLabel) are never read here.
+  // would read as when and from where it was paid (bill.date is the schedule, payerLabel the plan; Atlas on #1444).
+  // The active bill's confirmed posting uses the transaction date from the existing BillDetail evidence.
   //
-  // Its amounts come from Forecast's billHistory (#1446; lead ruling, 2026-11-20): every published occurrence of the bill,
+  // The headline and earlier amounts come from Forecast's billHistory (#1446; lead ruling, 2026-11-20): every published occurrence,
   // newest first, each { date, amount, amountBasis, trust, paidState } with its amount and trust together. The headline is
   // this occurrence's entry (same date); with no entry, or an unpublished amount, it is a dash, never bill.amount and never
   // $0. Below it, the bill's past occurrences: those dated before this one and on or before Forecast's observation date
@@ -102,10 +102,16 @@
     const { list, identity, keyed, match, entry, amount: headAmount } = billHeadline(bill);
     const asOf = ctx && ctx.data && ctx.data.meta && typeof ctx.data.meta.asOf === 'string' ? ctx.data.meta.asOf : null;
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
+    const linked = kicker === 'Bill' && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
+      ? window.BillDetail?.evidence?.(bill, ctx.data)?.payments || [] : [];
+    const history = linked.filter(payment => !payment.pending).map(payment => ({
+      date: payment.date, amount: payment.amount, amountBasis: 'posted-actual',
+      trust: entry.trust, paidState: 'paid', paidConfirmed: true,
+    })).concat(earlier);
     return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
       + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`
       + (paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || ''))
-      + (earlier.length ? '<ul class="stack-sheet-hist">' + earlier.map(e => {
+      + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);
         return '<li>' + `<span class="stack-sheet-txd">${esc(date(e.date))}</span>`
           + `<span class="stack-sheet-txa stack-n${amount === null ? '' : est(e.trust, v)}">${amountHtml(amount)}</span>`

@@ -1,0 +1,86 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { capturePages } = require('../../scripts/figures-page-capture');
+const H = require('../acceptance/harness');
+const { walk } = require('../lib/served-visibility');
+
+const ROOT = path.join(__dirname, '..', '..');
+const billId = 'invented-utility';
+const dueOn = '2026-10-12';
+const postedOn = '2026-10-13';
+
+function billPaymentObservation(state = 'posted') {
+  H.resetCaptures();
+  const w = H.baseWorld('2026-10-14');
+  const bill = { id: billId, label: 'Invented utility', payee: 'Invented utility company',
+    amount: 71, frequency: 'monthly', day: 12, confidence: 'confirmed',
+    rule: { postingDateRule: 'due-or-up-to-two-days-after' } };
+  const debit = (date, amount, extra) => H.lm({ date, amount, category: 'Utilities',
+    account: 'chequing-a', payee: bill.payee, ...extra });
+  const pending = state === 'pending';
+  w.bills = [bill];
+  w.transactions = [
+    H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+    debit('2026-09-12', 61, { notes: 'bill verified' }),
+    debit(pending ? dueOn : postedOn, 71, state === 'unlinked' ? { payee: 'Invented independent merchant' } : { pending }),
+  ];
+  w.amountHistory = { transactions: w.transactions };
+  const observation = H.dataOf(w);
+  assert.ifError(observation.error);
+  assert.equal(observation.data.liveOverlay.applied, true);
+  return observation;
+}
+
+function captureBillSheets(data) {
+  const page = capturePages(data, [], ROOT, { recordHtml: true });
+  assert.deepEqual(page.runs[0].loadErrors, []);
+  assert.ok(page.stack?.states.length, 'Stack page renderers have periods to show');
+  return (period, due = dueOn) => {
+    const state = page.stack.states.find(row => row.id === 'stack:' + period);
+    assert.equal(state?.blocks.sheet, 'ok');
+    const sheet = state.html.sheets[`bill:${billId}@${due}`];
+    assert.ok(sheet, 'the selected occurrence has a Stack sheet');
+    return sheet;
+  };
+}
+
+function historyText(sheet) {
+  return Array.from(sheet.matchAll(/<li>([\s\S]*?)<\/li>/g), row => walk(row[1]).text);
+}
+
+function proveCurrentBillPayment() {
+  const { data, packet } = billPaymentObservation();
+  const link = packet.representedActuals.find(row => row.id === billId && row.date === dueOn);
+  assert.ok(link?.transactionId, 'the incumbent observer ties the late debit to the bill');
+  assert.deepEqual([link.postedOn, link.actual], [postedOn, 71]);
+  const debit = packet.transactions.find(row => row.id === link.transactionId);
+  assert.deepEqual([debit.date, debit.amount, debit.atlasAccountId, debit.pending], [postedOn, 71, 'chequing-a', false]);
+
+  const sheetFor = captureBillSheets(data);
+  const current = sheetFor('2026-10-09');
+  assert.match(current, /stack-sheet-big[^>]*>\$71<\/div><span class="stack-sheet-check"/,
+    'the current amount and paid check stay in the existing headline');
+  assert.deepEqual(historyText(current).slice(0, 2), ['Oct 13 | $71 | ✓', 'Sep 12 | $61 | ✓'],
+    'the tied debit appears at its actual posted date ahead of the earlier payment');
+  assert.equal(historyText(current).filter(row => row.startsWith('Oct 13 | ')).length, 1);
+  assert.doesNotMatch(current, /Invented utility company|tx-\d+/, 'the sheet prints the existing date and amount fields');
+
+  const prior = sheetFor('2026-09-11', '2026-09-12');
+  assert.match(prior, /stack-sheet-big[^>]*>\$61<\/div>/, 'the historical headline keeps its own amount');
+  assert.ok(historyText(prior).every(row => !/^Oct 13|^Sep 12/.test(row)), 'the historical list keeps its original cutoff');
+
+  for (const state of ['pending', 'unlinked']) {
+    const control = captureBillSheets(billPaymentObservation(state).data)('2026-10-09');
+    assert.ok(historyText(control).includes('Sep 12 | $61 | ✓'), state + ': prior payment remains visible');
+    assert.ok(historyText(control).every(row => !/^Oct (?:12|13) \|/.test(row)), state + ': no current posted payment');
+  }
+}
+
+module.exports = { billId, dueOn, postedOn, billPaymentObservation, proveCurrentBillPayment };
+
+if (require.main === module) {
+  proveCurrentBillPayment();
+  console.log('Stack bill sheet shows the tied current posting and preserves the existing details.');
+}
