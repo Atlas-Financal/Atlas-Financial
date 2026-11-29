@@ -165,6 +165,22 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
         'figures'
       );
     }
+    // #1705: the right account, the right name and exactly the bill's amount, posted one or two days off its due
+    // date. Expected from the journal alone: the bill is paid (checked, nothing remaining). The status is the
+    // defect; the debit is not counted as Other spending, so no total moves (audit part 3 item 2).
+    if (n.startsWith('bill-due-') && debits.length === 1 && debit.key === 'bills' && amount === t.bill
+      && debit.payee === 'Invented kiln' && debit.when !== 3) {
+      const bill = v.bills.find((b) => b.id === 'kiln' && b.date === date(3));
+      if (bill && !bill.checked && bill.remaining === t.bill && !inOther(debit.id))
+        finding(
+          'bill-off-day',
+          'bill paid off its due date shows unpaid',
+          { checked: true, remaining: 0 },
+          { checked: false, remaining: bill.remaining },
+          'bill-off-day',
+          'lists'
+        );
+    }
     const sub = n === 'subscription-paypal';
     if (
       (['bill-renamed', 'bill-weekly', 'bill-above'].includes(n) || sub) &&

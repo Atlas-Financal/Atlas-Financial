@@ -564,15 +564,15 @@ console.log('=== 9. Overlay-stripped TFR flags still pair; merchant text is gone
     pendingCoverage: {
       complete: true, basis: O.PENDING_COVERAGE_BASIS, hasMore: false, truncated: false,
     },
-    collapsedTransactions: [
+    transactions: [
       {
-        date: PAYDAY, amount: BILLS_TO_SAVINGS, pending: false,
+        date: PAYDAY, amount: BILLS_TO_SAVINGS, pending: false, currency: 'cad', savingsPostingEvidence: 'posted',
         categoryLabel: 'Payment, Transfer', excludeFromTotals: true, kind: 'transfer',
         payee: 'UV111 TFR-TO SAVE01', originalName: 'UV111 TFR-TO SAVE01',
         providerAccountId: '1001', providerTransactionId: 'ov-bills-sav-out',
       },
       {
-        date: PAYDAY, amount: -BILLS_TO_SAVINGS, pending: false,
+        date: PAYDAY, amount: -BILLS_TO_SAVINGS, pending: false, currency: 'cad', savingsPostingEvidence: 'posted',
         categoryLabel: 'Payment, Transfer', excludeFromTotals: true, kind: 'transfer',
         payee: 'UV111 TFR-FR BILLSA', originalName: 'UV111 TFR-FR BILLSA',
         providerAccountId: '1003', providerTransactionId: 'ov-bills-sav-in',

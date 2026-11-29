@@ -319,6 +319,9 @@ for(const [spent,opts] of [[137.26,{}],[618.73,{}],[1034.19,{}],[814.63,{}],
   const currentAdvice=stripPaydaySchedule(stripUnconfirmedBills(clone(F.recommend(x.plan,x.date,args))).advice).advice;
   const baselineAdvice=baselineModule.exports.recommend(x.plan,x.date,args);
   stripS1Sweep(currentAdvice,baselineAdvice);
+  // Prove the Stack-only hold while the deposit status and business days
+  // are still available as evidence for the frozen comparison.
+  require('./forecast-authorized-additions').withoutStackSummary(currentAdvice);
   // The fixture's current-period paycheque has no posted deposit: validated, then the held rows' two fields
   // and the three trust words of exactly those periods are left out on both sides (amounts still compare).
   const missing=stripMissingDeposit(currentAdvice);

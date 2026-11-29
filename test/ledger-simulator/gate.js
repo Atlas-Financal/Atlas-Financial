@@ -29,6 +29,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { signature } = require('./signature');
+const { discoverGateCases, runGateCases } = require('./gate-cases');
 
 const DEFAULT_LEDGER = path.join(__dirname, 'known-failures.json');
 const STATUSES = ['open-pr', 'backlog', 'parked', 'unplaced'];
@@ -249,10 +250,12 @@ async function main(argv) {
   } else {
     const sim = require('./run');
     assert.equal(ledger.run.mode, 'advisory', 'the in-process gate runs the fixed advisory sample');
+    const cases = discoverGateCases();
+    await runGateCases(cases['before-sample']);
     report = await sim.run({ ...sim.options(['--advisory']), tolerateMissingConsensus: true });
     if (opts.output) fs.writeFileSync(opts.output, JSON.stringify(report, null, 2) + '\n');
     validateReport(report, ledger, { checkIdentity: true });
-    await require('./shortfall-served-budget').proveShortfallServedBudget();
+    await runGateCases(cases['after-report-validation']);
   }
   const verdict = judge(report, ledger);
   if (opts.verdict) fs.writeFileSync(opts.verdict, JSON.stringify(verdict, null, 2) + '\n');

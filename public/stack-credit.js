@@ -132,13 +132,24 @@
   // estimated, $X" when soft. The visible text stays the number alone; role="img" makes the name the one announcement.
   const balanceAttrs = (line, soft) => `role="img" aria-label="Last balance${soft ? ', estimated,' : ''} ${esc(money(amountOf(line.balance)))}"`;
 
-  function lineHtml(line, view) {
+  function readingDateHtml(line, ctx) {
+    const financialDate = ctx.Forecast?.financialDate;
+    if (line.id === 'heloc' || typeof financialDate !== 'function' || typeof fmtDate !== 'function') return '';
+    const asOf = financialDate(ctx.data.meta?.asOf);
+    const activityDay = financialDate(line.activityObservedAt);
+    const readingDay = activityDay || (amountOf(line.balance) != null && financialDate(line.balance.asOf));
+    return readingDay && asOf && readingDay < asOf
+      ? `<small><time datetime="${esc(readingDay)}" data-stack-credit-as-of>as of ${esc(fmtDate(readingDay))}</time></small>` : '';
+  }
+
+  function lineHtml(line, view, ctx) {
     const r = readLine(line, view);
     const tick = r.ok ? ` is-on${r.tickSoft}" role="img" aria-label="Minimum covered${r.tickSoft ? ', estimated' : ''}"` : '"';
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
       + `<span class="stack-credit-tick${tick}>${TICK}</span>`
       + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
       + (balanceShown(line) ? `<small class="stack-credit-bal stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line, est(view, trustOf(line.balance)))}>${esc(money(amountOf(line.balance)))}</small>` : '')
+      + readingDateHtml(line, ctx)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
       + `<span class="stack-credit-fig stack-n">${figureHtml(r)}</span>`
@@ -146,7 +157,7 @@
   }
 
   let open = false;
-  function cardHtml(reading) {
+  function cardHtml(reading, ctx) {
     const t = reading.totals, view = reading.view;
     // OD-052 (Dale, 2026-11-25: "it should be [total paid back]/[sum of the card targets]"): both sides are Forecast's
     // published totals over exactly the rows listed below, the HELOC included, never added up here: totals.paidBack over
@@ -174,7 +185,7 @@
       + ((paid != null && target != null && bar(paid, target, 'stack-credit-bar'))
         || '<span class="stack-credit-bar" aria-hidden="true"><i style="width:0%"></i></span>')
       + `<div class="stack-credit-exp"${open ? '' : ' inert'}><div><ul class="stack-credit-list">`
-      + reading.lines.map(line => lineHtml(line, view)).join('') + '</ul></div></div></section>';
+      + reading.lines.map(line => lineHtml(line, view, ctx)).join('') + '</ul></div></div></section>';
   }
 
   // The sheet's view of one line (stack-sheet.js asks for it with its own helpers): the same "X / target" figure as the
@@ -250,7 +261,7 @@
   let listening = null;
   window.StackBlocks.register('credit', (container, ctx) => {
     const reading = read(ctx);
-    container.innerHTML = reading ? cardHtml(reading) : '';
+    container.innerHTML = reading ? cardHtml(reading, ctx) : '';
     if (listening !== container && container.addEventListener) {
       listening = container;
       container.addEventListener('click', event => {

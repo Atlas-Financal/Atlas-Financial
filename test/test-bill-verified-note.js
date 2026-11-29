@@ -62,10 +62,11 @@ const cards = (() => {
 // An invented 90 monthly hydro bill due on the 12th; as of 2026-10-14. September paid 90 (posted). October's payment varies.
 const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' };
 const pay = (date, amount, extra = {}) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', ...extra });
-function observe(october, { september = pay('2026-09-12', 90), packet = p => p } = {}) {
+function observe(october, { september = pay('2026-09-12', 90), tags = [], packet = p => p } = {}) {
   const w = H.baseWorld();
   w.bills = [HYDRO];
   w.transactions = [september, ...october];
+  w.tags = tags;
   const o = H.observe(w);
   if (o.error) throw o.error;
   return { w, plan: o.plan, packet: packet(JSON.parse(JSON.stringify(o.packet))) };
@@ -180,7 +181,51 @@ console.log('3. What verifies nothing');
     'the packet carries the boolean, never the note text');
 }
 
-console.log('4. Mutants are caught');
+console.log('4. Receipt verification by the exact payment tag (OD-067)');
+{
+  const tagged = pay('2026-10-12', 40, { tagIds: [701] });
+  const tags = [{ id: 701, name: NOTE }];
+  const named = pay('2026-10-12', 40, { tags: [NOTE] });
+  const byId = october(run([tagged], { tags }));
+  const byName = october(run([named]));
+  const byNote = october(run([pay('2026-10-12', 40, { notes: NOTE })]));
+  ok([byId, byName].every(result => result.evidence === 'posted-verified' && result.counted === 40
+    && result.cardCheck && result.paidConfirmed === true && result.bad === byNote.bad),
+  'the exact inline tag and the catalog-resolved tag confirm the same posted deduction as the note');
+  const { packet } = observe([tagged], { tags });
+  ok(packet.transactions.some(tx => tx.billVerifiedNote === true)
+    && !packet.transactions.some(tx => Object.hasOwn(tx, 'tagIds') || Object.hasOwn(tx, 'tags'))
+    && !JSON.stringify(packet).includes(NOTE), 'the observer publishes the verification bit without tag identity');
+
+  for (const name of ['Bill verified', 'bill verified - checked', ' bill verified', 'bill verified ']) {
+    const result = october(run([pay('2026-10-12', 40, { tags: [name] })]));
+    ok(result.evidence === 'posted-differs' && result.counted === 90 && !result.cardCheck,
+      'a near-match tag leaves the differing payment unverified');
+  }
+  const missingCatalog = october(run([tagged]));
+  ok(missingCatalog.evidence === 'posted-differs' && !missingCatalog.cardCheck,
+    'an unresolved tag ID supplies no verification');
+
+  const pendingTag = pay('2026-10-12', 40, { pending: true, tags: [NOTE] });
+  const unknownPosting = { ...named };
+  delete unknownPosting.is_pending;
+  delete unknownPosting.status;
+  const credit = pay('2026-10-12', -40, { tags: [NOTE] });
+  for (const [row, label] of [[pendingTag, 'pending debit'], [unknownPosting, 'unknown posting'], [credit, 'credit']]) {
+    const result = observe([row]);
+    ok(!result.packet.transactions.some(tx => tx.billVerifiedNote), 'the exact tag cannot verify a ' + label);
+  }
+  const withdrawn = october(run([pay('2026-10-12', 40, { notes: 'bill verified\nbill not verified', tags: [NOTE] })]));
+  ok(withdrawn.evidence === 'posted-differs' && withdrawn.counted === 90 && !withdrawn.cardCheck,
+    'an explicit note withdrawal still wins when the tag is present');
+  const otherOccurrence = october(run([pay('2026-10-12', 40)], {
+    september: pay('2026-09-12', 90, { tags: [NOTE] }),
+  }));
+  ok(otherOccurrence.evidence === 'posted-differs' && otherOccurrence.counted === 90 && !otherOccurrence.cardCheck,
+    'the tag on another posted occurrence does not verify the current payment');
+}
+
+console.log('5. Mutants are caught');
 {
   const noCount = compile(swap(SOURCE, '    if (actual != null && billPaymentVerified(row, asOf, opts)) return actual;\n', '', 'count'), 'no-count');
   const m1 = october(run([pay('2026-10-12', 40, { notes: NOTE })], {}, noCount));
