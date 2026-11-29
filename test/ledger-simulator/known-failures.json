@@ -143,25 +143,6 @@
       }
     },
     {
-      "id": "line-of-credit-held-twice",
-      "invariant": "figures",
-      "cause": "line-payment",
-      "figure": "line minimum and held outflows",
-      "habit": "line-payment",
-      "effect": "figures",
-      "rootCause": "Consensus 2. A line-of-credit payment is deducted twice: once through the line minimum in the bill load and again as a held transfer outflow.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "line-payment",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1679 Count a HELOC payment once in Budget"
-      }
-    },
-    {
       "id": "equal-card-payments",
       "invariant": "figures",
       "cause": "equal-card",
