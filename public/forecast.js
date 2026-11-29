@@ -2642,10 +2642,13 @@
       if (!(cents > 0)) continue;
       out.cents += cents;
       out.count += 1;
-      // OD-072 takes only this subset of the existing hold into Stack Surplus.
-      // The held reader has already excluded transfers and payments with an owner.
+      // #1758 extends OD-072 to posted generic transfer debits the same reader
+      // holds without a proved other side. A disputed minimum keeps its own
+      // treatment. The held reader has already excluded proved transfers and
+      // payments with an owner.
+      const unprovedTransfer = cls.reason === 'transfer-debit-unproven' && cls.cardMinimumDisagreement !== true;
       if (tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.currency?.toLowerCase() === 'cad'
-          && (tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true)) {
+          && (tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true || unprovedTransfer)) {
         out.unexplainedPostedCashCents += cents;
       }
       if (!Number.isSafeInteger(out.cents)) return null;
@@ -14512,8 +14515,8 @@
   }
   // "Surplus after deductions": Income − Bills (other) − Budget (the Household
   // budget hold) − Mortgage − Credit (the card minimums), less savings-item
-  // spending and the qualifying unexplained posted e-transfers and withdrawals
-  // (OD-072). The remaining held outflows and manual card payments beyond the
+  // spending and qualifying unexplained posted cash debits (OD-072, #1758).
+  // The remaining held outflows and manual card payments beyond the
   // minimum stay exclusive to Balance After Deductions. Withheld whenever
   // any term it sums is withheld, or Balance After Deductions (whose published
   // terms carry the item spending) is. Shape, shared with the other
