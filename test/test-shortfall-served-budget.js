@@ -7,7 +7,7 @@
 // mounts' contents; it proves which mounts the served page hides, and checks only what is shown.
 //
 //   1. What `/` serves: `server.js` sends `public/index.html` with one build-label replacement. A small tag walker
-//      (written here, not the page's code) reads which mounts sit under a `hidden` element there, and no page
+//      (test/lib/served-visibility.js, not the page's code) reads which mounts sit under a `hidden` element there, and no page
 //      script un-hides the two hidden roots.
 //   2. What is shown: the real Budget page scripts render the invented shortfall worlds through the repository's
 //      page capture (`scripts/figures-page-capture.js`). The same walker drops every subtree a `hidden` attribute
@@ -33,43 +33,8 @@ let checks = 0;
 const ok = (value, label) => { assert.ok(value, label); checks++; };
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
 
-// ---- an independent tag walker -------------------------------------------------------------------------------
-// Enough for the repository's own generated and static markup: elements, void elements, comments, text. Content of
-// <script>, <style> and <template> is skipped. An element whose own attributes carry `hidden` (the boolean
-// attribute, not aria-hidden or a data-* name) hides itself and everything inside it.
-const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
-const RAW = new Set(['script', 'style', 'template']);
-const hasHidden = attrs => /(?:^|\s)hidden(?=[\s=/>]|$)/i.test(attrs);
-const idOf = attrs => { const m = /(?:^|\s)id\s*=\s*"([^"]*)"/i.exec(attrs); return m ? m[1] : null; };
-const decode = text => text.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-  .replace(/&#39;/g, "'").replace(/&#x27;/g, "'").replace(/&minus;/g, '−').replace(/&amp;/g, '&');
-function walk(html) {
-  const stack = [], ids = new Map(), shown = [];
-  const token = /<!--[\s\S]*?-->|<\/([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>|([^<]+)|</g;
-  let m;
-  while ((m = token.exec(html))) {
-    if (m[1]) {
-      const name = m[1].toLowerCase();
-      for (let i = stack.length - 1; i >= 0; i--) if (stack[i].name === name) { stack.length = i; break; }
-    } else if (m[2]) {
-      const name = m[2].toLowerCase(), attrs = m[3] || '';
-      const self = hasHidden(attrs), under = stack.some(row => row.hidden);
-      const id = idOf(attrs);
-      if (id) ids.set(id, { hidden: self || under, self, attrs });
-      if (RAW.has(name)) {
-        const end = new RegExp('</' + name + '\\s*>', 'ig');
-        end.lastIndex = token.lastIndex;
-        const close = end.exec(html);
-        token.lastIndex = close ? end.lastIndex : html.length;
-        continue;
-      }
-      if (!VOID.has(name) && !/\/\s*$/.test(attrs)) stack.push({ name, hidden: self });
-    } else if (m[4] != null) {
-      if (!stack.some(row => row.hidden) && m[4].trim()) shown.push(decode(m[4]).replace(/\s+/g, ' ').trim());
-    }
-  }
-  return { ids, text: shown.join(' | ') };
-}
+// ---- the independent tag walker (test/lib/served-visibility.js) ------------------------------------------------
+const { walk, servedBudget, DIAGNOSTIC_MOUNTS: DIAGNOSTIC, money } = require('./lib/served-visibility');
 // The walker's own control, so a broken walker cannot pass the checks below.
 {
   const probe = walk('<div id="a"><p>one</p><section id="b" hidden><span id="c">two</span><br><img src="x"></section>'
@@ -85,15 +50,13 @@ ok(/const budgetHtml = fs\.readFileSync\(path\.join\(__dirname, 'public', 'index
   'server.js reads public/index.html and changes only the running-build label');
 ok(/app\.get\(\['\/', '\/index\.html'\], \(_req, res\) => res\.type\('html'\)\.end\(budgetHtml\)\);/.test(server),
   'server.js serves that document at / and /index.html');
-const served = walk(read(path.join(root, 'public/index.html'), 'utf8'));
+const served = servedBudget(root);
 for (const id of ['road-ahead', 'payday-answer']) {
   const row = served.ids.get(id);
   ok(row && row.self && /(?:^|\s)inert(?=[\s=/>]|$)/.test(row.attrs) && /aria-hidden="true"/.test(row.attrs),
     'served page: #' + id + ' carries hidden, inert and aria-hidden="true"');
 }
 // The mounts the plan page writes its diagnostic estimates into (the ones PR 1696's page checks read).
-const DIAGNOSTIC = ['status-band', 'cap-headline', 'budget-out', 'hero-ledger', 'hero-tiles', 'major-plans-list', 'risk-list',
-  'payday-answer-body', 'plan-mission', 'nextmove-card', 'score-note', 'priorities-ledger', 'cap-split', 'agenda-14', 'wk-cards'];
 for (const id of DIAGNOSTIC) eq(served.ids.get(id) && served.ids.get(id).hidden, true, 'served page: #' + id + ' sits under a hidden element');
 eq(served.ids.get('operating-surface-body') && served.ids.get('operating-surface-body').hidden, false,
   'served page: #operating-surface-body (the Budget surface) is shown');
@@ -134,7 +97,6 @@ function scenario({ bills, weekly, purchases }) {
   ok(typeof mount === 'string' && mount.length > 0, 'the page wrote the Budget surface');
   return { coverage: advice.cardPurchaseCoverage, html: state.html, mount, shown: walk(mount).text };
 }
-const money = n => (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Hand figures for each world. Period-end Bills = posted Bills + income still to reach Bills (0: the payday landed
 // Sep 18) − remaining bills (the 25 minimum) − household funding (the greater of the 150 plan and what was spent).
