@@ -2027,31 +2027,15 @@ function evidenceDayView(canonical, payload, accountMap, report, provedPayerRece
 // Anything older, mixed, future, unknown or conflicting keeps the incumbent
 // refusal. The plan is evaluated as of the balance's own day, so every
 // evidence date stays actual and nothing posted after the balance is read
-// into it: a scheduled payment dated after the balance stays still due once
+// into it: a scheduled payment not yet in the balance stays still due once
 // and the later bank copy is counted when the balance includes it.
 //
-// An older balance is not proof that a debit seen after it was reflected, so
-// the view is current only when each row dated after the evidence day is
-// linked by the observer's own posting identity to the schedule AND the as-of
-// plan is proved to carry that occurrence's cash effect exactly once
-// (linkedCashEffectCarried). Any other row, or a row with no usable date,
-// leaves the incumbent dated, never-current view.
-function evidenceCandidateIds(candidate) {
-  const out = [];
-  if (candidate && Array.isArray(candidate.providerTransactionIds)) out.push(...candidate.providerTransactionIds);
-  if (candidate) out.push(candidate.providerTransactionId);
-  return out.filter(id => id != null && id !== '').map(String);
-}
-
-// An identity link says which scheduled occurrence a row belongs to; it does
-// not say the row has the same cash effect. The observer's identity match
-// accepts a wider amount band than the schedule, and the as-of plan removes the
-// row (it did not exist on the evidence day) and carries the SCHEDULED amount.
-// So a linked row is excused only when the as-of plan itself is proved to carry
-// exactly that cash effect once (linkedCashEffectCarried). Anything the proof
-// cannot settle (a different amount, a grouped or split row, a second row for
-// the occurrence, an occurrence on or before the evidence day, an ambiguous
-// receipt) withholds current qualification.
+// A row the bank dates after the balance's day is NOT proof it sits outside that balance: a bank can
+// date an overnight posting ahead of the balance it already sits in (a late-evening sync). An exact
+// occurrence and amount prove the identity and the Forecast effect, not stock inclusion, and the dated
+// evaluation drops the row and replays the scheduled flow, so an included row would be counted twice
+// under a current verdict. Any row dated after the evidence day (or with no usable id or date) therefore
+// keeps the incumbent dated, never-current view. "Nothing new since the balance" stays current.
 // The dated evaluation reads the answer as of the evidence day, so any other mapped
 // balance (a card, a loan, a savings account that is not required) that the bank
 // already updated AFTER that day is a future reading to it: the overlay refuses it
@@ -2069,105 +2053,13 @@ function laterDatedReading(report, evidenceDay) {
       && row.fact !== 'pending' && !!liveEvidenceDate(row) && liveEvidenceDate(row) > evidenceDay);
 }
 
-function activityAfterEvidence(report, payload, evidenceDay) {
+function rowAfterEvidence(payload, evidenceDay) {
   const rows = Array.isArray(payload && payload.transactions) ? payload.transactions : [];
-  const candidates = ((report && report.representedEventCandidates) || []).filter(Boolean);
-  const byRow = new Map();            // posted row id -> the candidates naming it
-  for (const candidate of candidates) {
-    for (const id of evidenceCandidateIds(candidate)) {
-      if (!byRow.has(id)) byRow.set(id, []);
-      byRow.get(id).push(candidate);
-    }
-  }
-  const pendingOf = tx => {
-    const original = tx.pending_transaction_id != null ? tx.pending_transaction_id : tx.pendingTransactionId;
-    return original != null && original !== '' ? String(original) : null;
-  };
-  // The pending original a linked posted row replaced is the same payment.
-  for (const tx of rows) {
-    if (!tx || tx.id == null || !byRow.has(String(tx.id))) continue;
-    const original = pendingOf(tx);
-    if (original && !byRow.has(original)) byRow.set(original, byRow.get(String(tx.id)));
-  }
-  const groups = new Map();           // occurrence key -> { candidate, rows }
-  let unlinked = false;
-  for (const tx of rows) {
-    if (!tx || typeof tx !== 'object' || tx.id == null) { unlinked = true; continue; }
+  return rows.some(tx => {
+    if (!tx || typeof tx !== 'object' || tx.id == null) return true;
     const day = Forecast.financialDate(tx.date);
-    if (!day) { unlinked = true; continue; }
-    if (day <= evidenceDay) continue;
-    const named = byRow.get(String(tx.id));
-    if (!named) { unlinked = true; continue; }
-    // One row naming two occurrences, or two candidates for one row, is ambiguous.
-    const keys = new Set(named.map(c => String(c.id) + '@' + String(c.date)));
-    if (keys.size !== 1) { unlinked = true; continue; }
-    const key = [...keys][0];
-    if (!groups.has(key)) groups.set(key, { candidate: named[0], rows: [] });
-    groups.get(key).rows.push(tx);
-  }
-  return { unlinked, groups: [...groups.values()] };
-}
-
-const CASH_EFFECT_EPSILON = 0.005;
-
-// The events Forecast actually walks on the served view: the incumbent recommendation inputs,
-// then the incumbent simulation (represented names omitted, covered card minimums reduced,
-// income and savings adjustments applied). No second schedule is built here.
-function walkedEvents(view, throughDate) {
-  const asOf = view.meta && view.meta.asOf;
-  const overlay = view.liveOverlay || {};
-  const advice = Forecast.recommend(view.plan, asOf, { debts: view.debts, extraFacilities: view.revolvingExtra,
-    currentPeriodActuals: overlay.currentPeriodActuals, operatingPlan: overlay.operatingPlan });
-  const days = Forecast.diffDays(asOf, throughDate) + 1;
-  const sim = Forecast.simulate(view.plan, asOf, { ...((advice && advice.simOptions) || {}), horizonDays: days, weeklyVariable: 0 });
-  return (sim.weeks || []).flatMap(week => week.events || []);
-}
-
-// What the walk takes from household cash for one walked event, or null when it is not a plain
-// household-cash effect this proof can state (a card-paid, reserve-funded or protected event).
-function walkedCashEffect(event) {
-  if (!event || event.kind === 'noncash') return 0;
-  if (event.cardPaid || event.cardPurchaseProtection || event.reserveFunding) return null;
-  if (event.jointCash === false) return 0;
-  return Number(event.amount);
-}
-
-function linkedCashEffectCarried(groups, view, report, evidenceDay) {
-  if (!groups.length) return true;
-  if (!view || !view.plan) return false;
-  const ambiguous = new Set(((report && report.sameDayInboundAmbiguity) || []).map(row => String(row.id) + '@' + String(row.date)));
-  const represented = new Set(((view.plan.opening && view.plan.opening.representedEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
-  const notRelied = new Set(((view.plan.opening && view.plan.opening.notReliedUponEvents) || []).map(row => String(row.id) + '@' + String(row.date)));
-  const through = groups.reduce((latest, group) => (group.candidate.date > latest ? group.candidate.date : latest), evidenceDay);
-  let walked;
-  try { walked = walkedEvents(view, through); } catch (_) { return false; }
-  for (const { candidate, rows } of groups) {
-    const key = String(candidate.id) + '@' + String(candidate.date);
-    // Out of the walk (on or before the as-of day), already represented, held or ambiguous.
-    if (!(candidate.date > evidenceDay) || represented.has(key) || notRelied.has(key) || ambiguous.has(key)) return false;
-    const postedIds = evidenceCandidateIds(candidate);
-    if (postedIds.length !== 1) return false;                       // grouped or split receipt
-    const posted = rows.filter(tx => String(tx.id) === postedIds[0]);
-    if (posted.length !== 1 || rows.length > 2) return false;       // a second posted row for the occurrence
-    for (const tx of rows) {
-      if (tx.is_group === true || tx.is_group_parent === true || tx.has_children === true
-        || tx.parent_id != null || tx.group_parent_id != null
-        || tx.split_parent_id != null || tx.is_split_parent === true) return false;
-      if (tx.currency != null && String(tx.currency).trim().toLowerCase() !== 'cad') return false;
-    }
-    const pending = rows.filter(tx => tx !== posted[0]);
-    if (pending.some(tx => tx.is_pending !== true) || posted[0].is_pending === true) return false;
-    const events = walked.filter(event => event && event.id === candidate.id && event.date === candidate.date);
-    if (events.length !== 1) return false;                          // not walked, or walked more than once
-    const effect = walkedCashEffect(events[0]);
-    if (effect == null || !Number.isFinite(effect) || Math.abs(effect) <= CASH_EFFECT_EPSILON) return false;
-    for (const tx of rows) {
-      const debit = Number(tx.amount);                              // Lunch Money: positive is a debit
-      if (!Number.isFinite(debit) || (debit > 0) !== (effect < 0)) return false;
-      if (Math.abs(Math.abs(debit) - Math.abs(effect)) > CASH_EFFECT_EPSILON) return false;
-    }
-  }
-  return true;
+    return !day || day > evidenceDay;
+  });
 }
 
 function previousDayCurrentView(canonical, payload, accountMap, report, provedPayerReceipts, postedBillReceipts) {
@@ -2175,12 +2067,10 @@ function previousDayCurrentView(canonical, payload, accountMap, report, provedPa
   const evidence = cashEvidenceInstant(canonical, report, payload, accountMap);
   if (!requestDay || !evidence || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
   if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
-  const after = activityAfterEvidence(report, payload, evidence.day);
-  if (after.unlinked) return null;
+  if (rowAfterEvidence(payload, evidence.day)) return null;
   if (laterDatedReading(report, evidence.day)) return null;
   const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts);
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
-  if (!linkedCashEffectCarried(after.groups, evaluated.data, report, evidence.day)) return null;
   return { data: evaluated.data, report: evaluated.datedReport };
 }
 
@@ -2469,7 +2359,6 @@ const api = {
   liveAsOfFrom,
   scheduledCashEventsOn,
   serveCanonicalOrFixture,
-  linkedCashEffectCarried, // exported for the OD-068 proof only
   applyForServer,
   withLatestCompleteRefresh,
   RETAINED_ATTEMPT_REASONS,

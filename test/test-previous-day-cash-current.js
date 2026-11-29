@@ -179,8 +179,8 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   //    (b) its posted copy dated Aug 20 is linked by identity: current, and still counted once.
   const landlord = (id, extra) => tx(id, 1001, '2026-08-20', 500, 'Synthetic landlord', extra);
   const posted = await evaluate(payload({ mutate: p => { p.transactions.push(landlord(93001)); } }));
-  eq([posted.current, posted.data.meta.asOf, cash(posted)], [true, '2026-08-19', 1375],
-    'a posted rent copy after the balance is linked, so the cohort is current and the balance is unchanged');
+  eq([posted.current, posted.data.meta.asOf, cash(posted)], [false, '2026-08-19', 1375],
+    'a posted rent copy dated after the balance is not proof it is outside the balance: the cohort stays dated, never current');
   eq([rentOccurrences(posted), rentRepresented(posted), endCash(posted)], [1, 0, 875],
     'the posted copy is not read into the older balance: rent counted once (875), never twice (375) or lost (1,375)');
   //    (c) the next bank sync includes it: the own-day path represents it and the same total results.
@@ -199,7 +199,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     p.transactions.push(landlord(93010, { is_pending: true, status: 'pending' }));
     p.transactions.push(landlord(93011, { pending_transaction_id: 93010 })); } }));
   eq([handoff.current, handoff.data.meta.asOf, rentOccurrences(handoff), rentRepresented(handoff), endCash(handoff)],
-    [true, '2026-08-19', 1, 0, 875], 'pending original plus its linked posted copy: current, one payment, counted once (875)');
+    [false, '2026-08-19', 1, 0, 875], 'pending original plus its linked posted copy: dated, never current (the dated view still counts one payment once, 875)');
 
   // 5b. A link is not proof of the same cash effect (review finding, P1). The as-of plan
   //     removes the row and carries the SCHEDULED 500, so a linked posting of a different
@@ -221,7 +221,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   }
   // The matching control, through the same path: exact amounts stay current and counted once.
   const exact = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93045, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }));
-  eq([exact.current, rentOccurrences(exact), endCash(exact)], [true, 1, 875], 'control: the exact linked amount stays current and counted once (875)');
+  eq([exact.current, rentOccurrences(exact), endCash(exact)], [false, 1, 875], 'an exact linked amount after the balance is also held (identity and amount are not stock inclusion); the dated view counts it once (875)');
   const cents = await evaluate(payload({ mutate: p => { p.transactions.push(tx(93046, 1001, '2026-08-20', 500.01, 'Synthetic landlord')); } }));
   eq(cents.current, false, 'one cent off the scheduled amount is not the same cash effect');
   // Grouped, split or doubled receipts, and occurrences outside the walk, fail closed.
@@ -412,31 +412,12 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       return { data, check, current: !!check && check.qualified === true && Memory.completeTransactionCohort(data) };
     };
     const plainRent = await viaProvider(payload({ mutate: p => { p.transactions.push(tx(94019, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }));
-    eq(plainRent.current, true, 'control: the same rent row without a split field is current through the provider path');
+    eq(plainRent.current, false, 'the same rent row without a split field is held too through the provider path (a row after the balance)');
     for (const [label, extra] of [['a split piece', { split_parent_id: 94000 }], ['a split parent', { is_split_parent: true }]]) {
       const r = await viaProvider(payload({ mutate: p => { p.transactions.push(tx(94020, 1001, '2026-08-20', 500, 'Synthetic landlord', extra)); } }));
       eq(r.current, false, label + ' linked to the rent occurrence is not one proved cash effect: not current');
     }
   } finally { Date.now = realNow3; await mock3.close(); }
-
-  // The same class at the proof itself: the walk takes 0 for a bill paid from an account held outside joint cash, but its raw schedule
-  // row reads 70, so the stripped schedule would have called a linked 70 debit carried.
-  const sideView = structuredClone((await evaluate(payload(), bareWorld())).data);
-  const sideGroup = { candidate: { id: 'side', date: '2026-08-20', providerTransactionId: '94011' },
-    rows: [tx(94011, 1001, '2026-08-20', 70, 'Synthetic side cost')] };
-  eq(Live.linkedCashEffectCarried([sideGroup], sideView, {}, '2026-08-19'), false,
-    'a bill paid from an account held outside joint cash is walked at 0 on the served view, so a linked 70 debit is not carried');
-  // A card minimum the card ledger already covered is not walked: a linked debit is not carried.
-  const covered = structuredClone((await evaluate(payload())).data);
-  const group = { candidate: { id: 'card-minimum', date: '2026-08-22', providerTransactionId: '94030' },
-    rows: [tx(94030, 1001, '2026-08-20', 60, 'Synthetic card minimum')] };
-  eq(Live.linkedCashEffectCarried([group], covered, {}, '2026-08-19'), true,
-    'control: an uncovered minimum of 60 is walked at 60, so a linked 60 debit is carried');
-  covered.plan.cardMinimumCategoryEvidence = { source: 'lunchmoney-minimum-category', asOf: '2026-08-19', disagreements: [], payments: [{
-    id: 'card-minimum', debtId: 'travelvisa', debitId: 'a'.repeat(64), confirmed: true, intent: 'minimum', pending: false, currency: 'cad',
-    amount: 60, scheduledDate: '2026-08-22', postedOn: '2026-08-19', cashIncludedAsOf: '2026-08-19', fundingAccountId: 'chequing-a' }] };
-  eq(Live.linkedCashEffectCarried([group], covered, {}, '2026-08-19'), false,
-    'a minimum the ledger already covered is walked at 0 on the served view, so the same linked debit is not carried');
 
   // 7d. Review blocker (Gemini, d047e738): a household-reserve balance carries no operating-cash observation,
   //     only a Savings pool row. One already updated after the cash evidence day is a future reading: Forecast
@@ -483,6 +464,68 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq(workerHeld.data.liveOverlay.retainedRefresh?.attempt?.reason === 'stale-live-cash-evidence' || workerHeld.data.liveOverlay.applied === false
       || workerHeld.data.liveOverlay.operatingPlan === 'unavailable', true, 'worker path: the held answer is the dated or refused response, never a current one');
   } finally { Date.now = realNowR; await mockR.close(); }
+
+  // 7e. Review finding F1 (analyst, ab2030ac): a bank can date a posting AHEAD of the balance it already sits in.
+  //     The sync lands at 23:20 Pacific (06:20Z), so the balance is dated the previous household day while an
+  //     overnight posting dated the next day is already inside it. An exact occurrence and amount prove the
+  //     identity and the Forecast effect, not stock inclusion, and the dated evaluation drops the row and replays
+  //     the scheduled flow: counted twice under a current verdict. Independently reconciled invented cash below.
+  const lateBill = payload({ sync: '2026-08-20T06:20:00.000Z', balances: [715], mutate: p => { p.transactions.push(tx(95001, 1001, '2026-08-20', 500, 'Synthetic landlord')); } });
+  // Truth: the 500 rent is already out of the bills balance: 715 + 160 = 875 now, and 875 at the end of Aug 21.
+  // The replayed schedule would take it again: 875 - 500 = 375.
+  const payWorld = () => {
+    const data = canonical();
+    data.plan.bills = []; data.plan.obligations = []; data.plan.commitments = [];
+    data.plan.budget.categories = [];
+    return data;
+  };
+  const LATE_PAY_REQUEST = '2026-08-28T18:00:00.000Z';
+  const latePay = payload({ at: LATE_PAY_REQUEST, sync: '2026-08-28T06:20:00.000Z', balances: [3815],
+    mutate: p => { p.transactions.push(tx(95002, 1001, '2026-08-28', -2600, 'Synthetic payroll')); p.transactionWindow = { ...p.transactionWindow, endDate: '2026-08-28' }; } });
+  // Truth: the 2,600 pay is already in the bills balance: 3,815 + 160 = 3,975 now and at the end of Aug 28.
+  // The replayed schedule would add it again: 3,975 + 2,600 = 6,575.
+  const payEnd = r => F.simulate(r.data.plan, r.data.meta.asOf, { horizonDays: 2, weeklyVariable: 0 }).ending;
+  const mockF = await helpers.provider({ accountId: 501 });
+  const realNowF = Date.now;
+  try {
+    const viaProvider = async (answer, data, at) => {
+      Date.now = () => Date.parse(at);
+      mockF.payload(answer);
+      let check = null;
+      const served = await quiet(() => Live.applyForServer(data, { ...helpers.environment(mockF.base), ATLAS_LIVE_OVERLAY_NOW: at }, { onObservation: v => { check = v; } }));
+      return { data: served, check, current: !!check && check.qualified === true && Memory.completeTransactionCohort(served) };
+    };
+    for (const [label, run] of [
+      ['replay input', () => evaluate(lateBill)],
+      ['provider read', () => viaProvider(lateBill, canonical(), REQUEST)],
+    ]) {
+      const r = await run();
+      eq([r.current, r.check.qualified], [false, false], 'late-evening sync, bill row dated after the balance (' + label + '): held, never current');
+      eq([r.data.meta.asOf, r.data.liveOverlay.retainedRefresh?.attempt?.reason], ['2026-08-19', 'stale-live-cash-evidence'],
+        'the bill case is the dated view on its actual bank day (' + label + ')');
+    }
+    for (const [label, run] of [
+      ['replay input', () => evaluate(latePay, payWorld())],
+      ['provider read', () => viaProvider(latePay, payWorld(), LATE_PAY_REQUEST)],
+    ]) {
+      const r = await run();
+      eq([r.current, r.check.qualified], [false, false], 'late-evening sync, payroll row dated after the balance (' + label + '): held, never current');
+      eq(r.data.meta.asOf, '2026-08-27', 'the payroll case is the dated view on its actual bank day (' + label + ')');
+    }
+    // Controls on the same worlds: with no row dated after the balance the cohort is current.
+    const billNoRow = payload({ sync: '2026-08-20T06:20:00.000Z' });
+    const billCtl = await viaProvider(billNoRow, canonical(), REQUEST);
+    eq([billCtl.current, billCtl.data.meta.asOf, endCash({ data: billCtl.data })], [true, '2026-08-19', 875],
+      'control: the late-evening balance with nothing new after it is current; the unpaid rent is counted once (875)');
+    const payNoRow = payload({ at: LATE_PAY_REQUEST, sync: '2026-08-28T06:20:00.000Z', balances: [1215], mutate: p => { p.transactionWindow = { ...p.transactionWindow, endDate: '2026-08-28' }; } });
+    const payCtl = await viaProvider(payNoRow, payWorld(), LATE_PAY_REQUEST);
+    eq([payCtl.current, payCtl.data.meta.asOf, payEnd(payCtl)], [true, '2026-08-27', 1215 + 160 + 2600],
+      'control: pay not yet in the balance and no row: current, the pay is counted once (1,375 + 2,600 = 3,975)');
+    // Next sync: the same row now sits inside a balance dated its own day: own-day, represented once, same total.
+    const billSynced = await viaProvider(payload({ sync: '2026-08-20T17:55:00.000Z', balances: [715], mutate: p => { p.transactions.push(tx(95001, 1001, '2026-08-20', 500, 'Synthetic landlord')); } }), canonical(), REQUEST);
+    eq([billSynced.current, billSynced.data.meta.asOf, cash(billSynced), rentRepresented(billSynced)], [true, '2026-08-20', 875, 1],
+      'next sync (balance dated its own day): the posted rent is represented once, 715 + 160 = 875');
+  } finally { Date.now = realNowF; await mockF.close(); }
 
   // 8. Cold and warm: the cohort is source-qualified, retained and replayed like any current one.
   const coldPayload = payload();
