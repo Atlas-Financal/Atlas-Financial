@@ -2,14 +2,14 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { launch, demoPackage } = require('./lib/demo-process');
 const fixture = require('./fixtures/figures-inputs/stack-card-summary.json');
 const {
-  ASSET_FILES, DIGESTS_REL, assetDigest, verifyAsset, loadApprovedAssets,
+  ASSET_FILES, DIGESTS_REL, assetDigest, digestRecordPath, verifyAsset, loadApprovedAssets,
 } = require('../scripts/demo-server');
 const { packageDemo, prepareAsset, checkDemoPrivacy } = require('../scripts/package-demo');
 const DemoDigests = require('../scripts/demo-asset-digests');
@@ -279,14 +279,39 @@ async function checkDigestDirectoryFailClosed(directory) {
   await withBytes(sampleDigestPath, Buffer.from(tampered), () =>
     expectRefusal(launch({ ATLAS_DEMO: '1' }, preload, directory),
       `Unexpected demo asset contents: ${sampleName}`));
+
+  const forecast = 'public/forecast.js';
+  const approvedHash = loadApprovedAssets(digestsDir).get(forecast);
+  const forecastRecord = digestRecordPath(forecast, approvedHash);
+  const forecastDigest = path.join(digestsDir, forecastRecord);
+  const forecastOriginal = fs.readFileSync(forecastDigest);
+  const alternateHash = '1'.repeat(64);
+  const rejectForecast = message => expectRefusal(launch({ ATLAS_DEMO: '1' }, preload, directory), message);
+  await withBytes(forecastDigest, Buffer.from(`${alternateHash}\n`), () =>
+    rejectForecast(`Malformed demo asset digest: ${forecastRecord}`));
+  const extraRecord = path.join(digestsDir, digestRecordPath(forecast, alternateHash));
+  fs.writeFileSync(extraRecord, `${alternateHash}\n`, { flag: 'wx' });
+  try {
+    await rejectForecast(`Multiple demo asset digests: ${forecast}`);
+  } finally { fs.unlinkSync(extraRecord); }
+  fs.unlinkSync(forecastDigest);
+  try {
+    await rejectForecast(`Missing demo asset digest: ${forecast}`);
+    const retiredRecord = path.join(digestsDir, `${forecast}.sha256`);
+    fs.writeFileSync(retiredRecord, forecastOriginal, { flag: 'wx' });
+    try {
+      await rejectForecast(`Unexpected demo digest file: ${forecast}.sha256`);
+    } finally { fs.unlinkSync(retiredRecord); }
+  } finally { fs.writeFileSync(forecastDigest, forecastOriginal); }
   console.log('PASS  missing, stray, malformed, multi-line and tampered digest files fail closed at startup');
 }
 
 function copyDemoSourceTree(destination) {
+  const approved = loadApprovedAssets(path.join(ROOT, DIGESTS_REL));
   const files = [
     'server.js', 'package.json', 'package-lock.json', 'scripts/demo-server.js',
     ...ASSET_FILES,
-    ...ASSET_FILES.map(name => `${DIGESTS_REL}/${name}.sha256`),
+    ...ASSET_FILES.map(name => `${DIGESTS_REL}/${digestRecordPath(name, approved.get(name))}`),
   ];
   for (const name of files) {
     const target = path.join(destination, name);
@@ -319,9 +344,12 @@ function checkDigestScriptAndGitMerges() {
 
   const repoCheck = runDemoDigests(ROOT, ['--check']);
   assert.equal(repoCheck.code, 0, repoCheck.out);
+  const approved = loadApprovedAssets(path.join(ROOT, DIGESTS_REL));
   for (const name of ASSET_FILES) {
-    const raw = fs.readFileSync(path.join(ROOT, DIGESTS_REL, name + '.sha256'), 'utf8').replaceAll('\r\n', '\n');
-    assert.match(raw, /^[0-9a-f]{64}\n$/, `${name}.sha256 must hold one whole-file SHA-256`);
+    const hash = approved.get(name);
+    const record = digestRecordPath(name, hash);
+    const raw = fs.readFileSync(path.join(ROOT, DIGESTS_REL, record), 'utf8').replaceAll('\r\n', '\n');
+    assert.match(raw, /^[0-9a-f]{64}\n$/, `${record} must hold one whole-file SHA-256`);
   }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-demo-digests-'));
@@ -419,11 +447,15 @@ function checkDigestScriptAndGitMerges() {
     assert.notEqual(oldMerge.status, 0, 'control: old single-file manifest conflicts on adjacent asset edits');
     assert.equal(gitOld('diff', '--name-only', '--diff-filter=U').stdout.trim(), 'demo-asset-digests.json');
 
-    // 3. Reviewer's regression case: two branches making non-adjacent edits to public/forecast.js,
-    // each refreshed on its own branch, must NOT pass when merged without whole-file re-approval.
+    // 3. Both approvals survive a conflict-free Git merge. Whole-file approval
+    // must still refuse the combined Forecast until it has been reviewed.
     assert.equal(git('checkout', '-q', 'main').status, 0);
-    const forecastPath = path.join(tree, 'public/forecast.js');
-    const forecastDigestPath = path.join(tree, DIGESTS_REL, 'public/forecast.js.sha256');
+    const forecast = 'public/forecast.js';
+    const forecastPath = path.join(tree, forecast);
+    const digestsDir = path.join(tree, DIGESTS_REL);
+    const forecastRecords = () => fs.readdirSync(path.join(digestsDir, forecast)).sort();
+    const forecastRecord = hash => path.join(digestsDir, digestRecordPath(forecast, hash));
+    const forecastHash = () => loadApprovedAssets(digestsDir).get(forecast);
     const forecastBase = fs.readFileSync(forecastPath, 'utf8').replaceAll('\r\n', '\n');
     const forecastLines = forecastBase.split('\n');
     assert.ok(forecastLines.length > 8200, 'forecast.js must span both reviewer edit sites');
@@ -439,7 +471,8 @@ function checkDigestScriptAndGitMerges() {
     const writeSameA = runDemoDigests(tree, ['--write']);
     assert.equal(writeSameA.code, 0, writeSameA.out);
     assert.match(writeSameA.out, /CHANGED {2}public\/forecast\.js/);
-    const digestSameA = fs.readFileSync(forecastDigestPath, 'utf8');
+    assert.equal(runDemoDigests(tree, ['--check']).code, 0);
+    const digestSameA = forecastHash();
     assert.equal(git('add', '-A').status, 0);
     assert.equal(git('commit', '-q', '-m', 'same-a').status, 0);
 
@@ -449,40 +482,73 @@ function checkDigestScriptAndGitMerges() {
     const writeSameB = runDemoDigests(tree, ['--write']);
     assert.equal(writeSameB.code, 0, writeSameB.out);
     assert.match(writeSameB.out, /CHANGED {2}public\/forecast\.js/);
-    const digestSameB = fs.readFileSync(forecastDigestPath, 'utf8');
+    assert.equal(runDemoDigests(tree, ['--check']).code, 0);
+    const digestSameB = forecastHash();
     assert.equal(git('add', '-A').status, 0);
     assert.equal(git('commit', '-q', '-m', 'same-b').status, 0);
 
     assert.equal(git('checkout', '-q', 'same-a').status, 0);
     const mergeSame = git('merge', '-q', '--no-edit', 'same-b');
-    assert.notEqual(mergeSame.status, 0, 'merging two branches that edited forecast.js must conflict on its digest');
-    assert.equal(git('diff', '--name-only', '--diff-filter=U').stdout.trim(),
-      `${DIGESTS_REL}/public/forecast.js.sha256`,
-      'source merges cleanly while the single whole-file forecast.js digest conflicts');
-    // Leaving conflict markers fails --check and packageDemo closed.
-    assert.throws(() => runDemoDigests(tree, ['--check']), /Malformed demo asset digest/);
-    assert.throws(() => packageDemo(path.join(tmp, 'pkg-conflict-markers'), tree), /Malformed demo asset digest/);
-    // Keeping either parent's approved whole-file digest without re-approval MUST fail --check and packageDemo.
-    const combinedPrepared = prepareAsset('public/forecast.js', fs.readFileSync(forecastPath), fixture);
-    const combinedHash = assetDigest(combinedPrepared);
-    assert.notEqual(combinedHash + '\n', digestSameA);
-    assert.notEqual(combinedHash + '\n', digestSameB);
-    for (const kept of [digestSameA, digestSameB]) {
-      fs.writeFileSync(forecastDigestPath, kept);
+    assert.equal(mergeSame.status, 0, 'same-asset digest records must merge cleanly: ' + mergeSame.stderr);
+    assert.equal(git('diff', '--name-only', '--diff-filter=U').stdout.trim(), '');
+    assert.equal(fs.readFileSync(forecastPath, 'utf8'), insertBefore(insertBefore(forecastBase, 8101, '  '), 601, '  '));
+    const parentRecords = [digestSameA, digestSameB].map(hash => `${hash}.sha256`).sort();
+    assert.deepEqual(forecastRecords(), parentRecords);
+    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+    assert.deepEqual(forecastRecords(), parentRecords, '--check must leave both records untouched');
+    assert.throws(() => packageDemo(path.join(tmp, 'pkg-duplicate-digest'), tree),
+      { message: `Multiple demo asset digests: ${forecast}` });
+
+    // Keeping either parent's digest still cannot approve the combined bytes.
+    const combinedPrepared = prepareAsset(forecast, fs.readFileSync(forecastPath), fixture);
+    const combinedHash = createHash('sha256').update(combinedPrepared).digest('hex');
+    assert.notEqual(combinedHash, digestSameA);
+    assert.notEqual(combinedHash, digestSameB);
+    for (const removed of [digestSameA, digestSameB]) {
+      fs.unlinkSync(forecastRecord(removed));
       const staleCheck = runDemoDigests(tree, ['--check']);
       assert.equal(staleCheck.code, 1, 'combined forecast.js must fail --check against either parent digest');
       assert.match(staleCheck.out, /CHANGED {2}public\/forecast\.js/);
       assert.throws(() => packageDemo(path.join(tmp, 'pkg-kept-side-' + randomUUID()), tree),
         { message: 'Unexpected demo asset contents: public/forecast.js' });
+      fs.writeFileSync(forecastRecord(removed), `${removed}\n`, { flag: 'wx' });
     }
-    // One-command refresh explicitly re-approves the combined file and reports exactly which asset changed.
+
+    // A canary in the combined asset blocks the writer before either approval is removed.
+    const combinedSource = fs.readFileSync(forecastPath, 'utf8');
+    fs.writeFileSync(forecastPath, combinedSource + `\nconst demoMergeNote = ${JSON.stringify(canary)};\n`);
+    assert.throws(() => runDemoDigests(tree, ['--write'], { fingerprints: blockedFingerprints }),
+      { message: `Demo asset rejected by privacy guard: ${forecast}` });
+    assert.deepEqual(forecastRecords(), parentRecords);
+    fs.writeFileSync(forecastPath, combinedSource);
+
+    // Explicit refresh checks privacy, writes the combined whole-file hash, and removes both obsolete approvals.
     const writeCombined = runDemoDigests(tree, ['--write']);
     assert.equal(writeCombined.code, 0, writeCombined.out);
     assert.match(writeCombined.out, /CHANGED {2}public\/forecast\.js/);
-    assert.match(writeCombined.out, /Wrote 1 file under scripts\/demo-asset-digests\/: public\/forecast\.js\./);
-    assert.equal(fs.readFileSync(forecastDigestPath, 'utf8'), combinedHash + '\n');
+    assert.match(writeCombined.out, /Wrote 3 files under scripts\/demo-asset-digests\/: public\/forecast\.js\./);
+    assert.deepEqual(forecastRecords(), [`${combinedHash}.sha256`]);
+    assert.equal(fs.readFileSync(forecastRecord(combinedHash), 'utf8'), combinedHash + '\n');
     assert.equal(runDemoDigests(tree, ['--check']).code, 0);
-    packageDemo(path.join(tmp, 'pkg-same-reapproved'), tree);
+    const reapprovedPackage = path.join(tmp, 'pkg-same-reapproved');
+    packageDemo(reapprovedPackage, tree);
+    assert.deepEqual(fs.readFileSync(path.join(reapprovedPackage, forecast)), combinedPrepared);
+
+    // Even with the correct approval present an extra record is a difference.
+    fs.writeFileSync(forecastRecord(digestSameA), `${digestSameA}\n`, { flag: 'wx' });
+    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+    assert.throws(() => packageDemo(path.join(tmp, 'pkg-valid-and-extra'), tree),
+      { message: `Multiple demo asset digests: ${forecast}` });
+    assert.equal(runDemoDigests(tree, ['--write']).code, 0);
+    assert.deepEqual(forecastRecords(), [`${combinedHash}.sha256`]);
+
+    fs.unlinkSync(forecastRecord(combinedHash));
+    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+    assert.throws(() => packageDemo(path.join(tmp, 'pkg-missing-forecast'), tree),
+      { message: `Missing demo asset digest: ${forecast}` });
+    fs.writeFileSync(forecastRecord(combinedHash), `${digestSameA}\n`, { flag: 'wx' });
+    assert.throws(() => runDemoDigests(tree, ['--check']), /Malformed demo asset digest/);
+    assert.throws(() => packageDemo(path.join(tmp, 'pkg-mismatched-forecast'), tree), /Malformed demo asset digest/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
