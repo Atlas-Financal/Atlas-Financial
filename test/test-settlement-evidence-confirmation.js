@@ -321,7 +321,8 @@ function classificationFixture(kind = 'spend-groceries', transactionId = 'synthe
     'spend-restaurants': { ...base, amount: 60, categoryLabel: 'Restaurants', merchantKnown: true },
     'transfer': { ...base, amount: 500, categoryLabel: 'Credit Card Payment' },
     'card-payment-td': { ...base, amount: 500, categoryLabel: 'Groceries', merchantKnown: true, tfrReference: 'AB123', tfrDirection: 'TO', tdCardPaymentIdentity: true },
-    'internal-movement': { ...base, amount: -200, atlasAccountId: 'chequing-a', accountRole: 'household-cash', tfrReference: 'AB123', tfrDirection: 'FR' },
+    'internal-movement': { ...base, amount: -200, atlasAccountId: 'chequing-a', accountRole: 'household-cash',
+      tfrReference: 'AB123', tfrDirection: 'FR', pending: false, savingsPostingEvidence: 'posted' },
     'unclassified': { ...base, amount: 25, categoryLabel: 'Lottery Winnings' },
     'cancelled-service': { ...base, amount: 30, payee: 'OLD GYM' },
     // Only a credit classifies as a refund; a Refund-labelled debit is spending.
@@ -334,7 +335,8 @@ function classificationFixture(kind = 'spend-groceries', transactionId = 'synthe
   const opts = { currentPeriodActuals: packet };
   if (kind === 'internal-movement') {
     packet.transactions = [txs[kind], { id: 'synthetic-provider-counterpart', amount: 200,
-      atlasAccountId: 'chequing-b', accountRole: 'household-cash', tfrReference: 'AB123', tfrDirection: 'TO', date: '2026-10-19' }];
+      atlasAccountId: 'chequing-b', accountRole: 'household-cash', tfrReference: 'AB123', tfrDirection: 'TO',
+      date: '2026-10-19', pending: false, savingsPostingEvidence: 'posted' }];
   }
   if (kind === 'bill-represented') packet.representedActuals = [{ transactionId: base.id }];
   if (kind === 'cancelled-service') {
