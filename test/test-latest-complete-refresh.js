@@ -262,7 +262,8 @@ async function controllerProof() {
     // can enter the earlier complete display packet.
     const warm = await seed();
     const stale = { ...Fixture.payload(), tags: [] };
-    stale.accounts = stale.accounts.map(a => ({ ...a, balance: a.balance + 777, balance_last_update: '2026-08-19T17:55:00.000Z' }));
+    // OD-068: a balance dated the previous household day is current; two days old is stale.
+    stale.accounts = stale.accounts.map(a => ({ ...a, balance: a.balance + 777, balance_last_update: '2026-08-18T17:55:00.000Z' }));
     mock.payload(stale); sameCohort(await read(env, { forceRefresh: true }), warm, 'stale evidence');
     const count = mock.calls.length, reused = await read(env, { preferObservation: true });
     sameCohort(reused, warm, 'repeat failed display');
@@ -444,7 +445,7 @@ async function controllerProof() {
     for (const failureKind of ['cash evidence', 'transaction evidence']) {
       await seed(); const oldPartial = { ...Fixture.payload(), tags: [] };
       oldPartial.accounts = oldPartial.accounts.map(a => ({ ...a, balance: a.balance + 777,
-        ...(failureKind === 'cash evidence' ? { balance_last_update: '2026-08-19T17:55:00.000Z' }
+        ...(failureKind === 'cash evidence' ? { balance_last_update: '2026-08-18T17:55:00.000Z' }
           : { status: 'error' }) }));
       mock.payload(oldPartial); let oldSourceCheck;
       await Live.applyForServer(canonical, env, { onObservation(value) { oldSourceCheck = value; } });

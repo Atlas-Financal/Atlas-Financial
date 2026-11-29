@@ -198,21 +198,21 @@ if (threads.isMainThread && require.main === module) (async () => {
       const data = await Refresh.serve(canonical, { ...env, ATLAS_LIVE_OVERLAY_NOW: at }, options).catch(error => ({ error }));
       await drain(); return data; };
     try {
-      const clear = await serve('2026-08-18T18:10:00.000Z', synced('2026-08-18T17:55:00.000Z'), { forceRefresh: true });
-      check(clear.meta?.asOf === '2026-08-18' && !clear.liveOverlay.retainedRefresh, 'the Aug 18 refresh is the clear picture');
+      const clear = await serve('2026-08-16T18:10:00.000Z', synced('2026-08-16T17:55:00.000Z'), { forceRefresh: true });
+      check(clear.meta?.asOf === '2026-08-16' && !clear.liveOverlay.retainedRefresh, 'the Aug 16 refresh is the clear picture');
       fs.writeFileSync(flag, '1');
       const held = await serve('2026-08-20T18:00:00.000Z', synced('2026-08-20T17:55:00.000Z'), { forceRefresh: true });
-      check(held.meta?.asOf === '2026-08-18' && held.liveOverlay.retainedRefresh?.attempt?.reason === 'current-plan-withheld',
-        'the Aug 20 refresh is withheld, so the Aug 18 picture shows as the retained picture');
+      check(held.meta?.asOf === '2026-08-16' && held.liveOverlay.retainedRefresh?.attempt?.reason === 'current-plan-withheld',
+        'the Aug 20 refresh is withheld, so the Aug 16 picture shows as the retained picture');
       fs.unlinkSync(flag);
-      // The bank's own last sync is Aug 19: between the two held cohorts.
-      const between = await serve('2026-08-20T18:30:00.000Z', synced('2026-08-19T17:55:00.000Z'), { forceRefresh: true });
-      check(!between.error && between.meta?.asOf !== '2026-08-19',
+      // The bank's own last sync is Aug 18: between the two held cohorts.
+      const between = await serve('2026-08-20T18:30:00.000Z', synced('2026-08-18T17:55:00.000Z'), { forceRefresh: true });
+      check(!between.error && between.meta?.asOf !== '2026-08-18',
         'a view older than the newest held cohort is not served (got ' + (between.meta?.asOf || between.error?.code) + ')');
-      check(between.meta?.asOf === '2026-08-18' && !!between.liveOverlay.retainedRefresh, 'the last full picture still shows, as the retained picture');
+      check(between.meta?.asOf === '2026-08-16' && !!between.liveOverlay.retainedRefresh, 'the last full picture still shows, as the retained picture');
       mock.mode('failure');
-      const later = await serve('2026-08-20T18:40:00.000Z', synced('2026-08-19T17:55:00.000Z'), { forceRefresh: true });
-      check(!later.error && later.meta?.asOf === '2026-08-18', 'nothing held was dropped: a later failure still shows the last full picture');
+      const later = await serve('2026-08-20T18:40:00.000Z', synced('2026-08-18T17:55:00.000Z'), { forceRefresh: true });
+      check(!later.error && later.meta?.asOf === '2026-08-16', 'nothing held was dropped: a later failure still shows the last full picture');
     } finally {
       await drain().catch(() => {}); await mock.close(); fs.rmSync(path.dirname(flag), { recursive: true, force: true });
       threads.Worker = RealWorker; Date.now = originalNow;

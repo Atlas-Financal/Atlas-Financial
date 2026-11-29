@@ -342,6 +342,34 @@ if (!isMainThread) {
     // then unavailable, as in a cold process.
     return { data, check: data.liveOverlay.retainedRefresh.attempt, supersedes: !!held };
   }
+  // OD-068 F2: a qualified previous-day bank reading is current only until the bank's next daily sync can
+  // have landed. Ordinary replay of it therefore lapses once the ACTUAL provider check (the retained
+  // display's own check time, never the replay's apparent time) is older than the existing retry gap, and
+  // the usual request takes the provider route. Same-day evidence is unaffected, and a recently checked
+  // previous-day reading still replays. Read from the existing retention authority; no new cache.
+  function previousDayReplayLapsed(canonical, env) {
+    try {
+      const held = observations.readDisplay(displayKey(canonical, env));
+      const evidenceDay = Forecast.financialDate(held && held.cashEvidenceAt);
+      const checkedAt = Date.parse(held && held.checkedAt);
+      return !!evidenceDay && evidenceDay < financialDay() && Number.isFinite(checkedAt)
+        && Date.now() - checkedAt >= FAILED_CHECK_RETRY_GAP_MS;
+    } catch (_) { return false; }
+  }
+  // OD-068 F4: a qualified previous-day answer whose bank evidence day is older than the retained complete
+  // picture must not supersede it, replace its replay evidence or carry receipts. Judged against the
+  // existing retained display (the same monotonic authority the dated views use); only a previous-day
+  // answer (evidence day before the request day) is ever held back.
+  function olderThanRetainedEvidence(canonical, env, result, accountId) {
+    try {
+      const day = result && result.data && result.data.meta && result.data.meta.asOf;
+      const checked = Forecast.financialDate(result && result.check && result.check.checkedAt);
+      if (typeof day !== 'string' || !checked || !(day < checked)) return false;
+      const held = retainedDisplay(canonical, env, accountId, null, false, false);
+      const heldDay = held && held.data && held.data.meta && held.data.meta.asOf;
+      return typeof heldDay === 'string' && day < heldDay;
+    } catch (_) { return false; }
+  }
   // True only for a failed provider check attempted within the retry gap. A
   // missing, unreadable or future attempt time is not recent: ask again.
   function recentFailedProviderCheck(attempt) {
@@ -652,7 +680,9 @@ if (!isMainThread) {
           return finishJob(job, unavailable('live-refresh-invalidated'));
         }
         job.check = result?.check;
-        const completeDisplay = result?.check?.qualified === true
+        const olderThanHeld = !job.evidence && !job.acquire && result?.check?.qualified === true
+          && olderThanRetainedEvidence(canonical, env, result, result.check?.householdAccountId || job.householdAccountId);
+        const completeDisplay = result?.check?.qualified === true && !olderThanHeld
           && ObservationMemory.completeTransactionCohort(result?.data);
         // Distinct valid callers retain their incumbent independent response.
         // An older completion cannot mutate the newer singleton's source,
@@ -672,7 +702,9 @@ if (!isMainThread) {
         if (result.check?.householdAccountId) observations.observeBudget(result.check.householdAccountId);
         // Only a qualified publish releases a replay hold; a failed
         // completion, forced or not, can never cleanse it.
-        if (!job.evidence && result?.data) {
+        if (olderThanHeld) {
+          // Held evidence, replay evidence, receipts and the replay hold stay exactly as they were.
+        } else if (!job.evidence && result?.data) {
           let published = false;
           if (job.cacheable && metadata.readable && matches && result.check?.qualified === true && result.check.evidence
             && Forecast.financialDate(result.check.checkedAt) === financialDay()) {
@@ -738,7 +770,7 @@ if (!isMainThread) {
           }
         }
         if (result?.data && !completeDisplay) {
-          const attempt = failedAttempt(result.check, result.data.liveOverlay?.reason
+          const attempt = failedAttempt(result.check, (olderThanHeld ? 'stale-live-cash-evidence' : result.data.liveOverlay?.reason)
             || (result.data.liveOverlay?.currentPeriodActuals?.transactionCoverage === 'truncated' ? 'posted-window-truncated' : 'current-observation-unavailable'));
           if (job.evidence) attempt.source = null; // A replay is not a new provider check.
           const retained = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt);
@@ -822,6 +854,7 @@ if (!isMainThread) {
       key = context + ':live';
       if (metadata.readable && !replayHeld && !jobs.has(key) && options.preferObservation === true && !options.forceRefresh) {
         evidence = observations.read(context);
+        if (evidence && previousDayReplayLapsed(canonical, env)) evidence = null;
         if (evidence) key = context + ':replay';
       }
       // A fresh provider fetch does not load the replay evidence, but the last
