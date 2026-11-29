@@ -1,0 +1,1 @@
+["a consumed pending hold leaves the whole plan as if it were never in the ledger: coverage, actuals, card exposure (#1571 live regression)",686]

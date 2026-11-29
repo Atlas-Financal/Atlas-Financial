@@ -93,7 +93,7 @@ for (const mode of ['posted', 'split', 'unknown', 'pending', 'refund', 'reversal
 const document = fs.readFileSync(require.resolve('../public/index.html'), 'utf8');
 assert.match(document, /href="\/bill-detail.css"/);
 assert.ok(document.indexOf('src="/bill-detail.js"') < document.indexOf('src="/plan.js"'));
-const registered = new Set(require('./suites.json').map(([, file]) => file));
+const registered = new Set(require('../scripts/suite-registrations').loadSuiteRegistrations().map(([, file]) => file));
 assert.ok(registered.has('test-bill-detail.js'));
 assert.ok(registered.has('test-bill-detail-budget-integration.js'));
 console.log('PASS Budget bill evidence: actual period printer, served-packet replacement, exact period identity, unavailable barrier, hooks, escaping and unchanged Forecast');

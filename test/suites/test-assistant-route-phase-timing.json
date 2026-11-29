@@ -1,0 +1,1 @@
+["Assistant route timing: an /assistant/current or /assistant/mcp atlas-timing line splits the time after its data read into packetBuild, packetCheck, encode and write (closed labels, whole ms), leaving phases unchanged and summing to the total, with no payload content",687]

@@ -168,7 +168,7 @@ function filesUnchanged(label) {
 
 console.log('=== campaign closeout and prior-slice proofs remain ===');
 {
-  const registry = new Set(require('./suites.json').map(([, file]) => file));
+  const registry = new Set(require('../scripts/suite-registrations').loadSuiteRegistrations().map(([, file]) => file));
   for (const [id, file] of PRIOR_SUITES) {
     ok(exists(path.join('test', file)), `${id} independent proof ${file} remains as regression`);
     ok(registry.has(file), `${id} stays registered in npm test`);

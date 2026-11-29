@@ -1,0 +1,1 @@
+["A linked bill whose Lunch Money item is on another day keeps its recorded history: the item timing applies from the link's recorded linkedFrom month, earlier occurrences keep the bill day and date tag (timingBefore), so past payments stay settled (#1508 live check, #1511)",789]
