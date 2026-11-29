@@ -308,8 +308,26 @@ test('server wiring: the shared return point passes through the bridge, construc
   const dataEnd = source.indexOf('// Dated balance snapshots.', dataStart);
   assert.ok(dataStart >= 0 && dataEnd > dataStart, 'the /data.json route is bounded by the next server.js section');
   const dataRoute = source.slice(dataStart, dataEnd);
-  assert.ok(dataRoute.includes('settlementHttp.browserData(req, () => servedAtlasData(req, res,'),
+  const browserCall = dataRoute.match(/await settlementHttp\.browserData\(req,\s*async \(\) => \{([\s\S]*?)\n[ \t]*\},\s*served => \{([\s\S]*?)\}\);/);
+  assert.ok(browserCall,
     'only browser data wraps the incumbent raw-base path in the authorized capability');
+  const [, readBrowserBase, publish] = browserCall;
+  assert.match(readBrowserBase, /const served = await servedAtlasData\(req, res,/,
+    'the browser capability awaits the incumbent base inside its read callback');
+  assert.match(readBrowserBase, /if \(!res\.destroyed\) await periodHistoryRead\.prepareBudgetHold\(served\);\s*return served;\s*$/,
+    'archive preparation is awaited in the read callback before it returns the base');
+  assert.equal((source.match(/\bprepareBudgetHold\s*\(/g) || []).length, 1,
+    'archive preparation has no call site outside that read callback');
+  assert.match(publish, /^\s*if \(!res\.destroyed\) res\.json\(periodHistoryRead\.withHistory\(served\)\);\s*$/,
+    'the publish callback only attaches existing history and responds synchronously');
+
+  const httpSource = fs.readFileSync(path.join(ROOT, 'scripts/settlement-evidence-http.js'), 'utf8');
+  assert.match(httpSource, /if \(!active\) return publish\(await readBrowserBase\(\)\);/,
+    'the inactive capability awaits the raw base');
+  assert.match(httpSource, /await reauthorize\(\);[^\n]*\n\s*const base = await readBrowserBase\(\);\s*await reauthorize\(\);/,
+    'the active capability authorizes before reading the base and reauthorizes after it settles');
+  assert.match(httpSource, /const data = await serving\.attach\(structuredClone\(base\)\);\s*(?:\/\/[^\n]*\n\s*)*return reauthorize\(\(\) => publish\(data\)\);/,
+    'the browser awaits settlement publication and publishes inside final authority continuation');
   const packetStart = source.indexOf('async function buildCurrentAssistantPacket');
   const packet = source.slice(packetStart, source.indexOf('\n}', packetStart));
   assert.ok(packet.includes('servedAtlasData(req, res,') && !packet.includes('browserData'),
@@ -339,19 +357,8 @@ test('server wiring: the shared return point passes through the bridge, construc
     .filter(line => line.includes('servedAtlasData(') && !line.includes('function servedAtlasData'));
   assert.equal(callLines.length, 2, 'two servedAtlasData consumers');
   for (const line of callLines) {
-    if (line.includes('settlementHttp.browserData(')) {
-      assert.ok(line.includes('await settlementHttp.browserData(req, () => servedAtlasData('),
-        'the browser awaits the capability that owns its asynchronous base read');
-      const httpSource = fs.readFileSync(path.join(ROOT, 'scripts/settlement-evidence-http.js'), 'utf8');
-      assert.ok(httpSource.includes('const base = await readBrowserBase();')
-        && httpSource.includes('publish(await readBrowserBase())'), 'active and inactive capability paths await the raw base');
-      assert.ok(httpSource.includes('await serving.attach(structuredClone(base))')
-        && httpSource.includes('return reauthorize(() => publish(data))'),
-      'the browser awaits settlement publication and publishes inside final authority continuation');
-    } else {
-      assert.ok(line.includes('await servedAtlasData('),
-        'consumer awaits servedAtlasData: ' + line.trim());
-    }
+    assert.ok(line.includes('await servedAtlasData('),
+      'consumer awaits servedAtlasData: ' + line.trim());
   }
 });
 
