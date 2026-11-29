@@ -20,6 +20,7 @@
  * Nothing rendered is printed: a difference is reported by mount id only.
  * PLAN_JS=<path> boots another copy of plan.js (used for the mutation run).
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -95,7 +96,7 @@ function bootPage(stored) {
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
   const planFile = process.env.PLAN_JS ? path.resolve(process.env.PLAN_JS) : path.join(ROOT, 'public/plan.js');
-  for (const file of ['public/app.js', 'public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js', 'public/budget-surface.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   vm.runInContext(fs.readFileSync(planFile, 'utf8'), sandbox, { filename: 'public/plan.js' });

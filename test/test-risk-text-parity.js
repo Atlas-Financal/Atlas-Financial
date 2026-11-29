@@ -14,6 +14,7 @@
  * Source only (no change to either file); invented risk rows only.
  *   node test/test-risk-text-parity.js
  */
+const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -78,7 +79,7 @@ const sb = {
 sb.window = sb; sb.globalThis = sb;
 Object.assign(sb, { AbortController, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} });
 vm.createContext(sb);
-for (const f of ['app.js', 'display-name.js', 'forecast-card-period.js', 'forecast.js', 'forecast-chequing.js', 'balance-history.js',
+for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
   'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
 }
