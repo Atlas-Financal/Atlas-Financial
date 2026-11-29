@@ -26,7 +26,7 @@
  *      broken in the engine source, and the answer required to change.
  */
 
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
 // The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
 // stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
@@ -336,7 +336,7 @@ function mutant(from, to) {
   if (occurrences !== 1) return { error: `target appears ${occurrences} time(s)` };
   const sandbox = { module: { exports: {} } };
   try {
-    vm.runInNewContext(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
+    runForecastSource(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
   } catch (e) { return { error: e.message }; }
   return { engine: sandbox.module.exports };
 }

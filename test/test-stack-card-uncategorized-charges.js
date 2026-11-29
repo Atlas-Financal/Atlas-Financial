@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { runForecastSource } = require('./lib/engine-scripts');
 const Live = require('../scripts/live-plan');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -128,7 +129,7 @@ function withOldChargeWithhold() {
   const mutant = source.replace('if (row.chargeCategoryUnconfirmed) {', 'if (false) {');
   assert.notEqual(mutant, source, 'the mutant removes estimated charges from Spent');
   vm.runInContext(mutant, context);
-  vm.runInContext(read('forecast.js'), context);
+  runForecastSource(read('forecast.js'), context);
   return context.Forecast;
 }
 

@@ -75,12 +75,16 @@ const hold = (h, spent) => Math.max(0, Math.min(h, Math.max(0, h - spent)));
 
 // A mutant copy of Forecast with the row's Remaining restored to planned - spent, and the same chain run on it.
 const { readForecastSource } = require('./lib/engine-source');
+const { CORE_ENGINE_PATHS, FORECAST_SCRIPT } = require('./lib/engine-scripts');
 const SRC = readForecastSource();
 const AUTHORITY = /function budgetRowRemaining\(row\) \{[\s\S]*?\r?\n  \}/;
 assert.ok(AUTHORITY.test(SRC), 'budgetRowRemaining, the one authority for the printed Remaining, is found in forecast.js');
 const mutantFile = path.join(os.tmpdir(), 'forecast-mutant-' + process.pid + '.js');
-fs.writeFileSync(mutantFile, SRC.replace(AUTHORITY, 'function budgetRowRemaining(row) { return roundCent(row.planned - row.spent); }')
-  .replace("require('./forecast-card-period')", "require(" + JSON.stringify(path.join(__dirname, '../public/forecast-card-period')) + ")"));
+const mutatedSource = SRC.replace(AUTHORITY, 'function budgetRowRemaining(row) { return roundCent(row.planned - row.spent); }');
+const mutantWithDependencies = CORE_ENGINE_PATHS.filter(file => path.basename(file) !== FORECAST_SCRIPT)
+  .reduce((source, file) => source.replace("require('./" + path.basename(file, '.js') + "')",
+    'require(' + JSON.stringify(path.join(__dirname, '..', file)) + ')'), mutatedSource);
+fs.writeFileSync(mutantFile, mutantWithDependencies);
 const Mutant = require(mutantFile);
 const runMutant = x => {
   const observed = Live.fromObservation(x);

@@ -12,10 +12,10 @@
  * not a new cutover — proved by the existing test-b81-refresh.js suite.
  */
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const vm = require('vm');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const live = require('../data.json');
@@ -502,7 +502,7 @@ console.log('\n=== mutation: window-only once outflows recreate the defect ===')
     'the keep-scheduled-date return appears once, so the mutation is aimed');
   const sandbox = { module: { exports: {} } };
   try {
-    vm.runInNewContext(src.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
+    runForecastSource(src.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
   } catch (err) {
     ok(false, 'mutant engine loads', err.message);
   }
@@ -527,7 +527,7 @@ console.log('\n=== mutation: debt walk that ignores dates before start recreates
     'the projectDebts cashWalkDate grouping appears once, so the mutation is aimed');
   const sandbox = { module: { exports: {} } };
   try {
-    vm.runInNewContext(src.replace(from, to), sandbox, { filename: 'forecast-debt-mutant.js' });
+    runForecastSource(src.replace(from, to), sandbox, { filename: 'forecast-debt-mutant.js' });
   } catch (err) {
     ok(false, 'debt-walk mutant engine loads', err.message);
   }
