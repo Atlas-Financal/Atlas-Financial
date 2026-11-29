@@ -12300,6 +12300,8 @@
     return out;
   }
 
+  const TRAJECTORY_MINIMUM_ACTUALS = Symbol();
+
   // The coupled cash and debt walks both read this one mapping: a covered
   // minimum already left cash and already reduced the observed card balance,
   // so each walk applies only its uncovered remainder (Atlas finding on #854).
@@ -12307,6 +12309,10 @@
     const holder = cardCoverageHolderFor(plan, asOf, opts);
     const read = { ...opts, cardCoverageReuse: holder };
     const coverage = probeCardCoverage(plan, asOf, read);
+    // Road Ahead uses the posted minimum evidence without adding live rows to
+    // its baseline schedule or changing the HELOC paying-side read.
+    const actuals = opts[TRAJECTORY_MINIMUM_ACTUALS];
+    const paymentCoverage = actuals ? probeCardCoverage(plan, asOf, { ...opts, currentPeriodActuals: actuals }) : coverage;
     const carried = window ? carriedCardRemainderEvents(plan, asOf, coverage, window.start, window.end, opts.obligationAbsorbed) : [];
     const walked = carried.length
       ? events.concat(carried).map((e, i) => [e, i]).sort((a, b) => String(a[0] && a[0].date).localeCompare(String(b[0] && b[0].date)) || a[1] - b[1]).map(p => p[0])
@@ -12314,7 +12320,7 @@
     return walked.map(e => {
       const amt = e && e.kind === 'obligation' && !e.minimumPayment
         ? (e.minimumAmount != null ? e.minimumAmount : -e.amount) : null;
-      const covered = amt > 0 ? coveredCardMinimum(plan, e, asOf, read, coverage) : null;
+      const covered = amt > 0 ? coveredCardMinimum(plan, e, asOf, read, paymentCoverage) : null;
       if (!covered || covered.due !== savingsCents(amt)) return e;
       const left = (covered.due - covered.covered) / 100;
       return { ...e, amount: -left, ...(e.minimumAmount != null ? { minimumAmount: left } : {}),
@@ -29824,6 +29830,7 @@
       viewDays: horizon.days,
       debts: Array.isArray(debts) ? debts : [],
       extraFacilities: opts.extraFacilities,
+      [TRAJECTORY_MINIMUM_ACTUALS]: opts[TRAJECTORY_MINIMUM_ACTUALS],
       // AMANDA SLICE 3 repair (Systems Review BLOCKING on PR #441): the
       // active Budget controls (scenario, income overrides, extra debt,
       // target buffer) flow through the walk via the caller opts, with the
@@ -32787,7 +32794,9 @@
   // Unavailable walk min or untrusted savings evidence fails closed.
   function baselineTrajectory(plan, debts, asOf, opts) {
     debts = withCardBalanceFreshness(debts, plan, asOf);
-    const ctx = prepareBaselineTrajectoryWalk(plan, debts, asOf, opts);
+    const ctx = prepareBaselineTrajectoryWalk(plan, debts, asOf, {
+      ...opts, [TRAJECTORY_MINIMUM_ACTUALS]: currentPeriodActualsPacket(opts),
+    });
     if (!ctx || ctx.status !== 'ready') {
       return trajectoryUnavailable(ctx && ctx.reason || 'Forecast could not establish the baseline trajectory.');
     }
@@ -32801,7 +32810,8 @@
     const debtPictureStatus = staleCardBalances.length ? 'estimated' : 'calculated';
     const staleCardBalanceNote = staleCardBalances.length ? { staleBalances: staleCardBalances } : {};
     const sim = ctx.sim;
-    const events = ctx.events;
+    // Attribute the period's costs from the events the cash walk applied.
+    const events = sim.events;
     const regime = ctx.regime;
     const regimeReady = ctx.regimeReady;
     const estimatedThrough = ctx.estimatedThrough;
