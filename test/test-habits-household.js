@@ -253,7 +253,7 @@ try {
   assert.equal(laterPayer.provedPayerReceipt.coverageRef, proofs[0].coverageRef);
   assert.equal(laterPayer.coverageRef, proofs[0].coverageRef);
 
-  function assertHelocCash(result, { bank, movements, paid, covered, held, close }) {
+  function assertHelocCash(result, { bank, movements, paid, covered, held, close, nextOpening = close }) {
     const { period: view, advice } = result;
     assert.equal(view.liveCurrentBalance, bank);
     assert.equal(view.postedBillsAccountMovements.complete, true);
@@ -268,7 +268,7 @@ try {
     assert.deepEqual(view.heldOutflowsToConfirm?.recon.map(row => row.amount) ?? [], held ? [held] : []);
     assert.equal(view.predictedEndingBalance, close - 500);
     assert.equal(view.plannedPeriodClose, close);
-    assert.equal(advice.payPeriodViews.find(row => row.timelineOffset === 1).opening, close);
+    assert.equal(advice.payPeriodViews.find(row => row.timelineOffset === 1).opening, nextOpening);
   }
 
   // Bank cash after the debit, plus payroll $1,000, less Travel Visa $25
@@ -299,6 +299,145 @@ try {
   const distinctHeloc = observeHeloc([164, 93], paybackNote, { bill: 'linked' });
   // The bill-linked debit consumes none of the minimum cap used here.
   assertHelocCash(distinctHeloc, { bank: 243, movements: [-164, -93], paid: 257, covered: 70, held: 23, close: 1068 });
+
+  function refreshWithoutPayerNote(initial, edit = () => {}) {
+    const packet = initial.observed.liveOverlay.currentPeriodActuals;
+    const proof = Forecast.nextProvedPayerReceipts(packet.transactions, []);
+    const input = structuredClone(initial.input);
+    input.payload.fetchedAt = '2026-09-20T19:00:00Z';
+    for (const debit of input.payload.transactions) debit.notes = null;
+    input.provedPayerReceipts = Memory.sourceInputs({
+      ...initial.input.payload, provedPayerReceipts: proof,
+    }).provedPayerReceipts;
+    edit(input);
+    return publish(input);
+  }
+
+  const firstLinkedPayer = competingPacket.transactions.find(row => row.amount === 164);
+  const carriedLinked = refreshWithoutPayerNote(competing);
+  const carriedPacket = carriedLinked.observed.liveOverlay.currentPeriodActuals;
+  const carriedLinkedPayer = carriedPacket.transactions.find(row => row.amount === 164);
+  assert.equal(carriedLinkedPayer.coverageRef, firstLinkedPayer.coverageRef);
+  assert.equal(carriedLinkedPayer.provedPayerReceipt.coverageRef, firstLinkedPayer.coverageRef);
+  assert.deepEqual(carriedLinkedPayer.helocRecurringBillOverlap, { id: ordinaryBillId, date: '2026-09-20' });
+  assert.equal(carriedLinkedPayer.representedBill, false);
+  assert.equal(carriedPacket.representedActuals.some(row => row.id === ordinaryBillId), false);
+  const carriedBill = carriedLinked.advice.currentPeriodAction.bills.find(row => row.id === ordinaryBillId);
+  assert.notEqual(carriedBill.status, 'PAID');
+  assert.deepEqual([carriedBill.settlement, carriedBill.actual, carriedBill.remaining], ['upcoming', 0, 164]);
+  // Opening + payroll less other bills, groceries, the assigned recurring bill and the HELOC minimum.
+  assertHelocCash(carriedLinked, { ...sameDebit, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
+
+  const noRecurringLink = refreshWithoutPayerNote(competing, input => {
+    delete input.payload.transactions[0].recurring_id;
+  });
+  const wrongOccurrence = refreshWithoutPayerNote(competing, input => {
+    input.data.plan.bills.find(row => row.id === ordinaryBillId).day = 21;
+  });
+  const competingItemOwners = refreshWithoutPayerNote(competing, input => {
+    input.payload.recurringItems = { status: 'read', read: { unexpectedPaginationEvidence: false,
+      items: [recurringId, recurringId + 1].map(providerId => ({ providerId, status: 'reviewed',
+        matches: { expectedOccurrenceDates: [], missingTransactionDates: [],
+          foundTransactions: [{ date: '2026-09-20', transactionId: input.payload.transactions[0].id }] } })) } };
+  });
+  for (const control of [noRecurringLink, wrongOccurrence, competingItemOwners]) {
+    const packet = control.observed.liveOverlay.currentPeriodActuals;
+    const payer = packet.transactions.find(row => row.coverageRef === firstLinkedPayer.coverageRef);
+    assert.equal(payer.helocRecurringBillOverlap, undefined);
+    assert.equal(payer.provedPayerReceipt.coverageRef, firstLinkedPayer.coverageRef);
+    assert.equal(packet.representedActuals.some(row => row.id === ordinaryBillId), false);
+    assertHelocCash(control, { ...sameDebit, close: 500 + 1000 - 25 - 150 - 164 - 164 });
+  }
+  assert.equal(wrongOccurrence.advice.currentPeriodAction.bills.find(row => row.id === ordinaryBillId).date, '2026-09-21');
+
+  const conflict = refreshWithoutPayerNote(competing, input => {
+    const otherId = 'invented-lighting';
+    input.data.plan.bills.push({ ...input.data.plan.bills.find(row => row.id === ordinaryBillId), id: otherId });
+    input.identity.rules.push({ eventId: otherId, atlasAccountId: 'chequing-a', direction: 'debit',
+      lunchMoneyItemNames: ['Invented lighting'] });
+    input.payload.transactions[0].notes = 'bill paid: Invented lighting';
+  });
+  const conflictPacket = conflict.observed.liveOverlay.currentPeriodActuals;
+  const conflictPayer = conflictPacket.transactions.find(row => row.coverageRef === firstLinkedPayer.coverageRef);
+  assert.equal(conflictPayer.provedPayerReceipt.coverageRef, firstLinkedPayer.coverageRef);
+  assert.equal(conflictPayer.helocRecurringBillOverlap, undefined);
+  assert.equal(conflictPacket.representedActuals.some(row => row.id === ordinaryBillId || row.id === 'invented-lighting'), false);
+  assertHelocCash(conflict, { ...sameDebit, close: 500 + 1000 - 25 - 150 - 164 - 164 - 164 });
+
+  const rivalDebit = refreshWithoutPayerNote(competing, input => {
+    input.payload.transactions.push({ ...input.payload.transactions[0], id: 81175, payee: 'Invented lamp service',
+      original_name: 'Invented lamp service', category_name: 'Utilities' });
+    input.payload.accounts[0].balance -= 164;
+  });
+  const rivalPacket = rivalDebit.observed.liveOverlay.currentPeriodActuals;
+  const rivalPayer = rivalPacket.transactions.find(row => row.coverageRef === firstLinkedPayer.coverageRef);
+  assert.equal(rivalPayer.provedPayerReceipt.coverageRef, firstLinkedPayer.coverageRef);
+  assert.equal(rivalPayer.helocRecurringBillOverlap, undefined);
+  assert(rivalPacket.representedActuals.some(row => row.id === ordinaryBillId && row.transactionId !== rivalPayer.id));
+  assertHelocCash(rivalDebit, { ...sameDebit, bank: 172, movements: [-164, -164], close: 997 });
+
+  const carriedDistinct = refreshWithoutPayerNote(distinctHeloc);
+  assertHelocCash(carriedDistinct, { bank: 243, movements: [-164, -93], paid: 257, covered: 70, held: 23, close: 1068 });
+
+  const mixedInput = structuredClone(competing.input);
+  const reserve = world([], { reserveSavings: true, savingsOpening: 261, asOf: mixedInput.asOf });
+  const retailId = 'invented-savings-retail';
+  const tagId = 731;
+  mixedInput.data.plan.commitments.push({ id: retailId, label: 'Invented retail goal',
+    date: '2026-10-11', amount: 100, confidence: 'confirmed', flexibility: 'required', sinkingFund: true });
+  mixedInput.accountMap.savingsLinks = { version: 1, anchorRevision: 1, links: [{ tagId: String(tagId),
+    goalRef: { kind: 'commitment', id: retailId }, occurrenceDate: '2026-10-11',
+    effectiveFrom: '2026-09-18', effectiveThrough: '2026-10-25' }] };
+  mixedInput.payload.tags.push({ id: tagId, name: 'Invented retail tag' });
+  mixedInput.data.plan.savingsEarmarks = reserve.data.plan.savingsEarmarks;
+  mixedInput.data.plan.savingsPoolObservation = reserve.data.plan.savingsPoolObservation;
+  mixedInput.data.plan.startingCash.heldElsewhere = reserve.data.plan.startingCash.heldElsewhere;
+  mixedInput.accountMap.mappings.find(row => row.canonical.id === 'savings').atlasRole = 'household-reserve';
+  mixedInput.accountMap.mappings.push(reserve.accountMap.mappings.find(row => row.canonical.id === 'savings-dont-touch'));
+  mixedInput.payload.accounts.push(reserve.payload.accounts.find(row => row.id === 3006));
+  mixedInput.payload.transactions[0].tags = [tagId];
+  mixedInput.data.plan.startingCash.breakdown.find(row => row.id === 'savings').value = 300;
+  mixedInput.payload.accounts[2].balance = 300 - 50 + 11;
+  mixedInput.payload.accounts.find(row => row.id === 3007).balance = 6000 - 164;
+  const taggedRow = { currency: 'cad', payee: 'Invented merchant', original_name: 'Invented merchant',
+    notes: null, is_pending: false, status: 'reviewed', tags: [tagId] };
+  mixedInput.payload.transactions.push(
+    { ...taggedRow, id: 81201, account_id: 3003, date: '2026-09-19', amount: 50 },
+    { ...taggedRow, id: 81202, account_id: 3003, date: '2026-09-20', amount: -11 },
+    { ...taggedRow, id: 81203, account_id: 3007, date: '2026-09-20', amount: -164,
+      payee: 'EF789 TFR-FR 1111111', original_name: 'EF789 TFR-FR 1111111' },
+  );
+  const taggedBefore = publish(mixedInput);
+  const taggedAfter = refreshWithoutPayerNote(taggedBefore);
+  const taggedNoLink = refreshWithoutPayerNote(taggedBefore, input => {
+    delete input.payload.transactions[0].recurring_id;
+  });
+  const taggedCosts = [];
+  for (const result of [taggedBefore, taggedAfter, taggedNoLink]) {
+    const { advice, observed } = result;
+    const packet = observed.liveOverlay.currentPeriodActuals;
+    const payer = packet.transactions.find(row => row.atlasAccountId === 'chequing-a' && row.amount === 164);
+    assert.equal(payer.coverageRef, firstLinkedPayer.coverageRef);
+    assert.equal(payer.provedPayerReceipt?.coverageRef, result === taggedBefore ? undefined : payer.coverageRef);
+    assert.deepEqual(payer.helocRecurringBillOverlap,
+      result === taggedAfter ? { id: ordinaryBillId, date: '2026-09-20' } : undefined);
+    const receipt = packet.transactions.find(row => row.accountRole === 'heloc');
+    assert.equal(receipt.internalTransferIdentity, true);
+    const retail = Forecast.savingsLinkTarget.taggedEvidence(observed.plan, mixedInput.asOf, packet);
+    assert.deepEqual(retail.evidence.map(row => [row.direction, row.state]), [['charge', 'posted'], ['refund', 'posted']]);
+    const funding = Forecast.savingsFundingPublication(advice.savingsFunding, { asOf: mixedInput.asOf, advice });
+    const item = funding.rows.find(row => row.key === 'commitment:' + retailId);
+    assert.equal(item.commitmentCost.taggedSpend.amount, 50 - 11);
+    assert.equal(item.commitmentCost.taggedSpend.recon.length, 2);
+    assert.equal(item.commitmentCost.confirmedLinkedPaid?.amount ?? null, null);
+    taggedCosts.push(item.commitmentCost);
+  }
+  assert.deepEqual(taggedCosts[1], taggedCosts[0]);
+  assert.deepEqual(taggedCosts[2], taggedCosts[0]);
+  const mixedCash = { ...sameDebit, nextOpening: null };
+  assertHelocCash(taggedBefore, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
+  assertHelocCash(taggedAfter, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
+  assertHelocCash(taggedNoLink, { ...mixedCash, close: 500 + 1000 - 25 - 150 - 164 - 164 });
 
   // A dated negative Bills balance preserves independent card coverage.
   const noCharges = observe('2026-09-20', []);

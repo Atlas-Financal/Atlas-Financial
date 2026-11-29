@@ -52,6 +52,9 @@ const basis = data => {
 };
 
 const DAY = '2026-08-19', NEXT = Fixture.AS_OF; // evidence day, and the fixture's own next day
+// OD-068: a balance dated the PREVIOUS household day is current, so the dated
+// (never-current) view is exercised from the day after that: balances two days old.
+const LATER = '2026-08-21';
 const BALANCE_AT = DAY + 'T17:55:00.000Z';      // Aug 19, 10:55 a.m. Pacific
 const lastSync = mutate => {
   const p = { ...Fixture.payload(), tags: [] };
@@ -99,7 +102,7 @@ const lastSync = mutate => {
     eq(Object.values(ownFigures).every(Boolean), true, 'reference prints its Budget figures');
 
     // 2. A restart, then the next day before the bank syncs again (audit F1 / S3).
-    const cold = await serve(fresh(), lastSync(), NEXT + 'T18:00:00.000Z', { preferObservation: true });
+    const cold = await serve(fresh(), lastSync(), LATER + 'T18:00:00.000Z', { preferObservation: true });
     eq(cold.calls, PROVIDER_GETS, 'cold process asks the provider');
     eq(cold.check.qualified, false, 'the dated view is never a qualified current check');
     eq(cold.data.meta.asOf, DAY, 'the view is as of the evidence day, never promoted to today');
@@ -118,7 +121,7 @@ const lastSync = mutate => {
       .reduce((sum, r) => sum + r.value, 0), 1215 + 160, 'dated view carries the provider chequing balances');
 
     // 3. The same evidence in a process that stayed up (incumbent retained cohort, audit S2).
-    const warmNext = await serve(warm, lastSync(), NEXT + 'T18:00:00.000Z', { forceRefresh: true });
+    const warmNext = await serve(warm, lastSync(), LATER + 'T18:00:00.000Z', { forceRefresh: true });
     // Lead ruling 6788227366: equal balance instants with a later fetch go to the later fetch.
     eq(warmNext.data.liveOverlay.retainedRefresh.observedAt, BALANCE_AT,
       'the same answer re-fetched next day is the later fetch and is shown (equal balance instants)');
@@ -128,7 +131,7 @@ const lastSync = mutate => {
     // 4. The request clock changes nothing but the attempt receipt.
     const strip = data => { const d = structuredClone(data);
       delete d.liveOverlay.retainedRefresh.attempt; delete d.refreshTrust; return d; };
-    for (const at of [NEXT + 'T07:00:30.000Z', '2026-08-22T23:00:00.000Z']) {
+    for (const at of [LATER + 'T07:00:30.000Z', '2026-08-23T23:00:00.000Z']) {
       const later = await serve(fresh(), lastSync(), at, { preferObservation: true });
       eq(strip(later.data), strip(cold.data), 'same evidence, different request time and process: identical document ' + at);
       eq(later.data.liveOverlay.retainedRefresh.attempt.checkedAt, at, 'the attempt receipt records the real check time');
@@ -136,13 +139,13 @@ const lastSync = mutate => {
 
     // 5. Never published for replay: the next normal load asks the provider again.
     const Cold = fresh();
-    await serve(Cold, lastSync(), NEXT + 'T18:00:00.000Z', { preferObservation: true });
-    const again = await serve(Cold, lastSync(), NEXT + 'T18:01:00.000Z', { preferObservation: true });
+    await serve(Cold, lastSync(), LATER + 'T18:00:00.000Z', { preferObservation: true });
+    const again = await serve(Cold, lastSync(), LATER + 'T18:01:00.000Z', { preferObservation: true });
     eq([again.calls, again.check.qualified], [PROVIDER_GETS, false], 'the dated view is not replay or current evidence');
 
     // 6. Rows dated after the evidence day did not exist as of that day.
     const withLater = await serve(fresh(), lastSync(p => p.transactions.push({ ...p.transactions[2], id: 92999, date: NEXT, amount: 55 })),
-      NEXT + 'T18:00:00.000Z', { preferObservation: true });
+      LATER + 'T18:00:00.000Z', { preferObservation: true });
     eq(basis(withLater.data), basis(cold.data), 'a row dated after the evidence day is not read into the dated view');
 
     // 7. A genuinely invalid answer is still refused on a cold process.
@@ -155,11 +158,11 @@ const lastSync = mutate => {
       'date-only balance (no instant to time the view)': lastSync(p => { p.accounts.forEach(a => { a.balance_last_update = DAY; }); }),
     };
     for (const [label, payload] of Object.entries(refusals)) {
-      const r = await serve(fresh(), payload, NEXT + 'T18:00:00.000Z', { preferObservation: true });
+      const r = await serve(fresh(), payload, LATER + 'T18:00:00.000Z', { preferObservation: true });
       eq(unavailable(r), true, 'still refused: ' + label);
     }
     mock.mode('postedIncomplete');
-    const truncated = await serve(fresh(), lastSync(), NEXT + 'T18:00:00.000Z', { preferObservation: true });
+    const truncated = await serve(fresh(), lastSync(), LATER + 'T18:00:00.000Z', { preferObservation: true });
     mock.mode('ok');
     eq(unavailable(truncated), true, 'still refused: truncated transaction window');
 
@@ -168,10 +171,10 @@ const lastSync = mutate => {
     const olderPayload = lastSync(p => { p.accounts = p.accounts.map(a => ({ ...a, balance_last_update: OLDER_AT, updated_at: OLDER_AT })); });
     const held = await serve(older, olderPayload, '2026-08-18T18:10:00.000Z', { forceRefresh: true });
     eq([held.check.qualified, held.data.meta.asOf], [true, '2026-08-18'], 'older own-day cohort is retained');
-    const newer = await serve(older, lastSync(), NEXT + 'T18:00:00.000Z', { preferObservation: true });
+    const newer = await serve(older, lastSync(), LATER + 'T18:00:00.000Z', { preferObservation: true });
     eq(newer.data.meta.asOf, DAY, 'newer evidence-day view replaces an older retained cohort');
     mock.mode('failure');
-    const afterwards = await serve(older, lastSync(), NEXT + 'T18:05:00.000Z', { preferObservation: true });
+    const afterwards = await serve(older, lastSync(), LATER + 'T18:05:00.000Z', { preferObservation: true });
     mock.mode('ok');
     eq(!afterwards.error && afterwards.data.meta.asOf === '2026-08-18', false, 'a later failed check never shows the superseded older view');
 
@@ -188,7 +191,7 @@ const lastSync = mutate => {
       ['newer same-day answer (Aug 20 01:55Z = Aug 19 Pacific)', NEXT + 'T01:55:00.000Z', 1515],
       ['older same-day answer (Aug 19 17:00Z, before the retained fetch)', DAY + 'T17:00:00.000Z', 1215],
     ]) {
-      const payload = sameDay(at, 1515), when = NEXT + 'T18:00:00.000Z';
+      const payload = sameDay(at, 1515), when = LATER + 'T18:00:00.000Z';
       const normal = await serve(await seeded(), payload, when, { preferObservation: true });
       const manual = await serve(await seeded(), payload, when, { forceRefresh: true });
       const coldSame = await serve(fresh(), payload, when, { preferObservation: true });
@@ -207,10 +210,10 @@ const lastSync = mutate => {
 
     // 10. Builder self-check (lead, 2026-11-11): fixed context, equal timestamp, repeats.
     {
-      const pinned = NEXT + 'T18:00:00.000Z';
+      const pinned = LATER + 'T18:00:00.000Z';
       // Fixed context, repeated loads: the dated view is never replayed or qualified.
       const R = fresh();
-      for (const [i, clockAt] of [pinned, NEXT + 'T18:01:00.000Z', NEXT + 'T18:30:00.000Z'].entries()) {
+      for (const [i, clockAt] of [pinned, LATER + 'T18:01:00.000Z', LATER + 'T18:30:00.000Z'].entries()) {
         const r = await serveFixed(R, lastSync(), clockAt, pinned, { preferObservation: true });
         eq([r.calls, r.check.qualified, r.data.meta.asOf], [PROVIDER_GETS, false, DAY], 'fixed context, load ' + (i + 1) + ': asks the provider, dated, never replayed');
         eq(basis(r.data), basis(cold.data), 'fixed context, load ' + (i + 1) + ': same plan as the restart case');
@@ -225,8 +228,8 @@ const lastSync = mutate => {
         'balance evidence older by 1 ms: the retained cohort keeps priority');
       // Repeats after a newer view supersedes: never falls back to the older cohort.
       const W = await seeded(), newer = sameDay(NEXT + 'T01:55:00.000Z', 1515);
-      for (const [i, [clockAt, options]] of [[pinned, { preferObservation: true }], [NEXT + 'T18:02:00.000Z', { preferObservation: true }],
-        [NEXT + 'T18:03:00.000Z', { forceRefresh: true }], [NEXT + 'T18:04:00.000Z', { preferObservation: true }]].entries()) {
+      for (const [i, [clockAt, options]] of [[pinned, { preferObservation: true }], [LATER + 'T18:02:00.000Z', { preferObservation: true }],
+        [LATER + 'T18:03:00.000Z', { forceRefresh: true }], [LATER + 'T18:04:00.000Z', { preferObservation: true }]].entries()) {
         const r = await serveFixed(W, newer, clockAt, pinned, options);
         eq([r.calls, chequingA(r), r.check.qualified], [PROVIDER_GETS, 1515, false], 'after supersession, repeat ' + (i + 1) + ': newest evidence, asks the provider');
       }
@@ -236,7 +239,7 @@ const lastSync = mutate => {
     //     balance instants unchanged at 17:55Z, a later fetch carries different rows.
     //     Fixed context for every load after the seed; warm normal, warm manual, cold.
     {
-      const pinned = NEXT + 'T18:00:00.000Z';
+      const pinned = LATER + 'T18:00:00.000Z';
       const seedBasis = basis((await serve(fresh(), lastSync(), DAY + 'T18:10:00.000Z', { forceRefresh: true })).data);
       for (const [label, mutate] of [
         ['G1 new same-day row', p => p.transactions.push({ ...p.transactions[2], id: 92998, date: DAY, amount: 61.5 })],
@@ -245,7 +248,7 @@ const lastSync = mutate => {
         const answer = lastSync(mutate);
         const normal = await serveFixed(await seeded(), answer, pinned, pinned, { preferObservation: true });
         const W = await seeded();
-        const manual = await serveFixed(W, answer, NEXT + 'T18:01:00.000Z', pinned, { forceRefresh: true });
+        const manual = await serveFixed(W, answer, LATER + 'T18:01:00.000Z', pinned, { forceRefresh: true });
         const coldOnly = await serveFixed(fresh(), answer, pinned, pinned, { preferObservation: true });
         eq(JSON.stringify(basis(coldOnly.data)) !== JSON.stringify(seedBasis), true, label + ': the change moves figures (non-vacuous)');
         for (const [mode, r] of [['warm normal load', normal], ['warm manual Refresh', manual]]) {
@@ -256,8 +259,8 @@ const lastSync = mutate => {
         // outage afterwards never brings back the older figures. Warm and cold agree:
         // both are unavailable, and no served figure equals the superseded seed.
         mock.mode('failure');
-        const outageWarm = await serveFixed(W, answer, NEXT + 'T18:02:00.000Z', pinned, { preferObservation: true }).catch(error => ({ error }));
-        const outageCold = await serveFixed(fresh(), answer, NEXT + 'T18:02:00.000Z', pinned, { preferObservation: true }).catch(error => ({ error }));
+        const outageWarm = await serveFixed(W, answer, LATER + 'T18:02:00.000Z', pinned, { preferObservation: true }).catch(error => ({ error }));
+        const outageCold = await serveFixed(fresh(), answer, LATER + 'T18:02:00.000Z', pinned, { preferObservation: true }).catch(error => ({ error }));
         mock.mode('ok');
         const shown = r => r.error ? 'unavailable' : r.data.liveOverlay.operatingPlan === 'unavailable' ? 'unavailable' : basis(r.data);
         eq(shown(outageWarm), 'unavailable', label + ': warm outage after a same-day supersession is unavailable, never the superseded figures');
@@ -271,23 +274,23 @@ const lastSync = mutate => {
     //     normal load past the retry gap and on a manual Refresh inside it, and
     //     an outage afterwards never replays the superseded figures.
     {
-      const pinned = NEXT + 'T18:00:00.000Z', newer = sameDay(NEXT + 'T01:55:00.000Z', 1515);
+      const pinned = LATER + 'T18:00:00.000Z', newer = sameDay(NEXT + 'T01:55:00.000Z', 1515);
       const shown = r => r.error ? 'unavailable' : r.data.liveOverlay.operatingPlan === 'unavailable' ? 'unavailable' : chequingA(r);
       for (const [label, clockAt, options] of [
-        ['normal load after the retry gap', NEXT + 'T18:06:00.000Z', { preferObservation: true }],
-        ['manual Refresh inside the retry gap', NEXT + 'T18:01:00.000Z', { forceRefresh: true }],
+        ['normal load after the retry gap', LATER + 'T18:06:00.000Z', { preferObservation: true }],
+        ['manual Refresh inside the retry gap', LATER + 'T18:01:00.000Z', { forceRefresh: true }],
       ]) {
         const W = await seeded();
         mock.mode('failure');
         const failed = await serveFixed(W, newer, pinned, pinned, { preferObservation: true }).catch(error => ({ error }));
         mock.mode('ok');
         eq(shown(failed), 1215, label + ': the failed check keeps the retained cohort on screen');
-        if (options.preferObservation) eq(shown(await serveFixed(W, newer, NEXT + 'T18:02:00.000Z', pinned, options)), 1215,
+        if (options.preferObservation) eq(shown(await serveFixed(W, newer, LATER + 'T18:02:00.000Z', pinned, options)), 1215,
           label + ': inside the gap a normal load waits (non-vacuous: the #1041 gap is active)');
         const r = await serveFixed(W, newer, clockAt, pinned, options);
         eq([chequingA(r), r.check.qualified, r.data.meta.asOf], [1515, false, DAY], label + ': the newer same-day answer supersedes');
         mock.mode('failure');
-        const outage = await serveFixed(W, newer, NEXT + 'T18:20:00.000Z', pinned, { preferObservation: true }).catch(error => ({ error }));
+        const outage = await serveFixed(W, newer, LATER + 'T18:20:00.000Z', pinned, { preferObservation: true }).catch(error => ({ error }));
         mock.mode('ok');
         eq(shown(outage) === 1215, false, label + ': a later outage never replays the superseded 1215');
       }

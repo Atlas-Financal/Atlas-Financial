@@ -6,6 +6,7 @@
  *                      from Forecast's billHistory (#1446), the one source for an occurrence's amount and trust
  *   budget:<id>        a row of the selected view's householdBudget, with the transactions Forecast counted into its Spent
  *   card:<id>          a credit line (window.StackCredit.line(ctx, id), the credit block's one Forecast reading)
+ *   savings:<id>       the selected Savings item's published tagged spending and matching rows
  * Escape, the close button or the scrim closes it; focus returns to the row.
  *
  * L-001: prints only what Forecast publishes. No arithmetic on money; a field that is not published prints nothing.
@@ -109,6 +110,38 @@
       }).join('') + '</ul>' : '');
   }
 
+  function savingsHtml(item, v) {
+    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
+    const asOf = F?.budgetAsOf(ctx.data);
+    const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
+    const displayName = tx => {
+      const payee = tx.displayedPayee || tx.originalMerchant || '';
+      const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
+      return label + (tx.pending ? ' · Pending' : '');
+    };
+    const spendHtml = spend => {
+      if (spend?.status === 'withheld') return plain('Tagged spending: Withheld');
+      if (spend?.status !== 'known') return '';
+      const spent = txMoney(spend.amount);
+      const total = spend.retainedAsOf ? `≈${spent} · as of ${date(spend.retainedAsOf)}` : spent;
+      return '<dl>' + row('Spent', total) + '</dl>' + transactionList(spend.recon, displayName);
+    };
+    const cost = item.commitmentCost;
+    const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
+    const over = linkedPaid && cost.overspend?.status === 'known' ? cost.overspend.amount : null;
+    const funds = v.stackSummary.savings.items.find(entry => entry.id === item.key)?.saved;
+    const planned = cost.originalCost?.status === 'known' ? cost.originalCost.amount : null;
+    const spend = spendOf(item);
+    const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
+      `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
+    return head('Savings', item.label)
+      + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
+        + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
+        + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
+        : '<dl>' + row('Saved', num(funds) ? txMoney(funds) : null) + '</dl>')
+      + spendHtml(spend) + members;
+  }
+
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
   function budgetHtml(item, v) {
     const over = num(item.overspend) && item.overspend > 0;
@@ -134,14 +167,18 @@
   // and amount as published (Lunch Money's own name); no category logic and no arithmetic here.
   function budgetTransactionsHtml(item, v) {
     if (!v || v.capturedClose || item.reconMatchesSpent !== true || item.withheldReason || item.projected === true) return '';
-    const rows = (Array.isArray(item.recon) ? item.recon : [])
+    return transactionList(item.recon);
+  }
+
+  function transactionList(recon, name = r => r.displayedPayee || r.originalMerchant || '') {
+    const rows = (Array.isArray(recon) ? recon : [])
       .filter(r => r && typeof r === 'object' && num(r.amount)
         && !(r.pendingPostedDuplicate === true && r.pending === true && r.pendingAmountEstimated !== true))
       .map((r, i) => ({ r, i, d: typeof r.date === 'string' ? r.date : '' }))
       .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.i - b.i));
     return rows.length ? '<ul class="stack-sheet-tx">' + rows.map(({ r }) => '<li>'
       + `<span class="stack-sheet-txd">${esc(date(r.date))}</span>`
-      + `<span class="stack-sheet-txl">${esc(r.displayedPayee || r.originalMerchant || '')}</span>`
+      + `<span class="stack-sheet-txl">${esc(name(r))}</span>`
       + `<span class="stack-sheet-txa stack-n">${esc(txMoney(r.amount))}</span></li>`).join('') + '</ul>' : '';
   }
 
@@ -164,6 +201,10 @@
     if (kind === 'budget') {
       const item = (Array.isArray(v.householdBudget) ? v.householdBudget : []).find(b => b && b.id === id);
       return item ? { kind, html: budgetHtml(item, v) } : null;
+    }
+    if (kind === 'savings') {
+      const item = v.stackSummary?.savings?.details?.find(row => row.key === id);
+      return item ? { kind, html: savingsHtml(item, v) } : null;
     }
     if (kind === 'card') {
       const line = window.StackCredit && typeof window.StackCredit.line === 'function' ? window.StackCredit.line(ctx, id) : null;

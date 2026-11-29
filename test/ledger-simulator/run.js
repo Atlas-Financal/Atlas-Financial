@@ -29,6 +29,7 @@ const { evaluate, observationReader } = require('./witness');
 const { tokensFor, subset, shrink } = require('./shrink');
 const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
+const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
 const outstandingConsensus = known.filter((cause) => cause !== 'line-payment');
 const panel = {
@@ -75,21 +76,6 @@ function options(argv) {
 const increment = (map, key, n = 1) => {
   map[key] = (map[key] || 0) + n;
 };
-function signature(f) {
-  const effect = Number.isSafeInteger(f.expected)
-    ? f.actual == null
-      ? 'withheld'
-      : f.actual < f.expected
-        ? 'too-low'
-        : 'too-high'
-    : Array.isArray(f.expected) && f.cause.startsWith('last-known/')
-      ? [
-          f.actual[0] == null ? 'unknown' : f.actual[0] === f.expected[0] ? 'same' : 'changed',
-          f.actual[1],
-        ].join('/')
-      : f.check;
-  return [f.cause, f.figure, f.habit, effect].join('|');
-}
 const cost = (c) => tokensFor(c.events, c.day).length;
 async function run(opts) {
   if (opts.mode === 'list')
@@ -120,7 +106,8 @@ async function run(opts) {
     faults: {},
   };
   const candidates = new Map(),
-    counts = new Map();
+    counts = new Map(),
+    missing = new Set();
   function collect(c, checksResult) {
     for (const name of checksResult.exercised) increment(stats.exercised, name);
     for (const f of checksResult.failures) {
@@ -174,11 +161,12 @@ async function run(opts) {
       const out = inspect({ ...c, view });
       if (name === 'line-payment') {
         result.controls.linePayment.current.push(linePaymentControl(c, view));
-      } else {
-        assert.ok(
-          out.failures.some((f) => f.cause === cause),
-          'COVERAGE: missing consensus witness for ' + name
-        );
+      } else if (!out.failures.some((f) => f.cause === cause)) {
+        // The known-failure gate decides what a vanished consensus case means:
+        // a recorded one is stale and fails there. Every other mode keeps the
+        // simulator's own coverage requirement.
+        if (opts.tolerateMissingConsensus) missing.add(name);
+        else assert.fail('COVERAGE: missing consensus witness for ' + name);
       }
       collect(c, out);
     }
@@ -193,10 +181,10 @@ async function run(opts) {
       knownOnly: true,
     };
     const retained = await evaluate(historical, historical.events);
-    assert.ok(
-      retained.failures.some((f) => f.cause === 'topup'),
-      'missing retained prior-row witness'
-    );
+    if (!retained.failures.some((f) => f.cause === 'topup')) {
+      if (opts.tolerateMissingConsensus) missing.add(historical.panel);
+      else assert.fail('missing retained prior-row witness');
+    }
     collect(historical, retained);
     if (modes === 'known-six') continue;
     const journal = generate(seed, days, opts.rates);
@@ -383,7 +371,8 @@ async function run(opts) {
     );
   result.consensus = ranked.filter((r) => outstandingConsensus.includes(r.cause));
   result.additional = ranked.filter((r) => !outstandingConsensus.includes(r.cause));
-  assert.deepEqual(
+  if (opts.tolerateMissingConsensus) result.missingConsensus = [...missing].sort();
+  else assert.deepEqual(
     result.consensus.map((r) => r.cause).sort(),
     [...outstandingConsensus].sort(),
     'partial outstanding consensus coverage'
@@ -472,4 +461,4 @@ if (require.main === module)
     console.error('HARNESS OR COVERAGE FAILURE', err.stack);
     process.exitCode = 2;
   });
-module.exports = { run, options, panel, replayReport };
+module.exports = { run, options, panel, replayReport, signature };
