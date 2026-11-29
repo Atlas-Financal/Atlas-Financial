@@ -25312,7 +25312,11 @@
         weeklyVariable: 0,
       }));
       if (!zeroProtected.feasible) {
-        return finish('infeasible', searchBase, 0, asOf, null, zero, zeroProtected.first);
+        // A pending purchase twin can stop the check without proving a deficit.
+        const twinOnly = zero.cardPurchaseCoverage?.estimateBasis === CARD_PURCHASE_TWIN_ESTIMATE_BASIS
+          && zeroProtected.failures.length === 1
+          && zeroProtected.first.kind === 'card-coverage' && zeroProtected.first.shortfall === null;
+        return finish(twinOnly ? null : 'infeasible', searchBase, 0, asOf, null, zero, zeroProtected.first);
       }
       const weekly = recommendWeekly(plan, asOf, searchBase);
       return finish('normal', searchBase, weekly, asOf, null, zero);
@@ -25451,7 +25455,7 @@
 
     // Build the result, and prove the answer is actually binding: one step up
     // must breach the buffer, and where it breaches is the constraint to name.
-    function finish(mode, simOptions, weeklyCap, effectiveFrom, gap, zeroSim, infeasible) {
+    function finish(mode, simOptions, weeklyCap, effectiveFrom, gap, zeroSim, failedCheck) {
       const view = viewRange(plan, asOf, viewSpec || { days: viewDays }, planOptions);
       const viewSim = simulateModel(plan, asOf, Object.assign({}, simOptions, {
         weeklyVariable: weeklyCap, horizonDays: horizon.days,
@@ -25938,7 +25942,8 @@
           ? { scheduledAmounts: planOptions.scheduledAmounts } : {}),
         ...(cardCoverageState(plan, asOf, paydayOpts).status !== 'incumbent'
           ? { cardPurchaseCoverage: cardCoverageState(plan, asOf, paydayOpts) } : {}),
-        mode, weekly: cardStrictEstimateBasis(walkCoverage) ? null : weeklyCap,
+        mode, weekly: mode === null || cardStrictEstimateBasis(walkCoverage) ? null : weeklyCap,
+        ...(mode === null ? { weeklyReason: failedCheck.label } : {}),
         effectiveFrom, buffer: declaredPlanAmountOk(buffer) ? buffer : null, gap, sim: viewSim, zero: zeroSim,
         step: STEP,
         knowledge: {
@@ -25952,7 +25957,7 @@
         planSpendPaydayFunding: savingsSchedule,
         savingsInventory: savingsInventoryWithCommitmentCost(plan, asOf, paydayOpts),
         plannedDebt: debt,
-        infeasible: mode === 'infeasible' ? (infeasible || protectedAtCap.first) : null,
+        infeasible: mode === 'infeasible' ? (failedCheck || protectedAtCap.first) : null,
         // Named joint-cash obligations already in `zero.events` on the next
         // payday and the following calendar day. Derived, not stored, and not
         // a second horizon: the weekly search and the balances are unchanged.
@@ -25994,7 +25999,7 @@
         // the visible slice, so a January commitment can be the bind.
         binding: next.min,
         bindingIsReal: below(next.min.balance, buffer),
-        holds: protectedAtCap.feasible,
+        holds: mode === null ? null : protectedAtCap.feasible,
       }, planOptions, plan), plan, asOf, planOptions, horizon.days, weeklyCap);
     }
   }
@@ -28065,7 +28070,8 @@
   // is unconfirmed). Its nulled low and ending are not figures to classify.
   function shownSimUnavailable(advice, opts) {
     const sim = opts?.sim || advice?.sim;
-    return sim?.status === 'unavailable' ? { reason: sim.reason } : null;
+    if (sim?.status === 'unavailable') return { reason: sim.reason };
+    return advice?.mode === null && advice.weeklyReason ? { reason: advice.weeklyReason } : null;
   }
   function publishedIncomeUncertainty(advice, opts) {
     return [advice?.incomeReconciliation, advice?.sim?.incomeReconciliation,
