@@ -255,11 +255,18 @@ function heldRowCohort(data) {
     && Array.isArray(packet.droppedCategoryRows) && packet.droppedCategoryRows.length > 0
     && packet.pendingCoverage === 'complete';
 }
-// A publication under a whole-plan hold (liveOverlay.operatingPlan
-// 'unavailable', e.g. income reconciliation on a complete refresh) is still a
-// complete cohort, but it is not a full picture of the plan.
 function planWithheld(data) {
   return data?.liveOverlay?.operatingPlan === 'unavailable';
+}
+
+// A complete source cohort can still leave the whole picture on hold. Refresh
+// trust already projects Forecast's card-coverage refusal under its own ID.
+// Use it only to choose the picture; ready estimates remain eligible.
+function displayWithheld(data) {
+  if (planWithheld(data)) return true;
+  const limits = data?.refreshTrust?.coverageLimits;
+  return data?.liveOverlay?.applied === true && Array.isArray(limits)
+    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed');
 }
 
 function lastKnownCardActivity(previous, display, current) {
@@ -403,14 +410,14 @@ function create() {
       // so a return to the old context cannot revive a superseded picture.
       const kept = slot?.clearDisplay && isDeepStrictEqual(slot.clearDisplay.context, nextDisplay?.context)
         ? slot.clearDisplay : null;
-      const clearDisplay = !nextDisplay ? null : planWithheld(nextDisplay.data) ? kept : nextDisplay;
+      const clearDisplay = !nextDisplay ? null : displayWithheld(nextDisplay.data) ? kept : nextDisplay;
       if (retained && clearDisplay === retained && savingsDisplay) {
         const prior = kept?.householdAccountId === retained.householdAccountId ? kept.savingsDisplay : null;
         retained.savingsDisplay = lastKnownSavingsDisplay(prior, savingsDisplay, retained.checkedAt);
       }
       let cardActivity = kept && (!retained || retained.householdAccountId === slot.cardActivity?.householdAccountId)
         ? slot.cardActivity : null;
-      if (retained && !planWithheld(retained.data)) cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
+      if (retained && clearDisplay === retained) cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
       const receipts = evidence.postedBillReceipts?.length ? structuredClone(evidence.postedBillReceipts) : null;
       const postedBills = receipts && billContext ? { ...billContext, receipts } : null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
@@ -420,4 +427,5 @@ function create() {
     },
   });
 }
-module.exports = { SCHEMA, sourceInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort, heldRowCohort, planWithheld, create };
+module.exports = { SCHEMA, sourceInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort,
+  heldRowCohort, planWithheld, displayWithheld, create };
