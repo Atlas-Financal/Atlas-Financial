@@ -150,15 +150,14 @@ try {
   const views = () => (state.recommendation && Array.isArray(state.recommendation.payPeriodViews)
     ? state.recommendation.payPeriodViews.filter(v => v && typeof v.start === 'string') : []);
   const keyOf = view => view.start;
-  // A completed period whose saved close could not be read (Forecast's savedHistoryUnavailable marker, and no saved
-  // close) is a rebuild from today's plan, not the period. The Stack page prints no figure for it, never that rebuild
-  // (it would read one way on a first load and another after the saved close loads): the shell hands every block and chip
-  // the period's identity only, so each prints its unpublished form (a dash or nothing, F8). The classic page withholds
-  // on the same marker (plan.js budgetSavedHistoryUnavailableHtml). Nothing is computed here; no explanatory text (owner).
+  // With saved history enabled, a completed period with no saved close prints in the same unavailable form while
+  // history is loading and after the archive returns. The reader publishes periodHistory even for an empty archive.
+  // Forecast supplies the period's role and capturedClose. The shell keeps only its identity so each block and chip
+  // uses its existing unpublished form (a dash or nothing, F8).
   const HISTORY_IDENTITY_KEYS = ['id', 'label', 'rangeLabel', 'start', 'end', 'role', 'timelineRole', 'lookback', 'evidenceState',
     'savedHistoryUnavailable'];
   const historyUnavailable = view => !!view && (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
-    && !!view.savedHistoryUnavailable && view.savedHistoryUnavailable.status === 'unavailable';
+    && (view.savedHistoryUnavailable?.status === 'unavailable' || Array.isArray(state.data?.periodHistory));
   function withholdUnavailableHistory(recommendation) {
     const list = recommendation && Array.isArray(recommendation.payPeriodViews) ? recommendation.payPeriodViews : null;
     if (!list || !list.some(historyUnavailable)) return recommendation;
