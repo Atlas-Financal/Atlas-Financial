@@ -52,6 +52,8 @@ const tied = { raw: { recurring_id: Number(ITEM) } };
 // A September payment so the bill has an earlier tied payment, as a real bill does.
 const september = H.lm({ date: '2026-09-12', amount: 48.20, category: 'Utilities', account: 'chequing-a', payee: 'Invented glaze',
   originalName: 'INVENTED GLAZE 7731', ...tied });
+// The arithmetic cases use the Oct 9 pay already included in the observed Bills cash.
+const payroll = H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' });
 const pay = (amount, extra = {}) => H.lm({ date: '2026-10-12', amount, category: 'Utilities', account: 'chequing-a',
   payee: 'Invented glaze', originalName: 'INVENTED GLAZE 7731', ...extra });
 const itemRead = (ids, providerId = ITEM) => ({ status: 'read', read: { unexpectedPaginationEvidence: false,
@@ -65,7 +67,7 @@ const itemsRead = entries => ({ status: 'read', read: { unexpectedPaginationEvid
   items: entries.map(([providerId, ids]) => ({ providerId, status: 'reviewed', unavailableFields: [],
     matches: { expectedOccurrenceDates: [], missingTransactionDates: [], foundTransactions: ids.map(id => ({ date: '2026-10-12', transactionId: id })) } })) } });
 
-function worldOf(october, { recurring = null, card = false, bills = [GLAZE, CLAY] } = {}) {
+function worldOf(october, { recurring = null, card = false, bills = [GLAZE, CLAY], payrollPosted = true } = {}) {
   const w = H.baseWorld();
   w.bills = JSON.parse(JSON.stringify(bills));
   if (card) {
@@ -73,7 +75,7 @@ function worldOf(october, { recurring = null, card = false, bills = [GLAZE, CLAY
     w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 200, pending: 0, rate: 0.2, limit: 3000 }];
   }
   if (recurring) w.recurringItems = recurring;
-  w.transactions = [september, ...october];
+  w.transactions = payrollPosted ? [september, payroll, ...october] : [september, ...october];
   return w;
 }
 const cents = n => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n * 100) : null);
@@ -86,11 +88,15 @@ function run(october, opts) {
   const view = rec.payPeriodViews.find(v => v.role === 'active');
   const row = (view.bills || []).find(b => b.id === 'glaze' && b.date === '2026-10-12');
   const other = (view.householdBudget || []).find(b => b.id === 'other-spending');
+  const income = view.income.find(r => r.id === 'payroll');
   const packet = data.liveOverlay && data.liveOverlay.currentPeriodActuals;
   const linked = ((packet && packet.representedActuals) || []).filter(r => r.id === 'glaze' && r.date === '2026-10-12');
   const next = rec.payPeriodViews.flatMap(v => v.bills || []).find(b => b.id === 'glaze' && b.date === '2026-11-12');
   return {
     surplus: cents(view.stackSummary && view.stackSummary.surplus && view.stackSummary.surplus.amount),
+    stackIncome: cents(view.stackSummary.income.total.amount),
+    payrollActual: cents(income.actual),
+    depositStatus: income.depositStatus,
     other: other ? cents(other.spent) : 0,
     otherRows: other ? (other.recon || []).length : 0,
     status: row && row.status,
@@ -109,11 +115,12 @@ const show = r => JSON.stringify(r);
 const S0 = 92073;
 const DUE = 4820;
 
-console.log('0. Control: the untouched world');
+console.log('0. Control: posted payroll and the planned bill');
 {
   const none = run([]);
-  ok(none.surplus === S0 && none.status !== 'PAID' && none.other === 0 && none.linked === 0,
-    'no October payment: glaze still due at its plan, nothing in Other, Surplus 920.73', show(none));
+  ok(none.payrollActual === -140000 && none.stackIncome === 140000
+    && none.surplus === S0 && none.status !== 'PAID' && none.other === 0 && none.linked === 0,
+    'no October bill payment: glaze still due at its plan, nothing in Other, Surplus 920.73', show(none));
   const exact = run([pay(48.20)]);
   ok(exact.surplus === S0 && exact.status === 'PAID' && exact.other === 0 && exact.linked === 1,
     'control: an exact payee payment links (incumbent path), Surplus unchanged', show(exact));
@@ -143,6 +150,12 @@ for (const [amount, label] of [[96.40, 'twice the plan'], [72.31, 'one cent abov
   const r = run([pay(96.40, { notes: NOTE })]);
   ok(r.nextStatus !== 'PAID' && r.nextAmount === DUE,
     'one debit settles one occurrence: the November occurrence still deducts its plan of 48.20', show(r));
+  const unpaid = run([pay(96.40, { notes: NOTE })], { payrollPosted: false });
+  ok(unpaid.depositStatus === 'to-confirm' && unpaid.payrollActual === null
+    && unpaid.stackIncome === null && unpaid.surplus === null
+    && unpaid.linked === 1 && unpaid.status === 'PAID' && unpaid.amount === 9640 && unpaid.remaining === 0
+    && unpaid.other === 0 && unpaid.otherRows === 0 && unpaid.evidence === 'posted-differs' && unpaid.check === false,
+    'without a qualified payroll deposit, Stack income and Surplus are withheld and the above-range debit still links once', show(unpaid));
 }
 
 console.log('2. The exact `bill verified` line keeps its paid authority');

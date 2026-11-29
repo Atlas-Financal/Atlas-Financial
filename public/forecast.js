@@ -14181,8 +14181,23 @@
         credit = { ...credit, totals: { ...credit.totals, ...CardPeriodMovement.creditHeadTotals(credit.lines, credit.unconfirmedPayments) } };
         creditBreakdown = stackCreditBreakdown(cardCredit, bills, credit);
       }
+      // The payday assumption still serves planning. Once the active payroll is
+      // To confirm, its unverified amount cannot support the Stack waterfall.
+      const overduePayroll = view.timelineRole === 'current' && (view.income || []).some(row => row
+        && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
+        && row.depositStatus === 'to-confirm' && row.actual == null);
+      const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
+      const surplus = stackSurplus(view, bills);
+      if (overduePayroll && surplus.terms) {
+        // The waterfall also reads its independent deductions here. Keep
+        // those terms, withhold the income term and the result.
+        delete surplus.terms.income;
+        surplus.amount = null;
+        surplus.trust = 'unavailable';
+        surplus.reason = STACK_SURPLUS_UNAVAILABLE;
+      }
       view.stackSummary = Object.assign(view.stackSummary || {},
-        { income: stackIncome(view), bills, surplus: stackSurplus(view, bills), savings: stackSavings(view, result),
+        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;
