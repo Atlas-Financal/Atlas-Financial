@@ -14,7 +14,9 @@
  * Source only (no change to either file); invented risk rows only.
  *   node test/test-risk-text-parity.js
  */
+const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -25,7 +27,7 @@ const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
 // 1. Forecast's risk ids, read from planPhases' source: every quoted string
 // on the `id:` line of each risks.push({...}) in that function.
-const fcSrc = fs.readFileSync(path.join(ROOT, 'public', 'forecast.js'), 'utf8');
+const fcSrc = readForecastSource();
 const start = fcSrc.indexOf('function planPhases(');
 check(start >= 0, 'Forecast has planPhases');
 const end = fcSrc.indexOf('\n  function ', start + 1);
@@ -78,7 +80,7 @@ const sb = {
 sb.window = sb; sb.globalThis = sb;
 Object.assign(sb, { AbortController, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} });
 vm.createContext(sb);
-for (const f of ['app.js', 'display-name.js', 'forecast-card-period.js', 'forecast.js', 'forecast-chequing.js', 'balance-history.js',
+for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
   'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
 }

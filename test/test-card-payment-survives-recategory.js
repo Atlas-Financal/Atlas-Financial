@@ -170,7 +170,8 @@ test('a reversal still removes the proved payment', async () => {
 test('restoring the category return ahead of the proved receipt drops Paid back', async () => {
   const proof = proofOf(proved(ledger()));
   const file = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = fs.readFileSync(file, 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const source = readForecastSource(file);
   const anchor = '    const proof = provedPayerReceiptMatches(tx);\n    if (proof) {\n      if (provedPayerReceiptDisagrees(tx, proof)) {';
   assert.equal(source.split(anchor).length, 2);
   const read = fs.readFileSync;

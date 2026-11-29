@@ -340,7 +340,8 @@ console.log('\n=== mutation: breaking the engine breaks the answer ===');
 /* The strongest form available here: mutate the engine source, load the mutant,
  * and require it to disagree with the real engine on a case above. A guard that
  * still passes when the code it guards is removed is not a guard. */
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);

@@ -3441,7 +3441,7 @@ function collectIdentityHits(tx, input, rules, payeeRulesByHit) {
 }
 
 // Provider-native 1:1 pending→posted replacement. Same Lunch Money id, or
-// the incumbent directed Plaid link plus the same canonical account.
+// the incumbent directed Plaid link plus the same known provider account.
 // Merchant, date, and amount are not this link. Ambiguous mates are not
 // a link. This does not collapse rows; collapse stays the incumbent path.
 function uniqueProviderReplacementLinks(transactions, opts) {
@@ -3472,7 +3472,7 @@ function uniqueProviderReplacementLinks(transactions, opts) {
   for (const pend of pendingLeft) {
     for (const post of postedLeft) {
       if (!directedPlaidSettlementMate(post, pend)) continue;
-      if (!sameSettlementAccount(pend, post, opts)) continue;
+      if (!sameNativeSettlementAccount(pend, post)) continue;
       pairs.push({ pending: pend, posted: post });
     }
   }
@@ -6060,6 +6060,14 @@ function sameSettlementAccount(pending, posted, opts) {
   return String(pendingAccount) === String(postedAccount);
 }
 
+function sameNativeSettlementAccount(pending, posted) {
+  // A Plaid predecessor needs the provider account recorded on both legs.
+  const pendingAccount = pending.providerAccountId;
+  const postedAccount = posted.providerAccountId;
+  return isTrustworthyTransactionId(pendingAccount) && isTrustworthyTransactionId(postedAccount)
+    && String(pendingAccount) === String(postedAccount);
+}
+
 function settlementAccountId(tx, opts) {
   const mapping = opts && opts.accountMap
     ? mappingFor(opts.accountMap, tx && tx.providerAccountId) : null;
@@ -6097,7 +6105,7 @@ function matchesOwnerConfirmedShopifySettlement(tx, accountId) {
   return amt != null && Number(amt).toFixed(2) === OWNER_CONFIRMED_SHOPIFY_SETTLEMENT.amount;
 }
 
-function collapseOwnerConfirmedShopifySettlement(pending, posted, drop, opts) {
+function collapseOwnerConfirmedShopifySettlement(pending, posted, drop, accountConflicts, opts) {
   const confirmedPending = pending.filter(tx =>
     !drop.has(tx) && matchesOwnerConfirmedShopifySettlement(tx, settlementAccountId(tx, opts)));
   const confirmedPosted = posted.filter(tx =>
@@ -6105,6 +6113,7 @@ function collapseOwnerConfirmedShopifySettlement(pending, posted, drop, opts) {
   // Exactly one unresolved pending and one confirmed-settled posted of this
   // identity. Two such 4-tuples stay uncollapsed — that would be a general rule.
   if (confirmedPending.length === 1 && confirmedPosted.length === 1
+    && !accountConflicts.has(confirmedPending[0]) && !accountConflicts.has(confirmedPosted[0])
     && !hasDifferentPlaidPredecessor(confirmedPosted[0], confirmedPending[0])) {
     drop.add(confirmedPending[0]);
   }
@@ -6124,10 +6133,17 @@ function collapsePendingPostedBySettlementIdentity(transactions, asOf, opts) {
   if (!pending.length || !posted.length) return list;
   const drop = new Set();
   const links = [];
+  const accountConflicts = new Set();
   for (const pend of pending) {
     for (const post of posted) {
       if (!directedPlaidSettlementMate(post, pend)) continue;
-      if (!sameSettlementAccount(pend, post, opts)) continue;
+      if (!sameNativeSettlementAccount(pend, post)) {
+        accountConflicts.add(pend);
+        accountConflicts.add(post);
+        pend.pendingPostedAmbiguous = true;
+        post.pendingPostedAmbiguous = true;
+        continue;
+      }
       links.push({ pend, post });
     }
   }
@@ -6140,17 +6156,18 @@ function collapsePendingPostedBySettlementIdentity(transactions, asOf, opts) {
       const claimedByOtherPending = links.some(link => (
         link.post === mates[0] && link.pend !== pend
       ));
-      if (!claimedByOtherPending) drop.add(pend);
-      else {
+      if (claimedByOtherPending || accountConflicts.has(pend) || accountConflicts.has(mates[0])) {
         pend.pendingPostedAmbiguous = true;
         mates[0].pendingPostedAmbiguous = true;
+      } else {
+        drop.add(pend);
       }
     } else if (mates.length > 1) {
       pend.pendingPostedAmbiguous = true;
       for (const post of mates) post.pendingPostedAmbiguous = true;
     }
   }
-  collapseOwnerConfirmedShopifySettlement(pending, posted, drop, opts);
+  collapseOwnerConfirmedShopifySettlement(pending, posted, drop, accountConflicts, opts);
   const remaining = drop.size ? list.filter(tx => !drop.has(tx)) : list;
   flagUnresolvedPendingPostedDuplicates(remaining, asOf, opts);
   return remaining;

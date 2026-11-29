@@ -28,7 +28,9 @@
  * Invented data only. The household history file is replaced with an empty one before any module reads it.
  * `node test/test-credit-line-last-known.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
+const { readForecastSource } = require('./lib/engine-source');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -222,7 +224,7 @@ function membersAgree(r, label) {
   console.log('6. A completed period never takes a retained line');
   const read2 = file => readFile(path.join(ROOT, file), 'utf8');
   const engine = sources => { const c = { console }; c.window = c; vm.createContext(c);
-    for (const f of ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js']) vm.runInContext(sources(f), c); return c.Forecast; };
+    for (const f of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(f), c); return c.Forecast; };
   const pay = (amount, date) => [['bills', amount, date, 'cash'], ['card', -amount, date, 'credit']];
   const rolled = world(pay(20, '2026-09-26'), { asOf: '2026-10-05', minimumDate: '2026-09-25' });
   const o = Live.fromObservation(rolled).data;
@@ -243,7 +245,7 @@ function membersAgree(r, label) {
   ok(!real.line.activityObservedAt && real.line.stillToPayBack.amount === 5 && real.b.basis === 'minimums'
     && real.b.rows.find(r => r.debtId === 'travelvisa').amount === 5 && real.b.stillToPayBack.amount === 5 && cents(real.b.total) === 2500,
     'the completed row keeps Forecast\'s published 5 (25 − 20), the Credit line 5 over the 25 minimum', JSON.stringify([real.b.rows, real.b.total]));
-  const fsrc = read2('public/forecast.js');
+  const fsrc = readForecastSource();
   const ungated = fsrc.replace("creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start", 'creditBreakdown && activity?.start');
   const mut = completedOf(engine(file => (file === 'public/forecast.js' ? ungated : read2(file))));
   ok(ungated !== fsrc && mut.line.activityObservedAt && mut.b.rows.find(r => r.debtId === 'travelvisa').amount === 117,
@@ -356,7 +358,7 @@ function membersAgree(r, label) {
   console.log('10. Mutants for the review blockers');
   const cardSrc = read2('public/forecast-card-period.js');
   const noUnattributed = cardSrc.replace('...outside, ...unattributed]) bucket.gaps.add(gap);', '...outside]) bucket.gaps.add(gap);');
-  const fsNow = read2('public/forecast.js');
+  const fsNow = readForecastSource();
   // The memory (real rule) would refuse to keep the held line; hand it to the display as a memory holding it would serve it.
   const handedOf = (options, base = observation('18')) => {
     const act = Forecast.cardActivityForDisplay(base.data);

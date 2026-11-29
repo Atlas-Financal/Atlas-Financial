@@ -9,7 +9,6 @@
  * the bill rows, cardMinimums and the un-noted payment inference (#1650) read one figure.
  * Invented plan only; every expectation is written by hand. `node test/test-future-minimums-carry-current.js` */
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const F = require('../public/forecast.js');
@@ -110,7 +109,8 @@ console.log('4. One reader: the walk follows (the un-noted payment inference: te
 console.log('5. Mutant: the carry removed');
 {
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = fs.readFileSync(FILE, 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const source = readForecastSource(FILE);
   const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
   assert.equal(source.split(anchor).length, 2, 'mutant anchor found exactly once');
   const mod = new Module(FILE, module);

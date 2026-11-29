@@ -233,7 +233,8 @@ function stageReady(stage) {
 
 console.log('=== 1. Forecast is the sole calculator; helper is not exported ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = sourceText(readForecastSource());
   const helper = src.slice(
     src.indexOf('function baselineTrajectoryMonthFunding('),
     src.indexOf('function baselineTrajectory('));

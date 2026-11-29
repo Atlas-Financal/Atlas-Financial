@@ -133,7 +133,7 @@ function allocFixture(overrides = {}) {
     asOf: '2026-01-02',
     lines: [{}],
     available: 5000,
-    obligations: { allocated: 2000, shortfall: 0 },
+    obligations: { wanted: 2000, allocated: 2000, shortfall: 0 },
     requiredDebtPayments: { items: [{ id: 'visa-min', label: 'Visa required minimum', amount: 150 }] },
     essentials: { allocated: 800 },
     extraDebt: { allocated: 450, target: travelVisa, status: 'ready',

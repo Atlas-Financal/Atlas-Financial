@@ -12,6 +12,7 @@
  * the calendar week identity 365.25/12/7, not the producing helper.
  * `node test/test-other-spend-owner-target.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -220,7 +221,8 @@ console.log('\n=== 4. ownerTargets lock includes Other spend $800/month ===');
 
 console.log('\n=== 5. Forecast Other spending confirmation row is not the planning home ===');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   ok(/const OTHER_SPENDING_ID = 'other-spending'/.test(src),
     'Forecast confirmation actuals still use OTHER_SPENDING_ID other-spending');
   ok(OTHER_ID !== 'other-spending',
@@ -418,7 +420,7 @@ function bootPlanPage(payload, periodsOverride) {
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js', 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   return { get };

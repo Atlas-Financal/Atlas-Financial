@@ -25,7 +25,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 const hashFile = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
 const ROOT = path.join(__dirname, '..');
@@ -647,7 +646,8 @@ console.log('=== H. Leftover, Current Balance, and Prepare Ahead are unchanged =
 
 console.log('=== I. Page does not calculate the movement set ===');
 {
-  const forecastSrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastSource());
   const { pageScriptsMatching } = require('./lib/page-scripts');
   const hits = pageScriptsMatching(/postedAccountMovements/, /postedBillsAccountMovements/);
   ok(hits.length === 0,

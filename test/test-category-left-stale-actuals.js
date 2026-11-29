@@ -21,6 +21,7 @@
  *
  * Invented data only. `node test/test-category-left-stale-actuals.js`
  */
+const { CARD_PERIOD_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -38,7 +39,7 @@ function engine(source) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['public/display-name.js', 'public/forecast-card-period.js']) vm.runInContext(read(file), c);
+  for (const file of ['public/display-name.js', 'public/' + CARD_PERIOD_SCRIPT]) vm.runInContext(read(file), c);
   vm.runInContext(source, c);
   return c.Forecast;
 }
@@ -129,7 +130,8 @@ console.log('2. Unchanged where the feed is current, or no actuals are in play')
 
 console.log('3. Mutant');
 {
-  const src = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const from = "if (useActuals && !lookback && packet && coverage.remainingClaim !== 'precise') {";
   assert.ok(src.includes(from));
   const M1 = engine(src.replace(from, 'if (false) {'));

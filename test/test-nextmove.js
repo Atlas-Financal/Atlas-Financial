@@ -46,6 +46,7 @@
  *      template reading a field the engine stopped returning.
  */
 
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const fs = require('fs');
 // The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
 // stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
@@ -506,7 +507,8 @@ console.log('\n=== 10. mutation: breaking the engine breaks the answer ===');
  * not being tested — which is exactly what B73 recorded about this block while
  * it lived in the page. The first mutation below is that recorded one, at its
  * new home. */
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);
@@ -922,7 +924,7 @@ function bootPage(knobs) {
   sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js', 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   // The page no longer restores knobs from storage (finish-line audit

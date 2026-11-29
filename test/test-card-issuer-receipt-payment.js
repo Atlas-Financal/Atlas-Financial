@@ -22,6 +22,7 @@
  *
  * Invented data only. `node test/test-card-issuer-receipt-payment.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -38,7 +39,7 @@ const ROOT = path.join(__dirname, '..');
 
 // Main before this repair (the card publication that never read the receipt flag), for the byte-for-byte "before" reading.
 const BASE = '06759b5c115275a0632137723dfefde126877042';
-const FILES = ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js'];
+const FILES = ['public/display-name.js', ...CORE_ENGINE_PATHS];
 const show = file => cp.execFileSync('git', ['show', BASE + ':' + file], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const readNow = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 function engineOf(source) {

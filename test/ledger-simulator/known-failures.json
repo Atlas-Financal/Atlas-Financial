@@ -187,10 +187,10 @@
       "figure": "Stack Surplus / Balance After Deductions",
       "habit": "mixed",
       "effect": "too-low",
-      "rootCause": "Outside the six. Stack Surplus leaves out a held outflow that Balance After Deductions deducts, so the two published figures disagree.",
+      "rootCause": "Outside the six. The remaining witness is a held payment above the HELOC minimum. Balance After Deductions deducts the hold and Stack Surplus omits it.",
       "witness": {
         "seed": 73,
-        "day": "2026-10-10",
+        "day": "2026-10-13",
         "panel": "timeline",
         "fault": null
       },

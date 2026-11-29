@@ -43,6 +43,7 @@
  *      the words the household is shown rather than stopping at the engine.
  */
 
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -555,7 +556,8 @@ console.log('\n=== 12. mutation: breaking the engine breaks the answer ===');
 /* Each mutation targets one decision this authority makes. The mutant engine
  * must disagree with the real one on a case above. A decision that survives
  * being broken was not being tested. */
-const FORECAST_SRC = read('public/forecast.js');
+const { readForecastSource } = require('./lib/engine-source');
+const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);
@@ -743,7 +745,7 @@ function bootPage(knobs) {
   sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js', 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   // The page no longer restores knobs from storage (finish-line audit

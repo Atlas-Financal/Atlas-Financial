@@ -22,6 +22,7 @@
  *
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-stack-matches-dropdown.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -47,7 +48,7 @@ function engine(sources) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js']) vm.runInContext(sources(file), c);
+  for (const file of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(file), c);
   return c.Forecast;
 }
 // The real Stack shell, Credit card and waterfall, reading the selected view Forecast published.
@@ -206,7 +207,8 @@ console.log('4. A card with nothing to pay back and no payment evidence does not
 
 console.log('5. Mutants: each must fail a check above');
 {
-  const fsrc = read('public/forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const fsrc = readForecastSource();
   const fallback = fsrc.replace('    if (!entry || !entry.credit) return null;', '    if (!entry || !entry.credit || !entry.adjusts) return null;');
   const fb = completed(engine(file => (file === 'public/forecast.js' ? fallback : read(file))));
   ok(fallback !== fsrc && fb.drop.get('travelvisa') === 25 && fb.line === '− Credit $25',

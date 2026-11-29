@@ -36,7 +36,8 @@ const cents = v => Math.round(v * 100);
 // The evidence the paid check shows, written out here (not read from Forecast): #1465 and #1497.
 const PAID_EVIDENCE = new Set(['posted-equal', 'posted-verified']);
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = fs.readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
+const { readForecastSource } = require('./lib/engine-source');
+const SOURCE = readForecastSource(FILE).replace(/\r\n/g, '\n');
 const EXPORT = "  if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;";
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);

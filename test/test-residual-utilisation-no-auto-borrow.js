@@ -13,6 +13,7 @@
  *
  * Invented values only, worked by hand. `node test/test-residual-utilisation-no-auto-borrow.js`
  */
+const { CARD_PERIOD_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -30,7 +31,7 @@ function engine(source) {
   c.window = c;
   vm.createContext(c);
   const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
-  for (const file of ['public/display-name.js', 'public/forecast-card-period.js']) vm.runInContext(read(file), c);
+  for (const file of ['public/display-name.js', 'public/' + CARD_PERIOD_SCRIPT]) vm.runInContext(read(file), c);
   vm.runInContext(source, c);
   return c.Forecast;
 }
@@ -93,7 +94,8 @@ console.log('2. Controls');
 
 console.log('3. Mutant');
 {
-  const src = fs.readFileSync(path.join(ROOT, 'public/forecast.js'), 'utf8');
+  const { readForecastSource } = require('./lib/engine-source');
+  const src = readForecastSource();
   const from = 'if (available > 0) markExtraHeadroom();';
   assert.ok(src.includes(from));
   const mutant = engine(src.replace(from, 'if (available > 0 && byId.has(row.id)) markExtraHeadroom();'));

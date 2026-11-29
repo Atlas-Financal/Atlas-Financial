@@ -35,7 +35,8 @@ const ok = (cond, label, detail = '') => {
 };
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = read('public/forecast.js');
+const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const SOURCE = readForecastSource();
 function compile(text, name, file = FILE) {
   const mod = new Module(file, module);
   mod.filename = file;
@@ -44,7 +45,7 @@ function compile(text, name, file = FILE) {
   return mod.exports;
 }
 const OBSERVE_FILE = path.join(__dirname, '..', 'scripts', 'provider-observe.js');
-const OBSERVE_SOURCE = read('scripts/provider-observe.js');
+const OBSERVE_SOURCE = readProviderObserveSource();
 const swap = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
