@@ -572,9 +572,9 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const cold = await serve(Warm, payload(), REQUEST, { preferObservation: true });
     eq([cold.calls, cold.check.qualified, cold.data.meta.asOf, cold.data.liveOverlay.retainedRefresh, chequing(cold)],
       [PROVIDER_GETS, true, '2026-08-19', undefined, 1375], 'cold process: one provider read, a current check dated on the bank day, balances 1,215 + 160');
-    const warm = await serveFixed(Warm, payload(), '2026-08-20T18:05:00.000Z', REQUEST, { preferObservation: true });
+    const warm = await serveFixed(Warm, payload(), '2026-08-20T18:02:00.000Z', REQUEST, { preferObservation: true });
     eq([warm.calls, warm.check.source, warm.check.qualified, warm.data.meta.asOf], [0, 'memory', true, '2026-08-19'],
-      'warm process: the retained cohort is replayed with no provider request, still current on its bank day');
+      'warm process: the recently checked cohort is replayed with no provider request, still current on its bank day');
     eq(noAttempt(warm.data), noAttempt(cold.data), 'warm replay serves the same document as the cold read');
     const restarted = await serveFixed(freshProcess(), payload(), '2026-08-20T18:10:00.000Z', REQUEST, { preferObservation: true });
     eq([restarted.calls, restarted.check.qualified], [PROVIDER_GETS, true], 'a restart reads the provider again and is current');
@@ -595,6 +595,52 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq(!!mixedServed.error || mixedServed.data.liveOverlay.operatingPlan === 'unavailable', true, 'a mixed-date cohort is refused on the served path');
     const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });
     eq(fixed.check.qualified, true, 'the corrected cohort is current at once');
+
+    // 10b. Replay lifetime and monotonic evidence (analyst F2 and F4, scope ruling on #1695).
+    //      Morning read from the Aug 19 late-evening sync (balances 1,215 + 160 = 1,375), then the evening
+    //      sync of Aug 20 (655 + 160 = 815: the 500 rent and a 60 purchase went out). One fixed context; only the
+    //      controller clock moves, as in production.
+    const lateSync = '2026-08-20T06:20:00.000Z', eveningSync = '2026-08-21T06:20:00.000Z';
+    const morningAnswer = payload({ sync: lateSync });
+    const eveningAnswer = payload({ sync: eveningSync, balances: [655, 160] });
+    const W = freshProcess();
+    const m1 = await serveFixed(W, morningAnswer, REQUEST, REQUEST, { preferObservation: true });
+    eq([m1.calls, m1.check.qualified, m1.data.meta.asOf, chequing(m1)], [PROVIDER_GETS, true, '2026-08-19', 1375],
+      'F2 morning: one provider read, current on the previous bank day (1,375)');
+    const m2 = await serveFixed(W, morningAnswer, '2026-08-20T18:02:00.000Z', REQUEST, { preferObservation: true });
+    eq([m2.calls, m2.check.source, m2.check.qualified, m2.data.meta.asOf], [0, 'memory', true, '2026-08-19'],
+      'F2: a previous-day reading checked two minutes ago still replays and renders current (0 provider calls)');
+    const m3 = await serveFixed(W, eveningAnswer, '2026-08-21T06:30:00.000Z', REQUEST, { preferObservation: true });
+    eq([m3.calls, m3.check.qualified, m3.data.meta.asOf, chequing(m3)], [PROVIDER_GETS, true, '2026-08-20', 815],
+      'F2 evening after the new sync: the old reading no longer replays; the usual request reads the provider and shows the new sync (815)');
+    const coldEvening = await serveFixed(freshProcess(), eveningAnswer, '2026-08-21T06:30:00.000Z', REQUEST, { preferObservation: true });
+    eq([coldEvening.calls, coldEvening.data.meta.asOf, chequing(coldEvening)], [PROVIDER_GETS, '2026-08-20', 815],
+      'F2: a cold process shows the same evening answer');
+    const m4 = await serveFixed(W, eveningAnswer, '2026-08-21T06:50:00.000Z', REQUEST, { preferObservation: true });
+    eq([m4.calls, m4.check.source, m4.check.qualified, m4.data.meta.asOf, chequing(m4)], [0, 'memory', true, '2026-08-20', 815],
+      'same-day reuse remains: the own-day cohort still replays twenty minutes later (23:50 Pacific) with no provider call');
+    // A previous-day reading that is still the newest the bank has, once its check is older than the gap, asks again and stays current.
+    const W2 = freshProcess();
+    await serveFixed(W2, morningAnswer, REQUEST, REQUEST, { preferObservation: true });
+    const sameAgain = await serveFixed(W2, morningAnswer, '2026-08-20T18:30:00.000Z', REQUEST, { preferObservation: true });
+    eq([sameAgain.calls, sameAgain.check.qualified, sameAgain.data.meta.asOf], [PROVIDER_GETS, true, '2026-08-19'],
+      'F2: no new sync yet: after the gap the provider is asked again and the same previous-day reading is still current');
+    // F4: a newer own-day picture is never superseded by an older provider answer.
+    const W3 = freshProcess();
+    const own = await serveFixed(W3, payload({ sync: '2026-08-20T17:00:00.000Z', balances: [1000, 160] }), REQUEST, REQUEST, { forceRefresh: true });
+    eq([own.check.qualified, own.data.meta.asOf, chequing(own)], [true, '2026-08-20', 1160], 'F4 seed: own-day picture (1,160)');
+    const older = await serveFixed(W3, morningAnswer, '2026-08-20T18:20:00.000Z', REQUEST, { forceRefresh: true });
+    eq([older.calls, older.check.qualified, older.data.meta.asOf, chequing(older)], [PROVIDER_GETS, false, '2026-08-20', 1160],
+      'F4: a forced older previous-day answer does not replace the newer picture (still 1,160 as of the own day, not a current check)');
+    const after = await serveFixed(W3, morningAnswer, '2026-08-20T18:25:00.000Z', REQUEST, { preferObservation: true });
+    eq([after.calls, after.check.source, after.check.qualified, after.data.meta.asOf, chequing(after)], [0, 'memory', true, '2026-08-20', 1160],
+      'F4: its replay evidence is untouched: the next ordinary load replays the own-day picture with no provider call');
+    // Control: an answer with the SAME bank day is not older, so it still replaces (a corrected transaction-only change).
+    const W4 = freshProcess();
+    await serveFixed(W4, morningAnswer, REQUEST, REQUEST, { forceRefresh: true });
+    const sameDayForced = await serveFixed(W4, morningAnswer, '2026-08-20T18:20:00.000Z', REQUEST, { forceRefresh: true });
+    eq([sameDayForced.check.qualified, sameDayForced.data.meta.asOf], [true, '2026-08-19'],
+      'control: a forced answer on the same bank day is not older and publishes as before');
   } finally { Date.now = realNow; await mock.close(); threads.Worker = RealWorker; }
 
   console.log('PASS previous-day cash current (OD-068): ' + checks + ' checks; boundary, mixed cohorts, one payment counted once, distinct debits held');
