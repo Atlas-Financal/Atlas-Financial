@@ -781,10 +781,18 @@ function retention(p) {
         { schema: Memory.SCHEMA, payload: input.payload },
         { context: 'invented', data, checkedAt: input.payload.fetchedAt }
       );
-      const retained = fromServed(memory.readClearDisplay('invented').data);
+      const clear = memory.readClearDisplay('invented');
+      const retained = fromServed(clear.data);
       if (name === 'mapped' || name === 'duplicateExact')
         assert.equal(retained.l.spent.amount, 117, 'warm store retains known spend');
-      else defect(4, 'warm store admits ' + name, retained.l.spent.amount, null);
+      else if (name === 'stale') {
+        const newest = memory.readDisplay('invented');
+        assert.equal(newest.checkedAt, input.payload.fetchedAt, 'the stale card packet remains the newest complete cohort');
+        assert.equal(memory.read(name).payload.fetchedAt, newest.checkedAt, 'source replay uses the newest packet');
+        unreadFeed(fromServed(newest.data).l);
+        assert.equal(clear.checkedAt, input.asOf + 'T18:00:00Z', 'the full picture retains its own time');
+        assert.deepEqual([retained.l.spent.amount, retained.l.spent.trust], [117, 'calculated'], 'the dated full picture retains its original amount and trust');
+      } else defect(4, 'warm store admits ' + name, retained.l.spent.amount, null);
       surfaces(retained);
     }
   }
