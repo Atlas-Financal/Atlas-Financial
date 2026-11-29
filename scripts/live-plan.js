@@ -1847,7 +1847,7 @@ const RETAINED_ATTEMPT_REASONS = Object.freeze(['stale-live-cash-evidence', 'mis
 // Display only: preserve one complete worker publication wholesale. A failed
 // attempt contributes provenance, never balances, transactions or coverage.
 // The retained original financial date remains Forecast's sole planning basis.
-function withLatestCompleteRefresh(retained, attempt) {
+function withLatestCompleteRefresh(retained, attempt, estimated = false) {
   const raw = attempt || retained.attempt;
   const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)
     && Number.isFinite(Date.parse(value)) ? value : null;
@@ -1861,6 +1861,7 @@ function withLatestCompleteRefresh(retained, attempt) {
     observedAt: retained.checkedAt,
     asOf: next.liveOverlay.effectiveAsOf || next.meta.asOf,
     attempt: receipt,
+    ...(estimated ? { figureTrust: 'estimated' } : {}),
   };
   next.refreshTrust = RT.withRetainedRefresh(next.refreshTrust, next.liveOverlay.retainedRefresh);
   return next;

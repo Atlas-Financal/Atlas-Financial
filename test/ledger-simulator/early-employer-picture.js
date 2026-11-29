@@ -1,0 +1,148 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { isMainThread } = require('node:worker_threads');
+const Fixture = require('../fixtures/budget-surface-data');
+const savingsFixture = require('../fixtures/planned-savings-clarity-data');
+const { provider, environment, CLOCK } = require('../test-server-observation-memory');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+if (!isMainThread && process.env.ATLAS_INVENTED_EARLY_EMPLOYER === '1') {
+  const root = path.resolve(__dirname, '../..');
+  const inventedFiles = new Map([
+    [path.join(root, 'docs/connectivity/transaction-identity.json'), JSON.stringify(Fixture.identity)],
+    [path.join(root, 'public/periods.json'), 'null'],
+  ]);
+  const read = fs.readFileSync;
+  fs.readFileSync = (file, ...options) => {
+    const contents = typeof file === 'string' ? inventedFiles.get(path.resolve(file)) : undefined;
+    if (contents === undefined) return read(file, ...options);
+    return options[0] ? contents : Buffer.from(contents);
+  };
+}
+
+function providerPayload(early, syncMinute = early ? '17:55' : '17:45') {
+  const payload = Fixture.payload();
+  const sync = `${Fixture.AS_OF}T${syncMinute}:00.000Z`;
+  payload.tags = [];
+  for (const account of payload.accounts) {
+    account.updated_at = account.balance_last_update = sync;
+  }
+  if (early) {
+    const originalPay = payload.transactions.find(row => row.payee === 'Synthetic payroll');
+    payload.transactions.push({ ...originalPay, id: 991483, date: Fixture.AS_OF, amount: -733.11 });
+    payload.accounts.find(account => account.id === originalPay.account_id).balance += 733.11;
+  }
+  return payload;
+}
+
+async function render(data) {
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  const advice = page.context().recommendation;
+  const active = advice.payPeriodViews.find(view => view.role === 'active');
+  assert.ok(active);
+  const classic = vm.runInContext(`budgetSurfaceHtml({
+    plan: StackBlocks.context().data.plan,
+    debts: StackBlocks.context().data.debts,
+    asOf: StackBlocks.context().data.meta.asOf,
+    advice: StackBlocks.context().recommendation,
+    liveOverlay: StackBlocks.context().data.liveOverlay,
+    refreshTrust: StackBlocks.context().data.refreshTrust,
+  })`, page.sandbox);
+  return { active, advice, classic, waterfall: page.blockHtml('waterfall') };
+}
+
+const displayedAmounts = html => (html.match(/\$[\d,]+(?:\.\d{2})?/g) || []).sort();
+
+async function proveDatedSavingsStillVisible() {
+  const data = savingsFixture('backed-ready');
+  const retained = { ...data, liveOverlay: { retainedRefresh: {
+    asOf: data.meta.asOf, observedAt: `${data.meta.asOf}T17:45:00.000Z`, figureTrust: 'estimated',
+  } } };
+  const page = await loadStackPage({ data: retained });
+  assert.equal(page.status(), 'rendered');
+  const html = vm.runInContext(`(() => {
+    const { data, recommendation } = StackBlocks.context();
+    const period = recommendation.payPeriodViews.find(view => view.timelineRole === 'current');
+    return calendarWaterfallHtml(period, data.liveOverlay, null, data.plan, true,
+      { inventory: recommendation.savingsInventory, asOf: data.meta.asOf });
+  })()`, page.sandbox);
+  // Two dated account reports total 500.03; the two backed allocations total 215.04.
+  assert.match(html.split('data-operating-question="savings"')[1].split('</summary>')[0], /500\.03/);
+  assert.match(html, /data-budget-savings-total-saved>[^\n]*215\.04/);
+}
+
+async function proveEarlyEmployerPicture() {
+  const refreshPath = require.resolve('../../scripts/server-live-refresh');
+  const savedRefresh = require.cache[refreshPath];
+  const savedClock = Date.now;
+  const mock = await provider({ accountId: 731001 });
+  const canonical = Fixture.canonical();
+  canonical.plan.income = canonical.plan.income.filter(row => row.id === 'payroll');
+  Date.now = () => Date.parse(CLOCK);
+  const env = { ...environment(mock.base), ATLAS_INVENTED_EARLY_EMPLOYER: '1',
+    NODE_OPTIONS: '--require "' + __filename.replace(/\\/g, '/') + '"' };
+  const freshController = () => {
+    delete require.cache[refreshPath];
+    return require(refreshPath);
+  };
+  try {
+    const seeded = freshController();
+    mock.payload(providerPayload(false));
+    const prior = await seeded.serve(canonical, env, { forceRefresh: true });
+    assert.equal(prior.liveOverlay.operatingPlan, 'live');
+    const shown = await render(prior);
+    assert.equal(shown.active.stackSummary.income.total.amount, 2600);
+    assert.equal(shown.active.stackSummary.income.total.trust, 'calculated');
+
+    mock.payload(providerPayload(true));
+    const cold = await freshController().serve(canonical, env, { forceRefresh: true });
+    const issue = cold.plan.opening.incomeReconciliation?.issues[0];
+    assert.deepEqual(issue, { id: 'payroll', date: '2026-08-28', reason: 'posted-income-occurrence-unresolved' });
+    assert.equal(cold.liveOverlay.operatingPlan, 'unavailable');
+    assert.equal(cold.liveOverlay.retainedRefresh, undefined);
+    const coldView = await render(cold);
+    assert.equal(coldView.active.stackSummary.income.total.amount, null);
+    assert.equal(coldView.active.stackSummary.income.total.trust, 'unavailable');
+    assert.match(coldView.classic, /data-budget-surface="unavailable"/);
+
+    for (const options of [{ forceRefresh: true }, { preferObservation: true }]) {
+      const providerReads = mock.calls.length;
+      const held = await seeded.serve(canonical, env, options);
+      assert.equal(held.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld');
+      assert.equal(held.liveOverlay.retainedRefresh?.attempt?.source, options.forceRefresh ? 'provider' : null);
+      if (options.preferObservation) assert.equal(mock.calls.length, providerReads, 'the next ordinary load replays the held observation');
+      assert.deepEqual(held.plan, prior.plan, 'the new deposit never reaches the held plan');
+      assert.deepEqual(held.liveOverlay.currentPeriodActuals, prior.liveOverlay.currentPeriodActuals);
+      const view = await render(held);
+      assert.equal(view.active.stackSummary.income.total.amount, 2600);
+      assert.equal(view.active.stackSummary.surplus.amount, shown.active.stackSummary.surplus.amount);
+      assert.equal(view.active.stackSummary.income.total.trust, 'estimated', '#1713 retained income is at most estimated');
+      assert.equal(held.refreshTrust.exactFiguresAvailable, false);
+      assert.equal(JSON.stringify(view.advice.simOptions), JSON.stringify(shown.advice.simOptions));
+      assert.equal(JSON.stringify(view.advice.planOptions), JSON.stringify(shown.advice.planOptions));
+      assert.match(view.classic, /data-budget-surface="pay-period"/);
+      assert.match(view.waterfall, /\$2,600/);
+      assert.deepEqual(displayedAmounts(view.classic), displayedAmounts(shown.classic));
+      assert.deepEqual(displayedAmounts(view.waterfall), displayedAmounts(shown.waterfall));
+      assert.doesNotMatch(view.classic + view.waterfall, /Early deposit to confirm|733\.11|3,333\.11/);
+    }
+
+    mock.payload(providerPayload(false, '17:57'));
+    const recovered = await seeded.serve(canonical, env, { forceRefresh: true });
+    assert.equal(recovered.liveOverlay.retainedRefresh, undefined);
+    assert.equal((await render(recovered)).active.stackSummary.income.total.trust, 'calculated');
+    await proveDatedSavingsStillVisible();
+  } finally {
+    Date.now = savedClock;
+    if (savedRefresh) require.cache[refreshPath] = savedRefresh;
+    else delete require.cache[refreshPath];
+    await mock.close();
+  }
+}
+
+module.exports = { proveEarlyEmployerPicture };

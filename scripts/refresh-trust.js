@@ -411,10 +411,11 @@ function fromIncumbent(opts) {
 function withRetainedRefresh(trust, retained) {
   const next = clone(trust || {});
   // Historical exactness is not current freshness. Keep the original claim
-  // limitations and every per-figure trust tag; this descriptor adds no money.
+  // limitations and apply any stricter trust of the retained display.
   next.displayState = DISPLAY_ATTENTION;
   next.refreshPath = 'latest-complete-refresh';
   next.retainedRefresh = clone(retained);
+  if (retained.figureTrust === 'estimated') next.exactFiguresAvailable = false;
   if (!looksSanitized(next)) throw new Error('refresh-trust-unsanitized');
   return next;
 }
