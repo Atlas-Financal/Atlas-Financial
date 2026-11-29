@@ -70,7 +70,7 @@ scaffolding. The rule numbers are kept so existing references (for example
   4. *Standing role limits.* Nobody reviews or merges their own build. Atlas
      never merges. Astra never reviews of record or merges. A Muse session that
      reviewed a PR cannot merge it. Codex remains paused for review-of-record
-     and merge assignments. Sunny and Hammy remain review-only. Dale's example
+     and merge assignments. Dale's example
      (Claude builds, ChatGPT reviews, Grok merges)
      names models the lead may choose within these limits. It grants no
      role to the Grok Bot app and expands no agent's authority.
@@ -89,6 +89,14 @@ scaffolding. The rule numbers are kept so existing references (for example
 - **Muse:** reviewer of record (OD-027) and merger under the merge gate,
   each only when eligible, plus routine monitoring. Muse does not merge a PR
   it reviewed. Planning and dispatch move to the lead.
+  Under OD-081, James uses Muse Wonder. Hammy and Sunny both use Muse Spark
+  and count as the same exact model for independence. Each may build,
+  review or merge eligible PRs under OD-080 and the Merge gate. The lead
+  contacts them through their established mailbox. Each acting agent needs
+  the direct owner authority required for the role. Sunny and Hammy each
+  need Dale's direct instruction before merging.
+  [Dale's OD-081 decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251281880) ·
+  [LEAD 15 Orders 5](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7251262730).
 - **Grok Bot (ledger app):** owns the ledger-side work under rule 17 below. Grok
   Bot writes no code. It is the ledger app, not a reviewer or merger; OD-063
   does not give it either role.
