@@ -105,6 +105,7 @@ function recommendOpts(data, opts) {
     // Only what the card publication reads of the overlay (its applied flag and per-account overlays).
     cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays } : null,
     observedCash: overlay && overlay.observedCash || null,
+    ...(overlay && overlay.applied === true && overlay.paydayViewAsOf ? { paydayViewAsOf: overlay.paydayViewAsOf } : {}),
     targetBuffer,
     operatingPlan: overlay && overlay.operatingPlan,
     operatingPlanNote: overlay && overlay.operatingPlanNote,
@@ -237,6 +238,7 @@ function projectFromAdvice(advice, data, opts, asOf) {
   const alloc = (advice && advice.paydayAllocation) || {};
   const action = (advice && advice.currentPeriodAction) || {};
   const remainingClaim = action.remainingClaim || 'unavailable';
+  const scheduledActionsOnly = action.scheduledActionsOnly === true;
   const mode = (opts && opts.mode) || 'live-overlay';
   const applied = overlayApplied(data, opts);
   const planUnavailable = overlay && overlay.operatingPlan === 'unavailable';
@@ -281,9 +283,9 @@ function projectFromAdvice(advice, data, opts, asOf) {
       source: 'Forecast.recommend.weekly / Forecast.currentPeriodAction',
       weekly: planUnavailable ? null
         : (advice && Object.prototype.hasOwnProperty.call(advice, 'weekly') ? advice.weekly : null),
-      weeklyCap: planUnavailable ? null
+      weeklyCap: planUnavailable || scheduledActionsOnly ? null
         : (action.weeklyCap != null ? action.weeklyCap : (alloc.weeklyCap != null ? alloc.weeklyCap : null)),
-      spendPermission: planUnavailable ? null
+      spendPermission: planUnavailable || scheduledActionsOnly ? null
         : (action.spendPermission != null
           ? action.spendPermission
           : (alloc.spendPermission != null ? alloc.spendPermission : null)),
