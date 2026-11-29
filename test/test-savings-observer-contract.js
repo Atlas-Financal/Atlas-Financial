@@ -191,8 +191,8 @@ for (const shape of ['direct', 'counterparty', 'savings-leg', 'unrelated', 'drop
     assert.deepEqual(s.rows.map(row => row.needed), [230, 24]); assert.equal(advice.savingsInventory.reportedStock.amount, 119);
     if (!ready) { assert.equal(s.period.proposal, null); assert.ok(advice.sim.events.every(row => !row.reserveFunding)); }
     if (shape === 'counterparty' && !['posted', 'pending'].includes(mode)) {
-      assert.equal(F.householdInternalMovements(x.data.plan, x.data.liveOverlay).length, 1,
-        'incumbent pair matching is unchanged; Savings qualifies each source leg independently');
+      assert.equal(F.householdInternalMovements(x.data.plan, x.data.liveOverlay).length, 0,
+        'a cash counterparty with unknown posting cannot complete the measured movement');
       assert.deepEqual(x.packet.savingsMovementUnconfirmed, [], 'cash counterparty does not become Savings account uncertainty');
       assert.equal(x.packet.transactions[0].savingsPostingEvidence, 'unknown');
     }
