@@ -1,0 +1,1 @@
+["Per-request server timing: the served path a timing line names comes from ServerLiveRefresh.serve's own state (provider-job, joined-job, retained on the early return, the in-job fallback and an unavailable fallback, replay, canonical), never from the browser-facing check",682]
