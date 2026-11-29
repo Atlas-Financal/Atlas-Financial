@@ -1,10 +1,79 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { replay } = require('./replay');
+const { observation, replay } = require('./replay');
 const { inspect, checks } = require('./oracle');
 const { build } = require('./habits');
-const { date } = require('./household');
+const { date, providerId, world } = require('./household');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const Forecast = require('../../public/forecast');
+const Memory = require('../../scripts/server-observation-memory');
+
+async function creditReadingDateControl() {
+  // #1707: qualify both observations while one card reads three days
+  // behind Bills and the other card. Exercise the actual Stack renderer.
+  const seed = 37;
+  const day = 5;
+  const render = async (data) => {
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const { recommendation } = page.context();
+    const direct = Forecast.recommend(data.plan, data.meta.asOf,
+      Forecast.budgetRecommendInputs(data, { periods: null, settlementEvidence: null }));
+    for (const key of ['currentPeriodAction', 'paydayAllocation']) {
+      assert.equal(JSON.stringify(recommendation[key]), JSON.stringify(direct[key]), key);
+    }
+    const view = recommendation.payPeriodViews.find((period) => period.start === page.selectedKey());
+    const publication = view.stackSummary.credit;
+    const line = publication.lines.find(({ id }) => id === 'travelvisa');
+    const row = (id) => page.blockHtml('credit').split(`data-stack-sheet="card:${id}"`)[1]?.split('</button>')[0];
+    return { line, row };
+  };
+  const show = async (behind) => {
+    const input = world(seed, day, []);
+    const card = input.payload.plaid_accounts.find((row) => row.id === providerId('card'));
+    card.last_fetch = date(day - behind) + 'T17:00:00Z';
+    card.balance_last_update = date(day - behind) + 'T12:00:00Z';
+    const observed = await observation(seed, day, [], null, input);
+    assert.ok(observed.qualified);
+    return render(observed.data);
+  };
+  const current = await show(0);
+  const stale = await show(3);
+  assert.equal(current.line.balance.asOf, '2026-10-14');
+  assert.doesNotMatch(current.row('travelvisa'), /data-stack-credit-as-of/);
+  assert.equal(stale.line.balance.asOf, '2026-10-11');
+  assert.equal(stale.line.balance.trust, 'estimated');
+  const oct11 = /<time datetime="2026-10-11" data-stack-credit-as-of>as of Oct\.? 11<\/time>/;
+  assert.match(stale.row('travelvisa'), oct11);
+  assert.doesNotMatch(stale.row('cashback'), /data-stack-credit-as-of/, 'the current sibling has no stale date');
+  for (const figure of ['paidBack', 'spent', 'target', 'deduction']) {
+    assert.equal(stale.line[figure].amount, current.line[figure].amount, figure);
+  }
+  assert.equal(stale.line.target.trust, 'estimated');
+
+  // A retained activity instant falls on Oct 11 in the household, even
+  // though its UTC day is Oct 12. Its earlier balance date is distinct.
+  const priorInput = world(seed, day - 3, []);
+  const checkedAt = '2026-10-12T00:30:00Z';
+  priorInput.payload.fetchedAt = checkedAt;
+  priorInput.payload.plaid_accounts.find((row) => row.id === providerId('card')).balance_last_update =
+    '2026-10-10T12:00:00Z';
+  const prior = await observation(seed, day - 3, [], null, priorInput);
+  const thin = await observation(seed, day, [], 'thin-card');
+  assert.ok(prior.qualified && thin.qualified);
+  const memory = Memory.create();
+  const key = 'invented-credit-reading-date';
+  memory.publish(key, { schema: Memory.SCHEMA, payload: prior.payload }, {
+    context: key, householdAccountId: key, lastBudgetAccountId: key,
+    credentialSource: 'env', data: prior.data, checkedAt,
+  }, undefined, Forecast.cardActivityForDisplay(prior.data));
+  const held = await render(memory.withLastKnownCardActivity(key, key, thin.payload.fetchedAt, thin.data));
+  assert.equal(held.line.activityObservedAt, checkedAt);
+  assert.equal(held.line.balance.asOf, '2026-10-10');
+  assert.equal(held.line.spent.trust, 'estimated');
+  assert.match(held.row('travelvisa'), oct11);
+}
 
 function bankDescribedTopup(seed, name, day) {
   const event = build(seed, name, day);
@@ -188,6 +257,7 @@ async function workedControls() {
     'a new issuer receipt supersedes the old evidence'
   );
   assert.equal(hit.size, checks.length);
+  await creditReadingDateControl();
   return {
     invariants: [...hit],
     priorQualified: true,
