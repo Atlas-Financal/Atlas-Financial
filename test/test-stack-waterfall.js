@@ -509,5 +509,134 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   ok(!reconciles(sumsOnScreen(wrongSource.html(ctxOf([view]), {}))), 'mutant: reading the wrong published term fails the reconciliation');
 }
 
-console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} stack waterfall checks passed`);
-process.exit(failures ? 1 : 0);
+async function proveOverduePayroll() {
+  const assert = require('node:assert/strict');
+  const vm = require('node:vm');
+  const H = require('./acceptance/harness');
+  const Live = require('../scripts/live-plan');
+  const { loadStackPage } = require('./lib/budget-page-harness');
+
+  const payday = '2026-10-09'; // Friday. Mon Oct 12 is day 1; Tue Oct 13 is day 2.
+  const credit = (date, amount, pending = false) => H.lm({
+    date, amount: -amount, pending, account: 'chequing-a', category: 'Payroll', payee: 'Invented employer',
+  });
+
+  function recurringMatch(world, deposit) {
+    const item = '7400091';
+    deposit.recurring_id = Number(item);
+    Object.assign(world.identityRules[0], {
+      lunchMoneyRecurringIds: [item], settlementFrom: 'lunchmoney-matched-occurrences',
+    });
+    world.recurringItems = {
+      status: 'read',
+      read: {
+        unexpectedPaginationEvidence: false,
+        requestedWindow: { startDate: '2026-10-01', endDate: '2026-11-30' },
+        items: [{ providerId: item, status: 'reviewed', unavailableFields: [],
+          criteria: { startDate: payday, endDate: null, granularity: 'week', quantity: 2,
+            anchorDate: payday, amount: '1400.0000', currency: 'CAD', plaidAccountId: '9001', manualAccountId: null },
+          matches: { expectedOccurrenceDates: [payday, '2026-10-23'], missingTransactionDates: ['2026-10-23'],
+            foundTransactions: [{ date: deposit.date, transactionId: deposit.id }] },
+        }],
+      },
+    };
+  }
+
+  async function render(asOf, transactions = [], { recurring = false, unknown = false } = {}) {
+    const world = H.baseWorld(asOf);
+    world.transactions = transactions;
+    for (const tx of transactions) if (!tx.is_pending) world.accounts[0].value -= Number(tx.amount);
+    if (recurring) recurringMatch(world, transactions[0]);
+    if (unknown) world.income[0].amount = null;
+    H.productionOpening(world);
+    const payload = H.rawPayload(world);
+    payload.fetchedAt = asOf + 'T15:00:00.000Z'; // 08:00 Pacific on every invented date here.
+    for (const account of payload.plaid_accounts) account.balance_last_update = asOf + 'T14:59:00.000Z';
+    const { data } = Live.fromObservation({ data: H.canonicalOf(world, H.planOf(world)), payload,
+      accountMap: H.accountMapOf(world), identity: H.identityOf(world) });
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered', asOf);
+    const view = page.context().recommendation.payPeriodViews.find(v => v.timelineRole === 'current');
+    assert.equal(page.selectedKey(), view.start, asOf);
+    return { data, page, view, payroll: view.income.find(row => row.id === 'payroll') };
+  }
+
+  function expectWaterfall(page, incomeCents, label) {
+    // Only $300 groceries and $100 restaurants in the invented fixture.
+    const surplusCents = incomeCents == null ? null : incomeCents - (30_000 + 10_000);
+    const markup = page.blockHtml('waterfall');
+    const sourced = new Map(cells(markup).map(cell => [cell.source, cell]));
+    for (const [key, amount] of [['dale', incomeCents], ['total', incomeCents], ['surplus', surplusCents]]) {
+      const cell = sourced.get(W.LINE_SOURCES[key]);
+      assert.ok(cell, label + ' ' + key);
+      assert.equal(cell.unpublished, amount == null, label + ' ' + key);
+      assert.equal(cell.text, amount == null ? '' : (key === 'surplus' ? fmtSigned : fmt)(amount / 100), label + ' ' + key);
+    }
+    if (incomeCents == null) assert.match(markup, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u, label);
+  }
+
+  for (const day of [payday, '2026-10-12']) {
+    const { page, payroll } = await render(day);
+    assert.equal(payroll.depositStatus, undefined);
+    assert.equal(payroll.actual, null);
+    expectWaterfall(page, 140_000, day + ' within the payday allowance');
+  }
+
+  for (const [day, deposits, businessDaysLate] of [
+    ['2026-10-13', [], 2],
+    ['2026-10-14', [], 3],
+    ['2026-10-14', [credit('2026-10-12', 1400, true)], 3],
+  ]) {
+    const { page, view, payroll } = await render(day, deposits);
+    assert.equal(payroll.depositStatus, 'to-confirm');
+    assert.equal(payroll.businessDaysLate, businessDaysLate);
+    assert.equal(payroll.actual, null);
+    assert.equal(payroll.pendingDepositHint === true, deposits.length > 0);
+    expectWaterfall(page, null, day + ' unreceived');
+    assert.equal(view.stackSummary.billsAccount.now.amount, 2000);
+    assert.equal(view.budgetHold, 400);
+    assert.match(page.blockHtml('cards'), /data-stack-card="billsacct"[^>]*><summary[^>]*>[^\n]*?\$2,000</);
+    assert.equal(cells(page.blockHtml('waterfall')).find(cell => cell.source === W.LINE_SOURCES.budget).text, '$400');
+    assert.equal(view.incomeTotal, 1400);
+    assert.equal(view.incomeTrust, 'estimated');
+    const classic = vm.runInContext(`calendarIncomeHtml(
+      StackBlocks.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'current'))`, page.sandbox);
+    assert.match(classic, /data-income-status="to-confirm"/);
+    assert.match(classic, /data-payday-balance-amount>\$1,400\.00</);
+    assert.equal(page.selectPeriod('2026-10-23'), '2026-10-23');
+    expectWaterfall(page, 140_000, 'next pay period');
+  }
+
+  for (const [day, recurring] of [['2026-10-12', false], ['2026-10-13', true]]) {
+    const { data, page, payroll } = await render('2026-10-14', [credit(day, 1350)], { recurring });
+    assert.equal(payroll.actual, -1350);
+    assert.equal(payroll.planned, 1400);
+    assert.equal(payroll.status, 'received');
+    assert.equal(payroll.depositStatus, undefined);
+    const receipts = data.liveOverlay.currentPeriodActuals.representedActuals.filter(row => row.id === 'payroll');
+    assert.deepEqual(receipts.map(row => [row.date, row.postedOn, row.actual]), [[payday, day, -1350]]);
+    expectWaterfall(page, 135_000, day + ' qualified short deposit');
+  }
+
+  const beyond = await render('2026-10-14', [credit('2026-10-13', 1350)]);
+  expectWaterfall(beyond.page, null, 'out-of-window credit without recurring qualification');
+  const unknown = await render('2026-10-14', [], { unknown: true });
+  expectWaterfall(unknown.page, null, 'unknown scheduled income');
+  const ambiguous = await render('2026-10-27', [
+    credit(payday, 1400), credit('2026-10-22', 1400), credit('2026-10-24', 1400),
+  ]);
+  assert.equal(ambiguous.data.liveOverlay.operatingPlan, 'live');
+  assert.equal(ambiguous.payroll.actual, null);
+  assert.equal(ambiguous.payroll.depositStatus, 'to-confirm');
+  assert.equal(ambiguous.view.incomeTrust, 'estimated');
+  expectWaterfall(ambiguous.page, null, 'ambiguous payroll keeps incumbent hold-off');
+  ok(true, 'the real Stack qualifies overdue payroll and Surplus against the independent invented ledger');
+}
+
+proveOverduePayroll().then(() => {
+  console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} stack waterfall checks passed`);
+  process.exitCode = failures ? 1 : 0;
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
