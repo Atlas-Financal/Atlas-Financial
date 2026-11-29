@@ -61,16 +61,16 @@ try {
   const packetOf = s => Assistant.buildPacket({ data: s.data, periods: null, questionsMarkdown: '',
     env: {}, now: s.input.payload.fetchedAt });
 
-  // Nothing that moves money, sets a weekly figure or proposes funding rests
-  // on the twin: the shape the known Bills shortfall already publishes.
-  function assertNoAdvice(s, label) {
+  // A linked pair can release the plan estimate under OD-070. The money
+  // movement assertions apply to both the unresolved and the linked case.
+  function assertNoAdvice(s, label, weekly = null) {
     const { advice } = s;
     const action = advice.currentPeriodAction;
     assert.deepEqual(action.todayActions, [], label + ': no pay prompt');
     assert.equal(action.moneyMovementRequired, null, label + ': no money movement claim');
     assert.equal(action.noMovementToday, null, label + ': no no-movement claim either');
     assert.equal(action.spendPermission ?? null, null, label + ': no spend permission');
-    assert.equal(advice.weekly, null, label + ': no weekly figure');
+    assert.equal(advice.weekly, weekly, label + ': weekly figure');
     const allocation = advice.paydayAllocation;
     const essentialsLine = allocation.lines.find(row => row.kind === 'essentials');
     for (const holder of [allocation, allocation.essentials, essentialsLine].filter(Boolean)) {
@@ -86,7 +86,8 @@ try {
     const today = s.active.fromTodayFunding;
     assert.equal(today.contribution ?? null, null, label + ': no From today proposal');
     assert((today.periods || []).every(period => period.contribution == null), label + ': no later-period proposal');
-    assert.notEqual(Forecast.planStatus(advice, { sim: advice.sim }).id, 'onPlan', label + ': no plan verdict on a withheld cap');
+    if (weekly == null) assert.notEqual(Forecast.planStatus(advice, { sim: advice.sim }).id, 'onPlan',
+      label + ': no plan verdict on a withheld cap');
     const answer = OA.fromRefreshedState(s.data, { mode: 'live-overlay' });
     assert.equal(answer.currentSpendingPermission.weekly, null, label + ': operating answer has no weekly');
     assert.equal(answer.currentSpendingPermission.weeklyCap, null);
@@ -238,7 +239,9 @@ try {
     assert.equal(linked.coverage.estimateBasis, SHORTFALL, 'the known shortage is independent of the ambiguity');
     assert.equal(linked.coverage.reservedCash, 60);
     assert.equal(linked.active.fromTodayFunding.availableNow, 0);
-    assertNoAdvice(linked, 'linked short Bills');
+    assert.equal(linked.advice.infeasible.shortfall, 60 - (5 - 25));
+    assert.equal(linked.advice.weeklyTrust, 'estimated');
+    assertNoAdvice(linked, 'linked short Bills', 0);
   }
 
   // ── A crossing pair: 100 + 100 against a 150 allowance. ──

@@ -276,7 +276,7 @@ function tagCardEstimate(section, estimate) {
   const trust = section.trust == null || section.trust === 'calculated' ? 'estimated' : section.trust;
   return { ...section, trust, cardCoverageEstimate: estimate };
 }
-// Projections that walk forward at the weekly cap: withheld under the estimate.
+// A projection with a card estimate whose inputs cannot support it.
 function withheldForCardEstimate(source, estimate, reason) {
   return { status: 'unavailable', source, reason, cardCoverageEstimate: estimate };
 }
@@ -284,6 +284,9 @@ function applyCardEstimate(packet, advice) {
   const estimate = cardCoverageEstimate(advice);
   if (!estimate) return packet;
   const strictEstimate = Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, estimate.basis);
+  // Pair the packet exception with a published Forecast walk at its recommendation.
+  const evaluatedPlan = Forecast.cardCoverageSupportsPlanEstimate(advice.cardPurchaseCoverage)
+    && Number.isFinite(advice.weekly);
   const projectionReason = strictEstimate ? estimate.reason : 'Projection waits until the card payment is confirmed. ' + estimate.reason;
   const current = packet.current || {};
   for (const key of ['spendableHouseholdCash', 'nextSignificantObligations']) {
@@ -296,12 +299,16 @@ function applyCardEstimate(packet, advice) {
       if (forecast[key]) forecast[key] = tagCardEstimate(forecast[key], estimate);
     }
     if (forecast.horizon && forecast.horizon.status !== 'unavailable') {
-      forecast.horizon = { ...forecast.horizon, minBalance: null, minDate: null,
-        minReason: strictEstimate ? estimate.reason : 'The projected low point waits until the card payment is confirmed.',
-        cardCoverageEstimate: estimate };
+      forecast.horizon = evaluatedPlan ? tagCardEstimate(forecast.horizon, estimate)
+        : { ...forecast.horizon, minBalance: null, minDate: null,
+          minReason: strictEstimate ? estimate.reason : 'The projected low point waits until the card payment is confirmed.',
+          cardCoverageEstimate: estimate };
     }
-    if (forecast.facilityCrossings) forecast.facilityCrossings = withheldForCardEstimate('Forecast.projectDebts', estimate, projectionReason);
-    if (forecast.payPeriodTotals) forecast.payPeriodTotals = tagPayPeriodTotalsEstimate(forecast.payPeriodTotals, estimate);
+    if (forecast.facilityCrossings) {
+      forecast.facilityCrossings = evaluatedPlan ? tagCardEstimate(forecast.facilityCrossings, estimate)
+        : withheldForCardEstimate('Forecast.projectDebts', estimate, projectionReason);
+    }
+    if (forecast.payPeriodTotals) forecast.payPeriodTotals = tagPayPeriodTotalsEstimate(forecast.payPeriodTotals, estimate, evaluatedPlan);
     // An unresolved purchase twin can sit on either side of its category's
     // allowance: Balance After Deductions is not published from it here.
     if (estimate.basis === Forecast.CARD_PURCHASE_TWIN_ESTIMATE_BASIS) {
@@ -312,7 +319,10 @@ function applyCardEstimate(packet, advice) {
     }
     packet.forecast = { ...forecast, trust: 'estimated', cardCoverageEstimate: estimate };
   }
-  if (packet.planning) packet.planning.trajectory = withheldForCardEstimate('Forecast.baselineTrajectory', estimate, projectionReason);
+  if (packet.planning) {
+    packet.planning.trajectory = evaluatedPlan ? tagCardEstimate(packet.planning.trajectory, estimate)
+      : withheldForCardEstimate('Forecast.baselineTrajectory', estimate, projectionReason);
+  }
   return packet;
 }
 
@@ -667,15 +677,13 @@ function projectPayPeriodTotals(advice) {
   return { status: 'ok', source: 'Forecast.payPeriodViews', periods };
 }
 
-// Under a card coverage estimate (lead ruling on PR 2): the Bills ending
-// balance is withheld with the estimate disclosure, because its deduction
-// terms can exceed the confirmed figure; Balance After Deductions and the
-// Stack surplus stay, already at most estimated.
-function tagPayPeriodTotalsEstimate(section, estimate) {
+// Keep the incumbent closing estimate under OD-070. Other card estimates
+// still withhold the Bills balance and leave the existing Budget/Stack totals.
+function tagPayPeriodTotalsEstimate(section, estimate, evaluatedPlan) {
   if (!section || section.status !== 'ok') return section;
   return { ...section, trust: 'estimated', cardCoverageEstimate: estimate, periods: section.periods.map(period => ({
     ...period,
-    billsEndingBalance: period.billsEndingBalance && period.billsEndingBalance.status === 'ok'
+    billsEndingBalance: !evaluatedPlan && period.billsEndingBalance && period.billsEndingBalance.status === 'ok'
       ? withheldForCardEstimate('Forecast.billsAccountPeriodBalance', estimate) : period.billsEndingBalance,
   })) };
 }
@@ -1161,6 +1169,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
   }
   const planUnavailable = operatingPlanUnavailable(data, advice);
   const unavailableReason = operatingPlanNote(data, advice);
+  const billsShortfall = Forecast.cardCoverageSupportsPlanEstimate(advice?.cardPurchaseCoverage);
   // The one published spendable figure: null (Unknown) when a household
   // chequing opening row has no numeric evidence. The internal walk seed
   // (startingCashAmount) is never published, dated or current.
@@ -1237,9 +1246,10 @@ function currentBlock(data, asOf, advice, used, settlement) {
     && scheduledUnknownWithin(schedAmounts, asOf, advice.nearBoundary.until);
   const nextClaimsQualified = nextDueWithheld || nextOutWithheld || nearBoundaryWithheld;
   return {
-    spendableHouseholdCash: advice?.cardCoverageUnavailable === true
+    spendableHouseholdCash: (advice?.cardCoverageUnavailable === true || billsShortfall)
       && !(data.liveOverlay && data.liveOverlay.operatingPlan === 'unavailable')
-      ? { status: 'unavailable', value: null, reason: unavailableReason,
+      ? { status: 'unavailable', value: null,
+        reason: billsShortfall && !planUnavailable ? advice.cardPurchaseCoverage.estimateReason : unavailableReason,
         ...(cardCoverageIssueCodes(advice) ? { cardCoverageIssues: cardCoverageIssueCodes(advice) } : {}),
         observedCash: Number.isFinite(spendable) ? money(spendable) : null,
         asOf, source: 'Forecast.recommend' }
@@ -1453,7 +1463,8 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       // "does not hold" the forecast never reached (ATLAS-077 B1a).
       holds: advice.holds == null ? null : advice.holds === true,
       infeasible,
-      ...UNTAGGED,
+      ...(advice.weeklyTrust === 'estimated' && Number.isFinite(advice.weekly)
+        ? { trust: 'estimated', trustSource: 'Forecast.recommend' } : UNTAGGED),
     },
     horizon: horizon
       ? {
@@ -1500,7 +1511,8 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
         categoryRemainingClaim: action.categoryRemainingClaim || null,
         essentialRemaining: money(action.essentialRemaining),
         weeklyCap: money(action.weeklyCap),
-        noMovementToday: action.noMovementToday === true,
+        noMovementToday: Forecast.cardCoverageSupportsPlanEstimate(advice.cardPurchaseCoverage)
+          ? action.noMovementToday : action.noMovementToday === true,
         currentShortfall: action.currentShortfall === true,
         ...currentPeriodBillsSection(action, advice),
       }

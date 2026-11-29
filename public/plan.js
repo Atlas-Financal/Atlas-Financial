@@ -354,9 +354,9 @@ const STATUS_BAND = {
       below the ${money(s.buffer)} target buffer, then recover to ${money(s.ending)} by ${fmtDate(s.end)}.` },
 
   onPlan: { tone: 'good', text: s =>
-    `<b>On plan — projected to finish with ${money(s.ending)}.</b>
+    `<b>On plan — projected to finish with ${s.trust === 'estimated' ? est(money(s.ending)) : money(s.ending)}.</b>
       The balance stays above the ${money(s.buffer)} buffer all the way through, with the low of
-      ${money(s.low)} on ${fmtDateLong(s.lowDate)}.` },
+      ${s.trust === 'estimated' ? est(money(s.low)) : money(s.low)} on ${fmtDateLong(s.lowDate)}.` },
 };
 
 /* ------------------------- the room against the household's own budget, said */
@@ -833,11 +833,13 @@ function currentOperatingCashHeroTiles(plan, asOf, sim, advice, liveOverlay) {
     ];
   }
   const nextOut = Forecast.nextPaymentOut(sim && sim.events, asOf);
+  const billsShortfall = Forecast.cardCoverageSupportsPlanEstimate(advice?.cardPurchaseCoverage);
   return [
     // Null (Unknown) when a household chequing opening row is unknown.
-    { lab: 'Spendable household cash', val: Forecast.spendableHouseholdCash(plan) == null
+    { lab: 'Spendable household cash', val: billsShortfall || Forecast.spendableHouseholdCash(plan) == null
       ? 'unavailable' : money(Forecast.spendableHouseholdCash(plan)), tone: 'alert',
-      note: 'Chequing A, B and Savings. Amanda’s account is a separate pot.' },
+      note: billsShortfall ? advice.cardPurchaseCoverage.estimateReason
+        : 'Chequing A, B and Savings. Amanda’s account is a separate pot.' },
     (nextOut ? { lab: 'Next cash-out total', val: money(nextOut.amount),
       note: nextOut.overdueCount
         ? `${nextOut.label} — overdue since ${fmtDateLong(nextOut.overdueSince)}, not yet seen paid (to confirm); counted as leaving today, ${fmtDateLong(nextOut.date)} — all cash leaving household accounts that day`
@@ -6730,7 +6732,8 @@ function paydayAnswerHtml(ctx) {
   const alloc = advice && advice.paydayAllocation;
   const action = (advice && advice.currentPeriodAction) || null;
   const mode = (action && action.mode) || 'payday';
-  const spendable = alloc && alloc.available != null
+  const billsShortfall = Forecast.cardCoverageSupportsPlanEstimate(advice?.cardPurchaseCoverage);
+  const spendable = billsShortfall ? null : alloc && alloc.available != null
     ? alloc.available
     : Forecast.spendableHouseholdCash(plan);
   const near = (advice && advice.nearBoundary) || { items: [], payday: null };
@@ -6792,6 +6795,8 @@ function paydayAnswerHtml(ctx) {
       }</p>`
     : !capView.hasFeasibleCap
     ? `<p class="payday-refuse">${capView.infeasible ? '<b>INFEASIBLE. </b>' : ''}${escapeHtml(capView.reason)}</p>`
+    : billsShortfall
+    ? `<p class="payday-refuse" data-spend-decision="unavailable">${escapeHtml(advice.cardPurchaseCoverage.estimateReason)}</p>`
     : `<p class="payday-hero">${money(recommended)}<span class="payday-hero-unit">/ week</span></p>
        <p class="payday-qual">Stay under this and the protected plan holds. This is the spending permission, not the essential cash reserve.${
          weekly !== recommended ? ` ${escapeHtml(capView.settingLine)}` : ''
@@ -7189,6 +7194,8 @@ function renderPlan(d, periods, history) {
   const recommended = advice.weekly;
   const capView = weeklyCapView(advice, state.weeklyVariable);
   const weekly = capView.weekly;
+  const planEstimated = advice.weeklyTrust === 'estimated' && Number.isFinite(recommended);
+  const planEstimateMoney = amount => planEstimated ? est(money(amount)) : money(amount);
   // The plan being drawn is the recovery path: gap covered, spending from the
   // first payday. Overriding the weekly figure re-simulates on those same
   // assumptions rather than inventing a second set.
@@ -7434,7 +7441,7 @@ function renderPlan(d, periods, history) {
       ? { lab: 'Weekly household cap', val: 'unavailable', tone: 'alert',
           note: unavailableNote }
       : capView.hasFeasibleCap
-      ? { lab: 'Weekly household cap', val: money(weekly) + '/wk', tone: gap ? 'warn' : '',
+      ? { lab: 'Weekly household cap', val: (planEstimated ? '≈ ' : '') + money(weekly) + '/wk', tone: gap ? 'warn' : '',
           note: state.weeklyVariable != null && state.weeklyVariable !== recommended
             ? `your setting — the forecast supports ${money(recommended)}/wk`
             : gap
@@ -7473,7 +7480,7 @@ function renderPlan(d, periods, history) {
     // beside it attached the condition of one simulation to the answer of
     // another, so the full-coverage figure is computed and shown separately.
     if (diagnosticsVisible) $('cap-headline').innerHTML = capView.hasFeasibleCap
-      ? `<span class="cap-amt">${money(weekly)}</span><span class="cap-per">/ week</span>
+      ? `<span class="cap-amt">${planEstimateMoney(weekly)}</span><span class="cap-per">/ week</span>
        <span class="cap-qual">${escapeHtml(capQualifier)}</span>`
       : `<span class="cap-amt">unavailable</span>
        <span class="cap-qual">${escapeHtml([capView.settingLine, capView.reason, ifCovered && ifCovered.applies ? capQualifier : '']
@@ -7489,7 +7496,7 @@ function renderPlan(d, periods, history) {
     const capTotal = capView.hasFeasibleCap
       ? `<div class="cap-part total">
         <div class="cap-part-lab">Total</div>
-        <div class="cap-part-amt">${money(weekly)}<span>/wk</span></div>
+        <div class="cap-part-amt">${planEstimateMoney(weekly)}<span>/wk</span></div>
         <div class="cap-part-note">≈ ${money(cap.monthly)} a month</div>
       </div>`
       : `<div class="cap-part total">
@@ -7549,10 +7556,11 @@ function renderPlan(d, periods, history) {
   const majorMargin = p => p.margin == null ? ''
     : p.margin >= 0 ? ` Margin ${money2(p.margin)}.`
     : ` Gap ${money2(-p.margin)}.`;
+  const majorVerdict = p => (p.verdictTrust === 'estimated' ? '≈ ' : '') + escapeHtml(p.verdict);
   const MAJOR_VERDICT = {
-    'ON TRACK': p => `<span class="chip v">ON TRACK</span> The authoritative path funds ${escapeHtml(p.label)}.${majorMargin(p)}`,
-    'AT RISK': p => `<span class="chip w">AT RISK</span> The base case for ${escapeHtml(p.label)} remains feasible; the protected uncertainty case (the range ceiling) does not.${majorMargin(p)}`,
-    'FUNDING GAP': p => `<span class="chip c">FUNDING GAP</span> The authoritative plan cannot fund ${escapeHtml(p.label)} on this path.${majorMargin(p)}`,
+    'ON TRACK': p => `<span class="chip v">${majorVerdict(p)}</span> The authoritative path funds ${escapeHtml(p.label)}.${majorMargin(p)}`,
+    'AT RISK': p => `<span class="chip w">${majorVerdict(p)}</span> The base case for ${escapeHtml(p.label)} remains feasible; the protected uncertainty case (the range ceiling) does not.${majorMargin(p)}`,
+    'FUNDING GAP': p => `<span class="chip c">${majorVerdict(p)}</span> The authoritative plan cannot fund ${escapeHtml(p.label)} on this path.${majorMargin(p)}`,
   };
   const majorHtml = (major || []).map(p => `
     <div class="fund">
@@ -7649,8 +7657,8 @@ function renderPlan(d, periods, history) {
            case available rather than a plan that holds` : '') + `. ` : '') +
     (capView.hasFeasibleCap
       ? `Cash is <b>projected</b> under the ${escapeHtml(state.scenario)} scenario at ${money(weekly)}/week; debt balances are ` +
-        `projected from today's rates with minimums paid and <b>no new card spending</b> — the cap is a cash instruction, ` +
-        `and these lines only fall if it is honoured in cash. `
+        `projected from today's rates with minimums paid and <b>no new card spending</b>` +
+        (planEstimated ? '. ' : ' — the cap is a cash instruction, and these lines only fall if it is honoured in cash. ')
       : `Cash is <b>projected</b> under the ${escapeHtml(state.scenario)} scenario at ${money(weekly)}/week of variable spending; debt balances are ` +
         `projected from today's rates with minimums paid and <b>no new card spending</b>. That weekly figure is a simulation assumption, ` +
         `not a supported household cap — no feasible weekly cap exists until the protected funding shortfall is solved. `) +
@@ -7671,7 +7679,7 @@ function renderPlan(d, periods, history) {
   const phase = (range, title, body) =>
     `<div class="phase"><div class="phase-range">${range}</div>
       <div class="phase-title">${escapeHtml(title)}</div><p>${escapeHtml(body)}</p></div>`;
-  if (diagnosticsVisible) $('phases').innerHTML = outlook.phases.map(p => {
+  if (diagnosticsVisible) $('phases').innerHTML = (planEstimated ? [] : outlook.phases).map(p => {
     const body = p.rangeId === '61-90'
       ? PHASE_BODY[p.rangeId](Object.assign({}, p, {
           nextDollarSummary: plan.nextDollar ? plan.nextDollar.summary : '',
@@ -7755,10 +7763,11 @@ function renderPlan(d, periods, history) {
     (T.noncash ? row('HELOC interest — capitalised, not paid',
       money2(T.noncash) + ' <span class="mutedtext">added to the balance</span>', '', ' <span class="chip">non-cash</span>') : '') +
     row('<b>Projected ending cash</b>', `<b>${money2(sim.ending)}</b>`, 'sum') +
-    row('Lowest projected balance', `${money2(sim.min.balance)} <span class="mutedtext">on ${fmtDate(sim.min.date)}</span>`,
+    row('Lowest projected balance', `${planEstimated ? est(money2(sim.min.balance)) : money2(sim.min.balance)} <span class="mutedtext">on ${fmtDate(sim.min.date)}</span>`,
       Forecast.below(sim.min.balance, 0) ? 'neg' : '') +
     row('Target emergency buffer', money2(sim.buffer)) +
-    row('Room for extra debt repayment', money2(sim.extraDebtCapacity) + ' <span class="mutedtext">at the end of the window</span>');
+    row('Room for extra debt repayment', (planEstimated && sim.extraDebtCapacity == null ? 'Unavailable' : money2(sim.extraDebtCapacity)) +
+      ' <span class="mutedtext">at the end of the window</span>');
   $('hero-note').textContent = currentCashScopeNote(plan.startingCash.note);
 
   /* ---- scenario buttons ---- */
@@ -7839,9 +7848,9 @@ function renderPlan(d, periods, history) {
   if (budget && cap && !capView.permissionUnavailable) {
     $('budget-out').innerHTML =
       row('<b>Weekly household cap</b>',
-        capView.hasFeasibleCap ? `<b>${money(weekly)} / week</b>` : '<b>unavailable</b>') +
+        capView.hasFeasibleCap ? `<b>${planEstimateMoney(weekly)} / week</b>` : '<b>unavailable</b>') +
       (capView.hasFeasibleCap
-        ? row('&nbsp;&nbsp;— as a monthly figure', `${money(cap.monthly)} / month`)
+        ? row('&nbsp;&nbsp;— as a monthly figure', `${planEstimateMoney(cap.monthly)} / month`)
         : (capView.settingLine ? row('&nbsp;&nbsp;— your setting', capView.settingLine) : '')) +
       row('Essential variable need <span class="mutedtext">groceries, fuel, phones, medical</span>',
         est(money(cap.essentialWeekly) + ' / week'), 'out', chipE) +
@@ -7855,7 +7864,7 @@ function renderPlan(d, periods, history) {
         est(money(cap.foodFuelPlannedWeekly) + ' / week'), '', chipE) +
       row('Planned extra debt payment', money(state.extraDebtMonthly) + ' / month') +
       row('Required buffer at the end', money(sim.buffer)) +
-      (!capView.hasFeasibleCap
+      (planEstimated && capView.hasFeasibleCap ? '' : !capView.hasFeasibleCap
         ? `<p class="warnline">No feasible weekly cap until the protected funding shortfall is solved.
            The essential need above is the household's own budget, not a supported weekly spend.</p>`
         : (!cap.hasDiscretionaryRoom

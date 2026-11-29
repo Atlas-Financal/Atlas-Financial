@@ -22,7 +22,12 @@ try {
   const Refresh = require('../scripts/refresh-trust');
   const History = require('../scripts/private-period-history');
   const Assistant = require('../scripts/assistant-packet');
+  const Operating = require('../scripts/operating-answer');
+  const { capturePages } = require('../scripts/figures-page-capture');
   const { world } = require('./fixtures/card-coverage-aggregate-world');
+  const periods = { asOf: '2026-09-20', periods: {
+    ytd: { label: 'Invented', months: 6, spending: [{ label: 'Groceries', total: 1800 }] },
+  } };
 
   function scenario(balance, charges, {
     editBills = rows => rows, editObservation = observation => observation, editInput = () => {}, extraRows = [], reserveSavings = false,
@@ -40,7 +45,7 @@ try {
     const cash = data.plan.startingCash;
     cash.breakdown = editBills(cash.breakdown);
     data.liveOverlay.observedCash = editObservation(data.liveOverlay.observedCash);
-    const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data));
+    const advice = Forecast.recommend(data.plan, input.asOf, Forecast.budgetRecommendInputs(data, { periods }));
     const active = advice.payPeriodViews.find(view => view.role === 'active');
     return { coverage: advice.cardPurchaseCoverage, active, advice, data, report, input };
   }
@@ -129,7 +134,8 @@ try {
     assert.equal(advice.planSpendPaydayFunding.status, 'unavailable');
     assert.equal(advice.paydayAllocation.extraDebt.allocated, null);
     assert.equal(advice.paydayAllocation.extraDebt.absorbable, null);
-    assert.equal(advice.weekly, null);
+    assert.equal(advice.weekly, 0);
+    assert.equal(advice.infeasible.shortfall, reserve - (balance - 25));
     assert.equal(advice.sim.endingSurplus, null);
     assert.equal(advice.sim.extraDebtCapacity, null);
     assert.equal(advice.currentPeriodAction.spendPermission, null);
@@ -190,16 +196,156 @@ try {
     assert.equal(candidate.spendPermission, null);
   }
 
-  const packet = Assistant.buildPacket({ data: outsideBills.data, periods: null, questionsMarkdown: '',
-    env: {}, now: outsideBills.input.payload.fetchedAt });
-  const estimate = packet.forecast.cardCoverageEstimate;
-  assert.deepEqual(estimate, { basis: outsideBills.coverage.estimateBasis,
-    reason: outsideBills.coverage.estimateReason, toConfirmCount: 0 });
-  assert.equal(packet.forecast.horizon.minBalance, null);
-  assert.equal(packet.forecast.horizon.minReason, estimate.reason);
-  for (const projection of [packet.forecast.facilityCrossings, packet.planning.trajectory]) {
-    assert.equal(projection.status, 'unavailable');
-    assert.equal(projection.reason, estimate.reason);
+  const planCase = (bills, weekly, edit = () => {}) => scenario(bills, 300, {
+    editInput(input) {
+      input.payload.accounts[1].balance = weekly;
+      input.payload.accounts[3].credit_limit = input.data.debts[0].limit = 750;
+      input.data.plan.obligations.push({ id: 'invented-interest', label: 'Invented interest',
+        frequency: 'once', date: '2026-09-24', amount: 100, confidence: 'confirmed',
+        nonCash: true, effect: 'capitalise', debtId: 'travelvisa' });
+      input.data.plan.commitments = [{ id: 'invented-trip', label: 'Invented trip',
+        amount: 300, date: '2026-11-15', confidence: 'confirmed', flexibility: 'protected' }];
+      edit(input);
+    },
+  });
+  const packetFor = observed => Assistant.buildPacket({ data: observed.data, periods,
+    questionsMarkdown: '', env: {}, now: observed.input.payload.fetchedAt });
+
+  // Independent 365-day ledger in sevenths of a cent, keeping the weekly
+  // amount exact through daily spending. Day 0 pays the minimum, day 12 is
+  // the first $1,000 payday, and the trip is 56 days from the opening.
+  function ledger(openingCents, weeklyCents) {
+    let balance = (openingCents - 2500) * 7;
+    return Array.from({ length: 365 }, (_, day) => {
+      if (day % 14 === 12) balance += 100000 * 7;
+      if (day === 56) balance -= 30000 * 7;
+      balance -= weeklyCents;
+      return balance;
+    });
+  }
+  const low = walk => Math.min(...walk);
+  const dollars = units => Math.round(units / 7) / 100;
+  const fullReserve = 30000 * 7;
+  const plannedWalk = ledger(230000, 51500);
+  assert(low(plannedWalk) >= fullReserve, 'the $515 step covers the full reserve');
+  assert(low(ledger(230000, 52000)) < fullReserve, 'the next $5 step fails the full reserve');
+
+  const normal = planCase(2000, 300);
+  const shortfall = planCase(200, 2100);
+  const normalPacket = packetFor(normal);
+  const packet = packetFor(shortfall);
+  const headline = packet.forecast;
+  assert.equal(shortfall.advice.weekly, 515);
+  assert.equal(shortfall.advice.weeklyTrust, 'estimated');
+  assert.equal(shortfall.advice.mode, 'normal');
+  assert.equal(shortfall.advice.holds, true);
+  assert.equal(shortfall.advice.infeasible, null);
+  assert.equal(shortfall.coverage.reservedCash, 300);
+  assert.equal(Forecast.planStatus(shortfall.advice).id, 'onPlan');
+  assert.equal(headline.recommendation.trust, 'estimated');
+  assert.equal(headline.recommendation.weekly, normalPacket.forecast.recommendation.weekly);
+  assert.equal(headline.recommendation.holds, true);
+  assert.deepEqual(headline.cardCoverageEstimate, { basis: shortfall.coverage.estimateBasis,
+    reason: shortfall.coverage.estimateReason, toConfirmCount: 0 });
+  assert.equal(headline.horizon.trust, 'estimated');
+  assert.equal(headline.horizon.minBalance, dollars(low(plannedWalk)));
+  assert.equal(headline.horizon.minBalance, normalPacket.forecast.horizon.minBalance);
+  assert.notEqual(headline.horizon.minBalance, dollars(low(ledger(230000, 0))));
+  assert.equal(headline.horizon.minDate, '2027-09-16');
+  const [trip] = headline.majorPlanFunding.items;
+  assert.equal(trip.verdict, 'ON TRACK');
+  assert.equal(trip.verdict, normalPacket.forecast.majorPlanFunding.items[0].verdict);
+  assert.equal(trip.verdictTrust, 'estimated');
+  assert.equal(trip.margin, dollars(plannedWalk[56] - fullReserve));
+  assert.equal(trip.remaining, 0);
+  // The card opens at 400 + 300, pays 25, then capitalises 100.
+  assert(400 + 300 < 750 && 400 + 300 - 25 + 100 > 750);
+  assert.deepEqual(headline.facilityCrossings.items, [{
+    id: 'travelvisa', label: 'Invented card', date: '2026-09-24', day: 4, limit: 750, alreadyOver: false,
+  }]);
+  assert.deepEqual(headline.facilityCrossings.items, normalPacket.forecast.facilityCrossings.items);
+  assert.equal(headline.facilityCrossings.trust, 'estimated');
+  assert.equal(packet.planning.trajectory.status, 'ready');
+  assert.equal(packet.planning.trajectory.trust, 'estimated');
+  assert.equal(packet.planning.trajectory.months[0].cash.amount, dollars(plannedWalk[10]));
+  assert.equal(packet.planning.trajectory.months[0].debt.consumer, 400 + 300 - 25 + 100);
+  assert.deepEqual(packet.planning.trajectory.months, normalPacket.planning.trajectory.months);
+  assert.equal(headline.budgetCap.weekly, 515);
+  assert.equal(headline.budgetCap.trust, 'estimated');
+  const close = headline.payPeriodTotals.periods[0].billsEndingBalance;
+  assert.equal(close.amount, 200 - 25 - 300);
+  assert.equal(close.trust, 'estimated');
+  assert.equal(normalPacket.forecast.payPeriodTotals.periods[0].billsEndingBalance.amount, 2000 - 25 - 300);
+  assert.deepEqual(headline.paydayAllocation.runningLeftover, {
+    currentBalance: 2300, afterBills: 2300 - 25, afterHouseholdBudget: 2300 - 25,
+    afterDebtRepayment: null, afterBigPurchases: null,
+  });
+  for (const field of ['currentBalance', 'afterBills', 'afterHouseholdBudget']) {
+    assert.equal(headline.paydayAllocation.runningLeftover[field], normalPacket.forecast.paydayAllocation.runningLeftover[field]);
+  }
+  assert.equal(headline.paydayAllocation.trust, 'estimated');
+  assert.equal(headline.paydayAllocation.extraDebt.allocated, null);
+  assert.equal(headline.currentPeriodAction.weeklyCap, null);
+  assert.equal(headline.currentPeriodAction.noMovementToday, null);
+  assert.deepEqual(shortfall.advice.currentPeriodAction.todayActions, []);
+  assert.equal(shortfall.advice.currentPeriodAction.spendPermission, null);
+  assert.equal(shortfall.advice.knowledge.freeCash, null);
+  assert.equal(Forecast.unallocatedCash(shortfall.advice.sim, null, shortfall.data.plan).amount, null);
+  assert.equal(packet.current.spendableHouseholdCash.value, null);
+  assert.equal(packet.current.spendableHouseholdCash.observedCash, 2300);
+  assert.equal(Forecast.mission(shortfall.advice).status, 'unavailable');
+  assert.equal(Forecast.nextMove(shortfall.data.plan, shortfall.advice).status, 'unavailable');
+  const debt = Forecast.plannedDebt(shortfall.data.plan, shortfall.input.asOf, {
+    ...Forecast.budgetRecommendInputs(shortfall.data, { periods }), allowPlannedDebt: true,
+  });
+  assert.equal(debt.status, 'unavailable');
+  assert.equal(debt.borrowed, null);
+  assert.equal(shortfall.advice.planSpendPaydayFunding.status, 'unavailable');
+  const operating = Operating.fromRefreshedState(shortfall.data, { mode: 'live-overlay' });
+  assert.equal(operating.moneyAvailable.value, null);
+  assert.equal(operating.currentSpendingPermission.weekly, null);
+  assert.equal(operating.currentSpendingPermission.spendPermission, null);
+
+  function render(observed) {
+    const { runs: [page] } = capturePages(observed.data, periods, path.join(__dirname, '..'), {
+      instrument: false, recordHtml: true,
+    });
+    assert.deepEqual(page.loadErrors, []);
+    assert.equal(page.states[0].error, null);
+    return page.states[0].html;
+  }
+  const html = render(shortfall);
+  assert.match(html['status-band'], /On plan/);
+  assert.match(html['cap-headline'], /≈ \$515/);
+  assert.match(html['budget-out'], /≈ \$515/);
+  assert.match(html['hero-ledger'], /Lowest projected balance<\/span><span><span class="est">≈ \$1,362\.14/);
+  assert.match(html['major-plans-list'], /Invented trip[\s\S]+≈ ON TRACK/);
+  assert.match(html['risk-list'], /Invented card goes over its limit on September 24/);
+  assert.match(html['operating-surface-body'], /data-bills-closing-state="estimated"/);
+  assert.match(html['operating-surface-body'], /data-bills-closing-amount data-sign="negative">−\$125\.00/);
+  assert.match(html['payday-answer-body'], /data-spend-decision="unavailable"/);
+  assert.doesNotMatch(html['payday-answer-body'], /Stay under this|This is the spending permission/);
+  assert.equal(html['plan-mission'], shortfall.coverage.estimateReason);
+  assert.match(html['nextmove-card'], /Budget funding schedule unavailable/);
+  assert.doesNotMatch(html['score-note'], /the cap is a cash instruction/);
+  assert.match(html['priorities-ledger'], /Unallocated[\s\S]+Not established/);
+
+  for (const bills of [200, 10]) {
+    const short = planCase(bills, 0, input => {
+      input.data.plan.funding = { options: [{ id: 'invented-transfer', label: 'Invented transfer', available: 500 }] };
+    });
+    const failed = packetFor(short).forecast;
+    const zeroLow = low(ledger(bills * 100, 0));
+    assert.equal(short.advice.funding, undefined, 'the hold never inserts an opening transfer');
+    assert.equal(failed.recommendation.weekly, 0);
+    assert.equal(failed.recommendation.mode, 'infeasible');
+    assert.equal(failed.recommendation.holds, false);
+    assert.equal(failed.recommendation.infeasible.shortfall, dollars(fullReserve - zeroLow));
+    assert.equal(failed.horizon.minBalance, dollars(zeroLow));
+    assert.equal(Forecast.planStatus(short.advice).shortfall, dollars(fullReserve - zeroLow));
+    const failedHtml = render(short);
+    assert.match(failedHtml['status-band'], /INFEASIBLE — the protected plan cannot work/);
+    assert(failedHtml['status-band'].includes('$' + dollars(fullReserve - zeroLow).toFixed(2)));
   }
 
   console.log('PASS known Bills shortfall is distinct from unreadable backing');

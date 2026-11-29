@@ -6356,8 +6356,9 @@
     if (sim.cardPurchaseCoverage && sim.cardPurchaseCoverage.status === 'unavailable') {
       failures.push({ kind: 'card-coverage', date: asOf, shortfall: null, id: null,
         label: sim.cardPurchaseCoverage.reason });
-    } else if (cardStrictEstimateBasis(sim.cardPurchaseCoverage)) {
-      // A strict card estimate supports no weekly figure, so no walk at one is a plan.
+    } else if (cardStrictEstimateBasis(sim.cardPurchaseCoverage)
+        && !cardCoverageSupportsPlanEstimate(sim.cardPurchaseCoverage)) {
+      // An unresolved purchase twin still withholds the plan check.
       failures.push({ kind: 'card-coverage', date: asOf, shortfall: null, id: null,
         label: sim.cardPurchaseCoverage.estimateReason });
     }
@@ -6467,7 +6468,8 @@
     // Lead ruling on #1358 (B2): an estimated card coverage walks at the lower
     // cap, so a plan could read funded earlier than the truth: no verdict.
     const coverageEstimated = cardCoverageTrust(coverageState) === 'estimated';
-    const fundingUnknown = coverageState.status === 'unavailable' || coverageEstimated
+    const planEstimated = cardCoverageSupportsPlanEstimate(coverageState);
+    const fundingUnknown = coverageState.status === 'unavailable' || (coverageEstimated && !planEstimated)
       || income.status === 'unavailable'
       || scheduledAmountState(plan, asOf, horizon.end, opts).status === 'unavailable';
     const weekly = opts.weeklyVariable != null ? opts.weeklyVariable : 0;
@@ -6604,6 +6606,7 @@
         adjustable: item.adjustable,
         rank: item.rank,
         verdict,
+        ...(!fundingUnknown && planEstimated ? { verdictTrust: 'estimated' } : {}),
         funded,
         encumbered,
         margin,
@@ -18634,14 +18637,18 @@
   // (both copies unpaid). Its reason is the existing funding-schedule line.
   const CARD_PURCHASE_TWIN_ESTIMATE_BASIS = 'card-purchase-replacement-unresolved';
   const CARD_PURCHASE_TWIN_ESTIMATE_REASON = CARD_BILLS_SHORTFALL_ESTIMATE_REASON;
-  // Strict estimate bases: the cautious figures stay visible, and no payment,
-  // weekly, extra-debt, transfer or funding proposal rests on them.
+  // Strict estimate bases withhold money movement and spending permission.
+  // OD-070 allows an evaluated plan estimate on the verified Bills basis.
   const CARD_STRICT_ESTIMATE_REASONS = Object.freeze({
     [CARD_BILLS_SHORTFALL_ESTIMATE_BASIS]: CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
     [CARD_PURCHASE_TWIN_ESTIMATE_BASIS]: CARD_PURCHASE_TWIN_ESTIMATE_REASON,
   });
   function cardStrictEstimateBasis(coverage) {
     return !!coverage && Object.hasOwn(CARD_STRICT_ESTIMATE_REASONS, coverage.estimateBasis || '');
+  }
+  function cardCoverageSupportsPlanEstimate(coverage) {
+    return coverage?.status === 'ready' && coverage.trust === 'estimated'
+      && coverage.estimateBasis === CARD_BILLS_SHORTFALL_ESTIMATE_BASIS;
   }
   // No action prompt either: a strict basis, or a withheld coverage whose
   // issues include an unresolved pending/posted replacement.
@@ -23086,7 +23093,9 @@
       result.optional = [];
       result.lines = result.lines.filter(row => ['obligations', 'essentials'].includes(row.kind));
       result.allocatedTotal = result.identity = null;
-      result.runningLeftover = null;
+      result.runningLeftover = cardCoverageSupportsPlanEstimate(cardCoverage)
+        ? { ...runningLeftover, afterDebtRepayment: null, afterBigPurchases: null }
+        : null;
       result.paydayShellTrust.extraDebt = result.paydayShellTrust.optional = result.paydayShellTrust.remainder = 'unknown';
     }
     return withholdPaydayBalanceAllocationClaims(withholdBudgetTargetAllocationClaims(withholdOpeningCashAllocationClaims(
@@ -25035,7 +25044,9 @@
       horizonDays: horizon.days, viewDays: horizon.days,
     });
 
-    if (atLeast(zero.min.balance, buffer)) {
+    // OD-070 evaluates the pooled cash already in the plan. An opening
+    // deficit is checked against the full floor without hypothetical transfers.
+    if (atLeast(zero.min.balance, buffer) || cardCoverageSupportsPlanEstimate(zero.cardPurchaseCoverage)) {
       const zeroProtected = protectedPlanCheck(plan, asOf, Object.assign({}, searchBase, {
         weeklyVariable: 0,
       }));
@@ -25224,6 +25235,7 @@
       // Lead ruling on #1358 (B2): the schedule walks forward at the cap, so
       // under an estimated card coverage its later paydays can exceed the truth.
       const walkCoverage = knowledgeSim && knowledgeSim.cardPurchaseCoverage;
+      const planEstimated = cardCoverageSupportsPlanEstimate(walkCoverage);
       const planSpendFunding = cardCoverageTrust(walkCoverage) === 'estimated'
         ? { ...planSpendFundingWalked, status: 'unavailable', paydays: [], gap: null, fundingTrust: 'unavailable',
           reason: cardStrictEstimateBasis(walkCoverage) ? walkCoverage.estimateReason
@@ -25665,13 +25677,14 @@
           ? { scheduledAmounts: planOptions.scheduledAmounts } : {}),
         ...(cardCoverageState(plan, asOf, paydayOpts).status !== 'incumbent'
           ? { cardPurchaseCoverage: cardCoverageState(plan, asOf, paydayOpts) } : {}),
-        mode, weekly: cardStrictEstimateBasis(walkCoverage) ? null : weeklyCap,
+        mode, weekly: cardStrictEstimateBasis(walkCoverage) && !planEstimated ? null : weeklyCap,
+        ...(planEstimated ? { weeklyTrust: 'estimated' } : {}),
         effectiveFrom, buffer: declaredPlanAmountOk(buffer) ? buffer : null, gap, sim: viewSim, zero: zeroSim,
         step: STEP,
         knowledge: {
           start: horizon.start, end: horizon.end, days: horizon.days,
           min: knowledgeSim.min, ending: knowledgeSim.ending,
-          encumbered, freeCash,
+          encumbered, freeCash: planEstimated ? null : freeCash,
         },
         view,
         fundingSequence: sequence,
@@ -27527,6 +27540,9 @@
     const reserveMonthly = budget && budget.reserveMonthly != null ? budget.reserveMonthly : 0;
     const monthsInWindow = windowDays / (365.25 / 12);
     const reserves = reserveMonthly * monthsInWindow;
+    if (cardCoverageSupportsPlanEstimate(sim.cardPurchaseCoverage)) return {
+      status: 'unavailable', reason: sim.cardPurchaseCoverage.estimateReason,
+      ending, buffer, cardPurchaseCash, reserves, amount: null, id: 'unavailable', negative: null };
     const amount = ending - simulationCashFloor(sim) - reserves;
     const absCents = Math.round(Math.abs(Number(amount)) * 100);
     const hasFreeCash = amount > 0 && absCents > 0;
@@ -27941,6 +27957,7 @@
         buffer, ending: sim.ending, end: sim.end };
     }
     return { id: 'onPlan', ending: sim.ending, buffer,
+      ...(advice.weeklyTrust === 'estimated' && Number.isFinite(recommended) ? { trust: 'estimated' } : {}),
       low: sim.min.balance, lowDate: sim.min.date };
   }
 
@@ -28010,6 +28027,9 @@
     if (income) return { status: 'unavailable', reason: income.reason, parts: [] };
     const walk = shownSimUnavailable(advice, opts);
     if (walk) return { status: 'unavailable', reason: walk.reason, parts: [] };
+    if (cardCoverageSupportsPlanEstimate(advice?.cardPurchaseCoverage)) {
+      return { status: 'unavailable', reason: advice.cardPurchaseCoverage.estimateReason, parts: [] };
+    }
     debtProj = debtProj || {};
     const { recommended, weekly, sim, gap, funding, fundingShort, overrideBreaches }
       = planContext(advice, opts);
@@ -28293,6 +28313,9 @@
     if (income) return { id: 'unavailable', status: 'unavailable', reason: income.reason };
     const walk = shownSimUnavailable(advice, opts);
     if (walk) return { id: 'unavailable', status: 'unavailable', reason: walk.reason };
+    if (cardCoverageSupportsPlanEstimate(advice?.cardPurchaseCoverage)) {
+      return { id: 'unavailable', status: 'unavailable', reason: advice.cardPurchaseCoverage.estimateReason };
+    }
     const action = (resolveActions(plan, opts && opts.debts, opts && opts.extraFacilities)[0]) || null;
     if (!action) return null;
     const { gap, funding, weekly, recommended, sim, overrideBreaches }
@@ -32853,7 +32876,7 @@
     visaPaymentReconciliation, visaPaymentPublication, CARD_PAYMENT_REASONS,
     CARD_ESTIMATE_REASONS, CARD_ESTIMATE_CAUSE, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
     CARD_PURCHASE_TWIN_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS,
-    cardCoverageEstimateBasis, LINKED_BILL_MISFIT_CHECKS };
+    cardCoverageEstimateBasis, cardCoverageSupportsPlanEstimate, LINKED_BILL_MISFIT_CHECKS };
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
   // The exported recommend opens the packet-facts reuse scope around it

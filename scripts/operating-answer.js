@@ -240,6 +240,7 @@ function projectFromAdvice(advice, data, opts, asOf) {
   const mode = (opts && opts.mode) || 'live-overlay';
   const applied = overlayApplied(data, opts);
   const planUnavailable = overlay && overlay.operatingPlan === 'unavailable';
+  const billsShortfall = Forecast.cardCoverageSupportsPlanEstimate(advice?.cardPurchaseCoverage);
   const unavailableNote = (overlay && overlay.operatingPlanNote)
     || (advice && advice.operatingPlanNote)
     || 'Current plan unavailable. The dated opening is stale.';
@@ -259,12 +260,12 @@ function projectFromAdvice(advice, data, opts, asOf) {
     },
     asOf,
     recommendMode: advice && advice.mode || null,
-    moneyAvailable: planUnavailable
+    moneyAvailable: planUnavailable || billsShortfall
       ? {
         source: 'Forecast.paydayAllocation.available',
         value: null,
         status: 'unavailable',
-        note: unavailableNote,
+        note: planUnavailable ? unavailableNote : advice.cardPurchaseCoverage.estimateReason,
       }
       : {
         source: 'Forecast.paydayAllocation.available',
@@ -279,7 +280,7 @@ function projectFromAdvice(advice, data, opts, asOf) {
     },
     currentSpendingPermission: {
       source: 'Forecast.recommend.weekly / Forecast.currentPeriodAction',
-      weekly: planUnavailable ? null
+      weekly: planUnavailable || billsShortfall ? null
         : (advice && Object.prototype.hasOwnProperty.call(advice, 'weekly') ? advice.weekly : null),
       weeklyCap: planUnavailable ? null
         : (action.weeklyCap != null ? action.weeklyCap : (alloc.weeklyCap != null ? alloc.weeklyCap : null)),
