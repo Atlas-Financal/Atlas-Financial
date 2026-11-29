@@ -5,6 +5,7 @@
  * period; otherwise nothing at all.
  *
  *   1. hand-built invented rows: exact text, order, refund sign, the pending/posted pair, name fallback, escaping;
+ *   1b. a processor-paid purchase with an "item:" note shows the item name (#1762 item 3); without the note, the payee as today;
  *   2. each of the four no-list cases shows no list and no words: a saved close, an unpublished Spent, a withheld
  *      category, a projected period;
  *   3. independent reconciliation on every invented figures input: for each row that passes the four conditions,
@@ -29,6 +30,7 @@ function load() {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('public/stack-shell.js'), ctx);
+  vm.runInContext(read('public/display-name.js'), ctx);
   vm.runInContext(read('public/stack-sheet.js'), ctx);
   return ctx;
 }
@@ -70,6 +72,22 @@ console.log('1. The list');
   ok(/^Budget · Mar 1 Groceries \$76 \/ \$500 Left \$424 /.test(text(html)), 'the headline still shows spent and budget, then Left', text(html).slice(0, 60));
   const overHtml = sheet(view({ householdBudget: [{ id: 'groceries', label: 'Groceries', spent: 600, planned: 500, remaining: 0, overspend: 100, recon: [] }] }), 'groceries');
   ok(JSON.stringify([...overHtml.matchAll(/<dt>([^<]*)<\/dt>/g)].map(m => m[1])) === JSON.stringify(['Over']), 'an overspent category shows one row, Over');
+}
+
+console.log('1b. A processor-paid purchase shows the ledger name, not the processor');
+{
+  // #1762 item 3: a purchase paid through a payment processor carries the
+  // processor descriptor as its ledger payee, and its name in the "item:" note.
+  // The budget sheet listed the payee; every other purchase list shows the item.
+  const one = recon => view({ householdBudget: [{ id: 'other-spending', label: 'Other spending', otherSpending: true,
+    spent: 18.75, reconMatchesSpent: true, planned: 0, withheldReason: null, recon }] });
+  const noted = one([{ date: '2031-03-05', amount: 18.75, displayedPayee: 'PAYPAL *INVENTED MERCHANT',
+    originalMerchant: 'PAYPAL *INVENTED MERCHANT 0001', displayedNote: 'Invented Item', pending: false }]);
+  const rows = rowsOf(sheet(noted, 'other-spending'));
+  ok(rows.length === 1 && rows[0].name === 'Invented Item', 'an item: note replaces the processor payee in the budget sheet', JSON.stringify(rows));
+  const plain = one([{ date: '2031-03-05', amount: 18.75, displayedPayee: 'PAYPAL *INVENTED MERCHANT',
+    originalMerchant: 'PAYPAL *INVENTED MERCHANT 0001', pending: false }]);
+  ok(rowsOf(sheet(plain, 'other-spending'))[0].name === 'PAYPAL *INVENTED MERCHANT', 'no note: the payee as today');
 }
 
 console.log('2. No list');
