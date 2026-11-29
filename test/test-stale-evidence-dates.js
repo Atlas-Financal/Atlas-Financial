@@ -6,6 +6,7 @@
 // day (America/Vancouver) reloads, the same day does not, and a stale feed served for
 // an older day cannot loop it; (iii) after a failed refresh the Bills balance is dated
 // by its own row. Expected values are the fixture's own literals.
+const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,7 +42,7 @@ function page() {
   context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of ['forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
+  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
     'budget-surface.js', 'plan.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), context);
   }

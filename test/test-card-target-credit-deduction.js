@@ -14,6 +14,7 @@
  *
  * Invented data only; every expected figure is worked by hand. `node test/test-card-target-credit-deduction.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const vm = require('node:vm');
@@ -34,7 +35,7 @@ const show = file => cp.execFileSync('git', ['show', BASE + ':' + file], { cwd: 
 const prior = { console };
 prior.window = prior;
 vm.createContext(prior);
-for (const file of ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js']) vm.runInContext(show(file), prior);
+for (const file of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(show(file), prior);
 const OLD = prior.Forecast;
 
 console.log('1. The per-card deduction, on the invented card week (Forecast.stackCreditLines)');

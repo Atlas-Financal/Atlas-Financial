@@ -19,6 +19,7 @@
  *
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-paid-back.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -42,7 +43,7 @@ function realm(sources) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js']) vm.runInContext(sources(file), c);
+  for (const file of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(file), c);
   return c;
 }
 const engine = sources => realm(sources).Forecast;

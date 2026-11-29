@@ -162,6 +162,7 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
       fs.mkdirSync(path.join(tmp, 'test', 'lib'), { recursive: true });
       fs.symlinkSync(path.join(__dirname, '..', 'public'), path.join(tmp, 'public'));
       fs.writeFileSync(path.join(tmp, 'test', 'lib', 'budget-page-harness.js'), source.replace(from, to));
+      fs.copyFileSync(path.join(__dirname, 'lib', 'engine-scripts.js'), path.join(tmp, 'test', 'lib', 'engine-scripts.js'));
       const mutated = require(path.join(tmp, 'test', 'lib', 'budget-page-harness.js'));
       const seen = await statusesOf(mutated);
       let staleOk = true;

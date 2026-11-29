@@ -12,6 +12,7 @@
  * the calendar week identity 365.25/12/7, not the producing helper.
  * `node test/test-other-spend-owner-target.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -418,7 +419,7 @@ function bootPlanPage(payload, periodsOverride) {
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js', 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   return { get };

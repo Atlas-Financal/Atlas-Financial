@@ -20,6 +20,7 @@
  * Invented data only (test/fixtures/bills-period-end-balance-data.js plus invented ledger rows).
  * `node test/test-stack-bills-account.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -40,7 +41,7 @@ function engine(sources) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js']) vm.runInContext(sources(file), c);
+  for (const file of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(file), c);
   return c.Forecast;
 }
 

@@ -28,6 +28,7 @@
  * Invented data only. The household history file is replaced with an empty one before any module reads it.
  * `node test/test-credit-line-last-known.js`
  */
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -222,7 +223,7 @@ function membersAgree(r, label) {
   console.log('6. A completed period never takes a retained line');
   const read2 = file => readFile(path.join(ROOT, file), 'utf8');
   const engine = sources => { const c = { console }; c.window = c; vm.createContext(c);
-    for (const f of ['public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js']) vm.runInContext(sources(f), c); return c.Forecast; };
+    for (const f of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(f), c); return c.Forecast; };
   const pay = (amount, date) => [['bills', amount, date, 'cash'], ['card', -amount, date, 'credit']];
   const rolled = world(pay(20, '2026-09-26'), { asOf: '2026-10-05', minimumDate: '2026-09-25' });
   const o = Live.fromObservation(rolled).data;
