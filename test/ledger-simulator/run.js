@@ -42,6 +42,10 @@ const panel = {
   shopping: 'shopping',
   'near-minimum': 'false-minimum',
 };
+// #1705: a bill paid one or two days off its due date (the kiln bill, due day 3). Each is placed on its own day and
+// read on day 5, after the latest one has posted. Not a consensus case: once the observer ties these payments,
+// the gate reports the ledger entry STALE and the fixing pull request removes it (no coverage assertion here).
+const offDayBills = { 'bill-due-early-2': 1, 'bill-due-early-1': 2, 'bill-due-late-1': 4, 'bill-due-late-2': 5 };
 const allRates = { ...habits, ...faults };
 function options(argv) {
   const opts = { seeds: 1, months: 1, seed: 173, rates: {}, mode: 'campaign' };
@@ -184,6 +188,21 @@ async function run(opts) {
     }
     collect(historical, retained);
     if (modes === 'known-six') continue;
+    for (const [name, start] of Object.entries(offDayBills)) {
+      const day = 5,
+        events = [build(seed, name, start)];
+      const c = {
+        seed,
+        day,
+        firstDay: day,
+        baselineDay: day,
+        events,
+        panel: name,
+        baseline: (await base(day)).view,
+        knownOnly: true,
+      };
+      collect(c, inspect({ ...c, view: (await replay(seed, day, events)).view }));
+    }
     const journal = generate(seed, days, opts.rates);
     for (const e of journal) {
       increment(stats.habits, e.habit);
