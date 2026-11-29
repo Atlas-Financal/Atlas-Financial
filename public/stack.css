@@ -41,7 +41,8 @@ html.stack-view .stack-top { padding-top: 4px; display: flex; align-items: cente
 html.stack-view .stack-top h1 { margin: 0; font-size: 46px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
 html.stack-view .stack-asof { margin: 0 -10px 0 0; display: flex; align-items: center; gap: 0; min-width: 0; font-size: 12.5px; color: var(--stack-muted); white-space: nowrap; }
 html.stack-view .stack-updated { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-html.stack-view .stack-root :is(.stack-refresh, .budget-cash-how) {
+html.stack-view .stack-root .stack-refresh,
+html.stack-view .stack-root .budget-cash-how {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 22px;
   flex: none; color: var(--stack-muted);
 }
