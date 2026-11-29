@@ -1441,9 +1441,15 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       ? { trust: 'estimated', staleBalances: (debtProj.staleBalances || []).map(row => ({ id: row.id, balanceAsOf: row.balanceAsOf })) } : {}),
   };
   const action = advice.currentPeriodAction || null;
+  // #1727 (withholding map, part 2 gate 6): an unknown scheduled amount or date withholds the figures that
+  // depend on it while the block stays `ok` (publications it does not touch stay ready). The block names why,
+  // with Forecast's own reason and unknowns, so a reader of the block alone is not left with blanks and `ok`.
+  const blockSchedAmounts = scheduledAmountsOf(advice) || debtSchedAmounts;
   return {
     status: 'ok',
     source: 'Forecast.recommend',
+    ...(blockSchedAmounts ? { reason: blockSchedAmounts.reason || 'scheduled-amount-unknown',
+      scheduledAmounts: scheduledAmountsProjection(blockSchedAmounts) } : {}),
     recommendation: {
       weekly: money(advice.weekly),
       monthlyEquivalent: capMonthly,
