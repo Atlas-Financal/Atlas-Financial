@@ -6,8 +6,26 @@ const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
 const { capturePages } = require('../../scripts/figures-page-capture');
-const { world } = require('../fixtures/card-coverage-aggregate-world');
 
+function loadInventedWorld() {
+  const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
+  const aggregate = require.resolve('../fixtures/card-coverage-aggregate-world');
+  const modules = [registry, require.resolve('../fixtures/card-backfill-data'), aggregate];
+  const previous = modules.map(id => [id, require.cache[id]]);
+  // The shared fixture captures its default when loaded. Supply an invented
+  // registry without letting the simulator read it or change later fixtures.
+  require.cache[registry] = { id: registry, loaded: true, exports: { rules: [], billPaymentPayees: [] } };
+  try {
+    return require(aggregate).world;
+  } finally {
+    for (const [id, entry] of previous) {
+      if (entry) require.cache[id] = entry;
+      else delete require.cache[id];
+    }
+  }
+}
+
+const world = loadInventedWorld();
 const ROOT = path.join(__dirname, '..', '..');
 const CHARGE = 60;
 const MINIMUM = 25;
@@ -15,7 +33,8 @@ const purchase = extra => ['card', CHARGE, null, 'purchase', extra];
 const pending = { is_pending: true, status: 'pending' };
 
 function observe(rows, billsBalance, lateCost = false) {
-  const input = world(rows, { identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
+  const identity = { rules: [], billPaymentPayees: [] };
+  const input = world(rows, { identity, edit(candidate) {
     candidate.payload.accounts[0].balance = billsBalance;
     // The opening issuer stock contains only the posted debit in these cases.
     candidate.payload.accounts[3].balance = 400 + CHARGE;
@@ -26,6 +45,7 @@ function observe(rows, billsBalance, lateCost = false) {
         frequency: 'once', date: '2026-11-15', confidence: 'confirmed', payingAccount: 'chequing-a' }];
     }
   } });
+  assert.equal(input.identity, identity);
   const { data } = Live.fromObservation(input);
   assert.equal(data.liveOverlay.applied, true);
   const advice = Forecast.recommend(data.plan, input.asOf,

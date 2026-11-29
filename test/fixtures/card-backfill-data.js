@@ -1,8 +1,8 @@
 'use strict';
 // Independent invented ledger: 500 Bills cash, 400 card debt, an 80 purchase,
 // and an 80 Bills-to-card transfer. Closing cash is 420 and card debt is 400.
-module.exports = function fixture(cardId = 'travelvisa', eventId = 'travel',
-  identity = require('../../docs/connectivity/transaction-identity.json')) {
+const defaultIdentity = require('../../docs/connectivity/transaction-identity.json');
+module.exports = function fixture(cardId = 'travelvisa', eventId = 'travel', identity = defaultIdentity) {
   const asOf = '2026-09-20';
   const data = { meta: { asOf: '2026-09-18' }, accounts: [], revolvingExtra: [],
     debts: [{ id: cardId, label: 'Invented card', structure: 'Revolving', secured: false, balance: 400,
