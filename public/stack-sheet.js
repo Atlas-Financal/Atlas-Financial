@@ -99,7 +99,7 @@
     const { list, identity, keyed, match, entry, amount: headAmount } = billHeadline(bill);
     const asOf = ctx && ctx.data && ctx.data.meta && typeof ctx.data.meta.asOf === 'string' ? ctx.data.meta.asOf : null;
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
-    const linked = kicker === 'Bill' && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
+    const linked = v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
       ? window.BillDetail?.evidence?.(bill, ctx.data)?.payments || [] : [];
     const history = linked.filter(payment => !payment.pending).map(payment => ({
       date: payment.date, amount: payment.amount, amountBasis: 'posted-actual',
