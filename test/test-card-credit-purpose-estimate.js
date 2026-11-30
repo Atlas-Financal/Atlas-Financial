@@ -295,7 +295,7 @@ console.log('7. The Budget payment section shows the To-confirm row');
     && !html.includes(' · from '), 'it shows the question, date, amount and the card, not a household account');
   check(html.includes('it counts toward no card, so card purchases stay set aside.'), 'the row explains why card purchases stay set aside');
   check(!/≈|\bestimat(?:e|ed|es)\b/i.test(html.replace(/<[^>]*>/g, ' ')), 'the row prints no estimate mark or wording');
-  check(/data-card-payment-to-confirm data-trust="estimated"/.test(html), 'the block retains its internal trust');
+  check(!/data-trust="estimated"/.test(html) && /data-card-payment-to-confirm/.test(html), 'the block carries no rendered estimate tag (#1914)');
   const planted = { ...degraded.period.cardPurchaseCoverage, toConfirm: [{ basis: BASIS, question: '<img src=x onerror=alert(1)>',
     date: '2026-09-20', amount: 30, onCard: '<b>x</b>' }] };
   const escaped = Detail.visaPaymentsHtml([], planted);

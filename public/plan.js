@@ -490,17 +490,17 @@ const PHASE_BODY = {
 // shown: it is copy, not a comparison.
 // The HELOC risk's interest phrase. A row without a dated schedule keeps the
 // incumbent copy exactly. A scheduled row names its own cycle: an unknown
-// amount is never printed as a figure, and an estimated cycle says so.
+// amount is never printed as a figure, and the cycle date is named in words.
 function helocInterestPhrase(r) {
   if (!Object.prototype.hasOwnProperty.call(r, 'monthlyInterestConfidence')) return `${money(r.monthlyInterest)}/month interest`;
   const cycle = r.monthlyInterestCycleDate ? ` for the cycle charged ${fmtDateLong(r.monthlyInterestCycleDate)}` : '';
   if (r.monthlyInterest == null || r.monthlyInterestConfidence === 'unknown') return `interest${cycle} (amount unknown)`;
-  return `${r.monthlyInterestConfidence === 'estimated' ? 'estimated ' : ''}${money(r.monthlyInterest)} interest${cycle}`;
+  return `${money(r.monthlyInterest)} interest${cycle}`;
 }
 const RISK_WHAT = {
   amandaRequired: r => `Amanda's Tennis BC salary — ${money(r.amount)}/month is owner-confirmed (15th and month-end)`,
   amandaOptional: r => `Amanda's Tennis BC salary — ${money(r.amount)}/month is owner-confirmed (15th and month-end)`,
-  estimatedCommitments: r => `${r.count} commitments totalling ${money(r.total)} are estimates`,
+  estimatedCommitments: r => `${r.count} commitments totalling ${money(r.total)}.`,
   helocDrawn: r => `The HELOC passes its own limit on ${fmtDateLong(r.date)}, and this plan draws ${money(r.drawn)} on it`,
   helocNoDraw: r => `The HELOC passes its own limit on ${fmtDateLong(r.date)} with no new borrowing`,
   facilityCrossing: r => `${r.label} goes over its limit ${r.onOrBefore ? 'by' : 'on'} ${fmtDateLong(r.date)}`,
@@ -1049,7 +1049,7 @@ function cardEstimateAsOfHtml(liveOverlay) {
   const date = providerBalanceDate(liveOverlay);
   if (!date) return null;
   const shown = escapeHtml('as of ' + fmtDateLong(date));
-  return `<span data-trust="estimated" data-card-estimate-as-of>${shown}</span>`;
+  return `<span data-card-estimate-as-of>${shown}</span>`;
 }
 
 function providerBalanceDate(liveOverlay) {
@@ -1117,7 +1117,7 @@ function glanceUpdatedNote(asOf, liveOverlay) {
 function paydayObligationNote(item, asOf) {
   if (!item) return '';
   const when = item.date ? fmtDate(item.date) : '';
-  const dateTrust = item.dateConfidence === 'estimated' ? ' · estimated' : '';
+  const dateTrust = '';
   const reserved = item.allocated != null
     && Number(item.allocated) > 0
     && Math.abs(Number(item.allocated) - Number(item.amount)) <= 0.02;
@@ -1172,7 +1172,7 @@ function paydayCoverageNote(action) {
 
 function paydayBillStatusNote(item) {
   if (!item) return '';
-  const dateTrust = item.dateConfidence === 'estimated' ? ' · estimated' : '';
+  const dateTrust = '';
   if (item.settlement === 'represented') {
     return item.date ? `Paid ${fmtDate(item.date)}${dateTrust}.` : 'Paid.';
   }
@@ -1321,7 +1321,7 @@ function futurePlanCardHtml(row, payday, timingUnresolved) {
   return `<div class="future-gravity-row ${escapeHtml(state.cls)}" data-future-gravity-id="${escapeHtml(row.id)}">
       <div class="future-gravity-head">
         <b>${escapeHtml(row.label)}</b>
-        <span class="chip ${escapeHtml(state.chip)}"${row.verdictTrust === 'estimated' && row.estimateReason ? ` title="${escapeHtml(row.estimateReason)}"` : ''}>${row.verdict ? (row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(row.verdict)} (estimate)` : escapeHtml(row.verdict)) : 'VERDICT UNAVAILABLE'}</span>
+        <span class="chip ${escapeHtml(state.chip)}">${row.verdict ? (row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(row.verdict)}` : escapeHtml(row.verdict)) : 'VERDICT UNAVAILABLE'}</span>
       </div>
       <div class="future-gravity-facts">
         <div><b>${escapeHtml(requirement.amount)}</b><small>${escapeHtml(requirement.label)}</small></div>
@@ -1330,7 +1330,7 @@ function futurePlanCardHtml(row, payday, timingUnresolved) {
       </div>
       <div class="future-gravity-meta">
         <span>${escapeHtml(futurePlanTiming(row))}</span>
-        <span class="chip ${confidenceClass}">${escapeHtml(confidence.toUpperCase())}</span>
+        <span class="chip ${confidenceClass}">${escapeHtml(confidence === 'estimated' ? 'Not confirmed' : confidence.toUpperCase())}</span>
         <span class="chip e">${escapeHtml(flexibility)}</span>
         ${timingUnresolved ? '<span class="chip w">EXACT DATE UNRESOLVED</span>' : ''}
       </div>
@@ -1372,7 +1372,7 @@ function futureGravityHtml(advice) {
         const requirement = futurePlanRequirement(item.row);
         const allocated = item.payday ? money2(item.payday.allocated) : (item.timingUnresolved ? 'Not assigned' : '—');
         return `<div class="operating-line" data-future-gravity-id="${escapeHtml(item.row.id)}" data-future-gravity-compact="attention">
-          <span><b>${escapeHtml(item.row.label)}</b> · ${item.row.verdict ? (item.row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(item.row.verdict)} (estimate)` : escapeHtml(item.row.verdict)) : 'VERDICT UNAVAILABLE'} · ${escapeHtml(futurePlanTiming(item.row))}</span>
+          <span><b>${escapeHtml(item.row.label)}</b> · ${item.row.verdict ? (item.row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(item.row.verdict)}` : escapeHtml(item.row.verdict)) : 'VERDICT UNAVAILABLE'} · ${escapeHtml(futurePlanTiming(item.row))}</span>
           <span>${escapeHtml(requirement.amount)} still required · ${allocated} this payday</span>
         </div>`;
       }).join('')}</div>`
@@ -1395,7 +1395,7 @@ function operatingDebtAnswerHtml(alloc) {
   const required = alloc.requiredDebtPayments || { items: [] };
   const extra = alloc.extraDebt || {};
   const requiredRows = (required.items || []).map(row => {
-    const confidence = (row.dateConfidence || row.confidence) === 'estimated' ? ' · estimated' : '';
+    const confidence = '';
     const settlement = row.settlement === 'unverified'
       ? ' · unverified'
       : row.settlement === 'upcoming' ? ' · upcoming' : '';
@@ -1423,7 +1423,7 @@ function operatingDebtAnswerHtml(alloc) {
     ? `<span class="operating-amount">${money2(allocated)} extra principal allocated this payday</span>`
     : '';
   const targetAnswer = target
-    ? `<p><b>Debt target:</b> ${escapeHtml(target.label)}${target.confidence === 'estimated' ? ' · estimated' : ''}.</p>`
+    ? `<p><b>Debt target:</b> ${escapeHtml(target.label)}.</p>`
     : `<p><b>Debt target:</b> unavailable.</p>
        <p class="operating-note">${escapeHtml(extra.reason) || 'Forecast has no authorized target on this opening.'}</p>`;
   const consequence = extra.consequence && extra.consequence.kind === 'next-target'
@@ -1612,6 +1612,7 @@ function glanceMoney(row, kind) {
 
 function glanceLineLabel(row, tag) {
   let name = String(row && row.label || '').replace(/\s+/g, ' ').trim();
+  name = name.replace(/\s*\(\s*estimated timing\s*\)/ig, '').trim();
   name = name.replace(/\s*[—–-]\s*[^—–-]*posting unknown\s*$/i, '').trim();
   name = name.replace(/\s*posting unknown\s*/ig, '').trim();
   const bits = [name || (row && row.label) || ''];
@@ -2719,7 +2720,7 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
   let billsTag = asOfFor('obligations');
   if (scheduledOnly) {
     billsTag = ['estimated', 'calculated'].includes(activePeriod?.periodBillLoadTrust)
-      ? (activePeriod.periodBillLoadTrust === 'estimated' ? ' (estimated)' : '') : null;
+      ? '' : null;
   }
   const billsKnown = billsTag != null && Number.isFinite(billsValue);
   const billsAttention = billsTag != null && Number.isFinite(billsShortfall) && billsShortfall > 0
@@ -6212,7 +6213,7 @@ function budgetBillDisplayLabel(row) {
     const cycle = new Date(row.date + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'long', timeZone: 'UTC' });
     return `Amazon Mastercard — ${cycle} minimum`;
   }
-  return String(row.label || '').replace(/\s*\(estimated timing\)/ig, '').trim() || 'Bill';
+  return String(row.label || '').replace(/\s*\(\s*estimated timing\s*\)/ig, '').trim() || 'Bill';
 }
 
 function budgetBillBrowseRowHtml(row, historical = false) {

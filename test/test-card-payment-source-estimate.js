@@ -233,7 +233,7 @@ console.log('7. The Budget payment section shows the To-confirm row');
   check((html.match(/data-card-payment-to-confirm-row/g) || []).length === 1, 'one To-confirm row on the page');
   check(html.includes(QUESTION) && html.includes('$105.00') && / · on [^<]+</.test(html) && !html.includes(' · from '),
     'it shows the question, amount and the card, not a household account');
-  check(/data-card-payment-to-confirm data-trust="estimated"/.test(html), 'the block is tagged as an estimate');
+  check(!/data-trust="estimated"/.test(html) && /data-card-payment-to-confirm/.test(html), 'the block carries no rendered estimate tag (#1914)');
   const planted = { ...degraded.period.cardPurchaseCoverage, toConfirm: [{ basis: BASIS, question: '<img src=x onerror=alert(1)>',
     date: '2026-09-20', amount: 105, onCard: '<b>x</b>' }] };
   const escaped = Detail.visaPaymentsHtml([], planted);
