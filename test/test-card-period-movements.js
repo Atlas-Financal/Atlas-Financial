@@ -28,10 +28,12 @@ const publish = x => F.cardPeriodMovements(x.plan, x.debts, x.asOf, x.window,
   eq(view.householdBudget.find(b => b.id === 'groceries').spent, 100, 'the full purchase stays spent');
   eq(line.spent.amount, null, 'a refund hint cannot erase interest');
   assert.ok(line.spent.reasons.includes('card-credit-purpose-unconfirmed'));
+  // #1723: the target stays its lower bound (the minimum), but the unconfirmed credit can only lower Spent, so the known
+  // rows bound the deduction: target at most 150 (100 + 50 interest), 100 counted above, deduction at most 50, estimated.
   eq([line.target.amount, line.target.trust, line.deduction.alreadyCounted, line.deduction.amount, line.deduction.trust],
-    [25, 'estimated', null, 25, 'estimated'], 'only the minimum is known');
+    [25, 'estimated', 100, 50, 'estimated'], 'only the minimum is known as the target; the known rows bound the deduction');
   eq([view.balanceAfterDeductions, view.balanceAfterDeductionsTrust, view.stackSummary.surplus.amount, view.stackSummary.surplus.trust],
-    [825, 'estimated', 825, 'estimated'], 'income 1000 less hold 150 less minimum 25');
+    [800, 'estimated', 800, 'estimated'], 'income 1000 less hold 150 less minimum 25 less the 25 the bounded Credit adds (the 50 interest is not counted above)');
 }
 // A named guilt-free category is ordinary card spending, including while pending.
 {
