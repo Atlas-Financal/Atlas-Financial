@@ -20103,11 +20103,14 @@
       result.binding = null;
       result.bindingIsReal = result.holds = null;
       result.gap = null;
-      // #1724: "infeasible" is a plan verdict on the same walk, and the walk
-      // never measured it (an unreadable income amount named "protected
-      // principal" with no amount). Publish it as unknown, as #1787 does for
-      // the pending twin: no mode, no infeasible record, and the reason.
-      if (result.mode === 'infeasible') {
+      // #1724: with an income amount unknown, "infeasible" is a verdict the
+      // walk never reached: the record names "protected principal" with no
+      // amount, or a shortfall walked as if that income were zero. Publish it
+      // as unknown, as #1787 does for the pending twin: no mode, no infeasible
+      // record, and the reason. A shortfall measured beside an unknown date
+      // or outflow, with income readable, keeps its verdict.
+      const incomeUnknown = opts.scheduledAmounts.unknowns?.some(u => u && u.carrier === 'income');
+      if (result.mode === 'infeasible' && incomeUnknown) {
         result.mode = null;
         result.infeasible = null;
         result.weeklyReason = note;
