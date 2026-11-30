@@ -639,6 +639,34 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
   }
 }
 
+// #1769: a dated posted-cash row whose value today's reading confirms unchanged (a reconcile MATCH, so no overlay
+// applies) is dated by that reading, as #1742 dates a row an overlay replaced. Only an exact, trustworthy posted
+// balance that excludes pending, dated no later than the live day and later than the row's own date, qualifies. An
+// undated row stays undated, and a row an overlay replaced keeps the overlay's date.
+function stampCashBalanceDates(data, report, proposed, liveAsOf) {
+  const overlaid = new Set((proposed || []).filter(change => change.field === 'value').map(change => change.locator));
+  const matches = new Map();
+  for (const row of reconRows(report)) {
+    const parsed = C.parseLocator(row && row.canonicalTarget);
+    if (!parsed || parsed.collection !== 'cash' || parsed.field || !POSTED_CASH.has(parsed.id)) continue;
+    if (!postedBalanceRow(row) || row.status !== 'MATCH' || !trustworthyNumeric(row)) continue;
+    const date = liveEvidenceDate(row);
+    if (!date || !liveAsOf || date > liveAsOf) continue;
+    const exact = row.balanceIncludesPending !== true && row.canonicalValue != null
+      && Number(row.evidenceValue) === Number(row.canonicalValue);
+    const prior = matches.get(parsed.id);
+    if (!prior || date > prior.date) matches.set(parsed.id, { date, exact, value: Number(row.evidenceValue) });
+    else if (date === prior.date && (!exact || Number(row.evidenceValue) !== prior.value)) prior.exact = false;
+  }
+  for (const [id, match] of matches) {
+    if (!match.exact || overlaid.has('cash:' + id)) continue;
+    const row = cashRow(data, id);
+    if (!row || row.evidenceDate == null || Number(row.value) !== match.value) continue;
+    const existing = Forecast.financialDate(row.evidenceDate);
+    if (existing && match.date > existing) row.evidenceDate = match.date;
+  }
+}
+
 function applyPendingOverlay(data, change) {
   const parsed = C.parseLocator(change.locator);
   if (!parsed || parsed.collection !== 'debts' || parsed.field !== 'pending'
@@ -1580,6 +1608,7 @@ function overlayLiveState(input) {
     else applyPostedOverlay(next, change);
   }
   stampCardBalanceDates(next, report, proposed, historicalOpeningAsOf, cutover.liveAsOf || liveAsOf);
+  stampCashBalanceDates(next, report, proposed, cutover.liveAsOf || liveAsOf);
   markUnknownPending(next, report, cutover.liveAsOf || liveAsOf);
   clearObservedBillsEstimate(next, report, liveAsOf);
   assertOwnerPolicyUntouched(data, next, scheduledBills, scheduledObligations);
