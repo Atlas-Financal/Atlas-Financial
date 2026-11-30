@@ -181,25 +181,6 @@
       }
     },
     {
-      "id": "surplus-omits-held-outflow",
-      "invariant": "figures",
-      "cause": "figures/remainder",
-      "figure": "Stack Surplus / Balance After Deductions",
-      "habit": "mixed",
-      "effect": "too-low",
-      "rootCause": "Outside the six. The remaining witness is a held payment above the HELOC minimum. Balance After Deductions deducts the hold and Stack Surplus omits it.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-13",
-        "panel": "timeline",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "Astra corrected first report, 'Held outflow omitted from Stack Surplus' (#1611 7233129551); no PR or backlog entry yet; lead to place"
-      }
-    },
-    {
       "id": "advice-with-unresolved-evidence",
       "invariant": "no-move",
       "cause": "advice/unresolved",

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { build } = require('./habits');
+const { terms } = require('./household');
 const { replay } = require('./replay');
 
 // #1758: a posted Bills debit with a generic Transfer category and no proved
@@ -13,6 +14,8 @@ async function proveStackUnprovedPostedCash() {
   const posted = build(seed, 'etransfer-out', day);
   const debit = posted.rows[0];
   debit.payee = 'Invented bank debit';
+  // Start the follow-up case in deficit on both surfaces.
+  debit.cents = posted.entries[0].cents = 175000;
   const pending = { ...posted, entries: [], rows: [{ ...debit, pending: true }] };
   const clean = (await replay(seed, day, [])).view;
   assert.ok(clean.qualified);
@@ -25,6 +28,55 @@ async function proveStackUnprovedPostedCash() {
     assert.deepEqual(view.heldRows.filter(row => row.id === debit.id).map(row => row.cents),
       cents > 0 ? [cents] : [], label + ': the hold contains at most one debit');
   }
+
+  const baseline = (await replay(seed, day, [posted])).view;
+  const initialDeficit = clean.amounts.bad - debit.cents;
+  assert.ok(initialDeficit < 0 && baseline.amounts.surplus === initialDeficit);
+  const mortgage = build(seed, 'etransfer-out-noted', day);
+  const [outflow] = mortgage.rows;
+  const categoryId = 22903;
+  Object.assign(outflow, { label: 'Mortgage', payee: 'Invented merchant', notes: null, raw: { category_id: categoryId } });
+  mortgage.configure = w => w.categories.push({ id: categoryId, name: 'Mortgage', is_income: false, exclude_from_totals: false });
+  const events = [posted, mortgage];
+  const { raw, view } = await replay(seed, day, events);
+  const onlyThisHold = (publication, id) => publication.heldRows.filter(row => row.id === id)
+    .map(({ cents, reason }) => [cents, reason]);
+  const expected = initialDeficit - mortgage.entries[0].cents;
+  assert.ok(view.qualified && !view.retained);
+  assert.deepEqual(onlyThisHold(view, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
+  assert.equal(view.amounts.cash, baseline.amounts.cash - outflow.cents);
+  assert.equal(view.amounts.bad, expected);
+  assert.equal(view.amounts.surplus, expected, 'both deficit publications count the posted non-transfer debit once');
+
+  const unseen = (await replay(seed, day, events, 'missing-balance')).view;
+  assert.ok(!unseen.qualified && !unseen.retained);
+  assert.deepEqual([unseen.amounts.bad, unseen.amounts.surplus], [null, null]);
+  const retained = (await replay(seed, day + 1, events, 'missing-balance', raw)).view;
+  assert.ok(!retained.qualified && retained.retained && retained.sourceDay === day);
+  assert.deepEqual([retained.amounts.bad, retained.amounts.surplus], [expected, expected]);
+
+  const authorization = { ...mortgage, entries: [], rows: [{ ...outflow, pending: true }] };
+  const authorized = (await replay(seed, day, [posted, authorization])).view;
+  assert.ok(authorized.qualified);
+  assert.equal(authorized.amounts.cash, baseline.amounts.cash, 'an authorization moves no posted cash');
+  assert.deepEqual(onlyThisHold(authorized, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
+  assert.equal(authorized.amounts.bad, expected, 'Classic still reserves the pending debit');
+  assert.equal(authorized.amounts.surplus, initialDeficit, 'the posted deduction excludes the authorization');
+
+  // The scheduled minimum already has its own deduction. Only the excess of
+  // the one journal transfer belongs to this held row on the same pay period.
+  const line = build(seed, 'line-payment', day);
+  const minimum = terms(seed).lineMin;
+  const excess = 1730;
+  for (const row of [...line.rows, ...line.entries]) row.cents = Math.sign(row.cents) * (minimum + excess);
+  line.transfers[0].cents = minimum + excess;
+  const paid = (await replay(seed, day, [posted, line])).view;
+  assert.ok(paid.qualified);
+  const due = paid.bills.find(bill => bill.id === 'sim-line-minimum');
+  assert.deepEqual([due.amount, due.remaining], [minimum, 0]);
+  assert.deepEqual(onlyThisHold(paid, line.transfers[0].debit), [[excess, 'heloc-payment-above-minimum']]);
+  assert.equal(paid.amounts.bad, initialDeficit - excess);
+  assert.equal(paid.amounts.surplus, initialDeficit - excess, 'deduct the residual, never the full payment twice');
 }
 
 module.exports = { proveStackUnprovedPostedCash };

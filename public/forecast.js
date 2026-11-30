@@ -1620,13 +1620,12 @@
       if (!(cents > 0)) continue;
       out.cents += cents;
       out.count += 1;
-      // #1758 extends OD-072 to posted generic transfer debits the same reader
-      // holds without a proved other side. A disputed minimum keeps its own
-      // treatment. The held reader has already excluded proved transfers and
-      // payments with an owner.
-      const unprovedTransfer = cls.reason === 'transfer-debit-unproven' && cls.cardMinimumDisagreement !== true;
+      // Both deficit readings deduct the same qualified posted cash hold. The
+      // reader already excludes owned debits and returns only the uncovered
+      // share of a partial payment. Preserve the native withdrawal/transfer
+      // rule for a disputed minimum; other disputed rows stay outside Stack.
       if (tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.currency?.toLowerCase() === 'cad'
-          && (tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true || unprovedTransfer)) {
+          && (cls.cardMinimumDisagreement !== true || tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true)) {
         out.unexplainedPostedCashCents += cents;
       }
       if (!Number.isSafeInteger(out.cents)) return null;
@@ -20126,6 +20125,18 @@
       result.binding = null;
       result.bindingIsReal = result.holds = null;
       result.gap = null;
+      // #1724: with an income amount unknown, "infeasible" is a verdict the
+      // walk never reached: the record names "protected principal" with no
+      // amount, or a shortfall walked as if that income were zero. Publish it
+      // as unknown, as #1787 does for the pending twin: no mode, no infeasible
+      // record, and the reason. A shortfall measured beside an unknown date
+      // or outflow, with income readable, keeps its verdict.
+      const incomeUnknown = opts.scheduledAmounts.unknowns?.some(u => u && u.carrier === 'income');
+      if (result.mode === 'infeasible' && incomeUnknown) {
+        result.mode = null;
+        result.infeasible = null;
+        result.weeklyReason = note;
+      }
     }
     // Re-cap every released later period on the final views, after every
     // decorator has run, so no line added later reads more certain than estimated.

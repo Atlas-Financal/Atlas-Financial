@@ -176,7 +176,11 @@ function selectionFromArgs(args) {
 // hints understated them (they set each shard's floor). A wrong or stale
 // hint can only make one shard slower, never drop or repeat a suite
 // (test-ci-split.js proves the partition).
-const SHARD_COUNT = 6;
+const SHARD_COUNT = 12;
+// The most shards a split may have, and the one <index>/<count> spelling (no leading zero); scripts/ci-test.js
+// checks ATLAS_CI_SHARD against the same pattern.
+const MAX_SHARDS = 16;
+const SHARD_ARG = /^([1-9]|1[0-6])\/([1-9]|1[0-6])$/;
 // Each shard runs its suites in a 4-way pool (scripts/ci-test.js STANDARD_JOBS).
 const SHARD_LANES = 4;
 const DEFAULT_SHARD_SECONDS = 5;
@@ -303,7 +307,7 @@ function shardEstimate(longest, total) {
 
 function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECONDS) {
   validateSuites(selection);
-  if (!Number.isInteger(count) || count < 1 || count > 9 ||
+  if (!Number.isInteger(count) || count < 1 || count > MAX_SHARDS ||
       !Number.isInteger(index) || index < 1 || index > count) {
     throw new Error('Invalid shard');
   }
@@ -335,9 +339,9 @@ function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECO
 // `--shard <index>/<count>` is an optional suffix before any `--jobs`.
 function shardFromArgs(args) {
   if (args.length >= 2 && args[args.length - 2] === '--shard') {
-    const match = /^([1-9])\/([1-9])$/.exec(args[args.length - 1]);
+    const match = SHARD_ARG.exec(args[args.length - 1]);
     if (!match || Number(match[1]) > Number(match[2])) {
-      throw new Error('Usage: --shard takes <index>/<count> with 1 <= index <= count <= 9');
+      throw new Error('Usage: --shard takes <index>/<count> with 1 <= index <= count <= ' + MAX_SHARDS);
     }
     return { shard: { index: Number(match[1]), count: Number(match[2]) }, rest: args.slice(0, -2) };
   }
