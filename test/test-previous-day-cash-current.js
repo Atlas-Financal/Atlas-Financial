@@ -44,8 +44,12 @@ fs.readFileSync = function(file, ...args) {
 };
 const threads = require('node:worker_threads');
 const RealWorker = threads.Worker, exits = [];
+let providerReadAt;
 threads.Worker = class extends RealWorker {
-  constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+  constructor(file, options) {
+    super(file, providerReadAt ? { ...options, env: { ...options.env, ATLAS_LIVE_OVERLAY_NOW: providerReadAt } } : options);
+    exits.push(new Promise(resolve => this.once('exit', resolve)));
+  }
 };
 const helpers = require('./test-server-observation-memory');
 const Live = require('../scripts/live-plan');
@@ -704,8 +708,13 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       return { data, check, calls: mock.calls.length - before };
     } catch (error) { await Promise.all(exits); return { error: error.code || error.message, calls: mock.calls.length - before }; }
   };
-  // Fixed context: the environment (and so the controller's context key) stays put; only the controller clock moves, as in production.
-  const serveFixed = (Refresh, answer, clockAt, pinnedAt, options = {}) => serve(Refresh, answer, pinnedAt, { ...options, clockAt });
+  // Keep the controller's environment (its cache key) stable. The provider worker
+  // acquires each invented response at the timestamp belonging to that response.
+  const serveFixed = async (Refresh, answer, clockAt, pinnedAt, options = {}) => {
+    providerReadAt = answer.fetchedAt;
+    try { return await serve(Refresh, answer, pinnedAt, { ...options, clockAt }); }
+    finally { providerReadAt = undefined; }
+  };
   const chequing = r => r.data.plan.startingCash.breakdown.filter(row => row.id === 'chequing-a' || row.id === 'chequing-b').reduce((n, row) => n + row.value, 0);
   const noAttempt = data => { const d = structuredClone(data); delete d.refreshTrust; if (d.liveOverlay.retainedRefresh) delete d.liveOverlay.retainedRefresh.attempt; return d; };
   try {
@@ -743,7 +752,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     //      controller clock moves, as in production.
     const lateSync = '2026-08-20T06:20:00.000Z', eveningSync = '2026-08-21T06:20:00.000Z';
     const morningAnswer = payload({ sync: lateSync });
-    const eveningAnswer = payload({ sync: eveningSync, balances: [655, 160] });
+    const eveningAnswer = payload({ at: '2026-08-21T06:30:00.000Z', sync: eveningSync, balances: [655, 160] });
     const W = freshProcess();
     const m1 = await serveFixed(W, morningAnswer, REQUEST, REQUEST, { preferObservation: true });
     eq([m1.calls, m1.check.qualified, m1.data.meta.asOf, chequing(m1)], [PROVIDER_GETS, true, '2026-08-19', 1375],
@@ -759,8 +768,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       'F2: a cold process shows the same evening answer');
     // #1797 (LEAD 15, 2026-11-30): a same-day reading lapses after the same gap, so a bank sync that lands later in the
     // day reaches the next attended load. Here nothing new has synced, so the provider is asked and the figures stand.
-    // (Before #1797 this load replayed with no provider call. Replay inside the gap is proved in the #1797 block below:
-    // this harness pins the check time to REQUEST, so only loads shortly after REQUEST are inside the gap.)
+    // Before #1797 this load replayed with no provider call. The block below also exercises replay inside the gap.
     const m4 = await serveFixed(W, eveningAnswer, '2026-08-21T06:50:00.000Z', REQUEST, { preferObservation: true });
     eq([m4.calls, m4.check.qualified, m4.data.meta.asOf, chequing(m4)], [PROVIDER_GETS, true, '2026-08-20', 815],
       '#1797: twenty minutes later (23:50 Pacific) the same-day reading has lapsed; the provider is asked again and the figures stand (815)');
@@ -775,7 +783,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     // purchase went out). A load three minutes after the first check still replays (inside the gap); the first attended
     // load after the gap reads the provider and shows the new sync. Before #1797 it replayed 1,160 until the next day.
     const sameDayFirst = payload({ sync: '2026-08-20T17:00:00.000Z', balances: [1000, 160] });
-    const sameDayLater = payload({ sync: '2026-08-20T18:30:00.000Z', balances: [900, 160] });
+    const sameDayLater = payload({ at: '2026-08-20T18:40:00.000Z', sync: '2026-08-20T18:30:00.000Z', balances: [900, 160] });
     const S = freshProcess();
     const s1 = await serveFixed(S, sameDayFirst, REQUEST, REQUEST, { preferObservation: true });
     eq([s1.calls, s1.check.qualified, s1.data.meta.asOf, chequing(s1)], [PROVIDER_GETS, true, '2026-08-20', 1160],

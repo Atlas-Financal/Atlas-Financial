@@ -2011,7 +2011,10 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
     const target = O.mappingFor(accountMap || {}, raw.id)?.canonical;
     if (target?.collection !== 'cash' || !required.has(target.id)) continue;
     const value = O.cashBalanceEvidenceInstant(O.normalizeLunchMoneyAccount(raw));
-    if (!Number.isFinite(acquiredAt) || Date.parse(value) > acquiredAt) {
+    // Other calendar days already have their own refusal and dated-display
+    // paths. This cutoff distinguishes instants within the acquisition day.
+    if (Forecast.financialDate(value) === requestDay &&
+        (!Number.isFinite(acquiredAt) || Date.parse(value) > acquiredAt)) {
       return { day: null, instant: null, unprovedAtAcquisition: true };
     }
     seen.add(target.id);
