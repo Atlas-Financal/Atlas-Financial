@@ -22,7 +22,7 @@
  * `node test/test-forecast-date-memo.js`
  */
 const { readForecastSource } = require('./lib/engine-source');
-const vm = require('node:vm');
+const { runForecastSource } = require('./lib/engine-scripts');
 const F = require('../public/forecast.js');
 
 let failures = 0, checks = 0;
@@ -120,10 +120,10 @@ console.log('5. forecast.js still loads as a browser script');
 {
   const source = readForecastSource();
   const window = {};
-  const context = vm.createContext({ window, console, Intl, Date, Math, JSON, Map, Set, WeakMap, Number, String, Object, Array,
-    Symbol, Error, TypeError, RangeError, RegExp, Boolean, Promise, structuredClone, isFinite, isNaN, parseFloat, parseInt });
+  const context = { window, console, Intl, Date, Math, JSON, Map, Set, WeakMap, Number, String, Object, Array,
+    Symbol, Error, TypeError, RangeError, RegExp, Boolean, Promise, structuredClone, isFinite, isNaN, parseFloat, parseInt };
   let error = null;
-  try { vm.runInContext(source, context, { filename: 'forecast.js' }); } catch (e) { error = e; }
+  try { runForecastSource(source, context, { filename: 'forecast.js' }); } catch (e) { error = e; }
   ok(!error, 'evaluates with window and no module', error && error.message);
   const BF = window.Forecast;
   ok(BF && typeof BF.addDays === 'function', 'window.Forecast is published');
@@ -141,7 +141,7 @@ console.log('6. Each memo stays within its 8,192-entry bound and clears');
   const maps = [];
   class ObservedMap extends Map { constructor(...args) { super(...args); maps.push(this); } }
   const context = { module: { exports: {} }, Map: ObservedMap };
-  vm.runInNewContext(source, context, { filename: 'forecast-memo-bound.js' });
+  runForecastSource(source, context, { filename: 'forecast-memo-bound.js' });
   const P = context.module.exports;
   const before = maps.length;
   P.addDays('2026-01-01', 1);

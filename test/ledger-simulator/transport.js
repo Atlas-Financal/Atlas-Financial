@@ -99,7 +99,8 @@ function targetFor(source, day, name) {
   }
   return faults[name]?.target?.(day) ?? 410000 + day;
 }
-async function fetchPayload(source, day, faultName, previousWeekly) {
+// historyDays: the read span; a case that drives the live span passes it (default: the 120-day read).
+async function fetchPayload(source, day, faultName, previousWeekly, historyDays = 120) {
   const p = structuredClone(source),
     f = faults[faultName];
   const targetId = targetFor(source, day, faultName);
@@ -172,7 +173,7 @@ async function fetchPayload(source, day, faultName, previousWeekly) {
     return req;
   };
   try {
-    const payload = await Observer.fetchLunchMoneyLive('invented-fixture', p.fetchedAt, 120, {
+    const payload = await Observer.fetchLunchMoneyLive('invented-fixture', p.fetchedAt, historyDays, {
       env: { ATLAS_LUNCHMONEY_API_BASE: 'http://127.0.0.1/v2' },
       limit: overlap ? 1 : 200,
       maxPages: rows.length + 2,

@@ -220,8 +220,8 @@ console.log('\n=== H. CLI identity-proof print is sanitized and read-only ===');
 
 console.log('\n=== I. no second identity system, store, or writer ===');
 {
-  const { readProviderObserveSource } = require('./lib/engine-source');
-  const src = readProviderObserveSource()
+  const { readProviderObserveSources } = require('./lib/engine-source');
+  const src = readProviderObserveSources()
     + fs.readFileSync(path.join(ROOT, 'scripts', 'reconcile.js'), 'utf8');
   ok(/function mappingFor/.test(src) && /providerAccountId/.test(src),
     'identity remains existing provider account IDs');

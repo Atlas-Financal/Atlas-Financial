@@ -20,7 +20,7 @@
  * Invented data only (test/fixtures/bills-period-end-balance-data.js plus invented ledger rows).
  * `node test/test-stack-bills-account.js`
  */
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -37,11 +37,11 @@ const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\
 
 const BASE = '5f8d00aa35bfcce1ba00920ed96efc5e2221193a'; // main before this change (#1644 and #1652 merged)
 const show = file => cp.execFileSync('git', ['show', BASE + ':' + file], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-function engine(sources) {
+function engine(sources, paths = CORE_ENGINE_PATHS) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(file), c);
+  for (const file of ['public/display-name.js', ...paths]) vm.runInContext(sources(file), c);
   return c.Forecast;
 }
 
@@ -138,7 +138,7 @@ ok(advice.payPeriodViews.filter(v => v.role !== 'active').every(v => !v.stackSum
 }
 
 // The close itself (billsAccountPeriodBalance) is byte-equal to main across worlds.
-const OLD = engine(show);
+const OLD = engine(show, CORE_ENGINE_PATHS_BEFORE_MATCHER);
 for (const mode of [undefined, 'unpaired', 'no-observation', 'window-incomplete', 'unknown-bill']) {
   const curClose = activeOf(advise(F, world(mode))).billsAccountPeriodBalance;
   const oldClose = activeOf(advise(OLD, world(mode))).billsAccountPeriodBalance;
@@ -315,15 +315,16 @@ mutant('pending coverage gate dropped', 'public/forecast.js',
   "if (pendingCoverageStatus(packet) !== 'complete') {",
   'if (false) {',
   sources => activeOf(advise(engine(sources), world('pending-incomplete'))).stackSummary.billsAccount.status === 'unavailable');
-mutant('the reading guard dropped', 'public/forecast.js',
+const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
+mutant('the reading guard dropped', publicationPath,
   'const now = !readingIssue && observed && finite(pub.observedCash)',
   'const now = observed && finite(pub.observedCash)',
   sources => activeOf(advise(engine(sources), world('misaligned'))).stackSummary.billsAccount.now.amount === null);
-mutant('no observation still prints the plan row', 'public/forecast.js',
+mutant('no observation still prints the plan row', publicationPath,
   'const now = !readingIssue && observed && finite',
   'const now = !readingIssue && finite',
   sources => activeOf(advise(engine(sources), world('no-observation'))).stackSummary.billsAccount.now.amount === null);
-mutant('an incomplete posted window still prints the reading', 'public/forecast.js',
+mutant('an incomplete posted window still prints the reading', publicationPath,
   "'posted-window-incomplete']);",
   ']);',
   sources => activeOf(advise(engine(sources), world('window-incomplete'))).stackSummary.billsAccount.now.amount === null);

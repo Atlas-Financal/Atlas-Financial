@@ -187,7 +187,7 @@ console.log('5e. Trusted-on-due settlements use the served price as their actual
 console.log('6. Card and obligation rows never take an item amount');
 {
   const { readProviderObserveSource } = require('./lib/engine-source');
-  const src = readProviderObserveSource();
+  const src = readProviderObserveSource(require.resolve('../scripts/provider-observe-bills.js'));
   const obl = src.slice(src.indexOf('function recurringObligationSchedule'), src.indexOf('function applyRecurringObligationSchedule'));
   ok(!/recurringBillAmount|amounts/.test(obl), 'the card/obligation schedule path reads no item amount');
 }

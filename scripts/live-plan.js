@@ -602,14 +602,18 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
   for (const change of proposed || []) {
     if (change.collection === 'debts' && change.field === 'balance') overlayDate.set(change.id, change.evidenceDate || null);
   }
-  const matchDate = new Map();
+  const matches = new Map();
   for (const row of reconRows(report)) {
     const parsed = C.parseLocator(row && row.canonicalTarget);
     if (!parsed || parsed.collection !== 'debts' || parsed.field) continue;
     if (!postedBalanceRow(row) || row.status !== 'MATCH' || !trustworthyNumeric(row)) continue;
     const date = liveEvidenceDate(row);
     if (date && (!liveAsOf || date <= liveAsOf)) {
-      if (!matchDate.has(parsed.id) || date > matchDate.get(parsed.id)) matchDate.set(parsed.id, date);
+      const prior = matches.get(parsed.id);
+      const exact = row.fact === 'posted-balance' && row.balanceIncludesPending !== true && row.canonicalValue != null
+        && Number(row.evidenceValue) === Number(row.canonicalValue);
+      if (!prior || date > prior.date) matches.set(parsed.id, { date, exact });
+      else if (date === prior.date && !exact) prior.exact = false;
     }
   }
   const opening = Forecast.financialDate(historicalOpeningAsOf);
@@ -617,8 +621,15 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
     if (!debt || debt.statementCloseDay == null) continue;
     let date = overlayDate.has(debt.id) ? Forecast.financialDate(overlayDate.get(debt.id)) : null;
     if (!overlayDate.has(debt.id)) {
-      const matched = matchDate.get(debt.id);
-      date = matched && (!opening || matched > opening) ? matched : opening;
+      const match = matches.get(debt.id);
+      const useMatch = match && (!opening || match.date >= opening);
+      date = useMatch ? match.date : opening;
+      // The Credit snapshot reads this stock's own evidence date. A posted
+      // reading at exactly the stored amount can date it without an overlay.
+      if (useMatch && match.exact) {
+        const existing = Forecast.financialDate(debt.evidenceDate);
+        if (!existing || match.date > existing) debt.evidenceDate = match.date;
+      }
     }
     // An undatable card balance is stale, never quietly current: Forecast
     // would otherwise fall back to the advanced (today's) opening.
@@ -1772,12 +1783,13 @@ function failedOverlay(canonical, reason, extra) {
   return next;
 }
 
-function livePostedHistoryDays(canonical, now, identity) {
+function livePostedHistoryDays(canonical, now, identity, accountMap) {
   return O.postedHistoryDaysForCarriedSettlement({
     now,
     plan: canonical && canonical.plan,
     debts: canonical && canonical.debts,
     identity: identity || loadIdentity(),
+    savingsLinks: accountMap && accountMap.savingsLinks && accountMap.savingsLinks.links,
   });
 }
 
@@ -2142,7 +2154,7 @@ async function applyForServer(canonical, env, options) {
     const payload = options?.evidence?.schema === ObservationMemory.SCHEMA
       ? StageTiming.sync('sourceReplayMs', () => ObservationMemory.sourceInputs(options.evidence.payload))
        : await StageTiming.async('providerAcquireMs', () => acquireServerObservation(canonical, env, {
-        ...options, onCoverageDiagnostic: noteCoverage,
+        ...options, accountMap, onCoverageDiagnostic: noteCoverage,
         onCredentialSource(value) { credentialSource = value; }, onHouseholdIdentity(value) {
           householdAccountId = value;
           options?.onHouseholdIdentity?.(value);
@@ -2280,7 +2292,7 @@ async function acquireServerObservation(canonical, env, options) {
   return O.fetchLunchMoneyLive(
     credential.token,
     now,
-    livePostedHistoryDays(canonical, now),
+    livePostedHistoryDays(canonical, now, undefined, options && options.accountMap),
     { env: env || process.env, signal: options && options.signal, amountHistory: true,
       onHouseholdIdentity: options?.onHouseholdIdentity,
       onCoverageDiagnostic: options?.onCoverageDiagnostic }
@@ -2357,7 +2369,7 @@ async function run(argv) {
     const payload = await O.fetchLunchMoneyLive(
       await O.resolveLiveToken(),
       now,
-      livePostedHistoryDays(data, now, identity),
+      livePostedHistoryDays(data, now, identity, accountMap),
       { amountHistory: true }
     );
     result = fromObservation({ data, payload, accountMap, identity });

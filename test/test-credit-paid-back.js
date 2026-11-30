@@ -19,7 +19,7 @@
  *
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-paid-back.js`
  */
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -39,15 +39,15 @@ const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 // main before this change, for the byte-equal controls.
 const BASE = 'b2a821ebd356a91deea07f586a49bf5fbaefc933'; // main with #1617 merged, before this change (it still prints the row)
 const show = file => cp.execFileSync('git', ['show', BASE + ':' + file], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-function realm(sources) {
+function realm(sources, paths = CORE_ENGINE_PATHS) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of ['public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(sources(file), c);
+  for (const file of ['public/display-name.js', ...paths]) vm.runInContext(sources(file), c);
   return c;
 }
 const engine = sources => realm(sources).Forecast;
-const OLD = engine(show);
+const OLD = realm(show, CORE_ENGINE_PATHS_BEFORE_MATCHER).Forecast;
 
 console.log('1. The lead\'s worked case, per line: card A (target 100, nothing counted, 50 paid beyond) and card B (target 100, 150 counted)');
 const pub = cards => ({ source: 'Forecast.cardPeriodMovements', currency: 'CAD', role: 'current', asOf: '2031-03-10',
@@ -343,8 +343,8 @@ const PAYER_100 = { amount: 100, trust: 'calculated', reasons: [] };
 
 console.log('3. Mutants: each must fail a check above');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource();
+  const { readForecastPagePublicationSource } = require('./lib/engine-source');
+  const src = readForecastPagePublicationSource();
   // The removed row restored on the page (main's waterfall row, read from main's breakdown): section 2 rejects it.
   const wsrcRow = read('public/stack-waterfall.js');
   const rowBack = wsrcRow.replace('    return caption + cards;',
@@ -354,7 +354,7 @@ console.log('3. Mutants: each must fail a check above');
   ok(/Already counted above/.test(text(rb.wf)), 'MUTANT: the "Already counted above" row restored is printed, which section 2 rejects');
   // The removed figure restored in Forecast's breakdown: the shape checks above reject it.
   const figBack = src.replace('    return { basis, rows, stillToPayBack, total: totalCents / 100, trust };', '    return { basis, rows, alreadyCounted: { amount: 0, trust }, stillToPayBack, total: totalCents / 100, trust };');
-  ok(figBack !== src && Object.hasOwn(engine(file => (file === 'public/forecast.js' ? figBack : read(file))).stackCreditBreakdown(entry, BILLS), 'alreadyCounted'),
+  ok(figBack !== src && Object.hasOwn(engine(file => (file === 'public/' + PAGE_PUBLICATION_SCRIPT ? figBack : read(file))).stackCreditBreakdown(entry, BILLS), 'alreadyCounted'),
     'MUTANT: the "Already counted above" figure restored in the breakdown is published, which proof 2 rejects');
   const cp2 = read('public/forecast-card-period.js');
   const payerRead = 'paidTowardOf(card, published(card.id))';

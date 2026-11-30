@@ -50,7 +50,7 @@
   // exactly the plan; owner, Dale 2026-11-20 on #1465, 7046237901; no Paid or Not paid word, nothing otherwise). An unpaid bill also shows its scheduled date and planned paying account, each
   // alone with no label word (owner, 2026-11-20: no explanatory text). A paid bill shows neither: next to the check they
   // would read as when and from where it was paid (bill.date is the schedule, payerLabel the plan; Atlas on #1444).
-  // The active bill's confirmed posting uses the transaction date from the existing BillDetail evidence.
+  // The active bill's (or the mortgage's, #1762) confirmed posting uses the transaction date from the existing BillDetail evidence.
   //
   // The headline and earlier amounts come from Forecast's billHistory (#1446; lead ruling, 2026-11-20): every published occurrence,
   // newest first, each { date, amount, amountBasis, trust, paidState } with its amount and trust together. The headline is
@@ -99,7 +99,7 @@
     const { list, identity, keyed, match, entry, amount: headAmount } = billHeadline(bill);
     const asOf = ctx && ctx.data && ctx.data.meta && typeof ctx.data.meta.asOf === 'string' ? ctx.data.meta.asOf : null;
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
-    const linked = kicker === 'Bill' && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
+    const linked = (kicker === 'Bill' || kicker === 'Mortgage') && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
       ? window.BillDetail?.evidence?.(bill, ctx.data)?.payments || [] : [];
     const history = linked.filter(payment => !payment.pending).map(payment => ({
       date: payment.date, amount: payment.amount, amountBasis: 'posted-actual',
@@ -144,7 +144,7 @@
       + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
-        : '<dl>' + row('Saved', num(funds) ? txMoney(funds) : null) + '</dl>')
+        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : null) + '</dl>')
       + spendHtml(spend) + members;
   }
 

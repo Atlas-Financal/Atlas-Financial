@@ -28,9 +28,9 @@
  * Invented data only. The household history file is replaced with an empty one before any module reads it.
  * `node test/test-credit-line-last-known.js`
  */
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastPagePublicationSource } = require('./lib/engine-source');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -245,22 +245,23 @@ function membersAgree(r, label) {
   ok(!real.line.activityObservedAt && real.line.stillToPayBack.amount === 5 && real.b.basis === 'minimums'
     && real.b.rows.find(r => r.debtId === 'travelvisa').amount === 5 && real.b.stillToPayBack.amount === 5 && cents(real.b.total) === 2500,
     'the completed row keeps Forecast\'s published 5 (25 − 20), the Credit line 5 over the 25 minimum', JSON.stringify([real.b.rows, real.b.total]));
-  const fsrc = readForecastSource();
+  const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
+  const fsrc = readForecastPagePublicationSource();
   const ungated = fsrc.replace("creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start", 'creditBreakdown && activity?.start');
-  const mut = completedOf(engine(file => (file === 'public/forecast.js' ? ungated : read2(file))));
+  const mut = completedOf(engine(file => (file === publicationPath ? ungated : read2(file))));
   ok(ungated !== fsrc && mut.line.activityObservedAt && mut.b.rows.find(r => r.debtId === 'travelvisa').amount === 117,
     'MUTANT: without the gate the completed period takes the retained 117, which the check above rejects');
 
   console.log('7. Mutant: the breakdown reading the observation\'s own lines');
   const ownLines = fsrc.replace('    const lines = displayCredit.lines;\n', '    const lines = entry.credit.lines;\n');
-  const F2 = engine(file => (file === 'public/forecast.js' ? ownLines : read2(file)));
+  const F2 = engine(file => (file === publicationPath ? ownLines : read2(file)));
   const m = read(thinCase.data, F2);
   ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === null,
     'MUTANT: the Credit line goes to a dash while the Travel line still shows 92, which section 1 rejects');
 
   console.log('8. Mutants: each restores the payer-gap dash');
   const noSwap = fsrc.replace('    if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);', '    if (line.spent.amount !== null) return false;');
-  const swapLess = read(payerCase.data, engine(file => (file === 'public/forecast.js' ? noSwap : read2(file))));
+  const swapLess = read(payerCase.data, engine(file => (file === publicationPath ? noSwap : read2(file))));
   ok(noSwap !== fsrc && swapLess.s.creditBreakdown.stillToPayBack.amount === null && !swapLess.line.activityObservedAt,
     'MUTANT: the display swap without the payer-gap rule restores the dash, which section 5 rejects');
   // The gap's veto walk removed: a reversal observed under the gap no longer beats the held line.
@@ -358,7 +359,7 @@ function membersAgree(r, label) {
   console.log('10. Mutants for the review blockers');
   const cardSrc = read2('public/forecast-card-period.js');
   const noUnattributed = cardSrc.replace('...outside, ...unattributed]) bucket.gaps.add(gap);', '...outside]) bucket.gaps.add(gap);');
-  const fsNow = readForecastSource();
+  const fsNow = readForecastPagePublicationSource();
   // The memory (real rule) would refuse to keep the held line; hand it to the display as a memory holding it would serve it.
   const handedOf = (options, base = observation('18')) => {
     const act = Forecast.cardActivityForDisplay(base.data);
@@ -372,18 +373,18 @@ function membersAgree(r, label) {
     'MUTANT: without the unattributed-row veto a destination conflict under the gap carries the held 92 (the reviewed defect)');
   const noMinimum = fsNow.replace('      && heldCents(line && line.minimum) === heldCents(held.minimum);', ';');
   const gapMin = { payerSyncFailed: true, minimum: 50 };
-  const minReal = read(handedOf(gapMin), engine(read2)), minMut = read(handedOf(gapMin), engine(file => (file === 'public/forecast.js' ? noMinimum : read2(file))));
+  const minReal = read(handedOf(gapMin), engine(read2)), minMut = read(handedOf(gapMin), engine(file => (file === publicationPath ? noMinimum : read2(file))));
   ok(noMinimum !== fsNow && !minReal.line.activityObservedAt && minMut.line.activityObservedAt && minMut.line.minimum.amount === 25,
     'MUTANT: without the minimum check the held 25 minimum (and its tick) is shown beside a current 50');
   const noContradiction = fsNow.replace("    if (reasons.some(reason => PAYING_SIDE_CONTRADICTIONS.has(reason))\n      || (unconfirmedPayments || []).some(payment => payment && (payment.amount < 0 || payment.reason === 'card-payment-destination-conflict'))) return false;\n", '');
   const thinRev = handedOf({ cardSync: false, unassignedReversal: true });
-  const revReal = read(thinRev, engine(read2)), revMut = read(thinRev, engine(file => (file === 'public/forecast.js' ? noContradiction : read2(file))));
+  const revReal = read(thinRev, engine(read2)), revMut = read(thinRev, engine(file => (file === publicationPath ? noContradiction : read2(file))));
   ok(noContradiction !== fsNow && !revReal.line.activityObservedAt && revMut.line.activityObservedAt
     && revMut.s.credit.totals.paidBack.amount === null && revMut.line.paidBack.amount === 25,
     'MUTANT: without the contradiction check a thin feed with an unassigned reversal shows the held 25 under a withheld head (the reviewed defect)');
   const noTrust = fsNow.replace("rows.map(row => row.trust).concat(trust, lines.map(line => (line.target && line.target.trust) || 'unavailable'))",
     'rows.map(row => row.trust).concat(trust)');
-  const qMut = engine(file => (file === 'public/forecast.js' ? noTrust : read2(file))).recommend(qd.plan, quiet.asOf,
+  const qMut = engine(file => (file === publicationPath ? noTrust : read2(file))).recommend(qd.plan, quiet.asOf,
     { debts: qd.debts, currentPeriodActuals: qd.liveOverlay.currentPeriodActuals }).payPeriodViews.find(v => v.start === '2026-09-18');
   ok(noTrust !== fsNow && qMut.stackSummary.creditBreakdown.stillToPayBack.trust === 'calculated',
     'MUTANT: without the targets\' trust the completed zero is promoted to calculated (the reviewed defect)');

@@ -1,0 +1,847 @@
+'use strict';
+/* Forecast Bills occurrences and settlement, using the shared helpers supplied by Forecast. */
+(function (root, factory) {
+  if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
+  else root.ForecastBills = factory;
+})(typeof window !== 'undefined' ? window : globalThis, function createForecastBills({
+    billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
+    billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
+    capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
+    cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
+    coveringSpan, currentPeriodActualsPacket, EPSILON, expandEvents, glanceBillStatus,
+    householdMovement, isCardPaidBill, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent,
+    minimumPaymentFor, observedActual, observedPostedOn, observedSettlementBasis, occurrenceTrustFields,
+    operatingPayPeriodWindows, partlyPaidRemainderAbs, paydaySettlementState, plannedPayerLabel,
+    probeCardCoverage, representedActualMap, representedKeySet, roundCent, savingsCents, savingsDate,
+    scheduledAmountUnknowns, scheduledInputState, settlementOpeningDate, spendingCycle,
+    trustWeakenedConfidence, windowContainingDate,
+}) {
+  // Bill occurrences whose only linked payment is still pending ("Payment pending"): the packet's marked rows. They are
+  // linked evidence for classification and never settle an occurrence; the row builder shows them as pending, never Paid.
+  function pendingBillKeys(opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    const keys = new Set();
+    for (const row of packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
+      if (row && row.pending === true && row.id && row.date) keys.add(row.id + '@' + row.date);
+    }
+    return keys;
+  }
+  // The pending linked rows that carry the bill-paid tie themselves (observer billPaidTie on the pending row).
+  function pendingTiedBillKeys(opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    const keys = new Set();
+    for (const row of packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
+      if (row && row.pending === true && row.paidTie === true && row.id && row.date) keys.add(row.id + '@' + row.date);
+    }
+    return keys;
+  }
+  // An ordinary bill paid in full at the posted amount (owner, Dale, #821 7168507103: "bills aren't paid in portions ...
+  // when the bill is posted and paid ... It should be able to just pivot, post that amount, and call it paid"): a bill
+  // occurrence (never a card minimum, the mortgage or another obligation, and never a card-paid bill) whose linked posted
+  // payment carries the bill-paid tie on every entry. Grok Bot, rule 17 (Plan #6, 2026-11-25): the tie is the Lunch Money
+  // recurring-item match or the "bill paid: <name>" note line; a category, payee or amount alone never is.
+  function ordinaryBillPaidTie(event, observed) {
+    if (!event || event.kind !== 'bill' || event.cardPaid === true || !event.id || !event.date) return false;
+    const seen = observed && observed.get(event.id + '@' + event.date);
+    return !!(seen && seen.paidTie === true && !seen.settlementBasis);
+  }
+
+  // The one owner of a bill occurrence's paid / excess state (adopted bills
+  // blueprint #787 6595179923: "Paid / partial / excess state — new
+  // Forecast.billPaymentState"; integer cents, zero tolerance). Planned and
+  // paid are magnitudes in dollars. A missing or non-cent value is unknown:
+  // no state and no excess is invented. Excess is the paid cents above the
+  // planned cents of a settled occurrence; it never changes the settled
+  // status, the remaining (0) or any total. A paid amount below plan
+  // reports state 'underpaid' only; fixedBillPartialPayment (D2) decides
+  // whether that leaves a remainder still due. The row publishes the excess only
+  // when the planned amount is confirmed (calculated) or estimated
+  // (estimated); an unestablished plan publishes none.
+  function billPaymentState(planned, paid) {
+    const plannedCents = savingsCents(typeof planned === 'number' ? Math.abs(planned) : planned);
+    const paidCents = savingsCents(typeof paid === 'number' ? Math.abs(paid) : paid);
+    if (plannedCents == null || paidCents == null) {
+      return { state: 'unknown', plannedCents, paidCents, excessCents: null, trust: 'unknown' };
+    }
+    const excessCents = paidCents > plannedCents ? paidCents - plannedCents : 0;
+    const state = paidCents === plannedCents ? 'paid-exact'
+      : paidCents > plannedCents ? 'paid-excess' : 'underpaid';
+    return { state, plannedCents, paidCents, excessCents, trust: 'calculated' };
+  }
+
+  // Dale (2026-11-18): the bill sheet's "Last 6 months" box. One row's
+  // published payment series (provider-observe billPaymentHistory: posted,
+  // identified payments only) bucketed into its six months, with the average
+  // and range of the payments themselves, in integer cents. A month with no
+  // payment has total null, never 0: no payment identified is not $0 paid.
+  // Fewer than two payments leave average and range null (not enough history).
+  // Null for anything not in the published shape.
+  function billPaymentHistorySummary(entry, months) {
+    const isMonth = m => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+    if (!entry || entry.status !== 'complete' || !Array.isArray(entry.payments)
+      || !Array.isArray(months) || !months.length || !months.every(isMonth)) return null;
+    const rows = [];
+    for (const p of entry.payments) {
+      if (!p || typeof p.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.date) || !months.includes(p.date.slice(0, 7))
+        || typeof p.amount !== 'number' || !Number.isFinite(p.amount) || !(p.amount > 0)) return null;
+      rows.push({ date: p.date, cents: Math.round(p.amount * 100) });
+    }
+    rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    // Months where a row two plan rows identify was left out: marked, never read as unpaid.
+    const leftOut = new Set(Array.isArray(entry.excludedAmbiguousMonths) ? entry.excludedAmbiguousMonths.filter(isMonth) : []);
+    const buckets = months.map(month => {
+      const inMonth = rows.filter(r => r.date.slice(0, 7) === month);
+      return { month, payments: inMonth.map(r => ({ date: r.date, amount: r.cents / 100 })),
+        total: inMonth.length ? inMonth.reduce((sum, r) => sum + r.cents, 0) / 100 : null,
+        leftOut: leftOut.has(month) };
+    });
+    const count = rows.length;
+    const enough = count >= 2;
+    const sum = rows.reduce((acc, r) => acc + r.cents, 0);
+    return { months: buckets, count,
+      average: enough ? Math.round(sum / count) / 100 : null,
+      min: enough ? Math.min(...rows.map(r => r.cents)) / 100 : null,
+      max: enough ? Math.max(...rows.map(r => r.cents)) / 100 : null };
+  }
+
+  // D2 (lead dispatch 2026-11-18, census 12; gate ruled on #1320): a fixed
+  // bill paid in part keeps its remainder reserved. A plain payment obligation
+  // derived fixed the same way (the mortgage) follows the same rule. The one owner of that
+  // remainder: a bill occurrence whose served plan row carries
+  // `amountFixed: true` (derived from its Lunch Money payment history, #1355),
+  // whose planned amount is confirmed, and whose one linked posted payment,
+  // observed in the packet, is below it. Paid is the observed amount; the
+  // remainder is planned minus paid, in integer cents. `confirmed` alone is
+  // confidence in the planned figure, not a fixed price (a cheaper hydro
+  // charge is not a debt), so every bill not derived fixed keeps today's PAID with its
+  // Partly paid label. The scheduled-fee pair (tdfees), a card-paid bill and a
+  // schedule-trusted settlement (no payment seen) are not here either.
+  function fixedBillPartialPayment(event, planned, observed) {
+    if (!event || (event.kind !== 'bill' && event.kind !== 'obligation') || !event.id || !event.date || event.id === 'tdfees'
+      || event.cardPaid === true || event.amountFixed !== true || event.confidence !== 'confirmed') return null;
+    // A plain payment obligation only (the mortgage): never a card minimum or
+    // statement occurrence, a capitalising cash leg, or a sent minimum.
+    if (event.kind === 'obligation' && (event.effect !== 'payment' || event.cashMinimum === true
+      || event.minimumPayment || event.minimumAmount != null || event.occurrenceKey)) return null;
+    const seen = observed && observed.get(event.id + '@' + event.date);
+    // A tied ordinary bill is paid in full at what was posted: no remainder (ordinaryBillPaidTie).
+    if (ordinaryBillPaidTie(event, observed)) return null;
+    // One linked posted instalment only: several entries for one occurrence
+    // are not one partial payment, so they keep the incumbent reading.
+    if (!seen || seen.settlementBasis || seen.entries !== 1
+      || typeof seen.actual !== 'number' || !Number.isFinite(seen.actual)) return null;
+    const state = billPaymentState(planned, seen.actual);
+    if (state.state !== 'underpaid' || !(state.paidCents > 0)) return null;
+    return { plannedCents: state.plannedCents, paidCents: state.paidCents,
+      remainderCents: state.plannedCents - state.paidCents };
+  }
+
+  // Status of a bill occurrence that Forecast assumes is already inside the
+  // dated opening cash (settlement 'opening'). That is a cash-walk
+  // assumption, not payment evidence: it is never PAID. Household pages
+  // print it as "inside opening balance · to confirm".
+  const OPENING_BILL_STATUS = 'in opening';
+
+  function rowIsOnceItem(plan, id) {
+    if (!id) return false;
+    const bill = ((plan && plan.bills) || []).find(b => b && b.id === id);
+    if (bill && bill.frequency === 'once') return true;
+    const obl = ((plan && plan.obligations) || []).find(o => o && o.id === id);
+    return !!(obl && obl.frequency === 'once');
+  }
+
+  function recurringInsideOpening(plan, event, cashAsOf) {
+    if (!event || !event.date || !cashAsOf || event.date >= cashAsOf) return false;
+    if (event.kind === 'income') {
+      const stream = ((plan && plan.income) || []).find(s => s && s.id === event.id);
+      return !!(stream && stream.frequency !== 'once');
+    }
+    return !rowIsOnceItem(plan, event.id);
+  }
+
+  // Calendar Paid reprints Forecast settlement already named on
+  // representedActuals even when representedKeySet drops the occurrence.
+  // representedKeySet is the cash-omit set: past-due same-period names
+  // fail prepaid (date <= asOf) and are omitted unless they also sit on
+  // asOf, the priorAsOf window, or a carried-once stub. Schedule-trust
+  // settles in currentPeriodActuals.representedActuals. Do not invent
+  // an amount; observedActual still reads the packet row.
+  function calendarOccurrenceRepresented(represented, observed, id, date) {
+    if (!id || !date) return false;
+    const key = id + '@' + date;
+    if (represented && represented.has(key)) return true;
+    return !!(observed && observed.has(key));
+  }
+
+  // Bills is a pure consumer of the card owner's published minimumCoverage[]
+  // (#849 card rule; Astra A4). Only a caller that bound a holder to these
+  // exact inputs opts in; the publication is read through probeCardCoverage,
+  // which returns that holder's one computation (every opted-in caller fills
+  // it first). It never allocates coverage itself. No or an unrelated holder,
+  // a non-ready ledger, or no unique match keeps the full minimum reserved.
+  // The HELOC minimum is paid by what leaves the paying side (Dale, #821 7161929211; #1641): the posted Bills debits
+  // noted `card payment: HELOC`, summed over the occurrence's pay period through as-of. That is the one reading the
+  // Credit line's Paid back and its minimum check use (cardPeriodMovements → periodPayerPayments → payingSidePayment),
+  // so the Bills row, the cash walk, nextDue and nextPaymentOut follow the Credit line and cannot contradict it
+  // (lead 13: one authority, no reconciliation). Null (no change) when that reading is withheld, counted as zero, or
+  // not a positive sum; read once per pay period through the coverage holder.
+  function helocPayingSideCoverage(plan, event, asOf, opts, holder) {
+    if (!CardPeriodMovement || !Array.isArray(opts.debts) || !opts.debts.some(row => row && row.id === 'heloc')) return null;
+    const cycle = savingsDate(event.date) ? spendingCycle(plan, event.date) : null;
+    if (!cycle || !savingsDate(cycle.start) || !savingsDate(cycle.end) || cycle.start > asOf) return null;
+    holder.helocPaid = holder.helocPaid || new Map();
+    if (!holder.helocPaid.has(cycle.start)) {
+      let debits = [];
+      const publication = cardPeriodMovements(plan, opts.debts, asOf, { start: cycle.start, end: cycle.end }, {
+        currentPeriodActuals: opts.currentPeriodActuals,
+        cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null,
+        liveOverlay: opts.cardLiveOverlay || null,
+      }, rows => { debits = rows; });
+      const card = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row && row.id === 'heloc') : [];
+      holder.helocPaid.set(cycle.start, { paid: card.length === 1 ? card[0].payerPaid : null, debits });
+    }
+    const { paid } = holder.helocPaid.get(cycle.start);
+    if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
+      || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
+    const paidCents = savingsCents(paid.amount);
+    return paidCents != null && paidCents > 0 ? { paidCents, trust: paid.trust, reasons: paid.reasons.slice() } : null;
+  }
+
+  function coveredCardMinimum(plan, event, asOf, opts, known) {
+    if (!event || event.kind !== 'obligation' || event.effect !== 'payment' || !opts) return null;
+    const holder = opts.cardCoverageReuse;
+    if (!holder || !cardCoverageHolderMatches(holder, plan, asOf, opts)) return null;
+    if (event.debtId === 'heloc') {
+      // Applied once. The coupled cash walk caps each obligation at what the debt walk absorbed (opts.obligationAbsorbed),
+      // and the debt walk already took this coverage off (withCoveredCardMinimums): a capped occurrence is already its
+      // remainder, so the same payment never covers it twice. A copy this function already reduced is skipped too.
+      if (event.minimumCoverage) return null;
+      if (opts.obligationAbsorbed && Object.prototype.hasOwnProperty.call(opts.obligationAbsorbed, event.date + ':' + event.id)) return null;
+      const due = savingsCents(event.minimumAmount != null ? event.minimumAmount : -event.amount);
+      const heloc = due > 0 ? helocPayingSideCoverage(plan, event, asOf, opts, holder) : null;
+      if (!heloc) return null;
+      const covered = Math.min(heloc.paidCents, due);
+      return { due, covered, full: covered === due,
+        evidence: { source: 'Forecast.periodPayerPayments', covered: covered / 100, paid: heloc.paidCents / 100,
+          due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
+          ...(heloc.reasons.length ? { reasons: heloc.reasons } : {}) } };
+    }
+    const coverage = known || probeCardCoverage(plan, asOf, opts);
+    if (!coverage || coverage.status !== 'ready' || !Array.isArray(coverage.minimumCoverage)) return null;
+    // A carried line (carriedCardRemainderEvents) is matched to its own ledger line, by origin and target period,
+    // never to the old occurrence's row: its due is the carried amount, its covered what this period paid toward it.
+    const carried = event.carriedRemainder;
+    const matches = coverage.minimumCoverage.filter(row => row && (carried
+      ? row.carriedFrom === carried.from && row.carriedInto === carried.into && row.obligationId === carried.obligationId
+      : !row.carriedFrom && row.obligationId === event.id && row.date === event.date
+        && row.scheduledDate === (event.scheduledDate || event.date)));
+    if (matches.length !== 1) return null;
+    const row = matches[0], due = savingsCents(row.due), covered = savingsCents(row.covered);
+    if (!(due > 0) || !(covered > 0) || covered > due || !Array.isArray(row.paymentIds) || !row.paymentIds.length
+      || !['covered-by-payment', 'partial'].includes(row.status)) return null;
+    return { due, covered, full: covered === due && row.status === 'covered-by-payment',
+      evidence: { source: coverage.source || 'Forecast.visaPaymentReconciliation', covered: covered / 100,
+        due: due / 100, status: row.status, paymentIds: row.paymentIds.slice(), trust: 'calculated' } };
+  }
+
+  // The card ledger's carried lines (an unpaid remainder of the pay period just closed, rolled once into the
+  // current one) as events: one event per line, worth the carried amount, dated as-of (it is past due), estimated,
+  // labelled "carried from" its original date. Like any card minimum, what this period's payments put toward it is
+  // the ledger's coverage of that line (coveredCardMinimum): the walks take only the uncovered remainder out
+  // (withCoveredCardMinimums), and the Bills row keeps the carried amount planned with the paid part as actual, so
+  // paying it never puts that cash back into the period (ARCHITECTURE.md, Balance After Deductions). The ledger is the
+  // one authority; the walk and the Bills rows both read these same lines. Only lines whose pay period overlaps
+  // [start, end]; none without a ready ledger.
+  // Each line has an identity of its own (`<obligation>#carried@<from>`), so the coupled debt and cash walks key it
+  // apart from a minimum of the same obligation due the same day; carriedRemainder.obligationId names its debt. The
+  // cash walk caps it at what the debt walk absorbed (`cap`, opts.obligationAbsorbed), like every other obligation: an
+  // explicit null is unknown (omitted), a missing or zero absorption takes nothing out of cash.
+  // The plan obligation a bill row or walk event is an occurrence of. A carried line has an identity of its own
+  // (`<obligation>#carried@<from>`); every reader that maps a row to its plan obligation, card or debt reads it here.
+  function billRowObligationId(row) {
+    return row && row.carriedRemainder ? row.carriedRemainder.obligationId : row && row.id;
+  }
+
+  function carriedCardRemainderEvents(plan, asOf, coverage, start, end, cap) {
+    if (!coverage || coverage.status !== 'ready' || !Array.isArray(coverage.minimumCoverage)) return [];
+    const cycle = spendingCycle(plan, asOf);
+    if (!cycle || !savingsDate(cycle.start) || !savingsDate(asOf)) return [];
+    const date = asOf > cycle.start ? asOf : cycle.start;
+    if ((start && date < start) || (end && date > end)) return [];
+    const out = [];
+    for (const row of coverage.minimumCoverage) {
+      if (!row || !row.carriedFrom || row.carriedInto !== cycle.start) continue;
+      const due = savingsCents(row.due), covered = savingsCents(row.covered);
+      if (!(due > 0) || covered == null || covered < 0 || covered > due) continue;
+      const obligation = (plan.obligations || []).find(o => o && o.id === row.obligationId);
+      if (!obligation || obligation.debtId === 'heloc') continue;
+      const id = row.obligationId + '#carried@' + row.carriedFrom;
+      // The cash walk's cap is what the debt walk absorbed of the uncovered remainder, the rule expandEvents applies
+      // to every obligation: a capped line is already its remainder, so coverage is not taken off it again.
+      let amount = due / 100;
+      if (cap) {
+        const key = date + ':' + id;
+        if (Object.prototype.hasOwnProperty.call(cap, key) && cap[key] === null) continue;
+        amount = Math.min(amount, cap[key] || 0);
+        if (!(amount > 0)) continue;
+      }
+      out.push({ date, amount: -amount, kind: 'obligation', effect: 'payment', id,
+        label: (obligation.label || obligation.name || row.obligationId) + ' (carried from ' + row.carriedFrom + ')',
+        debtId: obligation.debtId, payingAccount: obligation.payingAccount, confidence: 'estimated',
+        carriedRemainder: { obligationId: row.obligationId, from: row.carriedFrom, into: row.carriedInto, scheduledDate: row.scheduledDate, due: due / 100,
+          covered: covered / 100, left: (due - covered) / 100, source: coverage.source || 'Forecast.visaPaymentReconciliation',
+          trust: 'calculated' } });
+    }
+    return out;
+  }
+
+  const TRAJECTORY_MINIMUM_ACTUALS = Symbol();
+
+  // The coupled cash and debt walks both read this one mapping: a covered
+  // minimum already left cash and already reduced the observed card balance,
+  // so each walk applies only its uncovered remainder (Atlas finding on #854).
+  function withCoveredCardMinimums(plan, asOf, events, opts, window) {
+    const holder = cardCoverageHolderFor(plan, asOf, opts);
+    const read = { ...opts, cardCoverageReuse: holder };
+    const coverage = probeCardCoverage(plan, asOf, read);
+    // Road Ahead uses the posted minimum evidence without adding live rows to
+    // its baseline schedule or changing the HELOC paying-side read.
+    const actuals = opts[TRAJECTORY_MINIMUM_ACTUALS];
+    const paymentCoverage = actuals ? probeCardCoverage(plan, asOf, { ...opts, currentPeriodActuals: actuals }) : coverage;
+    const carried = window ? carriedCardRemainderEvents(plan, asOf, coverage, window.start, window.end, opts.obligationAbsorbed) : [];
+    const walked = carried.length
+      ? events.concat(carried).map((e, i) => [e, i]).sort((a, b) => String(a[0] && a[0].date).localeCompare(String(b[0] && b[0].date)) || a[1] - b[1]).map(p => p[0])
+      : events;
+    return walked.map(e => {
+      const amt = e && e.kind === 'obligation' && !e.minimumPayment
+        ? (e.minimumAmount != null ? e.minimumAmount : -e.amount) : null;
+      const covered = amt > 0 ? coveredCardMinimum(plan, e, asOf, read, paymentCoverage) : null;
+      if (!covered || covered.due !== savingsCents(amt)) return e;
+      const left = (covered.due - covered.covered) / 100;
+      return { ...e, amount: -left, ...(e.minimumAmount != null ? { minimumAmount: left } : {}),
+        minimumCoverage: covered.evidence };
+    });
+  }
+
+  // The packet occurrence key a calendar bill row's settlement read, kept
+  // off the published row. Set only when the packet names the occurrence.
+  const billRowObservationKeys = new WeakMap();
+  // A future-window bill row whose occurrence the cash walk already settled
+  // as prepaid (representedKeySet at the Forecast as-of) maps to that as-of.
+  // Its cash left before any later opening, so that opening already holds
+  // it (paidBillAlreadyInPaydayOpening). Beside the row, never on it.
+  const prepaidBillSettledBy = new WeakMap();
+
+  function calendarBillRowFromEvent(plan, event, asOf, represented, observed, cashAsOf, scheduleDate, opts) {
+    const row = calendarBillRowFromEventInner(plan, event, asOf, represented, observed, cashAsOf, scheduleDate, opts);
+    if (row && observed && event.id && event.date && observed.has(event.id + '@' + event.date)) {
+      billRowObservationKeys.set(row, event.id + '@' + event.date);
+    }
+    return row;
+  }
+
+  function calendarBillRowFromEventInner(plan, event, asOf, represented, observed, cashAsOf, scheduleDate, opts) {
+    const amt = event.minimumAmount != null ? event.minimumAmount : -event.amount;
+    if (!(amt > EPSILON)) return null;
+    // D2: a carried remainder of a fixed bill paid in part is what is still
+    // owed; the payment seen already counted it once, so it is never paid.
+    const paid = event.partlyPaidRemainder !== true
+      && calendarOccurrenceRepresented(represented, observed, event.id, event.date);
+    const inside = recurringInsideOpening(plan, event, cashAsOf);
+    const due = scheduleDate || event.date;
+    let settlement;
+    let actual;
+    let remaining;
+    // D2: a fixed bill paid in part stays still due for its remainder.
+    const partPaid = paid ? fixedBillPartialPayment(event, amt, observed) : null;
+    if (paid) {
+      settlement = 'represented';
+      actual = observedActual(observed, event.id, event.date);
+      remaining = partPaid ? partPaid.remainderCents / 100 : 0;
+    } else if (inside) {
+      // Assumed inside the opening cash, so cash walks skip it by its
+      // settlement. It is still unconfirmed: the household disclosure keeps
+      // it in "left to pay or confirm".
+      settlement = 'opening';
+      actual = null;
+      remaining = roundCent(amt);
+    } else if (due >= asOf) {
+      settlement = 'upcoming';
+      actual = 0;
+      remaining = roundCent(amt);
+    } else {
+      settlement = 'unverified';
+      actual = null;
+      remaining = roundCent(amt);
+    }
+    const display = paid && actual != null ? Math.abs(Number(actual)) : amt;
+    const payment = paid && actual != null ? billPaymentState(roundCent(amt), Number(actual)) : null;
+    // The excess is a claim about the planned comparison, so it takes the
+    // planned amount's provenance (incumbent rule, as in minimumPaymentFor:
+    // only 'confirmed' is established). Confirmed -> calculated; estimated
+    // -> estimated; unknown, null or absent confidence publishes no excess.
+    const excessTrust = event.confidence === 'confirmed' ? 'calculated'
+      : event.confidence === 'estimated' ? 'estimated' : null;
+    const excess = payment && payment.excessCents > 0 && excessTrust ? payment.excessCents / 100 : null;
+    // An occurrence assumed inside the dated opening cash has no payment
+    // evidence. It never prints PAID (Bills audit of 57cb421).
+    // A linked payment that is still pending is never Paid: the bill stays owed and reads 'Payment pending' until a posted
+    // payment links. (An occurrence settled by a posted payment is `paid` and wins.)
+    const pendingLinked = !paid && pendingBillKeys(opts).has(event.id + '@' + event.date);
+    // A pending linked payment that carries the bill-paid tie itself counts as paid on the Stack Bills card, marked pending
+    // and never more certain than estimated (owner, Dale: a pending charge counts; Grok Bot, Plan #6, 09:50 MST). The row's
+    // status, settlement and every total stay as before: the plan drives the forecast until a payment posts.
+    const pendingTie = pendingLinked && event.kind === 'bill' && event.cardPaid !== true
+      && pendingTiedBillKeys(opts).has(event.id + '@' + event.date);
+    const tiedInFull = paid && ordinaryBillPaidTie(event, observed);
+    // A posted linked payment below the planned amount is Partly paid, at any shortfall (integer cents, the planned amount's
+    // provenance as for the excess). It is a label only: status, settlement, actual, remaining and every total stay as
+    // before, except on a bill derived `amountFixed: true` (#1355), which stays still due for its remainder (D2,
+    // fixedBillPartialPayment).
+    // Scheduled fees (tdfees, Grok Bot rule 17, LEDGER A): a posted linked fee pair below its allowance is Partly paid too.
+    // The rest stays to confirm in the same period, estimated whatever the allowance's own confidence, and is never paid.
+    // Only the incumbent posted pair links (no single leg, no pending, no matching); the figures stay as
+    // scheduledFeeOccurrenceAmounts publishes them. A fee above its allowance keeps its excess and is flagged for review.
+    const scheduledFee = event.id === 'tdfees';
+    const partlyPaid = payment && payment.state === 'underpaid' && excessTrust && !tiedInFull ? {
+      paymentState: 'partly-paid', shortfall: (payment.plannedCents - payment.paidCents) / 100,
+      shortfallTrust: scheduledFee ? 'estimated' : excessTrust, shortfallSource: 'Forecast.billPaymentState' } : null;
+    const status = partPaid ? 'still due'
+      : paid ? 'PAID'
+      : pendingLinked ? 'pending'
+      : inside ? OPENING_BILL_STATUS
+      : glanceBillStatus(settlement, asOf, due);
+    const payingAccount = event.payingAccount || null;
+    const sent = minimumPaymentFor(plan, event, asOf, opts);
+    // A card minimum whose own household-categorized payment is still pending
+    // reads Payment pending; the full minimum stays owed (cardMinimumPendingKeys).
+    const pendingMinimum = !paid && !inside && !sent && !pendingLinked
+      && event.kind === 'obligation' && event.effect === 'payment'
+      && cardMinimumPendingKeys(plan, asOf).has(event.id + '@' + due);
+    // A minimum the card ledger already covered with a posted payment: that
+    // cash left Bills once, in posted cash, so only an uncovered remainder
+    // stays due. The planned amount must equal the ledger's due.
+    const coveredMinimum = !paid && !inside && !sent && savingsCents(amt) != null
+      ? coveredCardMinimum(plan, event, asOf, opts) : null;
+    const minimumCovered = coveredMinimum && coveredMinimum.due === savingsCents(amt) ? coveredMinimum : null;
+    const trustedBasis = paid && !sent ? observedSettlementBasis(observed, event.id, event.date) : null;
+    return {
+      id: event.id,
+      label: event.label,
+      kind: event.kind,
+      date: due,
+      planned: roundCent(amt),
+      amount: roundCent(amt),
+      actual,
+      remaining,
+      settlement,
+      status,
+      cardPaid: event.cardPaid === true,
+      glanceKind: status === 'PAID' ? 'paid' : inside ? 'planned' : 'still-due',
+      movement: householdMovement(display, 'out'),
+      ...(partPaid ? { partlyPaidRemainder: true } : {}),
+      ...(pendingTie ? { billPaymentPendingTie: true } : {}),
+      payingAccount,
+      payerLabel: plannedPayerLabel(payingAccount, event.merchantPayingAccount, plan),
+      ...(event.fundingAccount ? { fundingAccount: event.fundingAccount,
+        merchantPayingAccount: event.merchantPayingAccount } : {}),
+      needsDate: false,
+      cardPaid: event.cardPaid === true,
+      cashMinimum: event.cashMinimum === true,
+      ...(event.occurrenceKey ? { occurrenceKey: event.occurrenceKey, scheduledDate: event.scheduledDate } : {}),
+      ...(sent ? { ...sent, date: due, actual: null,
+        remaining: sent.issuerMinimumStatus === 'satisfied' ? 0 : null,
+        settlement: sent.issuerMinimumStatus === 'satisfied' ? 'represented' : 'unverified',
+        status: sent.issuerMinimumStatus === 'satisfied' ? 'PAID' : 'unconfirmed',
+        glanceKind: sent.issuerMinimumStatus === 'satisfied' ? 'paid' : 'unconfirmed' } : {}),
+      ...(minimumCovered ? minimumCovered.full
+        ? { actual: minimumCovered.evidence.paid ?? minimumCovered.evidence.covered, remaining: 0, settlement: 'represented', status: 'PAID',
+          glanceKind: 'paid', movement: householdMovement(minimumCovered.evidence.paid ?? minimumCovered.evidence.covered, 'out'),
+          minimumCoverage: minimumCovered.evidence }
+        : { actual: minimumCovered.evidence.covered,
+          remaining: (minimumCovered.due - minimumCovered.covered) / 100, minimumCoverage: minimumCovered.evidence } : {}),
+      ...(trustedBasis ? { settlementBasis: trustedBasis } : {}),
+      ...(pendingLinked ? { paymentPending: true } : {}),
+      ...(pendingMinimum && !minimumCovered ? { status: 'pending', paymentPending: true } : {}),
+      ...(partlyPaid && !sent && !minimumCovered && !trustedBasis ? partlyPaid : {}),
+      ...occurrenceTrustFields(event),
+      // #821 finding 11: paid on an owner trust rule, not seen. Only a
+      // confirmed tag weakens to estimated; a less certain one stays.
+      ...(trustedBasis ? trustWeakenedConfidence(event) : {}),
+      // A schedule-trusted settlement saw no payment, so it has no excess.
+      ...(excess != null && !sent && !minimumCovered && !trustedBasis
+        ? { excess, excessTrust, excessSource: 'Forecast.billPaymentState', ...(scheduledFee ? { excessReview: true } : {}) } : {}),
+    };
+  }
+
+  // The scheduled two-account fee receipt is already qualified by the
+  // incumbent observer. Keep its authored allowance separate from posted
+  // expense: lower expense leaves a reserve; higher expense raises period
+  // cost. This never recognizes an arbitrary Bank fees category or replays
+  // a cash/debt movement.
+  function scheduledFeeOccurrenceAmounts(row) {
+    if (!row || row.id !== 'tdfees' || row.kind !== 'bill'
+      || row.status !== 'PAID' || row.settlement !== 'represented'
+      || row.settledInOpening === true || row.needsDate
+      || typeof row.planned !== 'number' || !Number.isFinite(row.planned) || row.planned < 0
+      || typeof row.actual !== 'number' || !Number.isFinite(row.actual) || row.actual < 0) return null;
+    const plannedAllowance = roundCent(row.planned);
+    const recordedExpense = roundCent(row.actual);
+    return {
+      source: 'Forecast.scheduledFeeAllowance',
+      plannedAllowance,
+      recordedExpense,
+      remainingAllowance: roundCent(Math.max(0, plannedAllowance - recordedExpense)),
+      periodCost: roundCent(Math.max(plannedAllowance, recordedExpense)),
+    };
+  }
+
+  function scheduledFeeReserve(bills) {
+    return roundCent((bills || []).reduce((sum, row) =>
+      sum + (row && row.scheduledFeeAllowance ? row.scheduledFeeAllowance.remainingAllowance : 0), 0));
+  }
+
+  // A6: true when a published bill row carries an unknown amount (set
+  // only by calendarBillSections from scheduledAmountUnknowns). A total
+  // over such rows is unknown, never the sum of the known rows.
+  function billRowsAmountUnknown(rows) {
+    return (rows || []).some(r => r && r.amountUnknown === true
+      && !(r.status === 'PAID' && r.actual != null && isFinite(Number(r.actual))));
+  }
+
+  // Legacy saved closes may still contain a disclosure-only carried row.
+  function isCarriedBillRow(row) {
+    return !!(row && row.carriedToCurrentPeriod === true);
+  }
+
+  function calendarBillSections(plan, asOf, opts) {
+    opts = opts || {};
+    const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
+    const span = coveringSpan(windows);
+    if (!span) {
+      return { billSections: [], bills: [], undatedBills: [] };
+    }
+    const represented = representedKeySet(plan, opts, asOf);
+    const observed = representedActualMap(opts);
+    const cashAsOf = settlementOpeningDate(plan, asOf);
+    const expanded = expandEvents(plan, span.start, span.end,
+      Object.assign({}, opts, { keepRepresented: true }));
+    // The card ledger's carried lines (one unpaid remainder of the pay period just closed, rolled once) are Bills
+    // rows of their own, read from the same ledger lines the walk reads, and only for a caller that bound a coverage
+    // holder (the same opt-in as every other card-coverage read on these rows).
+    const carriedRows = cardCoverageHolderMatches(opts.cardCoverageReuse, plan, asOf, opts)
+      ? carriedCardRemainderEvents(plan, asOf, probeCardCoverage(plan, asOf, opts), span.start, span.end) : [];
+    const events = carriedRows.length ? expanded.concat(carriedRows) : expanded;
+    const seen = new Set();
+    const buckets = {};
+    for (let i = 0; i < windows.length; i++) {
+      buckets[windows[i].id] = [];
+    }
+    // An occurrence belongs to its scheduled operating window, including
+    // when that window has closed without payment evidence.
+    const pushRow = (due, row) => {
+      const window = windowContainingDate(windows, due);
+      if (!window || !row) return;
+      // Budget's next window and every further timeline window have role
+      // future. An occurrence after the Forecast financial date stays in
+      // this period and in the bill load, but every household-facing
+      // settlement disclosure treats it as not yet paid. Status, glance,
+      // settlement, and remaining all follow that rule, so Paid bills and
+      // Remaining bills do not still count it as paid. planned and amount
+      // stay, so periodBillLoad and Balance After Deductions do not move.
+      // The observed actual and excess are cleared and movement returns to
+      // the scheduled amount (problem 9). A date on or before asOf, and every active or
+      // lookback window, keep the incumbent status. An opening-settled
+      // row is not rewritten: it is never PAID and stays out of the close.
+      // Owner, Dale (#821 6961042821): an occurrence paid early counts in
+      // the pay period it is planned in. When the cash walk's own settled set
+      // (`represented`, the opening's prepaid occurrence) holds it, the
+      // payment already left cash on or before asOf: the row stays Paid in
+      // its planned period, owes nothing there, and its cash is outside every
+      // later opening. Only when an observed actual covers the occurrence:
+      // a missing amount never counts (representation proves the occurrence,
+      // not the amount), and an observed actual below plan is a partial; both
+      // keep the demotion below, so a future period never holds less than it
+      // may still owe (lead rulings on #821 6961042821 and #1301; partial
+      // remainders are a separate rule). Evidence the walk does not settle on
+      // is demoted too, as before.
+      const coversOccurrence = row.actual != null && Number.isFinite(Number(row.actual))
+        && row.planned != null && Number.isFinite(Number(row.planned)) && Number(row.planned) !== 0
+        && Math.round(Math.abs(Number(row.actual)) * 100) >= Math.round(Math.abs(Number(row.planned)) * 100);
+      // Settled in full by the payment's own evidence, as Grok Bot agreed
+      // (Plan #6, H2-4): a VERIFIED posted payment, already tied to this bill
+      // by billPaymentVerified (posted, linked to this one occurrence only,
+      // "bill verified"), settles it at the verified amount even below plan.
+      // A pending, unlinked, shared or inferred payment does not, and
+      // unverified and partial underpayments stay owed. A sent card minimum is
+      // NOT carried here: future minimums keep their planned publication with
+      // money sent shown separately (465464bf; H2-5 goes to the desk).
+      const verifiedSettles = !coversOccurrence && billPaymentVerified(row, asOf, opts);
+      const prepaidByWalk = window.role === 'future' && row.date && asOf && row.date > asOf
+        && row.status === 'PAID' && represented && represented.has(row.id + '@' + row.date)
+        && (coversOccurrence || verifiedSettles);
+      // D2: a fixed bill paid in part early, on the walk's own settled set:
+      // the paid part left cash on or before asOf, so the row keeps it as
+      // paid in its planned period and owes only its remainder there; a
+      // later opening already holds the paid part.
+      const prepaidPartial = !prepaidByWalk && window.role === 'future' && row.date && asOf && row.date > asOf
+        && row.partlyPaidRemainder === true && row.settlement === 'represented'
+        && represented && represented.has(row.id + '@' + row.date);
+      if (prepaidByWalk || prepaidPartial) prepaidBillSettledBy.set(row, asOf);
+      if (!prepaidByWalk && !prepaidPartial && window.role === 'future' && row.date && asOf && row.date > asOf
+          && row.settlement !== 'opening' && row.settledInOpening !== true
+          && (row.status === 'PAID' || row.glanceKind === 'paid'
+            || row.settlement === 'represented')) {
+        row.status = 'planned';
+        row.glanceKind = 'planned';
+        if (row.settlement === 'represented') row.settlement = 'upcoming';
+        delete row.settlementBasis;
+        const assigned = row.amountUnknown === true ? null
+          : row.planned != null && isFinite(Number(row.planned))
+            ? Math.abs(Number(row.planned))
+            : Math.abs(Number(row.amount) || 0);
+        row.remaining = assigned == null ? null : roundCent(assigned);
+        // A bill disclosed as not yet paid must not keep an observed actual
+        // while claiming the full amount is still owed (state-machine map,
+        // problem 9). Restore the native upcoming face: actual 0, no excess,
+        // and the scheduled movement. The source receipt in representedActuals
+        // is untouched, and planned / amount (the assigned load) stay.
+        row.actual = 0;
+        row.movement = assigned == null ? null : householdMovement(assigned, 'out');
+        delete row.excess;
+        delete row.excessTrust;
+        delete row.excessSource;
+        delete row.excessReview;
+        delete row.paymentState;
+        delete row.shortfall;
+        delete row.shortfallTrust;
+        delete row.shortfallSource;
+        delete row.partlyPaidRemainder;
+      }
+      // Only this active period owns the still-unspent allowance. A paid
+      // historical occurrence cannot reserve it again in a later period.
+      // A qualified receipt may post before its scheduled date; the native
+      // posting date, rather than that future due, owns cash effectiveness.
+      if (window.role === 'active' && row.date >= window.start && row.date <= window.end
+          && observedPostedOn(observed, row.id, row.date, row.date) <= asOf) {
+        const fee = scheduledFeeOccurrenceAmounts(row);
+        if (fee) row.scheduledFeeAllowance = fee;
+      }
+      buckets[window.id].push(row);
+    };
+    for (const event of events || []) {
+      if (!event || !event.date) continue;
+      if (event.kind === 'income' || event.kind === 'noncash') continue;
+      if (event.kind !== 'obligation' && event.kind !== 'bill') continue;
+      if (event.kind === 'obligation' && event.effect === 'capitalise') continue;
+      if (event.jointCash === false && !event.cardPaid) continue;
+      // Explicit savings-funded costs already belong to fundingSequence / Savings
+      // and Stage 2 planned spending. Keep their native expense and reserve
+      // draw, without also charging the paycheck Bills waterfall.
+      if (isSavingsFundedPaydayBillEvent(event, plan)) continue;
+      const scheduleDate = calendarBillScheduleDate(plan, event);
+      const due = event.date;
+      if (due < span.start || due > span.end) continue;
+      const key = (event.id || event.label || '') + '@' + due + (event.carriedRemainder ? '#carried@' + event.carriedRemainder.from : '');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const row = calendarBillRowFromEvent(plan, event, asOf, represented, observed, cashAsOf, due, opts);
+      if (row && event.carriedRemainder) row.carriedRemainder = { ...event.carriedRemainder };
+      // Written here and read by the bill-row printers only. Nothing in
+      // Forecast reads it back: a guessed stand-in decides no window, no
+      // amount, and whether no other row is listed.
+      if (row && scheduleDate && scheduleDate !== due) row.scheduledDue = scheduleDate;
+      pushRow(due, row);
+    }
+    // A6 (#726): an occurrence whose amount the one authority
+    // (scheduledAmountUnknowns) names unknown emits no event, so it is
+    // listed here with every amount field null — never dropped, never $0.
+    // A closed period also retains a cash minimum with a missing price.
+    const disabledBills = new Set(opts.disabled || []);
+    const unknownInputs = scheduledAmountUnknowns(plan, span.start, span.end,
+      Object.assign({}, opts, { keepRepresented: true }));
+    for (const u of unknownInputs) {
+      if (!u || u.dateUnknown || !u.date || disabledBills.has(u.id)) continue;
+      const host = windowContainingDate(windows, u.date);
+      if (!host) continue;
+      const bill = u.carrier === 'bill' && (plan.bills || []).find(b => b && b.id === u.id);
+      const minimum = u.carrier === 'obligation' && host.role === 'lookback'
+        && (plan.obligations || []).find(o => o && o.id === u.id && !o.nonCash
+          && o.effect !== 'capitalise' && o.jointCash !== false);
+      const source = bill || minimum;
+      if (!source || (bill && (billOffPaydayWaterfall(bill, plan) || isSavingsFundedPaydayBill(bill, plan)))) continue;
+      const key = (source.id || source.label || '') + '@' + u.date;
+      if (seen.has(key)) continue;
+      const paid = calendarOccurrenceRepresented(represented, observed, source.id, u.date);
+      seen.add(key);
+      // Opening inclusion is not payment proof. Keep the same disclosure
+      // as calendarBillRowFromEvent without manufacturing its missing price.
+      const inside = !paid && recurringInsideOpening(plan,
+        { id: source.id, date: u.date, kind: u.carrier }, cashAsOf);
+      const settlement = paid ? 'represented' : inside ? 'opening'
+        : u.date >= asOf ? 'upcoming' : 'unverified';
+      const actual = paid ? observedActual(observed, source.id, u.date) : null;
+      const payingAccount = bill ? billCashPayingAccount(bill, plan) : minimum.payingAccount;
+      const row = {
+        id: source.id,
+        label: source.label,
+        kind: u.carrier,
+        date: u.date,
+        planned: null,
+        amount: null,
+        actual,
+        remaining: paid ? 0 : null,
+        settlement,
+        status: paid ? 'PAID' : inside ? OPENING_BILL_STATUS : glanceBillStatus(settlement, asOf, u.date),
+        glanceKind: paid ? 'paid' : inside ? 'planned' : 'still-due',
+        movement: null,
+        confidence: source.confidence || 'estimated',
+        plannedTrust: 'unavailable',
+        displayAmountTrust: 'unknown',
+        amountUnknown: true,
+        payingAccount,
+        payerLabel: plannedPayerLabel(payingAccount, null, plan),
+        cardPaid: !!bill && isCardPaidBill(bill, plan),
+        needsDate: false,
+      };
+      if (observed.has(key)) {
+        billRowObservationKeys.set(row, key);
+        const basis = observedSettlementBasis(observed, source.id, u.date);
+        if (basis) Object.assign(row, { settlementBasis: basis }, trustWeakenedConfidence(row));
+      }
+      pushRow(u.date, row);
+    }
+    // Planned cash minimum for a capitalising obligation. expandEvents now
+    // emits that cash as kind:obligation; the seen key de-dupes this print
+    // so the Budget bills list still shows it once. Not a second copy of
+    // the capitalise row.
+    for (const o of (plan && plan.obligations) || []) {
+      for (const occ of capitalisingCashMinimumOccurrences(o, span.start, span.end)) {
+        const key = (o.id || o.cashLabel || '') + '@' + occ.date;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const payingAccount = occ.payingAccount;
+        pushRow(occ.date, {
+          id: o.id,
+          label: occ.label,
+          kind: 'obligation',
+          date: occ.date,
+          planned: occ.amount,
+          amount: occ.amount,
+          actual: null,
+          remaining: occ.amount,
+          settlement: paydaySettlementState(occ.date, asOf),
+          status: glanceBillStatus(paydaySettlementState(occ.date, asOf), asOf, occ.date),
+          glanceKind: 'still-due',
+          movement: householdMovement(occ.amount, 'out'),
+          confidence: occ.confidence,
+          payingAccount,
+          payerLabel: plannedPayerLabel(payingAccount),
+          needsDate: false,
+          cashMinimum: true,
+        });
+      }
+    }
+    // A recurring card minimum dated before its firstDue is not listed: the
+    // plan's own firstDue starts the schedule later, so that earlier minimum
+    // is no assigned occurrence and is deducted nowhere. Listing it as a
+    // disclosure row put it in the printed period total while Balance After
+    // Deductions left it out (#977 pre-review). Saved closes that already
+    // hold such a row keep it; billInPeriodAssignedLoad still leaves it out.
+    const sortRows = rows => rows.sort((a, b) =>
+      String(a.date || '').localeCompare(String(b.date || ''))
+      || String(a.label || '').localeCompare(String(b.label || '')));
+    const displayedBillAbs = r => {
+      if (!r) return 0;
+      if (r.movement != null && isFinite(Number(r.movement))) {
+        return Math.abs(Number(r.movement)) + partlyPaidRemainderAbs(r);
+      }
+      if (r.status === 'PAID') {
+        const raw = r.actual != null ? r.actual
+          : (r.amount != null ? r.amount : r.planned);
+        return Math.abs(Number(raw) || 0);
+      }
+      const raw = r.remaining != null ? r.remaining
+        : (r.amount != null ? r.amount : r.planned);
+      return Math.abs(Number(raw) || 0);
+    };
+    const sectionFor = window => {
+      const rows = sortRows(buckets[window.id] || []);
+      // An undated bill could belong to every reachable forward window.
+      // Its absence from the dated rows does not establish a zero total.
+      const amountUnknown = billRowsAmountUnknown(rows) || window.role !== 'lookback'
+        && unknownInputs.some(u => {
+          if (u.carrier !== 'bill' || !u.dateUnknown || u.from && u.from > window.end) return false;
+          const bill = (plan.bills || []).find(b => b && b.id === u.id);
+          return bill && !disabledBills.has(bill.id) && !billOffPaydayWaterfall(bill, plan)
+            && !isSavingsFundedPaydayBill(bill, plan);
+        });
+      const total = amountUnknown ? null : roundCent(rows.reduce((s, r) =>
+        s + (r && r.scheduledFeeAllowance ? r.scheduledFeeAllowance.periodCost : displayedBillAbs(r)), 0));
+      const remainingTotal = amountUnknown ? null : roundCent(rows.reduce((s, r) => {
+        if (!r || r.needsDate) return s;
+        if (r.scheduledFeeAllowance) return s + r.scheduledFeeAllowance.remainingAllowance;
+        if (r.status === 'PAID') return s;
+        const raw = r.remaining != null ? Math.abs(Number(r.remaining))
+          : Math.abs(Number(r.amount) || 0);
+        return s + raw;
+      }, 0));
+      return {
+        id: window.id,
+        label: window.label,
+        rangeLabel: window.rangeLabel || null,
+        start: window.start,
+        end: window.end,
+        rows,
+        total,
+        remainingTotal,
+        ...(amountUnknown ? { amountUnknown: true } : {}),
+      };
+    };
+    const billSections = windows.map(sectionFor);
+    const undatedBills = [];
+    for (const bill of (plan && plan.bills) || []) {
+      if (!bill || !billNeedsDate(bill)) continue;
+      if (!billIsHouseholdObligation(bill)) continue;
+      if (isSavingsFundedPaydayBill(bill, plan)) continue;
+      const fundingAccount = billFundingAccount(bill, plan);
+      const payingAccount = billCashPayingAccount(bill, plan);
+      // A6: an unknown amount stays null here, never $0.
+      const known = scheduledInputState(bill, 'bill').amount;
+      const amount = known == null ? null : roundCent(Math.abs(known));
+      undatedBills.push({
+        id: bill.id,
+        label: bill.label,
+        kind: 'bill',
+        date: null,
+        planned: amount,
+        amount,
+        actual: null,
+        remaining: amount,
+        settlement: null,
+        status: 'needs-date',
+        glanceKind: 'still-due',
+        movement: amount == null ? null : householdMovement(amount, 'out'),
+        confidence: confidenceOrEstimated(bill.confidence),
+        displayAmountTrust: billScheduleDisplayTrust({ confidence: confidenceOrEstimated(bill.confidence) }),
+        payingAccount,
+        payerLabel: plannedPayerLabel(payingAccount, fundingAccount && bill.payingAccount, plan),
+        ...(fundingAccount ? { fundingAccount, merchantPayingAccount: bill.payingAccount } : {}),
+        needsDate: true,
+        dateNote: 'date unavailable',
+      });
+    }
+    return {
+      billSections,
+      bills: billSections.reduce((all, sec) => all.concat(sec.rows || []), []),
+      undatedBills,
+    };
+  }
+
+  return {
+    billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
+    calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
+    withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
+    billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+  };
+});

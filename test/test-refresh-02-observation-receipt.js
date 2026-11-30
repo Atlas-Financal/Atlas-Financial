@@ -373,8 +373,9 @@ console.log('\n=== E. CLI --receipt is sanitized and does not leak provider deta
 
 console.log('\n=== F. provider-observe remains GET-only and does not write canonical state ===');
 {
-  const { readProviderObserveSource } = require('./lib/engine-source');
-  const src = readProviderObserveSource(OBSERVE);
+  const { readProviderObserveSources } = require('./lib/engine-source');
+  const src = readProviderObserveSources();
+  ok(/function bindProviderObserveIncome\(/.test(src), 'whole-observer source includes the income factory');
   ok(/method:\s*'GET'/.test(src), 'live fetch still uses HTTP GET');
   ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/.test(src),
     'observer source has no POST/PUT/PATCH/DELETE');

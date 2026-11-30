@@ -1,20 +1,52 @@
 'use strict';
 
+const path = require('node:path');
+const vm = require('node:vm');
+
 // Preserve the browser load order. Some VM harnesses supply the chequing
-// extension separately or only evaluate the two core modules.
+// extension separately or only evaluate the core modules.
 const CARD_PERIOD_SCRIPT = 'forecast-card-period.js';
+const CARD_PURCHASE_MATCHING_SCRIPT = 'forecast-card-purchase-matching.js';
+const PAGE_PUBLICATION_SCRIPT = 'forecast-page-publication.js';
+const FORECAST_BILLS_SCRIPT = 'forecast-bills.js';
+const FORECAST_SAVINGS_SCRIPT = 'forecast-savings.js';
 const FORECAST_SCRIPT = 'forecast.js';
 const CHEQUING_SCRIPT = 'forecast-chequing.js';
-const coreScripts = [CARD_PERIOD_SCRIPT, FORECAST_SCRIPT];
+const coreScripts = [
+  CARD_PERIOD_SCRIPT, CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT,
+  FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_SCRIPT,
+];
 const ENGINE_SCRIPTS = Object.freeze([...coreScripts, CHEQUING_SCRIPT]);
 const CORE_ENGINE_PATHS = Object.freeze(coreScripts.map(file => 'public/' + file));
+const CORE_ENGINE_PATHS_BEFORE_MATCHER = Object.freeze([CARD_PERIOD_SCRIPT, FORECAST_SCRIPT].map(file => 'public/' + file));
 const ENGINE_PATHS = Object.freeze(ENGINE_SCRIPTS.map(file => 'public/' + file));
+const PROBE_DEPENDENCIES = [
+  CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT,
+];
+
+// Source probes load the extracted factories in the same realm and retain
+// their own Forecast text, mutations and VM options.
+function runForecastSource(source, sandbox, options) {
+  const { readForecastSource } = require('./engine-source');
+  vm.createContext(sandbox);
+  for (const name of PROBE_DEPENDENCIES) {
+    const filename = path.join(__dirname, '..', '..', 'public', name);
+    vm.runInContext(readForecastSource(filename), sandbox, { filename });
+  }
+  return vm.runInContext(source, sandbox, options);
+}
 
 module.exports = {
   CARD_PERIOD_SCRIPT,
+  CARD_PURCHASE_MATCHING_SCRIPT,
+  PAGE_PUBLICATION_SCRIPT,
+  FORECAST_BILLS_SCRIPT,
+  FORECAST_SAVINGS_SCRIPT,
   FORECAST_SCRIPT,
   CHEQUING_SCRIPT,
   ENGINE_SCRIPTS,
   CORE_ENGINE_PATHS,
+  CORE_ENGINE_PATHS_BEFORE_MATCHER,
   ENGINE_PATHS,
+  runForecastSource,
 };

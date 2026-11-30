@@ -241,16 +241,13 @@
         null, null, isEst(t.balanceHeadTrust), true);
     }
     var body = '<ul class="sc-list">' + items.map(function (i) {
+      // #1808 (Dale, #821 7263574345): the row is always funded / needed with its bar on funding, tagged purchases
+      // or not. Spent and what remains are in the opened item.
       var detail = details.get(i.id), target = detail ? 'savings:' + i.id : null;
-      var spend = detail && buildCtx.Forecast?.savingsLinkTarget?.displaySpend(detail, buildCtx.Forecast.budgetAsOf(buildCtx.data), buildCtx.data?.liveOverlay);
       var f = money(i.saved), n = money(i.needed);
-      if (spend?.hasPurchases) {
-        var text = (spend.retainedAsOf ? '≈' : '') + money(spend.amount);
-        return row(i.label, text, f, i.trust, f == null ? null : fill(spend.amount, i.saved), target);
-      }
       return f != null && n != null ? row(i.label, f, n, i.trust, fill(i.saved, i.needed), target) : row(i.label, null, null, null, null, target);
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
-    if (!items.length && t.balanceHeadTrust)
+    if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);
     return strip('savings', 'Savings', '', known ? saved : null, known ? needed : null,
       known ? fill(t.saved, t.needed) : 0, body, ' / ', null, headEst, true);

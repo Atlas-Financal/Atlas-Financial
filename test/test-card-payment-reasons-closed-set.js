@@ -17,6 +17,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { CARD_PURCHASE_MATCHING_SCRIPT } = require('./lib/engine-scripts');
 const F = require('../public/forecast');
 const Detail = require('../public/bill-detail');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
@@ -69,9 +70,12 @@ console.log('2. Ledger to page: every published reason has its line (served path
   ok(seen.has('payment-intent-unconfirmed'), 'the served path reaches payment-intent-unconfirmed', JSON.stringify([...seen]));
   // Every literal reason the card ledger writes on an unreconciled publication row is in the set.
   const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource();
+  const src = [
+    readForecastSource(),
+    readForecastSource(path.join(__dirname, '..', 'public', CARD_PURCHASE_MATCHING_SCRIPT)),
+  ].join('\n');
   const literals = [...src.matchAll(/status: 'unreconciled', reason: '([a-z-]+)'/g)].map(m => m[1]);
-  ok(literals.length > 0 && literals.every(code => Object.hasOwn(SET, code)), 'every unreconciled reason literal in forecast.js is in the set',
+  ok(literals.length > 0 && literals.every(code => Object.hasOwn(SET, code)), 'every unreconciled reason literal in Forecast is in the set',
     JSON.stringify(literals));
 }
 

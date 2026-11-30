@@ -140,9 +140,9 @@ const W = ['2027-01-01', '2027-04-30'];
 }
 // ------------------------------------------------- C5–C7 (helper + site pins)
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = sourceText(readForecastSource());
-  const body = name => {
+  const { readForecastSource, readForecastSavingsSource } = require('./lib/engine-source');
+  const forecast = sourceText(readForecastSource());
+  const body = (name, src = forecast) => {
     const i = src.indexOf('  function ' + name + '(');
     if (i < 0) return '';
     const j = src.indexOf('\n  function ', i + 10);
@@ -156,7 +156,7 @@ const W = ['2027-01-01', '2027-04-30'];
     'S16 bills-account-period-balance: the remaining-cash gate is per occurrence (helper + site pin)', J({ occ, out }));
   ok(helperOk && (body('calendarPeriodWaterfalls').match(/billOccurrenceRequirementUnknown\(/g) || []).length >= 2,
     'S17 period-waterfalls-gate: annual-savings and bill-unknown gates are per occurrence (helper + site pins)');
-  ok(helperOk && /billOccurrenceRequirementUnknown\(/.test(body('savingsDailyFunding')),
+  ok(helperOk && /billOccurrenceRequirementUnknown\(/.test(body('savingsDailyFunding', sourceText(readForecastSavingsSource()))),
     'S18 savings-daily-funding-gate: a valid in-term occurrence on a malformed-regular bill is known (helper + site pin)');
 }
 // ---------------------------------------------------------------- C9 budget

@@ -13,9 +13,6 @@
  * and every other field is byte-equal to a copy that does not publish it); mutants. Invented numbers only.
  * `node test/test-budget-recon-matches-spent.js`
  */
-const { readForecastSource } = require('./lib/engine-source');
-const path = require('path');
-const Module = require('module');
 const F = require('../public/forecast.js');
 const Snap = require('../scripts/figures-snapshot.js');
 const { withoutAuthorizedAdditions } = require('./forecast-authorized-additions');
@@ -27,20 +24,13 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail !== '' ? ' — ' + detail : ''}`);
 };
 
-const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const SOURCE = readForecastSource(FILE);
-const replaceOnce = (text, from, to, label) => {
-  const parts = text.split(from);
-  if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
-  return parts.join(to);
-};
-function compile(text, name) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(text, FILE.replace(/\.js$/, '-' + name + '.js'));
-  return mod.exports;
-}
+const {
+  readForecastPageProbe,
+  compileForecastPageProbe,
+  replaceForecastPageProbeSource: replaceOnce,
+} = require('./lib/engine-source');
+const SOURCE = readForecastPageProbe();
+const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 const EXPOSE = '  function publishReconMatchesSpent(result) {';
 const exposeWith = (text, name) => {
   compile(replaceOnce(text, EXPOSE, '  globalThis.__p = publishReconMatchesSpent;\n' + EXPOSE, 'expose ' + name), name);

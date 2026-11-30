@@ -77,11 +77,12 @@ const oldF = prior.module.exports;
 // BASE by switching only that carry off in the current engine.
 const noCarryF = (() => {
   const { readForecastSource } = require('./lib/engine-source');
+  const { runForecastSource } = require('./lib/engine-scripts');
   const src = readForecastSource(require.resolve('../public/forecast.js'));
   const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
   assert.equal(src.split(anchor).length, 2, 'carry anchor found exactly once');
   const context = { module: { exports: {} }, console };
-  vm.runInNewContext(src.replace(anchor, '      if (false) {\n'), context);
+  runForecastSource(src.replace(anchor, '      if (false) {\n'), context);
   return context.module.exports;
 })();
 function numbers(value, path = '', out = {}) {
