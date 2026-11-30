@@ -28,6 +28,7 @@ A later PR must not overwrite what a split just moved: start from current
 | Card periods, Credit lines, payment attribution (OD-044) | `public/forecast-card-period.js` | `publish`, `stackCards`, `stackCreditLines`, `creditHeadTotals`, `hasOpenCreditTarget`. Required by `forecast.js` directly |
 | Matching card purchases and pending holds | `public/forecast-card-purchase-matching.js` | the `reconcileCardPurchases` function |
 | Chequing balances | `public/forecast-chequing.js` | `chequingAvailability`. A standalone script loaded after `forecast.js` |
+| Reading the ledger (held outflows, pending duplicates, transfer pairing, classification) | `public/forecast-ledger-reading.js` (6b, landed) | public: `pendingHoldReleases`; internal: `heldOutflowCycleSpend`, `pendingPostedDuplicateIdSet`, `heldOutflowReader`, `classifyCurrentPeriodTransactionCore`, `sumCategoryActuals`, `pairHouseholdInternalMovements` |
 | Savings items, funding, links | `public/forecast-savings.js` | public: `savingsLinkTarget`, `savingsItemLedger`, `savingsInventory`, `savingsFundingTimeline`, `savingsDailyFunding`, `savingsEarmarksState`; the rest internal |
 | Page publication (Stack, summaries) | `public/forecast-page-publication.js` | public: `stackCreditBreakdown`, `heldCardLineCoversPayerGap`; internal: `billPaidState`, `publishBillHistory`, `publishBillPaidStates`, `publishReconMatchesSpent`, `publishStackSummary` |
 | Budget input adapters | `public/forecast-budget-inputs.js` | public: `budgetKnobInputs`, `budgetRecommendInputs`, `budgetTrajectoryInputs`, `budgetBreakdownInputs`; internal: `budgetCurrentActuals` |
@@ -38,7 +39,7 @@ A later PR must not overwrite what a split just moved: start from current
 
 Planned splits (the map on #1620 is the current plan; each needs its own owner
 go-ahead from Dale before it starts, per the landing decision recorded in
-`CLAUDE.md`): reading the ledger (`forecast-ledger-reading.js`, 6b), recommend,
+`CLAUDE.md`): recommend,
 payday allocation and plan status (`forecast-recommend.js`, 6c), pay-period
 waterfall (`forecast-period-waterfall.js`, 6d), trajectory
 (`forecast-trajectory.js`, 6e). **Until a piece has moved, its code is still in
@@ -65,9 +66,16 @@ changes only its own file.
    the module's `factory.publicExports = [...]` line, at the top of the wrapper.
    Declaring a name the factory does not return throws. A new public name also
    needs a row in `ARCHITECTURE.md`'s incumbent authority table or a
-   classification in `test/test-authority-coverage.js` (that test reads the
-   `publicExports` lines and the `registry.provide({...}, { public: true })`
-   block in `forecast.js`).
+   classification in `test/test-authority-coverage.js`. **Coverage boundary:**
+   that test reads the `registry.provide({...}, { public: true })` block in
+   `forecast.js` and the `publicExports` lines of only the modules in its
+   `MODULES_WITH_PUBLIC_EXPORTS` list (bills, savings, page publication, budget
+   inputs). A public name declared by any other module, today
+   `pendingHoldReleases` in the ledger-reading module, is published by the
+   registry but not enumerated by the test (tracked in #1921). When you wire a
+   public export from a module outside that list, add the module to the list in
+   the same PR (or confirm #1921 has landed) and show the enumeration includes
+   your name.
 4. **A new module file.** Wrap it like its neighbours (a factory that takes its
    dependencies, `module.exports = factory` under Node, `root.X = factory` in the
    browser), call `registry.useModule(...)` for it in `forecast.js` after the
