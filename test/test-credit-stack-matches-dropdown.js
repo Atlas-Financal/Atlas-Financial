@@ -22,7 +22,7 @@
  *
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-stack-matches-dropdown.js`
  */
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -207,10 +207,10 @@ console.log('4. A card with nothing to pay back and no payment evidence does not
 
 console.log('5. Mutants: each must fail a check above');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const fsrc = readForecastSource();
+  const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
+  const fsrc = read(publicationPath);
   const fallback = fsrc.replace('    if (!entry || !entry.credit) return null;', '    if (!entry || !entry.credit || !entry.adjusts) return null;');
-  const fb = completed(engine(file => (file === 'public/forecast.js' ? fallback : read(file))));
+  const fb = completed(engine(file => (file === publicationPath ? fallback : read(file))));
   ok(fallback !== fsrc && fb.drop.get('travelvisa') === 25 && fb.line === '− Credit $25',
     'MUTANT: the completed-period minimum fallback restored prints 25 in the dropdown (the defect), which section 1 rejects', JSON.stringify([[...fb.drop], fb.line]));
   const csrc = read('public/stack-credit.js');

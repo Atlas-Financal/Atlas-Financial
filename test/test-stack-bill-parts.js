@@ -12,7 +12,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const Module = require('module');
 const F = require('../public/forecast.js');
 const fx = require('./fixtures/budget-surface-data');
 const Snap = require('../scripts/figures-snapshot.js');
@@ -23,21 +22,14 @@ const ok = (cond, label, detail = '') => {
   if (!cond) failures++;
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail !== '' ? ' — ' + detail : ''}`);
 };
-const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { readForecastSource } = require('./lib/engine-source');
-const SOURCE = readForecastSource(FILE);
-const replaceOnce = (text, from, to, label) => {
-  const parts = text.split(from);
-  if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
-  return parts.join(to);
-};
-function compile(text, name) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(text, FILE.replace(/\.js$/, '-' + name + '.js'));
-  return mod.exports;
-}
+const {
+  readForecastPageProbe,
+  compileForecastPageProbe,
+  replaceForecastPageProbeSource: replaceOnce,
+  exposeForecastPageProbe,
+} = require('./lib/engine-source');
+const SOURCE = readForecastPageProbe();
+const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 
 // The cards, as the Stack shell loads them (its trust rule and bar width).
 const cards = (() => {
@@ -127,7 +119,7 @@ function corpus(Forecast) {
 // A row can count an amount other than its own (a scheduled fee counts its periodCost; an overpaid bill its
 // actual): no invented input has one today, so a hand-built period carries both.
 const EXPORT = "  if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;";
-const exposeMarks = text => compile(replaceOnce(text, EXPORT,
+const exposeMarks = sources => compile(replaceOnce(exposeForecastPageProbe(sources, 'publishStackBillParts'), EXPORT,
   '  Forecast.__marks = { publishStackBillParts, periodAssignedBillParts, periodBillLoadPartsByPeriod };\n' + EXPORT, 'expose'), 'marks-' + checks);
 function handPeriod(Forecast) {
   const M = Forecast.__marks;
@@ -241,7 +233,7 @@ console.log('4. Mutants are caught');
   ok(own[0].stackBillAmount === 5 && own[0].stackBillAmount + own[1].stackBillAmount !== 55.5, 'marking the row\'s own amount is caught: the other rows stop adding up to other');
   // The marker forgets to clear a stale mark: a withheld split would keep it.
   const EXPORT = "  if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;";
-  const expose = replaceOnce(SOURCE, EXPORT, '  Forecast.__marks = publishStackBillParts;\n' + EXPORT, 'expose');
+  const expose = replaceOnce(exposeForecastPageProbe(SOURCE, 'publishStackBillParts'), EXPORT, '  Forecast.__marks = publishStackBillParts;\n' + EXPORT, 'expose');
   const CLEAR = "    for (const row of rows) if (row && typeof row === 'object') for (const key of STACK_BILL_MARKS) delete row[key];\n";
   const shipped = compile(expose, 'marks'), stale = compile(replaceOnce(expose, CLEAR, '', 'stale'), 'stale');
   const withheld = () => ({ bills: [{ id: 'x', stackBillPart: 'other', stackBillAmount: 5 }] });
