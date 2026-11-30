@@ -232,6 +232,19 @@ async function proveCashExistedAtAcquisition() {
   const mixed = await read(morning, '2026-08-19T09:00:00.001-07:00');
   eq([mixed.qualified, mixed.observedCash, mixed.cashEvidenceAt], [false, null, undefined],
     'one spending account one millisecond after acquisition withholds the whole reading');
+
+  // The direct observation path also feeds period-close writers. Its incumbent
+  // accepts date-only cash, but a date-only sibling cannot hide a known future time.
+  const direct = p => Live.fromObservation({ data: canonical(), payload: p, accountMap: Fixture.map, identity }).data;
+  const dateOnly = payload({ at: morning, bills: 600, billsAt: TRANSFER_DAY,
+    spending: 400, spendingAt: TRANSFER_DAY, transfer: false });
+  eq(chequing(direct(dateOnly)), [600, 400], 'the direct observation keeps its date-only cash behavior');
+  const futureSibling = structuredClone(dateOnly);
+  futureSibling.accounts[1].balance_last_update = pacific(TRANSFER_DAY, '18:10');
+  for (const accounts of [futureSibling.accounts, [...futureSibling.accounts].reverse()]) {
+    assert.throws(() => direct({ ...futureSibling, accounts }), /stale-live-cash-evidence/,
+      'a known future reading is rejected in either order alongside a date-only balance');
+  }
 }
 
 module.exports = { proveServedCashReadSpan };

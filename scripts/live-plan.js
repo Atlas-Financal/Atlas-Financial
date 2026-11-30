@@ -1999,40 +1999,42 @@ const REQUIRED_CASH_READ_SPAN_MS = 60 * 60 * 1000;
 function requiredCashEvidence(canonical, report, payload, accountMap) {
   const requestDay = liveAsOfFrom(report, null);
   if (!requestDay) return null;
-  const required = new Set();
+  const required = new Set(POSTED_CASH);
+  if (!O.savingsCashRequired(canonical && canonical.plan, requestDay)) required.delete('savings');
+  const seen = new Set();
+  const instants = [];
+  // Replay keeps the original acquisition. A future balance disqualifies
+  // the reading even if another account has no usable time or a different day.
+  const acquiredAt = Date.parse(payload?.fetchedAt);
+  for (const raw of Array.isArray(payload?.accounts) ? payload.accounts : []) {
+    if (raw?.id == null) continue;
+    const target = O.mappingFor(accountMap || {}, raw.id)?.canonical;
+    if (target?.collection !== 'cash' || !required.has(target.id)) continue;
+    const value = O.cashBalanceEvidenceInstant(O.normalizeLunchMoneyAccount(raw));
+    if (!Number.isFinite(acquiredAt) || Date.parse(value) > acquiredAt) {
+      return { day: null, instant: null, unprovedAtAcquisition: true };
+    }
+    seen.add(target.id);
+    instants.push(value);
+  }
   let day = null;
-  for (const id of POSTED_CASH) {
-    if (id === 'savings' && !O.savingsCashRequired(canonical && canonical.plan, requestDay)) continue;
+  for (const id of required) {
     const rows = postedRowsForLocator(report, `cash:${id}`);
     if (rows.length !== 1 || !trustworthyNumeric(rows[0])) return null;
     const rowDay = liveEvidenceDate(rows[0]);
     if (!rowDay || (day && rowDay !== day)) return null;
     day = rowDay;
-    required.add(id);
   }
   if (!day || day > requestDay) return null;
   // The observer proved the cohort's date but still needs semantic instants
   // to prove that the balances belong to the same reading.
   const incoherent = { day, instant: null };
-  // Replay keeps the provider payload's original acquisition time.
-  const acquiredAt = Date.parse(payload?.fetchedAt);
   let earliest = Infinity;
   let latest = -Infinity;
-  const seen = new Set();
-  for (const raw of Array.isArray(payload && payload.accounts) ? payload.accounts : []) {
-    if (!raw || raw.id == null) continue;
-    const mapping = O.mappingFor(accountMap || {}, raw.id);
-    const target = mapping && mapping.canonical;
-    if (!target || target.collection !== 'cash' || !required.has(target.id)) continue;
-    // The observer's own cash-dating rule, so one authority dates the balance.
-    const value = O.cashBalanceEvidenceInstant(O.normalizeLunchMoneyAccount(raw));
+  for (const value of instants) {
     if (typeof value !== 'string' || !value.includes('T') || Forecast.financialDate(value) !== day) return incoherent;
     const at = Date.parse(value);
     if (!Number.isFinite(at)) return incoherent;
-    if (!Number.isFinite(acquiredAt) || at > acquiredAt) {
-      return { ...incoherent, unprovedAtAcquisition: true };
-    }
-    seen.add(target.id);
     earliest = Math.min(earliest, at);
     latest = Math.max(latest, at);
   }
