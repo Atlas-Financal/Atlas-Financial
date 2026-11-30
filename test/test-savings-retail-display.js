@@ -115,11 +115,20 @@ async function runtime() {
   }
 }
 
-async function browser({ first, reloaded }, paid, grouped) {
+async function assertUnknownSpent(detail) {
+  const spent = detail.locator('dt:text-is("Spent") + dd').first();
+  assert.equal(await spent.count(), 1, 'the opened item has a Spent figure');
+  assert.equal(await spent.innerText(), '—');
+  assert.equal(await spent.getByRole('img', { name: 'not available', exact: true }).count(), 1);
+  assert.doesNotMatch(await detail.innerText(), /withheld/i);
+}
+
+async function browser({ first, reloaded }, paid, grouped, complete, partial) {
   for (const view of ['stack', 'classic']) {
-    const app = await H.openBudget([first, reloaded, paid, grouped], { view });
-    const { page } = app;
     const stack = view === 'stack';
+    const docs = stack ? [complete, partial, reloaded, paid, grouped] : [first, reloaded, paid, grouped];
+    const app = await H.openBudget(docs, { view });
+    const { page } = app;
     const target = key => stack ? page.locator('[data-stack-sheet="savings:' + key + '"]')
       : page.locator('[data-blend-goal="' + key + '"]');
     const open = async (key = GOAL) => {
@@ -130,6 +139,13 @@ async function browser({ first, reloaded }, paid, grouped) {
     try {
       let detail = await open();
       assert.match(await detail.innerText(), /Invented merchant/);
+      if (stack) {
+        assert.equal(await detail.locator('dt:text-is("Spent") + dd').innerText(), '$35');
+        await page.reload();
+        detail = await open();
+        await assertUnknownSpent(detail);
+        assert.equal(await detail.locator('.stack-sheet-tx li').count(), 0, 'no partial list presented as the tally');
+      }
       await page.reload();
       detail = await open();
       assert.match(await detail.innerText(), /as of.*Oct/i);
@@ -143,7 +159,12 @@ async function browser({ first, reloaded }, paid, grouped) {
       await page.reload();
       detail = await open('group:bundle');
       const groupText = await detail.innerText();
-      assert.match(groupText, /Tagged spending:?\s*Withheld/i);
+      if (stack) {
+        await assertUnknownSpent(detail);
+        assert.match(groupText, /Spent\s+\$30\b/, 'the independently known member keeps its tally');
+      } else {
+        assert.match(groupText, /Tagged spending:?\s*Withheld/i);
+      }
       assert.match(groupText, /Invented independent merchant/);
       assert.doesNotMatch(groupText, /Invented merchant/);
       assert.deepEqual(app.errors, []);
@@ -153,10 +174,15 @@ async function browser({ first, reloaded }, paid, grouped) {
 
 (async () => {
   const good = world();
+  good.links[0].effectiveFrom = F.addDays(DAY, -40);
   const goodData = observed(good);
   assert.equal(tally(goodData).amount, 35);
-  good.windowStart = '2026-10-02';
+  good.windowStart = F.addDays(good.links[0].effectiveFrom, 1);
   assert.equal(tally(observed(good)).status, 'withheld', 'a one-day trim of the configured start withholds current spend');
+  good.windowStart = F.addDays(DAY, -30);
+  const partialData = observed(good);
+  assert.equal(tally(partialData).status, 'withheld', 'a cold 30-day read misses the beginning of the 40-day tag window');
+  assert.equal(partialData.liveOverlay.retainedSavingsSpend, undefined);
   const thin = world();
   thin.transactions = [payroll(), purchase({ pending: true })];
   assert.equal(tally(observed(thin)).pendingAmount, 35);
@@ -207,7 +233,7 @@ async function browser({ first, reloaded }, paid, grouped) {
   const results = await runtime();
   try {
     require.resolve('playwright');
-    await browser(results, paidData, groupedData);
+    await browser(results, paidData, groupedData, goodData, partialData);
   } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
     console.log('Playwright unavailable. Worker and Forecast proofs ran.');
