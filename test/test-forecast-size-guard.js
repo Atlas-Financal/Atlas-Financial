@@ -42,6 +42,10 @@ const added = {
   'an arrow whose parameters span lines': '  const multiLineLogic = (\n    first,\n    second,\n  ) => first + second;',
   'a parenthesised function value': '  const iifeLogic = (() => { return 1; })();',
   'a function nested in a new block': '  { function nestedLogic() {} }',
+  'a function after a block comment on the same line': '  /* note */ function afterCommentLogic() {}',
+  'an arrow after a block comment on the same line': '  /* note */ const afterCommentArrow = (a) => a;',
+  'a function after a line comment opener inside a string': "  const url = 'http://x'; function afterStringLogic() {}",
+  'a function in a trailing comment (text counts)': '  const value = 1; // a function mention',
 };
 for (const [label, code] of Object.entries(added)) {
   const mutated = insert(code);
@@ -51,8 +55,6 @@ for (const [label, code] of Object.entries(added)) {
 
 console.log('\n=== what must not fail ===');
 ok(problems(insert('  if (false) /[{]/.test("x");')).length === 0, 'a valid regex statement with a brace does not confuse it (no false red)');
-ok(problems(insert('  // a function and an arrow => in a comment\n  /*\n  function inBlock() {} => x\n  */')).length === 0,
-  'comment-only lines are not counted');
 ok(problems(insert('  const plainValue = { a: 1 };\n  const ratio = 4 / 2;')).length === 0, 'a plain value or arithmetic adds nothing');
 
 console.log('\n=== length ===');

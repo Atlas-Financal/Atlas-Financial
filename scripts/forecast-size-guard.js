@@ -15,12 +15,14 @@
  *                                                 addition stays rejected until it has a
  *                                                 reasoned exception. CI never runs --write.
  *
- * Deliberately simple and structural. It counts, on lines that are not
- * comment-only: occurrences of the word `function`, and occurrences of `=>`.
+ * Deliberately simple and structural. It counts every occurrence of the word
+ * `function` and of `=>` in the file, comments and strings included, so no
+ * placement (code after a comment delimiter, a trailing comment) hides one.
  * Every way of writing a function (declaration, expression, arrow, any binding
  * keyword, any indentation, any scope, parameters on one line or several) adds
  * to one of the two counts, so none can slip in unseen. It does not parse the
- * language, so no valid JavaScript can confuse it. A function moved out and a
+ * language, so no valid JavaScript can confuse it. Prose that says "function"
+ * in a new comment counts too: reword it or name it in an exception. A function moved out and a
  * different one added elsewhere in one PR nets to zero; the reviewer reads the
  * diff for that, as for anything else.
  *
@@ -50,19 +52,11 @@ const MIN_REASON = 12;
 const KINDS = ['functions', 'arrows', 'lines'];
 
 function measure(source) {
-  let functions = 0;
-  let arrows = 0;
-  let inBlockComment = false;
-  const lines = source.split('\n');
-  for (const line of lines) {
-    const t = line.trim();
-    if (inBlockComment) { if (t.includes('*/')) inBlockComment = false; continue; }
-    if (t.startsWith('//')) continue;
-    if (t.startsWith('/*')) { if (!t.includes('*/')) inBlockComment = true; continue; }
-    functions += (line.match(/\bfunction\b/g) || []).length;
-    arrows += (line.match(/=>/g) || []).length;
-  }
-  return { functions, arrows, lines: lines.length - (source.endsWith('\n') ? 1 : 0) };
+  const functions = (source.match(/\bfunction\b/g) || []).length;
+  const arrows = (source.match(/=>/g) || []).length;
+  const nl = String.fromCharCode(10);
+  const lines = source.split(nl).length - (source.endsWith(nl) ? 1 : 0);
+  return { functions, arrows, lines };
 }
 
 // Returns the list of problems (empty when the file is within budget).
