@@ -222,8 +222,45 @@ function identifiedHistoryPayments(history, opts) {
     }
   }
   const duplicated = new Set();
+  // #1838: a Lunch Money v2 transaction group arrives at two levels, the parent (listing its children) and each child
+  // as its own row (group_parent_id). The group is one payment, counted once. A group whose posted children are exactly
+  // the ones the parent lists, each once, and add up to the parent to the cent is counted as its parent, and its
+  // children are left out. A parent read alone stays one payment; a child whose parent is not in the read stays its own
+  // row. A group whose levels disagree (a child missing, extra or repeated, or a different total) is no single record:
+  // every bill its rows identify reads `duplicated`, never a partial or doubled total. Atlas reads the provider's
+  // group identity only; it matches nothing (rule 17).
+  const cents = v => Math.round(Number(v) * 100);
+  const parents = new Map();
+  for (const tx of normalized) {
+    if (tx && tx.pending !== true && tx.isGroup === true && tx.providerTransactionId != null) {
+      parents.set(String(tx.providerTransactionId), tx);
+    }
+  }
+  const childrenOf = new Map();
+  for (const tx of normalized) {
+    if (!tx || tx.pending === true || tx.parentId == null || !parents.has(String(tx.parentId))) continue;
+    const key = String(tx.parentId);
+    if (!childrenOf.has(key)) childrenOf.set(key, []);
+    childrenOf.get(key).push(tx);
+  }
+  const unreconciled = new Set();
+  for (const [key, children] of childrenOf) {
+    const parent = parents.get(key);
+    const listed = Array.isArray(parent.groupChildIds) ? parent.groupChildIds : [];
+    const present = children.map(child => child.providerTransactionId == null ? null : String(child.providerTransactionId));
+    const exact = listed.length > 0 && !listed.some(id => id == null) && new Set(listed).size === listed.length
+      && present.length === listed.length && new Set(present).size === present.length
+      && present.every(id => id != null && listed.includes(id));
+    if (!exact || children.reduce((sum, child) => sum + cents(child.amount), 0) !== cents(parent.amount)) unreconciled.add(key);
+  }
   for (const tx of normalized) {
     if (!tx || tx.pending === true || tx.contradictoryEvidence === true) continue;
+    // A child of a group parent in this read: the parent stands for the group (or the group is unreconciled).
+    const child = tx.parentId != null && parents.has(String(tx.parentId));
+    const groupKey = child ? String(tx.parentId)
+      : tx.isGroup === true && tx.providerTransactionId != null && childrenOf.has(String(tx.providerTransactionId))
+        ? String(tx.providerTransactionId) : null;
+    if (child && !unreconciled.has(groupKey)) continue;
     const date = parseIsoDate(tx.date);
     const amount = lunchMoneyDebitAmount(tx.amount);
     if (!date || date > end || !(Number.isFinite(amount) && amount > 0)) continue;
@@ -237,6 +274,7 @@ function identifiedHistoryPayments(history, opts) {
     // A row two plan rows' rules identify belongs to neither.
     if (ids.length > 1) { ids.forEach(id => ambiguous.set(id, (ambiguous.get(id) || []).concat([date]))); continue; }
     if (!bills.has(ids[0])) continue;
+    if (groupKey != null && unreconciled.has(groupKey)) { duplicated.add(ids[0]); continue; }
     if (hits.some(rule => AMOUNT_FIXED_EXCLUDED_SETTLES.has(rule.settlesWhen) || rule.transactionKind === 'transfer')) {
       unsupported.add(ids[0]); continue;
     }
