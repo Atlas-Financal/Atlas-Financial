@@ -76,7 +76,23 @@ async function serve(rows) {
     eq(paid.close, none.close, 'the Bills close is unchanged too');
   }
 
-  console.log('3. Control: a further 50 purchase is spending');
+  console.log('3. The bounded deduction is never surer than its inputs (ChatGPT Stand-in, #1845 blocker 2)');
+  {
+    // Forecast.stackCreditLines on an invented one-card publication: an 80 charge counted above and an unconfirmed -40
+    // credit, its 25 minimum tagged calculated, estimated or unavailable by the bills split.
+    const M = require('../public/forecast-card-period');
+    const pub = { source: 'Forecast.cardPeriodMovements', currency: 'CAD', role: 'current',
+      cards: [{ id: 'inv', label: 'Invented', pending: [], postedMovement: { trust: 'calculated', completeness: 'complete', reasons: [] },
+        posted: [{ kind: 'charge', amount: 80, date: '2031-03-02' }, { kind: 'credit-unconfirmed', amount: -40, date: '2031-03-03' }] }] };
+    const read = trust => {
+      const l = M.stackCreditLines(pub, { cardMinimums: [{ debtId: 'inv', amount: 25 }], trust }, [], new Map()).lines.find(x => x.id === 'inv');
+      return [l.target.trust, l.deduction.amount, l.deduction.trust];
+    };
+    eq(read('calculated'), ['estimated', 0, 'estimated'], 'a calculated minimum: the bounded deduction is estimated');
+    eq(read('unavailable'), ['unavailable', 0, 'unavailable'], 'an unavailable minimum: the deduction stays unavailable, never promoted');
+  }
+
+  console.log('4. Control: a further 50 purchase is spending');
   const more = await serve([...PURCHASES, ['card', 50, null, 'purchase']]);
   eq([more.bad, more.surplus], [BAD - 50, BAD - 50], 'both figures fall by 50');
 

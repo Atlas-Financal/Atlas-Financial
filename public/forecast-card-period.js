@@ -888,7 +888,10 @@
         const dueBound = Math.max(0, high - countedKnown);
         const minCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
         const nettedBound = Math.min(beyondPaid, Math.max(0, dueBound - minCents));
-        return { amount: (dueBound - nettedBound) / 100, trust: 'estimated', reasons: ['card-credit-purpose-unconfirmed'],
+        // Never surer than its inputs (ChatGPT Stand-in, #1845): the target's own trust (an unavailable minimum stays
+        // unavailable) and at best estimated, since the credit's purpose is unconfirmed.
+        return { amount: (dueBound - nettedBound) / 100, trust: weakest(target.trust, 'estimated'),
+          reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(target.reasons))],
           target: high / 100, alreadyCounted: countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
           countedOffset: Math.min(high, countedKnown) / 100, beyondNetted: nettedBound / 100 };
       }
