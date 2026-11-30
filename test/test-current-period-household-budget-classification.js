@@ -8,7 +8,7 @@
  *
  * `node test/test-current-period-household-budget-classification.js`
  */
-const { readForecastSource, readProviderObserveSource, readProviderObserveSources } = require('./lib/engine-source');
+const { readForecastSource, readForecastWithLedgerReading, readProviderObserveSource, readProviderObserveSources } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -963,7 +963,7 @@ console.log('\n=== 9. excluded Business Walmart / Meridian Farm stay out of Hous
 
 console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amanda ===');
 {
-  const forecastSrc = sourceText(readForecastSource());
+  const forecastSrc = sourceText(readForecastWithLedgerReading());
   const billSetStart = forecastSrc.indexOf('const BILL_CATEGORY_LABELS = new Set([');
   const billSetEnd = forecastSrc.indexOf(']);', billSetStart);
   const billSet = forecastSrc.slice(billSetStart, billSetEnd + 3);

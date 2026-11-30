@@ -27,8 +27,8 @@ const files = pageScripts().map(s => s.file);
 assert.deepEqual(files, PAGE_SCRIPTS, 'the scan reads exactly the pinned page scripts');
 ok(true, 'the scan reads exactly the ' + PAGE_SCRIPTS.length + ' pinned page scripts (index.html\'s list minus the engine)');
 ok(JSON.stringify(ENGINE) === JSON.stringify([
-  'forecast.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js', 'forecast-page-publication.js',
-  'forecast-bills.js', 'forecast-savings.js', 'forecast-chequing.js',
+  'forecast.js', 'forecast-registry.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js', 'forecast-page-publication.js',
+  'forecast-bills.js', 'forecast-ledger-reading.js', 'forecast-savings.js', 'forecast-budget-inputs.js', 'forecast-chequing.js',
 ]), 'the engine has exactly the expected script list');
 ok(files.every(f => !ENGINE.includes(path.basename(f))), 'no engine module is a page script');
 ok(pageScripts().every(s => s.source.length > 100), 'every script was read, none empty');

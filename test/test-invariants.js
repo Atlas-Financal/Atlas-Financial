@@ -423,7 +423,7 @@ const planJs2Code = planJs2.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm
 // Finish-line audit finding 12: the page's recommend inputs come from the one
 // shared builder, which is where the ranked sources are handed over.
 ok(/Forecast\.budgetRecommendInputs\(d,/.test(planJs2Code)
-    && /fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(readForecastSource())),
+    && /fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(read('public/forecast-budget-inputs.js'))),
   'the page hands the ranked sources to the engine rather than choosing one itself');
 ok(/advice\.funding/.test(planJs2), 'and reads the allocation back');
 {
@@ -1514,7 +1514,7 @@ ok((periods.monthly || []).length > 0, 'and a monthly series', `${periods.monthl
 
 // Every data.json key must be read by some page, or it is dead weight that
 // will drift out of date unnoticed.
-const allScripts = ['app.js', 'forecast.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
+const allScripts = ['app.js', 'forecast.js', 'forecast-budget-inputs.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
   .map(file => read('public/' + file)).join('\n');
 // The Deep Dive and Records pages were removed under #822. They were the only
 // readers of the keys below. The keys stay in data.json until the owner

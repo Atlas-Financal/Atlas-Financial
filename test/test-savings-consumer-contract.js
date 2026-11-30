@@ -209,7 +209,7 @@ const cases = [
   ['page HTML bytes', 'public/index.html', '<title>Household finances — payday plan</title>', '<title>Household finances  — payday plan</title>', /budget: page HTML/],
   // The export table and a module-scope binding are outside every function
   // definition: the residual pin covers them (Atlas 6552087494 item 5).
-  ['export table', 'public/forecast.js', '    recommendWeekly, recommend, incomeDeadline,', '    recommendWeekly, recommend, zzExportAlias: recommend, incomeDeadline,', /public\/forecast\.js: residual/],
+  ['export table (the registry public name list)', 'public/forecast.js', '    get recommend() { return recommend; },', '    get recommend() { return recommend; },\n    get zzExportAlias() { return recommend; },', /public\/forecast\.js: residual/],
   // A DOM-driven module the capture cannot execute is pinned whole, so an
   // edit inside its unexecuted painter is caught (pre-review F6).
   ['DOM-driven painter', 'public/budget-blend.js', "    card.classList.add('tile', 't-goals');", "    card.classList.add('tile', 't-goals', 'zz');", /public\/budget-blend\.js: module/],

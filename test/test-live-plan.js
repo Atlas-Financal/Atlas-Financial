@@ -1953,10 +1953,10 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   const extra = {
     fetchedAt: GLANCE_FETCHED_AT,
     tweaks: {
-      cashAt: '2026-08-31T17:55:00.000Z',
-      cardAt: '2026-08-31T17:55:00.000Z',
-      loanAt: '2026-08-31T17:55:00.000Z',
-      triangleAt: '2026-08-31T17:55:00.000Z',
+      cashAt: '2026-08-31T12:10:00.000Z',
+      cardAt: '2026-08-31T12:10:00.000Z',
+      loanAt: '2026-08-31T12:10:00.000Z',
+      triangleAt: '2026-08-31T12:10:00.000Z',
     },
   };
   const failExtra = {
