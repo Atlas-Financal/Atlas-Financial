@@ -1686,16 +1686,17 @@ function observeInput(opts) {
 
 // The plain observation (ledger-edit effects proof, simulator replay, period-close writers, the CLI). It judges the
 // reading by the one rule (`judgeReading`, #1718) and throws the incumbent refusal when nothing qualifies. The
-// period-close writers pass `closingDay`; a capture with a closing day takes the previous-day view only when it is
-// the close itself (`previousDayClosing`, #1776), so a correction keeps its incumbent refusal.
-function fromObservation(opts, { previousDayClosing = false } = {}) {
+// period-history captures say so (`periodCapture`): a capture takes the previous-day view only as the close itself
+// (`previousDayClosing` with its `closingDay`, #1776). A correction and an opening keep their incumbent refusal; how an
+// opening is dated from a previous-day balance is #1718 item 6, not this rule.
+function fromObservation(opts, { previousDayClosing = false, periodCapture = false } = {}) {
   const input = observeInput(opts);
   const report = O.observe({ ...input,
     ...(opts && Object.hasOwn(opts, 'provedPayerReceipts') ? { provedPayerReceipts: opts.provedPayerReceipts } : {}) });
   const judged = judgeReading(opts.data, opts.payload, opts.accountMap, report, {
     provedPayerReceipts: opts.provedPayerReceipts, postedBillReceipts: opts.priorPostedBillReceipts,
     identity: input.identity, closingDay: opts.closingDay,
-    previousDay: !opts.closingDay || previousDayClosing });
+    previousDay: periodCapture ? !!(previousDayClosing && opts.closingDay) : !opts.closingDay });
   if (judged.error) throw judged.error;
   const { cashEvidence, error, ...overlaid } = judged;
   return overlaid;
