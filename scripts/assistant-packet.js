@@ -1166,14 +1166,17 @@ function metadataBlock(data, opts, advice, settlement) {
   };
 }
 
-function facilityBalanceFields(row, balance) {
+function facilityBalanceFields(row, balance, creditUnavailable) {
   const posted = money(row.posted);
+  // A missing or mismatched stock cannot establish the usage or room derived
+  // from it. The limit and an independently observed pending amount still stand.
+  if (creditUnavailable || (balance && (posted === null || posted !== balance.amount
+      || !['calculated', 'estimated'].includes(balance.trust)))) {
+    return { posted: null, used: null, available: null, overLimit: null, utilizationPct: null,
+      trust: 'unknown', balanceAsOf: null };
+  }
   if (balance) {
-    // The date and trust belong to Credit's published stock, including when
-    // Forecast retained a previous reading. Never attach them to another amount.
-    if (posted === null || posted !== balance.amount || !['calculated', 'estimated'].includes(balance.trust)) {
-      return { posted: null, trust: 'unknown', balanceAsOf: null };
-    }
+    // The date and trust belong to Credit's stock, including a retained reading.
     const trust = row.balanceTrust === 'estimated' ? 'estimated' : balance.trust;
     return {
       posted, trust: row.pendingUnknown ? 'unknown' : trust, balanceAsOf: balance.asOf,
@@ -1211,12 +1214,11 @@ function currentBlock(data, asOf, advice, used, settlement) {
   const nextDue = events ? Forecast.nextDue(events, asOf) : null;
   const nextOut = events ? Forecast.nextPaymentOut(events, asOf) : null;
   const active = advice?.payPeriodViews?.find(view => view.timelineRole === 'current');
-  const creditLines = active?.stackSummary?.credit?.lines || [];
+  const creditLines = active?.stackSummary?.credit?.lines;
   const rows = used && Array.isArray(used.rows)
     ? used.rows.map(row => ({
       id: row.id,
       label: row.label,
-      ...facilityBalanceFields(row, creditLines.find(line => line.id === row.id)?.balance),
       pending: row.pendingUnknown ? null : money(row.pending),
       pendingUnknown: row.pendingUnknown === true,
       used: money(row.used),
@@ -1224,6 +1226,8 @@ function currentBlock(data, asOf, advice, used, settlement) {
       available: money(row.available),
       overLimit: row.overLimit === true,
       utilizationPct: row.pct == null ? null : round2(row.pct),
+      ...facilityBalanceFields(row, creditLines?.find(line => line.id === row.id)?.balance,
+        !creditLines && data.debts?.some(debt => debt?.id === row.id)),
     }))
     : null;
   const snapshot = data.debts

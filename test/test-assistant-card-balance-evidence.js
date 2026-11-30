@@ -6,8 +6,9 @@ const { buildPacket } = require('../scripts/assistant-packet');
 const { AS_OF, served } = require('./fixtures/budget-surface-data');
 
 // The invented card has 2,000 posted, no pending charges and a 5,000 limit.
-function facility({ date = AS_OF, retained = false, pendingUnknown = false, balance = 2000 } = {}) {
+function facility({ date = AS_OF, retained = false, pendingUnknown = false, balance = 2000, noCurrentView = false } = {}) {
   const data = served();
+  if (noCurrentView) data.plan.income = [];
   const card = data.debts[0];
   Object.assign(card, { balance, pendingUnknown });
   if (date) card.evidenceDate = date;
@@ -47,4 +48,13 @@ test('a missing posted amount cannot be given a calculated trust or a reading da
   assert.equal(row.posted, null);
   assert.ok(['unknown', 'unavailable'].includes(row.trust));
   assert.equal(row.balanceAsOf ?? null, null);
+});
+
+test('a missing current Credit view cannot certify a dated card balance', () => {
+  const row = facility({ noCurrentView: true });
+  assert.equal(row.trust, 'unknown');
+  assert.equal(row.posted, null);
+  assert.equal(row.balanceAsOf, null);
+  assert.equal(row.available, null);
+  assert.equal(row.overLimit, null);
 });
