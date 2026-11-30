@@ -858,6 +858,13 @@ function staleCardBalanceNote(staleBalances, debts) {
   return 'estimate — ' + rows.map(r => `${label(r.id)} balance ${r.balanceAsOf
     ? 'as of ' + fmtDateLong(r.balanceAsOf) : 'undated'}`).join('; ') + ', before this statement cycle';
 }
+// OD-045 (#1727 item 1): the consumer-debt series read from a card's last known
+// pending names that card and the pending's date. Plain words, no trust word.
+function carriedPendingNote(carriedPending, debts) {
+  const rows = (Array.isArray(carriedPending) ? carriedPending : []).filter(r => r && r.id && r.asOf);
+  const label = id => ((debts || []).find(x => x && x.id === id) || {}).label || id;
+  return rows.map(r => `${label(r.id)} pending as of ${fmtDateLong(r.asOf)}`).join('; ');
+}
 function staleUtilisationRows(util) {
   return ((util && util.rows) || []).filter(r => r && r.balanceTrust === 'estimated')
     .map(r => ({ id: r.id, balanceAsOf: r.balanceAsOf || null }));
@@ -7151,7 +7158,8 @@ function renderPlanSettlementUnavailable(d, reason) {
     if (opening && Array.isArray(opening.marks) && opening.marks[0]) {
       consumer = opening.marks[0].consumer;
     }
-    if (opening && opening.trust === 'estimated') consumerStaleNote = staleCardBalanceNote(opening.staleBalances, d.debts);
+    if (opening && opening.trust === 'estimated') consumerStaleNote = [staleCardBalanceNote(opening.staleBalances, d.debts),
+      carriedPendingNote(opening.carriedPending, d.debts)].filter(Boolean).join(' · ');
   } catch { consumer = null; }
   const helocTrend = snap.heloc ? HELOC_TREND[snap.heloc.id] : null;
   setHtml('snapshot-tiles', [
@@ -7342,7 +7350,8 @@ function renderPlan(d, periods, history) {
       extraFacilities: d.revolvingExtra }));
   // Every debt line below is walked from these balances: one shared note.
   const debtStaleNote = debtProj && debtProj.trust === 'estimated'
-    ? staleCardBalanceNote(debtProj.staleBalances, d.debts) : '';
+    ? [staleCardBalanceNote(debtProj.staleBalances, d.debts), carriedPendingNote(debtProj.carriedPending, d.debts)]
+      .filter(Boolean).join(' · ') : '';
 
   // The alternative assumptions, decided and evaluated by the engine. This page
   // used to build both: a funding source holding `available: Infinity` for "if

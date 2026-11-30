@@ -23042,6 +23042,9 @@
         id: x.id, label: x.label, secured: !!x.secured, rate: x.rate || 0,
         limit: x.limit, opening, balance: opening,
         postedBalance: x.balance, pending, pendingUnknown: unknownPending,
+        // OD-045 (#1727 item 1): the live overlay's date for a last known pending it still stands behind.
+        pendingCarriedAsOf: unknownPending && typeof x.pendingCarriedAsOf === 'string'
+          && /^\d{4}-\d{2}-\d{2}$/.test(x.pendingCarriedAsOf) ? x.pendingCarriedAsOf : null,
         interestByEvent: !!x.interestByEvent,
         // Every split read goes through the one resolver (never x.principalShare).
         shareFor: date => debtPrincipalShareFor(x, date),
@@ -23719,7 +23722,16 @@
     // published consumer-debt total is then unknown on every mark, the
     // pre-event day-zero opening included. The walk itself (schedule,
     // payments, every other published field) is unchanged.
-    if (state.some(s => !s.secured && s.pendingUnknown)) {
+    // OD-045 (#1727 item 1; lead ruling 7278152521): when every such card's
+    // last known pending still stands (the overlay dated it), the consumer
+    // total is the walk's own reading from that pending, estimated, with each
+    // card's date. Nothing else here changes: the card's balance, room and
+    // over-limit stay unknown, and known owed and the pay-down order never
+    // see the carried value.
+    const unknownCards = state.filter(s => !s.secured && s.pendingUnknown);
+    const carriedPending = unknownCards.length && unknownCards.every(s => s.pendingCarriedAsOf)
+      ? unknownCards.map(s => ({ id: s.id, asOf: s.pendingCarriedAsOf })) : [];
+    if (unknownCards.length) {
       // The same card's own balance is posted plus that unknown amount, and
       // its unpublished room (available null) is not $0 of room: the card's
       // balance and the revolving headroom are unknown on that mark, never
@@ -23746,7 +23758,7 @@
         // The cards whose unknown pending leaves the room unknown are named.
         const roomUnknownFrom = debts.filter(d => d && d.pendingUnknown && d.limit != null && d.available == null)
           .map(d => d.id);
-        return { ...mark, debts, consumer: null,
+        return { ...mark, debts, consumer: carriedPending.length ? mark.consumer : null,
           overLimitCount: mark.overLimitCount == null ? null
             : debts.filter(d => d && d.overLimit === true).length,
           ...(roomUnknown ? { headroom: null, headroomUnknownFrom: roomUnknownFrom } : {}) };
@@ -23766,6 +23778,8 @@
       // A walk from a stale card balance is an estimate (marks, headroom,
       // consumer totals, interest and crossings all start from it).
       ...(staleCardBalances.length ? { trust: 'estimated', staleBalances: staleCardBalances } : {}),
+      // The consumer series read from a last known pending (OD-045) is an estimate.
+      ...(carriedPending.length ? { trust: 'estimated', carriedPending } : {}),
       // A dated principal-share split that failed closed, or an estimated
       // term, is named; an estimated term lowers the walk's trust.
       ...(Object.keys(principalShareUnknownFrom).length
