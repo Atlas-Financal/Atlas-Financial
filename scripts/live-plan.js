@@ -617,6 +617,8 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
     }
   }
   const opening = Forecast.financialDate(historicalOpeningAsOf);
+  // #1849: a marker from any earlier evaluation is never carried; only this reading's proof stamps it below.
+  for (const debt of data.debts || []) if (debt) delete debt.balanceMatchProven;
   for (const debt of data.debts || []) {
     if (!debt || debt.statementCloseDay == null) continue;
     let date = overlayDate.has(debt.id) ? Forecast.financialDate(overlayDate.get(debt.id)) : null;
@@ -629,6 +631,9 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
       if (useMatch && match.exact) {
         const existing = Forecast.financialDate(debt.evidenceDate);
         if (!existing || match.date > existing) debt.evidenceDate = match.date;
+        // #1849 (LEAD 15 ruling on Revised A1): the proven date of this exact posted-balance MATCH, bound to the
+        // amount it proves. The card-period date gate accepts only this marker when the card has no overlay row.
+        debt.balanceMatchProven = { date: match.date, amount: debt.balance };
       }
     }
     // An undatable card balance is stale, never quietly current: Forecast
