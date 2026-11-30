@@ -14398,7 +14398,8 @@
         return [{ key, label, commitmentCost: { taggedSpend: commitmentCost.taggedSpend } }];
       });
       const cost = memberKeys.length === row.members?.length ? row.commitmentCost : null;
-      if (!cost?.taggedSpend && !memberDetails.length) return [];
+      // #1767: every visible item opens, tagged or not; an owner-paid row still needs its tagged tally.
+      if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
