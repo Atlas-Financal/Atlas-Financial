@@ -179,12 +179,12 @@ function computeContract(sources, roots) {
   };
 }
 
-// The route census excludes forecast.js (the selector's own definition is not
-// a page route); the source guard includes it.
+// The route census excludes forecast.js and the recommend module it loads (A3 step 6c): the selector's own definition and
+// Forecast's own period reads are not page routes. The source guard includes both.
 function loadSources(root, { includeForecast = false } = {}) {
   const out = {};
   for (const f of fs.readdirSync(path.join(root, 'public'))) {
-    if (f.endsWith('.js') && (includeForecast || f !== 'forecast.js')) out['public/' + f] = fs.readFileSync(path.join(root, 'public', f), 'utf8');
+    if (f.endsWith('.js') && (includeForecast || (f !== 'forecast.js' && f !== 'forecast-recommend.js'))) out['public/' + f] = fs.readFileSync(path.join(root, 'public', f), 'utf8');
   }
   return out;
 }

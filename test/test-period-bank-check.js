@@ -444,7 +444,7 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
     eq(block.accounts.map(row => Object.keys(row).sort()), [['balance', 'evidenceDate', 'id'], ['balance', 'evidenceDate', 'id']], '17: each row only balance, date and id');
     ok(!JSON.stringify(block).match(/payee|memo|note|tag|merchant|displayed/i), '17: no transaction text or id');
     // nothing renders it before the page PR
-    const pages = fs.readdirSync(path.join(__dirname, '../public')).filter(name => name.endsWith('.js') && name !== 'forecast.js');
+    const pages = fs.readdirSync(path.join(__dirname, '../public')).filter(name => name.endsWith('.js') && name !== 'forecast.js' && name !== 'forecast-recommend.js');
     ok(pages.every(name => !/bankCheck|periodBankBalances/.test(fs.readFileSync(path.join(__dirname, '../public', name), 'utf8'))), '17: no page script reads the bank check or the saved block');
     console.log(`PASS period bank check: ${checks} checks`);
   }).catch(error => { console.error(error); process.exit(1); });
