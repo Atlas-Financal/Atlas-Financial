@@ -60,9 +60,6 @@ const FORECAST_NON_AUTHORITY = new Set([
   'EPSILON',
   'STEP',
   'startingCashAmount',
-  // The Paid / Not paid word on a bill row: its own comment in forecast-page-publication.js says "Presentation only:
-  // no settlement, reserve or figure reads it". Published by direct assignment, which the guard first read in #1921.
-  'billPaidState',
   'postedHouseholdChequingCash',
   'resolveFundingSources',
   'resolveActions',
@@ -182,9 +179,18 @@ const directAssignment = forecastCoverageProblems(
 ok(directAssignment.includes('newDirectAuthority'),
   'a new export put on Forecast by direct assignment without an authority row makes the guard fail',
   directAssignment.join(', '));
-const classifiedDirect = forecastExportsFrom(forecastSource) || [];
-ok(classifiedDirect.includes('billPaidState') && FORECAST_NON_AUTHORITY.has('billPaidState'),
-  'the existing direct assignment (billPaidState) is read and carries its explicit non-authority classification');
+// billPaidState is published by direct assignment and feeds bill history's paidConfirmed and the bill sheet's amount
+// rule, so it is a bill authority export, not a presentation helper (review of #1924): it is read, it is NOT exempt,
+// and it is recorded in the incumbent table under the existing bill authority.
+const directExports = forecastExportsFrom(forecastSource) || [];
+ok(directExports.includes('billPaidState') && !FORECAST_NON_AUTHORITY.has('billPaidState')
+  && /Forecast\.billPaidState\b/.test(incumbentTable),
+  'the existing direct assignment (billPaidState) is read, is not exempted, and is named in the incumbent authority table');
+const withoutBillPaidState = forecastCoverageProblems(forecastSource,
+  incumbentTable.replace(/Forecast\.billPaidState\b/g, 'Forecast.REMOVED_billPaidState'));
+ok(withoutBillPaidState.includes('billPaidState'),
+  'removing the billPaidState row from the incumbent table makes the guard fail',
+  withoutBillPaidState.join(', '));
 const futureModule = forecastCoverageProblems(forecastSource, incumbentTable,
   () => [...defaultModuleFiles(), 'forecast-zz-future.js'],
   file => (file === 'forecast-zz-future.js'
