@@ -65,20 +65,26 @@ const FORECAST_NON_AUTHORITY = new Set([
   'resolveActions',
 ]);
 
+// Forecast's public object is assembled from the module registry (A3 step 6a):
+// the names public/forecast.js registers as public, plus the names each module
+// declares in its own `factory.publicExports` line.
+const MODULES_WITH_PUBLIC_EXPORTS = ['forecast-bills.js', 'forecast-savings.js', 'forecast-page-publication.js', 'forecast-budget-inputs.js'];
 function forecastExportsFrom(source) {
-  const block = /const Forecast\s*=\s*\{([\s\S]*?)\};\s*if \(typeof module/.exec(source);
-  if (!block) return null;
-  return block[1]
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '')
-    .split(',')
-    .map(x => x.trim())
-    .filter(Boolean)
-    .map(x => {
-      const m = /^([A-Za-z_$][A-Za-z0-9_$]*)/.exec(x);
-      return m ? m[1] : null;
-    })
-    .filter(Boolean);
+  // The public block is the registry.provide({...}, { public: true }) call; the
+  // internal block before it is shared with the modules only.
+  const closing = source.indexOf('}, { public: true });');
+  const opening = closing < 0 ? -1 : source.lastIndexOf('registry.provide({', closing);
+  if (opening < 0) return null;
+  const block = [null, source.slice(opening + 'registry.provide({'.length, closing)];
+  const names = [];
+  const getter = /^\s*get ([A-Za-z_$][A-Za-z0-9_$]*)\(\)/gm;
+  for (let m; (m = getter.exec(block[1])); ) names.push(m[1]);
+  for (const file of MODULES_WITH_PUBLIC_EXPORTS) {
+    const decl = /factory\.publicExports = \[([^\]]*)\]/.exec(fs.readFileSync(path.join(__dirname, '..', 'public', file), 'utf8'));
+    if (!decl) return null;
+    for (const m of decl[1].matchAll(/'([A-Za-z_$][A-Za-z0-9_$]*)'/g)) names.push(m[1]);
+  }
+  return names;
 }
 
 function forecastCoverageProblems(source, table) {
@@ -121,8 +127,8 @@ ok(missingRowProblems.includes('recommend'),
   'removing an incumbent Forecast row makes the guard fail',
   missingRowProblems.join(', '));
 
-const withNewExport = forecastSource.replace(/const Forecast\s*=\s*\{/,
-  'const Forecast = { newFinancialAuthority,');
+const withNewExport = forecastSource.replace('}, { public: true });',
+  '  get newFinancialAuthority() { return newFinancialAuthority; },\n  }, { public: true });');
 const newExportProblems = forecastCoverageProblems(withNewExport, incumbentTable);
 ok(newExportProblems.includes('newFinancialAuthority'),
   'adding a new Forecast export without an authority row makes the guard fail',

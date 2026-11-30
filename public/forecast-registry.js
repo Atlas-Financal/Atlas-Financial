@@ -17,30 +17,30 @@
   else root.ForecastRegistry = factory();
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRegistryModule() {
   function createRegistry() {
-    const entries = new Map();
+    const entries = Object.create(null);
     const publicNames = [];
 
     // Register each own property of `source` by name. An accessor stays lazy
     // (its getter runs on every lookup); a data property is read on lookup.
     function provide(source, options) {
       for (const name of Object.keys(source)) {
-        if (entries.has(name)) throw new Error('Forecast registry: "' + name + '" is already registered');
+        if (name in entries) throw new Error('Forecast registry: "' + name + '" is already registered');
         const descriptor = Object.getOwnPropertyDescriptor(source, name);
-        entries.set(name, descriptor.get ? () => descriptor.get.call(source) : () => source[name]);
+        entries[name] = descriptor.get ? () => descriptor.get.call(source) : () => source[name];
         if (options && options.public === true) publicNames.push(name);
       }
     }
 
     function read(name) {
-      if (!entries.has(name)) throw new Error('Forecast registry: nothing is registered as "' + name + '"');
-      return entries.get(name)();
+      if (!(name in entries)) throw new Error('Forecast registry: nothing is registered as "' + name + '"');
+      return entries[name]();
     }
 
     // What a module factory destructures. Symbol keys (inspection, coercion)
     // are not names and read as undefined.
     const lookup = new Proxy(Object.create(null), {
       get(target, name) { return typeof name === 'string' ? read(name) : undefined; },
-      has(target, name) { return typeof name === 'string' && entries.has(name); },
+      has(target, name) { return typeof name === 'string' && name in entries; },
     });
 
     // Run a module factory against the registry, then register what it

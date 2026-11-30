@@ -329,6 +329,8 @@ console.log('\n=== 7. the published plan reconciles ===');
 console.log('\n=== 8. mutation: breaking the engine breaks the answer ===');
 const { readForecastSource } = require('./lib/engine-source');
 const FORECAST_SRC = sourceText(readForecastSource());
+// The Budget input adapters moved to their own module (A3 step 6a); the page-contract greps read them there.
+const BUDGET_INPUTS_SRC = sourceText(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'forecast-budget-inputs.js'), 'utf8'));
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);
@@ -447,7 +449,7 @@ console.log('\n=== 9. the page and the snapshot divide nothing ===');
   // Finish-line audit finding 12: through the shared builder, which takes the
   // on-screen weekly figure and the recommendation from the advice.
   ok(/Forecast\.budgetBreakdownInputs\(d, advice, \{ knobs: state, weekly, asOf \}\)/.test(planSrc)
-      && /weeklyCap: opts\.weekly,/.test(FORECAST_SRC) && /recommendedWeekly: advice && advice\.weekly,/.test(FORECAST_SRC),
+      && /weeklyCap: opts\.weekly,/.test(BUDGET_INPUTS_SRC) && /recommendedWeekly: advice && advice\.weekly,/.test(BUDGET_INPUTS_SRC),
     'and the page tells the engine which cap is on screen');
   ok(/cap\.hasDiscretionaryRoom/.test(planSrc),
     'the discretionary-room verdict is read, not decided');
