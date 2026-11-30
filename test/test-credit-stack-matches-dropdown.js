@@ -1,28 +1,10 @@
 'use strict';
-/* BUILD 7: the Credit stack and the income stack's Credit dropdown agree, current and completed pay periods alike.
- * Owner decisions: OD-052 (Dale, 2026-11-25: the Credit head reads "[total paid back]/[sum of the card targets]") and
- * OD-057 (the waterfall's Credit line reads the total still to pay back over the Credit deduction; the dropdown keeps its
- * caption and each card's Still to pay back). Every figure comes from Forecast's one card publication for the view
- * (stackSummary.credit and stackSummary.creditBreakdown); the page adds nothing up.
- *
- * Through the real Stack shell, Credit card and waterfall (no stub), on invented worlds:
- *   1. A completed pay period: a 25.00 minimum paid 20.00. The Credit stack reads +$20 / $25, the dropdown prints the
- *      5.00 Forecast published (main fell back to the full 25.00 minimum), and the Credit line reads $5 / $25: the
- *      historical cash deduction (the minimum) is kept.
- *   2. A current pay period (the invented card week): Travel 100 paid of 236, Cash Back 250 paid of 114.20 (overpaid).
- *      The head reads $350 / $350, plain (Cash Back's overpayment never covers Travel's shortfall); the dropdown 136 and 0;
- *      the Credit line $136 / $6 (the deduction is unchanged).
- *   3. A card over its limit (the invented card-coverage world): target 200.00, Credit line $200 / $165.
- *   3b. The dropdown is unchanged on a current period: main's renderer prints it byte for byte.
- *   4. In every case, per card and in total, read from the rendered page: dropdown = tile target − tile paid back
- *      (floored at 0); the Credit line's first figure = Σ the dropdown rows; the head = Σ tile paid back / Σ tile target over
- *      the cards with something to pay back; a card with nothing to pay back has no dropdown row and adds nothing.
- *   5. Mutants: the completed-period minimum fallback restored, the head restored to the minimums, the head summed over
- *      every card (a quiet card with no payment evidence then blanks it), and the Credit line reading the deduction twice.
- *
- * Invented data only; every expected figure is worked by hand. `node test/test-credit-stack-matches-dropdown.js`
+/* Credit and the income waterfall consume one Forecast publication. OD-052
+ * supplies Paid back and the target. The waterfall keeps its cash deduction
+ * on the right and its dropdown names the known minimum and remainder.
+ * All fixtures and expectations use invented figures.
  */
-const { CORE_ENGINE_PATHS, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -86,11 +68,11 @@ function read2(card, wf) {
     drop.set(m[1], amount == null ? null : dollars(amount));
   }
   const line = (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(wf) || [''])[0];
-  const lineStill = (/data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount">([^<]*)</.exec(line) || [])[1];
+  const linePaid = (/data-source="stackSummary\.credit\.totals\.paidBack\.amount">([^<]*)</.exec(line) || [])[1];
   const lineCredit = (/data-source="stackSummary\.surplus\.terms\.credit">([^<]*)</.exec(line) || [])[1];
   return { card, wf, head: text(headHtml), headPaid: headPaid === '—' ? null : dollars(headPaid), headTarget: dollars(headTarget),
     headGreen: /data-stack-credit-total><span class="stack-credit-x is-good"/.test(card), tiles, drop,
-    caption: /Still to pay back on each card/.test(wf), line: text(line), lineStill: dollars(lineStill), lineCredit: dollars(lineCredit) };
+    caption: /Paid back \/ Target/.test(wf), line: text(line), linePaid: dollars(linePaid), lineCredit: dollars(lineCredit) };
 }
 // Section 4's agreement, read from the rendered page only (whole dollars, as printed).
 function agree(p, label) {
@@ -100,8 +82,7 @@ function agree(p, label) {
       `${label}: ${id}'s dropdown row is its tile's target − paid back`, JSON.stringify([t, p.drop.get(id)]));
   }
   for (const [id, t] of p.tiles) if (t.target === 0) ok(!p.drop.has(id), `${label}: ${id} has nothing to pay back, so no dropdown row`);
-  const dropSum = [...p.drop.values()].reduce((s, v) => s + v, 0);
-  ok(p.lineStill === dropSum, `${label}: the Credit line's still to pay back is Σ the dropdown rows`, JSON.stringify([p.lineStill, [...p.drop]]));
+  ok(p.linePaid === p.headPaid, `${label}: the waterfall and Credit heading show the same repayment total`, p.line);
   ok(p.headPaid === open.reduce((s, [, t]) => s + t.paid, 0) && p.headTarget === open.reduce((s, [, t]) => s + t.target, 0),
     `${label}: the head is Σ tile paid back / Σ tile target over the cards with something to pay back`, p.head);
 }
@@ -126,7 +107,9 @@ console.log('1. A completed pay period: the dropdown prints the remainder Foreca
   const p = completed();
   ok(p.tiles.get('travelvisa').paid === 20 && p.tiles.get('travelvisa').target === 25, 'the card row reads +$20 / $25', JSON.stringify(p.tiles.get('travelvisa')));
   ok(p.caption && p.drop.get('travelvisa') === 5 && p.drop.size === 1, 'the dropdown keeps its caption and prints the card\'s 5.00 (25.00 − 20.00), not the 25.00 minimum', JSON.stringify([...p.drop]));
-  ok(p.line === '− Credit $5 / $25' && p.lineCredit === 25, 'the Credit line reads $5 / $25: still to pay back over the historical cash deduction, the minimum', p.line);
+  ok(p.line === '− Credit $20 / $25' && p.lineCredit === 25, 'the Credit line reads $20 / $25: paid back over the historical cash deduction, the minimum', p.line);
+  ok(/\$20\s*\/\s*(?:≥ )?\$25\s+Minimum \$25\s+Left (?:≥ )?\$5/.test(text(p.wf)),
+    'the completed dropdown shows paid, target, minimum and left together', text(p.wf));
   ok(p.head === '$20 / $25' && !p.headGreen, 'the head reads $20 / $25, plain (the target is not paid back)', p.head);
   ok(v.stackSummary.surplus.terms.credit === 25, 'the Surplus still takes the 25.00 minimum for that period (unchanged)');
   agree(p, 'completed');
@@ -142,7 +125,7 @@ const current = (F = real, sources = read) => {
   const rec = F.recommend(...wkArgs);
   return page(sources, rec, wkWorld, rec.payPeriodViews.find(v => v.role === 'active').start);
 };
-console.log('2. A current pay period: the head is Σ paid back / Σ target; the Credit line is still to pay back / the deduction');
+console.log('2. A current pay period: the head is Σ paid back / Σ target; the Credit line is paid back / the deduction');
 {
   const rec = real.recommend(...wkArgs);
   const v = rec.payPeriodViews.find(p => p.role === 'active');
@@ -150,13 +133,13 @@ console.log('2. A current pay period: the head is Σ paid back / Σ target; the 
   ok(Math.round(t.paidBack.amount * 100) === 35000 && Math.round(t.target.amount * 100) === 35020 && t.targetCovered.value === false,
     'Forecast publishes paid back 350.00 over targets 350.20, not covered (Travel is short)', JSON.stringify([t.paidBack, t.target, t.targetCovered]));
   ok(v.stackSummary.creditBreakdown.basis === 'targets' && Math.round(v.stackSummary.creditBreakdown.stillToPayBack.amount * 100) === 13600,
-    'the Credit line\'s still to pay back is 136.00 + 0, on the targets basis', JSON.stringify(v.stackSummary.creditBreakdown.stillToPayBack));
+    'the published remainder is 136.00 + 0, on the targets basis', JSON.stringify(v.stackSummary.creditBreakdown.stillToPayBack));
   const p = current();
   ok(p.head === '$350 / $350' && !p.headGreen, 'the head reads $350 / $350 and stays plain: Cash Back\'s overpayment never covers Travel', p.head);
   ok(p.tiles.get('travelvisa').paid === 100 && p.tiles.get('travelvisa').target === 236 && p.tiles.get('cashback').paid === 250 && p.tiles.get('cashback').target === 114,
     'the rows read +$100 / $236 and +$250 / $114', JSON.stringify([...p.tiles]));
   ok(p.drop.get('travelvisa') === 136 && p.drop.get('cashback') === 0 && p.drop.size === 2 && p.caption, 'the dropdown: its caption, Travel 136 and Cash Back 0', JSON.stringify([...p.drop]));
-  ok(p.line === '− Credit $136 / $6' && p.lineCredit === 6, 'the Credit line reads $136 / $6 (the deduction unchanged)', p.line);
+  ok(p.line === '− Credit $350 / $6' && p.lineCredit === 6, 'the Credit line reads $350 / $6 (the deduction unchanged)', p.line);
   agree(p, 'current');
 }
 
@@ -175,25 +158,9 @@ console.log('3. A card over its limit');
   const m = v.stackSummary.credit.lines.find(l => l.id === 'mbna');
   ok(Math.round(m.target.amount * 100) === 20000 && m.target.overLimitBy === 200, 'the over-limit card\'s target is its 200.00 over the limit', JSON.stringify(m.target));
   const p = page(read, rec, { debts: o.debts, asOf: w.asOf, plan: o.plan }, v.start);
-  ok(p.drop.get('mbna') === 200 && p.line === '− Credit $200 / $165' && p.headTarget === 200,
-    'the dropdown prints 200, the Credit line $200 / $165, and the head\'s target is 200', JSON.stringify([[...p.drop], p.line, p.head]));
+  ok(p.drop.get('mbna') === 200 && p.line === '− Credit $0 / $165' && p.headTarget === 200,
+    'the dropdown prints 200, the Credit line $0 / $165, and the head\'s target is 200', JSON.stringify([[...p.drop], p.line, p.head]));
   agree(p, 'over limit');
-}
-
-// The dropdown itself is unchanged on a current period (OD-057: "Leave the still to pay back descriptor in the credit card
-// drop down"): main's waterfall renderer (before this change) and this one print byte-identical dropdowns from the same
-// publication. Only the Credit line's own figure changed.
-console.log('3b. The dropdown is unchanged: main\'s waterfall renderer prints the same dropdown on current periods');
-{
-  const cp = require('node:child_process');
-  const MAIN = 'baad05d87a3c02a5ab50cd838ab76ef85860ca7d'; // main before this change
-  const mainWaterfall = cp.execFileSync('git', ['show', MAIN + ':public/stack-waterfall.js'], { cwd: ROOT, encoding: 'utf8' });
-  const onMain = file => (file === 'public/stack-waterfall.js' ? mainWaterfall : read(file));
-  const dropdown = html => (/<ul class="wf-cards"[^>]*>[\s\S]*?<\/ul><\/li>/.exec(html) || [''])[0];
-  const now = current(), then = current(real, onMain);
-  ok(dropdown(now.wf) !== '' && dropdown(now.wf) === dropdown(then.wf) && /Still to pay back on each card/.test(dropdown(now.wf)),
-    'the card week\'s dropdown (caption, rows, ✓) is byte-identical to main\'s renderer');
-  ok(then.line === '− Credit $6' && now.line === '− Credit $136 / $6', 'only the Credit line changed: main printed $6, now $136 / $6', JSON.stringify([then.line, now.line]));
 }
 
 console.log('4. A card with nothing to pay back and no payment evidence does not blank the head');
@@ -207,12 +174,6 @@ console.log('4. A card with nothing to pay back and no payment evidence does not
 
 console.log('5. Mutants: each must fail a check above');
 {
-  const publicationPath = 'public/' + PAGE_PUBLICATION_SCRIPT;
-  const fsrc = read(publicationPath);
-  const fallback = fsrc.replace('    if (!entry || !entry.credit) return null;', '    if (!entry || !entry.credit || !entry.adjusts) return null;');
-  const fb = completed(engine(file => (file === publicationPath ? fallback : read(file))));
-  ok(fallback !== fsrc && fb.drop.get('travelvisa') === 25 && fb.line === '− Credit $25',
-    'MUTANT: the completed-period minimum fallback restored prints 25 in the dropdown (the defect), which section 1 rejects', JSON.stringify([[...fb.drop], fb.line]));
   const csrc = read('public/stack-credit.js');
   const overMinimums = csrc.replace("const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;", 'const pb = t.minimumsPaid;')
     .replace("const tg = t.target && typeof t.target === 'object' ? t.target : null;", 'const tg = t.minimumsDue;');
@@ -224,7 +185,7 @@ console.log('5. Mutants: each must fail a check above');
   const el = completed(engine(file => (file === 'public/forecast-card-period.js' ? everyLine : read(file))));
   ok(everyLine !== msrc && el.headPaid === null, 'MUTANT: a head summed over every card is blanked by the quiet HELOC, which section 4 rejects', el.head);
   const wsrc = read('public/stack-waterfall.js');
-  const twice = wsrc.replace("const STILL_SOURCE = 'stackSummary.creditBreakdown.stillToPayBack.amount';", "const STILL_SOURCE = 'stackSummary.creditBreakdown.total';");
+  const twice = wsrc.replace("const paid = readPath(view, PAID_SOURCE);", "const paid = { amount: readPath(view, LINE_SOURCES.credit) };");
   const tw = current(real, file => (file === 'public/stack-waterfall.js' ? twice : read(file)));
   ok(twice !== wsrc && tw.line === '− Credit $6 / $6', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
 }
@@ -241,11 +202,13 @@ console.log('6. Review observations on 8125066b: a withheld deduction, and a rev
   const view = { start: '2031-03-01', end: '2031-03-14', role: 'active',
     stackSummary: { income: {}, bills: { other: 0, mortgage: 0, cardMinimums: [], trust: 'calculated' },
       surplus: { amount: null, terms: null, trust: 'unavailable', projected: false, reason: 'invented' },
+      credit: { totals: { paidBack: { amount: 20, trust: 'calculated' } } },
       creditBreakdown: { basis: 'targets', rows: [{ debtId: 'travelvisa', amount: 92, trust: 'estimated' }],
         stillToPayBack: { amount: 92, trust: 'estimated' }, total: 0, trust: 'estimated' } } };
   const html = c.StackWaterfall.html({ data: { debts: [] }, recommendation: { payPeriodViews: [view] }, selectedPeriodKey: view.start }, { creditOpen: true });
   const line = (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [''])[0].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  ok(line === '− Credit $92 / —', 'a withheld deduction reads $92 / —, not a dangling slash', line);
+  ok(line === '− Credit $20 / —', 'a withheld deduction reads $20 / —, not a dangling slash', line);
+  ok(/Left\s+\$92/.test(text(html)), 'a saved breakdown row without a card line identifies the amount left', text(html));
   // An unidentified return withholds the head's paid side even when no line has anything to pay back, as minimumsPaid does.
   const cp =(() => { const c2 = { console }; c2.window = c2; vm.createContext(c2); vm.runInContext(read('public/forecast-card-period.js'), c2); return c2.ForecastCardPeriod; })();
   const zero = { amount: 0, trust: 'calculated', reasons: [] };

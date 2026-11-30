@@ -105,8 +105,8 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
     && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
   const p = page(one.rec, one.data, v1.start);
   ok(p.head === '$105 / $89' && p.green, 'the page head reads $105 / $89, green (every target paid back)', p.head);
-  ok(p.line === '− Credit $0 / $9' && p.row('travelvisa') === 0 && /Still to pay back on each card/.test(p.wf),
-    'the page Credit line reads $0 / $9 and the dropdown row $0, under its caption', p.line);
+  ok(p.line === '− Credit $105 / $9' && p.row('travelvisa') === 0 && /Paid back \/ Target/.test(p.wf),
+    'the page Credit line reads $105 / $9 and the dropdown row $0, under its caption', p.line);
 }
 
 console.log('2. A real Budget offset, reconciled independently against the deduction and the Surplus');
@@ -158,8 +158,8 @@ console.log('3. A completed period beside a retained current-period reading');
       && cents(v.stackSummary.surplus.terms.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
-    ok(p.row('travelvisa') === 5 && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $5 / $25' && p.head === '$20 / $25',
-      `${label}: the page prints the 5 remainder (not the 25 minimum), the Credit line $5 / $25 and the head $20 / $25`, p.line);
+    ok(p.row('travelvisa') === 5 && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '$20 / $25',
+      `${label}: the page prints the 5 remainder (not the 25 minimum), the Credit line $20 / $25 and the head $20 / $25`, p.line);
   }
   // Control: the retained reading did reach the current view, so the completed view's refusal is not vacuous.
   const cur = withHeld.rec.payPeriodViews.find(v => v.role === 'active');
