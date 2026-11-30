@@ -4513,6 +4513,19 @@ function postedHistoryDaysForCarriedSettlement(opts) {
   if (priorCycleStart && priorCycleStart < ordinaryStart) {
     if (!earliest || priorCycleStart < earliest) earliest = priorCycleStart;
   }
+  // #1801 (OD-061/062): a savings item's tally carries across pay periods, so
+  // the read reaches back to each active link's start. Forecast counts a link
+  // only when the read starts on or before it. A link is active until its
+  // item leaves the card (two weeks after its date) or its window ends,
+  // whichever is later. The cap below still bounds the read.
+  const savingsLinks = Array.isArray(opts && opts.savingsLinks) ? opts.savingsLinks : [];
+  for (const link of savingsLinks) {
+    if (!link || !parseIsoDate(link.effectiveFrom) || !parseIsoDate(link.effectiveThrough)
+      || !parseIsoDate(link.occurrenceDate) || link.effectiveThrough < link.effectiveFrom) continue;
+    const shown = link.effectiveThrough >= asOf || calendarDaysBetween(link.occurrenceDate, asOf) <= 14;
+    if (link.effectiveFrom > asOf || !shown || link.effectiveFrom >= ordinaryStart) continue;
+    if (!earliest || link.effectiveFrom < earliest) earliest = link.effectiveFrom;
+  }
   const coverageOpening = plan.cardPurchaseCoverage && plan.cardPurchaseCoverage.opening;
   if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)
     && coverageOpening.asOf < ordinaryStart && (!earliest || coverageOpening.asOf < earliest)) {
@@ -7590,6 +7603,7 @@ async function run(argv) {
       plan: data.plan,
       debts: data.debts,
       identity,
+      savingsLinks: accountMap && accountMap.savingsLinks && accountMap.savingsLinks.links,
     });
   }
   let payload;
