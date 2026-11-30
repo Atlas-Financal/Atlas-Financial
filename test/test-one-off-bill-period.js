@@ -282,15 +282,15 @@ function checkScheduledDueReaders() {
       const before = src.slice(0, at);
       const fns = [...before.matchAll(/function\s+([A-Za-z0-9_$]+)\s*\(/g)];
       const name = fns.length ? fns[fns.length - 1][1] : '(top level)';
-      const write = file === 'public/forecast.js' && name === 'calendarBillSections'
+      const write = file === 'public/forecast-bills.js' && name === 'calendarBillSections'
         && /row\.$/.test(before) && /^scheduledDue = scheduleDate;/.test(src.slice(at));
       if (!write && !(ALLOWED[file] || []).includes(name)) offenders.push(`${file}:${before.split('\n').length} in ${name}`);
       at = src.indexOf('scheduledDue', at + 1);
     }
   }
   ok(offenders.length === 0, 'Forecast writes scheduledDue once and nothing but the printers reads it', offenders.join(', '));
-  const { readForecastSource } = require('./lib/engine-source');
-  const forecast = readForecastSource().replace(/^\s*\/\/.*$/gm, '');
+  const { readForecastBillsSource } = require('./lib/engine-source');
+  const forecast = readForecastBillsSource().replace(/^\s*\/\/.*$/gm, '');
   ok(forecast.split('row.scheduledDue = scheduleDate;').length - 1 === 1, 'positive control: the one write is there',
     String(forecast.split('row.scheduledDue = scheduleDate;').length - 1));
 }

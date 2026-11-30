@@ -3,11 +3,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
-const { PAGE_PUBLICATION_SCRIPT } = require('./engine-scripts');
+const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT } = require('./engine-scripts');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
 const PAGE_PUBLICATION_SOURCE = path.join(ROOT, 'public', PAGE_PUBLICATION_SCRIPT);
+const FORECAST_BILLS_SOURCE = path.join(ROOT, 'public', FORECAST_BILLS_SCRIPT);
 const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js');
 const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
 const PROVIDER_OBSERVE_INCOME_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-income.js');
@@ -23,6 +24,10 @@ function readForecastSource(file = FORECAST_SOURCE) {
 }
 
 function readForecastPagePublicationSource(file = PAGE_PUBLICATION_SOURCE) {
+  return readEngineSource(file);
+}
+
+function readForecastBillsSource(file = FORECAST_BILLS_SOURCE) {
   return readEngineSource(file);
 }
 
@@ -53,17 +58,27 @@ function exposeForecastPageProbe(sources, name) {
     '  const {\n    billPaidState,', '  const {\n    ' + name + ', billPaidState,', 'probe factory binding');
 }
 
+function compileForecastProbeModule(source, filename, parent) {
+  const probe = new Module(filename, parent);
+  probe.filename = filename;
+  probe.paths = Module._nodeModulePaths(path.dirname(filename));
+  probe._compile(source, filename);
+  return probe.exports;
+}
+
 function compileForecastPageProbe(sources, parent, name) {
-  const publication = new Module(PAGE_PUBLICATION_SOURCE, parent);
-  publication.filename = PAGE_PUBLICATION_SOURCE;
-  publication.paths = Module._nodeModulePaths(path.dirname(PAGE_PUBLICATION_SOURCE));
-  publication._compile(sources.publication, PAGE_PUBLICATION_SOURCE);
+  const modules = new Map([
+    ['./forecast-page-publication', compileForecastProbeModule(sources.publication, PAGE_PUBLICATION_SOURCE, parent)],
+  ]);
+  if (sources.bills !== undefined) {
+    modules.set('./forecast-bills', compileForecastProbeModule(sources.bills, FORECAST_BILLS_SOURCE, parent));
+  }
 
   const forecast = new Module(FORECAST_SOURCE, parent);
   forecast.filename = FORECAST_SOURCE;
   forecast.paths = Module._nodeModulePaths(path.dirname(FORECAST_SOURCE));
   const shippedRequire = forecast.require.bind(forecast);
-  forecast.require = id => id === './forecast-page-publication' ? publication.exports : shippedRequire(id);
+  forecast.require = id => modules.has(id) ? modules.get(id) : shippedRequire(id);
   forecast._compile(sources.forecast, FORECAST_SOURCE.replace(/\.js$/, '-' + name + '.js'));
   return forecast.exports;
 }
@@ -80,6 +95,7 @@ function readProviderObserveSources() {
 }
 
 module.exports = {
-  readForecastSource, readForecastPagePublicationSource, readForecastPageProbe, replaceForecastPageProbeSource,
+  readForecastSource, readForecastPagePublicationSource, readForecastBillsSource,
+  readForecastPageProbe, replaceForecastPageProbeSource,
   exposeForecastPageProbe, compileForecastPageProbe, readProviderObserveSource, readProviderObserveSources,
 };

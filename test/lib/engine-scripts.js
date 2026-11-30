@@ -8,14 +8,17 @@ const vm = require('node:vm');
 const CARD_PERIOD_SCRIPT = 'forecast-card-period.js';
 const CARD_PURCHASE_MATCHING_SCRIPT = 'forecast-card-purchase-matching.js';
 const PAGE_PUBLICATION_SCRIPT = 'forecast-page-publication.js';
+const FORECAST_BILLS_SCRIPT = 'forecast-bills.js';
 const FORECAST_SCRIPT = 'forecast.js';
 const CHEQUING_SCRIPT = 'forecast-chequing.js';
-const coreScripts = [CARD_PERIOD_SCRIPT, CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT, FORECAST_SCRIPT];
+const coreScripts = [
+  CARD_PERIOD_SCRIPT, CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SCRIPT,
+];
 const ENGINE_SCRIPTS = Object.freeze([...coreScripts, CHEQUING_SCRIPT]);
 const CORE_ENGINE_PATHS = Object.freeze(coreScripts.map(file => 'public/' + file));
 const CORE_ENGINE_PATHS_BEFORE_MATCHER = Object.freeze([CARD_PERIOD_SCRIPT, FORECAST_SCRIPT].map(file => 'public/' + file));
 const ENGINE_PATHS = Object.freeze(ENGINE_SCRIPTS.map(file => 'public/' + file));
-const PROBE_DEPENDENCIES = [CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT];
+const PROBE_DEPENDENCIES = [CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT];
 
 // Source probes load the extracted factories in the same realm and retain
 // their own Forecast text, mutations and VM options.
@@ -33,6 +36,7 @@ module.exports = {
   CARD_PERIOD_SCRIPT,
   CARD_PURCHASE_MATCHING_SCRIPT,
   PAGE_PUBLICATION_SCRIPT,
+  FORECAST_BILLS_SCRIPT,
   FORECAST_SCRIPT,
   CHEQUING_SCRIPT,
   ENGINE_SCRIPTS,

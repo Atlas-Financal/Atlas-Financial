@@ -40,16 +40,12 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail !== '' ? ' — ' + detail : ''}`);
 };
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
-const SOURCE = readForecastSource();
-function compile(text, name) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(text, FILE.replace(/\.js$/, '-' + name + '.js'));
-  return mod.exports;
-}
+const {
+  readForecastPageProbe, readForecastBillsSource, compileForecastPageProbe, readProviderObserveSource,
+} = require('./lib/engine-source');
+const SOURCE = readForecastPageProbe();
+const BILLS_SOURCE = readForecastBillsSource();
+const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 const swap = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
@@ -191,11 +187,17 @@ console.log('5. Controls: no tie, no change');
 
 console.log('6. Mutants');
 {
-  const exactOnly = compile(swap(SOURCE, "(link.verified || (link.tied && row.kind === 'bill' && row.cardPaid !== true))", 'link.verified', 'verified'), 'exact-only');
+  const exactOnly = compile({
+    ...SOURCE,
+    forecast: swap(SOURCE.forecast, "(link.verified || (link.tied && row.kind === 'bill' && row.cardPaid !== true))", 'link.verified', 'verified'),
+  }, 'exact-only');
   const m1 = october(run([pay('2026-10-12', 84, tied)], {}, exactOnly));
   ok(!(m1.evidence === 'posted-verified' && m1.counted === 84), 'MUTANT (exact-amount-only restored): the tied 84 is unpaid at the plan again, which section 2 rejects',
     JSON.stringify([m1.evidence, m1.counted]));
-  const d2 = compile(swap(SOURCE, '    if (ordinaryBillPaidTie(event, observed)) return null;\n', '', 'd2'), 'd2-remainder');
+  const d2 = compile({
+    ...SOURCE,
+    bills: swap(BILLS_SOURCE, '    if (ordinaryBillPaidTie(event, observed)) return null;\n', '', 'd2'),
+  }, 'd2-remainder');
   const m2 = october(run([pay('2026-10-12', 40, tied)], { fixed: true }, d2));
   ok(m2.row.partlyPaidRemainder === true && m2.remaining === 50, 'MUTANT (D2 remainder restored for a tied bill): 50 remains again, which section 3 rejects',
     JSON.stringify([m2.row.partlyPaidRemainder, m2.remaining]));
