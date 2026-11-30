@@ -6,7 +6,7 @@
  *
  * `node test/test-current-period-other-residual-contract.js`
  */
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastSource, readProviderObserveSources } = require('./lib/engine-source');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const O = require('./fixtures/native-cad-observation')(require('../scripts/provider-observe.js'));
@@ -485,7 +485,7 @@ console.log('\n=== sanitized live-overlay Amazon + Travel Visa ===');
 {
   const plan = syntheticPlan();
   const forecastSrc = sourceText(readForecastSource());
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(/function isAmazonMerchant\(/.test(forecastSrc)
       && /function isAmandaAmazonTravelVisa\(/.test(forecastSrc)
       && /amanda-amazon-travelvisa/.test(forecastSrc),

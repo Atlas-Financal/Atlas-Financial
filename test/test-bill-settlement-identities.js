@@ -13,7 +13,7 @@
  *
  * `node test/test-bill-settlement-identities.js`
  */
-const { readProviderObserveSource } = require('./lib/engine-source');
+const { readProviderObserveSources } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -684,7 +684,7 @@ console.log('\n=== 4. TD two-leg MONTHLY ACCOUNT FEE evidence settles $35.90; on
 console.log('\n=== 5. YouTube schedule-trust is paid on the due date without a bank tx ===');
 {
   const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(!/apple\.com|itunes|gmail|imap|scrape/i.test(observeSrc),
     'provider-observe does not invent Apple scrape or Gmail fetch');
   const before = observeWith(identity, YOUTUBE_BEFORE, []);
@@ -729,7 +729,7 @@ console.log('\n=== 5b. Spotify schedule-trust is paid on the due date without an
       && near(liveSpotify.amount, SPOTIFY_PLANNED),
     'live plan.bills spotify.day is 23 from firstDue 2026-09-23; schedule-trust uses that Forecast day');
   const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(!/apple\.com|itunes|gmail|imap|scrape/i.test(observeSrc),
     'provider-observe does not invent Apple scrape or Gmail fetch for Spotify');
   const missing = observeWith(identityWithout(identity, [SPOTIFY_ID]), SPOTIFY_DUE, []);
@@ -818,7 +818,7 @@ console.log('\n=== 5c. ChatGPT Plus Dale schedule-trust is paid on Forecast day 
       && liveAmanda.id !== CHATGPT_DALE_ID,
     'chatgpt-plus-amanda remains a separate $24.99 iOS bill on the 14th');
   const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(!/apple\.com|itunes|gmail|imap|scrape/i.test(observeSrc),
     'provider-observe does not invent Apple scrape or Gmail fetch for ChatGPT Plus Dale');
   const missing = observeWith(identityWithout(identity, [CHATGPT_DALE_ID]), CHATGPT_DUE, []);
@@ -950,7 +950,7 @@ console.log('\n=== 5d. iCloud Storage schedule-trust is paid on Forecast day 14 
   ok(liveIcloud && liveIcloud.day === 14 && near(liveIcloud.amount, ICLOUD_PLANNED),
     'live plan.bills icloud-storage.day stays 14; schedule-trust uses the existing Forecast day');
   const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(!/apple\.com|itunes|gmail|imap|scrape/i.test(observeSrc),
     'provider-observe does not invent Apple scrape or Gmail fetch for iCloud');
   const missing = observeWith(identityWithout(identity, [ICLOUD_ID]), ICLOUD_DUE, []);
@@ -1072,7 +1072,7 @@ console.log('\n=== 5e. ChatGPT Plus Amanda schedule-trust is paid on Forecast da
   ok(liveDale && liveDale.day === 14 && near(liveDale.amount, CHATGPT_PLANNED),
     'chatgpt-plus-dale remains a separate $28 PayPal OpenAI bill on the 14th');
   const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(!/apple\.com|itunes|gmail|imap|scrape/i.test(observeSrc),
     'provider-observe does not invent Apple scrape or Gmail fetch for ChatGPT Plus Amanda');
   const missing = observeWith(identityWithout(identity, [CHATGPT_AMANDA_ID]), CHATGPT_DUE, []);
@@ -1218,7 +1218,7 @@ console.log('\n=== 7. pages do not special-case these merchants ===');
 console.log('\n=== 8. schedule-trust uses the financial as-of, never fetchedAt ===');
 {
   const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(!/representedEventHitGroups\([\s\S]{0,500}dateOnly\(normalized\.fetchedAt\)/.test(observeSrc),
     'representedEventHitGroups is never keyed from fetchedAt');
   ok((observeSrc.match(/asOf:\s*scheduleTrustAsOf/g) || []).length >= 2,

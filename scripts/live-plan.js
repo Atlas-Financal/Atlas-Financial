@@ -602,14 +602,18 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
   for (const change of proposed || []) {
     if (change.collection === 'debts' && change.field === 'balance') overlayDate.set(change.id, change.evidenceDate || null);
   }
-  const matchDate = new Map();
+  const matches = new Map();
   for (const row of reconRows(report)) {
     const parsed = C.parseLocator(row && row.canonicalTarget);
     if (!parsed || parsed.collection !== 'debts' || parsed.field) continue;
     if (!postedBalanceRow(row) || row.status !== 'MATCH' || !trustworthyNumeric(row)) continue;
     const date = liveEvidenceDate(row);
     if (date && (!liveAsOf || date <= liveAsOf)) {
-      if (!matchDate.has(parsed.id) || date > matchDate.get(parsed.id)) matchDate.set(parsed.id, date);
+      const prior = matches.get(parsed.id);
+      const exact = row.fact === 'posted-balance' && row.balanceIncludesPending !== true && row.canonicalValue != null
+        && Number(row.evidenceValue) === Number(row.canonicalValue);
+      if (!prior || date > prior.date) matches.set(parsed.id, { date, exact });
+      else if (date === prior.date && !exact) prior.exact = false;
     }
   }
   const opening = Forecast.financialDate(historicalOpeningAsOf);
@@ -617,8 +621,15 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
     if (!debt || debt.statementCloseDay == null) continue;
     let date = overlayDate.has(debt.id) ? Forecast.financialDate(overlayDate.get(debt.id)) : null;
     if (!overlayDate.has(debt.id)) {
-      const matched = matchDate.get(debt.id);
-      date = matched && (!opening || matched > opening) ? matched : opening;
+      const match = matches.get(debt.id);
+      const useMatch = match && (!opening || match.date >= opening);
+      date = useMatch ? match.date : opening;
+      // The Credit snapshot reads this stock's own evidence date. A posted
+      // reading at exactly the stored amount can date it without an overlay.
+      if (useMatch && match.exact) {
+        const existing = Forecast.financialDate(debt.evidenceDate);
+        if (!existing || match.date > existing) debt.evidenceDate = match.date;
+      }
     }
     // An undatable card balance is stale, never quietly current: Forecast
     // would otherwise fall back to the advanced (today's) opening.
@@ -1414,6 +1425,7 @@ function overlayMeta(opts) {
       ? opts.operatingPlanNote
       : operatingPlanNoteFor(operatingPlan),
     currentPeriodActuals: opts.currentPeriodActuals || null,
+    ...(opts.paydayViewAsOf ? { paydayViewAsOf: opts.paydayViewAsOf } : {}),
     ...(opts.billPaymentHistory ? { billPaymentHistory: opts.billPaymentHistory } : {}),
     observedCash: opts.observedCash || null,
     fetchedAt: opts.fetchedAt || null,
@@ -1626,6 +1638,7 @@ function overlayLiveState(input) {
       evidenceDate: row.evidenceDate || null,
     })),
     currentPeriodActuals: report.currentPeriodActuals || null,
+    paydayViewAsOf: input.paydayViewAsOf,
     // The bill sheet's "Last 6 months" series (Dale, 2026-11-18): present only
     // when the history read was asked for (server live, CLI --live).
     ...(report.billPaymentHistory ? { billPaymentHistory: ObservationMemory.billPaymentHistory(report.billPaymentHistory) } : {}),
@@ -1684,7 +1697,7 @@ function fromObservation(opts, { previousDayClosing = false } = {}) {
     // Archive admission also requires the bank date to match its closing edge.
     const cashEvidence = requiredCashEvidence(opts.data, report, opts.payload, opts.accountMap);
     const view = previousDayCurrentView(opts.data, opts.payload, opts.accountMap, report,
-      cashEvidence, opts.provedPayerReceipts, opts.priorPostedBillReceipts, input.identity);
+      cashEvidence, opts.provedPayerReceipts, opts.priorPostedBillReceipts, { identity: input.identity });
     if (!view || view.effectiveAsOf !== opts.closingDay) throw error;
     return view;
   }
@@ -2007,7 +2020,8 @@ function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) 
 // The one evaluation of the provider's answer as of its own evidence day.
 // Shared by the display-only dated view (OD-2) and the previous-day current
 // view (OD-068), so both read the same observer, overlay and Forecast.
-function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts, identity) {
+function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
+  { identity, paydayViewAsOf } = {}) {
   const dated = { ...payload, fetchedAt: evidence.instant,
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
@@ -2019,7 +2033,8 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
   // The prior proved posted bill receipts follow the evaluation, so a bill paid before the balance and renamed
   // since stays paid (the same continuity the full-day read has); never dropped for the dated read.
   const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts, identity);
-  const overlaid = overlayLiveState({ data: canonical, report: datedReport, operatingEvaluation: OA.createRefreshEvaluation() });
+  const overlaid = overlayLiveState({ data: canonical, report: datedReport, paydayViewAsOf,
+    operatingEvaluation: OA.createRefreshEvaluation() });
   const data = overlaid.data;
   if (data.liveOverlay?.applied !== true || datedReport.observationReceipt?.readyForReconciliation !== true
     || data.meta?.asOf !== evidence.day) return null;
@@ -2086,13 +2101,19 @@ function rowAfterEvidence(payload, evidenceDay) {
   });
 }
 
-function previousDayCurrentView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts, identity) {
+function previousDayCurrentView(canonical, payload, accountMap, report, evidence, provedPayerReceipts, postedBillReceipts,
+  { identity, forBudget } = {}) {
   const requestDay = liveAsOfFrom(report, null);
   if (!requestDay || !evidence?.instant || evidence.day !== Forecast.addDays(requestDay, -1)) return null;
   if (!sourceWindowCoversEvidenceAndRequest(payload, evidence.day, requestDay)) return null;
   if (rowAfterEvidence(payload, evidence.day)) return null;
   if (laterDatedReading(report, evidence.day)) return null;
-  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts, identity);
+  // The qualified bank stock and actuals keep the evidence day. Only the
+  // live Budget can select the new calendar window on the next payday.
+  const paydayViewAsOf = forBudget && Forecast.spendingCycle(canonical.plan, requestDay)?.start === requestDay
+    ? requestDay : undefined;
+  const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
+    { identity, paydayViewAsOf });
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
   return evaluated;
 }
@@ -2108,7 +2129,8 @@ function evaluateObservation(canonical, payload, accountMap, report, operatingEv
   const data = applyObservedOverlay(canonical, report, operatingEvaluation);
   if (data.liveOverlay?.applied !== true && data.liveOverlay?.reason === 'stale-live-cash-evidence') {
     let view = null;
-    try { view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts); }
+    try { view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts,
+      { forBudget: true }); }
     catch (_) { view = null; }
     if (view) return { data: view.data, report: view.report, cashEvidence };
   }
@@ -2165,6 +2187,11 @@ async function applyForServer(canonical, env, options) {
     // Display-precedence metadata only: the retained cohort's balance instant.
     const cashEvidenceAt = qualified ? first.cashEvidence?.instant : null;
     let evidence = null;
+    // #1715: whether this observation itself qualified, before the replay
+    // check below. A row the replay record cannot hold (an unreadable amount)
+    // makes it unreplayable, never untrue; the server may still show a cohort
+    // whose only gap is that held-out row, and keeps nothing of it.
+    const observedReady = qualified;
     if (qualified && !options?.evidence && options?.onObservation) {
       try {
         StageTiming.sync('sourceReplayMs', () => {
@@ -2197,6 +2224,7 @@ async function applyForServer(canonical, env, options) {
       }
     }
     options?.onObservation?.({ qualified, checkedAt: report.fetchedAt || null, evidence, coverageDiagnostics,
+      ...(observedReady && !qualified ? { observedReady: true } : {}),
       ...(householdAccountId ? { householdAccountId } : {}),
       ...(credentialSource ? { credentialSource } : {}),
       ...(datedView ? { evidenceDayView: true } : {}),

@@ -50,7 +50,7 @@
   // exactly the plan; owner, Dale 2026-11-20 on #1465, 7046237901; no Paid or Not paid word, nothing otherwise). An unpaid bill also shows its scheduled date and planned paying account, each
   // alone with no label word (owner, 2026-11-20: no explanatory text). A paid bill shows neither: next to the check they
   // would read as when and from where it was paid (bill.date is the schedule, payerLabel the plan; Atlas on #1444).
-  // The active bill's confirmed posting uses the transaction date from the existing BillDetail evidence.
+  // The active bill's (or the mortgage's, #1762) confirmed posting uses the transaction date from the existing BillDetail evidence.
   //
   // The headline and earlier amounts come from Forecast's billHistory (#1446; lead ruling, 2026-11-20): every published occurrence,
   // newest first, each { date, amount, amountBasis, trust, paidState } with its amount and trust together. The headline is
@@ -99,7 +99,7 @@
     const { list, identity, keyed, match, entry, amount: headAmount } = billHeadline(bill);
     const asOf = ctx && ctx.data && ctx.data.meta && typeof ctx.data.meta.asOf === 'string' ? ctx.data.meta.asOf : null;
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
-    const linked = kicker === 'Bill' && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
+    const linked = (kicker === 'Bill' || kicker === 'Mortgage') && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
       ? window.BillDetail?.evidence?.(bill, ctx.data)?.payments || [] : [];
     const history = linked.filter(payment => !payment.pending).map(payment => ({
       date: payment.date, amount: payment.amount, amountBasis: 'posted-actual',
@@ -170,10 +170,18 @@
   // shows a list that disagrees with the figure) and Spent is proven for this exact period: not a saved close (its
   // recon is borrowed from today's recomputed row), nothing withheld, not a projected period. Otherwise nothing, with
   // no explanation. Newest first (display order of rows Forecast already assigned, not categorisation); name, date
-  // and amount as published (Lunch Money's own name); no category logic and no arithmetic here.
+  // and amount as published (the "item:" note name when the row carries one, else Lunch Money's own name); no category logic and no arithmetic here.
   function budgetTransactionsHtml(item, v) {
     if (!v || v.capturedClose || item.reconMatchesSpent !== true || item.withheldReason || item.projected === true) return '';
-    return transactionList(item.recon);
+    // A purchase marked with an "item:" note is shown by that item alone
+    // (DisplayName, display only), as in the Spent and Savings lists; the
+    // payee is not shown beside it. Without it the sheet showed the processor
+    // payee for a processor-paid purchase (#1762 item 3).
+    const displayName = tx => {
+      const payee = tx.displayedPayee || tx.originalMerchant || '';
+      return window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
+    };
+    return transactionList(item.recon, displayName);
   }
 
   function transactionList(recon, name = r => r.displayedPayee || r.originalMerchant || '') {
