@@ -33,6 +33,7 @@ const StageTiming = require('./refresh-stage-timing');
 const R = require('./reconcile.js');
 const Credentials = require('./local-credentials.js');
 const SalaryDiagnostic = require('./salary-match-diagnostic.js');
+const CoverageCauses = require('./transaction-coverage-causes.js');
 const MinimumCategory = require('./card-minimum-category.js');
 const CoverageDiagnostics = require('./coverage-diagnostics.js');
 
@@ -7190,6 +7191,19 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   }
   const coverageExceptCategories = transactionCoverage === 'incomplete' && !otherCoverageGap
     && droppedCategoryRows.length > 0;
+  // #1727 item 4: why the stamp is not complete, so a withheld history can say
+  // which check failed. Fixed words only (scripts/transaction-coverage-causes.js):
+  // no account, row, date or amount. Present only when the stamp is not complete.
+  const transactionCoverageCauses = transactionCoverage === 'complete' ? [] : CoverageCauses.transactionCoverageCauses([
+    ...(window.truncated === true || window.complete === false || window.hasMore === true ? ['window-truncated'] : []),
+    ...(cardCoverageUnconfirmed.length ? ['card-row-unconfirmed'] : []),
+    ...(currencyUnconfirmed.length ? ['currency-unconfirmed'] : []),
+    ...(droppedCoverageRows > 0 ? ['row-dropped'] : []),
+    ...(droppedCategoryRows.length ? ['category-row-dropped'] : []),
+    ...(syncEvidence.some(row => row.syncEvidence === 'failed') ? ['account-sync-failed'] : []),
+    ...(txs.some(tx => tx && tx.accountRole === 'unmapped' && !completeGroupParent(tx)) ? ['row-unmapped'] : []),
+    ...(positiveEvidenceGap ? ['evidence-unproven'] : []),
+  ]) || [];
   // Reuse the settled coverage decision before handing any suffix to Forecast.
   // A dropped or unresolved row could be the one that contradicts the suffix.
   if (transactionCoverage === 'complete' && pendingCoverageIsComplete(pending)
@@ -7354,6 +7368,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     },
     pendingCoverage,
     transactionCoverage,
+    ...(transactionCoverageCauses.length ? { transactionCoverageCauses } : {}),
     syncEvidence,
     ...(lastSyncedAt ? { lastSuccessfulSyncAt: lastSyncedAt } : {}),
     cardCoverageUnconfirmed,
@@ -7404,6 +7419,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       pending: row.pending === true ? true : undefined,
     }));
     packet.transactionCoverage = 'incomplete';
+    packet.transactionCoverageCauses = ['sanitization-failed'];
     delete packet.lunchMoneyRecurring;
     delete packet.lunchMoneyBudgets;
     delete packet.coverageExceptCategories;
