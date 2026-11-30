@@ -27,8 +27,9 @@ const activeAuthorization = { plaid_metadata: { transaction_id: 'invented-active
 
 const scenarios = [
   { name: 'stale pending copy', dated: [pending, posted], open: [], spent: 100, entries: [[100, false]],
-    replay: true, served: true, stack: true },
-  { name: 'pending still present', dated: [pending, posted], open: [pending], spent: 200, entries: [[100, true], [100, false]], served: true },
+    replay: true, served: true, stack: true, previousDay: true },
+  { name: 'pending still present', dated: [pending, posted], open: [pending], spent: 200, entries: [[100, true], [100, false]],
+    served: true, previousDay: true },
   { name: 'provider row cannot assert absence', dated: [{ ...pending, atlasPendingAbsentAt: '2026-10-14T18:00:00.000Z' }, posted],
     open: [pending], spent: 200, entries: [[100, true], [100, false]] },
   { name: 'native authorization still present under another row id',
@@ -90,7 +91,7 @@ function world(dated) {
 // Keep the two source query responses independent. The dated response may
 // still carry a superseded copy, while the unbounded response lists only live
 // pending rows. All HTTP requests stay on this invented loopback fixture.
-async function acquire(w, livePending, pendingHasMore = false) {
+async function acquire(w, livePending, pendingHasMore = false, acquiredAt) {
   const input = H.rawPayload(w);
   const endpoints = {
     '/v2/me': { account_id: 700001 },
@@ -128,7 +129,7 @@ async function acquire(w, livePending, pendingHasMore = false) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
-    const payload = await Observer.fetchLunchMoneyLive('invented-fixture', input.fetchedAt, 45, {
+    const payload = await Observer.fetchLunchMoneyLive('invented-fixture', acquiredAt ?? input.fetchedAt, 45, {
       env: { [Observer.API_BASE_ENV]: 'http://127.0.0.1:' + server.address().port + '/v2' },
       maxPages: 1,
     });
@@ -202,6 +203,15 @@ async function proveSavingsDatedPurchase({ served = false } = {}) {
       const differentReading = observe(w, { ...replay, fetchedAt: '2026-10-14T18:00:01.000Z' });
       assertFigures(differentReading, scenarios.find(item => item.name === 'pending still present'));
     }
+    if (scenario.previousDay) {
+      // The next day's read still has yesterday's balances and the same posted
+      // purchase. Only the provider's list can prove its old authorization gone.
+      const next = await acquire(w, scenario.open, false, '2026-10-15T18:00:00.000Z');
+      const replayed = observe(w, ObservationMemory.sourceInputs(next.payload));
+      assert.equal(replayed.data.meta.asOf, '2026-10-14', 'cash stays dated to the previous day');
+      assertFigures(replayed, { ...scenario, name: '#1867 previous-day ' + scenario.name });
+      if (served) await assertStack(replayed.data, scenario);
+    }
     if (!served || !scenario.served) continue;
     if (scenario.stack) await assertStack(result.data, scenario);
     const p = await H.openBudget(result.data);
@@ -244,4 +254,4 @@ if (require.main === module) {
     .catch(error => { console.error(error); process.exit(1); });
 }
 
-module.exports = { proveSavingsDatedPurchase };
+module.exports = { proveSavingsDatedPurchase, world, acquire, observe, pending, posted };

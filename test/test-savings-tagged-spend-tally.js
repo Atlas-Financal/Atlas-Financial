@@ -471,4 +471,31 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
     assert.doesNotMatch(render(mutant).html, /data-budget-goal-spent|data-budget-goal-bar-paid/);
   }
 }
-console.log('Savings tagged-spend tally: (a)-(d), rollover withhold, tag-only, pending labels, cutoff, known-Paid, fully-Paid, withheld state and final bar/band display passed.');
+async function provePreviousDayAbsenceProof() {
+  const { world, acquire, observe, pending, posted } = require('./ledger-simulator/savings-dated-purchase');
+  const acquiredAt = '2026-10-15T18:00:00.000Z';
+  const w = world([pending, posted]);
+  const spent = p => {
+    const { data, cost } = observe(w, p);
+    assert.equal(data.meta.asOf, '2026-10-14', 'the opening follows the previous bank day');
+    return cost.taggedSpend.recon.map(row => [row.amount, row.pending]);
+  };
+  const { payload } = await acquire(w, [], false, acquiredAt);
+  assert.deepEqual(spent(payload), [[100, false]],
+    'the original acquisition proves the pending copy was absent, leaving one posted purchase');
+
+  const twoRows = [[100, true], [100, false]];
+  for (const wrongStamp of ['2026-10-14T18:00:00.000Z', '2026-10-15T18:00:01.000Z']) {
+    const mismatched = { ...payload, transactions: payload.transactions.map(row =>
+      row.is_pending ? { ...row, atlasPendingAbsentAt: wrongStamp } : row) };
+    assert.deepEqual(spent(mismatched), twoRows, 'a stamp from another read cannot erase a pending purchase');
+  }
+  const forged = { ...pending, atlasPendingAbsentAt: acquiredAt };
+  const stillOpen = await acquire(world([forged, posted]), [forged], false, acquiredAt);
+  assert.deepEqual(spent(stillOpen.payload), twoRows,
+    'a provider row asserting its own absence stays pending when the open query includes it');
+}
+
+provePreviousDayAbsenceProof().then(() => {
+  console.log('Savings tagged-spend tally and previous-day authorization evidence passed.');
+}).catch(error => { console.error(error); process.exitCode = 1; });

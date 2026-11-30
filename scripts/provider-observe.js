@@ -5243,6 +5243,10 @@ function observeCore(input, capture) {
   const fetchedAt = input.fetchedAt || new Date().toISOString();
   const normalized = normalizeLunchMoneyPayload(input.payload, fetchedAt,
     { savingsLinks: input.accountMap?.savingsLinks?.links?.length > 0 });
+  // A dated cash view reuses one acquisition. Its financial clock can move
+  // back to the balance, but the open-authorization query keeps its own time.
+  const pendingListAcquiredAt = normalized.fetchedAt;
+  if (input.balanceEvidenceAt) normalized.fetchedAt = input.balanceEvidenceAt;
   const mapDoc = input.accountMap;
   if (!mapDoc || mapDoc.provider !== 'lunchmoney') fail('Account map is missing or is not a lunchmoney map.');
   // S2: reviewed recurring-item timing applies BEFORE any occurrence matching,
@@ -5499,7 +5503,7 @@ function observeCore(input, capture) {
     priorPostedBillReceipts: input.priorPostedBillReceipts,
   });
   const absentPendingIds = new Set((input.payload.transactions || [])
-    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === normalized.fetchedAt)
+    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === pendingListAcquiredAt)
     .map(tx => String(tx.id)));
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
     accountMap: mapDoc,
