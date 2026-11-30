@@ -102,13 +102,8 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       n.startsWith('topup') &&
       e.transfers.length > 0 &&
       e.transfers.every((m) => ownedCash.has(m.from) && ownedCash.has(m.to)) &&
-      (n !== 'topup-pending' ||
-        rows.some(
-          (r) =>
-            r.pending &&
-            r.key === 'weekly' &&
-            debits.some((d) => d.cents === -r.cents && d.payee.slice(0, 5) === r.payee.slice(0, 5))
-        )) &&
+      // A posted pair proves neutrality. The fixed unpaired panels instead require a hold.
+      e.transfers.every((m) => posted.some((r) => r.id === m.debit) && posted.some((r) => r.id === m.receipt)) &&
       debits.length &&
       debits.every((r) => heldIds.has(r.id)) &&
       delta === sum(debits, (r) => r.cents) &&

@@ -10,63 +10,6 @@
   },
   "entries": [
     {
-      "id": "topup-late",
-      "invariant": "internal-neutral",
-      "cause": "topup",
-      "figure": "Balance After Deductions / Bills period end",
-      "habit": "topup-late",
-      "effect": "internal-neutral",
-      "rootCause": "Consensus 1. An own-account top-up whose receiving leg is late is held as an outflow: Balance After Deductions falls by the transfer and Bills period end becomes unavailable.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "topup-late",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1681 Keep transfers between our own accounts out of spending and income"
-      }
-    },
-    {
-      "id": "topup-pending",
-      "invariant": "internal-neutral",
-      "cause": "topup",
-      "figure": "Balance After Deductions / Bills period end",
-      "habit": "topup-pending",
-      "effect": "internal-neutral",
-      "rootCause": "Consensus 1. Same as topup-late, with the receiving leg pending instead of late.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "topup-pending",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1681 Keep transfers between our own accounts out of spending and income"
-      }
-    },
-    {
-      "id": "topup-retained-pending",
-      "invariant": "internal-neutral",
-      "cause": "topup",
-      "figure": "retained pending top-up / Bills period end",
-      "habit": "topup-pending",
-      "effect": "internal-neutral",
-      "rootCause": "Consensus 1. A pending top-up kept on the retained reading after a missing-balance day still reduces Balance After Deductions and blanks Bills period end.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-14",
-        "panel": "retained-pending-topup",
-        "fault": "missing-balance"
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1681 Keep transfers between our own accounts out of spending and income"
-      }
-    },
-    {
       "id": "bill-above-plan",
       "invariant": "purchase-once",
       "cause": "bill",
