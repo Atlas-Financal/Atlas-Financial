@@ -1166,6 +1166,28 @@ function metadataBlock(data, opts, advice, settlement) {
   };
 }
 
+function facilityBalanceFields(row, balance) {
+  const posted = money(row.posted);
+  if (balance) {
+    // The date and trust belong to Credit's published stock, including when
+    // Forecast retained a previous reading. Never attach them to another amount.
+    if (posted === null || posted !== balance.amount || !['calculated', 'estimated'].includes(balance.trust)) {
+      return { posted: null, trust: 'unknown', balanceAsOf: null };
+    }
+    const trust = row.balanceTrust === 'estimated' ? 'estimated' : balance.trust;
+    return {
+      posted, trust: row.pendingUnknown ? 'unknown' : trust, balanceAsOf: balance.asOf,
+      ...(trust === 'estimated' ? { trustReason: balance.reasons?.[0] || row.balanceReason || null } : {}),
+    };
+  }
+  // Facilities outside Credit, including overdrafts, use Forecast.utilisation.
+  return {
+    posted,
+    trust: row.pendingUnknown || posted === null ? 'unknown' : row.balanceTrust === 'estimated' ? 'estimated' : 'calculated',
+    ...(row.balanceTrust === 'estimated' ? { balanceAsOf: row.balanceAsOf || null, trustReason: row.balanceReason || null } : {}),
+  };
+}
+
 function currentBlock(data, asOf, advice, used, settlement) {
   const plan = data && data.plan;
   if (!plan || !asOf) {
@@ -1188,11 +1210,13 @@ function currentBlock(data, asOf, advice, used, settlement) {
     : null;
   const nextDue = events ? Forecast.nextDue(events, asOf) : null;
   const nextOut = events ? Forecast.nextPaymentOut(events, asOf) : null;
+  const active = advice?.payPeriodViews?.find(view => view.timelineRole === 'current');
+  const creditLines = active?.stackSummary?.credit?.lines || [];
   const rows = used && Array.isArray(used.rows)
     ? used.rows.map(row => ({
       id: row.id,
       label: row.label,
-      posted: money(row.posted),
+      ...facilityBalanceFields(row, creditLines.find(line => line.id === row.id)?.balance),
       pending: row.pendingUnknown ? null : money(row.pending),
       pendingUnknown: row.pendingUnknown === true,
       used: money(row.used),
@@ -1200,8 +1224,6 @@ function currentBlock(data, asOf, advice, used, settlement) {
       available: money(row.available),
       overLimit: row.overLimit === true,
       utilizationPct: row.pct == null ? null : round2(row.pct),
-      trust: row.pendingUnknown ? 'unknown' : row.balanceTrust === 'estimated' ? 'estimated' : 'calculated',
-      ...(row.balanceTrust === 'estimated' ? { balanceAsOf: row.balanceAsOf || null, trustReason: row.balanceReason || null } : {}),
     }))
     : null;
   const snapshot = data.debts
