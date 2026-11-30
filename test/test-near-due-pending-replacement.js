@@ -132,6 +132,10 @@ console.log('4. No trust, confidence or claim field moves from main (pending on 
     JSON.stringify([onMain[DATED_1769], s.tags[DATED_1769]]));
   // The published figure also lists its periods, fields main never had; only new keys under it are allowed.
   const underDated = k => k.startsWith('.defaultView.calendarPeriods.0.fromTodayFunding.') && !(k in onMain);
+  // Those new keys are no surer than their parent's calculated: each is null or a trust no stronger than calculated.
+  const newUnder = [...keys].filter(underDated);
+  ok(newUnder.length > 0 && newUnder.every(k => s.tags[k] == null || ['calculated', 'estimated', 'unavailable'].includes(s.tags[k])),
+    '#1769: the period rows under cash needed / available now are no surer than calculated', JSON.stringify(newUnder.map(k => [k, s.tags[k]])));
   const moved = [...keys].filter(k => k !== DATED_1769 && !underDated(k)
     && !(!(k in onMain) && authorizedTagKey(k, s.tags[k])) && s.tags[k] !== onMain[k]);
   ok(Object.keys(onMain).length > 100 && moved.length === 0,
