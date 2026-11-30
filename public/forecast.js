@@ -2597,6 +2597,14 @@
       // A pending refund has not settled: never credit it (a pending charge
       // stays deducted, the conservative side).
       if (cents < 0 && tx.pending === true) continue;
+      // #1804 (Dale, #821 7263504039): an exact-tag purchase is paid from its
+      // item's pot. It shows on the item (the tag tally), never lowers this
+      // period's remainder or close, and its tagged refund nets in the pot.
+      // A card charge keeps its ref, so no other term deducts it instead.
+      if (member.tagged) {
+        if (cents > 0 && tx.coverageRef) out.refs.add(tx.coverageRef);
+        continue;
+      }
       let net = cents;
       if (cents > 0) {
         const funded = recon && tx.coverageRef && isRevolvingCardAccount(tx)

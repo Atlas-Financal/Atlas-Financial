@@ -86,12 +86,13 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   assert.deepEqual([budgetRow(attributed, 'groceries').spent, budgetRow(attributed, 'other-spending').spent], [15, 20]);
   assert.deepEqual([budgetRow(unlinked, 'groceries').spent, budgetRow(unlinked, 'other-spending').spent], [70, 120]);
   assert.deepEqual(householdAmounts(attributed).sort((a, b) => a - b), [15, 20], 'the similar untagged purchases still appear');
-  // Independent cash proof: 100 - 30 + 55 = 125; budget holds 300 + 100 + 20.
-  // The current-period close is 2,000 + 1,400 - 40 - 420 - 125 = 2,815.
+  // Independent cash proof: 100 - 30 + 55 = 125 on the item; budget holds 300 + 100 + 20.
+  // #1804 (Dale): the tagged spending is paid from the item's pot, so the
+  // current-period close is 2,000 + 1,400 - 40 - 420 = 2,940, with no item term.
   const terms = attributed.period.plannedPeriodCloseTerms;
   assert.deepEqual([terms.periodBillLoad, terms.budgetHold, terms.savingsItemSpending, attributed.period.plannedPeriodClose],
-    [40, 420, 125, 2815]);
-  assert.equal(attributed.period.balanceAfterDeductions, 815);
+    [40, 420, undefined, 2940]);
+  assert.equal(attributed.period.balanceAfterDeductions, 940);
   assert.equal(attributed.advice.savingsFunding.stock.reportedStock.amount, 1000);
   assert.equal(cost(attributed).confirmedLinkedPaid.amount, null, 'tag evidence supplies no proof of Paid');
   assert.equal(cost(attributed).taggedSpend.amount, 125);
@@ -113,7 +114,7 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   const tx = purchase({ ...tag, pending: true });
   const pending = read(cashWorld([tx]), [100]);
   assert.equal(pending.classOf(100).kind, 'savings-item');
-  assert.equal(pending.period.plannedPeriodCloseTerms.savingsItemSpending, 100, 'the pending charge still encumbers cash');
+  assert.equal(pending.period.plannedPeriodCloseTerms.savingsItemSpending, undefined, 'a pending tagged charge is paid from the pot too (#1804)');
   assert.equal(cost(pending).confirmedLinkedPaid.amount, null);
   assert.equal(cost(pending).taggedSpend.pendingAmount, 100);
 
@@ -144,9 +145,9 @@ function taggedCardWorld(rows) {
   const card = withTag.period.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
   assert.deepEqual([card.balance.amount, card.spent.amount, card.deduction.alreadyCounted, card.deduction.amount], [500, 100, 100, 0],
     'the $100 stays in card debt and Spent, and Credit credits the item deduction once');
-  assert.equal(withTag.period.plannedPeriodCloseTerms.savingsItemSpending, 100);
-  assert.equal(withTag.period.plannedPeriodCloseTerms.earlierCardPurchaseReserve, undefined, 'card liability is deducted from the close once');
-  assert.equal(withTag.period.plannedPeriodClose, 1225, '500 opening + 1,000 payroll - 25 minimum - 150 budget - 100 Savings item');
+  assert.equal(withTag.period.plannedPeriodCloseTerms.savingsItemSpending, undefined, 'the tagged card charge is paid from the pot (#1804)');
+  assert.equal(withTag.period.plannedPeriodCloseTerms.earlierCardPurchaseReserve, undefined, 'and no card reserve deducts it instead');
+  assert.equal(withTag.period.plannedPeriodClose, 1325, '500 opening + 1,000 payroll - 25 minimum - 150 budget');
   assert.equal(withTag.advice.savingsFunding.stock.reportedStock.amount, 250, 'tag evidence cannot draw the Savings reserve');
   assert.equal(cost(withTag).confirmedLinkedPaid.amount, null);
 }
@@ -190,7 +191,7 @@ function taggedCardWorld(rows) {
   const ambiguous = read(cashWorld([row], { links: [groupLink], editPlan: editGroup(date) }), []);
   assert.equal(grouped.pub.rows.find(goal => goal.key === 'group:club').commitmentCost.taggedSpend.amount, 100);
   assert.equal(grouped.classOf(100).occurrenceKey, 'trip@' + date, 'the group tag identifies a unique native member');
-  assert.equal(grouped.period.plannedPeriodCloseTerms.savingsItemSpending, 100);
+  assert.equal(grouped.period.plannedPeriodCloseTerms.savingsItemSpending, undefined, 'paid from the pot (#1804)');
   assert.equal(ambiguous.pub.rows.find(goal => goal.key === 'group:club').commitmentCost.taggedSpend.status, 'withheld');
   assert.equal(budgetRow(ambiguous, 'other-spending').spent, 100, 'an ambiguous group tag leaves the Budget owner intact');
 }
@@ -316,9 +317,10 @@ function taggedCardWorld(rows) {
   tagged.payload.transactions.at(-1).tag_ids = [201];
   const ordinary = observeInput(input);
   const retailNet = 129 + 35 - 4;
-  const periodRemainder = 1000 - 150 - retailNet - 100;
+  // #1804: the tagged retail is paid from the pot, so neither period figure deducts it.
+  const periodRemainder = 1000 - 150 - 100;
   const billsClose = 500 + periodRemainder - 25;
-  assert.deepEqual(ordinary, [500 - 129 + 4 - 100, 6000 - 100, 100, retailNet, retailNet, periodRemainder, billsClose]);
+  assert.deepEqual(ordinary, [500 - 129 + 4 - 100, 6000 - 100, 100, retailNet, undefined, periodRemainder, billsClose]);
   assert.deepEqual(observeInput(tagged), ordinary, 'a redundant HELOC receiving tag changes neither cash nor repayment nor actual retail spending');
 }
 

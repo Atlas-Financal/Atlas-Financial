@@ -38,13 +38,18 @@ function wrap(real, payload, skipSource, isoSource, maxDepth) {
     }
     return value;
   };
+  const poisonedFn = (f, self) => function poisoned(...args) {
+    const out = f.apply(self === undefined ? this : self, args);
+    return out && typeof out === 'object' ? poison(out, 0, new WeakSet()) : out;
+  };
   return new Proxy(real, { get(target, prop) {
     const f = target[prop];
     if (typeof f !== 'function') return f;
-    return function poisoned(...args) {
-      const out = f.apply(this, args);
-      return out && typeof out === 'object' ? poison(out, 0, new WeakSet()) : out;
-    };
+    const out = poisonedFn(f);
+    // A method Forecast hangs on one of its functions (savingsLinkTarget.displaySpend) is page-facing too: keep it,
+    // poisoned the same way and called on its real owner, so the page reaches it exactly as it reaches the real one.
+    for (const key of Object.keys(f)) out[key] = typeof f[key] === 'function' ? poisonedFn(f[key], f) : f[key];
+    return out;
   } });
 }
 

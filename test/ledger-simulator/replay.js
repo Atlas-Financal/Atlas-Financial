@@ -20,7 +20,7 @@ const context = 'invented-ledger-simulator';
 async function observation(seed, day, events, fault, input = world(seed, day, events)) {
   // Transport / fixture failures escape. Only exceptions from the application
   // refresh itself are product observations.
-  input.payload = await fetchPayload(input.payload, day, fault, input.previousWeekly);
+  input.payload = await fetchPayload(input.payload, day, fault, input.previousWeekly, input.historyDays);
   faults[fault]?.plan?.(input.data.plan);
   let result,
     exception = null;

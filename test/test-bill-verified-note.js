@@ -35,7 +35,7 @@ const ok = (cond, label, detail = '') => {
 };
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { compileForecastPageProbe, readForecastPageProbe, readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
 const SOURCE = readForecastSource();
 function compile(text, name, file = FILE) {
   const mod = new Module(file, module);
@@ -231,7 +231,9 @@ console.log('5. Mutants are caught');
   const noCount = compile(swap(SOURCE, '    if (actual != null && billPaymentVerified(row, asOf, opts)) return actual;\n', '', 'count'), 'no-count');
   const m1 = october(run([pay('2026-10-12', 40, { notes: NOTE })], {}, noCount));
   ok(!(m1.evidence === 'posted-verified' && m1.counted === 40 && m1.cardCheck), 'counting the plan for a verified payment is caught (no check beside the plan)');
-  const noConfirm = compile(swap(SOURCE, ' || row.billPaymentVerified === true);', ');', 'paidConfirmed'), 'no-confirm');
+  const probe = readForecastPageProbe();
+  const publication = swap(probe.publication, ' || row.billPaymentVerified === true);', ');', 'paidConfirmed');
+  const noConfirm = compileForecastPageProbe({ ...probe, publication }, module, 'no-confirm');
   ok(october(run([pay('2026-10-12', 40, { notes: NOTE })], {}, noConfirm)).paidConfirmed === false, 'dropping the verified clause from paidConfirmed is caught');
   const anyRow = compile(swap(SOURCE, '      if (found.some(row => row.billVerifiedNote === true)) verified = true;',
     "      if (packet.transactions.some(row => row.billVerifiedNote === true)) verified = true;", 'any row'), 'any-row');
