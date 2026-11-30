@@ -15026,7 +15026,9 @@
       const scope = links.map(({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough }) =>
         ({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough })).sort((a, b) => a.ref.localeCompare(b.ref));
       const coverageGap = spend.status === 'withheld' && links.every(link => tallies.get(link.occurrenceKey)?.coverageIncomplete);
-      rows.push({ key: row.key, members, scope, coverageGap, spend: spend.status === 'known' ? spend : null });
+      const fundingProof = savingsLinkTarget.fundingProof(data, current, publication, row, scope);
+      rows.push({ key: row.key, members, scope, coverageGap, spend: spend.status === 'known' ? spend : null,
+        ...(fundingProof ? { fundingProof } : {}) });
     }
     return { asOf, version: packet.savingsLinks.version, anchorRevision: packet.savingsLinks.anchorRevision, rows };
   };
@@ -27557,6 +27559,8 @@
       // Only what the card publication reads of the overlay (its applied flag and per-account overlays).
       cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays } : null,
       ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
+      ...(overlay?.applied === true && !overlay.retainedRefresh && overlay.savingsItemOpenings
+        ? { savingsItemOpenings: overlay.savingsItemOpenings } : {}),
       operatingPlan: overlay && (liveOperatingPlanUnavailable(null, overlay)
         ? 'unavailable' : overlay.operatingPlan),
       observedCash: overlay && overlay.observedCash,
@@ -27622,7 +27626,7 @@
     BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
     financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    roundCent, savingsCommitmentId, savingsDate, savingsOccurrenceCutoff,
+    roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
   });
 
   const Forecast = { earlyReceiptLegMembership, earlyReceiptOpeningSeed, earlyReceiptSweptSeed, cardPaymentNoteDestination, cardPaymentDestinationConflict, cardNotePaymentReceipts, periodBankCheck, billPaymentState, fixedBillPartialPayment, billPaymentHistorySummary, savingsLinkTarget, savingsItemLedger, billsAccountPeriodBalance, minimumCategoryAllocationConflict, incomeReconciliationState, cardMinimumState, cardMinimumOwnedDebits, scheduledAmountState, cardMinimumReceiptIdentity, obligationOccurrences, obligationAmountScheduleSelect, debtPrincipalShareFor, statementOccurrenceDate, statementOccurrenceIdentity, statementPaymentsReflectedThrough, representedOccurrence, savingsInventory, savingsFundingTimeline, savingsDailyFunding, savingsEarmarksState, HOUSEHOLD_TIMEZONE, financialDate, cardBalanceFreshness, withCardBalanceFreshness, addDays, diffDays, businessDaysAfter, occurrences, commitmentSettledOn, commitmentSettledBy, commitmentCashDate, scheduledInputState, billNeedsDate, billIsHouseholdObligation, billAffectsJointCash, isCardPaidBill, carriedOnceJointCashOutflow, prepaidJointCashOutflow, prepaidIncomeOccurrence, liveOperatingPlanUnavailable, budgetAsOf, budgetKnobInputs, budgetRecommendInputs, budgetTrajectoryInputs, budgetBreakdownInputs, representedEventEffectiveBy, expandEvents, simulate, establishPaydaySnapshot, paydayBoundaryAccountObservation, postedAccountMovements, prePaydayBillsAccountCash,
