@@ -3,12 +3,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
-const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT } = require('./engine-scripts');
+const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT } = require('./engine-scripts');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
 const PAGE_PUBLICATION_SOURCE = path.join(ROOT, 'public', PAGE_PUBLICATION_SCRIPT);
 const FORECAST_BILLS_SOURCE = path.join(ROOT, 'public', FORECAST_BILLS_SCRIPT);
+const FORECAST_SAVINGS_SOURCE = path.join(ROOT, 'public', FORECAST_SAVINGS_SCRIPT);
 const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js');
 const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
 const PROVIDER_OBSERVE_INCOME_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-income.js');
@@ -31,12 +32,16 @@ function readForecastBillsSource(file = FORECAST_BILLS_SOURCE) {
   return readEngineSource(file);
 }
 
+function readForecastSavingsSource() {
+  return readEngineSource(FORECAST_SAVINGS_SOURCE);
+}
+
 function readForecastPageProbe() {
   return { forecast: readForecastSource(), publication: readForecastPagePublicationSource() };
 }
 
 // Keep each mutant in its owning module and continue to require exactly one
-// anchor across the two sources. Some probes also edit a separate page script.
+// anchor across the supplied sources. Some probes also edit a separate page script.
 function replaceForecastPageProbeSource(sources, from, to, label) {
   if (typeof sources === 'string') {
     const parts = sources.split(from);
@@ -73,6 +78,9 @@ function compileForecastPageProbe(sources, parent, name) {
   if (sources.bills !== undefined) {
     modules.set('./forecast-bills', compileForecastProbeModule(sources.bills, FORECAST_BILLS_SOURCE, parent));
   }
+  if (sources.savings !== undefined) {
+    modules.set('./forecast-savings', compileForecastProbeModule(sources.savings, FORECAST_SAVINGS_SOURCE, parent));
+  }
 
   const forecast = new Module(FORECAST_SOURCE, parent);
   forecast.filename = FORECAST_SOURCE;
@@ -95,7 +103,7 @@ function readProviderObserveSources() {
 }
 
 module.exports = {
-  readForecastSource, readForecastPagePublicationSource, readForecastBillsSource,
+  readForecastSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
   readForecastPageProbe, replaceForecastPageProbeSource,
   exposeForecastPageProbe, compileForecastPageProbe, readProviderObserveSource, readProviderObserveSources,
 };
