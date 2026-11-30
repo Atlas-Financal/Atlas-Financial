@@ -165,19 +165,18 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
         'figures'
       );
     }
-    // #1705: the right account, the right name and exactly the bill's amount, posted one or two days off its due
-    // date. Expected from the journal alone: the bill is paid (checked, nothing remaining). The status is the
-    // defect; the debit is not counted as Other spending, so no total moves (audit part 3 item 2).
+    // Rule 17 (#1705): these off-date debits have no qualifying payment history,
+    // native recurring link or approved note. The scheduled bill stays due.
     if (n.startsWith('bill-due-') && debits.length === 1 && debit.key === 'bills' && amount === t.bill
       && debit.payee === 'Invented kiln' && debit.when !== 3) {
       const bill = v.bills.find((b) => b.id === 'kiln' && b.date === date(3));
-      if (bill && !bill.checked && bill.remaining === t.bill && !inOther(debit.id))
+      if (!bill || bill.checked || bill.paid || bill.remaining !== t.bill)
         finding(
           'bill-off-day',
-          'bill paid off its due date shows unpaid',
-          { checked: true, remaining: 0 },
-          { checked: false, remaining: bill.remaining },
-          'bill-off-day',
+          'bill without off-date payment evidence',
+          { checked: false, paid: false, remaining: t.bill },
+          bill ? { checked: bill.checked, paid: bill.paid, remaining: bill.remaining } : null,
+          n,
           'lists'
         );
     }

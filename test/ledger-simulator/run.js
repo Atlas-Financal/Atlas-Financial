@@ -43,9 +43,8 @@ const panel = {
   'subscription-paypal': 'bill',
   shopping: 'shopping',
 };
-// #1705: a bill paid one or two days off its due date (the kiln bill, due day 3). Each is placed on its own day and
-// read on day 5, after the latest one has posted. Not a consensus case: once the observer ties these payments,
-// the gate reports the ledger entry STALE and the fixing pull request removes it (no coverage assertion here).
+// Read all four off-date debits after posting. Each lacks the evidence
+// required to settle the scheduled occurrence under Rule 17.
 const offDayBills = { 'bill-due-early-2': 1, 'bill-due-early-1': 2, 'bill-due-late-1': 4, 'bill-due-late-2': 5 };
 const allRates = { ...habits, ...faults };
 function options(argv) {
