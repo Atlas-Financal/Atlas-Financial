@@ -9,7 +9,10 @@
  * module that owns it, or names the addition, with a reason, in
  * scripts/forecast-size-allowlist.json (reviewed with the PR).
  *
- *   node scripts/forecast-size-guard.js     check public/forecast.js
+ *   node scripts/forecast-size-guard.js           check public/forecast.js
+ *   node scripts/forecast-size-guard.js --write   regenerate baselineLines and knownDeclarations from the
+ *                                                 current file (a split's PR runs this; exceptions are kept).
+ *                                                 CI never runs --write.
  *
  * Deterministic and structural only. It reads declaration names and a line
  * count; it judges nothing about meaning.
@@ -106,7 +109,22 @@ function check(source, allowlist) {
   return problems;
 }
 
+function write() {
+  const source = fs.readFileSync(FORECAST, 'utf8');
+  const current = JSON.parse(fs.readFileSync(ALLOWLIST, 'utf8'));
+  const names = [...new Set(topLevelDeclarations(source))].sort();
+  const { knownDeclarations, ...rest } = current;
+  const body = JSON.stringify({ ...rest, baselineLines: lineCount(source) }, null, 1);
+  // One name per line keeps the file reviewable and the diffs small.
+  const list = ['[', names.map(n => '  ' + JSON.stringify(n)).join(',\n'), ' ]'].join('\n');
+  const text = body.replace(/\n\}$/, ',\n "knownDeclarations": ' + list + '\n}');
+  fs.writeFileSync(ALLOWLIST, text + '\n');
+  console.log(`Forecast size guard: baseline set to ${lineCount(source)} lines, ${names.length} declarations.`);
+  return 0;
+}
+
 function main() {
+  if (process.argv.includes('--write')) return write();
   const source = fs.readFileSync(FORECAST, 'utf8');
   const allowlist = JSON.parse(fs.readFileSync(ALLOWLIST, 'utf8'));
   const problems = check(source, allowlist);
