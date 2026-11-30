@@ -415,6 +415,37 @@ const GOOD = { findings: 'NO BLOCKERS FOUND', blocking_findings: [], verificatio
     }
   });
 
+  // The reviewer prompt names every form the filter withholds, so a valid record is not lost to a word (seen on #1823,
+  // #1828, #1840, #1850). The filter stays exactly as strict: its forbidden patterns are pinned, and every form the
+  // prompt names is still withheld by the real post step.
+  const Api = require('../scripts/pre-review-api.js');
+  const PROMPT = Api.buildPrompt({ pr: 1, head: 'H', base: 'B', files: 'M\tx', contract: 'C', diff: Api.truncateDiff('d', 10) });
+  await check('the reviewer prompt names the findings vocabulary and every withheld form', () => {
+    for (const s of ['BLOCKERS FOUND, NO BLOCKERS FOUND or INCOMPLETE', '"PASS" or "PASSED" in capitals', 'test console',
+      'any form of "approve" in any case', 'approve, approves', 'approved, approving, approval', 'owner-approved or pre-approved',
+      'even inside a quote or to', 'say you are not using it', '"succeeded"', '"owner-authorized"', 'copied exactly, or omit it'])
+      assert(PROMPT.includes(s), `prompt carries: ${s}`);
+  });
+  await check('the filter\'s forbidden patterns are unchanged (never loosened)', () => {
+    assert(SOURCE.includes("const FORBIDDEN = [/\\bPASS(ED)?\\b/, /\\bapprov(e|ed|al|es|ing)\\b/i];"), 'FORBIDDEN pinned');
+    assert(SOURCE.includes('if (vocabulary.some(value => FORBIDDEN.some(re => re.test(value)))) {'), 'every string is inspected');
+  });
+  for (const word of ['PASS', 'PASSED', '12 PASS', 'approve', 'approves', 'approved', 'approving', 'approval', 'Approval',
+    'APPROVED', 'owner-approved', 'pre-approved']) {
+    await check(`a form the prompt names is still withheld: ${word}`, async () => {
+      const text = `The change reads as ${word} here.`;
+      const body = await post({ ...GOOD, non_blocking_observations: [text] });
+      assertForm(body, 'INCOMPLETE');
+      assert(!body.includes(text), 'withheld text is not published');
+    });
+  }
+  await check('the allowed replacements the prompt suggests are not withheld', async () => {
+    const text = 'The new test succeeded and exited 0; the suite was green; the owner decided and authorized it; the surface is owner-authorized.';
+    const body = await post({ ...GOOD, verification: text });
+    assertForm(body, 'NO BLOCKERS FOUND');
+    assert(body.includes(text), 'the replacement wording is published');
+  });
+
   console.log(`\n${checks - failures}/${checks} claude pre-review workflow checks`);
   if (failures) process.exit(1);
 })();

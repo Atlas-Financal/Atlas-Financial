@@ -18,7 +18,7 @@
  *   1. hand-derived invented worlds (test/acceptance/harness.js): pay 1,400
  *      on Oct 9, Groceries 300 + Eating out 100 (hold 400), as of Oct 14:
  *        control, held 400, item 200, held + item (no bills): surplus
- *        1,000 / 1,000 / 800 / 800 = BAD + held;
+ *        1,000 / 600 / 800 / 400, matching BAD;
  *        bills: hydro 90 (12th), a card-paid streaming bill 20 (14th),
  *        mortgage 300 (16th), card minimums 25 (mbna, 15th) and 10
  *        (triangle, 20th), a non-cash card item 7: load 445 = mortgage 300 +
@@ -35,7 +35,7 @@
  *   3. every period of the 60 invented figures evaluations, the same 12
  *      inputs with an invented mortgage and two card minimums, and the
  *      753-transaction world: the split sums to the load, the surplus terms
- *      are the split, surplus = BAD + held + beyond, null rules and trust;
+ *      are the split, surplus = BAD + held outside the posted subtotal + beyond, null rules and trust;
  *   4. every existing field is byte-equal without stackSummary;
  *   5. mutants are caught.
  *
@@ -144,9 +144,9 @@ console.log('1. Hand-derived invented worlds');
 {
   const cases = [
     ['control', {}, { bad: 1000, surplus: 1000, item: 0, held: 0 }],
-    ['a held 400 debit', { held: true }, { bad: 600, surplus: 1000, item: 0, held: 400 }],
+    ['a held 400 debit', { held: true }, { bad: 600, surplus: 600, item: 0, held: 400 }],
     ['a linked 200 item', { item: true }, { bad: 800, surplus: 800, item: 200, held: 0 }],
-    ['a held 400 debit and a linked 200 item', { held: true, item: true }, { bad: 400, surplus: 800, item: 200, held: 400 }],
+    ['a held 400 debit and a linked 200 item', { held: true, item: true }, { bad: 400, surplus: 400, item: 200, held: 400 }],
   ];
   for (const [label, spec, want] of cases) {
     const vs = views(copies.shipped, harnessArgs(spec));
@@ -154,12 +154,13 @@ console.log('1. Hand-derived invented worlds');
     ok(cur && cur.incomeTotal === 1400 && cur.periodBillLoad === 0 && cur.budgetHold === 400 && cur.balanceAfterDeductions === want.bad,
       `${label}: the published BAD is the hand figure ${want.bad}`, JSON.stringify(cur && [cur.incomeTotal, cur.periodBillLoad, cur.budgetHold, cur.balanceAfterDeductions]));
     ok(s && s.amount === want.surplus && s.projected === false && s.trust === 'calculated' && !('reason' in s),
-      `${label}: surplus ${want.surplus} (1,400 − 0 − 400${want.item ? ' − 200' : ''}), not projected, calculated`, JSON.stringify(s));
+      `${label}: surplus ${want.surplus} (1,400 − 0 − 400${want.item ? ' − 200' : ''}${want.held ? ' − 400' : ''}), not projected, calculated`, JSON.stringify(s));
     ok(s && s.terms && s.terms.income === 1400 && s.terms.bills === 0 && s.terms.mortgage === 0 && s.terms.credit === 0 && s.terms.household === 400
       && (want.item ? s.terms.savingsItemSpending === 200 : !('savingsItemSpending' in s.terms))
       && JSON.stringify(billsOf(cur)) === JSON.stringify(NO_BILLS),
       `${label}: the terms are income 1,400, bills 0, mortgage 0, credit 0, household 400${want.item ? ', item 200' : ''}`, JSON.stringify(s && s.terms));
-    ok(s && s.amount === cur.balanceAfterDeductions + want.held, `${label}: surplus = BAD + held (${want.bad} + ${want.held})`);
+    ok(s && s.amount === cur.balanceAfterDeductions && (s.terms.unexplainedPostedCash || 0) === want.held,
+      `${label}: surplus matches BAD and only the unplaced debit enters the posted cash subtotal`);
   }
   const vs = views(copies.shipped, harnessArgs({ held: true }));
   for (const start of ['2026-10-23', '2026-11-06']) {
@@ -374,7 +375,7 @@ console.log('4. Every existing field is byte-equal');
 
 console.log('5. Mutants are caught');
 const hand = (F, spec, extra) => byStart(views(F, harnessArgs(spec, extra)), '2026-10-09');
-ok(surplusOf(hand(copies.subtractsHeld, { held: true })).amount !== 1000, 'subtracting the held term is caught (the held world reads 600)');
+ok(surplusOf(hand(copies.subtractsHeld, { held: true })).amount === 200, 'subtracting the posted held debit twice is caught (200 instead of 600)');
 ok(surplusOf(hand(copies.noItem, { item: true })).amount !== 800, 'dropping the item term is caught (the item world reads 1,000)');
 ok(surplusOf(hand(copies.noCredit, { bills: true })).amount !== 555, 'dropping the credit term is caught (the bills world reads 590)');
 ok(surplusOf(hand(copies.noMortgageTerm, { bills: true })).amount !== 555, 'dropping the mortgage term is caught (the bills world reads 855)');
@@ -403,16 +404,24 @@ async function unexplainedCashProof() {
     account: 'chequing-a', payee: 'Invented withdrawal', originalName: 'ATM W/D INVENTED' });
   const unproved = H.lm({ id: 530104, date: '2026-10-12', amount: 37, category: 'Transfer',
     account: 'chequing-a', payee: 'Invented bank debit' });
+  const mortgage = H.lm({ date: '2026-10-12', amount: 1050, category: MORTGAGE,
+    account: 'chequing-a', payee: 'Invented lender' });
+  const reversedIncome = H.lm({ date: '2026-10-13', amount: 65, category: 'Payroll',
+    account: 'chequing-a', payee: 'Invented returned deposit' });
   const pendingUnproved = { ...unproved, id: 530105, is_pending: true, status: 'pending' };
   // Baseline 1,400 − 400 = 1,000. Both posted debits together leave 953.
   // A named grocery charge below its 300 reserve adds no new deduction.
-  for (const [label, rows, bankDebit, expected, unexplained] of [
+  for (const [label, rows, bankDebit, expected, unexplained, classicExpected = expected] of [
     ['no debit', [], 0, 1000, null],
     ['posted e-transfer', [transfer], 27.75, 972.25, 27.75],
     ['posted withdrawal', [withdrawal], 19.25, 980.75, 19.25],
     ['both posted', [transfer, withdrawal], 47, 953, 47],
     ['generic unproved transfer still pending', [pendingUnproved], 0, 1000, null],
     ['generic unproved transfer posted', [unproved], 37, 963, 37],
+    ['posted mortgage debit with no matching bill', [mortgage], 1050, -50, 1050],
+    ['returned income with no spending row', [reversedIncome], 65, 935, 65],
+    ['pending mortgage debit with no matching bill', [{ ...mortgage, is_pending: true, status: 'pending' }],
+      0, 1000, null, -50],
     ['generic unproved transfer replaces pending', [pendingUnproved,
       { ...unproved, pending_transaction_id: pendingUnproved.id }], 37, 963, 37],
     ['generic and bank-identified posted debits', [unproved, transfer], 64.75, 935.25, 64.75],
@@ -435,10 +444,11 @@ async function unexplainedCashProof() {
       && (view.stackSummary.surplus.terms.unexplainedPostedCash ?? null) === unexplained,
     `${label}: Stack publishes the independent ledger result`, JSON.stringify(view.stackSummary.surplus));
     const stackText = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'))?.[1];
-    ok(Number(stackText?.replace(/[^\d.-]/g, '')) === Math.round(expected), `${label}: the Stack row renders the rounded Surplus`, stackText);
+    const shownAmount = text => Number(text?.replace(/−/g, '-').replace(/[^\d.-]/g, ''));
+    ok(shownAmount(stackText) === Math.round(expected), `${label}: the Stack row renders the signed, rounded result`, stackText);
     const classicHtml = renderClassic(view, null, null, data.plan, false);
     const classicText = /data-bad-term="balanceAfterDeductions"[^>]*>.*?<span data-bad-term-amount>([^<]+)</s.exec(classicHtml)?.[1];
-    ok(view.balanceAfterDeductions === expected && Number(classicText?.replace(/[^\d.-]/g, '')) === expected,
+    ok(view.balanceAfterDeductions === classicExpected && shownAmount(classicText) === classicExpected,
       `${label}: the Classic result stays at its existing independent amount`, classicText);
     if (label === 'e-transfer explained as groceries') {
       const groceries = view.householdBudget.find(row => row.id === 'groceries');
