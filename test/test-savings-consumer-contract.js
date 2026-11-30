@@ -32,8 +32,10 @@
  * (local seconds in the comments); it never changes what a case asserts.
  */
 const BREAKS = 'source guard breaks on a changed downstream helper, a new receiver, a new route form, a selector edit or a page script change';
+const CROSS_FILE_SELECTOR = "source guard: named selector calls cross public files and protect every candidate";
 const PART_COUNT = 5;
 const PARTS = Object.freeze({
+  [CROSS_FILE_SELECTOR]: 1,
   'source guard: the reached set, residuals, selector region, pages and machinery equal the reviewed manifest': 1, // ~170
   [BREAKS + ' — edit cases before EDIT_CASES_SPLIT']: 2, // ~136
   [BREAKS + ' — edit cases from EDIT_CASES_SPLIT']: 3, // ~150
@@ -116,6 +118,78 @@ test('source guard: the reached set, residuals, selector region, pages and machi
   assert.deepEqual(diffGuard(MANIFEST.guard, guard), [],
     'unreviewed Savings consumer source change: review the inventory before updating the manifest');
   assert.deepEqual(census(ROOT), MANIFEST.census, 'literal selector routes and raw packet reads');
+});
+
+test(CROSS_FILE_SELECTOR, () => {
+  const forecast = 'public/forecast.js';
+  const packet = 'public/savings-test-packet.js';
+  const support = 'public/savings-test-support.js';
+  const other = 'public/savings-test-unrelated.js';
+  const sources = {
+    [forecast]: [
+      "const PacketAlias = typeof module !== 'undefined' && module.exports && typeof require === 'function'",
+      "  ? require('./savings-test-packet') : root.PacketBridge;",
+      'function savingsFundingPublication() {',
+      '  // hiddenHelper();',
+      '  return local() + PacketAlias.readExternal() + PacketBridge.readExternal() + data.find();',
+      '}',
+      'function local() { return sharedNumber(); }',
+    ].join('\n'),
+    [packet]: [
+      'function readExternal() { return sharedNumber() + HelperBridge?.readOptional?.(); }',
+      'globalThis.PacketBridge = { readExternal };',
+    ].join('\n'),
+    [support]: [
+      'const NodeBridge = require("./savings-test-packet.js");',
+      'function sharedNumber() { return NodeBridge.readExternal(); }',
+      'function readOptional() { return 3; }',
+      'root.HelperBridge = { readOptional };',
+    ].join('\n'),
+    [other]: [
+      'function sharedNumber() { return 4; }',
+      'function readExternal() { return 5; }',
+      'function hiddenHelper() { return 6; }',
+      'function find() { return 7; }',
+      'function savingsFundingPublication() { return 8; }',
+      '// globalThis.PacketBridge = { readExternal };',
+    ].join('\n'),
+  };
+  const guard = tree => Contract.sourceGuard({ reached: new Map() }, tree, {
+    selectorRegion: Contract.selectorRegion(tree),
+  });
+  const baseline = guard(sources);
+  assert.deepEqual(baseline.selectorRegion.map(pin => pin.id), [
+    forecast + '#savingsFundingPublication#1',
+    forecast + '#local#1',
+    packet + '#readExternal#1',
+    support + '#sharedNumber#1',
+    support + '#readOptional#1',
+    other + '#sharedNumber#1',
+  ]);
+  assert.deepEqual(guard(Object.fromEntries(Object.entries(sources).reverse())), baseline,
+    'cycles and source-map insertion order do not affect the region');
+
+  for (const [file, before, after] of [
+    [forecast, 'return sharedNumber();', 'return sharedNumber() + 1;'],
+    [packet, 'sharedNumber() +', 'sharedNumber() -'],
+    [support, 'return 3;', 'return 9;'],
+    [other, 'return 4;', 'return 9;'],
+  ]) {
+    const edited = { ...sources, [file]: sources[file].replace(before, after) };
+    assert.deepEqual(diffGuard(baseline, guard(edited)), ['selector region'], file);
+  }
+  const missingImport = { ...sources, [forecast]: sources[forecast].replace('./savings-test-packet', './missing') };
+  assert.throws(() => guard(missingImport), /cannot resolve PacketAlias\.readExternal in public\/missing\.js/);
+  const unresolvedMember = { ...sources, [support]: sources[support].replace('function readOptional()', 'function renamed()') };
+  assert.throws(() => guard(unresolvedMember), /selector region cannot resolve HelperBridge\.readOptional/);
+  const missingModule = { ...sources };
+  delete missingModule[support];
+  assert.deepEqual(diffGuard(baseline, guard(missingModule)), ['selector region']);
+  const unrelated = { ...sources, [other]: sources[other].replace('return 7;', 'return 9;') };
+  assert.deepEqual(diffGuard(baseline, guard(unrelated)), [], 'an unrelated object method name does not name an external callee');
+  const missingForecastRoot = { ...sources, [forecast]: 'function local() { return 0; }' };
+  assert.throws(() => guard(missingForecastRoot), /selector not found in forecast\.js/,
+    'a same-named function in another file does not replace the Forecast selector root');
 });
 
 // The edit-breakage witnesses of the source guard. The original single case

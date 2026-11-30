@@ -12,6 +12,7 @@ const fs = require('fs');
 // Every page script, the Stack page included, for the "never" assertions; positive "the classic page reads X" assertions
 // stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
 const { neverRaw, neverCode } = require('./lib/page-scripts');
+const { FORECAST_SAVINGS_SCRIPT } = require('./lib/engine-scripts');
 const path = require('path');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
@@ -1513,8 +1514,8 @@ ok((periods.monthly || []).length > 0, 'and a monthly series', `${periods.monthl
 
 // Every data.json key must be read by some page, or it is dead weight that
 // will drift out of date unnoticed.
-const allScripts = ['app', 'forecast', 'plan']
-  .map(f => read('public/' + f + '.js')).join('\n');
+const allScripts = ['app.js', 'forecast.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
+  .map(file => read('public/' + file)).join('\n');
 // The Deep Dive and Records pages were removed under #822. They were the only
 // readers of the keys below. The keys stay in data.json until the owner
 // decides what happens to them (BACKLOG, "data.json keys with no reader");

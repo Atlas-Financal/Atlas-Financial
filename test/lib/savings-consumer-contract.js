@@ -282,8 +282,9 @@ async function computeGuard(root, inputs) {
   const Capture = require(path.join(root, 'scripts', 'figures-page-capture.js'));
   const read = f => fs.readFileSync(path.join(root, f), 'utf8');
   const reach = await observeReach(inputs, root);
-  return sourceGuard(reach, loadSources(root, { includeForecast: true }), {
-    selectorRegion: selectorRegion(read('public/forecast.js')),
+  const sources = loadSources(root, { includeForecast: true });
+  return sourceGuard(reach, sources, {
+    selectorRegion: selectorRegion(sources),
     pages: Object.fromEntries(Object.keys(Capture.PAGE_HTML).map(p =>
       [p, { scripts: Capture.pageScripts(p, root), html: sha(read(Capture.PAGE_HTML[p])) }])),
     machinery: machineryPins(root),
@@ -454,28 +455,83 @@ function sourceGuard(reach, sources, extra) {
   return { modules, ...extra };
 }
 
-// The selector region: savingsFundingPublication and every forecast.js
-// function it calls, closed under calls within the module.
-function selectorRegion(forecastSource) {
-  const { masked, defs } = definitions(forecastSource);
-  const byName = new Map();
-  for (const d of defs) { if (!byName.has(d.name)) byName.set(d.name, []); byName.get(d.name).push(d); }
-  const root = (byName.get('savingsFundingPublication') || [])[0];
+// The browser engine also binds a local name to a relative CommonJS import,
+// either directly or with the UMD browser namespace as its other branch.
+// The mask keeps the literal's quote offsets and discards its contents.
+function selectorImports(file, text, masked) {
+  const imports = new Map();
+  const binding = /\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:(?:typeof\s+module\s*!==\s*['"]\s*['"]\s*&&\s*module\.exports\s*&&\s*)?typeof\s+require\s*===\s*['"]\s*['"]\s*\?\s*)?require\s*\(\s*(['"]\s*['"])\s*\)(?:\s*:\s*(?:root|globalThis|window|self)\s*\.\s*([A-Za-z_$][\w$]*))?/gd;
+  for (const match of masked.matchAll(binding)) {
+    const [, alias, , fallback] = match;
+    const relative = /^(['"])\.\/([A-Za-z0-9_-]+(?:\.js)?)\1$/.exec(text.slice(...match.indices[2]));
+    if (!relative) continue;
+    const name = relative[2];
+    const target = path.posix.join(path.posix.dirname(file), name.endsWith('.js') ? name : name + '.js');
+    if (!imports.has(alias)) imports.set(alias, []);
+    imports.get(alias).push({ target, fallback });
+  }
+  return imports;
+}
+
+// The selector region keeps Forecast's entry point and its incumbent
+// bare-call rules. Resolve named calls conservatively across loaded public
+// files. Match a qualified call to the module(s) declaring its namespace, so
+// ordinary object methods do not pull unrelated same-named functions in.
+function selectorRegion(sources) {
+  const byName = new Map(), namespaceFiles = new Map(), importsByFile = new Map();
+  for (const [file, text] of Object.entries(sources)) {
+    const { masked, defs } = definitions(text);
+    importsByFile.set(file, selectorImports(file, text, masked));
+    for (const d of defs) {
+      if (!byName.has(d.name)) byName.set(d.name, []);
+      byName.get(d.name).push({ ...d, file, text, masked });
+    }
+    const exports = /\b(?:root|globalThis|window|self)\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])/g;
+    for (const [, namespace] of masked.matchAll(exports)) {
+      if (!namespaceFiles.has(namespace)) namespaceFiles.set(namespace, new Set());
+      namespaceFiles.get(namespace).add(file);
+    }
+  }
+  const root = (byName.get('savingsFundingPublication') || []).find(d => d.file === 'public/forecast.js');
   if (!root) throw new Error('selector not found in forecast.js');
+
   const seen = new Map(), queue = [root];
   while (queue.length) {
     const d = queue.shift();
-    const key = d.name + '@' + d.start;
+    const key = d.file + '#' + d.name + '@' + d.start;
     if (seen.has(key)) continue;
     seen.set(key, d);
-    const body = masked.slice(d.start, d.end);
-    const re = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
-    let x;
-    while ((x = re.exec(body))) for (const t of byName.get(x[1]) || []) if (t !== d) queue.push(t);
+    const body = d.masked.slice(d.start, d.end);
+    const bare = /(?<![\w$.])(?:(function)\s+)?([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g;
+    for (const [, declaration, name] of body.matchAll(bare)) {
+      for (const target of byName.get(name) || []) {
+        // Keep the incumbent same-file matches, including same-name nested
+        // declarations. A declaration alone is not a cross-file call.
+        if (target !== d && (!declaration || target.file === d.file)) queue.push(target);
+      }
+    }
+    const member = /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g;
+    for (const [, namespace, name] of body.matchAll(member)) {
+      const files = new Set(namespaceFiles.get(namespace));
+      for (const { target, fallback } of importsByFile.get(d.file).get(namespace) || []) {
+        files.add(target);
+        if (fallback) {
+          const browserFiles = namespaceFiles.get(fallback);
+          if (!browserFiles) throw new Error('selector region cannot resolve namespace ' + fallback);
+          for (const browserFile of browserFiles) files.add(browserFile);
+        }
+      }
+      for (const file of files) {
+        const targets = (byName.get(name) || []).filter(target => target.file === file);
+        if (!targets.length) throw new Error('selector region cannot resolve ' + namespace + '.' + name + ' in ' + file);
+        for (const target of targets) if (target !== d) queue.push(target);
+      }
+    }
   }
-  const ordinalOf = d => defs.filter(o => o.name === d.name && o.start <= d.start).length;
-  return [...seen.values()].sort((a, b) => a.start - b.start)
-    .map(d => ({ id: 'public/forecast.js#' + d.name + '#' + ordinalOf(d), sha256: sha(forecastSource.slice(d.start, d.end)) }));
+
+  const ordinalOf = d => byName.get(d.name).filter(o => o.file === d.file && o.start <= d.start).length;
+  return [...seen.values()].sort((a, b) => a.file.localeCompare(b.file) || a.start - b.start)
+    .map(d => ({ id: d.file + '#' + d.name + '#' + ordinalOf(d), sha256: sha(d.text.slice(d.start, d.end)) }));
 }
 
 // The residual as an ordered list of line hashes. Lossless: the lines joined
