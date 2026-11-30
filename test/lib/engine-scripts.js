@@ -29,14 +29,22 @@ const PROBE_DEPENDENCIES = [
   FORECAST_LEDGER_READING_SCRIPT, FORECAST_SAVINGS_SCRIPT,
 ];
 
+// The engine text a source probe reads (A3 step 6c): the recommend module, then this marker, then public/forecast.js, so an
+// anchor is unique across the engine and a mutation lands in whichever file owns the code. runForecastSource splits it back.
+const ENGINE_SPLIT = '\n/*__atlas_engine_split__: public/forecast.js follows__*/\n';
+
 // Source probes load the extracted factories in the same realm and retain
-// their own Forecast text, mutations and VM options.
+// their own Forecast text, mutations and VM options. `source` is public/forecast.js text, or the engine text above
+// (the recommend module's text, ENGINE_SPLIT, then forecast.js text).
 function runForecastSource(source, sandbox, options) {
   const { readForecastSource } = require('./engine-source');
   vm.createContext(sandbox);
+  let recommend = null;
+  const at = source.indexOf(ENGINE_SPLIT);
+  if (at >= 0) { recommend = source.slice(0, at); source = source.slice(at + ENGINE_SPLIT.length); }
   for (const name of PROBE_DEPENDENCIES) {
     const filename = path.join(__dirname, '..', '..', 'public', name);
-    vm.runInContext(readForecastSource(filename), sandbox, { filename });
+    vm.runInContext(name === FORECAST_RECOMMEND_SCRIPT && recommend !== null ? recommend : readForecastSource(filename), sandbox, { filename });
   }
   return vm.runInContext(source, sandbox, options);
 }
@@ -57,5 +65,6 @@ module.exports = {
   CORE_ENGINE_PATHS,
   CORE_ENGINE_PATHS_BEFORE_MATCHER,
   ENGINE_PATHS,
+  ENGINE_SPLIT,
   runForecastSource,
 };
