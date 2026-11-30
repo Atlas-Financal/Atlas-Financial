@@ -68,7 +68,7 @@ const FORECAST_NON_AUTHORITY = new Set([
 // Forecast's public object is assembled from the module registry (A3 step 6a):
 // the names public/forecast.js registers as public, plus the names each module
 // declares in its own `factory.publicExports` line.
-const MODULES_WITH_PUBLIC_EXPORTS = ['forecast-bills.js', 'forecast-savings.js', 'forecast-page-publication.js', 'forecast-budget-inputs.js'];
+const MODULES_WITH_PUBLIC_EXPORTS = ['forecast-bills.js', 'forecast-savings.js', 'forecast-page-publication.js', 'forecast-budget-inputs.js', 'forecast-recommend.js'];
 function forecastExportsFrom(source) {
   // The public block is the registry.provide({...}, { public: true }) call; the
   // internal block before it is shared with the modules only.

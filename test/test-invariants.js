@@ -205,7 +205,8 @@ ok(near(mortgageDebt.cashPayment, mortgageObligation.amount),
 // cash obligations as household cash, deriving that from the obligation being
 // non-cash rather than reading a field.
 const { readForecastSource } = require('./lib/engine-source');
-const forecast = sourceText(readForecastSource());
+const { readForecastRecommendSource } = require('./lib/engine-source');
+const forecast = sourceText(readForecastSource() + '\n' + readForecastRecommendSource());
 // Code, not prose. A comment explaining a defect must not read as the defect,
 // and a comment naming a rule must not stand in for the rule.
 const codeOnly = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -1514,7 +1515,7 @@ ok((periods.monthly || []).length > 0, 'and a monthly series', `${periods.monthl
 
 // Every data.json key must be read by some page, or it is dead weight that
 // will drift out of date unnoticed.
-const allScripts = ['app.js', 'forecast.js', 'forecast-budget-inputs.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
+const allScripts = ['app.js', 'forecast.js', 'forecast-budget-inputs.js', 'forecast-recommend.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
   .map(file => read('public/' + file)).join('\n');
 // The Deep Dive and Records pages were removed under #822. They were the only
 // readers of the keys below. The keys stay in data.json until the owner
