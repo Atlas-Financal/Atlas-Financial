@@ -7,7 +7,7 @@
  *
  * `node test/test-unresolved-pending-posted-spend.js`
  */
-const { readForecastSource, readProviderObserveSource, readProviderObserveSources } = require('./lib/engine-source');
+const { readForecastSource, readForecastWithLedgerReading, readForecastLedgerReadingFunction, readProviderObserveSource, readProviderObserveSources } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -432,7 +432,7 @@ console.log('\n=== 6. Amazon nearby without directed identity is not collapsed =
 console.log('\n=== 7. PR #250 directed Plaid identity remains intact ===');
 {
   const observeSrc = sourceText(readProviderObserveSources());
-  const forecastSrc = sourceText(readForecastSource());
+  const forecastSrc = sourceText(readForecastWithLedgerReading());
   ok(/function directedPlaidSettlementMate\(/.test(observeSrc)
       && /pending_transaction_id/.test(observeSrc)
       && /function collapsePendingPostedBySettlementIdentity\(/.test(observeSrc),
@@ -441,10 +441,13 @@ console.log('\n=== 7. PR #250 directed Plaid identity remains intact ===');
       observeSrc.slice(observeSrc.indexOf('function collapsePendingPostedBySettlementIdentity'))
     ),
     'generic observer collapse names no AICHATAPP / Calendly / Mailchimp special case');
+  // The generic region is pendingPostedDuplicateIdSet (now in the ledger-reading module, A3 step 6b) followed by the
+  // two helpers that stay in forecast.js, up to isDogFoodMerchant.
   const start = forecastSrc.indexOf('function pendingPostedDuplicateIdSet(');
-  const end = forecastSrc.indexOf('function isDogFoodMerchant(', start);
-  const generic = forecastSrc.slice(start, end);
-  ok(start >= 0 && !/AICHATAPP|Calendly|Mailchimp|Amazon|Shopify/.test(generic),
+  const helperStart = forecastSrc.indexOf('function isPossibleReplacementPending(');
+  const end = forecastSrc.indexOf('function isDogFoodMerchant(', helperStart);
+  const generic = sourceText(readForecastLedgerReadingFunction('pendingPostedDuplicateIdSet')) + forecastSrc.slice(helperStart, end);
+  ok(start >= 0 && helperStart >= 0 && end > helperStart && !/AICHATAPP|Calendly|Mailchimp|Amazon|Shopify/.test(generic),
     'generic possible-replacement helpers name no merchant');
 }
 
@@ -472,7 +475,7 @@ console.log('\n=== 8. currentPeriodActuals / Household Budget stay consistent ==
 console.log('\n=== 9. no merchant-name special case in generic reconciliation ===');
 {
   const observeSrc = sourceText(readProviderObserveSource());
-  const forecastSrc = sourceText(readForecastSource());
+  const forecastSrc = sourceText(readForecastWithLedgerReading());
   const observeHelpers = [
     'function pendingPostedSurfaceKey(',
     'function flagUnresolvedPendingPostedDuplicates(',
