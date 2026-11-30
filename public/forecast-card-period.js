@@ -429,8 +429,8 @@
         // of payments and refunds, so every purchase stays reserved. Here it stays in the posted balance movement and outside
         // Paid and Spent, so it neither withholds Spent nor shrinks the repayment target. Only a posted, unambiguous row of this
         // card qualifies; a pending, replaced, duplicate or contradictory one stays credit-unconfirmed and still withholds Spent.
-        const rewardsRedemption = id !== 'heloc' && value != null && value < 0 && hint === ''
-          && tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.tdRewardsRedemptionCredit === true
+        const rewardsRedemption = id !== 'heloc' && hint === '' && value != null && value < 0
+          && tx.savingsPostingEvidence === 'posted' && tx.pending === false && tx.tdRewardsRedemptionCredit === true
           && typeof primitives.tdRewardsRedemptionCredit === 'function' && primitives.tdRewardsRedemptionCredit(tx) === true
           && !replaced && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true && tx.contradictoryEvidence !== true;
         const kind = ['payment', 'card-payment', 'bill-payment'].includes(hint) || tx.cardPaymentIdentity === true || issuerReceipt ? 'payment'
