@@ -210,5 +210,23 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
     assert.ok(!Object.hasOwn(entry, 'ledgerName'), 'historical mapped entry predates the ledger-name leaf');
     if (entry.atlasId != null) entry.ledgerName = nameOf(rawAccounts.get(String(entry.providerAccountId)));
   }
+  // #1727 item 4 addition: beside a stamp that is not complete, the packet names the checks that set it
+  // (scripts/transaction-coverage-causes.js). Derived here from the historical observer's own packet lists,
+  // the raw invented input and the evidence gap above, not from the observer under test. These salary
+  // ledgers carry no sync field and no splits, so a failed sync never fires.
+  const cpa = expected.currentPeriodActuals;
+  assert.ok(!Object.hasOwn(cpa, 'transactionCoverageCauses'), 'historical packet predates the coverage-causes leaf');
+  assert.ok(cpa.syncEvidence.every(row => row.syncEvidence === 'absent'), 'salary ledgers: no failed sync');
+  const hw = expected.transactionWindow || {};
+  if (cpa.transactionCoverage !== 'complete') {
+    cpa.transactionCoverageCauses = [
+      ...(hw.truncated === true || hw.complete === false || hw.hasMore === true ? ['window-truncated'] : []),
+      ...((cpa.cardCoverageUnconfirmed || []).length ? ['card-row-unconfirmed'] : []),
+      ...((cpa.currencyUnconfirmed || []).length ? ['currency-unconfirmed'] : []),
+      ...(degraded ? ['row-dropped'] : []),
+      ...(cpa.transactions.some(row => row.accountRole === 'unmapped') ? ['row-unmapped'] : []),
+      ...(evidenceGap || hw.complete !== true ? ['evidence-unproven'] : []),
+    ].sort();
+  }
   return expected;
 };
