@@ -4,7 +4,8 @@
 // or not it has a live tag pair. On the simulator household (seed 37) both
 // goals are sinking funds; loom keeps its tag and one of the household's own
 // posted purchases carries it; an added goal, lute, is untagged by the
-// household's choice. Every visible item gets its open sheet. Loom lists its
+// household's choice. Kite, due later this period, stays listed (#1802).
+// Every visible item gets its open sheet. Loom lists its
 // tagged row; untagged lute has no tagged tally; lute tagged with a tag no row
 // carries shows the existing empty state (Spent $0). Whether lute is tagged
 // changes nothing else: every simulator figure, the card's items and totals and
@@ -44,7 +45,8 @@ async function proveEverySavingsItemOpens() {
   const tagged = await card(true);
   for (const [name, c] of [['lute untagged', untagged], ['lute tagged', tagged]]) {
     const keys = c.savings.items.map((item) => item.id);
-    assert.deepEqual(keys, ['commitment:loom', 'commitment:lute'], name + ': both goals are on the card');
+    // #1802: kite (due 2026-10-21, inside this 10-09..10-22 period) stays on the card until two weeks after its date.
+    assert.deepEqual(keys, ['commitment:kite', 'commitment:loom', 'commitment:lute'], name + ': every goal is on the card');
     for (const key of keys) {
       assert.equal((c.savings.details || []).filter((d) => d.key === key).length, 1, name + ': ' + key + ' opens');
     }

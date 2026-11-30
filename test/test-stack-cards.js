@@ -236,6 +236,17 @@ const unknownDue = balanceCard(50, null, 'estimated', 'unavailable');
 assert(/class="sc-f">\$50<\/span>/.test(unknownDue) && txt(unknownDue).includes('Unallocated —'),
   'the dated balance prints plain when the unallocated amount is unknown, which is still a dash');
 assert(amounts(balanceCard(null, null, 'unavailable', 'unavailable')).length === 0, 'unavailable all-due figures show dashes');
+// #1802: an item past its date stays listed with its tally only (no saved or needed). When no row is still in the
+// pour, Forecast publishes the balance head beside that row; the card heads with the balance, never "$0 / $0".
+{
+  const tallyOnly = savingsOf(withSavings({
+    items: [{ id: 'row:trip', label: 'Trip', saved: null, needed: null, trust: 'unavailable' }],
+    totals: { balance: 50, saved: 0, needed: 0, unallocated: 50, balanceHeadTrust: 'calculated', trust: 'calculated' },
+  }));
+  assert(tallyOnly && txt(tallyOnly).includes('Savings Balance $50') && /class="sc-f">\$50<\/span>/.test(tallyOnly)
+    && !/\$0<i> \/ \$0/.test(tallyOnly), 'tally-only rows: the reported balance heads the card, not $0 / $0');
+  assert(/Trip/.test(tallyOnly) && txt(tallyOnly).includes('Unallocated $50'), 'tally-only rows: the row stays listed and the balance shows as unallocated');
+}
 
 // card colours: every kind's variable is defined in the CSS file
 ['bills', 'budget', 'savings'].forEach(k => assert(css.includes('--sc-' + k + ':'), 'css var missing: ' + k));
