@@ -51,10 +51,10 @@ for (const grouped of [false, true]) {
     for (const role of ['current', 'next']) {
       const { items, totals } = advice.payPeriodViews.find(v => v.timelineRole === role).stackSummary.savings;
       assert.ok(!totals.reasons.includes('rows-items-mismatch'));
-      // In the next period home is due and leaves the list, keeping its 24.
-      assert.deepEqual(items.map(i => [i.id, i.saved, i.needed, i.trust]), role === 'current' ? [home, club] : [club]);
+      // In the next period home is due and stays on the list with its 24 until two weeks after its date (OD-062, #1802).
+      assert.deepEqual(items.map(i => [i.id, i.saved, i.needed, i.trust]), [home, club], role);
       assert.deepEqual([totals.balance, totals.saved, totals.needed, totals.unallocated, totals.trust],
-        role === 'current' ? [119, 119, 194, 0, 'calculated'] : [119, 95, 170, 0, 'calculated']);
+        [119, 119, 194, 0, 'calculated'], role);
     }
   });
 }

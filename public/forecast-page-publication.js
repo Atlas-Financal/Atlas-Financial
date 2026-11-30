@@ -6,8 +6,8 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
     BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
-    periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    roundCent, savingsDate,
+    financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
+    roundCent, savingsCommitmentId, savingsDate, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -122,7 +122,7 @@
         surplus.reason = STACK_SURPLUS_UNAVAILABLE;
       }
       view.stackSummary = Object.assign(view.stackSummary || {},
-        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result),
+        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result, asOf, plan),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;
@@ -172,24 +172,28 @@
     if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, trust: 'unavailable', reason: 'balance-negative' };
     return { cents, trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness };
   }
-  function stackSavings(view, result) {
+  function stackSavings(view, result, asOf, plan) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next') return null;
     const funding = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
-    // Owner rule (Dale, 2026-11-21) with the lead's ruling on its money
-    // (#1505, ATLAS REVIEWER 7056773000): an item leaves the card from the
-    // pay period that contains its date, but leaving the list does not hand
-    // its money onward. While it can still be unpaid it keeps its nearest-
-    // first share of the balance, hidden: in the period that holds its date,
-    // and in the next period's card too, because that card pours the same
-    // balance of today. Only an item dated before the current period is gone
-    // from the pour, because by then the balance reflects the spend. An item
-    // with no date stays on the card.
+    // When an item leaves the card (OD-062, Dale 2026-11-26; #1802): it stays
+    // on the card, with its tally and list, through the tally's own cutoff
+    // (savingsOccurrenceCutoff: its date plus 14 days inclusive), then leaves.
+    // The current card reads today; the next card reads its own start. An
+    // item with no date stays on the card.
+    // Its money keeps the lead's ruling (#1505, ATLAS REVIEWER 7056773000):
+    // while it can still be unpaid it keeps its nearest-first share of the
+    // balance, in the period that holds its date and in the next period's card
+    // too, because that card pours the same balance of today. Once it is dated
+    // before the current period it is gone from the pour, because by then the
+    // balance reflects the spend: it stays on the card with its tally only, no
+    // saved or needed figure, and outside the card's totals.
     const current = role === 'current' ? view
       : (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : []).find(v => v && v.timelineRole === 'current');
     const periodEnd = typeof view.end === 'string' ? view.end : null;
     const pourStart = current && typeof current.start === 'string' ? current.start : null;
-    const bounded = periodEnd !== null && pourStart !== null;
+    const shownOn = role === 'current' ? financialDate(asOf) : typeof view.start === 'string' ? view.start : null;
+    const bounded = periodEnd !== null && pourStart !== null && shownOn !== null;
     const fundingItems = [...(funding && funding.backing && Array.isArray(funding.backing.items) ? funding.backing.items : []),
       ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])];
     // Settlement-paid goals may still have a backing item, including inside
@@ -198,14 +202,15 @@
     const allItems = fundingItems.filter(item => item?.paymentStatus !== 'paid');
     const dated = item => item && typeof item.key === 'string' && typeof item.date === 'string';
     const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
-    const hidden = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !gone.has(item.key) && item.date <= periodEnd).map(item => item.key));
+    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
+      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const items = allItems.filter(item => !(item && gone.has(item.key)));
     const allRows = (funding && Array.isArray(funding.rows) ? funding.rows : [])
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
       .map(row => paidKeys.size && Array.isArray(row.members)
         ? { ...row, members: row.members.filter(key => !paidKeys.has(key)) } : row);
     const balance = !bounded ? { cents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding);
-    const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason, ...(gone.size || hidden.size ? ['items-due-this-period-left'] : [])];
+    const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason, ...(offCard.size ? ['items-two-weeks-after-date-left'] : [])];
     // The unpaid rows must name every unpaid item exactly once. Check before
     // removing members by date, so a hidden mismatch still withholds figures.
     const members = allRows.flatMap(row => Array.isArray(row.members) ? row.members : [null]);
@@ -214,7 +219,7 @@
       && keys.every(key => typeof key === 'string' && members.includes(key));
     if (!coherent) reasons.push('rows-items-mismatch');
     const rows = allRows
-      .map(row => !Array.isArray(row.members) ? row : { ...row, members: row.members.filter(key => !gone.has(key) && !hidden.has(key)) })
+      .map(row => !Array.isArray(row.members) ? row : { ...row, members: row.members.filter(key => !offCard.has(key)) })
       .filter(row => !Array.isArray(row.members) || row.members.length > 0);
     const order = items.map((item, rank) => ({ item, rank }))
       .sort((a, b) => {
@@ -234,19 +239,31 @@
       running = stackWeakerTrust(running, item.trust);
       poured.set(item.key, { saved: take, needed: savingsFigureCents(item.needed), trust: running });
     }
+    // An item gone from the pour but still on the card sorts first, by date
+    // (each is dated before every item still in the pour).
+    allItems.filter(item => gone.has(item.key)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
+      .forEach((item, i, list) => position.set(item.key, i - list.length));
+    const afterDate = new Set();
     const out = rows.map(row => {
-      const parts = (Array.isArray(row.members) ? row.members : []).map(key => poured.get(key));
+      const members = Array.isArray(row.members) ? row.members : [];
+      const pouring = members.filter(key => !gone.has(key));
+      const parts = (Array.isArray(row.members) ? pouring : [undefined]).map(key => poured.get(key));
       const known = coherent && parts.length > 0 && parts.every(Boolean);
-      const first = Math.min(...(Array.isArray(row.members) ? row.members : []).map(key => position.has(key) ? position.get(key) : Infinity));
+      const first = Math.min(...members.map(key => position.has(key) ? position.get(key) : Infinity));
+      if (members.length && !pouring.length) afterDate.add(row.key);
       return { first, item: { id: row.key, label: typeof row.label === 'string' ? row.label : row.key,
         saved: known ? parts.reduce((s, p) => s + p.saved, 0) / 100 : null,
         needed: known ? parts.reduce((s, p) => s + p.needed, 0) / 100 : null,
         trust: known ? parts.reduce((t, p) => stackWeakerTrust(t, p.trust), balance.trust) : 'unavailable' } };
     }).sort((a, b) => a.first - b.first).map(entry => entry.item);
-    // When the last visible row leaves this period, its unpaid members still
-    // participate in the pour. The head shows the reported balance itself.
-    const allDue = coherent && !out.length && hidden.size > 0;
-    const complete = allDue ? left !== null : out.length > 0 && out.every(item => item.saved !== null);
+    // The rows that still share the pour carry the card's figures; a row whose
+    // items are all gone from the pour shows its tally only.
+    const pourOut = out.filter(item => !afterDate.has(item.id));
+    const offCardPouring = items.some(item => item && offCard.has(item.key));
+    // When no row still in the pour is visible, unpaid members off the card
+    // still participate in it. The head shows the reported balance itself.
+    const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
+    const complete = allDue ? left !== null : pourOut.length > 0 && pourOut.every(item => item.saved !== null);
     if (!out.length && !allDue) reasons.push('no-savings-items');
     // A display-only side of the current card. Preserve the exact roster and
     // denominator of the pour, and keep owner-paid details out of that pour.
@@ -277,8 +294,8 @@
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue ? { balanceHeadTrust: balance.trust } : {}),
-        saved: complete ? out.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
-        needed: complete ? out.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
+        saved: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
+        needed: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
         unallocated: complete && left !== null ? left / 100 : null,
         trust: complete ? running : 'unavailable',
         reasons,
