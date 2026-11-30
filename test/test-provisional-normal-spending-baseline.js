@@ -46,7 +46,13 @@ const liveTargetsBefore = JSON.stringify(require(DATA).plan.budget.categories.ma
 function undatedPlanFixture() {
   return {
     opening: { asOf: AS_OF },
-    startingCash: { amount: 8000 },
+    startingCash: { amount: 8000, breakdown: [
+      { id: 'chequing-a', value: 8000 }, { id: 'chequing-b', value: 0 },
+    ] },
+    cardPurchaseCoverage: {
+      rule: 'aggregate-per-card-per-pay-period',
+      opening: { asOf: CUR_START, confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] },
+    },
     windowDays: 91,
     defaults: { extraDebtMonthly: 0, targetBuffer: 0, scenario: 'expected' },
     income: [{
@@ -182,10 +188,13 @@ const WEEKLY = roundCent(PAY_PERIOD_BASELINE / 2);
 function tx(row, extra) {
   return Object.assign({
     id: row.id,
+    coverageRef: row.id,
     date: row.date,
     amount: row.amount,
+    currency: 'cad',
     account: 'chequing-a',
     atlasAccountId: 'chequing-a',
+    accountRole: 'household-cash',
     pending: false,
   }, extra || {});
 }
@@ -279,6 +288,14 @@ function ask(plan, packet, extra) {
     periods: periodsFixture(),
     currentPeriodActuals: packet,
   }, extra || {}));
+}
+
+function checkCardHold(plan, packet, code, label) {
+  const coverage = F.visaPaymentReconciliation(packet.transactions, { plan, asOf: AS_OF, packet });
+  const trajectory = ask(plan, packet);
+  ok(coverage.status === 'unavailable' && coverage.issues.some(issue => issue.code === code)
+      && trajectory.status === 'unavailable' && trajectory.reason === coverage.reason
+      && trajectory.months == null && trajectory.payPeriods.length === 0, label);
 }
 
 function independentPlannedWeekly(plan) {
@@ -433,6 +450,10 @@ console.log('\n=== provisional baseline feeds one walk ===');
 console.log('\n=== incomplete coverage falls back, never to $0 ===');
 {
   const plan = planFixture();
+  const missingOpening = planFixture();
+  delete missingOpening.cardPurchaseCoverage;
+  checkCardHold(missingOpening, packetFrom(LEDGER), 'coverage-opening-unconfirmed',
+    'a revolving card observation without a confirmed opening withholds the trajectory');
   const narrow = packetFrom(LEDGER, { coverageStart: CUR_START });
   const traj = ask(plan, narrow);
   const expected = independentPlannedWeekly(plan);
@@ -511,7 +532,12 @@ console.log('\n=== odd-cent 14-day identity ===');
 console.log('\n=== posted-only current coverage does not treat pending as complete ===');
 {
   const plan = planFixture();
-  const postedOnly = packetFrom(LEDGER, { pendingCoverage: 'unknown' });
+  const pendingUnknown = { pendingCoverage: 'unknown' };
+  checkCardHold(plan, packetFrom(LEDGER, pendingUnknown), 'coverage-history-incomplete',
+    'unknown pending coverage with an observed revolving card withholds the trajectory');
+  // Without the revolving finance charge, the same spending rows independently
+  // exercise posted-only normal spending. The full ledger above still includes it.
+  const postedOnly = packetFrom(LEDGER.filter(row => row.id !== 'fin-1'), pendingUnknown);
   const traj = ask(plan, postedOnly);
   const actual = roundCent(CURRENT_ACTUAL - 8);
   const full = roundCent(actual + CURRENT_REMAINING);
