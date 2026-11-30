@@ -126,12 +126,12 @@
       return label + (tx.pending ? ' · Pending' : '');
     };
     const spendHtml = (spend, funding) => {
-      const remaining = funding ? row('Remaining', num(funding.remaining.amount) ? txMoney(funding.remaining.amount) : '—') : '';
-      if (spend?.status === 'withheld') return plain('Tagged spending: Withheld') + (remaining ? '<dl>' + remaining + '</dl>' : '');
+      const remainingHtml = funding ? row('Remaining', num(funding.remaining.amount) ? txMoney(funding.remaining.amount) : '—') : '';
+      if (spend?.status === 'withheld') return plain('Tagged spending: Withheld') + (remainingHtml ? '<dl>' + remainingHtml + '</dl>' : '');
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `≈${spent} · as of ${date(spend.retainedAsOf)}` : spent;
-      return '<dl>' + row('Spent', total) + remaining + '</dl>' + transactionList(spend.recon, displayName);
+      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + transactionList(spend.recon, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
