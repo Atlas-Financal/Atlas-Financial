@@ -31,9 +31,11 @@
     get reconcileCardPurchases() { return (...args) => reconcileCardPurchases(...args); },
     get actualsCoverageState() { return actualsCoverageState; },
     get aggregateCommitmentCost() { return aggregateCommitmentCost; },
+    get billAssignedAmount() { return billAssignedAmount; },
     get billBelongsOnPaydayWaterfall() { return billBelongsOnPaydayWaterfall; },
     get billCashPayingAccount() { return billCashPayingAccount; },
     get billFundingAccount() { return billFundingAccount; },
+    get billInPeriodAssignedLoad() { return billInPeriodAssignedLoad; },
     get billOccurrencePricingValid() { return billOccurrencePricingValid; },
     get billOccurrenceRequirementUnknown() { return billOccurrenceRequirementUnknown; },
     get billOffPaydayWaterfall() { return billOffPaydayWaterfall; },
@@ -46,6 +48,7 @@
     get budgetAllowanceDays() { return budgetAllowanceDays; },
     get calendarBillScheduleDate() { return calendarBillScheduleDate; },
     get calendarPeriodWaterfalls() { return calendarPeriodWaterfalls; },
+    get cancelledServiceForTransaction() { return cancelledServiceForTransaction; },
     get CARD_COVERAGE_AGGREGATE_RULE() { return CARD_COVERAGE_AGGREGATE_RULE; },
     get CARD_CREDIT_PURPOSE_ESTIMATE_BASIS() { return CARD_CREDIT_PURPOSE_ESTIMATE_BASIS; },
     get CARD_DESTINATION_ESTIMATE_BASIS() { return CARD_DESTINATION_ESTIMATE_BASIS; },
@@ -60,15 +63,20 @@
     get cardMatchEstimateEligible() { return cardMatchEstimateEligible; },
     get cardMatchPeriodRemaining() { return cardMatchPeriodRemaining; },
     get cardMinimumPendingKeys() { return cardMinimumPendingKeys; },
+    get cardMoneyCents() { return cardMoneyCents; },
     get cardPaymentNoteEvidence() { return cardPaymentNoteEvidence; },
     get cardStrictEstimateBasis() { return cardStrictEstimateBasis; },
     get cashWalkDate() { return cashWalkDate; },
+    get classificationIncompleteHouseholdSpend() { return classificationIncompleteHouseholdSpend; },
     get commitmentFlexibility() { return commitmentFlexibility; },
     get commitmentOwnerPaid() { return commitmentOwnerPaid; },
     get commitmentPaymentLifecycle() { return commitmentPaymentLifecycle; },
     get commitmentPublicationCost() { return commitmentPublicationCost; },
     get commitmentRange() { return commitmentRange; },
+    get competingTransferCardEvidence() { return competingTransferCardEvidence; },
     get confidenceOrEstimated() { return confidenceOrEstimated; },
+    get confirmationResult() { return confirmationResult; },
+    get confirmedHouseholdAmount() { return confirmedHouseholdAmount; },
     get coverageEvidenceComplete() { return coverageEvidenceComplete; },
     get coverageRowFor() { return coverageRowFor; },
     get coveringSpan() { return coveringSpan; },
@@ -76,18 +84,35 @@
     get definiteNotedCard() { return definiteNotedCard; },
     get DESIGNATED_RESERVE_ID() { return DESIGNATED_RESERVE_ID; },
     get earlyReceiptSeedOverlap() { return earlyReceiptSeedOverlap; },
+    get emptyCategoryActuals() { return emptyCategoryActuals; },
     get firstEligibleYearlyCardPaidOccurrence() { return firstEligibleYearlyCardPaidOccurrence; },
     get glanceBillStatus() { return glanceBillStatus; },
+    get hasExplicitFuelEvidence() { return hasExplicitFuelEvidence; },
+    get heldOutflowResult() { return heldOutflowResult; },
     get historicalIncomeRowUnproven() { return historicalIncomeRowUnproven; },
     get HOUSEHOLD_CHEQUING_IDS() { return HOUSEHOLD_CHEQUING_IDS; },
     get householdBudgetSupportingRows() { return householdBudgetSupportingRows; },
     get householdCashLocationId() { return householdCashLocationId; },
     get householdMovement() { return householdMovement; },
     get incomeStreamFor() { return incomeStreamFor; },
+    get isAmandaAmazonTravelVisa() { return isAmandaAmazonTravelVisa; },
+    get isCanadianTireMastercardPayment() { return isCanadianTireMastercardPayment; },
+    get isCanadianTireMerchant() { return isCanadianTireMerchant; },
+    get isConfirmedFuelMerchant() { return isConfirmedFuelMerchant; },
+    get isConfirmedGroceryMerchant() { return isConfirmedGroceryMerchant; },
+    get isConvenienceStoreMerchant() { return isConvenienceStoreMerchant; },
     get isDaleBonusStream() { return isDaleBonusStream; },
+    get isDaleGuiltFreeMerchant() { return isDaleGuiltFreeMerchant; },
+    get isDogFoodMerchant() { return isDogFoodMerchant; },
     get isGenuineOtherIncomeTransaction() { return isGenuineOtherIncomeTransaction; },
+    get isHelocFinanceCharge() { return isHelocFinanceCharge; },
     get isInternalHouseholdTransfer() { return isInternalHouseholdTransfer; },
     get isInternalTransferIdentity() { return isInternalTransferIdentity; },
+    get isLunchMoneyLinkedDogFood() { return isLunchMoneyLinkedDogFood; },
+    get ISO_CALENDAR_DATE() { return ISO_CALENDAR_DATE; },
+    get isOwnerConfirmedFuelTransaction() { return isOwnerConfirmedFuelTransaction; },
+    get isOwnerConfirmedNobleOccurrence() { return isOwnerConfirmedNobleOccurrence; },
+    get isOwnerConfirmedSpotifyTransaction() { return isOwnerConfirmedSpotifyTransaction; },
     get isPossibleReplacementPending() { return isPossibleReplacementPending; },
     get isRevolvingCardAccount() { return isRevolvingCardAccount; },
     get isRevolvingCardFinanceCharge() { return isRevolvingCardFinanceCharge; },
@@ -96,18 +121,26 @@
     get isTdCardPaymentCredit() { return isTdCardPaymentCredit; },
     get isTdCardPaymentIdentity() { return isTdCardPaymentIdentity; },
     get isTdRewardsRedemptionCredit() { return isTdRewardsRedemptionCredit; },
+    get isUncertainGroceryMerchant() { return isUncertainGroceryMerchant; },
     get isYearlyCardPaidBill() { return isYearlyCardPaidBill; },
     get linkedCategoryRefund() { return linkedCategoryRefund; },
+    get lunchMoneyLeftUncategorised() { return lunchMoneyLeftUncategorised; },
     get minimumPaymentFor() { return minimumPaymentFor; },
+    get nearDueBillCandidateHeld() { return nearDueBillCandidateHeld; },
     get normalizeCategoryLabel() { return normalizeCategoryLabel; },
     get obligationAmountEvidenceUnavailable() { return obligationAmountEvidenceUnavailable; },
     get obligationHasAmountSchedule() { return obligationHasAmountSchedule; },
+    get obligationMayBePositive() { return obligationMayBePositive; },
+    get obligationOccurrencePositive() { return obligationOccurrencePositive; },
     get observedActual() { return observedActual; },
     get observedPostedOn() { return observedPostedOn; },
     get observedSettlementBasis() { return observedSettlementBasis; },
     get occurrenceTrustFields() { return occurrenceTrustFields; },
     get operatingEventAmount() { return operatingEventAmount; },
     get operatingPayPeriodWindows() { return operatingPayPeriodWindows; },
+    get OTHER_SPEND_ID() { return OTHER_SPEND_ID; },
+    get otherSpendingEvidenceEligible() { return otherSpendingEvidenceEligible; },
+    get otherSpendPayPeriodTarget() { return otherSpendPayPeriodTarget; },
     get ownerConfirmedCommitmentCost() { return ownerConfirmedCommitmentCost; },
     get parseTdInternalTransferIdentity() { return parseTdInternalTransferIdentity; },
     get partlyPaidRemainderAbs() { return partlyPaidRemainderAbs; },
@@ -115,10 +148,19 @@
     get payPeriodTimelineBound() { return payPeriodTimelineBound; },
     get pendingCoverageStatus() { return pendingCoverageStatus; },
     get pendingHoldReleaseLeg() { return pendingHoldReleaseLeg; },
-    get pendingPostedDuplicateIdSet() { return pendingPostedDuplicateIdSet; },
     get periodBillLoadPartsByPeriod() { return periodBillLoadPartsByPeriod; },
     get periodCardCredit() { return periodCardCredit; },
     get periodCardCreditByPeriod() { return periodCardCreditByPeriod; },
+    get txMerchantExact() { return txMerchantExact; },
+    get txMatchesRepresentedBill() { return txMatchesRepresentedBill; },
+    get txHasMerchantIdentity() { return txHasMerchantIdentity; },
+    get stackBillPartOf() { return stackBillPartOf; },
+    get stackBillPartContext() { return stackBillPartContext; },
+    get spendResult() { return spendResult; },
+    get spendDuplicateKey() { return spendDuplicateKey; },
+    get provedPayerReceiptMatches() { return provedPayerReceiptMatches; },
+    get provedPayerReceiptDisagrees() { return provedPayerReceiptDisagrees; },
+    get personalSpendOwner() { return personalSpendOwner; },
     get periodWaterfallCombinedTrust() { return periodWaterfallCombinedTrust; },
     get periodWaterfallTotalTrust() { return periodWaterfallTotalTrust; },
     get plannedPayerLabel() { return plannedPayerLabel; },
@@ -127,6 +169,7 @@
     get provenInternalMovementForTx() { return provenInternalMovementForTx; },
     get realCalendarDate() { return realCalendarDate; },
     get reconTxFrom() { return reconTxFrom; },
+    get REFUND_LABELS() { return REFUND_LABELS; },
     get representedActualMap() { return representedActualMap; },
     get representedKeySet() { return representedKeySet; },
     get reserveFundingState() { return reserveFundingState; },
@@ -243,7 +286,6 @@
     get paydayBoundaryAccountObservation() { return paydayBoundaryAccountObservation; },
     get paydayPeriodOrigin() { return paydayPeriodOrigin; },
     get payingSidePayment() { return payingSidePayment; },
-    get pendingHoldReleases() { return pendingHoldReleases; },
     get periodBankCheck() { return periodBankCheck; },
     get plannedDebt() { return plannedDebt; },
     get planPhases() { return planPhases; },
@@ -1861,47 +1903,6 @@
     return row.commitmentCost ? { ...copy, commitmentCost: unavailableCommitmentCost(asOf) } : copy;
   }
 
-  // Rank 18 (lead ruling, OD-021): held outflows (a Mortgage-labelled or
-  // income-category debit no owner claims) are out of the household hold but
-  // still left household cash. The remainder and the close each deduct them
-  // once as their own named term, exactly as savings-item spending: never
-  // twice and never as a household cost. Household-cash rows only (a Savings
-  // or card row moved no Bills cash); a pending row stays deducted, the
-  // conservative side; a replaced pending and a split parent never count.
-  function heldOutflowCycleSpend(plan, asOf, opts, cycle) {
-    const packet = currentPeriodActualsPacket(opts);
-    const out = { cents: 0, count: 0, unexplainedPostedCashCents: 0 };
-    if (!packet || !Array.isArray(packet.transactions) || !cycle || !savingsDate(cycle.start)) return out;
-    const through = savingsDate(cycle.end) && cycle.end < asOf ? cycle.end : asOf;
-    const duplicateIds = pendingPostedDuplicateIdSet(packet);
-    const heldOf = heldOutflowReader(plan, packet, opts, asOf);
-    for (const tx of packet.transactions) {
-      if (!tx || !tx.date || tx.accountRole !== 'household-cash') continue;
-      if (tx.date < cycle.start || tx.date > through || skipSplitParent(tx, packet)
-          || isPossibleReplacementPending(tx, duplicateIds)) continue;
-      const cls = heldOf(tx);
-      if (!cls || cls.kind !== 'held-outflow') continue;
-      // Grok Bot condition 3: whether the card-minimum owner counts this debit
-      // is unknown, so the term is Unavailable, never summed as 0.
-      if (cls.cardMinimumUnknown === true) return null;
-      const cents = savingsCents(cls.heldAmount ?? Number(tx.amount), true);
-      if (cents == null) return null;
-      if (!(cents > 0)) continue;
-      out.cents += cents;
-      out.count += 1;
-      // #1758 extends OD-072 to posted generic transfer debits the same reader
-      // holds without a proved other side. A disputed minimum keeps its own
-      // treatment. The held reader has already excluded proved transfers and
-      // payments with an owner.
-      const unprovedTransfer = cls.reason === 'transfer-debit-unproven' && cls.cardMinimumDisagreement !== true;
-      if (tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.currency?.toLowerCase() === 'cad'
-          && (tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true || unprovedTransfer)) {
-        out.unexplainedPostedCashCents += cents;
-      }
-      if (!Number.isSafeInteger(out.cents)) return null;
-    }
-    return out;
-  }
   // Grok Bot (Plan #6, 1795043398.586159): manual-card (MBNA, Triangle)
   // payments beyond the minimum on this cycle, as the card ledger allocated
   // them (reconcileCardPurchases' payDownBeyondMinimum). Read, never
@@ -6726,9 +6727,6 @@
     'credit card payment',
     'cc payment',
   ]);
-  const DEBT_PAYMENT_CATEGORY_LABELS = new Set([
-    'personal loan payment',
-  ]);
 
   // Seaspan payday cycle is the operating payday. uniquePaydayDates of any
   // income ≥ floor is only the fallback when no Seaspan stream exists:
@@ -6801,13 +6799,6 @@
     /7[\s-]*eleven|\b7-11\b|\b7eleven\b|circle\s*k|mac'?s\s*(convenience)?|on\s*the\s*run/i;
   const FUEL_EVIDENCE_RE = /\b(fuel|gas|petrol|gasoline)\b/i;
   const CANADIAN_TIRE_RE = /canadian\s*tire/i;
-  const EATING_OUT_LABELS = new Set(['restaurants', 'fast food', 'food delivery', 'coffee shops']);
-  const BILL_BUDGET_IDS = new Set(['subscriptions', 'insurance', 'telecom']);
-  const BILL_CATEGORY_LABELS = new Set([
-    'mortgage', 'bills', 'bill', 'subscription', 'subscriptions',
-    'insurance', 'telecom', 'telephone',
-    'natural gas',
-  ]);
   const REFUND_LABELS = new Set(['refund', 'refunds', 'reimbursement']);
 
   function txTextBlob(tx) {
@@ -6911,20 +6902,6 @@
     return key;
   }
 
-  function payeeLooksLikePets(tx) {
-    if (isDogFoodMerchant(tx)) return true;
-    return /\bPET(?:S|VALU|SMART)?\b/i.test(txMerchantExact(tx));
-  }
-
-  // Payee and Lunch Money category disagree. The category must not silently
-  // win (Google + Pets must not become dog food or Other-as-Pets). Represented
-  // bills are already handled above this check.
-  function payeeDisagreesWithBudgetCategory(tx, categoryId) {
-    if (!txHasMerchantIdentity(tx) || !categoryId) return false;
-    if (categoryId === 'pets') return !payeeLooksLikePets(tx);
-    return false;
-  }
-
   function spendDuplicateKey(tx) {
     if (!tx || !tx.date) return null;
     const account = tx.atlasAccountId || tx.account;
@@ -6934,201 +6911,6 @@
     return [tx.date, String(account), Number(amt).toFixed(2), merchant].join('|');
   }
 
-  // Surface a 1:1 pending+posted twin as unresolved possible replacement.
-  // Date/account/amount/merchant is not financial identity: a legitimate
-  // second purchase can share those four fields. Do not drop a row. Only a
-  // directed pendingTransactionId or an owner-confirmed named pair may
-  // collapse to one transaction. Confirmed household spend counts the
-  // posted side once; the still-visible pending stays recon/pending
-  // exposure and is not a second confirmed spend.
-  // `pairs` (optional): filled with the 1:1 pending/posted pairs this function finds, both directions (id -> partner id),
-  // so a consumer can read which rows it paired without a second matcher.
-  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs) {
-    const flagged = new Set();
-    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
-    const pendingByKey = new Map();
-    const postedByKey = new Map();
-    for (const tx of txs) {
-      if (!tx) continue;
-      if (tx.pendingPostedDuplicate === true && tx.id != null) {
-        flagged.add(String(tx.id));
-      }
-      if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement != null) continue;
-      const key = spendDuplicateKey(tx);
-      if (!key) continue;
-      const bucket = transactionPendingState(tx) === 'pending' ? pendingByKey : postedByKey;
-      const list = bucket.get(key) || [];
-      list.push(tx);
-      bucket.set(key, list);
-    }
-    for (const [key, pendings] of pendingByKey) {
-      const posted = postedByKey.get(key) || [];
-      if (pendings.length !== 1 || posted.length !== 1) continue;
-      // A different authorization can be a reissue of the same purchase.
-      // The exact packet-local link admits its amount only to an estimate.
-      const [pending] = pendings;
-      const [posting] = posted;
-      if (pendingEstimateIds && pending.id != null && posting.distinctPendingId === String(pending.id)
-        && posting.pending === false && posting.savingsPostingEvidence === 'posted'
-        && [pending, posting].every(tx => tx.pendingPostedDuplicate !== true
-          && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true)) {
-        pendingEstimateIds.add(String(pending.id));
-      }
-      for (const tx of pendings.concat(posted)) {
-        if (tx && tx.id != null) flagged.add(String(tx.id));
-      }
-      if (pairs && pending.id != null && posting.id != null) {
-        pairs.set(String(pending.id), String(posting.id));
-        pairs.set(String(posting.id), String(pending.id));
-      }
-    }
-    return flagged;
-  }
-
-  // A pending authorization hold and its release (owner decision, Dale, 2026-11-23, #821 7089360610: a narrow,
-  // owner-directed exception to rule 17's "no matching", for pending rows only). A pending charge and an
-  // uncategorized pending credit of exactly equal and opposite amount, on the same account, dated within
-  // HOLD_RELEASE_WINDOW_DAYS of each other, are one hold and its release: neither leg counts as spending, on the
-  // (the credit is uncategorized, or carries the same ledger spending category as the charge: lead ruling (b),
-  // ATLAS LEAD 12, 2026-11-23, from the live ledger, where the release carries its hold's category; a standalone
-  // refund of any other shape is untouched and stays unlinked, LEDGER A item 3)
-  // Stack card or in any Budget category (classifyTransaction and the card publication read this one decision).
-  // Posted rows are never paired. The credit must carry no ledger category and no payment or refund identity; a
-  // row already in the pending/posted pairing (pendingPostedDuplicateIdSet) or flagged ambiguous or contradictory
-  // is never a leg. Several equal charges for one credit: the earliest same-account charge (date, then id) is
-  // paired; the totals are identical whichever equal charge is chosen. Sums (debt, utilisation) are unchanged:
-  // the two legs net to zero.
-  // (B), after (A) (addendum, Dale, 2026-11-23, #821 7089379689: one number per purchase through hold -> release ->
-  // final), narrowed by #1711 (LEAD 15 under Dale's B5, 2026-11-29, within Grok Bot's rank-3 boundary): a pending
-  // charge and a posted charge on the same card account, both carrying the bank's own original description
-  // (originalDescriptionKnown) and the identical description, of exactly equal amount, the posted row dated 0 to
-  // HOLD_CHARGE_WINDOW_DAYS days after the pending one, are that same purchase when each is the other's only candidate:
-  // the pending hold is dropped and the posted charge counts. A fuel row (explicit fuel evidence or a confirmed fuel
-  // merchant) is never paired this way. Any doubt (a second candidate on either side) pairs nothing, so both count.
-  // The ledger's own pending/posted link (pendingPostedDuplicateIdSet) runs first, and a row consumed by one rule is
-  // never consumed by another.
-  const HOLD_RELEASE_WINDOW_DAYS = 7;
-  // (B)'s window: the rank-3 limit Grok Bot gave for a cross-date pending/posted pair (as CASH_PURCHASE_REPLACEMENT_DAYS
-  // in scripts/provider-observe.js).
-  const HOLD_CHARGE_WINDOW_DAYS = 3;
-  const holdReleaseCache = new WeakMap();
-  const NO_HOLD_RELEASES = Object.freeze({ legs: new Set(), pairs: Object.freeze([]), superseded: Object.freeze([]) });
-  function pendingHoldReleases(packet) {
-    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : null;
-    if (!txs) return NO_HOLD_RELEASES;
-    const cached = holdReleaseCache.get(txs);
-    if (cached && cached.length === txs.length) return cached.result;
-    const duplicateIds = pendingPostedDuplicateIdSet(packet);
-    // One native id, one row: an id the packet carries more than once is never a leg or a replacement, so no row can
-    // be consumed twice and a distinct charge is never hidden behind a repeated release (review 7089951090, finding 3).
-    const idCounts = new Map();
-    for (const tx of txs) if (tx && tx.id != null) idCounts.set(String(tx.id), (idCounts.get(String(tx.id)) || 0) + 1);
-    const repeatedId = tx => idCounts.get(String(tx.id)) !== 1;
-    const day = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? Date.parse(value + 'T00:00:00Z') / 86400000 : NaN;
-    // A hold is an authorization on a card purchase. An issuer charge (interest, a finance charge), a represented
-    // card bill, a transfer or excluded-from-totals row, or a payment or refund is never a leg or a final: each stays
-    // with its incumbent owner (the pending card exposure check counts it, test-budget-pending-card-funding).
-    const NOT_PURCHASE_HINTS = new Set(['finance-charge', 'transfer', 'payment', 'card-payment', 'bill-payment', 'refund']);
-    const notPurchase = tx => isRevolvingCardFinanceCharge(tx) || tx.representedBill === true || tx.excludeFromTotals === true
-      || tx.cardPaymentIdentity === true
-      || NOT_PURCHASE_HINTS.has(typeof tx.kindHint === 'string' ? tx.kindHint.trim().toLowerCase() : '');
-    const leg = tx => {
-      if (!tx || tx.id == null || String(tx.id) === '' || transactionPendingState(tx) !== 'pending'
-        || tx.isGroup === true || duplicateIds.has(String(tx.id)) || repeatedId(tx)
-        || tx.pendingPostedAmbiguous === true || tx.contradictoryEvidence === true || notPurchase(tx)) return null;
-      const account = tx.atlasAccountId || tx.account;
-      const at = day(tx.date);
-      // Card accounts only: an authorization hold is card behaviour. A pending row on household cash (a bill payment,
-      // a transfer) stays with its incumbent owners and is never a leg (test-pending-then-posted-bill-once).
-      if (tx.accountRole !== 'revolving-credit') return null;
-      // The card publication's own money qualification (cardMoneyCents): a row it would withhold is
-      // never a leg (review 7090113373).
-      const cents = cardMoneyCents(tx);
-      if (!account || cents === null || cents === 0 || !isFinite(at)) return null;
-      return { tx, id: String(tx.id), account: String(account), cents, at, date: tx.date,
-        category: normalizeCategoryLabel(tx.categoryLabel) };
-    };
-    const order = (a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    const charges = [], credits = [];
-    for (const tx of txs) {
-      const row = leg(tx);
-      if (!row) continue;
-      if (row.cents > 0) charges.push(row);
-      else {
-        const hint = typeof tx.kindHint === 'string' ? tx.kindHint.trim().toLowerCase() : '';
-        if (tx.cardPaymentIdentity === true || ['payment', 'card-payment', 'bill-payment', 'refund'].includes(hint)) continue;
-        credits.push(row);
-      }
-    }
-    charges.sort(order);
-    credits.sort(order);
-    const legs = new Set(), pairs = [];
-    for (const credit of credits) {
-      if (legs.has(credit.id)) continue;
-      const uncategorized = lunchMoneyLeftUncategorised(credit.category);
-      const charge = charges.find(c => !legs.has(c.id) && c.account === credit.account && c.cents === -credit.cents
-        && Math.abs(c.at - credit.at) <= HOLD_RELEASE_WINDOW_DAYS
-        && (uncategorized || c.category === credit.category));
-      if (!charge) continue;
-      legs.add(charge.id);
-      legs.add(credit.id);
-      pairs.push(Object.freeze({ chargeId: charge.id, creditId: credit.id, account: credit.account,
-        amount: charge.cents / 100, chargeDate: charge.date, creditDate: credit.date }));
-    }
-    // (B): a posted charge supersedes the pending hold for the same purchase. #1711 (LEAD 15 under Dale's B5, within
-    // Grok Bot's rank-3 boundary): the bank's own original description, identical on both rows; no fuel row.
-    const descriptionOf = tx => tx.originalDescriptionKnown === true && typeof tx.originalMerchant === 'string'
-      ? tx.originalMerchant.trim() : '';
-    const fuel = tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx);
-    const posted = [];
-    for (const tx of txs) {
-      // The replacement must be posted by the ledger itself, with native posted evidence (pending false and posting
-      // evidence 'posted'): a pending row Forecast only presumes settled for planning, or a row whose posting evidence
-      // is unknown, is not a posted final (reviews 7089951090 finding 2, 7092825238).
-      if (!tx || tx.id == null || String(tx.id) === '' || tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
-        || transactionPendingState(tx) !== 'posted'
-        || tx.isGroup === true || tx.accountRole !== 'revolving-credit' || repeatedId(tx) || notPurchase(tx)
-        || duplicateIds.has(String(tx.id)) || tx.pendingPostedAmbiguous === true || tx.contradictoryEvidence === true) continue;
-      const account = tx.atlasAccountId || tx.account;
-      const at = day(tx.date);
-      const description = descriptionOf(tx);
-      // The same money qualification as a pending leg, the card publication's own.
-      const cents = cardMoneyCents(tx);
-      if (!account || cents === null || cents <= 0 || !isFinite(at) || !description || fuel(tx)) continue;
-      posted.push({ id: String(tx.id), account: String(account), cents, at, date: tx.date, description });
-    }
-    // Every candidate on both sides, before any pairing: a hold or a posted charge with more than one candidate is in
-    // doubt, so neither is paired and both count. A hold already consumed by (A) is never a candidate.
-    const candidates = [];
-    for (const hold of charges) {
-      if (legs.has(hold.id) || fuel(hold.tx)) continue;
-      const description = descriptionOf(hold.tx);
-      if (!description) continue;
-      for (const post of posted) {
-        const days = post.at - hold.at;
-        if (post.account !== hold.account || post.description !== description || post.cents !== hold.cents
-          || days < 0 || days > HOLD_CHARGE_WINDOW_DAYS) continue;
-        candidates.push({ hold, post });
-      }
-    }
-    const holdCount = new Map(), postCount = new Map();
-    for (const { hold, post } of candidates) {
-      holdCount.set(hold.id, (holdCount.get(hold.id) || 0) + 1);
-      postCount.set(post.id, (postCount.get(post.id) || 0) + 1);
-    }
-    candidates.sort((a, b) => order(a.hold, b.hold) || order(a.post, b.post));
-    const superseded = [];
-    for (const { hold, post } of candidates) {
-      if (holdCount.get(hold.id) !== 1 || postCount.get(post.id) !== 1) continue;
-      legs.add(hold.id);
-      superseded.push(Object.freeze({ pendingId: hold.id, postedId: post.id, account: hold.account,
-        pendingAmount: hold.cents / 100, postedAmount: post.cents / 100, pendingDate: hold.date, postedDate: post.date }));
-    }
-    const result = Object.freeze({ legs, pairs: Object.freeze(pairs), superseded: Object.freeze(superseded) });
-    holdReleaseCache.set(txs, { length: txs.length, result });
-    return result;
-  }
   function pendingHoldReleaseLeg(tx, packet) {
     return !!(tx && tx.id != null && transactionPendingState(tx) === 'pending'
       && pendingHoldReleases(packet).legs.has(String(tx.id)));
@@ -7257,26 +7039,6 @@
     return isAmazonMerchant(tx) && isTravelVisaAccount(tx);
   }
 
-  // Owner 2026-09-08: exact Lunch Money category names Dale and Amanda.
-  // Not a substring, not incidental Dale/Amanda tags, notes, or payees,
-  // and not the Atlas row labels. Additional aliases live only on the
-  // dale-guilt-free / amanda-guilt-free `from` arrays.
-  function lunchMoneyGuiltFreeCategoryOwner(label, plan) {
-    if (label === 'dale') return 'dale';
-    if (label === 'amanda') return 'amanda';
-    const cats = (plan && plan.budget && plan.budget.categories) || [];
-    let owner = null;
-    for (const c of cats) {
-      if (!c || (c.id !== 'dale-guilt-free' && c.id !== 'amanda-guilt-free')) continue;
-      const aliases = [].concat(c.from || []);
-      if (!aliases.some(a => normalizeCategoryLabel(a) === label)) continue;
-      const next = c.id === 'dale-guilt-free' ? 'dale' : 'amanda';
-      if (owner && owner !== next) return null;
-      owner = next;
-    }
-    return owner;
-  }
-
   function amountCents(value) {
     const n = Number(value);
     if (!isFinite(n)) return null;
@@ -7336,13 +7098,6 @@
     return key === 'NOBLE DISPO' || key === 'NOBLE DISPO V';
   }
 
-  function ownerConfirmedBillResult(reason) {
-    return {
-      kind: 'bill', categoryId: null, householdSpending: false,
-      reason, includeReason: reason,
-    };
-  }
-
   // Owner-confirmed Fuel identity. Exact merchant key PITT MEADOWS CE /
   // PITTMEADOWSCE only (Dale 2026-09-02; the same identity the historical
   // chequing library carries as Fuel & transport), plus the two exact
@@ -7373,21 +7128,6 @@
   // (ownerConfirmedFuel) are transaction-level owner evidence and still apply.
   function lunchMoneyLeftUncategorised(label) {
     return !label || label === 'uncategorised' || label === 'uncategorized';
-  }
-
-  // A planned mortgage payment the debt walk deducts in this debit's own
-  // spending cycle: a plan obligation for the mortgage debt with a positive
-  // amount and an occurrence dated inside the cycle that holds the debit's
-  // date. A debit in a cycle with no such occurrence (or with no resolvable
-  // cycle or date) is not that payment (#1071 follow-up, lead ruling).
-  function planHasMortgagePayment(plan, txDate) {
-    const day = financialDate(txDate);
-    const cycle = day ? spendingCycle(plan, day) : null;
-    if (!cycle || !cycle.start || !cycle.end) return false;
-    return ((plan && plan.obligations) || []).some(o => o
-      && (o.debtId === 'mortgage' || o.id === 'mortgage') && obligationMayBePositive(o)
-      && obligationOccurrences(o, cycle.start, cycle.end)
-        .some(r => r && r.date >= cycle.start && r.date <= cycle.end && obligationOccurrencePositive(o, r)));
   }
 
   // Display-only (Grok Bot, Plan #6 thread): a Mortgage-labelled debit in a
@@ -7434,15 +7174,6 @@
       if ([c.id, c.label].concat(c.from || []).some(a => normalizeCategoryLabel(a) === label)) return c.id;
     }
     return null;
-  }
-
-  function merchantRuleMayAssignFuel(tx, label) {
-    if ((tx && tx.ownerConfirmedFuel === true) || isOwnerConfirmedFuelTransaction(tx)) return true;
-    return lunchMoneyLeftUncategorised(label) && isConfirmedFuelMerchant(tx);
-  }
-
-  function merchantRuleMayAssignDogFood(tx, label) {
-    return lunchMoneyLeftUncategorised(label) && isDogFoodMerchant(tx);
   }
 
   // Canadian Tire Mastercard payment identity. The exact TD payee
@@ -7606,21 +7337,6 @@
       if (matched) return service;
     }
     return null;
-  }
-
-  function cancelledServiceChargeResult(service) {
-    return {
-      kind: 'unclassified',
-      categoryId: 'uncategorised',
-      householdSpending: true,
-      reason: 'cancelled-service-charge',
-      needsConfirmation: true,
-      includeReason: 'cancelled-service-charge',
-      atlasRow: null,
-      unexpectedStatus: 'cancelled-service-charge',
-      cancelledServiceId: service.id,
-      cancelledServiceLabel: service.label,
-    };
   }
 
   function spendResult(categoryId, includeReason) {
@@ -7830,537 +7546,12 @@
     const noted = cardPaymentNoteDestination(tx);
     return CARD_PAYMENT_NOTE_IDS.has(noted) ? noted : null;
   }
-  function cardPaymentOtherSideEvidence(tx) {
-    if (!tx) return false;
-    // A payee identity and a note that name different cards prove neither card,
-    // grouped or not: the card ledger withholds such a group (Codex P1 on #1407),
-    // so the debit is held To confirm and counted once as money out.
-    if (cardPaymentDestinationConflict(tx)) return false;
-    if (tx.parentId != null || tx.isGroup === true) return true;
-    if (tx.cardPaymentIdentity === true || isCanadianTireMastercardPayment(tx)
-      || normalizeCategoryLabel(tx.kindHint) === 'card-payment') return true;
-    return !!definiteNotedCard(tx);
-  }
-  function unprovenTransferDebit(tx, cls, plan, classifyOpts, pairedToCard, remainingHelocHold) {
-    if (!tx || !cls || transactionPendingState(tx) !== 'posted') return null;
-    if (tx.accountRole !== 'household-cash'
-      || HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(tx)) === -1) return null;
-    const amt = Number(tx.amount);
-    if (!(isFinite(amt) && amt > 0)) return null;
-    const hint = normalizeCategoryLabel(tx.kindHint);
-    // The classifier's generic reasons only. A proven card identity (TD
-    // recipient, issuer and finance identities, the observer's own
-    // 'card-payment' stamp) is another reason and stays proven.
-    const generic = (cls.kind === 'transfer' && (cls.reason === 'transfer-label' || cls.reason === 'kind-hint'))
-      || (cls.kind === 'card-payment' && cls.reason === 'kind-hint' && (hint === 'payment' || hint === 'bill-payment'));
-    // A payee identity contradicted by its note proves nothing (obs 4 b).
-    const conflicted = cardPaymentDestinationConflict(tx);
-    if (!generic && !conflicted && cls.reason !== 'proved-payer-receipt') return null;
-    // An exact recurring-bill link already accounts for this cash debit.
-    if (txMatchesRepresentedBill(tx, classifyOpts)) return null;
-    const heldAmount = remainingHelocHold(tx);
-    if (heldAmount != null) {
-      return heldAmount > 0 ? heldOutflowResult('heloc-payment-above-minimum', { heldAmount }) : null;
-    }
-    if (!generic && !conflicted) return null;
-    if (cardPaymentOtherSideEvidence(tx)) return null;
-    if (tx.cardMinimumOwned === true) return null;
-    const nearDue = tx.nearDueBillCandidate;
-    const nearDueCycle = nearDue ? spendingCycle(plan, tx.date) : null;
-    if (nearDue && typeof nearDue.id === 'string' && ISO_CALENDAR_DATE.test(String(nearDue.date))
-      && nearDueCycle && nearDue.date >= nearDueCycle.start && nearDue.date <= nearDueCycle.end) return null;
-    if (pairedToCard(tx)) return null;
-    // Grok Bot condition 3: an owner record of this debit cannot be read, so
-    // whether it is a minimum is unknown. Never guessed either way.
-    const packet = classifyOpts && (classifyOpts.packet || classifyOpts.currentPeriodActuals);
-    // It is still listed To confirm, and the held term is Unavailable.
-    if (tx.cardMinimumUnknown === true || !packet || packet.cardMinimumOwnership !== 'available') {
-      return heldOutflowResult('transfer-debit-minimum-unknown', { cardMinimumUnknown: true });
-    }
-    // Grok Bot condition 2: the owner record and the ledger's link disagree
-    // (card or occurrence): neither counts it, so it is held and named.
-    return heldOutflowResult(conflicted ? 'card-payment-destination-conflict' : 'transfer-debit-unproven',
-      tx.cardMinimumDisagreement === true ? { cardMinimumDisagreement: true } : null);
-  }
-  // The one reader of held outflows for a packet: the classifier's own held
-  // rows (Mortgage-labelled, income-category) plus unproven Transfer / Payment
-  // debits. The card reconciler runs lazily, once, only when a candidate
-  // reaches it. Every held-outflow consumer reads through this.
-  function heldOutflowReader(plan, packet, opts, asOf) {
-    const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
-    let accepted = null;
-    const helocHoldsByPeriod = new Map();
-    const remainingHelocHold = tx => {
-      if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || payingSidePayment(tx)?.cardId !== 'heloc') return null;
-      const observedAsOf = packet.observationAsOf;
-      if (!savingsDate(tx.date) || !savingsDate(observedAsOf) || tx.date > observedAsOf) return null;
-      const cycle = spendingCycle(plan, tx.date);
-      if (!cycle) return null;
-      if (!helocHoldsByPeriod.has(cycle.start)) {
-        const billOpts = { ...classifyOpts, periodWindows: [{ ...cycle, id: cycle.start,
-          role: cycle.end < observedAsOf ? 'lookback' : 'active' }] };
-        // Read the same settlement that owns the Bills deduction. An accepted
-        // payer debit without a single eligible minimum keeps its hold.
-        billOpts.cardCoverageReuse = cardCoverageHolderFor(plan, observedAsOf, billOpts);
-        const billParts = stackBillPartContext(plan);
-        const bills = calendarBillSections(plan, observedAsOf, billOpts).bills;
-        const minima = bills.filter(row => stackBillPartOf(row, billParts)?.debtId === 'heloc');
-        const coverage = minima.length === 1 ? minima[0].minimumCoverage : null;
-        let countedCents = coverage?.source === 'Forecast.periodPayerPayments' ? savingsCents(coverage.covered) : null;
-        const payerEvidence = billOpts.cardCoverageReuse.helocPaid?.get(cycle.start);
-        const holds = new Map();
-        if (countedCents > 0 && payerEvidence) {
-          // Apply the one minimum to qualified Bills debits in posting order,
-          // retaining each uncovered portion as cash already paid.
-          const billsDebits = payerEvidence.debits.filter(row => householdCashLocationId(row) === BILLS_ACCOUNT_ID
-            && !txMatchesRepresentedBill(row, classifyOpts));
-          billsDebits.sort((a, b) => a.date.localeCompare(b.date)
-            || String(a.coverageRef || a.id).localeCompare(String(b.coverageRef || b.id)));
-          for (const debit of billsDebits) {
-            const debitCents = cardMoneyCents(debit);
-            const overlap = debit.helocRecurringBillOverlap;
-            if (overlap && debit.provedPayerReceipt?.cardId === 'heloc'
-              && !debit.pendingPostedAmbiguous && !debit.nearDueBillCandidate && !debit.linkedBillMisfit
-              && !debit.cardMinimumDisagreement && !debit.cardMinimumUnknown) {
-              const matching = bills.filter(row => row.id === overlap.id && row.date === overlap.date);
-              const bill = matching.length === 1 ? matching[0] : null;
-              // Only the ordinary Bills row's existing deduction can displace the hold.
-              if (bill?.kind === 'bill' && bill.payingAccount === BILLS_ACCOUNT_ID && bill.cardPaid !== true
-                && billInPeriodAssignedLoad(bill) && !bill.scheduledFeeAllowance && bill.status !== 'pending'
-                && (bill.settlement === 'upcoming' || bill.settlement === 'unverified')
-                && savingsCents(bill.remaining) === debitCents
-                && savingsCents(billAssignedAmount(bill, observedAsOf, billOpts)) === debitCents) {
-                holds.set(debit, 0);
-                continue;
-              }
-            }
-            const counted = Math.min(debitCents, countedCents);
-            holds.set(debit, (debitCents - counted) / 100);
-            countedCents -= counted;
-          }
-        }
-        helocHoldsByPeriod.set(cycle.start, holds);
-      }
-      return helocHoldsByPeriod.get(cycle.start).get(tx);
-    };
-    const pairedToCard = tx => {
-      if (!tx.coverageRef) return false;
-      if (!accepted) {
-        const recon = reconcileCardPurchases(packet.transactions,
-          { plan, asOf: asOf || packet.observationAsOf, packet, debts: opts && opts.debts, paymentDiagnostics: true });
-        accepted = recon && recon.acceptedCashRefs instanceof Set ? recon.acceptedCashRefs : new Set();
-      }
-      return accepted.has(tx.coverageRef);
-    };
-    return (tx, cls) => {
-      const base = cls || classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
-      if (!base || base.kind === 'held-outflow') return base;
-      const held = unprovenTransferDebit(tx, base, plan, classifyOpts, pairedToCard, remainingHelocHold);
-      return held || base;
-    };
-  }
   // What the card-minimum owner could not read, for the held term's
   // Unavailable note: an obligation label and a word, never an identity.
   function cardMinimumUnreadableNames(packet) {
     return (packet && Array.isArray(packet.cardMinimumUnreadable) ? packet.cardMinimumUnreadable : [])
       .filter(item => item && typeof item.what === 'string')
       .map(item => ({ label: typeof item.label === 'string' ? item.label : null, what: item.what }));
-  }
-  function classifyCurrentPeriodTransactionCore(tx, plan, opts) {
-    if (!tx) {
-      return { kind: 'unclassified', categoryId: null, householdSpending: false, reason: 'missing' };
-    }
-    const role = tx.accountRole || null;
-    if (role === 'household-external') {
-      return {
-        kind: 'external', categoryId: null, householdSpending: false,
-        reason: 'account-not-household',
-      };
-    }
-    if (role === 'unmapped') {
-      return {
-        kind: 'unmapped', categoryId: null, householdSpending: true,
-        reason: 'unmapped-account',
-      };
-    }
-    if (isTdCardPaymentIdentity(tx)) {
-      return { kind: 'card-payment', categoryId: null, householdSpending: false,
-        reason: 'td-card-recipient-identity' };
-    }
-    const proven = provenInternalMovementForTx(tx, opts || {});
-    if (proven && proven.movement) {
-      const movement = proven.movement;
-      return {
-        kind: 'internal-movement',
-        categoryId: null,
-        householdSpending: false,
-        reason: 'proven-household-internal-movement',
-        includeReason: 'proven-household-internal-movement',
-        atlasRow: null,
-        internalMovement: true,
-        sourceAccountId: movement.sourceAccountId,
-        destinationAccountId: movement.destinationAccountId,
-        counterpartTransactionId: proven.role === 'source'
-          ? movement.destinationTransactionId
-          : movement.sourceTransactionId,
-        tfrReference: movement.tfrReference,
-        direction: proven.role,
-        amount: movement.amount,
-        date: movement.date,
-      };
-    }
-    // A native receiving leg can change an account balance without qualifying
-    // as either household income or a refund while its source is unresolved.
-    if (householdCashLocationId(tx) && tx.bankTfrReceipt === true && !competingTransferCardEvidence(tx)
-        && Number(tx.amount) < -EPSILON) {
-      return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'transfer-label' };
-    }
-    if (tx.isIncome === true) {
-      // A debit in an income category is money leaving, never income. It is
-      // classified exactly as the same debit without the income flag, so
-      // every other owner (represented bill, card or debt payment, transfer,
-      // business, cancelled service) still claims it and it is counted once.
-      // Only when it would otherwise be household spending is it held
-      // (rank 18): which income occurrence it reverses (if any) is not
-      // provable here, so it is To confirm, never consumption, and its cash
-      // still leaves once instead of vanishing or flipping sign.
-      const signed = Number(tx.amount);
-      if (isFinite(signed) && signed > 0) {
-        const asDebit = classifyCurrentPeriodTransaction(
-          Object.assign({}, tx, { isIncome: false }), plan, opts);
-        if (asDebit && asDebit.householdSpending === true) {
-          // Household cash only (see withMortgageDueNote): a card or Savings
-          // row keeps the incumbent confirmation row.
-          return tx.accountRole === 'household-cash'
-            ? heldOutflowResult('income-category-debit')
-            : confirmationResult('income-category-debit', 'income-category-debit');
-        }
-        return asDebit;
-      }
-      return { kind: 'income', categoryId: null, householdSpending: false, reason: 'income' };
-    }
-    // A4b (#820/#722): a charge or refund the re-validated link publication
-    // attributes to exactly one savings item belongs to that item only. It
-    // leaves Household and Other; cash movement and card liability stay
-    // with their own owners (the card ledger still holds it as a purchase).
-    const itemMember = savingsItemMember(tx, plan, opts);
-    if (itemMember) {
-      return { kind: 'savings-item', categoryId: null, householdSpending: false,
-        reason: 'savings-item-attribution', includeReason: 'savings-item-attribution', atlasRow: null,
-        occurrenceKey: itemMember.occurrenceKey, direction: itemMember.direction };
-    }
-    const amt = Number(tx.amount);
-    if (isFinite(amt) && amt < 0) {
-      return { kind: 'refund', categoryId: null, householdSpending: false, reason: 'refund' };
-    }
-    // A receipt already proved for one card is still that payment after a category edit, so Budget
-    // does not deduct it again as groceries. A conflict is not this proof and falls through.
-    if (acceptedProvedPayerReceipt(tx)) {
-      return { kind: 'card-payment', categoryId: null, householdSpending: false, reason: 'proved-payer-receipt' };
-    }
-    const hint = normalizeCategoryLabel(tx.kindHint);
-    if (hint === 'payment' || hint === 'card-payment' || hint === 'bill-payment') {
-      return { kind: 'card-payment', categoryId: null, householdSpending: false, reason: 'kind-hint' };
-    }
-    if (hint === 'transfer' || hint === 'internal-transfer') {
-      return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'kind-hint' };
-    }
-    // Dale 2026-09-02: CAN TIRE MC is the Canadian Tire Mastercard payment.
-    // The provider label (Pets, Shopping, Household, none) does not decide.
-    if (isCanadianTireMastercardPayment(tx)) {
-      return {
-        kind: 'card-payment', categoryId: null, householdSpending: false,
-        reason: 'debt-payment-identity', includeReason: 'debt-payment-identity',
-      };
-    }
-    // Dale 2026-09-09: issuer-posted revolving CC finance charges are
-    // debt/interest cost. The provider Shopping / Pets label does not
-    // decide. Chequing overdraft interest is not this identity.
-    if (isRevolvingCardFinanceCharge(tx)) {
-      return {
-        kind: 'interest', categoryId: null, householdSpending: false,
-        reason: 'revolving-finance-charge', includeReason: 'revolving-finance-charge',
-      };
-    }
-    if (isHelocFinanceCharge(tx)) {
-      return {
-        kind: 'interest', categoryId: null, householdSpending: false,
-        reason: 'heloc-capitalised-interest', includeReason: 'heloc-capitalised-interest',
-      };
-    }
-    const label = normalizeCategoryLabel(tx.categoryLabel);
-    // Every credit already returned 'refund' above, so a row under a refund /
-    // reimbursement label here is a debit: money leaving. It is not an
-    // invisible refund; it flows through the owner checks below (represented
-    // bill, debt or card payment, transfer, business) so it is counted once,
-    // and otherwise lands in household spending.
-    // Finish-line audit finding 4 (3b): a "Personal Loan Payment" label alone
-    // no longer drops the row. A planned loan payment matches its represented
-    // bill below; an unplanned one is Other spending, counted, because no
-    // planned payment deducts its cash anywhere else.
-    if (TRANSFER_CATEGORY_LABELS.has(label)
-      || (tx.excludeFromTotals === true && TRANSFER_CATEGORY_LABELS.has(label))) {
-      return { kind: 'transfer', categoryId: null, householdSpending: false, reason: 'transfer-label' };
-    }
-    // Incumbent plan.budget.excluded / Business wins before cancelled-service
-    // merchant identity: a Business row is not household Other Spending.
-    const excludedEarly = ((plan && plan.budget && plan.budget.excluded) || []);
-    for (const row of excludedEarly) {
-      const from = normalizeCategoryLabel(row && (row.from || row.label));
-      if (from && from === label) {
-        return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-      }
-    }
-    const cancelledService = cancelledServiceForTransaction(tx, plan);
-    if (cancelledService) return cancelledServiceChargeResult(cancelledService);
-    if (txMatchesRepresentedBill(tx, opts || {})) {
-      return {
-        kind: 'bill', categoryId: null, householdSpending: false,
-        reason: 'represented-bill', includeReason: 'represented-bill',
-      };
-    }
-    // #962 D3: a debit carrying a bill's identity within days of its due
-    // date is a probable payment of that bill, held To confirm. It is not
-    // household spending and it settles nothing; the bill stays reserved.
-    // The hold applies only when the occurrence falls in the debit's own
-    // spending cycle, where that occurrence's reserve stands in for the
-    // debit. Across a payday (or with no resolvable cycle) the debit stays
-    // household spending in its own period, as without the flag, so it is
-    // never deducted nowhere (#965 review 6717183500).
-    const nearDue = tx.nearDueBillCandidate;
-    if (nearDueBillCandidateHeld(plan, tx)) {
-      return {
-        kind: 'bill', categoryId: null, householdSpending: false,
-        reason: 'near-due-bill-unconfirmed', includeReason: 'near-due-bill-unconfirmed',
-        billCandidate: { id: nearDue.id, date: nearDue.date },
-      };
-    }
-    // A unique pending revolving match of a still-due card-paid bill is
-    // that bill, not household spending. It does not settle representedEvents.
-    if (tx.pending === true && tx.pendingMatchingCardPaidBill === true) {
-      return {
-        kind: 'bill', categoryId: null, householdSpending: false,
-        reason: 'pending-matching-card-paid-bill',
-        includeReason: 'pending-matching-card-paid-bill',
-      };
-    }
-    if (isOwnerConfirmedSpotifyTransaction(tx)) {
-      return ownerConfirmedBillResult('owner-confirmed-spotify');
-    }
-    if (isOwnerConfirmedNobleOccurrence(tx)) {
-      return ownerConfirmedBillResult('owner-confirmed-noble-occurrence');
-    }
-    // A pending card charge whose payee identifies a still-due card-paid
-    // bill at a different amount is not that bill: it stays visible,
-    // deducted household spending that needs confirmation, whatever its
-    // category label (a "Bills" or "Subscriptions" label must not hide it).
-    if (tx.pending === true && tx.pendingMatchingCardPaidBill !== true
-        && tx.pendingPossibleCardPaidBill && typeof tx.pendingPossibleCardPaidBill.id === 'string') {
-      return confirmationResult('possible-card-paid-bill-new-price', 'possible-card-paid-bill-new-price');
-    }
-    // Owner 2026-09-08: Lunch Money category Dale / Amanda assigns the
-    // corresponding guilt-free row. Fresh ingested categoryLabel wins over
-    // incidental tag/note/personalOwner mapping and over Cursor /
-    // Amazon+travelvisa merchant ownership when the two disagree.
-    const lunchMoneyGuiltFree = lunchMoneyGuiltFreeCategoryOwner(label, plan);
-    if (lunchMoneyGuiltFree) {
-      const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-      for (const row of excluded) {
-        const from = normalizeCategoryLabel(row && (row.from || row.label));
-        if (from && from === label) {
-          return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-        }
-      }
-      if (lunchMoneyGuiltFree === 'dale') {
-        return spendResult('dale-guilt-free', 'lunchmoney-category-dale');
-      }
-      return spendResult('amanda-guilt-free', 'lunchmoney-category-amanda');
-    }
-    if (lunchMoneyLeftUncategorised(label) && isDaleGuiltFreeMerchant(tx)) {
-      const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-      for (const row of excluded) {
-        const from = normalizeCategoryLabel(row && (row.from || row.label));
-        if (from && from === label) {
-          return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-        }
-      }
-      return spendResult('dale-guilt-free', 'dale-guilt-free-merchant');
-    }
-    // Dale 2026-09-03: Amazon + travelvisa is Amanda guilt-free. Incidental
-    // Dale/Amanda tags, notes, or payees do not override it. A current
-    // Lunch Money category named Dale already returned above. Incumbent
-    // plan.budget.excluded / Business still wins. Not a Prime bill.
-    if (lunchMoneyLeftUncategorised(label) && isAmandaAmazonTravelVisa(tx)) {
-      const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-      for (const row of excluded) {
-        const from = normalizeCategoryLabel(row && (row.from || row.label));
-        if (from && from === label) {
-          return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-        }
-      }
-      return spendResult('amanda-guilt-free', 'amanda-amazon-travelvisa');
-    }
-    // Dale 2026-09-02: PITT MEADOWS CE is Fuel.
-    // H1: only for a row Lunch Money left uncategorised. Incumbent plan.budget.excluded / Business
-    // still wins.
-    if (merchantRuleMayAssignFuel(tx, label)) {
-      const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-      for (const row of excluded) {
-        const from = normalizeCategoryLabel(row && (row.from || row.label));
-        if (from && from === label) {
-          return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-        }
-      }
-      return spendResult('fuel', 'fuel-merchant');
-    }
-    // Keep the incumbent issuer-fee classification on revolving cards.
-    // A cash-account fee label alone does not identify a scheduled bill.
-    // A bill-type category label (Insurance, Subscriptions, ...) alone does
-    // not either: a row is a bill only when it matches a planned bill
-    // (represented-bill or pending card-paid bill above). An unmatched one
-    // falls through to the ordinary category rules and, unmapped, stays
-    // visible and deducted in Other spending (needs confirmation).
-    // Mortgage keeps the incumbent exclusion only while the plan holds a
-    // planned mortgage payment in the debit's own spending cycle: that cash is the secured-debt payment the
-    // debt walk already deducts, so counting the row again would deduct it
-    // twice. With no planned mortgage payment nothing else deducts it, so it
-    // falls through and is Other spending, counted (finish-line audit
-    // finding 4, 3a). An issuer "Other Bank Fees" charge on a card is not a
-    // planned bill unless it matched one above; it falls through to Other
-    // spending like any unmatched bill-type label (3c).
-    if (label === 'mortgage' && planHasMortgagePayment(plan, tx && tx.date)) {
-      return {
-        kind: 'bill', categoryId: null, householdSpending: false,
-        reason: 'bill-label', includeReason: 'bill-label',
-      };
-    }
-    if (isLunchMoneyLinkedDogFood(tx, plan)) {
-      return spendResult('pets', 'dog-food-lunchmoney-link');
-    }
-    if (merchantRuleMayAssignDogFood(tx, label)) {
-      return spendResult('pets', 'dog-food-merchant');
-    }
-    if (lunchMoneyLeftUncategorised(label) && isConfirmedGroceryMerchant(tx)) {
-      const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-      for (const row of excluded) {
-        const from = normalizeCategoryLabel(row && (row.from || row.label));
-        if (from && from === label) {
-          return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-        }
-      }
-      return spendResult('groceries', 'grocery-merchant');
-    }
-    if (isCanadianTireMerchant(tx)) {
-      return confirmationResult('canadian-tire-unconfirmed', 'canadian-tire-unconfirmed');
-    }
-    if (EATING_OUT_LABELS.has(label)) {
-      return spendResult('restaurants', 'eating-out-category');
-    }
-    const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-    for (const row of excluded) {
-      const from = normalizeCategoryLabel(row && (row.from || row.label));
-      if (from && from === label) {
-        return { kind: 'business', categoryId: null, householdSpending: false, reason: 'excluded' };
-      }
-    }
-    const cats = (plan && plan.budget && plan.budget.categories) || [];
-    let matched = null;
-    for (const c of cats) {
-      if (!c || !c.id) continue;
-      const aliases = [c.id, c.label].concat(c.from || []);
-      if (!aliases.some(a => normalizeCategoryLabel(a) === label)) continue;
-      if (matched && matched.id !== c.id) {
-        return confirmationResult('ambiguous-category', 'ambiguous-category');
-      }
-      matched = c;
-    }
-    // A bills-only budget category (Insurance, Subscriptions, Telecom) is
-    // paid through planned bills. A row reaching here matched no planned
-    // bill (represented-bill / pending card-paid bill returned above), so
-    // it is not already covered: it stays visible, deducted household
-    // spending that needs confirmation. plan.budget.excluded still wins.
-    if (matched && BILL_BUDGET_IDS.has(matched.id)) {
-      return confirmationResult('bills-only-unmatched', 'bills-only-unmatched:' + matched.id);
-    }
-    if (matched && payeeDisagreesWithBudgetCategory(tx, matched.id)) {
-      return confirmationResult(
-        'payee-category-contradiction',
-        'payee-category-contradiction'
-      );
-    }
-    if (matched && matched.id === 'fuel') {
-      if (isConvenienceStoreMerchant(tx) && !hasExplicitFuelEvidence(tx)) {
-        return confirmationResult(
-          'convenience-store-unconfirmed-fuel',
-          'convenience-store-unconfirmed-fuel'
-        );
-      }
-      if (!txHasMerchantIdentity(tx) && !hasExplicitFuelEvidence(tx)) {
-        return confirmationResult('fuel-merchant-missing', 'fuel-merchant-missing');
-      }
-      return spendResult('fuel', 'fuel-category');
-    }
-    if (matched && matched.id === 'groceries') {
-      // H1: an explicit Lunch Money Groceries category stays Groceries; the
-      // dog-food merchant rule no longer moves it to Pets.
-      // When Lunch Money's Groceries agrees with an owner-confirmed grocery
-      // merchant, that agreement is confirmed Groceries (as before H1).
-      if (isConfirmedGroceryMerchant(tx)) {
-        return spendResult('groceries', 'grocery-merchant');
-      }
-      if (!txHasMerchantIdentity(tx)) {
-        return confirmationResult('grocery-merchant-missing', 'grocery-merchant-missing');
-      }
-      if (isUncertainGroceryMerchant(tx)) {
-        return confirmationResult('grocery-merchant-unconfirmed', 'grocery-merchant-unconfirmed');
-      }
-      // Finish-line audit finding 4 (Dale 6785314627 / 6785378997): Lunch
-      // Money's category is the authority. A note or tag word ("mixed",
-      // "household", "split", "restaurant", "eating out", or Atlas's own
-      // "item:" notes) never moves a row Lunch Money filed as Groceries.
-      return spendResult('groceries', 'groceries-category');
-    }
-    if (matched && matched.id === 'pets') {
-      if (!isDogFoodMerchant(tx)) {
-        return confirmationResult('pets-not-dog-food', 'pets-not-dog-food');
-      }
-      return spendResult('pets', 'dog-food-merchant');
-    }
-    if (matched && matched.id === PERSONAL_SHOPPING_ID) {
-      const owner = personalSpendOwner(tx);
-      if (owner === 'excluded') {
-        return {
-          kind: 'business', categoryId: null, householdSpending: false,
-          reason: 'personal-excluded', includeReason: 'personal-excluded',
-        };
-      }
-      if (owner === 'dale') return spendResult(DALE_GUILT_FREE_ID, 'owner-evidence-dale');
-      if (owner === 'amanda') return spendResult(AMANDA_GUILT_FREE_ID, 'owner-evidence-amanda');
-      return confirmationResult('personal-unassigned', 'personal-unassigned');
-    }
-    if (matched && matched.id === DALE_GUILT_FREE_ID) {
-      return spendResult(DALE_GUILT_FREE_ID, 'lunchmoney-category-dale');
-    }
-    if (matched && matched.id === AMANDA_GUILT_FREE_ID) {
-      return spendResult(AMANDA_GUILT_FREE_ID, 'lunchmoney-category-amanda');
-    }
-    if (matched) {
-      return spendResult(matched.id, 'category:' + matched.id);
-    }
-    // Lunch Money (and equivalents) mark transfers/payments exclude-from-totals.
-    // That identity is not a merchant guess. An unmatched excluded row is not
-    // household category spending and is not silently dropped: it is counted
-    // as a transfer so the household can still see it was observed.
-    if (tx.excludeFromTotals === true) {
-      return {
-        kind: 'transfer', categoryId: null, householdSpending: false,
-        reason: 'exclude-from-totals',
-      };
-    }
-    return confirmationResult(
-      label ? 'unmapped-label' : 'no-category',
-      label ? 'unmapped-label' : 'no-category'
-    );
   }
 
   function currentPeriodActualsPacket(opts) {
@@ -8682,78 +7873,6 @@
     };
   }
 
-  // Outgoing e-transfer review population (Atlas decision, 2026-10-12).
-  // Additional visibility only: these helpers only read the packet row and
-  // the classification the incumbent sumCategoryActuals loop already
-  // computed. They never change a classification, a total, excluded.*,
-  // unclassified.*, or categoryRemainingClaim.
-  function outgoingETransferCardPaymentIdentity(tx) {
-    if (!tx) return false;
-    if (tx.cardPaymentIdentity === true) return true;
-    if (isCanadianTireMastercardPayment(tx)) return true;
-    const hint = normalizeCategoryLabel(tx.kindHint);
-    if (hint === 'payment' || hint === 'card-payment' || hint === 'bill-payment') return true;
-    const label = normalizeCategoryLabel(tx.categoryLabel);
-    return DEBT_PAYMENT_CATEGORY_LABELS.has(label)
-      || label === 'credit card payment' || label === 'cc payment';
-  }
-
-  // A confirmed named category (a plan budget category, an owner guilt-free
-  // label, or another closed named label set) excludes the row even when an
-  // early transfer return in classifyCurrentPeriodTransaction kept its kind
-  // transfer/unclassified: category resolution cannot be assumed from kind
-  // alone. The transfer labels themselves are the population's own labels
-  // and do not exclude.
-  function outgoingETransferNamedCategory(tx, plan) {
-    const label = normalizeCategoryLabel(tx && tx.categoryLabel);
-    if (!label || TRANSFER_CATEGORY_LABELS.has(label)) return false;
-    // Canonical `uncategorised` is the remainder bucket, not a trusted named
-    // category (the same rule categoryRemainingClaimFrom states): the plan
-    // carries it as a category, so without this guard every flagged row the
-    // owner has not categorised would be excluded by its own bucket and
-    // vanish from the review list.
-    if (label === 'uncategorised') return false;
-    if (lunchMoneyGuiltFreeCategoryOwner(label, plan)) return true;
-    if (EATING_OUT_LABELS.has(label) || BILL_CATEGORY_LABELS.has(label)
-      || REFUND_LABELS.has(label) || DEBT_PAYMENT_CATEGORY_LABELS.has(label)) return true;
-    const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
-    for (const row of excluded) {
-      if (normalizeCategoryLabel(row && (row.from || row.label)) === label) return true;
-    }
-    const cats = (plan && plan.budget && plan.budget.categories) || [];
-    for (const c of cats) {
-      if (!c) continue;
-      const aliases = [c.id, c.label].concat(c.from || []);
-      if (aliases.some(a => normalizeCategoryLabel(a) === label)) return true;
-    }
-    return false;
-  }
-
-  function outgoingETransferEligible(tx, cls, plan, classifyOpts) {
-    if (!tx || tx.outgoingETransferIdentity !== true) return false;
-    if (tx.accountRole !== 'household-cash') return false;
-    const amt = Number(tx.amount);
-    if (!isFinite(amt) || !(amt > 0)) return false;
-    // Population: transfer- and unclassified-classified rows, plus rows the
-    // classifier could only place in the canonical `uncategorised` remainder
-    // bucket (kind 'spend' there is a bucket assignment, not a confirmed
-    // category — a flagged row must stay visible regardless of that state).
-    // Named-category spend is admitted never; the direct checks below and
-    // the named-category guard still exclude every resolved row.
-    if (!cls || (cls.kind !== 'transfer' && cls.kind !== 'unclassified'
-      && !(cls.kind === 'spend'
-        && (cls.categoryId || 'uncategorised') === 'uncategorised'))) return false;
-    // Direct row/packet checks, not kind alone: classify returns transfer
-    // before ever evaluating the represented-bill and pending-card-paid-bill
-    // rules, and a card payment can arrive classified as transfer.
-    if (provenInternalMovementForTx(tx, classifyOpts)) return false;
-    if (outgoingETransferCardPaymentIdentity(tx)) return false;
-    if (txMatchesRepresentedBill(tx, classifyOpts)) return false;
-    if (tx.pending === true && tx.pendingMatchingCardPaidBill === true) return false;
-    if (outgoingETransferNamedCategory(tx, plan)) return false;
-    return true;
-  }
-
   // Coverage state for the outgoing e-transfer publication. Stricter than
   // actualsCoverageState's legacy defaults: an all-clear requires an
   // explicit observation date, period-covering date bounds, and explicit
@@ -8897,241 +8016,6 @@
     return !!identifiedCategoryRefund(tx, cls, plan, opts);
   }
 
-  // The pending card payments that encumber household cash: a pending debit
-  // out of a household chequing account that is either #1388's unproven class
-  // (a generic Transfer / Payment label or kind hint, a card-payment category)
-  // or an identified card payment (classified 'card-payment'). A proven
-  // internal movement and a debit that represents a planned bill (its reserve
-  // already holds it) are never here. Posted rows are never here: #1388 holds
-  // them, or the card ledger pays them (#1394).
-  function pendingCardPaymentEncumbers(tx, cls, classifyOpts, asOf) {
-    if (!tx || !cls || transactionPendingState(tx) !== 'pending') return false;
-    if (tx.accountRole !== 'household-cash' || HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(tx)) === -1) return false;
-    const amt = Number(tx.amount);
-    if (!(isFinite(amt) && amt > 0)) return false;
-    const unproven = cls.kind === 'transfer' && (cls.reason === 'transfer-label' || cls.reason === 'kind-hint');
-    if (!unproven && cls.kind !== 'card-payment') return false;
-    if (provenInternalMovementForTx(tx, classifyOpts || {})) return false;
-    // A uniquely paired pending transfer does not encumber cash as a card
-    // payment. Its counterpart must be observable by this as-of (Atlas, #1413).
-    if (pendingInternalMovementLeg(tx, classifyOpts, asOf)) return false;
-    if (txMatchesRepresentedBill(tx, classifyOpts || {})) return false;
-    return true;
-  }
-  // Cached per packet and per as-of: the pairing reads only rows dated on or
-  // before the consumer's as-of (the same bound sumCategoryActuals applies), so
-  // a counterpart that is not yet observable never exempts a pending debit.
-  const pendingInternalMovementCache = new WeakMap();
-  function pendingInternalMovementLeg(tx, classifyOpts, asOf) {
-    const packet = currentPeriodActualsPacket(classifyOpts) || (classifyOpts && classifyOpts.packet);
-    if (!packet || !Array.isArray(packet.transactions) || tx.id == null) return false;
-    const key = typeof asOf === 'string' && asOf ? asOf : '';
-    let byAsOf = pendingInternalMovementCache.get(packet);
-    if (!byAsOf) { byAsOf = new Map(); pendingInternalMovementCache.set(packet, byAsOf); }
-    let pairedSources = byAsOf.get(key);
-    if (!pairedSources) {
-      const observable = packet.transactions.filter(row => row && typeof row.date === 'string' && row.date
-        && (!key || row.date <= key));
-      pairedSources = pairHouseholdInternalMovements(observable, { pendingEncumbranceOnly: true }).pairedPendingSourceIds;
-      byAsOf.set(key, pairedSources);
-    }
-    return pairedSources.has(String(tx.id));
-  }
-
-  function sumCategoryActuals(plan, asOf, periodStart, opts) {
-    const out = emptyCategoryActuals();
-    const packet = currentPeriodActualsPacket(opts);
-    if (!packet || !Array.isArray(packet.transactions)) return out;
-    const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
-    const duplicateIds = pendingPostedDuplicateIdSet(packet);
-    const etransferItems = [];
-    const heldOf = heldOutflowReader(plan, packet, opts, asOf);
-    const datedOtherTarget = otherSpendPayPeriodTarget(plan, periodStart);
-    // Held-row listing (assistant packet only): when asked, record each row
-    // this loop counts as unclassified, at the same sites that count it, so the
-    // list and the count share one rule. Identity, date, role and the
-    // classifier's own codes only: no amount, payee, description or note.
-    // Off by default; the page and the figures snapshot never ask for it.
-    const held = opts && opts.collectHeldTransactions === true ? [] : null;
-    const recordHeld = (tx, cls) => {
-      if (!held) return;
-      held.push({ id: tx.id != null ? String(tx.id) : null, date: tx.date,
-        accountRole: typeof tx.accountRole === 'string' ? tx.accountRole : null,
-        kind: cls && cls.kind || null, reason: cls && cls.reason || null,
-        budgetRow: cls && (cls.atlasRow || cls.categoryId) || null });
-    };
-    const add = (row, state, amt) => {
-      if (state === 'pending') row.pending = roundCent(row.pending + amt);
-      else row.posted = roundCent(row.posted + amt);
-    };
-    for (const tx of packet.transactions) {
-      if (!tx || !tx.date) continue;
-      if (periodStart && tx.date < periodStart) continue;
-      if (asOf && tx.date > asOf) continue;
-      if (skipSplitParent(tx, packet)) continue;
-      if (isPossibleReplacementPending(tx, duplicateIds)) {
-        // A bill payment's pending copy (provider-observe pendingBillCopyIds)
-        // is never spent, but if it is itself unclassified it still makes the
-        // classification incomplete, as it did before it was paired: it may
-        // be a second, unplaced charge.
-        if (tx.pendingBillCopy === true) {
-          const clsCopy = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
-          if (classificationIncompleteHouseholdSpend(clsCopy)) { out.unclassified.count += 1; recordHeld(tx, clsCopy); }
-        }
-        continue;
-      }
-      const amt = Number(tx.amount);
-      if (!isFinite(amt) || amt === 0) {
-        const clsZero = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
-        if (classificationIncompleteHouseholdSpend(clsZero)) { out.unclassified.count += 1; recordHeld(tx, clsZero); }
-        continue;
-      }
-      const baseCls = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
-      // Rank 18: an unproven Transfer / Payment debit is held, as every other
-      // held outflow (heldOutflowReader is the one rule).
-      const cls = heldOf(tx, baseCls);
-      const state = transactionPendingState(tx);
-      // Additional visibility only: collect the outgoing e-transfer review
-      // population before the kind branches below continue past these rows.
-      // Nothing here feeds back into any total or classification. It reads the
-      // classifier's own result, as before.
-      if (outgoingETransferEligible(tx, baseCls, plan, classifyOpts)) {
-        etransferItems.push({
-          id: tx.id != null ? tx.id : null,
-          date: tx.date,
-          amount: roundCent(amt),
-          pending: state === 'pending',
-          account: tx.atlasAccountId || tx.account || null,
-        });
-      }
-      // A pending household-chequing card payment has left household cash as
-      // surely as any pending debit, so it encumbers it until it posts (lead
-      // dispatch, ATLAS LEAD 11, 2026-11-19; #1401 finding i). Posted, it is
-      // held (#1388) or paid to its card (#1394) instead; it is never spending.
-      if (state === 'pending' && pendingCardPaymentEncumbers(tx, cls, classifyOpts, asOf)) {
-        out.pendingCash = roundCent(out.pendingCash + amt);
-      }
-      if (cls.kind === 'transfer' || cls.kind === 'internal-movement') {
-        out.excluded.transfers = roundCent(out.excluded.transfers + amt); continue;
-      }
-      if (cls.kind === 'card-payment') { out.excluded.cardPayments = roundCent(out.excluded.cardPayments + amt); continue; }
-      if (cls.kind === 'income') { out.excluded.income = roundCent(out.excluded.income + amt); continue; }
-      if (cls.kind === 'business') { out.excluded.business = roundCent(out.excluded.business + amt); continue; }
-      if (cls.kind === 'external') { out.excluded.external = roundCent(out.excluded.external + amt); continue; }
-      if (cls.kind === 'bill') {
-        out.excluded.bills = roundCent((out.excluded.bills || 0) + amt);
-        // A debit held To confirm on an occurrence only a pending-only row
-        // stands on (provider-observe pendingOnlyOccurrence) is not spent,
-        // but the pair is unresolved: it may be a second, unplaced charge, so
-        // the classification stays incomplete, as it was before the hold.
-        // So is a lone pending debit held To confirm (pendingDebit): it is
-        // counted once, against the reserve, but it is still pending and
-        // unresolved, so the claim stays as cautious as before the hold.
-        if (cls.reason === 'near-due-bill-unconfirmed' && tx.nearDueBillCandidate
-          && (tx.nearDueBillCandidate.pendingOnlyOccurrence === true
-            || tx.nearDueBillCandidate.pendingDebit === true)) { out.unclassified.count += 1; recordHeld(tx, cls); }
-        continue;
-      }
-      if (cls.kind === 'refund') {
-        // G3a: a posted refund identified as a refund of one named household
-        // category nets against that category's spend. Anything else stays
-        // excluded: never income, never Other.
-        // Signed: with no same-period spend to absorb it the category shows
-        // negative spent. A refund dated after a period closes is outside
-        // that period's window, so it never rewrites the closed period.
-        const refundCat = state === 'posted' ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
-        if (refundCat) {
-          if (!out.byId.has(refundCat)) out.byId.set(refundCat, { posted: 0, pending: 0, count: 0 });
-          const row = out.byId.get(refundCat);
-          row.count += 1;
-          add(row, state, amt);
-        } else {
-          out.excluded.refunds = roundCent((out.excluded.refunds || 0) + amt);
-        }
-        continue;
-      }
-      if (cls.kind === 'interest') { out.excluded.interest = roundCent((out.excluded.interest || 0) + amt); continue; }
-      // A consumed pending hold or release (Forecast.pendingHoldReleases) is neither spending nor any other actual.
-      if (cls.kind === 'hold-release') continue;
-      if (cls.kind === 'savings-paid') {
-        // Savings audit (PR 1): already in observed Savings; not household cash.
-        out.excluded.savingsPaid = roundCent((out.excluded.savingsPaid || 0) + amt);
-        continue;
-      }
-      if (cls.kind === 'held-outflow') {
-        // Rank 18: held, never consumption. A posted row is already in the
-        // observed balance; a pending household-cash row still leaves cash.
-        // It stays To confirm (counted and listed), with no category amount.
-        if (state === 'pending' && tx.accountRole === 'household-cash' && amt > 0) {
-          out.pendingCash = roundCent(out.pendingCash + amt);
-        }
-        out.excluded.heldOutflows = roundCent((out.excluded.heldOutflows || 0) + (cls.heldAmount ?? amt));
-        out.unclassified.count += 1;
-        recordHeld(tx, cls);
-        continue;
-      }
-      if (cls.kind === 'savings-item') {
-        // A4b: item membership is display/budget membership only. A pending
-        // household-cash charge still leaves cash, exactly as before.
-        if (state === 'pending' && tx.accountRole === 'household-cash' && amt > 0) {
-          out.pendingCash = roundCent(out.pendingCash + amt);
-        }
-        out.excluded.savingsItems = roundCent((out.excluded.savingsItems || 0) + amt);
-        continue;
-      }
-      if (cls.kind === 'unmapped') {
-        out.unclassified.count += 1;
-        recordHeld(tx, cls);
-        continue;
-      }
-      // Cash principal is independent of category capacity, including Other
-      // and categories without an essential target. Use the same admission
-      // and pending/posted identity rules as consumption above.
-      if (state === 'pending' && tx.accountRole === 'household-cash') {
-        out.pendingCash = roundCent(out.pendingCash + amt);
-      }
-      // This is the same residual evidence shown by Household Budget, not
-      // a merchant classifier. The dated owner target consumes that evidence
-      // once under its policy identity; unresolved purpose stays unresolved.
-      if (datedOtherTarget != null && otherSpendingEvidenceEligible(cls)) {
-        if (!out.byId.has(OTHER_SPEND_ID)) out.byId.set(OTHER_SPEND_ID, { posted: 0, pending: 0, count: 0 });
-        const row = out.byId.get(OTHER_SPEND_ID);
-        row.count += 1;
-        add(row, state, confirmedHouseholdAmount(tx, duplicateIds));
-        if (cls.needsConfirmation || classificationIncompleteHouseholdSpend(cls)) {
-          out.unclassified.count += 1;
-          recordHeld(tx, Object.assign({}, cls, { atlasRow: OTHER_SPEND_ID }));
-          add(out.unclassified, state, amt);
-        }
-        continue;
-      }
-      if (cls.needsConfirmation) {
-        out.unclassified.count += 1;
-        recordHeld(tx, cls);
-        add(out.unclassified, state, amt);
-        continue;
-      }
-      const catId = cls.categoryId || 'uncategorised';
-      if (!out.byId.has(catId)) out.byId.set(catId, { posted: 0, pending: 0, count: 0 });
-      const row = out.byId.get(catId);
-      row.count += 1;
-      add(row, state, amt);
-      if (classificationIncompleteHouseholdSpend(cls)) {
-        out.unclassified.count += 1;
-        recordHeld(tx, cls);
-        add(out.unclassified, state, amt);
-      }
-    }
-    if (held) out.heldTransactions = held;
-    // Provisional collector output: never an all-clear on its own.
-    // currentPeriodAction re-stamps the coverage-derived state before
-    // publishing; other sumCategoryActuals consumers do not read this field.
-    out.outgoingETransfers = {
-      status: 'available-incomplete', coverage: null,
-      count: etransferItems.length, items: etransferItems,
-    };
-    return out;
-  }
 
   function categoryCommittedActual(row) {
     if (!row) return { posted: 0, pending: 0, committed: 0 };
@@ -9277,9 +8161,6 @@
     'amanda-guilt-free': 'Amanda guilt-free spending',
     'other-spend': 'Other spend',
   };
-  const DALE_GUILT_FREE_ID = 'dale-guilt-free';
-  const AMANDA_GUILT_FREE_ID = 'amanda-guilt-free';
-  const PERSONAL_SHOPPING_ID = 'shopping';
   const OTHER_SPENDING_ID = 'other-spending';
   const OTHER_SPEND_ID = 'other-spend';
   const FUTURE_OTHER_SPEND_LABEL = 'Other Spend';
@@ -11607,10 +10488,6 @@
     return [tx.cardPaymentDestination, tx.minimumCategoryDebt]
       .some(card => typeof card === 'string' && card !== '' && card !== proof.cardId);
   }
-  function acceptedProvedPayerReceipt(tx) {
-    const proof = provedPayerReceiptMatches(tx);
-    return proof && !provedPayerReceiptDisagrees(tx, proof) ? proof : null;
-  }
   function provedPayerReceiptFrom(tx) {
     const payment = payingSidePayment(tx);
     if (!payment || !PAYING_SIDE_NOTE_IDS.has(payment.cardId)) return null;
@@ -11749,146 +10626,6 @@
     if (HOUSEHOLD_CHEQUING_IDS.indexOf(id) !== -1) return id;
     if (id === DESIGNATED_RESERVE_ID) return id;
     return null;
-  }
-
-  function pairHouseholdInternalMovements(transactions, { originalLegs, pendingEncumbranceOnly = false } = {}) {
-    const groups = new Map();
-    const pendingNonCashReceipts = new Set();
-    const identityCounts = new Map();
-    for (const tx of transactions || []) {
-      if (tx?.id != null) {
-        const id = String(tx.id);
-        identityCounts.set(id, (identityCounts.get(id) || 0) + 1);
-      }
-    }
-    for (const tx of transactions || []) {
-      if (!tx) continue;
-      if (tx.id == null || tx.id === '') continue;
-      const parsed = parseTdInternalTransferIdentity(tx);
-      if (!parsed) continue;
-      const loc = householdCashLocationId(tx);
-      const date = financialDate(tx.date);
-      if (!date || (!loc && parsed.tfrDirection !== 'FR')) continue;
-      const amt = Number(tx.amount);
-      const currency = typeof tx.currency === 'string' ? tx.currency.toLowerCase() : null;
-      const unambiguousLeg = identityCounts.get(String(tx.id)) === 1
-        && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
-        && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null
-        && savingsCents(tx.amount, true) != null;
-      const key = parsed.tfrReference + '@' + date;
-      // A pending bank receipt can contradict a cash destination without
-      // becoming a posted pairing candidate.
-      if (tx.pending === true && !loc) {
-        if (tx.savingsPostingEvidence === 'pending' && tx.bankTfrReceipt === true
-            && currency === 'cad' && unambiguousLeg && amt < -EPSILON) {
-          pendingNonCashReceipts.add(key);
-        }
-        continue;
-      }
-      if (tx.pending === true && !pendingEncumbranceOnly && parsed.tfrDirection !== 'FR') continue;
-      const explicitlyPosted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
-      // Older packets had the explicit pending flag alone.
-      // A present posting field owns the decision even when it is unknown.
-      const hasPostingEvidence = Object.hasOwn(tx, 'savingsPostingEvidence');
-      const posted = explicitlyPosted || tx.pending === false && !hasPostingEvidence;
-      const observedPending = tx.pending === true && (tx.savingsPostingEvidence === 'pending' || !hasPostingEvidence);
-      const admissible = unambiguousLeg
-        && [tx.atlasAccountId, tx.accountId, tx.account].every(id => !id || id === loc)
-        && (tx.currency == null || currency === 'cad')
-        && !tx.representedBill && !isTdCardPaymentIdentity(tx) && !competingTransferCardEvidence(tx)
-        && (parsed.tfrDirection === 'TO' ? amt > EPSILON : amt < -EPSILON);
-      const unsettledCashReceipt = loc && admissible && tx.bankTfrReceipt === true && currency === 'cad'
-        && (observedPending || tx.savingsPostingEvidence === 'unknown');
-      const list = groups.get(key) || [];
-      list.push({ tx, loc, parsed, amt, date, admissible, posted, explicitlyPosted, observedPending, unsettledCashReceipt });
-      groups.set(key, list);
-    }
-    const movements = [];
-    const byTxId = new Map();
-    const contradictedSources = new Set();
-    const pairedPendingSourceIds = new Set();
-    const transferCounterparty = leg => leg.tx.tfrCounterpartyAccountId || null;
-    function recordInternalMovement(source, dest, destinationAccountId) {
-      const movement = {
-        amount: roundCent(source.amt),
-        date: source.date,
-        sourceDate: source.date,
-        destinationDate: dest?.date ?? null,
-        sourceAccountId: source.loc,
-        destinationAccountId,
-        sourceTransactionId: String(source.tx.id),
-        destinationTransactionId: dest ? String(dest.tx.id) : null,
-        tfrReference: source.parsed.tfrReference,
-        householdIncome: 0,
-        householdConsumption: 0,
-        householdAssetDelta: dest ? 0 : null,
-        provenance: {
-          evidence: dest ? 'td-tfr-reference-pair' : 'td-tfr-known-destination',
-          calculator: 'Forecast',
-          source: 'Forecast.householdInternalMovements',
-        },
-      };
-      movements.push(movement);
-      byTxId.set(String(source.tx.id), { movement, role: 'source' });
-      if (dest) byTxId.set(String(dest.tx.id), { movement, role: 'destination' });
-    }
-    groups.forEach((legs, key) => {
-      const sources = legs.filter(leg => leg.parsed.tfrDirection === 'TO');
-      const receiptLegs = legs.filter(leg => leg.parsed.tfrDirection === 'FR');
-      const receipts = pendingEncumbranceOnly ? receiptLegs : receiptLegs.filter(leg => leg.tx.pending !== true);
-      // Keep non-cash receipts long enough to identify a contradiction. A
-      // same-reference, same-day receipt with no qualified cash location
-      // can never establish or confirm a cash destination.
-      if (pendingNonCashReceipts.has(key) || receipts.some(receipt => !receipt.loc)) {
-        for (const source of sources) {
-          if (source.explicitlyPosted) contradictedSources.add(String(source.tx.id));
-        }
-        return;
-      }
-      const compatibleReceipt = (source, receipt) => source.loc !== receipt.loc
-        && (!transferCounterparty(source) || transferCounterparty(source) === receipt.loc)
-        && (!transferCounterparty(receipt) || transferCounterparty(receipt) === source.loc);
-      for (const source of sources) {
-        if (!source.admissible || !(pendingEncumbranceOnly ? source.observedPending : source.posted)
-            || sources.some(other => other !== source && other.loc === source.loc)) continue;
-        const destination = transferCounterparty(source);
-        const candidates = receipts.filter(receipt => compatibleReceipt(source, receipt));
-        const dest = candidates.length === 1 ? candidates[0] : null;
-        const sendingAccount = dest && transferCounterparty(dest);
-        const uniqueMatch = dest?.admissible && (sources.length === 1 || sendingAccount === source.loc)
-          && sources.filter(other => compatibleReceipt(other, dest)).length === 1
-          && savingsCents(source.amt, true) === -savingsCents(dest.amt, true);
-        if (pendingEncumbranceOnly) {
-          // Encumbrance reads identity from both legs without recording a
-          // movement. A learned destination alone cannot exempt the debit.
-          if (uniqueMatch && sources.length === 1 && receipts.length === 1 && (dest.observedPending || dest.posted)) {
-            pairedPendingSourceIds.add(String(source.tx.id));
-          }
-          continue;
-        }
-        const canTeach = !originalLegs || source.explicitlyPosted && dest?.explicitlyPosted
-          && originalLegs.has(source.tx) && originalLegs.has(dest.tx);
-        const typedReceipt = dest?.explicitlyPosted && dest.tx.bankTfrReceipt === true;
-        if (uniqueMatch && canTeach && dest.posted
-            && ((!destination && !sendingAccount) || source.explicitlyPosted && typedReceipt)) {
-          recordInternalMovement(source, dest, dest.loc);
-        } else if (!originalLegs && source.explicitlyPosted && !source.tx.outgoingETransferIdentity
-            && source.tx.currency?.toLowerCase() === 'cad' && destination && source.loc !== destination
-            && (receipts.length === 0 || uniqueMatch && !typedReceipt)
-            && householdCashLocationId({ atlasAccountId: destination, accountRole: 'household-reserve' })) {
-          // Unsettled receipts can disprove the inference without joining the
-          // posted pair or teaching a destination. Check before filtering by
-          // account so a contrary or second receipt cannot disappear.
-          const sourceCents = savingsCents(source.amt, true);
-          const plausible = receiptLegs.filter(receipt => receipt.unsettledCashReceipt
-            && -savingsCents(receipt.amt, true) === sourceCents);
-          if (!plausible.length || plausible.length === 1 && plausible[0].loc === destination) {
-            recordInternalMovement(source, null, destination);
-          }
-        }
-      }
-    });
-    return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
   // Resolve original bank suffixes before the observer strips transaction
@@ -15231,6 +13968,14 @@
     [CARD_PAYMENT_SOURCE_ESTIMATE_BASIS]: 'A card payment reached a card but where it came from is not confirmed, so it counts toward no card and every card purchase stays reserved as if unpaid.',
     [CARD_ROWS_ESTIMATE_BASIS]: 'More than one card payment or credit is not confirmed, so none of them counts toward any card and every card purchase stays reserved as if unpaid.',
   });
+  // The ledger reading (A3 step 6b): public/forecast-ledger-reading.js. It loads before the Savings and card
+  // purchase matching modules, which look two of its readers up when they load.
+  const {
+    heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
+    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements,
+  } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
+
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,
     savingsClosingProjection, savingsCombinedPolicy, savingsCommitmentTaggedSpend,
