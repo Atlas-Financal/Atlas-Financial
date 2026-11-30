@@ -424,7 +424,17 @@
           && tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.tdCardPaymentCredit === true
           && typeof primitives.tdCardPaymentCredit === 'function' && primitives.tdCardPaymentCredit(tx) === true
           && !replaced && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true && tx.contradictoryEvidence !== true;
+        // A TD rewards redemption (the same Grok Bot ruling, #1839): a known non-payment credit, qualified once by the observer
+        // and Forecast (primitives.tdRewardsRedemptionCredit, never re-derived here). Card purchase coverage already keeps it out
+        // of payments and refunds, so every purchase stays reserved. Here it stays in the posted balance movement and outside
+        // Paid and Spent, so it neither withholds Spent nor shrinks the repayment target. Only a posted, unambiguous row of this
+        // card qualifies; a pending, replaced, duplicate or contradictory one stays credit-unconfirmed and still withholds Spent.
+        const rewardsRedemption = id !== 'heloc' && value != null && value < 0 && hint === ''
+          && tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.tdRewardsRedemptionCredit === true
+          && typeof primitives.tdRewardsRedemptionCredit === 'function' && primitives.tdRewardsRedemptionCredit(tx) === true
+          && !replaced && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true && tx.contradictoryEvidence !== true;
         const kind = ['payment', 'card-payment', 'bill-payment'].includes(hint) || tx.cardPaymentIdentity === true || issuerReceipt ? 'payment'
+          : rewardsRedemption ? 'rewards-redemption'
           : positiveNonCharge ? 'movement-unconfirmed'
           : id === 'heloc' && hint === 'interest' || classification?.kind === 'interest' ? 'interest'
           : value != null && value < 0 ? 'credit-unconfirmed'
@@ -646,6 +656,8 @@
           // each is already deducted above the Credit line (the Household budget hold, the bills, the item term).
           if (row.kind === 'charge') chargeCents += value;
         }
+        // A posted rewards redemption (#1839) is neither paid back nor spending: it is in the balance movement only.
+        else if (row.kind === 'rewards-redemption') continue;
         else if (row.kind === 'credit-unconfirmed') {
           paidReasons.push('card-credit-purpose-unconfirmed'); spentReasons.push('card-credit-purpose-unconfirmed');
           if (!row.pending) postedPaidReasons.push('card-credit-purpose-unconfirmed');
