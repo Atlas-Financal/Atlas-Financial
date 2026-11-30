@@ -170,4 +170,4 @@ async function proveEarlyEmployerPicture() {
   }
 }
 
-module.exports = { proveEarlyEmployerPicture };
+module.exports = { proveEarlyEmployerPicture, providerPayload };
