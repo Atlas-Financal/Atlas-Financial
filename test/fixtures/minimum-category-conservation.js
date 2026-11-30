@@ -49,6 +49,24 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
       'historical packet row predates the identity boolean');
     tx.outgoingETransferIdentity = false;
   }
+  // #1711 addition: a served row whose source carries the bank's own original
+  // description is stamped originalDescriptionKnown (no text). Derived from the
+  // raw invented row (matched by date, amount and pending state; every raw row
+  // sharing that key must agree), not from the observer under test; no
+  // historical value is deleted or relaxed.
+  const described = new Map();
+  for (const row of input.payload.transactions || []) {
+    const key = JSON.stringify([String(row.date).slice(0, 10), Math.round(Number(row.amount) * 100), row.is_pending === true]);
+    const has = typeof row.original_name === 'string' && row.original_name.trim() !== '';
+    assert.ok(!described.has(key) || described.get(key) === has, 'raw rows sharing a key agree on the description');
+    described.set(key, has);
+  }
+  for (const tx of packet.transactions) {
+    assert.ok(!Object.hasOwn(tx, 'originalDescriptionKnown'), 'historical packet row predates the description flag');
+    const key = JSON.stringify([String(tx.date).slice(0, 10), Math.round(Number(tx.amount) * 100), tx.pending === true]);
+    assert.ok(described.has(key), 'every served row has its raw invented row');
+    if (described.get(key)) tx.originalDescriptionKnown = true;
+  }
   const w = expected.transactionWindow || {};
   packet.transactionWindow = {
     startDate: w.startDate || null,
@@ -209,6 +227,24 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
   for (const entry of expected.mapped || []) {
     assert.ok(!Object.hasOwn(entry, 'ledgerName'), 'historical mapped entry predates the ledger-name leaf');
     if (entry.atlasId != null) entry.ledgerName = nameOf(rawAccounts.get(String(entry.providerAccountId)));
+  }
+  // #1727 item 4 addition: beside a stamp that is not complete, the packet names the checks that set it
+  // (scripts/transaction-coverage-causes.js). Derived here from the historical observer's own packet lists,
+  // the raw invented input and the evidence gap above, not from the observer under test. These salary
+  // ledgers carry no sync field and no splits, so a failed sync never fires.
+  const cpa = expected.currentPeriodActuals;
+  assert.ok(!Object.hasOwn(cpa, 'transactionCoverageCauses'), 'historical packet predates the coverage-causes leaf');
+  assert.ok(cpa.syncEvidence.every(row => row.syncEvidence === 'absent'), 'salary ledgers: no failed sync');
+  const hw = expected.transactionWindow || {};
+  if (cpa.transactionCoverage !== 'complete') {
+    cpa.transactionCoverageCauses = [
+      ...(hw.truncated === true || hw.complete === false || hw.hasMore === true ? ['window-truncated'] : []),
+      ...((cpa.cardCoverageUnconfirmed || []).length ? ['card-row-unconfirmed'] : []),
+      ...((cpa.currencyUnconfirmed || []).length ? ['currency-unconfirmed'] : []),
+      ...(degraded ? ['row-dropped'] : []),
+      ...(cpa.transactions.some(row => row.accountRole === 'unmapped') ? ['row-unmapped'] : []),
+      ...(evidenceGap || hw.complete !== true ? ['evidence-unproven'] : []),
+    ].sort();
   }
   return expected;
 };

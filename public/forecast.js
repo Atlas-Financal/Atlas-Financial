@@ -6730,14 +6730,18 @@
   // paired; the totals are identical whichever equal charge is chosen. Sums (debt, utilisation) are unchanged:
   // the two legs net to zero.
   // (B), after (A) (addendum, Dale, 2026-11-23, #821 7089379689: one number per purchase through hold -> release ->
-  // final): a pending charge superseded by a posted charge from the same merchant (spendDuplicateKey's merchant key)
-  // on the same account, dated 0 to HOLD_RELEASE_WINDOW_DAYS days after it, within the larger of 20% of the pending
-  // amount and $25, is that same purchase: the pending hold is dropped and the posted charge counts. One posted charge
-  // supersedes at most one pending charge; on ambiguity the closest amount wins, then the closest date, then the
-  // earliest pending row (date, then id), then the earliest posted row. The ledger's own pending/posted link
-  // (pendingPostedDuplicateIdSet) runs first, and a row consumed by one rule is never consumed by another.
+  // final), narrowed by #1711 (LEAD 15 under Dale's B5, 2026-11-29, within Grok Bot's rank-3 boundary): a pending
+  // charge and a posted charge on the same card account, both carrying the bank's own original description
+  // (originalDescriptionKnown) and the identical description, of exactly equal amount, the posted row dated 0 to
+  // HOLD_CHARGE_WINDOW_DAYS days after the pending one, are that same purchase when each is the other's only candidate:
+  // the pending hold is dropped and the posted charge counts. A fuel row (explicit fuel evidence or a confirmed fuel
+  // merchant) is never paired this way. Any doubt (a second candidate on either side) pairs nothing, so both count.
+  // The ledger's own pending/posted link (pendingPostedDuplicateIdSet) runs first, and a row consumed by one rule is
+  // never consumed by another.
   const HOLD_RELEASE_WINDOW_DAYS = 7;
-  const SUPERSEDE_TOLERANCE_SHARE = 0.2, SUPERSEDE_TOLERANCE_CENTS = 2500;
+  // (B)'s window: the rank-3 limit Grok Bot gave for a cross-date pending/posted pair (as CASH_PURCHASE_REPLACEMENT_DAYS
+  // in scripts/provider-observe.js).
+  const HOLD_CHARGE_WINDOW_DAYS = 3;
   const holdReleaseCache = new WeakMap();
   const NO_HOLD_RELEASES = Object.freeze({ legs: new Set(), pairs: Object.freeze([]), superseded: Object.freeze([]) });
   function pendingHoldReleases(packet) {
@@ -6803,8 +6807,11 @@
       pairs.push(Object.freeze({ chargeId: charge.id, creditId: credit.id, account: credit.account,
         amount: charge.cents / 100, chargeDate: charge.date, creditDate: credit.date }));
     }
-    // (B): a posted charge supersedes the pending hold for the same purchase.
-    const merchantOf = tx => normalizeMerchantKey(txMerchantExact(tx));
+    // (B): a posted charge supersedes the pending hold for the same purchase. #1711 (LEAD 15 under Dale's B5, within
+    // Grok Bot's rank-3 boundary): the bank's own original description, identical on both rows; no fuel row.
+    const descriptionOf = tx => tx.originalDescriptionKnown === true && typeof tx.originalMerchant === 'string'
+      ? tx.originalMerchant.trim() : '';
+    const fuel = tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx);
     const posted = [];
     for (const tx of txs) {
       // The replacement must be posted by the ledger itself, with native posted evidence (pending false and posting
@@ -6816,30 +6823,36 @@
         || duplicateIds.has(String(tx.id)) || tx.pendingPostedAmbiguous === true || tx.contradictoryEvidence === true) continue;
       const account = tx.atlasAccountId || tx.account;
       const at = day(tx.date);
-      const merchant = merchantOf(tx);
+      const description = descriptionOf(tx);
       // The same money qualification as a pending leg, the card publication's own.
       const cents = cardMoneyCents(tx);
-      if (!account || cents === null || cents <= 0 || !isFinite(at) || !merchant) continue;
-      posted.push({ id: String(tx.id), account: String(account), cents, at, date: tx.date, merchant });
+      if (!account || cents === null || cents <= 0 || !isFinite(at) || !description || fuel(tx)) continue;
+      posted.push({ id: String(tx.id), account: String(account), cents, at, date: tx.date, description });
     }
+    // Every candidate on both sides, before any pairing: a hold or a posted charge with more than one candidate is in
+    // doubt, so neither is paired and both count. A hold already consumed by (A) is never a candidate.
     const candidates = [];
     for (const hold of charges) {
-      const merchant = merchantOf(hold.tx);
-      if (!merchant) continue;
-      const tolerance = Math.max(Math.round(hold.cents * SUPERSEDE_TOLERANCE_SHARE), SUPERSEDE_TOLERANCE_CENTS);
+      if (legs.has(hold.id) || fuel(hold.tx)) continue;
+      const description = descriptionOf(hold.tx);
+      if (!description) continue;
       for (const post of posted) {
-        const days = post.at - hold.at, gap = Math.abs(post.cents - hold.cents);
-        if (post.account !== hold.account || post.merchant !== merchant || days < 0 || days > HOLD_RELEASE_WINDOW_DAYS
-          || gap > tolerance) continue;
-        candidates.push({ hold, post, gap, days });
+        const days = post.at - hold.at;
+        if (post.account !== hold.account || post.description !== description || post.cents !== hold.cents
+          || days < 0 || days > HOLD_CHARGE_WINDOW_DAYS) continue;
+        candidates.push({ hold, post });
       }
     }
-    candidates.sort((a, b) => a.gap - b.gap || a.days - b.days || order(a.hold, b.hold) || order(a.post, b.post));
-    const superseded = [], usedPosted = new Set();
+    const holdCount = new Map(), postCount = new Map();
     for (const { hold, post } of candidates) {
-      if (legs.has(hold.id) || usedPosted.has(post.id)) continue;
+      holdCount.set(hold.id, (holdCount.get(hold.id) || 0) + 1);
+      postCount.set(post.id, (postCount.get(post.id) || 0) + 1);
+    }
+    candidates.sort((a, b) => order(a.hold, b.hold) || order(a.post, b.post));
+    const superseded = [];
+    for (const { hold, post } of candidates) {
+      if (holdCount.get(hold.id) !== 1 || postCount.get(post.id) !== 1) continue;
       legs.add(hold.id);
-      usedPosted.add(post.id);
       superseded.push(Object.freeze({ pendingId: hold.id, postedId: post.id, account: hold.account,
         pendingAmount: hold.cents / 100, postedAmount: post.cents / 100, pendingDate: hold.date, postedDate: post.date }));
     }
@@ -20104,6 +20117,18 @@
       result.binding = null;
       result.bindingIsReal = result.holds = null;
       result.gap = null;
+      // #1724: with an income amount unknown, "infeasible" is a verdict the
+      // walk never reached: the record names "protected principal" with no
+      // amount, or a shortfall walked as if that income were zero. Publish it
+      // as unknown, as #1787 does for the pending twin: no mode, no infeasible
+      // record, and the reason. A shortfall measured beside an unknown date
+      // or outflow, with income readable, keeps its verdict.
+      const incomeUnknown = opts.scheduledAmounts.unknowns?.some(u => u && u.carrier === 'income');
+      if (result.mode === 'infeasible' && incomeUnknown) {
+        result.mode = null;
+        result.infeasible = null;
+        result.weeklyReason = note;
+      }
     }
     // Re-cap every released later period on the final views, after every
     // decorator has run, so no line added later reads more certain than estimated.
@@ -27521,6 +27546,63 @@
       || null;
   }
 
+  // Only the incumbent live income hold can request a saved Budget display.
+  // A warm retained picture already has precedence. The incomplete-refresh
+  // path sets its own operating note, even if it happens to carry income data.
+  function budgetIncomeHoldWithoutPicture(data) {
+    const overlay = data?.liveOverlay;
+    const day = data?.meta?.asOf;
+    if (!day || overlay?.applied !== true || overlay.retainedRefresh
+      || overlay.operatingPlan !== 'unavailable' || overlay.effectiveAsOf !== day
+      || overlay.currentPeriodActuals?.transactionCoverage !== 'complete') return false;
+    const income = incomeReconciliationState(data.plan, day);
+    return income.issues.length > 0 && overlay.operatingPlanNote === income.reason;
+  }
+
+  // A closed period may stand in for the missing display, with its own dates
+  // and saved figures. Reprint into an empty view so nothing from the rebuild
+  // or the held observation becomes part of the saved picture.
+  function savedBudgetCloseDisplay(data, advice) {
+    if (!budgetIncomeHoldWithoutPicture(data) || data.periodHistoryStatus?.status === 'unavailable') return null;
+    const records = capturedHistoryRecords(data.periodHistory);
+    const day = data.meta.asOf;
+    const views = advice?.payPeriodViews || [];
+    const known = (amount, trust) => typeof amount === 'number' && Number.isFinite(amount) && ['calculated', 'estimated'].includes(trust);
+    for (const period of views.slice().reverse()) {
+      const saved = period?.capturedClose;
+      if (saved?.source !== 'period-history' || saved.closingState !== 'complete-at-capture'
+        || !realCalendarDate(period.start) || !realCalendarDate(period.end)
+        || period.start > period.end || period.end >= day) continue;
+      const record = records.find(row => row.content.kind === 'closing'
+        && row.capturedAt === saved.capturedAt && row.content.period.start === period.start
+        && row.content.period.end === period.end && row.content.period.timezone === HOUSEHOLD_TIMEZONE);
+      if (!record) continue;
+      const capturedDay = financialDate(record.capturedAt);
+      const { asOf, publication } = record.content;
+      if (!capturedDay || capturedDay <= period.end || capturedDay > day
+        || !realCalendarDate(asOf) || asOf < period.end || asOf > capturedDay
+        || publication.operatingPlanUnavailable === true
+        || !known(publication.incomeTotal, publication.incomeTrust)
+        || !known(publication.budgetHold, publication.budgetHoldTrust ?? 'calculated')
+        || !known(publication.balanceAfterDeductions, publication.balanceAfterDeductionsTrust ?? 'calculated')) continue;
+      const { id, label, rangeLabel, start, end } = period;
+      const view = { id, label, rangeLabel, start, end,
+        role: 'lookback', lookback: true, projected: false, timelineRole: 'past' };
+      applyCapturedPeriodHistory([view], [record]);
+      const display = estimateRetainedFigures(view);
+      // The historical opening needs its own date. A record's balance at the
+      // time of capture cannot stand in for that opening.
+      display.openingKnown = display.openingKnown === true && typeof display.opening === 'number' && Number.isFinite(display.opening)
+        && realCalendarDate(display.openingAsOf) && display.openingAsOf <= start;
+      // The older publication format leaves these two calculated tags unset.
+      display.budgetHoldTrust ??= 'estimated';
+      display.balanceAfterDeductionsTrust ??= 'estimated';
+      display.displayFigureTrust = 'estimated';
+      return display;
+    }
+    return null;
+  }
+
   function budgetKnobInputs(data, opts) {
     opts = opts || {};
     const plan = (data && data.plan) || {};
@@ -27641,7 +27723,7 @@
     projectDebts, baselineTrajectory, daleEstimatedPayrollDeposits, projectedDalePayroll,
     nextDue, nextPaymentOut, dueOnOrAfter, unallocatedCash, compactSnapshot, publicationTotals, publishedSpendType, rollupSpending, planStatus, below, mission, planPhases, nextMove, utilisation, capitalisingCashMinimumOccurrences,
     startingCashAmount, spendableHouseholdCash, householdChequingRowValue, openingCashState, postedHouseholdChequingCash, resolveFundingSources, resolveActions, EPSILON, STEP,
-    billOccurrenceAmount, categorySpendingTrends,
+    billOccurrenceAmount, categorySpendingTrends, budgetIncomeHoldWithoutPicture, savedBudgetCloseDisplay,
     visaPaymentReconciliation, visaPaymentPublication, CARD_PAYMENT_REASONS,
     CARD_ESTIMATE_REASONS, CARD_ESTIMATE_CAUSE, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
     CARD_PURCHASE_TWIN_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS,
