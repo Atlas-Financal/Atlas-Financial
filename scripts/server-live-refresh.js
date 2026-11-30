@@ -357,18 +357,19 @@ if (!isMainThread) {
     // then unavailable, as in a cold process.
     return { data, check: data.liveOverlay.retainedRefresh.attempt, supersedes: !!held };
   }
-  // OD-068 F2: a qualified previous-day bank reading is current only until the bank's next daily sync can
-  // have landed. Ordinary replay of it therefore lapses once the ACTUAL provider check (the retained
-  // display's own check time, never the replay's apparent time) is older than the existing retry gap, and
-  // the usual request takes the provider route. Same-day evidence is unaffected, and a recently checked
-  // previous-day reading still replays. Read from the existing retention authority; no new cache.
-  function previousDayReplayLapsed(canonical, env) {
+  // OD-068 F2, widened by LEAD 15 on #1797 (2026-11-30): a bank reading is current only until the bank's
+  // next sync can have landed, and a sync can land at any hour (a same-day reading included). Ordinary replay
+  // of a retained reading therefore lapses once the ACTUAL provider check (the retained display's own check
+  // time, never the replay's apparent time) is older than the existing retry gap, and the usual attended
+  // request takes the provider route (GET-only observation, within the existing read-only grant). A reading
+  // checked within the gap still replays. Scheduled reads are unchanged. Read from the existing retention
+  // authority; no new cache.
+  function replayLapsed(canonical, env) {
     try {
       const held = observations.readDisplay(displayKey(canonical, env));
       const evidenceDay = Forecast.financialDate(held && held.cashEvidenceAt);
       const checkedAt = Date.parse(held && held.checkedAt);
-      return !!evidenceDay && evidenceDay < financialDay() && Number.isFinite(checkedAt)
-        && Date.now() - checkedAt >= FAILED_CHECK_RETRY_GAP_MS;
+      return !!evidenceDay && Number.isFinite(checkedAt) && Date.now() - checkedAt >= FAILED_CHECK_RETRY_GAP_MS;
     } catch (_) { return false; }
   }
   // OD-068 F4: a qualified previous-day answer whose bank evidence day is older than the retained complete
@@ -878,7 +879,7 @@ if (!isMainThread) {
       key = context + ':live';
       if (metadata.readable && !replayHeld && !jobs.has(key) && options.preferObservation === true && !options.forceRefresh) {
         evidence = observations.read(context);
-        if (evidence && previousDayReplayLapsed(canonical, env)) evidence = null;
+        if (evidence && replayLapsed(canonical, env)) evidence = null;
         if (evidence) key = context + ':replay';
       }
       // A fresh provider fetch does not load the replay evidence, but the last
