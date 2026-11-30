@@ -49,10 +49,11 @@ function proveBillHistoryGroupOnce() {
   const unreadable = { ...child(8103, 60), amount: 'invented-unreadable' };
   const blind = history([parent(90, [child(8102, 90), unreadable]), child(8102, 90), unreadable]).entry;
   assert.deepEqual([blind.status, blind.reason], ['unavailable', 'duplicate-record'], 'an unreadable child withholds the history');
-  // Blocker 1: when the children pay another bill, the parent does not take their payments.
-  const other = { ...child(8103, 60), payee: 'Invented other payee' };
-  const split = history([parent(90, [child(8102, 30), other]), child(8102, 30), other]).entry;
-  assert.deepEqual(split.payments.map(p => p.amount), [30], 'the utility keeps only its own child, not the parent\'s 90');
+  // Grok Reviewer on 3fd29ce1: a child whose payee names no bill does not take the parent's payment away. The parent and
+  // one child name the utility, the other child names nothing, so the group is the utility's one 90 payment, never 30.
+  const other = { ...child(8103, 60), payee: 'Invented bank descriptor' };
+  const half = history([parent(90, [child(8102, 30), other]), child(8102, 30), other]).entry;
+  assert.deepEqual([half.status, half.payments.map(p => p.amount)], ['complete', [90]], 'one 90 payment, never a partial 30');
   return { september: both.september };
 }
 

@@ -226,11 +226,11 @@ function identifiedHistoryPayments(history, opts) {
   // as its own row (group_parent_id). The group's money is counted once, at one level:
   //   * it reconciles when its posted children are exactly the ones the parent lists, each once, every amount at both
   //     levels is a readable number, and the children add up to the parent to the cent;
-  //   * a reconciled group whose parent and every child identify the same one bill is that bill's one payment: the
-  //     parent is counted and the children are left out;
-  //   * a reconciled group whose levels do not name that same one bill (children paying different bills, or a
-  //     cross-account parent with no account of its own) keeps each child's own evidence: the children are read as
-  //     their own rows and the parent is left out (review of 38093610, blocker 1);
+  //   * a reconciled group whose parent names exactly one bill, and no row of which names any other (children may name
+  //     the same bill or nothing), is that bill's one payment: the parent is counted and the children are left out;
+  //   * a reconciled group that names two bills, or whose parent names none (a cross-account parent has no account of
+  //     its own), keeps each child's own evidence: the children are read as their own rows and the parent is left out
+  //     (review of 38093610, blocker 1; review of 3fd29ce1);
   //   * a group that does not reconcile (a child missing, extra, repeated or unreadable, or a different total) is no
   //     single record: every bill its rows identify reads `duplicated`, never a partial or doubled total (blocker 2).
   // A parent read alone stays one payment; a child whose parent is not in the read stays its own row. Atlas reads the
@@ -268,11 +268,19 @@ function identifiedHistoryPayments(history, opts) {
     const amountsReadable = readable(parent.amount) && children.every(child => readable(child.amount));
     if (!exact || !amountsReadable
       || children.reduce((sum, child) => sum + cents(child.amount), 0) !== cents(parent.amount)) { unreconciled.add(key); continue; }
+    // The parent stands for the group when it names exactly one bill and no row of the group names any other: children
+    // that name nothing (their bank descriptors, a payee set only on the parent) do not take the parent's payment away
+    // (Grok Reviewer, review of 3fd29ce1). Children are read on their own only when the group names two bills, or the
+    // parent names none.
     const own = identityOf(parent);
-    if (own.length === 1 && children.every(child => {
+    const named = new Set(own);
+    let several = own.length > 1;
+    for (const child of children) {
       const ids = identityOf(child);
-      return ids.length === 1 && ids[0] === own[0];
-    })) parentStands.add(key);
+      if (ids.length > 1) several = true;
+      ids.forEach(id => named.add(id));
+    }
+    if (!several && own.length === 1 && named.size === 1) parentStands.add(key);
   }
   for (const tx of normalized) {
     if (!tx || tx.pending === true || tx.contradictoryEvidence === true) continue;

@@ -94,6 +94,13 @@ console.log('4. A reconciled group whose levels do not name the same one bill ke
   const mixed = [kidOf(8302, 30, 'Invented utility'), kidOf(8303, 60, 'Invented phone co')];
   eq(two([groupOf(90, 'Invented utility', mixed, true), ...mixed]), { utility: ['complete', [30]], phone: ['complete', [60]] },
     'children paying two bills: the utility keeps its 30 and the phone its 60; the parent\'s 90 is not handed to one bill');
+  // Grok Reviewer on 3fd29ce1: children that name nothing never take the parent's payment away.
+  const generic = [kidOf(8302, 30, 'Invented bank descriptor'), kidOf(8303, 60, 'Invented bank descriptor')];
+  eq(two([groupOf(90, 'Invented utility', generic, true), ...generic]).utility, ['complete', [90]],
+    'the parent alone names the utility, its children name nothing: one 90 payment, never an empty "complete"');
+  const half = [kidOf(8302, 30, 'Invented utility'), kidOf(8303, 60, 'Invented bank descriptor')];
+  eq(two([groupOf(90, 'Invented utility', half, true), ...half]).utility, ['complete', [90]],
+    'the parent and one child name the utility, the other child nothing: one 90 payment, never a partial 30');
   // Cross-account: one child on chequing-a pays the utility, the other is on savings; the parent has no account of its own.
   const cross = [kidOf(8302, 30, 'Invented utility'), kidOf(8303, 60, 'Invented transfer', 'savings')];
   eq(two([groupOf(90, 'Invented utility', cross, false), ...cross]).utility, ['complete', [30]],
