@@ -25,13 +25,14 @@ const { build, generate, habits } = require('./habits');
 const { faults } = require('./transport');
 const { inspect, checks, known } = require('./oracle');
 const { replay, digest } = require('./replay');
-const { evaluate, observationReader } = require('./witness');
+const { evaluate, observationReader, retainedTopupControl } = require('./witness');
+const { unprovedTopupControl } = require('./unproved-topup');
 const { tokensFor, subset, shrink } = require('./shrink');
 const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
 const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
-const outstandingConsensus = known.filter((cause) => cause !== 'line-payment' && cause !== 'false-minimum');
+const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup'].includes(cause));
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -80,6 +81,15 @@ const increment = (map, key, n = 1) => {
   map[key] = (map[key] || 0) + n;
 };
 const cost = (c) => tokensFor(c.events, c.day).length;
+
+async function fixedPanel(seed, name, day, baseline) {
+  const events = [build(seed, name, 3)];
+  assert.ok(baseline.qualified && numericBaseline(baseline), 'known-six control must publish');
+  const view = (await replay(seed, day, events)).view;
+  const context = { seed, day, firstDay: day, baselineDay: day, events, panel: name, baseline, knownOnly: true };
+  return { context, view };
+}
+
 async function run(opts) {
   if (opts.mode === 'list')
     return Object.fromEntries(
@@ -134,6 +144,7 @@ async function run(opts) {
   result.controls = await workedControls();
   if (modes === 'controls') return result;
   result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
+  result.controls.unprovedTopups = [];
   if (modes === 'campaign')
     result.inventory = await inventory(seeds[0], (c, view) => {
       const output = inspect({ ...c, view });
@@ -146,24 +157,13 @@ async function run(opts) {
       return bases.get(day);
     }
     for (const [name, cause] of Object.entries(panel)) {
-      const day = name === 'equal-card' ? 5 : 3,
-        events = [build(seed, name, 3)];
-      const baseline = (await base(day)).view;
-      assert.ok(baseline.qualified && numericBaseline(baseline), 'known-six control must publish');
-      const view = (await replay(seed, day, events)).view;
-      const c = {
-        seed,
-        day,
-        firstDay: day,
-        baselineDay: day,
-        events,
-        panel: name,
-        baseline,
-        knownOnly: true,
-      };
+      const day = name === 'equal-card' ? 5 : 3;
+      const { context: c, view } = await fixedPanel(seed, name, day, (await base(day)).view);
       const out = inspect({ ...c, view });
       if (name === 'line-payment') {
         result.controls.linePayment.current.push(linePaymentControl(c, view));
+      } else if (cause === 'topup') {
+        result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
       } else if (!out.failures.some((f) => f.cause === cause)) {
         // The known-failure gate decides what a vanished consensus case means:
         // a recorded one is stale and fails there. Every other mode keeps the
@@ -173,22 +173,7 @@ async function run(opts) {
       }
       collect(c, out);
     }
-    const historical = {
-      seed,
-      day: 5,
-      firstDay: 3,
-      baselineDay: 4,
-      panel: 'retained-pending-topup',
-      events: [build(seed, 'topup-pending', 3)],
-      fault: 'missing-balance',
-      knownOnly: true,
-    };
-    const retained = await evaluate(historical, historical.events);
-    if (!retained.failures.some((f) => f.cause === 'topup')) {
-      if (opts.tolerateMissingConsensus) missing.add(historical.panel);
-      else assert.fail('missing retained prior-row witness');
-    }
-    collect(historical, retained);
+    result.controls.unprovedTopups.push(await retainedTopupControl(seed));
     if (modes === 'known-six') continue;
     for (const [name, start] of Object.entries(offDayBills)) {
       const day = 5,
@@ -413,30 +398,34 @@ async function replayReport(file) {
   assert.equal(saved.schema, 2, 'schema 2 history-bound report required');
   const { reportId, ...contents } = saved;
   assert.equal(reportId, digest(contents), 'report identity mismatch');
-  const linePayment = saved.controls?.linePayment;
+  assert.ok(Array.isArray(saved.controls?.unprovedTopups),
+    'Missing unproved transfer controls. Replay reports that predate these controls at their original revision.');
+  const linePayment = saved.controls.linePayment;
+  assert.ok(linePayment, 'missing line-payment control');
   assert.deepEqual(
     saved.consensus.map((g) => g.cause).sort(),
-    [...(linePayment ? outstandingConsensus : known)].sort(),
+    [...outstandingConsensus].sort(),
     'incomplete consensus report'
   );
   let verified = 0;
-  if (linePayment) {
-    assert.deepEqual(linePayment.historical, await historicalLinePayment(), 'historical line-payment mismatch');
-    assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'line-payment control needs a seed');
-    assert.deepEqual(linePayment.current.map((c) => c.seed), saved.seeds, 'missing line-payment control');
-    for (const seed of saved.seeds) {
-      const day = 3;
-      const events = [build(seed, 'line-payment', day)];
-      const baseline = (await replay(seed, day, [])).view;
-      const view = (await replay(seed, day, events)).view;
-      assert.deepEqual(
-        linePayment.current.find((c) => c.seed === seed),
-        linePaymentControl({ seed, day, events, baseline }, view),
-        'line-payment control mismatch'
-      );
-      verified++;
+  assert.deepEqual(linePayment.historical, await historicalLinePayment(), 'historical line-payment mismatch');
+  assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'controls need a seed');
+  assert.deepEqual(linePayment.current.map((c) => c.seed), saved.seeds, 'missing line-payment control');
+  const unprovedTopups = [];
+  for (const seed of saved.seeds) {
+    const baseline = (await replay(seed, 3, [])).view;
+    const payment = await fixedPanel(seed, 'line-payment', 3, baseline);
+    assert.deepEqual(linePayment.current.find((c) => c.seed === seed),
+      linePaymentControl(payment.context, payment.view), 'line-payment control mismatch');
+    verified++;
+    for (const name of ['topup-late', 'topup-pending']) {
+      const { context, view } = await fixedPanel(seed, name, 3, baseline);
+      unprovedTopups.push(unprovedTopupControl(context, view));
     }
+    unprovedTopups.push(await retainedTopupControl(seed));
   }
+  assert.deepEqual(saved.controls.unprovedTopups, unprovedTopups, 'unproved transfer control mismatch');
+  verified += unprovedTopups.length;
   for (const group of [...saved.consensus, ...saved.additional])
     for (const proof of group.witnesses) {
       const events = proof.operations.flatMap((op) =>
