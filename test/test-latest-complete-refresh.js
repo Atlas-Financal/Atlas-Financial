@@ -339,8 +339,14 @@ async function controllerProof() {
         // Hand arithmetic from the invented source, not a Forecast self-comparison.
         eq(chequingA(load), 1215 + 300, 'the new sync appears without pressing Refresh');
       }
+      // #1797 (LEAD 15, 2026-11-30): a reading replays only inside the gap after its own provider check. This harness
+      // pins the overlay clock, so the recovered check is recorded at CLOCK, three gaps before this load: the load asks
+      // the provider again rather than replaying. (Replay inside the gap after a provider read is proved in
+      // test/test-previous-day-cash-current.js, #1797 block.) The hold stays released: the load is a qualified check
+      // showing the new sync, never the failed attempt's retained cohort.
       const replay = await step(3 * gap + 1000, { preferObservation: true });
-      eq([replay.calls, replay.check.source, chequingA(replay)], [0, 'memory', 1215 + 300], 'a qualified publish releases the hold: replay of the new evidence resumes');
+      eq([replay.calls, replay.check.qualified, replay.data.liveOverlay.retainedRefresh, chequingA(replay)], [11, true, undefined, 1215 + 300],
+        'a qualified publish releases the hold: the next ordinary load is a qualified check of the new sync');
       // A failed check timed after the controller clock (clock skew) never latches the retained view.
       mock.mode('failure'); await step(3 * gap + 120000, { forceRefresh: true });
       mock.mode('ok');
