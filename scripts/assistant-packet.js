@@ -517,6 +517,13 @@ function currentPeriodBillsSection(action, advice) {
   if (action.unavailable === true) return { bills: null };
   const selected = selectCurrentPeriodBills(action, advice);
   const bills = projectCurrentPeriodBills(selected);
+  if (action.scheduledActionsOnly && bills) {
+    for (const bill of bills) {
+      if (bill.settlement === 'represented') continue;
+      const due = action.thisPaydayDue?.find(item => item.id === bill.id && item.date === bill.date);
+      bill.actual = money(due?.actual);
+    }
+  }
   return { bills, ...currentPeriodBillsCompleteness(selected, bills) };
 }
 
@@ -749,6 +756,7 @@ function savingsStatusWordOrCode(value) {
 // the leftover-consuming allocated amounts Talk reprints. Talk does not
 // reconstruct a stage by subtracting. This is not a payday calculator.
 function projectPaydayAllocation(advice) {
+  if (advice?.currentPeriodAction?.scheduledActionsOnly) return unavailable('scheduled-actions-only');
   const alloc = advice && advice.paydayAllocation;
   const leftover = alloc && alloc.runningLeftover;
   if (!leftover || typeof leftover !== 'object' || Array.isArray(leftover)) {
@@ -977,6 +985,24 @@ function eventByIdDate(events, id, date) {
   return null;
 }
 
+// On payday the schedule can advance ahead of the cash walk. Forecast owns
+// today's payable rows and their remaining amounts. Its walk supplies each
+// row's cash-account classification for the next-payment-out total.
+function scheduledPaymentEvents(action, events) {
+  if (!Array.isArray(action.todayActions) || !Array.isArray(events)) return null;
+  const result = [];
+  const seen = new Set();
+  for (const item of action.todayActions) {
+    if (item.kind !== 'pay' || !item.id || seen.has(item.id) || item.date !== action.asOf || !Number.isFinite(item.amount)) return null;
+    const matches = events.filter(event => event.id === item.id && event.date === item.date && isNamedOutflow(event));
+    if (matches.length !== 1) return null;
+    const [source] = matches;
+    seen.add(item.id);
+    result.push({ ...source, label: item.label, amount: -item.amount });
+  }
+  return result;
+}
+
 // The Budget page's own Forecast call (finish-line audit finding 12): one
 // shared input builder, so the packet and the page give the same figures for
 // the same served data.
@@ -1186,8 +1212,12 @@ function currentBlock(data, asOf, advice, used, settlement) {
   const events = advice && advice.sim && advice.sim.events
     ? advice.sim.events
     : null;
-  const nextDue = events ? Forecast.nextDue(events, asOf) : null;
-  const nextOut = events ? Forecast.nextPaymentOut(events, asOf) : null;
+  const action = advice?.currentPeriodAction;
+  const scheduleOnly = action?.scheduledActionsOnly === true;
+  const dueDay = scheduleOnly ? action.asOf : asOf;
+  const dueEvents = scheduleOnly ? scheduledPaymentEvents(action, events) : events;
+  const nextDue = dueEvents ? Forecast.nextDue(dueEvents, dueDay) : null;
+  const nextOut = dueEvents ? Forecast.nextPaymentOut(dueEvents, dueDay) : null;
   const rows = used && Array.isArray(used.rows)
     ? used.rows.map(row => ({
       id: row.id,
@@ -1210,7 +1240,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
   const pendingUnknownCount = rows
     ? rows.filter(row => row.pendingUnknown).length
     : 0;
-  const nextDueSource = earliestNamedOutflow(events, asOf);
+  const nextDueSource = earliestNamedOutflow(dueEvents, dueDay);
   const nextDueConfidence = nextDue && nextDueSource
     && nextDueSource.date === nextDue.due
     && nextDueSource.label === nextDue.what
@@ -1218,10 +1248,10 @@ function currentBlock(data, asOf, advice, used, settlement) {
     : (nextDue ? 'unknown' : null);
   const nextOutConfidence = nextOut
     ? conservativeConfidence(
-      sameDayJointCashOutflows(events, asOf, nextOut.date).map(sourceConfidence)
+      sameDayJointCashOutflows(dueEvents, dueDay, nextOut.date).map(sourceConfidence)
     )
     : null;
-  const nearBoundaryItems = advice && advice.nearBoundary
+  const nearBoundaryItems = !scheduleOnly && advice && advice.nearBoundary
     && Array.isArray(advice.nearBoundary.items)
     ? advice.nearBoundary.items.map(item => {
       const source = eventByIdDate(events, item.id, item.date);
@@ -1308,9 +1338,10 @@ function currentBlock(data, asOf, advice, used, settlement) {
       ? { status: 'unavailable', reason: settlement.reason }
       : (planUnavailable
       ? unavailable(unavailableReason)
-      : events
+      : dueEvents
       ? {
         status: 'ok',
+        ...(scheduleOnly ? { asOf: dueDay, scheduledActionsOnly: true } : {}),
         source: 'Forecast.nextDue / Forecast.nextPaymentOut / Forecast.recommend.nearBoundary',
         ...(nextClaimsQualified
           ? { scheduledAmounts: scheduledAmountsProjection(schedAmounts) }
@@ -1514,6 +1545,12 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       ? {
         status: 'ok',
         source: 'Forecast.currentPeriodAction',
+        ...(action.scheduledActionsOnly ? {
+          asOf: action.asOf,
+          scheduledActionsOnly: true,
+          todayActions: action.todayActions?.map(({ kind, id, label, date, amount }) =>
+            ({ kind, id, label, date, amount: money(amount) })) ?? null,
+        } : {}),
         mode: action.mode || null,
         periodStart: action.periodStart || null,
         periodEnd: action.periodEnd || null,
@@ -1522,8 +1559,8 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
         categoryRemainingClaim: action.categoryRemainingClaim || null,
         essentialRemaining: money(action.essentialRemaining),
         weeklyCap: money(action.weeklyCap),
-        noMovementToday: action.noMovementToday === true,
-        currentShortfall: action.currentShortfall === true,
+        noMovementToday: action.noMovementToday ?? null,
+        currentShortfall: action.currentShortfall ?? null,
         ...currentPeriodBillsSection(action, advice),
       }
       : unavailable('current-period-action-unavailable'),
