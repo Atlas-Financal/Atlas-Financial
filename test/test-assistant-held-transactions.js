@@ -110,8 +110,10 @@ ok(/not a locator/.test(list.lookup) && /unresolved or ask/.test(list.lookup), '
 const pageAdvice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data, {}));
 ok(!('heldTransactions' in pageAdvice.currentPeriodAction), 'Forecast publishes no held list unless asked');
 // Every page script, so the Stack page and any classic script alike (not a list that
-// names files and misses the next one); only forecast.js defines the option.
-const pageScripts = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js') && f !== 'forecast.js');
+// names files and misses the next one); only the engine defines the option (forecast.js, and the ledger reading it
+// moved to forecast-ledger-reading.js in A3 step 6b).
+const pageScripts = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js') && f !== 'forecast.js'
+  && f !== 'forecast-ledger-reading.js');
 ok(pageScripts.includes('stack-shell.js') && pageScripts.includes('app.js'), 'the scan covers the Stack shell and app.js');
 for (const file of pageScripts.map(f => 'public/' + f).concat(['scripts/figures-snapshot.js', 'server.js'])) {
   ok(!fs.readFileSync(path.join(ROOT, file), 'utf8').includes('collectHeldTransactions'), file + ' never asks for the held list');
