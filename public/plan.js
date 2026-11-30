@@ -6641,7 +6641,7 @@ function billsAccountPeriodBalanceHtml(ctx) {
       ? `<p class="operating-note">Latest recorded Bills balance: ${print(publication.observedCash)}, dated ${escape(fmtDateLong(publication.observedAsOf))}. The bank may have a newer balance.</p>`
       : '<p class="operating-note" data-bills-closing-undated>Latest recorded Bills balance: Unavailable. A dated posted Bills account balance is unavailable, and a balance is never shown without its date.</p>'}
     <details data-payday-breakdown="bills-closing" data-bills-closing-details${open ? ' open' : ''}>
-      <summary>${ready ? 'How this balance is calculated' : 'What needs confirmation'}</summary>
+      <summary>${ready ? 'How this balance adds up' : 'What needs confirmation'}</summary>
       <div class="budget-bills-closing-evidence">${rows}
         ${ready ? `<p class="operating-note">Household target ${print(household.target)}; already funded from Bills ${print(household.funded)}. Category allocations are not established.</p>`
           : `<ul>${(publication.issues || []).map(row => `<li>${escape(row.message)}</li>`).join('')}</ul>`}
@@ -7502,7 +7502,7 @@ function renderPlan(d, periods, history) {
   const row = (label, val, cls = '', chip = '') =>
     `<div class="ledger-row ${cls}"><span>${label}${chip}</span><span>${val}</span></div>`;
   const chipC = ' <span class="chip v">confirmed</span>';
-  const chipE = ' <span class="chip w">estimated</span>';
+  const chipE = ' <span class="chip w">not confirmed</span>';
 
   /* ---- the weekly household cap, broken into what it is actually for ---- */
   if (budget && cap && !capView.permissionUnavailable) {
@@ -7775,7 +7775,7 @@ function renderPlan(d, periods, history) {
           `<div class="ledger-row sub"><span>${escapeHtml(h.label)}</span><span>${money2(h.value)} <span class="mutedtext">not counted</span></span></div>`).join('')}</div>`
       : '') +
     row('Income — confirmed', '+ ' + money2(T.confirmedIncome), 'in', chipC) +
-    row('Income — estimated', est('+ ' + money2(T.estimatedIncome)), 'in', chipE) +
+    row('Income not confirmed', est('+ ' + money2(T.estimatedIncome)), 'in') +
     // Without this row the rows below do not add up to the ending balance —
     // they reconciled to $3,946.04 against an ending of $4,989.20, the
     // difference being gap funding that was in the arithmetic and not on the
@@ -7810,7 +7810,7 @@ function renderPlan(d, periods, history) {
   /* ---- chart ---- */
   forecastChart($('c-forecast'), sim);
   $('forecast-caption').innerHTML =
-    `Filled dots are confirmed paydays, hollow dots estimated income, triangles payments of $500 or more. ` +
+    `Filled dots are confirmed paydays, hollow dots income that is not confirmed, triangles payments of $500 or more. ` +
     `Shaded weeks dip below the buffer${sim.daily.some(p => Forecast.below(p.balance, 0)) ? '; the red zone is a negative balance' : ''}. ` +
     `Every number is repeated in the table below — nothing here needs a hover.`;
 
@@ -7844,7 +7844,7 @@ function renderPlan(d, periods, history) {
   const fundCol = anyInjection ? '<th class="num">Gap funding</th>' : '';
   const reservedCol = anyReserved ? '<th class="num">Reserved</th>' : '';
   $('wk-table').innerHTML = `<thead><tr>
-      <th>Week</th><th class="num">Opening</th><th class="num">Confirmed in</th><th class="num">Estimated in</th>${fundCol}
+      <th>Week</th><th class="num">Opening</th><th class="num">Confirmed in</th><th class="num">Not confirmed in</th>${fundCol}
       <th class="num">Bills &amp; minimums</th><th class="num">Committed</th><th class="num">Budget</th>${reservedCol}${extraCol}<th class="num">Closing</th>
     </tr></thead><tbody>${sim.weeks.map(wkRow).join('')}</tbody>`;
 
@@ -8143,7 +8143,7 @@ function wireControls(d) {
   const streams = plan.income.filter(s => s.scenarioMonthly);
   $('income-inputs').innerHTML = streams.map(s => `
     <div class="control">
-      <label for="inc-${escapeHtml(s.id)}">${escapeHtml(s.label)} <span class="chip w">estimated, monthly</span></label>
+      <label for="inc-${escapeHtml(s.id)}">${escapeHtml(s.label)} <span class="chip w">monthly, not confirmed</span></label>
       <input type="number" id="inc-${escapeHtml(s.id)}" class="numin" min="0" step="50" inputmode="decimal">
     </div>`).join('');
   for (const s of streams) {

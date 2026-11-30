@@ -20116,6 +20116,18 @@
       result.binding = null;
       result.bindingIsReal = result.holds = null;
       result.gap = null;
+      // #1724: with an income amount unknown, "infeasible" is a verdict the
+      // walk never reached: the record names "protected principal" with no
+      // amount, or a shortfall walked as if that income were zero. Publish it
+      // as unknown, as #1787 does for the pending twin: no mode, no infeasible
+      // record, and the reason. A shortfall measured beside an unknown date
+      // or outflow, with income readable, keeps its verdict.
+      const incomeUnknown = opts.scheduledAmounts.unknowns?.some(u => u && u.carrier === 'income');
+      if (result.mode === 'infeasible' && incomeUnknown) {
+        result.mode = null;
+        result.infeasible = null;
+        result.weeklyReason = note;
+      }
     }
     // Re-cap every released later period on the final views, after every
     // decorator has run, so no line added later reads more certain than estimated.

@@ -208,7 +208,7 @@
     <h2>The 13-week forecast</h2>
     <div class="card">
       <div class="control tight">
-        <label id="scenario-label">Income scenario — only the estimated streams move; confirmed income is the same in all three</label>
+        <label id="scenario-label">Income scenario — only income that is not confirmed changes; confirmed income is the same in all three</label>
         <div class="presets" id="scenario-bar" role="group" aria-labelledby="scenario-label">
           <button class="preset" type="button" data-scenario="conservative">Conservative</button>
           <button class="preset" type="button" data-scenario="expected">Expected</button>
@@ -232,7 +232,7 @@
       <table id="wk-table" class="wk-table"></table>
     </div>
     <div class="wk-cards" id="wk-cards"></div>
-    <p class="lede footnote">Estimated amounts are marked <span class="est">≈</span> throughout and never counted as confirmed.
+    <p class="lede footnote">The <span class="est">≈</span> mark flags amounts that are not counted as confirmed.
       Weeks shaded amber dip below the buffer; red would mean a projected negative balance. The
       <b>keep&nbsp;≥</b> figure under each closing balance is the week-by-week track: finish a week below it and
       the rest of the window breaches the buffer even with everything going to plan.</p>
@@ -247,7 +247,7 @@
         <span><span class="sw" style="background:var(--s1)"></span>Money in</span>
         <span><span class="sw" style="background:var(--axis)"></span>Bills &amp; minimums</span>
         <span><span class="sw" style="background:var(--serious)"></span>Commitments</span>
-        <span><span class="est">≈</span>&nbsp;estimated</span>
+        <span><span class="est">≈</span>&nbsp;Not confirmed</span>
       </div>
       <div id="cal-months" class="cal-months"></div>
       <div id="cal-agenda" class="cal-agenda"></div>
@@ -303,7 +303,7 @@
     </details>
 
     <details class="disclose">
-      <summary>How this plan was calculated</summary>
+      <summary>What this plan assumes</summary>
       <div class="card">
         <ul class="assumptions" id="assumption-list"></ul>
       </div>
