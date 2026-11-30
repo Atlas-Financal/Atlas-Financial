@@ -768,8 +768,8 @@ function observeThenOverlay(payload, map) {
 
 console.log('\n=== 9. observer earns paydayGapComplete; overlay consumes the produced packet ===');
 {
-  const { readProviderObserveSource } = require('./lib/engine-source');
-  const observeSrc = sourceText(readProviderObserveSource());
+  const { readProviderObserveSources } = require('./lib/engine-source');
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(/function paydayGapCompleteFromEvidence/.test(observeSrc)
       && /paydayGapComplete:\s*paydayGapCompleteFromEvidence/.test(observeSrc)
       && !/paydayGapComplete:\s*(true|opts|packet|report)/.test(

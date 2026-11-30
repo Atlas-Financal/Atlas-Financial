@@ -341,6 +341,7 @@ console.log('\n=== mutation: breaking the engine breaks the answer ===');
  * and require it to disagree with the real engine on a case above. A guard that
  * still passes when the code it guards is removed is not a guard. */
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource());
 function mutant(from, to) {
   from = sourceText(from);
@@ -349,7 +350,7 @@ function mutant(from, to) {
   if (occurrences !== 1) return { error: `target appears ${occurrences} time(s)` };
   const sandbox = { module: { exports: {} } };
   try {
-    vm.runInNewContext(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
+    runForecastSource(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
   } catch (e) { return { error: e.message }; }
   return { engine: sandbox.module.exports };
 }
@@ -382,7 +383,7 @@ const MUTATIONS = [
   // band both consume — so this mutation breaks one line and both verdicts,
   // which is exactly why there is one line.
   { label: 'dropping the override-breach test instructs the figure that does not hold',
-    from: '      overrideBreaches: override != null && !!sim && below(sim.min.balance, sim.buffer),',
+    from: '      overrideBreaches: override != null && !!sim && below(sim.min.balance, simulationCashFloor(sim)),',
     to: '      overrideBreaches: false,',
     check: m => {
       const out = m.mission(

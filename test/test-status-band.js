@@ -31,6 +31,7 @@
  */
 
 const { readForecastSource } = require('./lib/engine-source');
+const { CORE_ENGINE_PATHS, runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
 // The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
 // stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
@@ -498,7 +499,7 @@ function mutant(from, to) {
   if (occurrences !== 1) return { error: `target appears ${occurrences} time(s)` };
   const sandbox = { module: { exports: {} } };
   try {
-    vm.runInNewContext(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
+    runForecastSource(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
   } catch (e) { return { error: e.message }; }
   return { engine: sandbox.module.exports };
 }
@@ -535,8 +536,8 @@ const MUTATIONS = [
       return { id: 'unfunded', gapAmount, floorDate: gap.floorDate,
         allocated: funding.allocated, shortfall: funding.shortfall, buffer };
     }
-    if (gap && overrideBreaches) {`,
-    to: `    if (gap && overrideBreaches) {`,
+    if (overrideBreaches && (gap || below(buffer, simulationCashFloor(sim)))) {`,
+    to: `    if (overrideBreaches && (gap || below(buffer, simulationCashFloor(sim)))) {`,
     check: m => m.planStatus(UNFUNDABLE, { weeklyOverride: 1500,
       sim: sim({ buffer: 5000, min: { date: '2026-09-10', balance: -809.12 } }) }).id === 'overrideBreach',
     real: () => unfundedWithOverride.id === 'unfunded' },
@@ -550,8 +551,8 @@ const MUTATIONS = [
     real: () => realStatus.belowBuffer.id === 'belowBuffer' },
 
   { label: 'dropping the funding-date floor picks a breach the funding already fixes',
-    from: '      const firstBad = daily.find(p => p.date >= gap.date && below(p.balance, buffer));',
-    to: '      const firstBad = daily.find(p => below(p.balance, buffer));',
+    from: '      const firstBad = gap ? daily.find(p => p.date >= gap.date && below(p.balance, buffer)) : null;',
+    to: '      const firstBad = gap ? daily.find(p => below(p.balance, buffer)) : null;',
     check: m => m.planStatus(FUNDABLE, { weeklyOverride: 1500, sim: BREACHING_SIM })
       .firstBelowBuffer === '2026-08-10',
     real: () => realStatus.breach.firstBelowBuffer === '2026-08-27' },
@@ -970,7 +971,7 @@ function bootPage() {
   sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', 'public/forecast-card-period.js', 'public/forecast.js', 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   return { get, sandbox };

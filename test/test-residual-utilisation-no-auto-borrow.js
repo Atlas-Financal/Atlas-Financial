@@ -26,13 +26,13 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
 const near = (a, b) => Math.abs(Number(a) - Number(b)) <= 0.005;
 const ROOT = path.join(__dirname, '..');
 const BASE = '2ea0cc18a6cc02456bb2e73f08b66088dc507aa4'; // main before this change (#1630 merged)
-function engine(source) {
+function engine(source, load = vm.runInContext) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
   const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
   for (const file of ['public/display-name.js', 'public/' + CARD_PERIOD_SCRIPT]) vm.runInContext(read(file), c);
-  vm.runInContext(source, c);
+  load(source, c);
   return c.Forecast;
 }
 const mainSource = () => cp.execFileSync('git', ['show', BASE + ':public/forecast.js'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -95,10 +95,11 @@ console.log('2. Controls');
 console.log('3. Mutant');
 {
   const { readForecastSource } = require('./lib/engine-source');
+  const { runForecastSource } = require('./lib/engine-scripts');
   const src = readForecastSource();
   const from = 'if (available > 0) markExtraHeadroom();';
   assert.ok(src.includes(from));
-  const mutant = engine(src.replace(from, 'if (available > 0 && byId.has(row.id)) markExtraHeadroom();'));
+  const mutant = engine(src.replace(from, 'if (available > 0 && byId.has(row.id)) markExtraHeadroom();'), runForecastSource);
   ok(run(mutant, world(usableCards)).funding.feasible === true, 'mutant caught: the extra-facility-only mark lets card room fund the gap again');
 }
 console.log(`\n${checks} checks passed`);

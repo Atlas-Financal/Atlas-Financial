@@ -1,5 +1,6 @@
 'use strict';
-const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const { runForecastSource } = require('./lib/engine-scripts');
+const assert = require('node:assert/strict'), fs = require('node:fs');
 const { cases } = require('./test-bills-period-end-balance');
 const fx = require('./fixtures/bills-period-end-balance-data');
 const unknown = fx.requirementsFixture(); unknown.plan.bills[0].amount = null;
@@ -22,7 +23,7 @@ const controls = [
 for (const [name, from, to, caseName] of controls) {
   assert(source.includes(from), 'matched mutation: ' + name);
   const context = { module: { exports: {} } };
-  vm.runInNewContext(source.replace(from, to), context, { timeout: 1000 });
+  runForecastSource(source.replace(from, to), context, { timeout: 1000 });
   const c = cases.find(row => row.name === caseName), x = c.input;
   const result = context.module.exports.billsAccountPeriodBalance(x.plan, x.asOf, x.opts);
   const rejected = c.expected == null ? result.status !== 'unavailable' || result.amount !== null

@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { runForecastSource } = require('./lib/engine-scripts');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const source = require('./fixtures/card-backfill-data');
@@ -403,7 +404,7 @@ eq([liveOcc.confidence, liveOcc.dateConfidence], ['confirmed', 'estimated'],
 }
 
 const context = { console, Date, Map, Set }; vm.createContext(context);
-vm.runInContext(fs.readFileSync(require.resolve('../public/forecast'), 'utf8'), context);
+runForecastSource(fs.readFileSync(require.resolve('../public/forecast'), 'utf8'), context);
 eq(JSON.parse(JSON.stringify(context.Forecast.expandEvents(p, '2026-10-08', '2026-10-08'))),
   F.expandEvents(p, '2026-10-08', '2026-10-08'), 'browser runs the same contract');
 eq(fs.readFileSync(require.resolve('../data.json'), 'utf8'), canonical, 'no canonical writes');

@@ -282,6 +282,7 @@ ok(handItems.every(item => item.label && liveSentence.includes(item.label)),
     || liveSentence);
 
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM = '        nearBoundary: nearBoundaryObligations(zeroSim.events, asOf, payFloor),';
 const TO = '        nearBoundary: { payday: null, until: null, items: [], total: 0 },';
@@ -289,7 +290,7 @@ ok(FORECAST_SRC.split(FROM).length - 1 === 1,
   'the recommend attachment appears once, so the mutation is aimed');
 const sandbox = { module: { exports: {} } };
 try {
-  vm.runInNewContext(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
+  runForecastSource(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
 } catch (e) {
   ok(false, 'mutant engine loads', e.message);
 }

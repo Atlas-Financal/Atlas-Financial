@@ -8,7 +8,7 @@
  *
  * `node test/test-current-period-household-budget-classification.js`
  */
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastSource, readProviderObserveSource, readProviderObserveSources } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -1405,7 +1405,7 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     'pending→posted Shopify with directed Plaid pending_transaction_id linkage counts once',
     JSON.stringify({ shopifyIds, spent: shopifyOther && shopifyOther.spent }));
 
-  const observeSrc = sourceText(readProviderObserveSource());
+  const observeSrc = sourceText(readProviderObserveSources());
   ok(observeSrc.includes('SHOPIFY INC/578523914'),
     'observer names the owner-confirmed Shopify originalMerchant exactly');
   ok(!/skipPendingPostedDuplicate|spendIdentityKey/.test(observeSrc),

@@ -18,14 +18,14 @@ const DIGESTS_REL = 'scripts/demo-asset-digests';
 const DIGESTS_DIR = path.join(ROOT, DIGESTS_REL);
 const TEXT_ASSET = /\.(?:js|json|html|css|svg|webmanifest)$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
-const FORECAST_ASSET = 'public/forecast.js';
+const HASH_KEYED_ASSETS = new Set(['public/forecast.js', 'public/plan.js']);
 const HOUSEHOLD_PATHS = ['data.json', 'public/periods.json', 'raw', 'derived', 'snapshots'];
 const CREDENTIAL_PATHS = ['scripts/local-config.json', 'docs/connectivity/provider-account-map.local.json'];
 const DEMO_SCRIPT_MARKER = '/* Atlas demo asset */\n';
 
 // Only Budget's reviewed assets. A new file in public/ is private by default.
 const ASSETS = [
-  'app.js', 'display-name.js', 'forecast-card-period.js', 'forecast.js',
+  'app.js', 'display-name.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js', 'forecast.js',
   'forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
   'budget-surface.js', 'budget-card-movements.js', 'budget-sheet-motion.js', 'plan.js',
   'household-view.js', 'budget-polish.js', 'aurora.js', 'budget-river.js', 'budget-blend.js',
@@ -65,17 +65,18 @@ function parseDigest(text, label) {
 }
 
 function digestRecordPath(name, hash) {
-  // Distinct Forecast approvals have distinct Git paths. The loader still
-  // requires exactly one approval before it will verify the prepared bytes.
-  return name === FORECAST_ASSET ? `${name}/${hash}.sha256` : `${name}.sha256`;
+  // The Forecast and Plan approvals use distinct paths for distinct hashes.
+  // Verification still requires one approval for each prepared asset.
+  return HASH_KEYED_ASSETS.has(name) ? `${name}/${hash}.sha256` : `${name}.sha256`;
 }
 
 function digestRecordAsset(rel) {
   if (!rel.endsWith('.sha256')) return null;
   const stem = rel.slice(0, -'.sha256'.length);
-  const forecastDir = `${FORECAST_ASSET}/`;
-  if (stem.startsWith(forecastDir) && HASH_RE.test(stem.slice(forecastDir.length))) return FORECAST_ASSET;
-  return stem !== FORECAST_ASSET && ASSET_FILE_SET.has(stem) ? stem : null;
+  const separator = stem.lastIndexOf('/');
+  const asset = stem.slice(0, separator);
+  if (HASH_KEYED_ASSETS.has(asset) && HASH_RE.test(stem.slice(separator + 1))) return asset;
+  return ASSET_FILE_SET.has(stem) && !HASH_KEYED_ASSETS.has(stem) ? stem : null;
 }
 
 function parseDigestRecord(text, rel, name) {

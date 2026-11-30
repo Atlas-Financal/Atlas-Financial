@@ -6,6 +6,7 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
 const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js');
+const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
 
 // Read each time and return the raw UTF-8 text. Each test owns its newline
 // handling, source transformations, and any mutant module compilation.
@@ -21,4 +22,10 @@ function readProviderObserveSource(file = PROVIDER_OBSERVE_SOURCE) {
   return readEngineSource(file);
 }
 
-module.exports = { readForecastSource, readProviderObserveSource };
+// Whole-observer source guards cover both modules. Executable probes read
+// each file separately so it still compiles in its own module context.
+function readProviderObserveSources() {
+  return readProviderObserveSource() + readProviderObserveSource(PROVIDER_OBSERVE_BILLS_SOURCE);
+}
+
+module.exports = { readForecastSource, readProviderObserveSource, readProviderObserveSources };

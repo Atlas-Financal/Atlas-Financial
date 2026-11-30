@@ -1,8 +1,9 @@
 'use strict';
+const { runForecastSource } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const View = require('../public/budget-card-movements');
-const vm = require('node:vm'), fs = require('node:fs');
+const fs = require('node:fs');
 const { fixture, copy } = require('./fixtures/card-period-movements-data');
 let checks = 0;
 const eq = (a, b, message) => { assert.deepEqual(a, b, message); checks++; };
@@ -60,7 +61,7 @@ const publish = x => F.cardPeriodMovements(x.plan, x.debts, x.asOf, x.window,
 const x = fixture(), before = JSON.stringify(x), pub = publish(x);
 // Existing engine mutation suites expose module.exports without require.
 const sandbox = { module: { exports: {} } };
-vm.runInNewContext(fs.readFileSync(require.resolve('../public/forecast'), 'utf8'), sandbox);
+runForecastSource(fs.readFileSync(require.resolve('../public/forecast'), 'utf8'), sandbox);
 const vmCycle = sandbox.module.exports.spendingCycle(x.plan, x.asOf);
 eq([vmCycle.start, vmCycle.end, vmCycle.nextPayday, vmCycle.days],
   ['2026-08-14', '2026-08-27', '2026-08-28', 14],

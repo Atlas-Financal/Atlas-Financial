@@ -42,5 +42,10 @@
     }
     return fallback == null ? '' : String(fallback);
   }
-  return { displayName, itemName, MAX_CHARS };
+  // The one title for a card-side payment credit (money paid onto a card) wherever a
+  // card's rows are listed (owner decision, Dale, 2026-11-29: every card, every
+  // place). Renderers apply it only to a row Forecast already published as a
+  // payment on a card; it never decides which rows are payments.
+  const CARD_PAYMENT_TITLE = 'Payment - thank you';
+  return { displayName, itemName, MAX_CHARS, CARD_PAYMENT_TITLE };
 });
