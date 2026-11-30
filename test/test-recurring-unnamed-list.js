@@ -183,12 +183,19 @@ console.log('4c. The one home for the boundary records this exception');
 console.log('5. MUTANTS: the sanitizer and the projection each keep a leaked field out');
 {
   const file = require.resolve('../scripts/provider-observe.js');
+  const billsFile = require.resolve('../scripts/provider-observe-bills.js');
   const { readProviderObserveSource } = require('./lib/engine-source');
-  const src = readProviderObserveSource(file);
+  const observerSrc = readProviderObserveSource(file);
+  const src = readProviderObserveSource(billsFile);
   const load = mutated => {
+    const bills = new Module(billsFile, null);
+    bills.filename = billsFile; bills.paths = Module._nodeModulePaths(path.dirname(billsFile));
+    bills._compile(mutated, billsFile);
     const m = new Module(file, null);
     m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file));
-    m._compile(mutated, file);
+    m.require = specifier => specifier === './provider-observe-bills.js'
+      ? bills.exports : Module.prototype.require.call(m, specifier);
+    m._compile(observerSrc, file);
     return m.exports;
   };
   const leak = "foundDates: Array.from(new Set(found.map(f => f && f.date))).sort() };";

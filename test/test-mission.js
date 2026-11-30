@@ -382,7 +382,7 @@ const MUTATIONS = [
   // band both consume — so this mutation breaks one line and both verdicts,
   // which is exactly why there is one line.
   { label: 'dropping the override-breach test instructs the figure that does not hold',
-    from: '      overrideBreaches: override != null && !!sim && below(sim.min.balance, sim.buffer),',
+    from: '      overrideBreaches: override != null && !!sim && below(sim.min.balance, simulationCashFloor(sim)),',
     to: '      overrideBreaches: false,',
     check: m => {
       const out = m.mission(

@@ -602,14 +602,18 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
   for (const change of proposed || []) {
     if (change.collection === 'debts' && change.field === 'balance') overlayDate.set(change.id, change.evidenceDate || null);
   }
-  const matchDate = new Map();
+  const matches = new Map();
   for (const row of reconRows(report)) {
     const parsed = C.parseLocator(row && row.canonicalTarget);
     if (!parsed || parsed.collection !== 'debts' || parsed.field) continue;
     if (!postedBalanceRow(row) || row.status !== 'MATCH' || !trustworthyNumeric(row)) continue;
     const date = liveEvidenceDate(row);
     if (date && (!liveAsOf || date <= liveAsOf)) {
-      if (!matchDate.has(parsed.id) || date > matchDate.get(parsed.id)) matchDate.set(parsed.id, date);
+      const prior = matches.get(parsed.id);
+      const exact = row.fact === 'posted-balance' && row.balanceIncludesPending !== true && row.canonicalValue != null
+        && Number(row.evidenceValue) === Number(row.canonicalValue);
+      if (!prior || date > prior.date) matches.set(parsed.id, { date, exact });
+      else if (date === prior.date && !exact) prior.exact = false;
     }
   }
   const opening = Forecast.financialDate(historicalOpeningAsOf);
@@ -617,8 +621,15 @@ function stampCardBalanceDates(data, report, proposed, historicalOpeningAsOf, li
     if (!debt || debt.statementCloseDay == null) continue;
     let date = overlayDate.has(debt.id) ? Forecast.financialDate(overlayDate.get(debt.id)) : null;
     if (!overlayDate.has(debt.id)) {
-      const matched = matchDate.get(debt.id);
-      date = matched && (!opening || matched > opening) ? matched : opening;
+      const match = matches.get(debt.id);
+      const useMatch = match && (!opening || match.date >= opening);
+      date = useMatch ? match.date : opening;
+      // The Credit snapshot reads this stock's own evidence date. A posted
+      // reading at exactly the stored amount can date it without an overlay.
+      if (useMatch && match.exact) {
+        const existing = Forecast.financialDate(debt.evidenceDate);
+        if (!existing || match.date > existing) debt.evidenceDate = match.date;
+      }
     }
     // An undatable card balance is stale, never quietly current: Forecast
     // would otherwise fall back to the advanced (today's) opening.

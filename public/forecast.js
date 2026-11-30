@@ -25413,7 +25413,12 @@
     // --- the opening gap -------------------------------------------------
     // What the household is short by, at the worst moment, before spending
     // anything at all.
-    const gapAmount = buffer - zero.min.balance;
+    // #1721: once under the buffer, the gap is measured to the walk's own
+    // floor (the buffer plus card purchases held in Bills), the floor every
+    // weekly step is held to. The bare buffer named a gap the transfer could
+    // close while the walk stayed under the floor. A low between the buffer
+    // and the floor stays with the protected check above, as before.
+    const gapAmount = simulationCashFloor(zero) - zero.min.balance;
     // The day the money has to be in the account. Not simply the first day the
     // balance sits under the buffer — on that reading the answer is "today",
     // because the household is thin today. A thin balance is not a failure; a
@@ -28183,7 +28188,9 @@
       // A weekly figure the household chose, which the projection does not
       // support. Measured on the simulation actually being shown, so the figure
       // judged is the figure displayed.
-      overrideBreaches: override != null && !!sim && below(sim.min.balance, sim.buffer),
+      // Held to the walk's full floor (#1721), as the recommendation is: the
+      // bare buffer let a setting spend card purchases Bills still holds.
+      overrideBreaches: override != null && !!sim && below(sim.min.balance, simulationCashFloor(sim)),
     };
   }
 
@@ -28264,12 +28271,15 @@
       return { id: 'unfunded', gapAmount, floorDate: gap.floorDate,
         allocated: funding.allocated, shortfall: funding.shortfall, buffer };
     }
-    if (gap && overrideBreaches) {
+    if (overrideBreaches && (gap || below(buffer, simulationCashFloor(sim)))) {
+      // #1721: with no gap, a setting that spends the card purchases Bills
+      // still holds (a floor above the buffer) does not work either. Without a
+      // floor above the buffer, a breach with no gap stays a dip verdict below.
       // From the funding date onward, matching how the floor is measured — the
       // days before it are the acknowledged squeeze, not a consequence of the
       // spending setting being tested here.
-      const firstBad = daily.find(p => p.date >= gap.date && below(p.balance, buffer));
-      return { id: 'overrideBreach', weekly, recommended, gapAmount,
+      const firstBad = gap ? daily.find(p => p.date >= gap.date && below(p.balance, buffer)) : null;
+      return { id: 'overrideBreach', weekly, recommended, gapAmount: gap ? gapAmount : null,
         goesNegative: below(sim.min.balance, 0),
         low: sim.min.balance, lowDate: sim.min.date,
         firstBelowBuffer: firstBad ? firstBad.date : null };

@@ -280,29 +280,31 @@ async function checkDigestDirectoryFailClosed(directory) {
     expectRefusal(launch({ ATLAS_DEMO: '1' }, preload, directory),
       `Unexpected demo asset contents: ${sampleName}`));
 
-  const forecast = 'public/forecast.js';
-  const approvedHash = loadApprovedAssets(digestsDir).get(forecast);
-  const forecastRecord = digestRecordPath(forecast, approvedHash);
-  const forecastDigest = path.join(digestsDir, forecastRecord);
-  const forecastOriginal = fs.readFileSync(forecastDigest);
-  const alternateHash = '1'.repeat(64);
-  const rejectForecast = message => expectRefusal(launch({ ATLAS_DEMO: '1' }, preload, directory), message);
-  await withBytes(forecastDigest, Buffer.from(`${alternateHash}\n`), () =>
-    rejectForecast(`Malformed demo asset digest: ${forecastRecord}`));
-  const extraRecord = path.join(digestsDir, digestRecordPath(forecast, alternateHash));
-  fs.writeFileSync(extraRecord, `${alternateHash}\n`, { flag: 'wx' });
-  try {
-    await rejectForecast(`Multiple demo asset digests: ${forecast}`);
-  } finally { fs.unlinkSync(extraRecord); }
-  fs.unlinkSync(forecastDigest);
-  try {
-    await rejectForecast(`Missing demo asset digest: ${forecast}`);
-    const retiredRecord = path.join(digestsDir, `${forecast}.sha256`);
-    fs.writeFileSync(retiredRecord, forecastOriginal, { flag: 'wx' });
+  for (const asset of ['public/forecast.js', 'public/plan.js']) {
+    const approvedHash = loadApprovedAssets(digestsDir).get(asset);
+    const record = digestRecordPath(asset, approvedHash);
+    assert.equal(record, `${asset}/${approvedHash}.sha256`);
+    const digest = path.join(digestsDir, record);
+    const original = fs.readFileSync(digest);
+    const alternateHash = '1'.repeat(64);
+    const reject = message => expectRefusal(launch({ ATLAS_DEMO: '1' }, preload, directory), message);
+    await withBytes(digest, Buffer.from(`${alternateHash}\n`), () =>
+      reject(`Malformed demo asset digest: ${record}`));
+    const extraRecord = path.join(digestsDir, digestRecordPath(asset, alternateHash));
+    fs.writeFileSync(extraRecord, `${alternateHash}\n`, { flag: 'wx' });
     try {
-      await rejectForecast(`Unexpected demo digest file: ${forecast}.sha256`);
-    } finally { fs.unlinkSync(retiredRecord); }
-  } finally { fs.writeFileSync(forecastDigest, forecastOriginal); }
+      await reject(`Multiple demo asset digests: ${asset}`);
+    } finally { fs.unlinkSync(extraRecord); }
+    fs.unlinkSync(digest);
+    try {
+      await reject(`Missing demo asset digest: ${asset}`);
+      const retiredRecord = path.join(digestsDir, `${asset}.sha256`);
+      fs.writeFileSync(retiredRecord, original, { flag: 'wx' });
+      try {
+        await reject(`Unexpected demo digest file: ${asset}.sha256`);
+      } finally { fs.unlinkSync(retiredRecord); }
+    } finally { fs.writeFileSync(digest, original); }
+  }
   console.log('PASS  missing, stray, malformed, multi-line and tampered digest files fail closed at startup');
 }
 
@@ -448,107 +450,107 @@ function checkDigestScriptAndGitMerges() {
     assert.equal(gitOld('diff', '--name-only', '--diff-filter=U').stdout.trim(), 'demo-asset-digests.json');
 
     // 3. Both approvals survive a conflict-free Git merge. Whole-file approval
-    // must still refuse the combined Forecast until it has been reviewed.
-    assert.equal(git('checkout', '-q', 'main').status, 0);
-    const forecast = 'public/forecast.js';
-    const forecastPath = path.join(tree, forecast);
-    const digestsDir = path.join(tree, DIGESTS_REL);
-    const forecastRecords = () => fs.readdirSync(path.join(digestsDir, forecast)).sort();
-    const forecastRecord = hash => path.join(digestsDir, digestRecordPath(forecast, hash));
-    const forecastHash = () => loadApprovedAssets(digestsDir).get(forecast);
-    const forecastBase = fs.readFileSync(forecastPath, 'utf8').replaceAll('\r\n', '\n');
-    const forecastLines = forecastBase.split('\n');
-    assert.ok(forecastLines.length > 8200, 'forecast.js must span both reviewer edit sites');
-    const insertBefore = (text, lineNumber, added) => {
-      const l = text.split('\n');
-      l.splice(lineNumber - 1, 0, added);
-      return l.join('\n');
+    // must still refuse the combined asset until it has been reviewed.
+    const insertBefore = (text, lineNumber) => {
+      const lines = text.split('\n');
+      lines.splice(lineNumber - 1, 0, '  ');
+      return lines.join('\n');
     };
+    const digestsDir = path.join(tree, DIGESTS_REL);
+    for (const [asset, lineA, lineB] of [
+      ['public/forecast.js', 601, 8101],
+      ['public/plan.js', 401, 4101],
+    ]) {
+      assert.equal(git('checkout', '-q', 'main').status, 0);
+      const branchName = path.basename(asset, '.js');
+      const assetPath = path.join(tree, asset);
+      const records = () => fs.readdirSync(path.join(digestsDir, asset)).sort();
+      const recordPath = hash => path.join(digestsDir, digestRecordPath(asset, hash));
+      const approvedHash = () => loadApprovedAssets(digestsDir).get(asset);
+      const base = fs.readFileSync(assetPath, 'utf8').replaceAll('\r\n', '\n');
+      assert.ok(base.split('\n').length >= lineB + 100, `${asset} must span both reviewer edit sites`);
 
-    assert.equal(git('checkout', '-q', '-b', 'same-a', 'main').status, 0);
-    fs.writeFileSync(forecastPath, insertBefore(forecastBase, 601, '  '));
-    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
-    const writeSameA = runDemoDigests(tree, ['--write']);
-    assert.equal(writeSameA.code, 0, writeSameA.out);
-    assert.match(writeSameA.out, /CHANGED {2}public\/forecast\.js/);
-    assert.equal(runDemoDigests(tree, ['--check']).code, 0);
-    const digestSameA = forecastHash();
-    assert.equal(git('add', '-A').status, 0);
-    assert.equal(git('commit', '-q', '-m', 'same-a').status, 0);
+      const parentHashes = [];
+      for (const [suffix, line] of [['a', lineA], ['b', lineB]]) {
+        const branch = `same-${branchName}-${suffix}`;
+        assert.equal(git('checkout', '-q', '-b', branch, 'main').status, 0);
+        fs.writeFileSync(assetPath, insertBefore(base, line));
+        assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+        const write = runDemoDigests(tree, ['--write']);
+        assert.equal(write.code, 0, write.out);
+        assert.ok(write.out.includes(`CHANGED  ${asset} `), write.out);
+        assert.equal(runDemoDigests(tree, ['--check']).code, 0);
+        parentHashes.push(approvedHash());
+        assert.equal(git('add', '-A').status, 0);
+        assert.equal(git('commit', '-q', '-m', branch).status, 0);
+      }
 
-    assert.equal(git('checkout', '-q', '-b', 'same-b', 'main').status, 0);
-    fs.writeFileSync(forecastPath, insertBefore(forecastBase, 8101, '  '));
-    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
-    const writeSameB = runDemoDigests(tree, ['--write']);
-    assert.equal(writeSameB.code, 0, writeSameB.out);
-    assert.match(writeSameB.out, /CHANGED {2}public\/forecast\.js/);
-    assert.equal(runDemoDigests(tree, ['--check']).code, 0);
-    const digestSameB = forecastHash();
-    assert.equal(git('add', '-A').status, 0);
-    assert.equal(git('commit', '-q', '-m', 'same-b').status, 0);
+      assert.equal(git('checkout', '-q', `same-${branchName}-a`).status, 0);
+      const merge = git('merge', '-q', '--no-edit', `same-${branchName}-b`);
+      assert.equal(merge.status, 0, 'same-asset digest records must merge cleanly: ' + merge.stderr);
+      assert.equal(git('diff', '--name-only', '--diff-filter=U').stdout.trim(), '');
+      assert.equal(fs.readFileSync(assetPath, 'utf8'), insertBefore(insertBefore(base, lineB), lineA));
+      const parentRecords = parentHashes.map(hash => `${hash}.sha256`).sort();
+      assert.deepEqual(records(), parentRecords);
+      assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+      assert.deepEqual(records(), parentRecords, '--check must leave both records untouched');
+      assert.throws(() => packageDemo(path.join(tmp, `pkg-duplicate-${branchName}`), tree),
+        { message: `Multiple demo asset digests: ${asset}` });
 
-    assert.equal(git('checkout', '-q', 'same-a').status, 0);
-    const mergeSame = git('merge', '-q', '--no-edit', 'same-b');
-    assert.equal(mergeSame.status, 0, 'same-asset digest records must merge cleanly: ' + mergeSame.stderr);
-    assert.equal(git('diff', '--name-only', '--diff-filter=U').stdout.trim(), '');
-    assert.equal(fs.readFileSync(forecastPath, 'utf8'), insertBefore(insertBefore(forecastBase, 8101, '  '), 601, '  '));
-    const parentRecords = [digestSameA, digestSameB].map(hash => `${hash}.sha256`).sort();
-    assert.deepEqual(forecastRecords(), parentRecords);
-    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
-    assert.deepEqual(forecastRecords(), parentRecords, '--check must leave both records untouched');
-    assert.throws(() => packageDemo(path.join(tmp, 'pkg-duplicate-digest'), tree),
-      { message: `Multiple demo asset digests: ${forecast}` });
+      // Keeping either parent hash still cannot approve the combined bytes.
+      const combinedPrepared = prepareAsset(asset, fs.readFileSync(assetPath), fixture);
+      const combinedHash = createHash('sha256').update(combinedPrepared).digest('hex');
+      for (const hash of parentHashes) {
+        assert.notEqual(combinedHash, hash);
+        fs.unlinkSync(recordPath(hash));
+        const staleCheck = runDemoDigests(tree, ['--check']);
+        assert.equal(staleCheck.code, 1, `combined ${asset} must fail --check against either parent digest`);
+        assert.ok(staleCheck.out.includes(`CHANGED  ${asset} `), staleCheck.out);
+        assert.throws(() => packageDemo(path.join(tmp, 'pkg-kept-side-' + randomUUID()), tree),
+          { message: `Unexpected demo asset contents: ${asset}` });
+        fs.writeFileSync(recordPath(hash), `${hash}\n`, { flag: 'wx' });
+      }
 
-    // Keeping either parent's digest still cannot approve the combined bytes.
-    const combinedPrepared = prepareAsset(forecast, fs.readFileSync(forecastPath), fixture);
-    const combinedHash = createHash('sha256').update(combinedPrepared).digest('hex');
-    assert.notEqual(combinedHash, digestSameA);
-    assert.notEqual(combinedHash, digestSameB);
-    for (const removed of [digestSameA, digestSameB]) {
-      fs.unlinkSync(forecastRecord(removed));
-      const staleCheck = runDemoDigests(tree, ['--check']);
-      assert.equal(staleCheck.code, 1, 'combined forecast.js must fail --check against either parent digest');
-      assert.match(staleCheck.out, /CHANGED {2}public\/forecast\.js/);
-      assert.throws(() => packageDemo(path.join(tmp, 'pkg-kept-side-' + randomUUID()), tree),
-        { message: 'Unexpected demo asset contents: public/forecast.js' });
-      fs.writeFileSync(forecastRecord(removed), `${removed}\n`, { flag: 'wx' });
+      // A canary blocks the writer before it removes either approval.
+      const combinedSource = fs.readFileSync(assetPath, 'utf8');
+      fs.writeFileSync(assetPath, combinedSource + `\nconst demoMergeNote = ${JSON.stringify(canary)};\n`);
+      assert.throws(() => runDemoDigests(tree, ['--write'], { fingerprints: blockedFingerprints }),
+        { message: `Demo asset rejected by privacy guard: ${asset}` });
+      assert.deepEqual(records(), parentRecords);
+      fs.writeFileSync(assetPath, combinedSource);
+
+      const writeCombined = runDemoDigests(tree, ['--write']);
+      assert.equal(writeCombined.code, 0, writeCombined.out);
+      assert.ok(writeCombined.out.includes(`CHANGED  ${asset} `), writeCombined.out);
+      assert.ok(writeCombined.out.includes(`Wrote 3 files under ${DIGESTS_REL}/: ${asset}.`), writeCombined.out);
+      assert.deepEqual(records(), [`${combinedHash}.sha256`]);
+      assert.equal(fs.readFileSync(recordPath(combinedHash), 'utf8'), combinedHash + '\n');
+      assert.equal(runDemoDigests(tree, ['--check']).code, 0);
+      const reapprovedPackage = path.join(tmp, `pkg-reapproved-${branchName}`);
+      packageDemo(reapprovedPackage, tree);
+      assert.deepEqual(fs.readFileSync(path.join(reapprovedPackage, asset)), combinedPrepared);
+
+      // Even with the correct approval present an extra record is refused.
+      const [parentHash] = parentHashes;
+      fs.writeFileSync(recordPath(parentHash), `${parentHash}\n`, { flag: 'wx' });
+      assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+      assert.throws(() => packageDemo(path.join(tmp, `pkg-valid-and-extra-${branchName}`), tree),
+        { message: `Multiple demo asset digests: ${asset}` });
+      assert.equal(runDemoDigests(tree, ['--write']).code, 0);
+      assert.deepEqual(records(), [`${combinedHash}.sha256`]);
+
+      fs.unlinkSync(recordPath(combinedHash));
+      assert.equal(runDemoDigests(tree, ['--check']).code, 1);
+      assert.throws(() => packageDemo(path.join(tmp, `pkg-missing-${branchName}`), tree),
+        { message: `Missing demo asset digest: ${asset}` });
+      fs.writeFileSync(recordPath(combinedHash), `${parentHash}\n`, { flag: 'wx' });
+      assert.throws(() => runDemoDigests(tree, ['--check']), /Malformed demo asset digest/);
+      assert.throws(() => packageDemo(path.join(tmp, `pkg-mismatched-${branchName}`), tree), /Malformed demo asset digest/);
+
+      fs.writeFileSync(recordPath(combinedHash), combinedHash + '\n');
+      assert.equal(git('add', '-A').status, 0);
+      assert.equal(git('commit', '-q', '-m', `approve merged ${branchName} fixture`).status, 0);
     }
-
-    // A canary in the combined asset blocks the writer before either approval is removed.
-    const combinedSource = fs.readFileSync(forecastPath, 'utf8');
-    fs.writeFileSync(forecastPath, combinedSource + `\nconst demoMergeNote = ${JSON.stringify(canary)};\n`);
-    assert.throws(() => runDemoDigests(tree, ['--write'], { fingerprints: blockedFingerprints }),
-      { message: `Demo asset rejected by privacy guard: ${forecast}` });
-    assert.deepEqual(forecastRecords(), parentRecords);
-    fs.writeFileSync(forecastPath, combinedSource);
-
-    // Explicit refresh checks privacy, writes the combined whole-file hash, and removes both obsolete approvals.
-    const writeCombined = runDemoDigests(tree, ['--write']);
-    assert.equal(writeCombined.code, 0, writeCombined.out);
-    assert.match(writeCombined.out, /CHANGED {2}public\/forecast\.js/);
-    assert.match(writeCombined.out, /Wrote 3 files under scripts\/demo-asset-digests\/: public\/forecast\.js\./);
-    assert.deepEqual(forecastRecords(), [`${combinedHash}.sha256`]);
-    assert.equal(fs.readFileSync(forecastRecord(combinedHash), 'utf8'), combinedHash + '\n');
-    assert.equal(runDemoDigests(tree, ['--check']).code, 0);
-    const reapprovedPackage = path.join(tmp, 'pkg-same-reapproved');
-    packageDemo(reapprovedPackage, tree);
-    assert.deepEqual(fs.readFileSync(path.join(reapprovedPackage, forecast)), combinedPrepared);
-
-    // Even with the correct approval present an extra record is a difference.
-    fs.writeFileSync(forecastRecord(digestSameA), `${digestSameA}\n`, { flag: 'wx' });
-    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
-    assert.throws(() => packageDemo(path.join(tmp, 'pkg-valid-and-extra'), tree),
-      { message: `Multiple demo asset digests: ${forecast}` });
-    assert.equal(runDemoDigests(tree, ['--write']).code, 0);
-    assert.deepEqual(forecastRecords(), [`${combinedHash}.sha256`]);
-
-    fs.unlinkSync(forecastRecord(combinedHash));
-    assert.equal(runDemoDigests(tree, ['--check']).code, 1);
-    assert.throws(() => packageDemo(path.join(tmp, 'pkg-missing-forecast'), tree),
-      { message: `Missing demo asset digest: ${forecast}` });
-    fs.writeFileSync(forecastRecord(combinedHash), `${digestSameA}\n`, { flag: 'wx' });
-    assert.throws(() => runDemoDigests(tree, ['--check']), /Malformed demo asset digest/);
-    assert.throws(() => packageDemo(path.join(tmp, 'pkg-mismatched-forecast'), tree), /Malformed demo asset digest/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

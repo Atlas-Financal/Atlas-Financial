@@ -5,7 +5,7 @@
  * Display only. Bill matching, classification and Forecast keep reading the
  * original payee and descriptor. Invented data only; no provider calls.
  */
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastSource, readProviderObserveSources } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -106,7 +106,7 @@ console.log('\n=== 6. matching code never reads the display name or note ===');
 {
   const fsrc = readForecastSource();
   ok(!/DisplayName|displayName|itemName/.test(fsrc), 'forecast.js does not call the display helper');
-  const obs = readProviderObserveSource();
+  const obs = readProviderObserveSources();
   ok(!/DisplayName|display-name/.test(obs), 'the observer does not call the display helper');
   const plansrc = read('public/plan.js');
   const uses = plansrc.split('\n').filter(l => /DisplayName/.test(l));

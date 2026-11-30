@@ -24,7 +24,7 @@ let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
 // 1. What the observer emits, read from billPaymentHistory's source.
-const observerSrc = readProviderObserveSource();
+const observerSrc = readProviderObserveSource(require.resolve('../scripts/provider-observe-bills.js'));
 const start = observerSrc.indexOf('function billPaymentHistory(');
 check(start >= 0, 'billPaymentHistory is in provider-observe.js');
 const end = observerSrc.indexOf('\nfunction ', start + 1);
