@@ -1,0 +1,253 @@
+'use strict';
+
+// Read the current pay period from an invented ledger, through the real
+// observer, Stack boot, Classic panel, and assistant projection. Reconcile
+// each fact against hand arithmetic, not against the first renderer.
+// BAD/Stack deficit are comparable only in this world: the minimum is the
+// whole Credit deduction, with no manual excess or other distinct terms.
+// Bills close is a different account stock; it is NEVER equated to deficit.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Forecast = require('../../public/forecast');
+const Live = require('../../scripts/live-plan');
+const Assistant = require('../../scripts/assistant-packet');
+const { loadBudgetPage, loadStackPage } = require('../lib/budget-page-harness');
+
+const DAY = '2026-09-20';
+const PERIOD = ['2026-09-18', '2026-10-01'];
+const CARD = 'travelvisa'; // Canonical protocol role, not a household reading.
+const MINIMUM = 2500;
+const INCOME = 100000;
+const PURCHASE = 100000;
+const BILLS_OPENING = 200000;
+const IDENTITY = { rules: [], billPaymentPayees: [] };
+const IDENTITY_FILE = path.resolve(__dirname, '../../docs/connectivity/transaction-identity.json');
+
+function inventedWorld() {
+  // The legacy fixture imports the canonical identity file. Substitute an
+  // invented identity before loading it, as the Road Ahead proof does.
+  const read = fs.readFileSync;
+  fs.readFileSync = function (file, ...args) {
+    if (typeof file === 'string' && path.resolve(file) === IDENTITY_FILE) return JSON.stringify(IDENTITY);
+    return read.call(this, file, ...args);
+  };
+  try {
+    return require('../fixtures/card-coverage-aggregate-world').world;
+  } finally {
+    fs.readFileSync = read;
+  }
+}
+
+function expected(paid, held = 0) {
+  // Posted payer debit and issuer receipt are one transfer, not two payments.
+  const remaining = MINIMUM - paid;
+  const billsNow = BILLS_OPENING - paid - held;
+  return { paid, remaining, billsNow, held, deficit: INCOME - PURCHASE - MINIMUM - held,
+    billsClose: billsNow - remaining - PURCHASE, covered: remaining === 0 };
+}
+
+function dollarsToCents(value, label) {
+  assert.ok(typeof value === 'number' && Number.isFinite(value), label + ': a known numeric value');
+  return Math.round(value * 100);
+}
+
+// Text parsing is deliberately separate from the production money formatters.
+// Stack shows dollars, Classic panels show cents; fixtures use whole dollars
+// so rounding cannot hide a difference, and exact publications are compared
+// separately in cents.
+function printedCents(value, label) {
+  assert.equal(typeof value, 'string', label + ': an amount was rendered');
+  const match = /^([+−-]?)\$([\d,]+)(?:\.(\d{2}))?$/.exec(value.trim());
+  assert.ok(match, label + ': signed currency, not a dash or an estimate label');
+  return (match[1] === '−' || match[1] === '-' ? -1 : 1)
+    * (Number(match[2].replace(/,/g, '')) * 100 + Number(match[3] || 0));
+}
+
+function readAmount(html, re, label) {
+  return printedCents(re.exec(html || '')?.[1], label);
+}
+
+async function observe(world, paid, held = 0) {
+  const debit = 'AB123 TFR-TO C/C';
+  const transfer = 'SEND E-TFR INVENTED';
+  const input = world([
+    ['card', PURCHASE / 100, DAY, 'purchase'],
+    ['bills', paid / 100, DAY, 'cash', { payee: debit, original_name: debit, notes: 'card payment: Travel Visa' }],
+    ['card', -paid / 100, DAY, 'credit'],
+    ...(held ? [['bills', held / 100, DAY, 'cash', { payee: transfer, original_name: transfer, category_name: 'Transfer' }]] : []),
+  ], { asOf: DAY, minimumDate: DAY, edit(example) {
+    example.identity = IDENTITY;
+    example.payload.accounts[0].balance = (BILLS_OPENING - paid - held) / 100;
+    for (const account of example.payload.accounts) account.last_fetch = DAY + 'T17:00:00Z';
+  } });
+  const live = Live.fromObservation(input);
+  assert.ok(!live.error && live.data?.liveOverlay?.applied === true, 'invented provider observation is applied');
+  const { data } = live;
+  const stack = await loadStackPage({ data, periods: null, Forecast });
+  assert.equal(stack.status(), 'rendered', 'real Stack boot, not Classic fallback');
+  assert.deepEqual(stack.errors, [], 'no page boot errors');
+  const ctx = stack.context();
+  const advice = ctx.recommendation;
+  const view = advice.payPeriodViews.find(period => period.role === 'active');
+  assert.ok(view, 'Stack selected an active pay-period publication');
+  const old = loadBudgetPage({ Forecast });
+  const classic = old.get('calendarWaterfallHtml')(view, null, null, data.plan, false);
+  const billsPanel = old.get('billsAccountPeriodBalanceHtml')({ advice });
+  const waterfall = stack.blockHtml('waterfall');
+  const creditHtml = stack.blockHtml('credit');
+  const cardButton = /<button\b[^>]*data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/.exec(creditHtml)?.[0];
+  const sheet = stack.sandbox.StackSheet.html(ctx, 'card:' + CARD);
+  assert.ok(cardButton && sheet, 'the exact Credit row opens its detail sheet');
+  const credit = view.stackSummary.credit.lines.find(line => line.id === CARD);
+  const minimumRow = view.bills.find(row => row.id === 'travel' && row.date === DAY);
+  const balance = view.billsAccountPeriodBalance;
+  assert.ok(credit && minimumRow && balance, 'the exact card minimum and Bills close are published');
+  assert.equal(balance.scope, 'bills-only', 'Bills close has its own account scope');
+  assert.equal(balance.status, 'ready', 'Bills close is qualified in this case');
+  assert.equal(advice.cardPurchaseCoverage.estimateBasis ?? null, null, 'no separate card-coverage hold in this fixture');
+  const packet = Assistant.buildPacket({ data, periods: null, questionsMarkdown: '' }).forecast;
+  const totals = packet.payPeriodTotals.periods.find(p => p.role === 'current' && p.offset === 0);
+  const ending = packet.predictedEndingBalance;
+  const action = packet.currentPeriodAction;
+  const actionRow = action.bills.find(row => row.id === minimumRow.id && row.date === DAY);
+  assert.ok(totals && ending && actionRow, 'assistant publishes the current period and exact occurrence');
+  for (const item of [ending, totals.balanceAfterDeductions, totals.stackSurplus, totals.billsEndingBalance]) {
+    assert.equal(item.status, 'ok', 'assistant does not replace a comparable fact with an estimate refusal');
+  }
+  assert.deepEqual(Array.from(data.plan.obligations, row => row.id), [minimumRow.id],
+    'cash-walk obligation total can be read as this one nonrecurring minimum');
+  assert.deepEqual([totals.balanceAfterDeductions.identity, totals.stackSurplus.identity, totals.billsEndingBalance.identity],
+    ['balance-after-deductions', 'stack-surplus', 'bills-ending-balance'], 'assistant identity distinguishes flows and stock');
+  return {
+    period: {
+      stack: [view.start, view.end],
+      selected: stack.selectedKey(),
+      bills: [balance.start, balance.end],
+      assistant: [totals.periodStart, totals.periodEnd],
+      assistantDeficit: [ending.periodStart, ending.periodEnd],
+      assistantAction: [action.periodStart, action.periodEnd],
+    },
+    deficit: {
+      page: readAmount(waterfall, /data-source="stackSummary\.surplus\.amount">([^<]+)</, 'Stack deficit'),
+      panel: readAmount(classic, /data-bad-term="balanceAfterDeductions"[^>]*>.*?<span data-bad-term-amount>([^<]+)</s, 'Classic deficit'),
+      published: dollarsToCents(view.stackSummary.surplus.amount, 'published Stack deficit'),
+      assistant: dollarsToCents(ending.amount, 'assistant active deficit'),
+      assistantStack: dollarsToCents(totals.stackSurplus.amount, 'assistant Stack deficit'),
+      assistantPanel: dollarsToCents(totals.balanceAfterDeductions.amount, 'assistant panel deficit'),
+      heldByStack: dollarsToCents(view.stackSummary.surplus.terms.unexplainedPostedCash ?? 0, 'Stack held cash'),
+      heldByPanel: dollarsToCents(view.predictedEndingBalanceTerms.heldOutflowSpending ?? 0, 'Classic held cash'),
+      namedDeficit: /data-row="surplus"[\s\S]*?Deficit after deductions/.test(waterfall),
+    },
+    minimum: {
+      sheet: readAmount(sheet, /<dt>Minimum<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet minimum'),
+      credit: dollarsToCents(credit.minimum.amount, 'Credit minimum'),
+      bills: dollarsToCents(minimumRow.planned, 'Bills scheduled minimum'),
+      assistant: dollarsToCents(actionRow.planned, 'assistant scheduled minimum'),
+      covered: credit.minimumCovered.value,
+      displayedCovered: cardButton.includes('aria-label="Minimum covered'),
+    },
+    paidBack: {
+      row: readAmount(cardButton, /aria-label="Paid back ([^"]+)"/, 'Credit row Paid back'),
+      sheet: readAmount(sheet, /<dt>Paid back<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet Paid back'),
+      credit: dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
+      minimumApplied: dollarsToCents(minimumRow.actual, 'actual applied to the minimum'),
+      assistantMinimumApplied: dollarsToCents(actionRow.actual, 'assistant actual applied to the minimum'),
+    },
+    remaining: {
+      bills: dollarsToCents(minimumRow.remaining, 'Bills row remaining'),
+      billsClose: dollarsToCents(balance.remainingBills, 'Bills close remaining term'),
+      walk: dollarsToCents(advice.sim.totals.obligations, 'cash walk remaining obligation'),
+      assistant: dollarsToCents(actionRow.remaining, 'assistant action remaining'),
+      assistantClose: dollarsToCents(totals.billsEndingBalance.terms.remainingBills, 'assistant Bills-close remaining term'),
+    },
+    billsClose: {
+      state: /data-bills-closing-state="([^"]+)"/.exec(billsPanel)?.[1],
+      panel: readAmount(billsPanel, /data-bills-closing-amount>([^<]+)</, 'Bills closing panel'),
+      published: dollarsToCents(balance.amount, 'published Bills close'),
+      assistant: dollarsToCents(totals.billsEndingBalance.amount, 'assistant Bills close'),
+      observedCash: dollarsToCents(balance.observedCash, 'observed Bills cash'),
+      householdRemaining: dollarsToCents(balance.household.remaining, 'Bills-close household term'),
+      futureIncome: dollarsToCents(balance.futureIncome, 'Bills-close future income'),
+      otherOutflows: dollarsToCents(balance.otherOutflows, 'Bills-close other outflows'),
+      additionalCardCash: dollarsToCents(balance.additionalCardCash, 'Bills-close additional card cash'),
+    },
+    trust: {
+      publishedDeficit: view.balanceAfterDeductionsTrust,
+      publishedStack: view.stackSummary.surplus.trust,
+      assistantDeficit: ending.trust,
+      assistantStack: totals.stackSurplus.trust,
+      assistantBillsClose: totals.billsEndingBalance.trust,
+      publishedBillsClose: balance.trust,
+      // The current visible Stack face is plain; this is not permission for
+      // the underlying published estimate to become calculated.
+      stackFacePlain: !/estimated|calculated|≈/i.test(waterfall.replace(/<[^>]*>/g, ' ')),
+    },
+  };
+}
+
+function agree(record, e) {
+  const { period, deficit, minimum, paidBack, remaining, billsClose, trust } = record;
+  for (const key of ['stack', 'bills', 'assistant', 'assistantDeficit', 'assistantAction']) {
+    assert.deepEqual(period[key], PERIOD, 'period.' + key);
+  }
+  assert.equal(period.selected, PERIOD[0], 'period.selected');
+  const all = (scope, expected, row, fields) => {
+    for (const key of fields) assert.equal(row[key], expected, scope + '.' + key);
+  };
+  all('deficit', e.deficit, deficit, ['page', 'panel', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
+  assert.equal(deficit.namedDeficit, true, 'deficit.namedDeficit');
+  all('deficit', e.held, deficit, ['heldByStack', 'heldByPanel']);
+  all('minimum', MINIMUM, minimum, ['sheet', 'credit', 'bills', 'assistant']);
+  all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
+  // This world has one remittance and it is no greater than the minimum.
+  // Paid back and actual applied to minimum therefore coincide here only.
+  all('paidBack', e.paid, paidBack, ['row', 'sheet', 'credit', 'minimumApplied', 'assistantMinimumApplied']);
+  all('remaining', e.remaining, remaining, ['bills', 'billsClose', 'walk', 'assistant', 'assistantClose']);
+  all('billsClose', e.billsClose, billsClose, ['panel', 'published', 'assistant']);
+  assert.equal(billsClose.observedCash, e.billsNow, 'billsClose.observedCash');
+  assert.equal(billsClose.householdRemaining, PURCHASE, 'billsClose.householdRemaining');
+  all('billsClose', 0, billsClose, ['futureIncome', 'otherOutflows', 'additionalCardCash']);
+  assert.equal(billsClose.state, 'estimated', 'billsClose.state');
+  all('trust', 'estimated', trust,
+    ['publishedDeficit', 'publishedStack', 'assistantDeficit', 'assistantStack', 'assistantBillsClose', 'publishedBillsClose']);
+  assert.equal(trust.stackFacePlain, true, 'trust.stackFacePlain');
+}
+
+async function proveCrossSurfaceConsistency() {
+  const world = inventedWorld();
+  const partial = await observe(world, 1500);
+  const partialExpected = expected(1500);
+  agree(partial, partialExpected);
+  agree(await observe(world, 2500), expected(2500));
+  // The held posted outflow behind #1758 changes the deficit once and is
+  // already absent from observed Bills cash, not a second remaining bill.
+  agree(await observe(world, 2500, 5000), expected(2500, 5000));
+
+  // Deliberately corrupt one observed read at a time. Always start from the
+  // same good observation, so a failure can't be masked by an earlier one.
+  for (const [scope, key, wrong] of [
+    ['period', 'assistant', ['2026-10-02', '2026-10-15']],
+    ['deficit', 'page', 2500],
+    ['deficit', 'panel', -25],
+    ['minimum', 'displayedCovered', true],
+    ['paidBack', 'sheet', 3000],
+    ['remaining', 'walk', 2000],
+    ['billsClose', 'assistant', -2500],
+    ['trust', 'assistantBillsClose', 'calculated'],
+    ['trust', 'stackFacePlain', false],
+  ]) {
+    const wrongRecord = { ...partial, [scope]: { ...partial[scope], [key]: wrong } };
+    assert.throws(() => agree(wrongRecord, partialExpected),
+      { code: 'ERR_ASSERTION', message: new RegExp(scope + '\\.' + key) }, 'rejects independent mismatch: ' + scope + '.' + key);
+  }
+}
+
+module.exports = { proveCrossSurfaceConsistency };
+
+if (require.main === module) {
+  proveCrossSurfaceConsistency().then(() => console.log('PASS simulator cross-surface consistency'), error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
