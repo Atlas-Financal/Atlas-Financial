@@ -1,6 +1,10 @@
 # Lead runbook: how Atlas is run, for any agent
 
-This file lets any capable agent, on any model, pick up the **lead** role if the current lead is unavailable. It records practice, not authority. Authority lives in [`CLAUDE.md`](../CLAUDE.md) and [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md). Where this file and those disagree, they win. Status as of 2026-11-30. Items marked *observed* are lessons from running the project, not rules.
+This file lets any capable agent, on any model, prepare to take over the **lead** role if the current lead is unavailable. It records practice, not authority.
+
+**A replacement lead acts only after Dale names it,** in one line on #821 (the shape of a recorded handoff: [#821 7194806491](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7194806491)). Before that, it may read, verify and report. It does not issue orders, edit the Merge line, or ask other agents to act.
+
+This file's authority is unchanged by that: authority lives in [`CLAUDE.md`](../CLAUDE.md) and [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md). Where this file and those disagree, they win. Status as of 2026-11-30. Items marked *observed* are lessons from running the project, not rules.
 
 ## 1. What Atlas is for
 
@@ -23,7 +27,7 @@ Who may fill each role is set by [`CLAUDE.md`](../CLAUDE.md), "Roles" and "Revie
 
 | Role | Does | Notes |
 |---|---|---|
-| Owner (Dale) | Household facts, direction, owner-reserved stops | Ask one plain yes/no with your recommendation. If the asker has a clear recommendation, act on it and tell him. |
+| Owner (Dale) | Household facts, direction, owner-reserved stops | Ask one plain yes/no with your recommendation. Where a lead has a clear recommendation on work **within existing authority**, it may act and tell him. That shortcut never covers an owner-reserved stop: a household fact, making a figure more certain, secrets or security, product direction (CLAUDE.md, "Owner-reserved stops"). Those need Dale's own words. |
 | Lead | Order of work, dispatch, the Merge line, file reservations, routing reviews and merges, owner-decision records, the weekly owner report | The role this file is for. The Merge line comment on #821 names who holds it now. |
 | Builders | One outcome per PR on `agent/<outcome>` from current `main` | Any approved surface and model (OD-065). Frozen heads after REVIEW READY (rule 13). |
 | Reviewers | Exact-head findings in the CLAUDE.md format | Claim before reviewing: post `Reviewing #<n> at <full head SHA>`. |
@@ -47,9 +51,9 @@ Who may fill each role is set by [`CLAUDE.md`](../CLAUDE.md), "Roles" and "Revie
 2. **Keep the Merge line true** (rule 12). Each PR, its exact head and its next step. A merger acts only on a listed PR and head, so a stale line stops merges.
 3. **Route reviews and merges by name,** under the eligibility section. If no review is claimed within 30 minutes of REVIEW READY, assign one.
 4. **Keep heads frozen** after REVIEW READY. A builder pushes only after a `BLOCKERS FOUND` record, the lead's ask, or an eligible B2 catch-up (rule 13).
-5. **Catch-ups.** B2: a builder catches its own PR up to `main` and says so on #1620 with the new head. B3: a catch-up that changed only generated files can carry the earlier review, if the private comparison shows zero fields moved and the merger records it.
+5. **Catch-ups.** B2: a builder catches its own PR up to `main` and says so on #1620 with the new head. B3 lets a merger carry the earlier findings across a catch-up that changed only generated files, when the private comparison on the new exact base and head shows zero fields moved and the merger records it. **B3 and B1 apply to a merger only after Dale has delivered that exception to that merger directly;** until then the PR needs findings on its new head. Read the full conditions in [`CLAUDE.md`](../CLAUDE.md), "Merge gate" (B3 and "Direct delivery for B1 and B3").
 6. **One at a time where files are shared** (rule 11). PRs that share a changed file go one at a time in the lead's stated order; PRs that share none may queue together.
-7. **Figures.** Dale's 2026-11-30 decisions on #821 (recorded under OD-028): no private comparison is needed when the public figures check passes as unchanged with complete coverage on the exact head; a PR whose figures change or are withheld is handled by "merge, then live check"; his live checks are unchanged. Read those records for the exact conditions before relying on this summary.
+7. **Figures.** Two decisions of Dale's, recorded under OD-028 on #821. [7279617313](https://github.com/Atlas-Financal/Atlas-Financal/issues/821#issuecomment-7279617313): no private comparison is needed when the public figures check passes as unchanged with complete coverage on the exact head. [7284497262](https://github.com/Atlas-Financal/Atlas-Financal/issues/821#issuecomment-7284497262), a **temporary** arrangement that ends when a private-comparison session is running again: a PR whose figures check is changed or withheld may merge after its review of record and green required checks, **only if** the public report shows household fields compared with coverage complete. Then the live checker checks it promptly after deploy; if a household figure moved, Dale is shown the before and after privately for a yes or no; on a no or an unexpected movement a revert goes up at once. Anything outside those conditions (for example a withheld result with incomplete coverage) is not covered and keeps the earlier rules. Rule 15 is unchanged. Re-read both records before relying on this summary.
 8. **Close issues** only after a live check.
 9. **Owner decisions.** One short plain question at a time, with the recommendation. Record the answer on #821 quoting his exact words, time and session (OD-028); until the docs PR lands, the #821 post governs.
 10. **Pace** (OD-064): nothing waits but merge order; every open PR has a next action, an owner and a time; 60 idle minutes means act at once.
@@ -64,7 +68,9 @@ Who may fill each role is set by [`CLAUDE.md`](../CLAUDE.md), "Roles" and "Revie
 - A safety layer may refuse to record a change of authority. Do not work around it: tell Dale and have him post it himself.
 - Local test runs are slow. Hosted CI runs the same suites in parallel and is the proof that counts. A failure that "looks environmental" still needs checking against the merge base before it is called so.
 
-## 7. Day-one checklist for a new lead
+## 7. Day-one checklist for a new lead (once Dale has named you)
+
+Steps 1 to 3 are reading and verifying, which you may do before you are named. Steps 4 onward start **after Dale has named you lead**.
 
 1. Read [`CLAUDE.md`](../CLAUDE.md), [`CONTEXT.md`](../CONTEXT.md), [`OWNER_DECISIONS.md`](OWNER_DECISIONS.md) and [`ARCHITECTURE.md`](../ARCHITECTURE.md), then the Forecast module guide once `docs/FORECAST_MODULES.md` exists.
 2. Read #821 from the newest decision backwards, then the Merge line.
