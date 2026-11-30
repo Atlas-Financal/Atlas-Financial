@@ -1,7 +1,7 @@
 'use strict';
 /* The Forecast size guard (scripts/forecast-size-guard.js): it must pass on the
- * real public/forecast.js and fail on each mechanical defect it exists to
- * catch. Failure it protects against: logic piling back into forecast.js. */
+ * real public/forecast.js and fail on each way of adding a function or length.
+ * Failure it protects against: logic piling back into forecast.js. */
 const fs = require('node:fs');
 const path = require('node:path');
 const guard = require('../scripts/forecast-size-guard');
@@ -16,91 +16,77 @@ const source = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8')
 const allowlist = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'forecast-size-allowlist.json'), 'utf8'));
 const problems = (src, list = allowlist) => guard.check(src, list);
 
-// Every mutation goes through an anchor that must exist, so a refactor that
-// removes the anchor fails loudly instead of turning a bite case vacuous.
-const REGISTRY_ANCHOR = '\n  const registry = ';
-const insertBeforeRegistry = text => {
-  if (source.split(REGISTRY_ANCHOR).length !== 2) throw new Error('anchor "const registry = " is missing or repeated in forecast.js: update this test');
-  return source.replace(REGISTRY_ANCHOR, '\n' + text + REGISTRY_ANCHOR);
+// Every mutation goes through an anchor that must exist exactly once, so a
+// refactor that removes it fails loudly instead of making a case vacuous.
+const ANCHOR = '\n  const registry = ';
+const insert = text => {
+  if (source.split(ANCHOR).length !== 2) throw new Error('anchor "const registry = " is missing or repeated in forecast.js: update this test');
+  return source.replace(ANCHOR, '\n' + text + ANCHOR);
 };
-const TAIL_ANCHOR = '\n})(typeof window';
-const withLine = text => {
-  if (source.split(TAIL_ANCHOR).length !== 2) throw new Error('the wrapper tail is missing or repeated in forecast.js: update this test');
-  return source.replace(TAIL_ANCHOR, '\n' + text + TAIL_ANCHOR);
-};
-const mentions = (src, name, list) => problems(src, list).some(p => p.includes('"' + name + '"'));
+const fails = (src, pattern, list) => problems(src, list).some(p => pattern.test(p));
 
 console.log('\n=== real file ===');
 ok(problems(source).length === 0, 'public/forecast.js is within its budget', problems(source).join('; '));
-ok(allowlist.knownDeclarations.length > 100, 'the baseline names the existing declarations');
-ok(allowlist.exceptions.every(e => typeof e.reason === 'string' && e.reason.length >= 12),
-  'every allowlisted exception states a reason');
-ok(guard.tokenize(source).slice(-1)[0].depth === 0, 'the scanner ends balanced on the real file (no brace drift)');
+ok(allowlist.exceptions.every(e => typeof e.reason === 'string' && e.reason.length >= 12), 'every allowlisted exception states a reason');
 
-console.log('\n=== the guard bites ===');
-const withFunction = insertBeforeRegistry('  function brandNewFinancialLogic(x) { return x; }');
-ok(mentions(withFunction, 'brandNewFinancialLogic'), 'a new top-level function declaration fails');
-ok(mentions(insertBeforeRegistry('  const brandNewArrow = (x) => x;'), 'brandNewArrow'), 'a new top-level arrow binding fails');
-ok(mentions(insertBeforeRegistry('  const brandNewExpression = function (x) { return x; };'), 'brandNewExpression'),
-  'a new top-level function expression binding fails');
+console.log('\n=== every way of adding a function fails ===');
+const added = {
+  'a function declaration': '  function brandNewLogic(x) { return x; }',
+  'a four-space function declaration': '    function indentedLogic(x) { return x; }',
+  'a flush-left function declaration': 'function flushLeftLogic(x) { return x; }',
+  'an async function declaration': '  async function asyncLogic() {}',
+  'a const function expression': '  const expressionLogic = function (x) { return x; };',
+  'a let function expression': '  let letLogic = function (x) { return x; };',
+  'an arrow binding': '  const arrowLogic = (x) => x;',
+  'an arrow binding after a plain value in one statement': '  const seedForReview = 1, inventedSizeProbe = (x) => x + seedForReview;',
+  'an arrow whose parameters span lines': '  const multiLineLogic = (\n    first,\n    second,\n  ) => first + second;',
+  'a parenthesised function value': '  const iifeLogic = (() => { return 1; })();',
+  'a function nested in a new block': '  { function nestedLogic() {} }',
+};
+for (const [label, code] of Object.entries(added)) {
+  const mutated = insert(code);
+  ok(mutated !== source && /uses of the word function|arrow functions/.test(problems(mutated).join('\n')) && problems(mutated).length > 0,
+    `${label} fails`);
+}
 
-const wiringOnly = withLine('  // wiring');
-ok(problems(wiringOnly).length === 0, 'a small wiring edit within the allowance passes');
-const grown = withLine(Array.from({ length: allowlist.wiringAllowanceLines + 5 }, () => '  // padding').join('\n'));
-ok(problems(grown).some(p => /over its ceiling/.test(p)), 'growth past the wiring allowance fails');
-const shrunk = source.split('\n').slice(0, -(allowlist.staleSlackLines + 20)).join('\n');
-ok(problems(shrunk).some(p => /lower baselineLines/.test(p)), 'a large shrink without lowering the baseline fails (the room cannot be re-used)');
-ok(problems(source.replace('function addDays', 'function addDaysRenamed')).some(p => p.includes('"addDays" is listed as known')),
-  'a known name that is no longer declared fails');
+console.log('\n=== what must not fail ===');
+ok(problems(insert('  if (false) /[{]/.test("x");')).length === 0, 'a valid regex statement with a brace does not confuse it (no false red)');
+ok(problems(insert('  // a function and an arrow => in a comment\n  /*\n  function inBlock() {} => x\n  */')).length === 0,
+  'comment-only lines are not counted');
+ok(problems(insert('  const plainValue = { a: 1 };\n  const ratio = 4 / 2;')).length === 0, 'a plain value or arithmetic adds nothing');
 
-console.log('\n=== scope, not indentation ===');
-ok(mentions(insertBeforeRegistry('    function indentedLogic(x) { return x; }'), 'indentedLogic'),
-  'a function at the same scope with four-space indentation fails');
-ok(mentions(insertBeforeRegistry('function flushLeftLogic(x) { return x; }'), 'flushLeftLogic'),
-  'a function at the same scope with no indentation fails');
-ok(mentions(insertBeforeRegistry('  let letLogic = function (x) { return x; };'), 'letLogic'), 'a let binding of a function fails');
-ok(mentions(insertBeforeRegistry('  var varLogic = x => x;'), 'varLogic'), 'a var binding of an arrow function fails');
-ok(mentions(insertBeforeRegistry('  const multiLineLogic = (\n    first,\n    second,\n  ) => first + second;'), 'multiLineLogic'),
-  'an arrow function whose parameter list spans lines fails');
-ok(mentions(insertBeforeRegistry('  const iifeLogic = (() => { return 1; })();'), 'iifeLogic'), 'a parenthesised function value fails');
-ok(mentions(insertBeforeRegistry('  async function asyncLogic() {}'), 'asyncLogic'), 'an async function declaration fails');
-
-console.log('\n=== what is not a declaration ===');
-const nested = insertBeforeRegistry('  const wrapperFn = function () {\n    function nestedHelper() {}\n  };');
-ok(mentions(nested, 'wrapperFn') && !mentions(nested, 'nestedHelper'),
-  'a nested function is counted through its parent, not as a top-level declaration');
-const hidden = insertBeforeRegistry([
-  '  /*', '  function onlyInAComment() {}', '  */',
-  '  // function onlyInALineComment() {}',
-  "  const aString = 'function onlyInAString() {}';",
-  '  const aTemplate = `${1} function onlyInATemplate() {}`;',
-  '  const aPattern = /function onlyInAPattern() {}/;',
-].join('\n'));
-ok(!problems(hidden).some(p => /onlyIn/.test(p)), 'text in a comment, string, template literal or pattern is ignored');
-ok(problems(insertBeforeRegistry('  const plainValue = { a: 1 };\n  const ratio = 4 / 2;')).length === 0,
-  'a plain value or arithmetic is not a declaration');
+console.log('\n=== length ===');
+const TAIL = '\n})(typeof window';
+if (source.split(TAIL).length !== 2) throw new Error('the wrapper tail is missing or repeated in forecast.js: update this test');
+const withLines = n => source.replace(TAIL, '\n' + Array.from({ length: n }, () => '  // padding').join('\n') + TAIL);
+ok(problems(withLines(3)).length === 0, 'a small wiring edit within the allowance passes');
+const grown = withLines(allowlist.wiringAllowanceLines + 5);
+ok(fails(grown, /lines, over its ceiling/), 'growth past the wiring allowance fails');
+const shrunk = source.split('\n').slice(0, -(allowlist.staleSlack + 20)).join('\n');
+ok(fails(shrunk, /under its baseline/), 'a large shrink without lowering the baseline fails (the room cannot be re-used)');
+const fewerFunctions = source.split('\n').filter(l => !/\bfunction\b|=>/.test(l)).join('\n');
+ok(fails(fewerFunctions, /under its baseline/), 'removing many functions without lowering the baseline fails');
 
 console.log('\n=== the allowlist is the only way past it ===');
-const named = { ...allowlist, exceptions: [{ kind: 'declaration', name: 'brandNewFinancialLogic', reason: 'A stated reason for the card.' }] };
-ok(problems(withFunction, named).length === 0, 'a declaration exception with a reason lets the named declaration through');
-ok(mentions(insertBeforeRegistry('  const brandNewArrow = (x) => x;'), 'brandNewArrow', named), 'the exception covers only the declaration it names');
-const noReason = { ...allowlist, exceptions: [{ kind: 'declaration', name: 'brandNewFinancialLogic', reason: '' }] };
-ok(problems(withFunction, noReason).some(p => /no reason/.test(p)), 'an exception without a reason is a failure');
-const lineException = { ...allowlist, exceptions: [{ kind: 'lines', lines: 100, reason: 'A stated reason for the card.' }] };
+const withFunction = insert(added['a function declaration']);
+const named = { ...allowlist, exceptions: [{ kind: 'functions', count: 1, reason: 'A stated reason for the card.' }] };
+ok(problems(withFunction, named).length === 0, 'an exception with a reason lets one added function through');
+ok(fails(insert(added['a function declaration'] + '\n  function second() {}'), /over its ceiling/, named), 'it covers only the count it names');
+const noReason = { ...allowlist, exceptions: [{ kind: 'functions', count: 1, reason: '' }] };
+ok(fails(withFunction, /no reason/, noReason) && fails(withFunction, /over its ceiling/, noReason), 'an exception without a reason is a failure and allows nothing');
+const lineException = { ...allowlist, exceptions: [{ kind: 'lines', count: 100, reason: 'A stated reason for the card.' }] };
 ok(problems(grown, lineException).length === 0, 'a lines exception with a reason raises the ceiling by that many lines');
 
 console.log('\n=== regeneration after a split never accepts an addition ===');
 const afterAddition = guard.regenerate(withFunction, allowlist);
-ok(mentions(withFunction, 'brandNewFinancialLogic', afterAddition), 'regeneration leaves an added function rejected');
-ok(!afterAddition.knownDeclarations.includes('brandNewFinancialLogic'), 'regeneration does not add the name to the known list');
+ok(afterAddition.baselineFunctions === allowlist.baselineFunctions && fails(withFunction, /over its ceiling/, afterAddition),
+  'regeneration does not raise the function baseline, so an added function stays rejected');
 const afterGrowth = guard.regenerate(grown, allowlist);
-ok(afterGrowth.baselineLines === allowlist.baselineLines && problems(grown, afterGrowth).some(p => /over its ceiling/.test(p)),
-  'regeneration does not raise the baseline, so growth stays rejected');
-const afterSplit = guard.regenerate(shrunk, allowlist);
-ok(afterSplit.baselineLines === guard.lineCount(shrunk), 'regeneration lowers the baseline to the new length');
-const movedOut = source.replace('function addDays', 'function addDaysMoved');
-const afterMove = guard.regenerate(movedOut.replace('function addDaysMoved', 'const addDaysMoved = 0; void'), allowlist);
-ok(!afterMove.knownDeclarations.includes('addDays'), 'regeneration drops a name that is no longer declared');
+ok(afterGrowth.baselineLines === allowlist.baselineLines && fails(grown, /over its ceiling/, afterGrowth),
+  'regeneration does not raise the line baseline, so growth stays rejected');
+const afterSplit = guard.regenerate(fewerFunctions, allowlist);
+ok(afterSplit.baselineFunctions < allowlist.baselineFunctions && problems(fewerFunctions, afterSplit).length === 0,
+  'regeneration lowers the baselines to a smaller file, which then passes');
 
 console.log('\n' + '═'.repeat(60));
 if (failures) { console.log(`FAILED — ${failures} Forecast size guard check(s)`); process.exit(1); }
