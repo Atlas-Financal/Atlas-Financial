@@ -21712,7 +21712,7 @@
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-recommend') : root.ForecastRecommend);
 
-  const Forecast = registry.publicExports();
+  const Forecast = { ...registry.publicExports() };
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
   // The exported recommend opens the packet-facts reuse scope around it

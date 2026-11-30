@@ -145,8 +145,10 @@ const active = r => r.payPeriodViews.find(p => p.role === 'active') || r.payPeri
     'interest is not counted above: Credit 9.00, Balance After Deductions 841.00', JSON.stringify([v.balanceAfterDeductions, v.stackSummary.surplus.terms]));
 }
 {
-  // No card activity: the target is the minimum, so the remainder and its terms are main's exactly.
-  const v = active(advise([])), old = active(advise([], OLD));
+  // No card activity: the target is the minimum, so the remainder and its terms are main's exactly. The card's provider
+  // balance carries no date, so its MATCH proves no sync (#1849 keeps that refused) and the card's Spent is withheld.
+  const undated = { edit: x => { synced(x); x.payload.accounts[3].balance_last_update = null; x.payload.accounts[3].updated_at = null; } };
+  const v = active(advise([], F, undated)), old = active(advise([], OLD, undated));
   ok(cents(v.balanceAfterDeductions) === 82500 && JSON.stringify(v.predictedEndingBalanceTerms) === JSON.stringify(old.predictedEndingBalanceTerms),
     'no card activity: Balance After Deductions and its terms equal main (825.00, no card term)');
   // Review 7106640633: the zero term here is the fall-back of unknown card evidence (the card's Spent is withheld), not
@@ -155,6 +157,15 @@ const active = r => r.payPeriodViews.find(p => p.role === 'active') || r.payPeri
     && cents(v.stackSummary.surplus.amount) === cents(old.stackSummary.surplus.amount),
     'a zero term from unknown card evidence keeps its uncertainty: Balance After Deductions and Surplus estimated (main read calculated)',
     JSON.stringify([old.balanceAfterDeductionsTrust, v.balanceAfterDeductionsTrust, v.stackSummary.surplus.trust]));
+  ok(v.stackSummary.credit.lines.find(l => l.id === 'travelvisa').spent.reasons.includes('account-date-evidence-unavailable'),
+    'precondition: the undated MATCH leaves the card’s Spent withheld');
+  // #1849 (LEAD 15 ruling on Revised A1): the same card with its exact balance MATCH dated today proves the sync, so its
+  // Spent is a known 0.00 and the zero term is no longer a fall-back: the same 825.00, with the card evidence complete.
+  const proven = active(advise([]));
+  const line = proven.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  ok(cents(proven.balanceAfterDeductions) === 82500 && line.spent.amount === 0 && line.spent.reasons.length === 0,
+    '#1849: a proven exact-balance MATCH dates the card: Spent 0.00 known, Balance After Deductions 825.00',
+    JSON.stringify([proven.balanceAfterDeductions, line.spent]));
 }
 {
   // A completed view keeps its published remainder: every lookback view byte-equal to main.
@@ -326,8 +337,10 @@ console.log('6. Which card evidence the remainder\'s trust reads (review 7106640
   const breakdown = manual.stackSummary.creditBreakdown;
   ok(breakdown && breakdown.trust === 'estimated' && manual.stackSummary.credit.totals.deduction.trust === 'estimated',
     'the Credit breakdown and the Credit deduction stay estimated');
-  // A fall-back target: the manual card's 25 minimum stands in for its unseen new charges. Estimated.
-  const fallback = active(advise([], F, { card: 'mbna', payDownOnly: ['mbna', 'triangle'] }));
+  // A fall-back target: the manual card's 25 minimum stands in for its unseen new charges. Estimated. Its balance carries
+  // no date, so the exact MATCH proves no sync (#1849) and the charges stay unseen.
+  const fallback = active(advise([], F, { card: 'mbna', payDownOnly: ['mbna', 'triangle'], edit: x => { synced(x);
+    x.payload.accounts[3].balance_last_update = null; x.payload.accounts[3].updated_at = null; } }));
   const fm = fallback.stackSummary.credit.lines.find(l => l.id === 'mbna');
   ok(cents(fm.target.amount) === 2500 && fm.target.trust === 'estimated' && trustOf(fallback) === 'estimated'
     && fallback.stackSummary.surplus.trust === 'estimated' && !fallback.predictedEndingBalanceTerms.cardRepaymentAdjustment,
