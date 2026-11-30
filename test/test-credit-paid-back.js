@@ -244,6 +244,8 @@ const OVER = (() => {
   const Live = require('../scripts/live-plan');
   const w = world([['bills', 60, null, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }]], { card: 'mbna', payDownOnly: ['mbna', 'triangle'],
     edit: y => { y.payload.accounts[3].last_fetch = y.asOf + 'T17:00:00Z'; y.payload.accounts[3].plaid_last_successful_update = y.asOf + 'T17:00:00Z';
+      // Its balance carries no date, so the exact MATCH proves no balance date (#1849) and its new charges stay withheld.
+      y.payload.accounts[3].balance_last_update = null; y.payload.accounts[3].updated_at = null;
       const debt = y.data.debts.find(d => d.id === 'mbna'); debt.balance = (debt.limit || 1000) + 200; y.payload.accounts[3].balance = debt.balance; } });
   const o = Live.fromObservation(w); const ov = o.data.liveOverlay;
   const args = [o.data.plan, w.asOf, { debts: o.data.debts, currentPeriodActuals: ov.currentPeriodActuals,
