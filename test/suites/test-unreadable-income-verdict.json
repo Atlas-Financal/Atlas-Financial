@@ -1,0 +1,1 @@
+["An unreadable income amount (the stream's own amount or a household override) leaves the plan verdict unknown instead of publishing infeasible with no reached amount (#1724, unreadable-income path): no mode, holds, infeasible record or weekly figure, with the published reason; readable income keeps its verdict and a real shortage stays infeasible with its amount"]
