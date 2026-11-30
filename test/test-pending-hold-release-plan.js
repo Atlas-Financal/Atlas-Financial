@@ -16,6 +16,7 @@
 // Bills observed 500 - 105 = 395; available now = 395 - 38 - 32 = 325.
 const assert = require('node:assert/strict');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const F = require('../public/forecast');
 
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -73,9 +74,22 @@ ok(reading(paired) === reading(control), 'coverage, budget, available cash and t
 }
 
 console.log('3. (B) A hold superseded by its posted final: the plan reads as the posted final alone');
-const finalPosted = ['card', 38, '2026-09-20', 'purchase', { payee: 'Invented warehouse' }];
-const superseded = run(world([...base, hold, finalPosted]));
+// #1711: (B) pairs only the bank's identical original description and an exactly equal amount, posted 0-3 days later.
+const described = { payee: 'Invented warehouse', original_name: 'INVENTED WAREHOUSE 4' };
+const exactHold = ['card', 38, '2026-09-19', 'purchase', { ...pend, ...described }];
+const finalPosted = ['card', 38, '2026-09-20', 'purchase', described];
+const superseded = run(world([...base, exactHold, finalPosted]));
 const finalOnly = run(world([...base, finalPosted]));
+{
+  // #1711, the hidden distinct authorization: a 40 hold beside a posted 38 of the same description was taken as the
+  // same purchase (within the larger of 20% and $25). It is not provably the same purchase: both count, as the
+  // unconsumed hold does in section 4 (38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent).
+  const distinct = run(world([...base, ['card', 40, '2026-09-19', 'purchase', { ...pend, ...described }], finalPosted]));
+  ok(F.pendingHoldReleases(distinct.packet).superseded.length === 0, '#1711: a 40 hold is not superseded by a posted 38');
+  ok(distinct.coverage.reservedCash === 78 && distinct.period.householdBudget[0].spent === 158,
+    '#1711: both count: 38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent',
+    JSON.stringify({ reserve: distinct.coverage.reservedCash, spent: distinct.period.householdBudget[0].spent }));
+}
 ok(superseded.coverage.status === 'ready' && !issues(superseded).some(c => /purpose-unconfirmed/.test(c)), 'coverage is ready',
   JSON.stringify(issues(superseded)));
 ok(superseded.advice.currentPeriodAction.currentShortfall === false, 'no current shortfall from a superseded hold');
@@ -91,7 +105,6 @@ ok(lone.coverage.reservedCash === 78 && lone.period.householdBudget[0].spent ===
   'a pending hold with no release still counts and is reserved: 38 + 40 = 78 reserved, 80 + 38 + 40 = 158 spent',
   JSON.stringify({ reserve: lone.coverage.reservedCash, spent: lone.period.householdBudget[0].spent }));
 // The unmatched pending credit is neither a hold release nor a ledger-linked refund (#1607).
-const F = require('../public/forecast');
 const unmatchedCredit = ['card', -25, '2026-09-20', 'purchase', { ...pend, category_name: null }];
 const unmatched = run(world([...base, hold, real, unmatchedCredit]));
 ok(F.pendingHoldReleases(unmatched.packet).legs.size === 0, 'a credit of another amount consumes nothing');
