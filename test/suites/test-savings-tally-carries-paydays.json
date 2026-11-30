@@ -1,0 +1,1 @@
+["A savings item's tagged tally and purchase list carry across pay periods (#1801, OD-061/062): through the real served path after the next payday, the provider read reaches back to the item's tag start, the tally is known and the list shows every tagged purchase on a fresh and a warm process, and a household with no savings links reads as before"]

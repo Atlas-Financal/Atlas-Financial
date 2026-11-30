@@ -158,10 +158,11 @@ function assertFigures(result, scenario) {
   assert.deepEqual(tally.recon.map(row => [row.amount, row.pending]), scenario.entries, scenario.name + ': tally rows');
   assert.equal(tally.pendingRefundAmount, scenario.pendingRefund, scenario.name + ': pending refund is not netted');
   assert.equal(cost.confirmedLinkedPaid.amount, null, scenario.name + ': the tag supplies no Paid proof');
-  assert.equal(period.plannedPeriodCloseTerms.savingsItemSpending, scenario.spent, scenario.name + ': Savings deduction');
+  // #1804 (Dale): the tagged purchases are paid from the item's pot, so neither period figure deducts them.
+  assert.equal(period.plannedPeriodCloseTerms.savingsItemSpending, undefined, scenario.name + ': no Savings deduction');
   // Independent totals: $1,400 income - $40 bill - $300 groceries - $100 restaurants,
-  // then any Other spending and the linked purchases less posted refunds. The close adds $2,000 opening cash.
-  const deductions = scenario.spent + (scenario.other || 0);
+  // then any Other spending. The close adds $2,000 opening cash.
+  const deductions = scenario.other || 0;
   assert.equal(period.balanceAfterDeductions, 960 - deductions, scenario.name + ': Balance After Deductions');
   assert.equal(period.plannedPeriodClose, 2960 - deductions, scenario.name + ': planned close');
   if (scenario.other) {
@@ -173,8 +174,7 @@ function assertFigures(result, scenario) {
 async function assertStack(data, scenario) {
   const p = await H.openBudget(data, { view: 'stack' });
   try {
-    const deduction = p.page.locator('[data-row="savings-item"] [data-source]');
-    assert.equal(await deduction.innerText(), '$' + scenario.spent, scenario.name + ': Stack Savings items deduction');
+    assert.equal(await p.page.locator('[data-row="savings-item"]').count(), 0, scenario.name + ': no Stack Savings items deduction (#1804)');
     await p.page.locator('[data-stack-card="savings"] > summary').click();
     await p.page.locator('[data-stack-sheet="savings:commitment:trip"]').click();
     const detail = p.page.locator('.stack-sheet[role="dialog"]');
@@ -210,7 +210,7 @@ async function proveSavingsDatedPurchase({ served = false } = {}) {
       await row.waitFor();
       assert.match(await row.innerText(), new RegExp('Spent\\s+' + H.esc(H.money(scenario.spent))), scenario.name);
       const bad = await p.rows('[data-operating-question="07"]');
-      assert.match(bad[0], new RegExp(H.esc(H.money(960 - scenario.spent - (scenario.other || 0)))), scenario.name);
+      assert.match(bad[0], new RegExp(H.esc(H.money(960 - (scenario.other || 0)))), scenario.name);
       await row.click();
       const detail = p.page.locator('dialog[data-blend-explain]');
       await detail.waitFor({ state: 'visible' });

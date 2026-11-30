@@ -21,8 +21,10 @@ assert.equal(Comment.captureEvidenceProblems(capture(data), ['']), 0,
 // exactly that charge, in the direction the rules give: cash and later
 // shares +12.34 (near's later cash event is 47.66, so the item costs 60
 // once), needs, holds and gaps -12.34, and near's Paid / unpaid facts
-// become known (12.34 / 47.66). The household remainder and the planned
-// close do not move: the item term deducts what the hold no longer does.
+// become known (12.34 / 47.66). The charge also carries near's exact tag, so
+// it is paid from near's pot (#1804, Dale): it leaves the hold and no item
+// term replaces it, so the household remainder, the planned close, the
+// surplus and the projected ending each rise by that charge once.
 const C = 1234;
 const expected = {
   'plan.bindingBalance': C, 'plan.endingCash': C, 'plan.lowestCash': C, 'payday.futureCosts': -C, 'payday.unallocated': C,
@@ -30,6 +32,8 @@ const expected = {
   'scoreboard.day30.cash': C, 'scoreboard.day60.cash': C, 'scoreboard.day90.cash': C,
   'planning.near.need': -C, 'planning.near.allocated': -C, 'planning.far.projectedByDeadline': -C,
   'period.2026-10-02.budgetHold': -C,
+  'period.2026-10-02.balanceAfterDeductions': C, 'period.2026-10-02.predictedEndingBalance': C,
+  'period.2026-10-02.plannedPeriodClose': C, 'period.2026-10-02.stackSurplus': C, 'operating.this.projectedEnding': C,
   'savings.current.row.group:club.needed': -C, 'savings.current.row.group:club.stillToFund': -C,
   'savings.current.item.near@2026-10-21.saved': -C, 'savings.current.item.near@2026-10-21.needed': -C,
   'savings.current.item.far@2026-10-28.saved': C, 'savings.current.item.far@2026-10-28.stillToFund': -C,
