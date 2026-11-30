@@ -8,7 +8,6 @@
  * reach it. B73 recorded the mutation: / 12 → / 6 left npm test green.
  */
 const fs = require('fs');
-const vm = require('vm');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
@@ -173,6 +172,7 @@ ok(/const consumer = today\.consumer/.test(page),
 
 console.log('\n=== mutation: annual / 12 → / 6 now fails ===');
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM = '    return annual === null || annual === undefined ? null : annual / 12;';
 const TO = '    return annual === null || annual === undefined ? null : annual / 6;';
@@ -180,7 +180,7 @@ ok(FORECAST_SRC.split(FROM).length - 1 === 1,
   'the / 12 conversion appears once in the engine, so the mutation is aimed');
 const sandbox = { module: { exports: {} } };
 try {
-  vm.runInNewContext(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
+  runForecastSource(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
 } catch (e) {
   ok(false, 'mutant engine loads', e.message);
 }

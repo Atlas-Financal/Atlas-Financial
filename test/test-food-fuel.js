@@ -10,7 +10,6 @@
  * `food.historical` left npm test green — ALL 20 SUITES PASSED.
  */
 const fs = require('fs');
-const vm = require('vm');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('./fixtures/retired-fuel-policy')(require('../data.json'));
@@ -213,6 +212,7 @@ ok(never(/target\s*\|\|\s*\w*\.?historical/).length === 0,
   'the page no longer chooses target || historical (no page script, classic or Stack)', never(/target\s*\|\|\s*\w*\.?historical/).join(', ') || 'none');
 
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const againstStart = FORECAST_SRC.indexOf('function againstCap(');
 const againstEnd = FORECAST_SRC.indexOf('function projectDebts', againstStart);
@@ -236,7 +236,7 @@ ok(FORECAST_SRC.split(FROM).length - 1 === 1,
   'the target-vs-historical choice appears once in the engine, so the mutation is aimed');
 const sandbox = { module: { exports: {} } };
 try {
-  vm.runInNewContext(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
+  runForecastSource(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
 } catch (e) {
   ok(false, 'mutant engine loads', e.message);
 }

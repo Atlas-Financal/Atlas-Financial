@@ -218,6 +218,9 @@
     const r = readLine(line, view);
     // The sheet's own helpers (stack-sheet.js): escape and the shell's money and date formats.
     const { esc: escape, money: formatMoney, txMoney, date: formatDate, head } = h;
+    // A card-side payment credit (published payment: true) is titled by the one display constant (DisplayName,
+    // display only); every other row keeps its published name.
+    const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
     const rowHtml = (label, valueHtml) => `<div><dt>${escape(label)}</dt><dd class="stack-n">${valueHtml}</dd></div>`;
     // cls is the shell's trust treatment (StackBlocks.estClass: now always ''), a class token from this file's fixed vocabulary.
     const soft = (text, cls) => { const tokens = cls.trim(); return `<span class="${tokens}">${escape(text)}</span>`; };
@@ -244,7 +247,7 @@
           // pending even when every row in the list is pending and there is no posted row to compare it with.
           return `<li class="${t.payment ? 'is-pay' : ''}${t.pending ? ' is-pending' : ''}">`
             + `<span class="stack-sheet-txd">${escape(formatDate(t.date))}</span><span class="stack-sheet-txl">`
-            + `${t.pending ? PENDING_DOT : ''}${escape(t.name || '')}`
+            + `${t.pending ? PENDING_DOT : ''}${escape(t.payment && paymentTitle ? paymentTitle : t.name || '')}`
             + (t.payment ? `<br><small>${paymentLabel} · Excluded from Paid back</small>` : '') + '</span>'
             + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
         }).join('') + '</ul>'

@@ -3,6 +3,7 @@
 // every balance/category amount here is invented, not scaled household data.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync}=require('node:child_process'),S=require('../scripts/positions-summary'),F=require('../public/forecast');
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const clone=x=>JSON.parse(JSON.stringify(x)),root=path.join(__dirname,'..');
 const data={meta:{asOf:'2026-08-19'},accounts:[],assets:[],debts:[],revolvingExtra:[],plan:{
  opening:{asOf:'2026-08-19'},defaults:{},income:[],bills:[],obligations:[],commitments:[],
@@ -49,7 +50,7 @@ const stale=rows(historicalReport).map(c=>{
 const tempRoot=path.resolve(os.tmpdir()),temp=fs.mkdtempSync(path.join(tempRoot,'atlas-report-policy-'));
 try{
  for(const folder of ['scripts','public','docs'])fs.mkdirSync(path.join(temp,folder));
- for(const file of ['scripts/positions-summary.js','public/forecast.js','public/forecast-card-period.js','public/display-name.js'])fs.copyFileSync(path.join(root,file),path.join(temp,file));
+ for(const file of ['scripts/positions-summary.js','public/display-name.js',...CORE_ENGINE_PATHS])fs.copyFileSync(path.join(root,file),path.join(temp,file));
  fs.writeFileSync(path.join(temp,'data.json'),JSON.stringify(data));
  fs.writeFileSync(path.join(temp,'public/periods.json'),JSON.stringify(periods));
  const csv=path.join(temp,'docs/positions.csv'),script=path.join(temp,'scripts/positions-summary.js');

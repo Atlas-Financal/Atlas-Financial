@@ -11,7 +11,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const { execFileSync } = require('child_process');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
@@ -205,6 +204,7 @@ console.log('\n=== mutation: summing the day is what the suite now reaches ===')
  * single largest outflow. On the fixture that publishes $320.00 instead of
  * $623.00. A decision that survives being broken is not being tested. */
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM = '    const dayTotal = sameDay.reduce((cash, event) => cash + event.amount, 0);';
 const TO = '    const dayTotal = sameDay.reduce((cash, event) => event.amount < cash ? event.amount : cash, 0);';
@@ -212,7 +212,7 @@ ok(FORECAST_SRC.split(FROM).length - 1 === 1,
   'the day-total sum appears once in the engine, so the mutation is aimed');
 const sandbox = { module: { exports: {} } };
 try {
-  vm.runInNewContext(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
+  runForecastSource(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
 } catch (e) {
   ok(false, 'mutant engine loads', e.message);
 }
