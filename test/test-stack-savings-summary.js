@@ -53,6 +53,7 @@ const ok = (cond, label, detail = '') => {
 
 const {
   readForecastPageProbe,
+  readForecastSavingsSource,
   compileForecastPageProbe,
   replaceForecastPageProbeSource: replaceOnce,
 } = require('./lib/engine-source');
@@ -583,9 +584,11 @@ console.log('9. The Travel Visa annual fee is not a savings item (owner fact, Da
   ok(off.advice.payPeriodViews.every(v => !(v.stackSummary && v.stackSummary.savings) || v.stackSummary.savings.items.every(x => !/invented-annual-fee/.test(x.id))),
     'the flagged fee is on no Savings card');
   // Mutant: ignoring the flag keeps the fee on the savings list.
-  const ignored = copy({ ...SOURCE, forecast: SOURCE.forecast
-    .split("!disabled.has(row.id) && !notSavingsGoal.has(row.id)").join("!disabled.has(row.id)")
-    .split("disabled.has(bill.id) || notSavingsGoal.has(bill.id) ||").join("disabled.has(bill.id) ||") }, 'ignore-savings-goal');
+  let savings = replaceOnce(readForecastSavingsSource(),
+    '!disabled.has(row.id) && !notSavingsGoal.has(row.id)', '!disabled.has(row.id)', 'ignore savingsGoal in the funding sequence');
+  savings = replaceOnce(savings,
+    'disabled.has(bill.id) || notSavingsGoal.has(bill.id) ||', 'disabled.has(bill.id) ||', 'ignore savingsGoal for yearly bills');
+  const ignored = copy({ ...SOURCE, savings }, 'ignore-savings-goal');
   {
     const { data } = feeWorld(true);
     const o = data.liveOverlay;
