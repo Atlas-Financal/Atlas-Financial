@@ -45,6 +45,14 @@ function proveBillHistoryGroupOnce() {
   const disagree = history([parent(90, off), ...off]).entry;
   assert.deepEqual([disagree.status, disagree.reason, disagree.payments], ['unavailable', 'duplicate-record', []],
     'levels that disagree withhold the history');
+  // Review of 38093610, blocker 2: an unreadable child amount never reconciles as zero.
+  const unreadable = { ...child(8103, 60), amount: 'invented-unreadable' };
+  const blind = history([parent(90, [child(8102, 90), unreadable]), child(8102, 90), unreadable]).entry;
+  assert.deepEqual([blind.status, blind.reason], ['unavailable', 'duplicate-record'], 'an unreadable child withholds the history');
+  // Blocker 1: when the children pay another bill, the parent does not take their payments.
+  const other = { ...child(8103, 60), payee: 'Invented other payee' };
+  const split = history([parent(90, [child(8102, 30), other]), child(8102, 30), other]).entry;
+  assert.deepEqual(split.payments.map(p => p.amount), [30], 'the utility keeps only its own child, not the parent\'s 90');
   return { september: both.september };
 }
 

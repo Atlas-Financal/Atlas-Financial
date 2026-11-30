@@ -69,7 +69,45 @@ eq([missing.status, missing.reason, missing.payments], ['unavailable', 'duplicat
 const extra = sheet([PARENT, ...KIDS, child(8105, 10)]);
 eq([extra.status, extra.reason], ['unavailable', 'duplicate-record'], 'a child the parent does not list');
 
-console.log('4. Another month\'s plain payment beside the group still counts');
+console.log('4. A reconciled group whose levels do not name the same one bill keeps each child\'s own evidence (review blocker 1)');
+{
+  // Two bills, each identified by its own payee on chequing-a.
+  const BILLS = [
+    { id: 'utility', label: 'Invented utility', amount: 90, frequency: 'monthly', day: 15, confidence: 'confirmed', payee: 'Invented utility' },
+    { id: 'phone', label: 'Invented phone', amount: 60, frequency: 'monthly', day: 15, confidence: 'confirmed', payee: 'Invented phone co' },
+  ];
+  const two = rows => {
+    const w = H.baseWorld();
+    w.bills = BILLS; w.transactions = []; w.amountHistory = { transactions: rows };
+    const r = H.dataOf(w);
+    if (r.error) throw r.error;
+    const of = id => { const e = r.data.liveOverlay.billPaymentHistory.bills.find(b => b.billId === id); return [e.status, e.payments.map(p => p.amount)]; };
+    return { utility: of('utility'), phone: of('phone') };
+  };
+  const kidOf = (id, amount, payee, account = 'chequing-a') => ({ ...H.lm({ id, date: DATE, amount, account, payee, category: 'Utilities' }),
+    group_parent_id: 8301 });
+  const groupOf = (amount, payee, kids, sameAccount) => ({ ...H.lm({ id: 8301, date: DATE, amount, account: 'chequing-a', payee, category: 'Utilities' }),
+    is_group_parent: true, plaid_account_id: null, manual_account_id: null,
+    children: kids.map(k => ({ id: k.id, plaid_account_id: sameAccount ? ACCOUNT.plaid_account_id : k.plaid_account_id ?? null,
+      manual_account_id: sameAccount ? ACCOUNT.manual_account_id ?? null : k.manual_account_id ?? null, group_parent_id: 8301 })) });
+  // Same account: the parent carries the utility's name, its children pay the utility (30) and the phone (60).
+  const mixed = [kidOf(8302, 30, 'Invented utility'), kidOf(8303, 60, 'Invented phone co')];
+  eq(two([groupOf(90, 'Invented utility', mixed, true), ...mixed]), { utility: ['complete', [30]], phone: ['complete', [60]] },
+    'children paying two bills: the utility keeps its 30 and the phone its 60; the parent\'s 90 is not handed to one bill');
+  // Cross-account: one child on chequing-a pays the utility, the other is on savings; the parent has no account of its own.
+  const cross = [kidOf(8302, 30, 'Invented utility'), kidOf(8303, 60, 'Invented transfer', 'savings')];
+  eq(two([groupOf(90, 'Invented utility', cross, false), ...cross]).utility, ['complete', [30]],
+    'a cross-account group: the utility keeps its child\'s 30, never "No payment identified"');
+}
+
+console.log('5. An unreadable child amount never passes the reconciliation as zero (review blocker 2)');
+{
+  const unreadable = { ...child(8103, 60), amount: 'invented-unreadable' };
+  const r = sheet([parentOf(8101, 90, [child(8102, 90), unreadable]), child(8102, 90), unreadable]);
+  eq([r.status, r.reason, r.payments], ['unavailable', 'duplicate-record', []], 'the history is withheld, not a complete $90');
+}
+
+console.log('6. Another month\'s plain payment beside the group still counts');
 const beside = sheet([PARENT, ...KIDS, { ...row(8201, 90), date: '2026-08-15' }]);
 eq(beside.payments, [90, 90], 'Aug $90 and the Sep group once');
 
