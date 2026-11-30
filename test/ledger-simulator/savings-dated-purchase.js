@@ -1,7 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
+const path = require('node:path');
 const H = require('../acceptance/harness');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
@@ -144,11 +146,36 @@ function observe(w, payload) {
   const { data } = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload,
     accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
   assert.equal(data.liveOverlay.applied, true);
+  return publishedFigures(data);
+}
+
+function publishedFigures(data) {
   const asOf = F.budgetAsOf(data);
   const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
   const period = advice.payPeriodViews.find(row => row.role === 'active');
   const goal = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice }).rows.find(row => row.key === 'commitment:' + goalId);
   return { data, period, cost: goal.commitmentCost };
+}
+
+async function proveOlderDatedView(w) {
+  const { payload } = await acquire(w, [], false, '2026-10-16T18:00:00.000Z');
+  const identity = path.join(H.ROOT, 'docs', 'connectivity', 'transaction-identity.json');
+  const read = fs.readFileSync;
+  fs.readFileSync = (file, ...args) => typeof file === 'string' && path.resolve(file) === identity
+    ? JSON.stringify(H.identityOf(w)) : read.call(fs, file, ...args);
+  try {
+    let observation;
+    const data = await Live.applyForServer(H.canonicalOf(w, H.planOf(w)), {
+      ATLAS_LIVE_OVERLAY: 'live',
+      ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...H.accountMapOf(w), scope: 'live' }),
+    }, { evidence: { schema: ObservationMemory.SCHEMA, payload: ObservationMemory.sourceInputs(payload) },
+      onObservation: row => { observation = row; } });
+    assert.deepEqual([observation.qualified, observation.evidenceDayView, data.meta.asOf],
+      [false, true, '2026-10-14'], 'the two-day-old reading is a historical view');
+    const tally = publishedFigures(data).cost.taggedSpend;
+    assert.deepEqual([tally.status, tally.amount, tally.recon.map(row => row.pending)],
+      ['known', 200, [true, false]], 'the Oct 16 list cannot retire an authorization in the historical Oct 14 view');
+  } finally { fs.readFileSync = read; }
 }
 
 function assertFigures(result, scenario) {
@@ -235,6 +262,7 @@ async function proveSavingsDatedPurchase({ served = false } = {}) {
     } finally { await p.close(); }
   }
   const w = world([pending, posted]);
+  await proveOlderDatedView(w);
   const { payload } = await acquire(w, [], true);
   assert.ok(payload.transactions.every(row => !Object.hasOwn(row, 'atlasPendingAbsentAt')),
     'a truncated pending query supplies no proof of absence');
