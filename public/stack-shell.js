@@ -126,7 +126,7 @@ try {
       ? String(b.getUTCDate()) : rangeDate.format(b));
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
-  const state = { ready: false, data: null, periods: null, recommendation: null, selectedPeriodKey: null };
+  const state = { ready: false, data: null, periods: null, recommendation: null, selectedPeriodKey: null, savedBudgetClose: null };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -390,8 +390,13 @@ try {
   }
   function drawAll(refreshCashEvidence) {
     const el = mount();
-    el.querySelector('[data-stack-updated]').textContent = lastUpdated(state.data);
-    if (refreshCashEvidence) drawCashEvidence(el);
+    const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
+    el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
+    const cashControls = el.querySelector('[data-stack-cash-info]');
+    const restoreCash = cashControls.hidden && !saved;
+    cashControls.hidden = !!saved;
+    if (saved) el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
+    else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
     timeline.innerHTML = timelineHtml();
@@ -402,6 +407,10 @@ try {
       const container = el.querySelector(`[data-stack-block="${name}"]`);
       const renderFn = renderers.get(name);
       if (!container || !renderFn) continue;
+      if (saved) {
+        container.innerHTML = name === 'waterfall' ? savedBudgetCloseHtml(saved) : '';
+        continue;
+      }
       try { renderFn(container, ctx); } catch (error) {
         container.innerHTML = '';
         if (typeof console !== 'undefined') console.error('stack block ' + name + ' failed', error);
@@ -668,10 +677,13 @@ try {
       }));
     if (computeTimer) AtlasClientTiming.computeEnd(computeTimer);
     state.recommendation = withholdUnavailableHistory(state.recommendation);
+    state.savedBudgetClose = settlement.kind === 'unavailable' ? null
+      : Forecast.savedBudgetCloseDisplay(d, state.recommendation);
     const list = views();
     if (!list.some(v => keyOf(v) === state.selectedPeriodKey)) {
       const active = list.find(v => v.role === 'active');
-      state.selectedPeriodKey = active ? keyOf(active) : list.length ? keyOf(list[0]) : null;
+      const initial = state.savedBudgetClose || active || list[0];
+      state.selectedPeriodKey = initial ? keyOf(initial) : null;
     }
     state.ready = true;
   }
