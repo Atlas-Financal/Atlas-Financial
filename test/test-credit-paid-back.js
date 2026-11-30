@@ -19,7 +19,7 @@
  *
  * Invented data only; every expected figure is worked by hand. `node test/test-credit-paid-back.js`
  */
-const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER, PAGE_PUBLICATION_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -343,8 +343,8 @@ const PAYER_100 = { amount: 100, trust: 'calculated', reasons: [] };
 
 console.log('3. Mutants: each must fail a check above');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource();
+  const { readForecastPagePublicationSource } = require('./lib/engine-source');
+  const src = readForecastPagePublicationSource();
   // The removed row restored on the page (main's waterfall row, read from main's breakdown): section 2 rejects it.
   const wsrcRow = read('public/stack-waterfall.js');
   const rowBack = wsrcRow.replace('    return caption + cards;',
@@ -354,7 +354,7 @@ console.log('3. Mutants: each must fail a check above');
   ok(/Already counted above/.test(text(rb.wf)), 'MUTANT: the "Already counted above" row restored is printed, which section 2 rejects');
   // The removed figure restored in Forecast's breakdown: the shape checks above reject it.
   const figBack = src.replace('    return { basis, rows, stillToPayBack, total: totalCents / 100, trust };', '    return { basis, rows, alreadyCounted: { amount: 0, trust }, stillToPayBack, total: totalCents / 100, trust };');
-  ok(figBack !== src && Object.hasOwn(engine(file => (file === 'public/forecast.js' ? figBack : read(file))).stackCreditBreakdown(entry, BILLS), 'alreadyCounted'),
+  ok(figBack !== src && Object.hasOwn(engine(file => (file === 'public/' + PAGE_PUBLICATION_SCRIPT ? figBack : read(file))).stackCreditBreakdown(entry, BILLS), 'alreadyCounted'),
     'MUTANT: the "Already counted above" figure restored in the breakdown is published, which proof 2 rejects');
   const cp2 = read('public/forecast-card-period.js');
   const payerRead = 'paidTowardOf(card, published(card.id))';

@@ -20,7 +20,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const Module = require('module');
 const F = require('../public/forecast.js');
 const H = require('./acceptance/harness.js');
 const fx = require('./fixtures/budget-surface-data');
@@ -35,23 +34,17 @@ const ok = (cond, label, detail = '') => {
 const cents = v => Math.round(v * 100);
 // The evidence the paid check shows, written out here (not read from Forecast): #1465 and #1497.
 const PAID_EVIDENCE = new Set(['posted-equal', 'posted-verified']);
-const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { readForecastSource } = require('./lib/engine-source');
-const SOURCE = readForecastSource(FILE).replace(/\r\n/g, '\n');
+const {
+  readForecastPageProbe,
+  compileForecastPageProbe,
+  replaceForecastPageProbeSource: replaceOnce,
+  exposeForecastPageProbe,
+} = require('./lib/engine-source');
+const SOURCE = Object.fromEntries(Object.entries(readForecastPageProbe())
+  .map(([key, source]) => [key, source.replace(/\r\n/g, '\n')]));
 const EXPORT = "  if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;";
-const replaceOnce = (text, from, to, label) => {
-  const parts = text.split(from);
-  if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
-  return parts.join(to);
-};
 let compiled = 0;
-function compile(text) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(text, FILE.replace(/\.js$/, '-bills-paid-' + (++compiled) + '.js'));
-  return mod.exports;
-}
+const compile = sources => compileForecastPageProbe(sources, module, 'bills-paid-' + (++compiled));
 
 // The cards as the Stack shell loads them (its trust rule and its one bar ratio).
 const shellBox = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
@@ -213,7 +206,7 @@ console.log('3. Every invented figures input: paid is the checked Bills rows, or
 
 // ---- 4. The trust rules, on hand-built periods ----
 console.log('4. Trust rules on hand-built periods');
-const exposed = compile(replaceOnce(SOURCE, EXPORT, '  Forecast.__billsPaid = stackBillsPaid;\n' + EXPORT, 'expose'));
+const exposed = compile(replaceOnce(exposeForecastPageProbe(SOURCE, 'stackBillsPaid'), EXPORT, '  Forecast.__billsPaid = stackBillsPaid;\n' + EXPORT, 'expose'));
 const row = (id, amount, paid, trust) => ({ id, stackBillPart: 'other', stackBillAmount: amount, stackBillPaid: paid,
   ...(trust === undefined ? {} : { stackBillAmountTrust: trust }) });
 const READ = { role: 'current', coverage: { complete: true } };
@@ -272,11 +265,11 @@ console.log('5. Mutants');
   const d = fx.served({ mortgageObligation: true });
   const mv = anyPart.recommend(d.plan, d.meta.asOf, { ...d.liveOverlay, debts: d.debts }).payPeriodViews.find(p => p.timelineRole === 'current');
   ok(mv.stackSummary.bills.paid !== 0, 'counting the mortgage or a card minimum in Bills paid is caught', JSON.stringify(mv.stackSummary.bills));
-  const fixed = compile(replaceOnce(replaceOnce(SOURCE, EXPORT, '  Forecast.__billsPaid = stackBillsPaid;\n' + EXPORT, 'expose'),
+  const fixed = compile(replaceOnce(replaceOnce(exposeForecastPageProbe(SOURCE, 'stackBillsPaid'), EXPORT, '  Forecast.__billsPaid = stackBillsPaid;\n' + EXPORT, 'expose'),
     "    Object.assign(bills, { paid: cents / 100, paidTrust });", "    Object.assign(bills, { paid: cents / 100, paidTrust: 'calculated' });", 'fixed trust'));
   ok(runPaid(fixed, [row('a', 30, true, 'calculated'), row('b', 20, true, 'estimated')]).paidTrust === 'calculated', 'a fixed calculated trust is caught (an estimated paid row reads calculated)');
   const NONE_TRUST = "      ? row.stackBillAmountTrust : worst, 'calculated') : bills.trust;";
-  const noneCalc = compile(replaceOnce(replaceOnce(SOURCE, EXPORT, '  Forecast.__billsPaid = stackBillsPaid;\n' + EXPORT, 'expose'),
+  const noneCalc = compile(replaceOnce(replaceOnce(exposeForecastPageProbe(SOURCE, 'stackBillsPaid'), EXPORT, '  Forecast.__billsPaid = stackBillsPaid;\n' + EXPORT, 'expose'),
     NONE_TRUST, "      ? row.stackBillAmountTrust : worst, 'calculated') : 'calculated';", 'none calculated'));
   ok(runPaid(noneCalc, [row('a', 30, false, 'estimated')], { other: 30, trust: 'estimated' }).paidTrust === 'calculated',
     'a nothing-paid zero fixed at calculated is caught (an estimated split reads calculated)');

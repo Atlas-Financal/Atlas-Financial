@@ -1,0 +1,764 @@
+'use strict';
+/* Forecast page publications, using the shared helpers supplied by Forecast. */
+(function (root, factory) {
+  if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
+  else root.ForecastPagePublication = factory;
+})(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
+    BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
+    billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
+    periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
+    roundCent, savingsDate,
+}) {
+  // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
+  // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
+  // home of each pay period's `stackSummary`: it runs on the exported result
+  // after every withholding pass, so each key is read from the period's final
+  // published figures and can never disagree with them. Each key has its own
+  // builder (income, bills and surplus here; the cards key of the same build
+  // adds its builder beside them). The plan, as-of and options are passed for
+  // a builder that needs them.
+  // OD-045 for the Credit rows (BUILD 7 amendment, #1611 7176284777; lead dispositions and review on #1671). A held card line
+  // from an earlier reading of the same household, context and period stands in for the current one only when the two are
+  // the same reading in every figure the current one still knows:
+  //   * the held line's target, Paid back and Still to pay back are all known;
+  //   * the current minimum equals the held one (a changed minimum never shows a stale minimum or minimum tick);
+  //   * nothing current contradicts the paying side: no unidentified return or destination conflict among the unconfirmed
+  //     payments, and no reversal, conflict, unreadable, duplicate or uninspected row in the card's Paid back or Still to pay
+  //     back reasons (these withhold the current figures and must not be papered over by an older reading);
+  //   * the charges side: withheld now (#1669's thin card feed, where a known current Paid back keeps #1669's rule of one
+  //     coherent dated reading, and a withheld one must be the payer gap alone), or unchanged in charges and target while
+  //     the paid side is withheld for the payer gap alone.
+  // heldCardLineCoversPayerGap is the payer-gap case the memory uses to keep the held line instead of letting the gap
+  // reading evict it; heldCardLineStandsIn is the whole rule publishStackSummary applies before showing it, estimated.
+  const PAYER_COVERAGE_GAPS = new Set(['paying-side-coverage-incomplete', 'paying-account-not-observed']);
+  const heldCents = figure => (figure && Number.isFinite(figure.amount) ? Math.round(figure.amount * 100) : null);
+  function payerGapOnly(paid) {
+    return !!paid && paid.amount === null && Array.isArray(paid.reasons)
+      && paid.reasons.some(reason => PAYER_COVERAGE_GAPS.has(reason))
+      && paid.reasons.every(reason => reason === 'paid-unavailable' || PAYER_COVERAGE_GAPS.has(reason));
+  }
+  function heldLineComplete(line, held) {
+    return !!held && [held.target, held.stillToPayBack, held.paidBack].every(figure => heldCents(figure) !== null)
+      && heldCents(line && line.minimum) === heldCents(held.minimum);
+  }
+  function heldCardLineCoversPayerGap(line, held) {
+    return heldLineComplete(line, held) && payerGapOnly(line && line.paidBack)
+      && heldCents(line.spent) !== null && heldCents(line.spent) === heldCents(held.spent)
+      && heldCents(line.target) !== null && heldCents(line.target) === heldCents(held.target);
+  }
+  const PAYING_SIDE_CONTRADICTIONS = new Set(['payment-direction-unresolved', 'card-payment-destination-conflict',
+    'paying-side-evidence-unconfirmed', 'duplicate-identity', 'transaction-date-unqualified', 'transaction-amount-unqualified',
+    'paying-side-rows-uninspected']);
+  function heldCardLineStandsIn(line, held, unconfirmedPayments) {
+    if (!heldLineComplete(line, held)) return false;
+    const reasons = [].concat((line.paidBack && line.paidBack.reasons) || [], (line.stillToPayBack && line.stillToPayBack.reasons) || []);
+    if (reasons.some(reason => PAYING_SIDE_CONTRADICTIONS.has(reason))
+      || (unconfirmedPayments || []).some(payment => payment && (payment.amount < 0 || payment.reason === 'card-payment-destination-conflict'))) return false;
+    if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);
+    return heldCents(line.paidBack) !== null || payerGapOnly(line.paidBack);
+  }
+  function estimateStackCredit(node) {
+    if (Array.isArray(node)) return node.map(estimateStackCredit);
+    if (!node || typeof node !== 'object') return node;
+    return Object.fromEntries(Object.entries(node).map(([k, v]) => [k,
+      /trust$/i.test(k) && (v === 'calculated' || v === 'verified') ? 'estimated' : estimateStackCredit(v)]));
+  }
+
+  function publishStackSummary(result, plan, asOf, opts) {
+    for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
+      if (!view || typeof view !== 'object') continue;
+      const bills = stackBills(view);
+      publishStackBillParts(view, bills);
+      stackBillsPaid(view, bills);
+      // The view's one card-target publication (desk ruling (E)): built in the period loop; a view composed after it (a
+      // saved close) gets its lines here, from its own bills split, for display only (its remainder is the saved one).
+      if (!periodCardCreditByPeriod.has(view) && opts && view.start && view.end && view.operatingPlanUnavailable !== true) {
+        const own = periodCardCredit(plan, opts.debts, asOf, { start: view.start, end: view.end }, opts,
+          bills && Array.isArray(bills.cardMinimums) ? bills.cardMinimums : null, bills && bills.trust, null);
+        if (own) periodCardCreditByPeriod.set(view, { credit: own.credit, displayOnly: true });
+      }
+      let cardCredit = periodCardCreditByPeriod.get(view) || null;
+      // A later period estimated because today's cash is unconfirmed (estimateUnconfirmedOpeningPeriod, OD-022): its card
+      // publication is capped the same way, so no figure in it reads more certain than the period allows.
+      if (cardCredit && view.currentCashUnconfirmed && view.currentCashUnconfirmed.status === 'estimated') {
+        const capTrust = t => t === 'unavailable' ? 'unavailable' : 'estimated';
+        cardCredit = { ...cardCredit, credit: estimateStackCredit(cardCredit.credit), trust: capTrust(cardCredit.trust),
+          ...(Object.hasOwn(cardCredit, 'remainderTrust') ? { remainderTrust: capTrust(cardCredit.remainderTrust) } : {}) };
+        periodCardCreditByPeriod.set(view, cardCredit);
+      }
+      let credit = cardCredit?.credit || null;
+      let creditBreakdown = stackCreditBreakdown(cardCredit, bills);
+      const activity = opts?.lastKnownCardActivity;
+      // Keep the current deduction and its trust. If the dropdown cannot
+      // publish, a retained line would disagree with its minimum-only fallback.
+      // Current and upcoming views only (basis 'targets'): a completed view's minimums breakdown (BUILD 7) never takes
+      // retained lines, as before it published none.
+      if (creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start === view.start && activity.end === view.end) {
+        credit = { ...credit, lines: credit.lines.map(line => {
+          const candidate = activity.cards.find(card => card.id === line.id);
+          // #1669's thin card feed and BUILD 7's payer gap, under one rule (heldCardLineStandsIn above).
+          const held = candidate && heldCardLineStandsIn(line, candidate, credit.unconfirmedPayments) ? candidate : null;
+          if (!held) return line;
+          const { observedAt, asOf: _asOf, ...datedLine } = held;
+          return { ...estimateStackCredit(datedLine), deduction: line.deduction, activityObservedAt: observedAt };
+        }) };
+        // The Credit head sums the lines the page shows, a retained line included (OD-052, BUILD 7).
+        credit = { ...credit, totals: { ...credit.totals, ...CardPeriodMovement.creditHeadTotals(credit.lines, credit.unconfirmedPayments) } };
+        creditBreakdown = stackCreditBreakdown(cardCredit, bills, credit);
+      }
+      // The payday assumption still serves planning. Once the active payroll is
+      // To confirm, its unverified amount cannot support the Stack waterfall.
+      const overduePayroll = view.timelineRole === 'current' && (view.income || []).some(row => row
+        && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
+        && row.depositStatus === 'to-confirm' && row.actual == null);
+      const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
+      const surplus = stackSurplus(view, bills);
+      if (overduePayroll && surplus.terms) {
+        // The waterfall also reads its independent deductions here. Keep
+        // those terms, withhold the income term and the result.
+        delete surplus.terms.income;
+        surplus.amount = null;
+        surplus.trust = 'unavailable';
+        surplus.reason = STACK_SURPLUS_UNAVAILABLE;
+      }
+      view.stackSummary = Object.assign(view.stackSummary || {},
+        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result),
+          billsAccount: stackBillsAccount(view), credit, creditBreakdown });
+    }
+    return result;
+  }
+  // Stack Savings (owner rule, Dale 2026-11-20: "Savings is stupid simple. It
+  // takes the grand total of what I have in my savings account and it funds
+  // each savings item in order. That's all there is to it."). One balance and
+  // one ordered pour, current and next period only (the same balance today);
+  // no card on any other period.
+  //   balance  savingsFunding.stock.reportedStock: the provider-reported
+  //            balances of both savings pool accounts, summed (the grand
+  //            total), as reported. Owner ruling (Dale, 2026-11-21, relayed by
+  //            the lead on #1493): "For savings, all you need is the total
+  //            amount in my savings account. That's it. ... Savings amount.
+  //            Funds. Every savings item in order." So the card takes nothing
+  //            off and adds no hold of the Savings allocator's (payments after
+  //            a balance date, an unpaid card charge for a goal, one transfer
+  //            in both balances): the allocator's own figures keep those.
+  //            Trust is its freshness: current -> calculated; dated or carried
+  //            -> estimated. Missing, unready or negative -> withheld.
+  //   order    savingsFunding.backing.items and savingsFunding.unresolved,
+  //            nearest due date first; equal dates keep the plan's order; an
+  //            item with no date comes last.
+  //   pour     each item is saved min(needed, what is left); an item whose
+  //            need or date is unpublished stops the pour (everything from it
+  //            on is withheld: the pour never skips an unknown).
+  //   rows     savingsFunding.rows, each the sum of its member items, listed
+  //            in pour order; unallocated is what is left after the last item.
+  //            Paid goals leave the pour and the rows. A group keeps its
+  //            unpaid members in their own pour order.
+  // Every figure is null when withheld, never 0; the goal names always show.
+  // A tag is never more certain than its inputs: an item's saved depends on
+  // the balance and on every need poured before it, so it carries the
+  // weakest of those (and of its own need).
+  const STACK_TRUST_RANK = { calculated: 0, estimated: 1 };
+  const isSavingsFigure = v => typeof v === 'number' && Number.isFinite(v);
+  const savingsFigureCents = v => Math.round(v * 100);
+  const stackWeakerTrust = (a, b) => a === 'unavailable' || b === 'unavailable' ? 'unavailable'
+    : STACK_TRUST_RANK[b] > STACK_TRUST_RANK[a] ? b : a;
+  function stackSavingsBalance(funding) {
+    const stock = funding && funding.stock && funding.stock.reportedStock;
+    if (!stock || typeof stock !== 'object') return { cents: null, trust: 'unavailable', reason: 'balance-unavailable' };
+    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };
+    if (stock.status !== 'ready' || !isSavingsFigure(stock.amount) || !Object.hasOwn(fresh, stock.freshness))
+      return { cents: null, trust: 'unavailable', reason: 'balance-unavailable' };
+    const cents = savingsFigureCents(stock.amount);
+    if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, trust: 'unavailable', reason: 'balance-negative' };
+    return { cents, trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness };
+  }
+  function stackSavings(view, result) {
+    const role = view.timelineRole;
+    if (role !== 'current' && role !== 'next') return null;
+    const funding = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    // Owner rule (Dale, 2026-11-21) with the lead's ruling on its money
+    // (#1505, ATLAS REVIEWER 7056773000): an item leaves the card from the
+    // pay period that contains its date, but leaving the list does not hand
+    // its money onward. While it can still be unpaid it keeps its nearest-
+    // first share of the balance, hidden: in the period that holds its date,
+    // and in the next period's card too, because that card pours the same
+    // balance of today. Only an item dated before the current period is gone
+    // from the pour, because by then the balance reflects the spend. An item
+    // with no date stays on the card.
+    const current = role === 'current' ? view
+      : (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : []).find(v => v && v.timelineRole === 'current');
+    const periodEnd = typeof view.end === 'string' ? view.end : null;
+    const pourStart = current && typeof current.start === 'string' ? current.start : null;
+    const bounded = periodEnd !== null && pourStart !== null;
+    const fundingItems = [...(funding && funding.backing && Array.isArray(funding.backing.items) ? funding.backing.items : []),
+      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])];
+    // Settlement-paid goals may still have a backing item, including inside
+    // a partly paid group. Owner-confirmed goals may have only a paid row.
+    const paidKeys = new Set(fundingItems.filter(item => item?.paymentStatus === 'paid').map(item => item.key));
+    const allItems = fundingItems.filter(item => item?.paymentStatus !== 'paid');
+    const dated = item => item && typeof item.key === 'string' && typeof item.date === 'string';
+    const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
+    const hidden = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !gone.has(item.key) && item.date <= periodEnd).map(item => item.key));
+    const items = allItems.filter(item => !(item && gone.has(item.key)));
+    const allRows = (funding && Array.isArray(funding.rows) ? funding.rows : [])
+      .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
+      .map(row => paidKeys.size && Array.isArray(row.members)
+        ? { ...row, members: row.members.filter(key => !paidKeys.has(key)) } : row);
+    const balance = !bounded ? { cents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding);
+    const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason, ...(gone.size || hidden.size ? ['items-due-this-period-left'] : [])];
+    // The unpaid rows must name every unpaid item exactly once. Check before
+    // removing members by date, so a hidden mismatch still withholds figures.
+    const members = allRows.flatMap(row => Array.isArray(row.members) ? row.members : [null]);
+    const keys = allItems.map(item => item && item.key);
+    const coherent = members.length === keys.length && new Set(members).size === members.length
+      && keys.every(key => typeof key === 'string' && members.includes(key));
+    if (!coherent) reasons.push('rows-items-mismatch');
+    const rows = allRows
+      .map(row => !Array.isArray(row.members) ? row : { ...row, members: row.members.filter(key => !gone.has(key) && !hidden.has(key)) })
+      .filter(row => !Array.isArray(row.members) || row.members.length > 0);
+    const order = items.map((item, rank) => ({ item, rank }))
+      .sort((a, b) => {
+        const da = a.item && typeof a.item.date === 'string' ? a.item.date : '\uffff';
+        const db = b.item && typeof b.item.date === 'string' ? b.item.date : '\uffff';
+        return da < db ? -1 : da > db ? 1 : a.rank - b.rank;
+      });
+    const poured = new Map(), position = new Map();
+    let left = coherent ? balance.cents : null, running = balance.trust;
+    for (const [i, { item }] of order.entries()) {
+      position.set(item && item.key, i);
+      const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(item.needed)
+        && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
+      if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }
+      const take = Math.min(savingsFigureCents(item.needed), left);
+      left -= take;
+      running = stackWeakerTrust(running, item.trust);
+      poured.set(item.key, { saved: take, needed: savingsFigureCents(item.needed), trust: running });
+    }
+    const out = rows.map(row => {
+      const parts = (Array.isArray(row.members) ? row.members : []).map(key => poured.get(key));
+      const known = coherent && parts.length > 0 && parts.every(Boolean);
+      const first = Math.min(...(Array.isArray(row.members) ? row.members : []).map(key => position.has(key) ? position.get(key) : Infinity));
+      return { first, item: { id: row.key, label: typeof row.label === 'string' ? row.label : row.key,
+        saved: known ? parts.reduce((s, p) => s + p.saved, 0) / 100 : null,
+        needed: known ? parts.reduce((s, p) => s + p.needed, 0) / 100 : null,
+        trust: known ? parts.reduce((t, p) => stackWeakerTrust(t, p.trust), balance.trust) : 'unavailable' } };
+    }).sort((a, b) => a.first - b.first).map(entry => entry.item);
+    // When the last visible row leaves this period, its unpaid members still
+    // participate in the pour. The head shows the reported balance itself.
+    const allDue = coherent && !out.length && hidden.size > 0;
+    const complete = allDue ? left !== null : out.length > 0 && out.every(item => item.saved !== null);
+    if (!out.length && !allDue) reasons.push('no-savings-items');
+    // A display-only side of the current card. Preserve the exact roster and
+    // denominator of the pour, and keep owner-paid details out of that pour.
+    const details = role !== 'current' || view.capturedClose ? [] : (funding?.rows || []).flatMap(row => {
+      const visible = rows.find(item => item.key === row.key);
+      const confirmed = row.commitmentCost?.ownerConfirmation?.confirmedOn;
+      const ownerPaid = row.paymentSource === 'owner-confirmed' && row.paymentStatus === 'paid'
+        && savingsDate(confirmed) && confirmed >= pourStart && confirmed <= periodEnd;
+      if ((!visible && !ownerPaid) || (funding.rows || []).filter(item => item.key === row.key).length !== 1) return [];
+      const memberKeys = visible?.members || row.members || [];
+      const memberDetails = memberKeys.flatMap(key => {
+        const matches = fundingItems.filter(item => item.key === key);
+        if (matches.length !== 1 || !matches[0].commitmentCost?.taggedSpend) return [];
+        const { label, commitmentCost } = matches[0];
+        return [{ key, label, commitmentCost: { taggedSpend: commitmentCost.taggedSpend } }];
+      });
+      const cost = memberKeys.length === row.members?.length ? row.commitmentCost : null;
+      // #1767: every visible item opens, tagged or not; an owner-paid row still needs its tagged tally.
+      if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
+      const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
+      return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+        commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
+        memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
+    });
+    return {
+      items: out,
+      ...(details.length ? { details } : {}),
+      totals: {
+        balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
+        ...(allDue ? { balanceHeadTrust: balance.trust } : {}),
+        saved: complete ? out.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
+        needed: complete ? out.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
+        unallocated: complete && left !== null ? left / 100 : null,
+        trust: complete ? running : 'unavailable',
+        reasons,
+      },
+    };
+  }
+  const isStackFigure = v => typeof v === 'number' && Number.isFinite(v);
+  const stackCents = v => Math.round(v * 100);
+  const STACK_BILLS_UNAVAILABLE = 'The bills split is unavailable: this period\'s bill total is withheld.';
+  const STACK_BILLS_UNSPLIT = 'The bills split is unavailable: this period\'s bill total has no split from this calculation (a saved close keeps its total, not the split).';
+  // The period's published bill total split into mortgage, card minimums and
+  // other bills (periodAssignedBillParts). Published only while the period's
+  // final periodBillLoad is a number and the split still sums to it to the
+  // cent; otherwise every part is null. A period rebuilt from a saved close
+  // carries its saved total but no split, so its split (and the surplus) is
+  // withheld, never re-derived from today's rows. Trust is the bill total's own.
+  // The parts are destructured, not read with a dot: test-invariants finds
+  // a data.json key's reader by that text, and the plan's top-level `mortgage`
+  // key has none.
+  // Each bill row's place in that split, so a page groups rows by Forecast's
+  // own membership and prints the amount the split counted, with no rule of
+  // its own (one owner: stackBillPartOf, via periodAssignedBillParts). Set on
+  // exactly the rows the split counts, and only while the split is published
+  // and every counted row is one of this view's own published rows; otherwise
+  // no row carries a mark (a page lists nothing rather than guess). Presentation
+  // only: no figure reads it, and the save boundary drops it.
+  //   stackBillPart    'mortgage' | 'cardMinimum' | 'other'
+  //   stackBillAmount  the amount that row adds to its part (billAssignedAmount,
+  //                    or a scheduled fee's periodCost), to the cent
+  //   stackBillDebtId  a card minimum's credit line (stackSummary.bills.cardMinimums[].debtId)
+  //   stackBillPaymentEvidence  what the ledger shows for this occurrence's
+  //                    payment: 'posted-equal' (a posted payment of exactly the
+  //                    planned and counted amount), 'posted-differs' (a posted payment of
+  //                    another amount: the plan stands until Grok Bot verifies
+  //                    it, owner Dale 2026-11-20), 'pending' (seen paid, its
+  //                    amount not posted), 'posted-verified' (a posted payment Grok
+  //                    Bot verified with a "bill verified" note, counted at its own
+  //                    amount) or 'none'. A page shows the paid check only for
+  //                    'posted-equal' or 'posted-verified' (owner, Dale, on #1465 7046237901).
+  //   stackBillPaid    true where the payment evidence confirms it paid
+  //                    (stackBillPaidEvidence): the page's paid check, and
+  //                    the rows stackSummary.bills.paid sums
+  //   stackBillAmountTrust  the counted amount's own trust: the posted payment's
+  //                    for 'posted-equal', otherwise the plan's (billScheduleDisplayTrust);
+  //                    absent when that has no word (never defaulted to calculated)
+  const STACK_BILL_MARKS = ['stackBillPart', 'stackBillAmount', 'stackBillDebtId', 'stackBillPaymentEvidence', 'stackBillAmountTrust', 'stackBillPaid'];
+  // The planned amount, to the cent (the plan billAssignedAmount starts from), or null.
+  function stackBillPlannedCents(row) {
+    const plan = row.planned != null && isFinite(Number(row.planned)) ? row.planned
+      : row.amount != null && isFinite(Number(row.amount)) ? row.amount : null;
+    return plan == null ? null : Math.round(Math.abs(Number(plan)) * 100);
+  }
+  // 'posted-equal' needs the posted payment to equal the PLANNED amount and the counted one (owner, Dale
+  // 2026-11-20 on #1465, 7046237901): an overpayment the count already took up is still 'posted-differs'.
+  function stackBillPaymentEvidence(row, cents) {
+    if (row.displayAmountBasis === 'posted-actual' && typeof row.actual === 'number' && Number.isFinite(row.actual)) {
+      const posted = Math.round(Math.abs(row.actual) * 100);
+      // Verified by Grok Bot's note: the counted amount is the posted payment (billAssignedAmount), so the check
+      // stands beside what was paid. Any disagreement with the count withholds the check rather than guess.
+      if (row.billPaymentVerified === true) return posted === cents ? 'posted-verified' : 'posted-differs';
+      return posted === cents && posted === stackBillPlannedCents(row) ? 'posted-equal' : 'posted-differs';
+    }
+    // A pending payment that carries the bill-paid tie (billPaymentPendingTie): paid, marked pending, estimated at most.
+    if (row.billPaymentPendingTie === true) return 'pending-tied';
+    return billPaidState(row) === 'paid' ? 'pending' : 'none';
+  }
+  // The one rule for "confirmed paid" (owner, Dale, on #1465 7046237901; lead, 2026-11-20): the counted
+  // amount's trust below, the page's paid check (stackBillPaid) and stackSummary.bills.paid all read it,
+  // so paid is the sum of the checked rows by construction.
+  function stackBillPaidEvidence(evidence) {
+    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied';
+  }
+  function publishStackBillParts(view, bills) {
+    const rows = Array.isArray(view.bills) ? view.bills : [];
+    for (const row of rows) if (row && typeof row === 'object') for (const key of STACK_BILL_MARKS) delete row[key];
+    const parts = periodBillLoadPartsByPeriod.get(view);
+    if (!bills || bills.trust === 'unavailable' || !parts || !Array.isArray(parts.rows)) return;
+    const own = new Set(rows);
+    if (!parts.rows.every(mark => own.has(mark.row))) return;
+    for (const mark of parts.rows) {
+      mark.row.stackBillPart = mark.part;
+      mark.row.stackBillAmount = mark.cents / 100;
+      if (mark.part === 'cardMinimum') mark.row.stackBillDebtId = mark.debtId;
+      const evidence = stackBillPaymentEvidence(mark.row, mark.cents);
+      mark.row.stackBillPaymentEvidence = evidence;
+      mark.row.stackBillPaid = stackBillPaidEvidence(evidence);
+      // A tied pending payment is never more certain than estimated, nor than the plan it is counted at.
+      const plan = billScheduleDisplayTrust(mark.row);
+      const trust = evidence === 'pending-tied' ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
+        : stackBillPaidEvidence(evidence) ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
+      // Never more certain than the row's own word: no word stays no word.
+      if (trust != null) mark.row.stackBillAmountTrust = trust;
+    }
+  }
+  // Dale, 2026-11-20: "bills needs the paid/owed". stackSummary.bills.paid is
+  // the Bills part ('other': no mortgage, no card minimums) that the payment
+  // evidence confirms paid: the sum of the counted amounts of exactly the rows
+  // the page checks (stackBillPaid), in cents. Trust (lead ruling, 2026-11-20):
+  //   - the split unpublished, or its rows unmarked: paid null, 'unavailable';
+  //   - incomplete period coverage outside a later period: keep the positive
+  //     sum of checked rows, estimated (OD-045). Withhold an unread or unknown
+  //     zero (ATLAS REVIEWER 2, 7053664784);
+  //   - no Bills row confirmed paid: 0 with the split's own trust ('estimated'
+  //     in an estimated later period, never more certain than the split);
+  //   - otherwise the weakest of the paid rows' own amount trust; a paid row
+  //     with no trust word withholds paid, never defaulted to calculated.
+  // Only payments marked paid by stackBillPaidEvidence enter the sum and trust.
+  const STACK_BILLS_PAID_UNAVAILABLE = 'The Bills paid figure is unavailable: this period\'s bills split, or a paid row\'s trust, is not published.';
+  const STACK_BILLS_PAID_UNREAD = 'The Bills paid figure is unavailable: this period\'s posted transaction evidence is not complete.';
+  function stackBillsPaid(view, bills) {
+    if (!bills || typeof bills !== 'object') return;
+    const withhold = () => Object.assign(bills, { paid: null, paidTrust: 'unavailable', paidReason: STACK_BILLS_PAID_UNAVAILABLE });
+    const rows = (Array.isArray(view.bills) ? view.bills : []).filter(row => row && row.stackBillPart === 'other');
+    if (bills.trust === 'unavailable' || !isStackFigure(bills.other)
+        || rows.some(row => !isStackFigure(row.stackBillAmount) || typeof row.stackBillPaid !== 'boolean')
+        // The marked rows must be the whole Bills part: unmarked rows are unknown, never paid 0.
+        || rows.reduce((sum, row) => sum + stackCents(row.stackBillAmount), 0) !== stackCents(bills.other)) return withhold();
+    const paid = rows.filter(row => row.stackBillPaid);
+    const cents = paid.reduce((sum, row) => sum + stackCents(row.stackBillAmount), 0);
+    // Complete coverage establishes a zero. Partial coverage only establishes
+    // what the checked rows show. A later period's zero stands without evidence.
+    const progress = view.budgetProgress;
+    const incomplete = progress?.role !== 'future' && progress?.coverage?.complete !== true;
+    if (!progress || typeof progress !== 'object' || (incomplete
+        && (!progress.coverage || progress.coverage.status === 'absent' || cents === 0))) {
+      return Object.assign(bills, { paid: null, paidTrust: 'unavailable', paidReason: STACK_BILLS_PAID_UNREAD });
+    }
+    if (paid.some(row => !Object.hasOwn(STACK_TRUST_RANK, row.stackBillAmountTrust))) return withhold();
+    // Nothing paid is a zero only as sure as the split it reads: an estimated (later) period's zero is estimated.
+    if (!paid.length && !Object.hasOwn(STACK_TRUST_RANK, bills.trust)) return withhold();
+    const trust = paid.length ? paid.reduce((worst, row) => STACK_TRUST_RANK[row.stackBillAmountTrust] > STACK_TRUST_RANK[worst]
+      ? row.stackBillAmountTrust : worst, 'calculated') : bills.trust;
+    const paidTrust = incomplete ? 'estimated' : trust;
+    Object.assign(bills, { paid: cents / 100, paidTrust });
+  }
+  function stackBills(view) {
+    const parts = periodBillLoadPartsByPeriod.get(view);
+    const total = view.periodBillLoad;
+    const { mortgage, cardMinimums, other } = parts || {};
+    const sums = parts && isStackFigure(total) && view.operatingPlanUnavailable !== true
+      && stackCents(mortgage) + cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0)
+        + stackCents(other) === stackCents(total);
+    if (!sums) return { mortgage: null, cardMinimums: null, other: null, trust: 'unavailable',
+      reason: !parts && isStackFigure(total) && view.operatingPlanUnavailable !== true ? STACK_BILLS_UNSPLIT : STACK_BILLS_UNAVAILABLE };
+    return {
+      mortgage,
+      cardMinimums: cardMinimums.map(card => ({ debtId: card.debtId, amount: card.amount })),
+      other,
+      trust: view.periodBillLoadTrust || 'calculated',
+    };
+  }
+  // "Surplus after deductions": Income − Bills (other) − Budget (the Household
+  // budget hold) − Mortgage − Credit (the card minimums), less savings-item
+  // spending and qualifying unexplained posted cash debits (OD-072, #1758).
+  // The remaining held outflows and manual card payments beyond the
+  // minimum stay exclusive to Balance After Deductions. Withheld whenever
+  // any term it sums is withheld, or Balance After Deductions (whose published
+  // terms carry the item spending) is. Shape, shared with the other
+  // stackSummary keys: { amount, trust, ... }, with `reason` only when
+  // withheld (amount null, trust 'unavailable').
+  // The waterfall's Credit rows (OD-033; OD-057): each card's Still to pay back from the view's one card publication, joined
+  // by debt id, on every view that publishes card lines. total is the Credit term the Surplus takes: the targets' deduction
+  // on a current or upcoming view (desk ruling (E), basis 'targets'), the period's card minimums on a completed or saved one
+  // (its historical cash deduction, basis 'minimums'). stillToPayBack is the sum of the rows, withheld when any row is, so the
+  // Credit line's two figures and the rows under it come from one publication (BUILD 7). displayCredit is the publication the
+  // page shows (#1669: a current view's retained card lines); total stays on the view's own observation.
+  function stackCreditBreakdown(entry, bills, displayCredit = entry?.credit) {
+    if (!entry || !entry.credit) return null;
+    const minimums = bills && Array.isArray(bills.cardMinimums) ? bills.cardMinimums : null;
+    let basis, totalCents;
+    if (entry.adjusts) {
+      if (!Number.isSafeInteger(entry.creditCents)) return null;
+      basis = 'targets';
+      totalCents = entry.creditCents;
+    } else {
+      if (!minimums || !minimums.every(card => isStackFigure(card && card.amount))) return null;
+      basis = 'minimums';
+      totalCents = minimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
+    }
+    const lines = displayCredit.lines;
+    const lineIds = new Set(lines.map(line => String(line.id)));
+    const rows = [];
+    for (const line of lines) {
+      const still = line.stillToPayBack || { amount: null, trust: 'unavailable' };
+      // Open targets with an unpublished remainder get a dash in the dropdown.
+      if (CardPeriodMovement.hasOpenCreditTarget(line)) rows.push({ debtId: line.id, amount: still.amount, trust: still.trust });
+    }
+    for (const card of (minimums || [])) if (!lineIds.has(String(card.debtId)) && stackCents(card.amount) > 0) {
+      rows.push({ debtId: card.debtId, amount: card.amount, trust: bills.trust || 'calculated' });
+    }
+    const RANK = { calculated: 0, estimated: 1, unavailable: 2 };
+    // An unrecognised trust word is the weakest there is ('unavailable'), never published as itself.
+    const worst = words => words.map(t => (Object.hasOwn(RANK, t) ? t : 'unavailable'))
+      .reduce((w, t) => (RANK[t] > RANK[w] ? t : w), 'calculated');
+    const trust = worst([(bills && bills.trust) || 'calculated', basis === 'targets' ? entry.trust || 'calculated' : 'calculated']);
+    const heldRow = rows.some(row => !isStackFigure(row.amount));
+    // Its trust follows the evidence: no more certain than its rows, the Credit term's own, or any shown line's target (a line
+    // left out at a $0 target contributes that zero, so an estimated zero from unobserved charges stays estimated, on a
+    // completed or saved view as on a current one).
+    const evidence = rows.map(row => row.trust).concat(trust, lines.map(line => (line.target && line.target.trust) || 'unavailable'));
+    const stillToPayBack = heldRow ? { amount: null, trust: 'unavailable' }
+      : { amount: rows.reduce((sum, row) => sum + stackCents(row.amount), 0) / 100, trust: worst(evidence) };
+    return { basis, rows, stillToPayBack, total: totalCents / 100, trust };
+  }
+  const STACK_SURPLUS_UNAVAILABLE = 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.';
+  function stackSurplus(view, bills) {
+    const projected = view.evidenceState === 'projected';
+    const terms = view.predictedEndingBalanceTerms;
+    const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
+    const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
+    const { mortgage, cardMinimums, other } = bills || {};
+    const known = isStackFigure(view.incomeTotal) && isStackFigure(view.budgetHold)
+      && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
+      && isStackFigure(view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
+      && !!terms && view.operatingPlanUnavailable !== true;
+    if (!known) {
+      return { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
+    }
+    // Credit uses the same deduction as Balance After Deductions when the
+    // period uses card targets (desk ruling (E)). Other periods use minimums.
+    const own = periodCardCreditByPeriod.get(view);
+    const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
+      : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
+    const cents = stackCents(view.incomeTotal) - stackCents(other) - stackCents(view.budgetHold)
+      - stackCents(mortgage) - creditCents - stackCents(item);
+    return {
+      amount: (cents - stackCents(unexplained)) / 100,
+      terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
+        mortgage, credit: creditCents / 100,
+        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
+        ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
+      trust: view.balanceAfterDeductionsTrust || 'calculated',
+      projected,
+    };
+  }
+  // A1 (lead ruling F5): Dale's income + Amanda's income + Other income =
+  // Total income. Each line sums the same per-row contribution as incomeTotal
+  // (calendarIncomeContribution); 'named' streams count as Other. Each line
+  // carries the trust its own rows earn, by the incomeTrust rule. The lines
+  // must sum to incomeTotal to the cent; a withheld total, a row without an
+  // income class, or a split that does not sum withholds every line: never
+  // guessed, never zero.
+  const STACK_INCOME_LINE = Object.freeze({ dale: 'dale', amanda: 'amanda', other: 'other', named: 'other' });
+  // The Bills account stack card (Dale's decision recorded on #821; lead brief #1620 7181064255). Forecast's projection
+  // of the active pay period's Bills account reading and its own ledger transactions: nothing is matched or paired here
+  // (rule 17), and the page prints these fields as given.
+  //   now           the Bills reading (observedCash and its date), or null with the reason when the reading is missing,
+  //                 misaligned, has no chequing observation (billsAccountReadingByPublication), has incomplete posted
+  //                 coverage through as-of, or the current plan is untrusted (stale);
+  //   transactions  only the Bills account's own ledger transactions for the current pay period (posted debits, posted
+  //                 credits, pending rows, transfers), newest first, from the packet Forecast already holds; null when
+  //                 the packet or period coverage is unreadable.
+  const BILLS_READING_ISSUES = new Set(['bills-cash-unavailable', 'cash-observation-misaligned', 'operating-plan-unavailable',
+    'posted-window-incomplete']);
+  function stackBillsAccount(view) {
+    const pub = view && view.billsAccountPeriodBalance;
+    if (view.role !== 'active' || !pub || pub.source !== 'Forecast.billsAccountPeriodBalance'
+      || pub.accountId !== BILLS_ACCOUNT_ID) return null;
+    const finite = value => typeof value === 'number' && Number.isFinite(value);
+    // The reading is gated on the reading alone (lead ruling on #1627, 2026-11-24: the bank balance is still true when
+    // the close is withheld for another reason; Dale asked for "just the now number"); the list gate below is independent of this reading.
+    const readingIssue = (pub.issues || []).find(row => row && BILLS_READING_ISSUES.has(row.code));
+    // Fail closed: a publication that has no record (a copy, a saved close) or no chequing observation has no reading.
+    const observed = (billsAccountReadingByPublication.get(pub) || {}).observed === true;
+    const now = !readingIssue && observed && finite(pub.observedCash) && pub.observedAsOf
+      ? { amount: pub.observedCash, asOf: pub.observedAsOf, trust: 'estimated', reason: null }
+      : { amount: null, asOf: null, trust: 'unavailable',
+        reason: readingIssue ? readingIssue.message : observed ? 'A dated posted Bills account balance is unavailable.'
+          : 'No bank reading of the Bills account is available.' };
+    const ledger = billsAccountTransactionsByPublication.get(pub);
+    const ready = !!ledger && ledger.status === 'ready' && Array.isArray(ledger.transactions);
+    const reason = ready ? null : (ledger && ledger.reason) || 'Bills account transactions are unavailable.';
+    return {
+      status: ready ? 'ready' : 'unavailable',
+      reason,
+      now,
+      transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
+    };
+  }
+  function stackIncome(view) {
+    const total = view.incomeTotal;
+    const withheld = reason => ({ dale: { amount: null, trust: 'unavailable', reason },
+      amanda: { amount: null, trust: 'unavailable', reason }, other: { amount: null, trust: 'unavailable', reason },
+      total: { amount: null, trust: 'unavailable', reason } });
+    if (typeof total !== 'number' || !Number.isFinite(total)) {
+      return withheld(typeof view.incomeUnavailableReason === 'string' ? view.incomeUnavailableReason
+        : 'Period income is not published for this pay period.');
+    }
+    // A saved close keeps each income row's amount and trust, not who it came
+    // from: its income class is borrowed from today's plan row by id
+    // (CAPTURED_ROW_DISPLAY_KEYS), so a stream re-classed since would move the
+    // saved money between lines. Its total stands as saved; the lines are
+    // withheld with a reason, never allocated by today's classification.
+    if (view.capturedClose) {
+      const reason = 'A saved pay period keeps its income total, not whose income it was, so the split is not published.';
+      const line = { amount: null, trust: 'unavailable', reason };
+      return { dale: { ...line }, amanda: { ...line }, other: { ...line },
+        total: { amount: total, trust: Object.hasOwn({ calculated: 1, estimated: 1, unavailable: 1 }, view.incomeTrust)
+          ? view.incomeTrust : 'unavailable' } };
+    }
+    const lines = { dale: [], amanda: [], other: [] };
+    for (const row of Array.isArray(view.income) ? view.income : []) {
+      const line = row && Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? STACK_INCOME_LINE[row.incomeClass] : null;
+      if (!line) return withheld('An income row in this pay period has no income class, so the split is not published.');
+      lines[line].push(row);
+    }
+    // A period-level demotion of incomeTrust reaches every line, so no line
+    // reads more certain than the period allows: a later period estimated
+    // because today's cash is unconfirmed (estimateUnconfirmedOpeningPeriod,
+    // OD-022) is named by its own marker, whatever its rows earn; any other
+    // demotion of the total beyond what its rows earn caps the lines too. A
+    // total that is estimated only because one line is leaves the other
+    // lines their own.
+    const TRUST_RANK = { calculated: 0, estimated: 1, unavailable: 2 };
+    const totalTrust = Object.hasOwn(TRUST_RANK, view.incomeTrust) ? view.incomeTrust : 'unavailable';
+    const allRows = [...lines.dale, ...lines.amanda, ...lines.other];
+    let rowsTrust = periodWaterfallTotalTrust(allRows, total, row => row.amount);
+    if (view.lookback === true && rowsTrust === 'calculated' && allRows.some(historicalIncomeRowUnproven)) rowsTrust = 'estimated';
+    const periodCap = TRUST_RANK[totalTrust] > (TRUST_RANK[rowsTrust] ?? 2) ? totalTrust
+      : view.currentCashUnconfirmed && view.currentCashUnconfirmed.status === 'estimated' && totalTrust !== 'calculated'
+        ? totalTrust : null;
+    const out = {};
+    let cents = 0;
+    for (const line of ['dale', 'amanda', 'other']) {
+      const amount = roundCent(lines[line].reduce((sum, row) => sum + calendarIncomeContribution(row), 0));
+      let trust = periodWaterfallTotalTrust(lines[line], amount, row => row.amount);
+      if (view.lookback === true && trust === 'calculated' && lines[line].some(historicalIncomeRowUnproven)) trust = 'estimated';
+      if (periodCap && TRUST_RANK[periodCap] > (TRUST_RANK[trust] ?? 2)) trust = periodCap;
+      out[line] = { amount, trust };
+      cents += Math.round(amount * 100);
+    }
+    if (cents !== Math.round(total * 100)) {
+      return withheld('The income split does not sum to the published period income, so it is not published.');
+    }
+    out.total = { amount: total, trust: totalTrust };
+    return out;
+  }
+  // Stack Wallet A3 (owner decision, Dale, F2 on #821: "Not paid" until a payment shows up, because autopay dates
+  // move). Each published bill row's one Paid / Not paid word, read from the row's final fields and set as the last step
+  // on the published result, so a later pass (a withheld period, a saved close's captured rows) is never left stale.
+  // Presentation only: no settlement, reserve or figure reads it.
+  //   paid      payment evidence: settled from a seen payment (PAID / represented, not on the owner's schedule-trust
+  //             rule), a payment pending, money sent toward it (a minimum sent, allocation unconfirmed or partial);
+  //   not-paid  everything else: schedule-trusted on its due date (not seen), inside the opening balance, due date
+  //             passed with nothing seen, needs a date, upcoming, unknown;
+  //   carried   a completed period's copy of an occurrence the current period carries: not listed.
+  function billPaidState(row) {
+    if (!row || typeof row !== 'object') return 'not-paid';
+    if (row.status === 'carried' || row.settlement === 'carried') return 'carried';
+    if (row.status === 'pending' || row.settlement === 'pending') return 'paid';
+    if (row.cashPaymentStatus === 'sent') return 'paid';
+    if (row.settlement === 'unverified' || row.settlement === 'unknown' || row.status === 'unknown') return 'not-paid';
+    if (row.settlementBasis === 'schedule-trust-on-due') return 'not-paid';
+    return row.status === 'PAID' || row.settlement === 'represented' ? 'paid' : 'not-paid';
+  }
+  // Budget category transactions (owner ask, Dale, 2026-11-20; lead ruling on
+  // CARDS' #1450): a page may list a household budget row's recon only when
+  // that list is exactly what its published Spent counts, and it must not do
+  // money arithmetic to find out (L-001). Each recon row is rounded to the
+  // cent on its own, while a Spent can sum the unrounded amounts (Other
+  // spending's confirmedHouseholdAmount) and round once: transactions of 10
+  // and 1.005 list as 10.00 and 1.00 beside a Spent of 11.01. One boolean,
+  // set last on the published row: reconMatchesSpent is true when the cents of
+  // its recon rows, less the pending twin of a posted transaction
+  // (pendingPostedDuplicate && pending && !pendingAmountEstimated, the rows
+  // spentFromRecon and confirmedHouseholdAmount do not count), equal
+  // round(Spent x 100); false otherwise; absent when Spent is not a number.
+  // Presentation only: no figure reads it.
+  function reconRowCounted(row) {
+    return !(row && row.pendingPostedDuplicate === true && row.pending === true && row.pendingAmountEstimated !== true);
+  }
+  function reconMatchesSpent(row) {
+    if (!row || typeof row.spent !== 'number' || !Number.isFinite(row.spent)) return undefined;
+    const recon = Array.isArray(row.recon) ? row.recon : [];
+    let cents = 0;
+    for (const r of recon) {
+      if (!reconRowCounted(r)) continue;
+      const amount = r && r.amount;
+      if (typeof amount !== 'number' || !Number.isFinite(amount)) return false;
+      cents += Math.round(amount * 100);
+    }
+    return cents === Math.round(row.spent * 100);
+  }
+  function publishReconMatchesSpent(result) {
+    for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
+      for (const row of (view && Array.isArray(view.householdBudget) ? view.householdBudget : [])) {
+        if (!row || typeof row !== 'object') continue;
+        const match = reconMatchesSpent(row);
+        if (match === undefined) delete row.reconMatchesSpent;
+        else row.reconMatchesSpent = match;
+      }
+    }
+    return result;
+  }
+  function publishBillPaidStates(result) {
+    for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
+      for (const row of (view && Array.isArray(view.bills) ? view.bills : [])) {
+        if (row && typeof row === 'object') row.paidState = billPaidState(row);
+      }
+    }
+    return result;
+  }
+  // Stack Wallet bill history (owner ask, Dale, 2026-11-20; lead ruling: one
+  // authority, the page does no cross-period join). For each bill id, every
+  // occurrence in the published pay periods (past, current and future), newest
+  // first, copied from the published bill rows, so the bill sheet reads one
+  // source for its headline and its history (lead ruling, 2026-11-20):
+  //   { date, amount, amountBasis, trust, paidState, occurrence }
+  // occurrence is the occurrence's identity, the same key the dedupe below
+  // uses (billOccurrenceIdentity), so a consumer matches an entry by identity
+  // and not by its date, which a statement may have moved.
+  // A not-yet-due occurrence carries basis 'schedule' with its own trust and
+  // its paidState as published.
+  // amount and trust follow the row's own displayAmountBasis exactly
+  // (publishBudgetBillDisplayTrust, or a saved close's capped rule): a posted
+  // or unconfirmed actual is the linked payment |actual| from the Lunch Money
+  // ledger (rule 17: read, never matched here); 'schedule' is the scheduled
+  // amount with its own trust, never presented as a paid amount. An amount
+  // that is not a number is null with trust 'unavailable'; a trust word
+  // outside calculated / estimated is 'unknown'. A 'carried' copy is skipped:
+  // the occurrence is listed in the period that holds it. One entry per
+  // occurrence, by Forecast's own occurrence identity: the row's
+  // occurrenceKey (id@scheduledDate) when it publishes one, as a statement
+  // that moved the due date does, else the row's own id and date (a legacy
+  // or saved row). A saved close keeps its unpaid row while the current
+  // period carries the same occurrence, perhaps on a statement's new date, so
+  // the newest period's row, which knows most, is the one listed with its
+  // effective date, basis and trust. No alias is inferred from a similar
+  // date or amount. Reach: exactly the
+  // published timeline (computed lookbacks within the ledger fetch window and
+  // saved closes behind, the projected periods ahead); nothing beyond it is
+  // invented.
+  const BILL_HISTORY_TRUST = new Set(['calculated', 'estimated']);
+  function billHistoryEntry(row) {
+    const basis = row.displayAmountBasis;
+    const actual = basis === 'posted-actual' || basis === 'unconfirmed-actual';
+    const raw = actual ? row.actual : row.amount;
+    const amount = typeof raw === 'number' && Number.isFinite(raw) ? roundCent(Math.abs(raw)) : null;
+    const trust = amount === null ? 'unavailable'
+      : BILL_HISTORY_TRUST.has(row.displayAmountTrust) ? row.displayAmountTrust : 'unknown';
+    // paidConfirmed: the payment is confirmed, so a page may show the check (owner, Dale 2026-11-20 on #1465,
+    // 7046237901): paid, posted, and the posted amount is exactly the planned amount. Pending, unmatched or a
+    // differing posted payment is not confirmed (until Grok Bot verifies it).
+    // Or verified by Grok Bot's "bill verified" note on that posted payment (billPaymentVerified), at any amount.
+    const paidConfirmed = row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
+      && (Math.round(amount * 100) === stackBillPlannedCents(row) || row.billPaymentVerified === true);
+    return { date: row.date, amount, amountBasis: actual ? basis : 'schedule', trust, paidState: row.paidState,
+      occurrence: billOccurrenceIdentity(row), paidConfirmed };
+  }
+  function billOccurrenceIdentity(row) {
+    if (typeof row.occurrenceKey === 'string' && row.occurrenceKey.startsWith(row.id + '@')) return row.occurrenceKey;
+    return row.id + '@' + (typeof row.scheduledDate === 'string' && row.scheduledDate ? row.scheduledDate : row.date);
+  }
+  function publishBillHistory(result) {
+    if (!result || typeof result !== 'object') return result;
+    // Pay periods are in timeline order (oldest first), so a later period's
+    // row for the same occurrence replaces an earlier one.
+    const latest = new Map();
+    for (const view of (Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
+      if (!view) continue;
+      for (const row of (Array.isArray(view.bills) ? view.bills : [])) {
+        if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !row.id) continue;
+        if (typeof row.date !== 'string' || row.paidState === 'carried') continue;
+        latest.set(billOccurrenceIdentity(row), row);
+      }
+    }
+    // A Map, then own data properties: a bill id such as 'constructor' or
+    // '__proto__' is an ordinary key, never a prototype member.
+    const byId = new Map();
+    for (const row of latest.values()) {
+      if (!byId.has(row.id)) byId.set(row.id, []);
+      byId.get(row.id).push(billHistoryEntry(row));
+    }
+    for (const list of byId.values()) list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    result.billHistory = Object.fromEntries(byId);
+    return result;
+  }
+
+  return {
+    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+  };
+});
