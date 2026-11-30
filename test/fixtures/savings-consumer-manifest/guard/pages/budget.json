@@ -32,9 +32,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
-<<<<<<< HEAD
- "html": "0b113fdb6e8d8ee226bbf636b21b360273526b6994d2c6a139dc747746dc2cc7"
-=======
- "html": "c8cf276d839134090e5585d3fdfb8da8aa0d7e33ac21a8f779009e32ec1bd6fc"
->>>>>>> 9df1eb476 (Regenerate the Forecast approval and Savings guard pins for the recommend module)
+ "html": "7319ce02b852a27404cc739013873393d753ce04a4a7447cb1c0c2daf2fc4aea"
 }
