@@ -20103,6 +20103,15 @@
       result.binding = null;
       result.bindingIsReal = result.holds = null;
       result.gap = null;
+      // #1724: "infeasible" is a plan verdict on the same walk, and the walk
+      // never measured it (an unreadable income amount named "protected
+      // principal" with no amount). Publish it as unknown, as #1787 does for
+      // the pending twin: no mode, no infeasible record, and the reason.
+      if (result.mode === 'infeasible') {
+        result.mode = null;
+        result.infeasible = null;
+        result.weeklyReason = note;
+      }
     }
     // Re-cap every released later period on the final views, after every
     // decorator has run, so no line added later reads more certain than estimated.
