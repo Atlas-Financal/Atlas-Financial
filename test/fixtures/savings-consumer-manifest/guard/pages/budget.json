@@ -11,6 +11,7 @@
   "public/forecast-ledger-reading.js",
   "public/forecast-savings.js",
   "public/forecast-budget-inputs.js",
+  "public/forecast-recommend.js",
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/balance-history.js",
