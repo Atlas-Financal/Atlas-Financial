@@ -27517,6 +27517,63 @@
       || null;
   }
 
+  // Only the incumbent live income hold can request a saved Budget display.
+  // A warm retained picture already has precedence. The incomplete-refresh
+  // path sets its own operating note, even if it happens to carry income data.
+  function budgetIncomeHoldWithoutPicture(data) {
+    const overlay = data?.liveOverlay;
+    const day = data?.meta?.asOf;
+    if (!day || overlay?.applied !== true || overlay.retainedRefresh
+      || overlay.operatingPlan !== 'unavailable' || overlay.effectiveAsOf !== day
+      || overlay.currentPeriodActuals?.transactionCoverage !== 'complete') return false;
+    const income = incomeReconciliationState(data.plan, day);
+    return income.issues.length > 0 && overlay.operatingPlanNote === income.reason;
+  }
+
+  // A closed period may stand in for the missing display, with its own dates
+  // and saved figures. Reprint into an empty view so nothing from the rebuild
+  // or the held observation becomes part of the saved picture.
+  function savedBudgetCloseDisplay(data, advice) {
+    if (!budgetIncomeHoldWithoutPicture(data) || data.periodHistoryStatus?.status === 'unavailable') return null;
+    const records = capturedHistoryRecords(data.periodHistory);
+    const day = data.meta.asOf;
+    const views = advice?.payPeriodViews || [];
+    const known = (amount, trust) => typeof amount === 'number' && Number.isFinite(amount) && ['calculated', 'estimated'].includes(trust);
+    for (const period of views.slice().reverse()) {
+      const saved = period?.capturedClose;
+      if (saved?.source !== 'period-history' || saved.closingState !== 'complete-at-capture'
+        || !realCalendarDate(period.start) || !realCalendarDate(period.end)
+        || period.start > period.end || period.end >= day) continue;
+      const record = records.find(row => row.content.kind === 'closing'
+        && row.capturedAt === saved.capturedAt && row.content.period.start === period.start
+        && row.content.period.end === period.end && row.content.period.timezone === HOUSEHOLD_TIMEZONE);
+      if (!record) continue;
+      const capturedDay = financialDate(record.capturedAt);
+      const { asOf, publication } = record.content;
+      if (!capturedDay || capturedDay <= period.end || capturedDay > day
+        || !realCalendarDate(asOf) || asOf < period.end || asOf > capturedDay
+        || publication.operatingPlanUnavailable === true
+        || !known(publication.incomeTotal, publication.incomeTrust)
+        || !known(publication.budgetHold, publication.budgetHoldTrust ?? 'calculated')
+        || !known(publication.balanceAfterDeductions, publication.balanceAfterDeductionsTrust ?? 'calculated')) continue;
+      const { id, label, rangeLabel, start, end } = period;
+      const view = { id, label, rangeLabel, start, end,
+        role: 'lookback', lookback: true, projected: false, timelineRole: 'past' };
+      applyCapturedPeriodHistory([view], [record]);
+      const display = estimateRetainedFigures(view);
+      // The historical opening needs its own date. A record's balance at the
+      // time of capture cannot stand in for that opening.
+      display.openingKnown = display.openingKnown === true && typeof display.opening === 'number' && Number.isFinite(display.opening)
+        && realCalendarDate(display.openingAsOf) && display.openingAsOf <= start;
+      // The older publication format leaves these two calculated tags unset.
+      display.budgetHoldTrust ??= 'estimated';
+      display.balanceAfterDeductionsTrust ??= 'estimated';
+      display.displayFigureTrust = 'estimated';
+      return display;
+    }
+    return null;
+  }
+
   function budgetKnobInputs(data, opts) {
     opts = opts || {};
     const plan = (data && data.plan) || {};
@@ -27639,7 +27696,7 @@
     projectDebts, baselineTrajectory, daleEstimatedPayrollDeposits, projectedDalePayroll,
     nextDue, nextPaymentOut, dueOnOrAfter, unallocatedCash, compactSnapshot, publicationTotals, publishedSpendType, rollupSpending, planStatus, below, mission, planPhases, nextMove, utilisation, capitalisingCashMinimumOccurrences,
     startingCashAmount, spendableHouseholdCash, householdChequingRowValue, openingCashState, postedHouseholdChequingCash, resolveFundingSources, resolveActions, EPSILON, STEP,
-    billOccurrenceAmount, categorySpendingTrends,
+    billOccurrenceAmount, categorySpendingTrends, budgetIncomeHoldWithoutPicture, savedBudgetCloseDisplay,
     visaPaymentReconciliation, visaPaymentPublication, CARD_PAYMENT_REASONS,
     CARD_ESTIMATE_REASONS, CARD_ESTIMATE_CAUSE, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
     CARD_PURCHASE_TWIN_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS,
