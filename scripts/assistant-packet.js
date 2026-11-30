@@ -1166,6 +1166,19 @@ function metadataBlock(data, opts, advice, settlement) {
   };
 }
 
+function datedOpeningCash(data, allocation, openingCash, note) {
+  const basis = allocation?.cashBasis;
+  const day = Forecast.financialDate(basis?.asOf);
+  // Even on the same day, an applied refresh can replace the original cash.
+  // Only the intact opening can support a historical balance.
+  if (data.liveOverlay?.applied === true || !day || basis.datedOpening !== true
+    || day !== openingCash.asOf || day !== canonicalAsOf(data) || !Number.isFinite(allocation.opening)) {
+    return { status: 'unavailable', current: false, value: null, reason: 'historical-opening-cash-unavailable' };
+  }
+  return { status: 'dated-opening', current: false, value: money(allocation.opening), asOf: day,
+    ...UNTAGGED, source: 'Forecast.paydayAllocation.opening', note };
+}
+
 function currentBlock(data, asOf, advice, used, settlement) {
   const plan = data && data.plan;
   if (!plan || !asOf) {
@@ -1265,15 +1278,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
         asOf: canonicalAsOf(data), source: 'Forecast.spendableHouseholdCash' }
       : Number.isFinite(spendable)
       ? (planUnavailable
-        ? {
-          status: 'dated-opening',
-          current: false,
-          value: money(spendable),
-          asOf: canonicalAsOf(data),
-          ...UNTAGGED,
-          source: 'Forecast.spendableHouseholdCash',
-          note: unavailableReason,
-        }
+        ? datedOpeningCash(data, advice?.paydayAllocation, openingCash, unavailableReason)
         : {
           status: 'ok',
           value: money(spendable),
