@@ -10,8 +10,8 @@
  *   3. Reversal pair: a pending charge and a same-amount pending credit count as the ledger has them. A standalone credit
  *      with a refund hint withholds the figure, as the same row does when posted.
  *      Which row of the pair is real is the ledger's call (rule 17, Grok Bot), never decided here.
- *   4. A posted amount that differs from its pending (a tip, a hold): the existing pairing does not pair them, so both
- *      count (a known limit, stated in the merge card).
+ *   4. A posted amount that differs from its pending (a tip, a hold): rule B does not pair them (#1711), so both count
+ *      until the bank drops the hold; an exactly equal posting with the same original description counts once.
  *   5. A lone pending/posted flag (no twin) still withholds the figure; an ambiguous pair still withholds.
  *   6. A pending payment counts in Paid, estimated. The posted movement and the HELOC stay posted-only.
  *
@@ -131,16 +131,19 @@ console.log('3. A reversal pair counts as the ledger has it');
     'control: the same pair posted is withheld the same way');
 }
 
-console.log('4. A posted amount that differs from its pending: the posted charge supersedes its hold (rule B), the known limit closed');
+console.log('4. A posted amount that differs from its pending: both count until the hold drops (#1711)');
 {
-  // Owner decision addendum, Dale, 2026-11-23 (#821 7089379689): a posted charge from the same merchant and account,
-  // 0-7 days later, within the larger of 20% and $25, supersedes the pending hold (Forecast.pendingHoldReleases, B).
-  const t = travel(world([row('tip-pend', 40, { pending: true }), row('tip-post', 48)]));
-  ok(cents(t.spent.amount) === cents(BASE_SPENT + 48) && t.spent.trust === 'calculated',
-    'pending 40 and posted 48 (a tip): the posted 48 supersedes the hold, so Spent is 207.40 + 48 = 255.40, calculated', JSON.stringify(t.spent));
-  const far = travel(world([row('tip-pend', 40, { pending: true }), row('tip-post', 66)]));
-  ok(cents(far.spent.amount) === cents(BASE_SPENT + 106),
-    'outside the tolerance (40 against 66: more than $25 apart) both still count, 207.40 + 40 + 66 = 313.40', JSON.stringify(far.spent));
+  // #1711 (LEAD 15 under Dale's B5, within Grok Bot's rank-3 boundary) narrows rule B of the 2026-11-23 addendum
+  // (#821 7089379689): a posted charge supersedes its pending hold only at an exactly equal amount with the bank's
+  // identical original description, 0-3 days later. A tip changes the amount, so for the day or two until the bank
+  // drops the hold both count: a little less available, never more.
+  const described = { originalMerchant: 'EXAMPLE DINER 9', originalDescriptionKnown: true };
+  const t = travel(world([row('tip-pend', 40, { pending: true, date: '2026-08-18', ...described }), row('tip-post', 48, described)]));
+  ok(cents(t.spent.amount) === cents(BASE_SPENT + 88) && t.spent.trust === 'estimated',
+    'pending 40 and posted 48 (a tip): both count until the hold drops, 207.40 + 40 + 48 = 295.40, estimated', JSON.stringify(t.spent));
+  const same = travel(world([row('h-pend', 48, { pending: true, date: '2026-08-18', ...described }), row('h-post', 48, described)]));
+  ok(cents(same.spent.amount) === cents(BASE_SPENT + 48) && same.spent.trust === 'calculated',
+    'pending 48 and posted 48 a day later, the same original description: one purchase, 207.40 + 48 = 255.40, calculated', JSON.stringify(same.spent));
 }
 
 console.log('4b. A pending row its posting names as a distinct authorization is a separate charge (the household budget\'s exception)');

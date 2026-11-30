@@ -49,6 +49,24 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
       'historical packet row predates the identity boolean');
     tx.outgoingETransferIdentity = false;
   }
+  // #1711 addition: a served row whose source carries the bank's own original
+  // description is stamped originalDescriptionKnown (no text). Derived from the
+  // raw invented row (matched by date, amount and pending state; every raw row
+  // sharing that key must agree), not from the observer under test; no
+  // historical value is deleted or relaxed.
+  const described = new Map();
+  for (const row of input.payload.transactions || []) {
+    const key = JSON.stringify([String(row.date).slice(0, 10), Math.round(Number(row.amount) * 100), row.is_pending === true]);
+    const has = typeof row.original_name === 'string' && row.original_name.trim() !== '';
+    assert.ok(!described.has(key) || described.get(key) === has, 'raw rows sharing a key agree on the description');
+    described.set(key, has);
+  }
+  for (const tx of packet.transactions) {
+    assert.ok(!Object.hasOwn(tx, 'originalDescriptionKnown'), 'historical packet row predates the description flag');
+    const key = JSON.stringify([String(tx.date).slice(0, 10), Math.round(Number(tx.amount) * 100), tx.pending === true]);
+    assert.ok(described.has(key), 'every served row has its raw invented row');
+    if (described.get(key)) tx.originalDescriptionKnown = true;
+  }
   const w = expected.transactionWindow || {};
   packet.transactionWindow = {
     startDate: w.startDate || null,

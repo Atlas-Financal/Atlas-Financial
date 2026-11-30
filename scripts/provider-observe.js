@@ -7027,6 +7027,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       displayedPayee: sanitizedMerchantIdentity(tx.payee),
       ...(displayedNote ? { displayedNote } : {}),
       originalMerchant: sanitizedMerchantIdentity(tx.originalName || tx.payee),
+      // #1711: originalMerchant falls back to the payee. Forecast pairs a card hold with its posted charge only on
+      // the bank's own original description, so it must know the description is the bank's (Grok Bot, rank 3).
+      ...(sanitizedMerchantIdentity(tx.originalName) ? { originalDescriptionKnown: true } : {}),
       isIncome: tx.isIncome === true,
       excludeFromTotals: tx.excludeFromTotals === true,
       excludeFromBudget: tx.excludeFromBudget === true,
