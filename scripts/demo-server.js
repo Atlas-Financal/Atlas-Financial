@@ -25,8 +25,8 @@ const DEMO_SCRIPT_MARKER = '/* Atlas demo asset */\n';
 
 // Only Budget's reviewed assets. A new file in public/ is private by default.
 const ASSETS = [
-  'app.js', 'display-name.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js',
-  'forecast-page-publication.js', 'forecast-bills.js', 'forecast-savings.js', 'forecast.js',
+  'app.js', 'display-name.js', 'forecast-registry.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js',
+  'forecast-page-publication.js', 'forecast-bills.js', 'forecast-savings.js', 'forecast-budget-inputs.js', 'forecast.js',
   'forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
   'budget-surface.js', 'budget-card-movements.js', 'budget-sheet-motion.js', 'plan.js',
   'household-view.js', 'budget-polish.js', 'aurora.js', 'budget-river.js', 'budget-blend.js',

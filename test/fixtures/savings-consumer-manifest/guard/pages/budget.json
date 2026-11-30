@@ -3,11 +3,13 @@
   "public/client-timing.js",
   "public/app.js",
   "public/display-name.js",
+  "public/forecast-registry.js",
   "public/forecast-card-period.js",
   "public/forecast-card-purchase-matching.js",
   "public/forecast-page-publication.js",
   "public/forecast-bills.js",
   "public/forecast-savings.js",
+  "public/forecast-budget-inputs.js",
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/balance-history.js",
@@ -28,5 +30,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "fc5687994c622dbc5290b79a318357e53f4c39679ab1c33fd1b30233f28d5106"
+ "html": "f80b2c51563c294f2f5d9b04404e36efe93f3f003bdb32e9a601374953d2fa11"
 }

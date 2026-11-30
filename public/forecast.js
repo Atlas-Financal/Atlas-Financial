@@ -19,6 +19,275 @@
   const CardPeriodMovement = typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-period') : root.ForecastCardPeriod;
 
+  // A3 step 6a (Dale, #821 7285263797): the module registry. Forecast registers its shared helpers once, by name; each
+  // module's factory looks up the names it lists, and its own exports register after it runs. A module that needs one
+  // more helper from these lists changes only its own file. Names are resolved when a factory reads them.
+  const registry = (typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-registry') : root.ForecastRegistry).createRegistry();
+  // Shared with the modules only.
+  registry.provide({
+    get CardPeriodMovement() { return CardPeriodMovement; },
+    // The card matcher is initialized below with the Savings cents and date helpers.
+    get reconcileCardPurchases() { return (...args) => reconcileCardPurchases(...args); },
+    get actualsCoverageState() { return actualsCoverageState; },
+    get aggregateCommitmentCost() { return aggregateCommitmentCost; },
+    get billBelongsOnPaydayWaterfall() { return billBelongsOnPaydayWaterfall; },
+    get billCashPayingAccount() { return billCashPayingAccount; },
+    get billFundingAccount() { return billFundingAccount; },
+    get billOccurrencePricingValid() { return billOccurrencePricingValid; },
+    get billOccurrenceRequirementUnknown() { return billOccurrenceRequirementUnknown; },
+    get billOffPaydayWaterfall() { return billOffPaydayWaterfall; },
+    get billPaymentVerified() { return billPaymentVerified; },
+    get billPricedPerOccurrence() { return billPricedPerOccurrence; },
+    get BILLS_ACCOUNT_ID() { return BILLS_ACCOUNT_ID; },
+    get billsAccountReadingByPublication() { return billsAccountReadingByPublication; },
+    get billsAccountTransactionsByPublication() { return billsAccountTransactionsByPublication; },
+    get billScheduleDisplayTrust() { return billScheduleDisplayTrust; },
+    get budgetAllowanceDays() { return budgetAllowanceDays; },
+    get calendarBillScheduleDate() { return calendarBillScheduleDate; },
+    get calendarPeriodWaterfalls() { return calendarPeriodWaterfalls; },
+    get CARD_COVERAGE_AGGREGATE_RULE() { return CARD_COVERAGE_AGGREGATE_RULE; },
+    get CARD_CREDIT_PURPOSE_ESTIMATE_BASIS() { return CARD_CREDIT_PURPOSE_ESTIMATE_BASIS; },
+    get CARD_DESTINATION_ESTIMATE_BASIS() { return CARD_DESTINATION_ESTIMATE_BASIS; },
+    get CARD_PAYMENT_NOTE_CARD_IDS() { return CARD_PAYMENT_NOTE_CARD_IDS; },
+    get CARD_PAYMENT_SOURCE_ESTIMATE_BASIS() { return CARD_PAYMENT_SOURCE_ESTIMATE_BASIS; },
+    get CARD_PURCHASE_TWIN_ESTIMATE_REASON() { return CARD_PURCHASE_TWIN_ESTIMATE_REASON; },
+    get CARD_ROWS_ESTIMATE_BASIS() { return CARD_ROWS_ESTIMATE_BASIS; },
+    get cardCoverageHolderFor() { return cardCoverageHolderFor; },
+    get cardCoverageHolderMatches() { return cardCoverageHolderMatches; },
+    get cardCoverageState() { return cardCoverageState; },
+    get cardCoverageTrust() { return cardCoverageTrust; },
+    get cardMatchEstimateEligible() { return cardMatchEstimateEligible; },
+    get cardMatchPeriodRemaining() { return cardMatchPeriodRemaining; },
+    get cardMinimumPendingKeys() { return cardMinimumPendingKeys; },
+    get cardPaymentNoteEvidence() { return cardPaymentNoteEvidence; },
+    get cardStrictEstimateBasis() { return cardStrictEstimateBasis; },
+    get cashWalkDate() { return cashWalkDate; },
+    get commitmentFlexibility() { return commitmentFlexibility; },
+    get commitmentOwnerPaid() { return commitmentOwnerPaid; },
+    get commitmentPaymentLifecycle() { return commitmentPaymentLifecycle; },
+    get commitmentPublicationCost() { return commitmentPublicationCost; },
+    get commitmentRange() { return commitmentRange; },
+    get confidenceOrEstimated() { return confidenceOrEstimated; },
+    get coverageEvidenceComplete() { return coverageEvidenceComplete; },
+    get coverageRowFor() { return coverageRowFor; },
+    get coveringSpan() { return coveringSpan; },
+    get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
+    get definiteNotedCard() { return definiteNotedCard; },
+    get DESIGNATED_RESERVE_ID() { return DESIGNATED_RESERVE_ID; },
+    get earlyReceiptSeedOverlap() { return earlyReceiptSeedOverlap; },
+    get firstEligibleYearlyCardPaidOccurrence() { return firstEligibleYearlyCardPaidOccurrence; },
+    get glanceBillStatus() { return glanceBillStatus; },
+    get historicalIncomeRowUnproven() { return historicalIncomeRowUnproven; },
+    get HOUSEHOLD_CHEQUING_IDS() { return HOUSEHOLD_CHEQUING_IDS; },
+    get householdBudgetSupportingRows() { return householdBudgetSupportingRows; },
+    get householdCashLocationId() { return householdCashLocationId; },
+    get householdMovement() { return householdMovement; },
+    get incomeStreamFor() { return incomeStreamFor; },
+    get isDaleBonusStream() { return isDaleBonusStream; },
+    get isGenuineOtherIncomeTransaction() { return isGenuineOtherIncomeTransaction; },
+    get isInternalHouseholdTransfer() { return isInternalHouseholdTransfer; },
+    get isInternalTransferIdentity() { return isInternalTransferIdentity; },
+    get isPossibleReplacementPending() { return isPossibleReplacementPending; },
+    get isRevolvingCardAccount() { return isRevolvingCardAccount; },
+    get isRevolvingCardFinanceCharge() { return isRevolvingCardFinanceCharge; },
+    get isSavingsFundedPaydayBill() { return isSavingsFundedPaydayBill; },
+    get isSavingsFundedPaydayBillEvent() { return isSavingsFundedPaydayBillEvent; },
+    get isTdCardPaymentCredit() { return isTdCardPaymentCredit; },
+    get isTdCardPaymentIdentity() { return isTdCardPaymentIdentity; },
+    get isTdRewardsRedemptionCredit() { return isTdRewardsRedemptionCredit; },
+    get isYearlyCardPaidBill() { return isYearlyCardPaidBill; },
+    get linkedCategoryRefund() { return linkedCategoryRefund; },
+    get minimumPaymentFor() { return minimumPaymentFor; },
+    get normalizeCategoryLabel() { return normalizeCategoryLabel; },
+    get obligationAmountEvidenceUnavailable() { return obligationAmountEvidenceUnavailable; },
+    get obligationHasAmountSchedule() { return obligationHasAmountSchedule; },
+    get observedActual() { return observedActual; },
+    get observedPostedOn() { return observedPostedOn; },
+    get observedSettlementBasis() { return observedSettlementBasis; },
+    get occurrenceTrustFields() { return occurrenceTrustFields; },
+    get operatingEventAmount() { return operatingEventAmount; },
+    get operatingPayPeriodWindows() { return operatingPayPeriodWindows; },
+    get ownerConfirmedCommitmentCost() { return ownerConfirmedCommitmentCost; },
+    get parseTdInternalTransferIdentity() { return parseTdInternalTransferIdentity; },
+    get partlyPaidRemainderAbs() { return partlyPaidRemainderAbs; },
+    get paydaySettlementState() { return paydaySettlementState; },
+    get payPeriodTimelineBound() { return payPeriodTimelineBound; },
+    get pendingCoverageStatus() { return pendingCoverageStatus; },
+    get pendingHoldReleaseLeg() { return pendingHoldReleaseLeg; },
+    get pendingPostedDuplicateIdSet() { return pendingPostedDuplicateIdSet; },
+    get periodBillLoadPartsByPeriod() { return periodBillLoadPartsByPeriod; },
+    get periodCardCredit() { return periodCardCredit; },
+    get periodCardCreditByPeriod() { return periodCardCreditByPeriod; },
+    get periodWaterfallCombinedTrust() { return periodWaterfallCombinedTrust; },
+    get periodWaterfallTotalTrust() { return periodWaterfallTotalTrust; },
+    get plannedPayerLabel() { return plannedPayerLabel; },
+    get prepareBaselineTrajectoryWalk() { return prepareBaselineTrajectoryWalk; },
+    get probeCardCoverage() { return probeCardCoverage; },
+    get provenInternalMovementForTx() { return provenInternalMovementForTx; },
+    get realCalendarDate() { return realCalendarDate; },
+    get reconTxFrom() { return reconTxFrom; },
+    get representedActualMap() { return representedActualMap; },
+    get representedKeySet() { return representedKeySet; },
+    get reserveFundingState() { return reserveFundingState; },
+    get roundCent() { return roundCent; },
+    get SAVINGS_ALIAS() { return SAVINGS_ALIAS; },
+    get SAVINGS_INSTRUCTIONS_HELD() { return SAVINGS_INSTRUCTIONS_HELD; },
+    get scheduledAmountUnknowns() { return scheduledAmountUnknowns; },
+    get seaspanPayPeriodsIntersecting() { return seaspanPayPeriodsIntersecting; },
+    get serialFundingAllocations() { return serialFundingAllocations; },
+    get settlementOpeningDate() { return settlementOpeningDate; },
+    get settlementReliefIndex() { return settlementReliefIndex; },
+    get settlementRowRelief() { return settlementRowRelief; },
+    get simulationCashFloor() { return simulationCashFloor; },
+    get skipSplitParent() { return skipSplitParent; },
+    get timelinePayPeriodWindows() { return timelinePayPeriodWindows; },
+    get transactionCoverageStatus() { return transactionCoverageStatus; },
+    get transactionPendingState() { return transactionPendingState; },
+    get TRANSFER_CATEGORY_LABELS() { return TRANSFER_CATEGORY_LABELS; },
+    get trustWeakenedConfidence() { return trustWeakenedConfidence; },
+    get txMatchesScheduledIncome() { return txMatchesScheduledIncome; },
+    get unavailableCommitmentCost() { return unavailableCommitmentCost; },
+    get WEEKLY_ACCOUNT_ID() { return WEEKLY_ACCOUNT_ID; },
+    get windowContainingDate() { return windowContainingDate; },
+    get withholdCommitmentCost() { return withholdCommitmentCost; },
+    get yearlyCardPaidSearchEnd() { return yearlyCardPaidSearchEnd; },
+  });
+  // Forecast's public object (module.exports / window.Forecast); modules add their own declared public exports.
+  registry.provide({
+    get addDays() { return addDays; },
+    get amandaHouseholdIncomeDeadline() { return amandaHouseholdIncomeDeadline; },
+    get bankFeedFreshness() { return bankFeedFreshness; },
+    get baselineTrajectory() { return baselineTrajectory; },
+    get below() { return below; },
+    get billAffectsJointCash() { return billAffectsJointCash; },
+    get billIsHouseholdObligation() { return billIsHouseholdObligation; },
+    get billNeedsDate() { return billNeedsDate; },
+    get billOccurrenceAmount() { return billOccurrenceAmount; },
+    get billsAccountPeriodBalance() { return billsAccountPeriodBalance; },
+    get budgetAsOf() { return budgetAsOf; },
+    get budgetBreakdown() { return budgetBreakdown; },
+    get budgetIncomeHoldWithoutPicture() { return budgetIncomeHoldWithoutPicture; },
+    get budgetPeriodProgress() { return budgetPeriodProgress; },
+    get businessDaysAfter() { return businessDaysAfter; },
+    get calendarIncomeContribution() { return calendarIncomeContribution; },
+    get capitalisingCashMinimumOccurrences() { return capitalisingCashMinimumOccurrences; },
+    get CARD_BILLS_SHORTFALL_ESTIMATE_BASIS() { return CARD_BILLS_SHORTFALL_ESTIMATE_BASIS; },
+    get CARD_BILLS_SHORTFALL_ESTIMATE_REASON() { return CARD_BILLS_SHORTFALL_ESTIMATE_REASON; },
+    get CARD_ESTIMATE_CAUSE() { return CARD_ESTIMATE_CAUSE; },
+    get CARD_ESTIMATE_REASONS() { return CARD_ESTIMATE_REASONS; },
+    get CARD_PAYMENT_REASONS() { return CARD_PAYMENT_REASONS; },
+    get CARD_PURCHASE_TWIN_ESTIMATE_BASIS() { return CARD_PURCHASE_TWIN_ESTIMATE_BASIS; },
+    get CARD_STRICT_ESTIMATE_REASONS() { return CARD_STRICT_ESTIMATE_REASONS; },
+    get cardActivityForDisplay() { return cardActivityForDisplay; },
+    get cardBalanceFreshness() { return cardBalanceFreshness; },
+    get cardCoverageEstimateBasis() { return cardCoverageEstimateBasis; },
+    get cardMinimumOwnedDebits() { return cardMinimumOwnedDebits; },
+    get cardMinimumReceiptIdentity() { return cardMinimumReceiptIdentity; },
+    get cardMinimumState() { return cardMinimumState; },
+    get cardNotePaymentReceipts() { return cardNotePaymentReceipts; },
+    get cardPaymentDestinationConflict() { return cardPaymentDestinationConflict; },
+    get cardPaymentNoteDestination() { return cardPaymentNoteDestination; },
+    get cardPeriodMovements() { return cardPeriodMovements; },
+    get carriedOnceJointCashOutflow() { return carriedOnceJointCashOutflow; },
+    get carriedPayerReceipt() { return carriedPayerReceipt; },
+    get categorySpendingTrends() { return categorySpendingTrends; },
+    get classifyCurrentPeriodTransaction() { return classifyCurrentPeriodTransaction; },
+    get commitmentCashDate() { return commitmentCashDate; },
+    get commitmentNeed() { return commitmentNeed; },
+    get commitmentSettledBy() { return commitmentSettledBy; },
+    get commitmentSettledOn() { return commitmentSettledOn; },
+    get compactSnapshot() { return compactSnapshot; },
+    get counterfactuals() { return counterfactuals; },
+    get currentPeriodAction() { return currentPeriodAction; },
+    get currentPeriodObligationStates() { return currentPeriodObligationStates; },
+    get daleEstimatedPayrollDeposits() { return daleEstimatedPayrollDeposits; },
+    get debtPrincipalShareFor() { return debtPrincipalShareFor; },
+    get debtPriority() { return debtPriority; },
+    get diffDays() { return diffDays; },
+    get dueOnOrAfter() { return dueOnOrAfter; },
+    get earlyReceiptLegMembership() { return earlyReceiptLegMembership; },
+    get earlyReceiptOpeningSeed() { return earlyReceiptOpeningSeed; },
+    get earlyReceiptSweptSeed() { return earlyReceiptSweptSeed; },
+    get EPSILON() { return EPSILON; },
+    get establishPaydaySnapshot() { return establishPaydaySnapshot; },
+    get expandEvents() { return expandEvents; },
+    get financialDate() { return financialDate; },
+    get fundingSequence() { return fundingSequence; },
+    get HOUSEHOLD_TIMEZONE() { return HOUSEHOLD_TIMEZONE; },
+    get householdChequingRowValue() { return householdChequingRowValue; },
+    get householdInternalMovements() { return householdInternalMovements; },
+    get incomeDeadline() { return incomeDeadline; },
+    get incomeReceivedAmount() { return incomeReceivedAmount; },
+    get incomeReconciliationState() { return incomeReconciliationState; },
+    get isCardPaidBill() { return isCardPaidBill; },
+    get knowledgeHorizon() { return knowledgeHorizon; },
+    get LINKED_BILL_MISFIT_CHECKS() { return LINKED_BILL_MISFIT_CHECKS; },
+    get liveOperatingPlanUnavailable() { return liveOperatingPlanUnavailable; },
+    get LUNCH_MONEY_BUDGET_CARRIED() { return LUNCH_MONEY_BUDGET_CARRIED; },
+    get lunchMoneyTargetCarried() { return lunchMoneyTargetCarried; },
+    get majorPlans() { return majorPlans; },
+    get minimumCategoryAllocationConflict() { return minimumCategoryAllocationConflict; },
+    get mission() { return mission; },
+    get monthlyFromWeekly() { return monthlyFromWeekly; },
+    get nextDue() { return nextDue; },
+    get nextMove() { return nextMove; },
+    get nextPaymentOut() { return nextPaymentOut; },
+    get nextProvedPayerReceipts() { return nextProvedPayerReceipts; },
+    get obligationAmountScheduleSelect() { return obligationAmountScheduleSelect; },
+    get obligationOccurrences() { return obligationOccurrences; },
+    get observeTdTransferCounterparties() { return observeTdTransferCounterparties; },
+    get occurrences() { return occurrences; },
+    get openingCashState() { return openingCashState; },
+    get paydayAllocation() { return paydayAllocation; },
+    get paydayBoundaryAccountObservation() { return paydayBoundaryAccountObservation; },
+    get paydayPeriodOrigin() { return paydayPeriodOrigin; },
+    get payingSidePayment() { return payingSidePayment; },
+    get pendingHoldReleases() { return pendingHoldReleases; },
+    get periodBankCheck() { return periodBankCheck; },
+    get plannedDebt() { return plannedDebt; },
+    get planPhases() { return planPhases; },
+    get planSpendPaydayFunding() { return planSpendPaydayFunding; },
+    get planStatus() { return planStatus; },
+    get postedAccountMovements() { return postedAccountMovements; },
+    get postedHouseholdChequingCash() { return postedHouseholdChequingCash; },
+    get prepaidIncomeOccurrence() { return prepaidIncomeOccurrence; },
+    get prepaidJointCashOutflow() { return prepaidJointCashOutflow; },
+    get prePaydayBillsAccountCash() { return prePaydayBillsAccountCash; },
+    get projectDebts() { return projectDebts; },
+    get projectedDalePayroll() { return projectedDalePayroll; },
+    get publicationTotals() { return publicationTotals; },
+    get publishedSpendType() { return publishedSpendType; },
+    get recommend() { return recommend; },
+    get recommendWeekly() { return recommendWeekly; },
+    get representedEventEffectiveBy() { return representedEventEffectiveBy; },
+    get representedOccurrence() { return representedOccurrence; },
+    get resolveActions() { return resolveActions; },
+    get resolveFundingSources() { return resolveFundingSources; },
+    get rollupSpending() { return rollupSpending; },
+    get savedBudgetCloseDisplay() { return savedBudgetCloseDisplay; },
+    get savingsFundingPublication() { return savingsFundingPublication; },
+    get scheduledAmountState() { return scheduledAmountState; },
+    get scheduledInputState() { return scheduledInputState; },
+    get simulate() { return simulate; },
+    get spendableHouseholdCash() { return spendableHouseholdCash; },
+    get spendingCycle() { return spendingCycle; },
+    get stackCardSummary() { return stackCardSummary; },
+    get stackCreditLines() { return stackCreditLines; },
+    get startingCashAmount() { return startingCashAmount; },
+    get statementOccurrenceDate() { return statementOccurrenceDate; },
+    get statementOccurrenceIdentity() { return statementOccurrenceIdentity; },
+    get statementPaymentsReflectedThrough() { return statementPaymentsReflectedThrough; },
+    get STEP() { return STEP; },
+    get unallocatedCash() { return unallocatedCash; },
+    get utilisation() { return utilisation; },
+    get viewRange() { return viewRange; },
+    get visaPaymentPublication() { return visaPaymentPublication; },
+    get visaPaymentReconciliation() { return visaPaymentReconciliation; },
+    get withCardBalanceFreshness() { return withCardBalanceFreshness; },
+    get withLunchMoneyBudgets() { return withLunchMoneyBudgets; },
+  }, { public: true });
+
   // Stack Wallet A6: per card, paid onto it against spent on it in one pay
   // period, read from one cardPeriodMovements publication (no new evidence).
   function stackCardSummary(publication) {
@@ -14973,35 +15242,8 @@
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
     savingsCommitmentId, savingsOccurrenceCutoff,
     savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
-  } = (typeof module !== 'undefined' && module.exports && typeof require === 'function'
-    ? require('./forecast-savings') : root.ForecastSavings)({
-    BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
-    SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost, below,
-    billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
-    billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfalls, cardCoverageState,
-    cardCoverageTrust, cardMatchEstimateEligible, cardMatchPeriodRemaining, cardStrictEstimateBasis,
-    cashWalkDate, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
-    commitmentPaymentLifecycle, commitmentPublicationCost, commitmentRange, commitmentSettledBy,
-    commitmentSettledOn, coverageEvidenceComplete, currentPeriodActualsPacket, diffDays,
-    earlyReceiptSeedOverlap, establishPaydaySnapshot, expandEvents, financialDate,
-    firstEligibleYearlyCardPaidOccurrence, fundingSequence, householdCashLocationId,
-    householdInternalMovements, incomeReconciliationState, incomeStreamFor, isDaleBonusStream,
-    isGenuineOtherIncomeTransaction, isInternalHouseholdTransfer, isInternalTransferIdentity,
-    isPossibleReplacementPending, isRevolvingCardAccount, isTdCardPaymentCredit,
-    isTdCardPaymentIdentity, isTdRewardsRedemptionCredit, isYearlyCardPaidBill, knowledgeHorizon,
-    obligationAmountEvidenceUnavailable, obligationHasAmountSchedule, occurrences,
-    operatingEventAmount, ownerConfirmedCommitmentCost, parseTdInternalTransferIdentity,
-    payPeriodTimelineBound, payingSidePayment, pendingCoverageStatus, pendingHoldReleaseLeg,
-    pendingPostedDuplicateIdSet, periodWaterfallCombinedTrust, postedHouseholdChequingCash,
-    prepareBaselineTrajectoryWalk, provenInternalMovementForTx, realCalendarDate, reconTxFrom,
-    representedKeySet, reserveFundingState, roundCent, scheduledAmountState, scheduledInputState,
-    seaspanPayPeriodsIntersecting, serialFundingAllocations, settlementReliefIndex,
-    settlementRowRelief, simulate, simulationCashFloor, skipSplitParent, spendableHouseholdCash,
-    spendingCycle, timelinePayPeriodWindows, transactionCoverageStatus, txMatchesScheduledIncome,
-    unavailableCommitmentCost, withholdCommitmentCost, yearlyCardPaidSearchEnd,
-    // The card matcher is initialized below with the Savings cents and date helpers.
-    reconcileCardPurchases: (...args) => reconcileCardPurchases(...args),
-  });
+  } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-savings') : root.ForecastSavings);
 
   // A display projection of current facts, built inside the qualified refresh
   // worker. The server joins the prior projection using its private attestation.
@@ -15046,23 +15288,8 @@
 
 
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
-  const reconcileCardPurchases = (typeof module !== 'undefined' && module.exports && typeof require === 'function'
-    ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching)({
-    BILLS_ACCOUNT_ID, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
-    CARD_COVERAGE_AGGREGATE_RULE, CARD_CREDIT_PURPOSE_ESTIMATE_BASIS,
-    CARD_DESTINATION_ESTIMATE_BASIS, CARD_ESTIMATE_REASONS, CARD_PAYMENT_NOTE_CARD_IDS,
-    CARD_PAYMENT_SOURCE_ESTIMATE_BASIS, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
-    CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, DESIGNATED_RESERVE_ID,
-    HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
-    addDays, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
-    classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
-    diffDays, financialDate, householdBudgetSupportingRows, householdCashLocationId,
-    isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
-    isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
-    obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
-    savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState,
-  });
+  const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
 
   // The planned close's reason for each basis.
   const CARD_CLOSE_REASONS = Object.freeze({
@@ -27584,131 +27811,27 @@
     return null;
   }
 
-  function budgetKnobInputs(data, opts) {
-    opts = opts || {};
-    const plan = (data && data.plan) || {};
-    const defaults = plan.defaults || {};
-    const knobs = opts.knobs || {};
-    // A knob the caller holds (even null) passes through as the page always
-    // passed it; only an absent knob (the packet holds none) takes the default.
-    const pick = (k, fallback) => (Object.prototype.hasOwnProperty.call(knobs, k) ? knobs[k] : fallback);
-    const priority = debtPriority(plan, data && data.debts);
-    const base = {
-      scenario: pick('scenario', defaults.scenario),
-      targetBuffer: pick('targetBuffer', defaults.targetBuffer),
-      extraDebtMonthly: pick('extraDebtMonthly', defaults.extraDebtMonthly),
-      incomeOverrides: pick('incomeOverrides', {}),
-      disabled: pick('disabled', []),
-      debts: data && data.debts,
-      extraDebtTarget: priority && priority.target && priority.target.id,
-      extraFacilities: data && data.revolvingExtra,
-    };
-    if (opts.settlementEvidence) base.settlementEvidence = opts.settlementEvidence;
-    return base;
-  }
-
-  function budgetCurrentActuals(data) {
-    const overlay = data && data.liveOverlay;
-    return overlay && overlay.applied === true ? overlay.currentPeriodActuals : null;
-  }
-
-  function budgetRecommendInputs(data, opts) {
-    opts = opts || {};
-    const plan = (data && data.plan) || {};
-    const overlay = data && data.liveOverlay;
-    return Object.assign(budgetKnobInputs(data, opts), {
-      fundingSources: plan.funding && plan.funding.options,
-      periods: opts.periods,
-      currentPeriodActuals: budgetCurrentActuals(data),
-      ...(overlay?.applied === true && overlay.paydayViewAsOf ? { paydayViewAsOf: overlay.paydayViewAsOf } : {}),
-      // The card-target publication's own evidence (desk ruling (E)): the inputs the Credit tile read for itself.
-      cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,
-      // Only what the card publication reads of the overlay (its applied flag and per-account overlays).
-      cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays } : null,
-      ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
-      operatingPlan: overlay && (liveOperatingPlanUnavailable(null, overlay)
-        ? 'unavailable' : overlay.operatingPlan),
-      observedCash: overlay && overlay.observedCash,
-      operatingPlanNote: overlay && overlay.operatingPlanNote,
-      ...(overlay?.retainedRefresh?.figureTrust === 'estimated' ? { retainedFigureTrust: 'estimated' } : {}),
-      periodHistory: Array.isArray(data && data.periodHistory) ? data.periodHistory : null,
-      periodHistoryStatus: data && data.periodHistoryStatus && typeof data.periodHistoryStatus === 'object'
-        ? data.periodHistoryStatus : null,
-    });
-  }
-
-  // The Month lens trajectory: the same selected plan as the pay-period lens,
-  // at the weekly figure on screen (the recommendation unless the household
-  // has its own setting).
-  function budgetTrajectoryInputs(data, advice, opts) {
-    opts = opts || {};
-    return Object.assign(budgetKnobInputs(data, opts), {
-      weeklyVariable: opts.weekly,
-      weeklyVariableIsRecommendation: opts.weeklyOverride == null,
-      weeklyCapHolds: advice && advice.holds,
-      periods: opts.periods || null,
-      extraFacilities: data && data.revolvingExtra,
-      currentPeriodActuals: budgetCurrentActuals(data),
-    });
-  }
-
-  function budgetBreakdownInputs(data, advice, opts) {
-    opts = opts || {};
-    return {
-      paypalPerMonth: data && data.paypal ? data.paypal.perMonth : 0,
-      disabled: (opts.knobs && opts.knobs.disabled) || [],
-      weeklyCap: opts.weekly,
-      recommendedWeekly: advice && advice.weekly,
-      asOf: opts.asOf,
-    };
-  }
+  // The Budget page's input adapters (A3 step 6a): public/forecast-budget-inputs.js.
+  const {
+    budgetKnobInputs, budgetCurrentActuals, budgetRecommendInputs, budgetTrajectoryInputs, budgetBreakdownInputs,
+  } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-budget-inputs') : root.ForecastBudgetInputs);
 
   const {
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
     billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
-  } = (typeof module !== 'undefined' && module.exports && typeof require === 'function'
-    ? require('./forecast-bills') : root.ForecastBills)({
-    billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
-    billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
-    capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
-    cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
-    coveringSpan, currentPeriodActualsPacket, EPSILON, expandEvents, glanceBillStatus,
-    householdMovement, isCardPaidBill, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent,
-    minimumPaymentFor, observedActual, observedPostedOn, observedSettlementBasis, occurrenceTrustFields,
-    operatingPayPeriodWindows, partlyPaidRemainderAbs, paydaySettlementState, plannedPayerLabel,
-    probeCardCoverage, representedActualMap, representedKeySet, roundCent, savingsCents, savingsDate,
-    scheduledAmountUnknowns, scheduledInputState, settlementOpeningDate, spendingCycle,
-    trustWeakenedConfidence, windowContainingDate,
-  });
+  } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-bills') : root.ForecastBills);
 
   const {
     billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
     publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
-  } = (typeof module !== 'undefined' && module.exports && typeof require === 'function'
-    ? require('./forecast-page-publication') : root.ForecastPagePublication)({
-    BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
-    billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
-    financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    roundCent, savingsCommitmentId, savingsDate, savingsOccurrenceCutoff,
-  });
+  } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-page-publication') : root.ForecastPagePublication);
 
-  const Forecast = { earlyReceiptLegMembership, earlyReceiptOpeningSeed, earlyReceiptSweptSeed, cardPaymentNoteDestination, cardPaymentDestinationConflict, cardNotePaymentReceipts, periodBankCheck, billPaymentState, fixedBillPartialPayment, billPaymentHistorySummary, savingsLinkTarget, savingsItemLedger, billsAccountPeriodBalance, minimumCategoryAllocationConflict, incomeReconciliationState, cardMinimumState, cardMinimumOwnedDebits, scheduledAmountState, cardMinimumReceiptIdentity, obligationOccurrences, obligationAmountScheduleSelect, debtPrincipalShareFor, statementOccurrenceDate, statementOccurrenceIdentity, statementPaymentsReflectedThrough, representedOccurrence, savingsInventory, savingsFundingTimeline, savingsDailyFunding, savingsEarmarksState, HOUSEHOLD_TIMEZONE, financialDate, cardBalanceFreshness, withCardBalanceFreshness, addDays, diffDays, businessDaysAfter, occurrences, commitmentSettledOn, commitmentSettledBy, commitmentCashDate, scheduledInputState, billNeedsDate, billIsHouseholdObligation, billAffectsJointCash, isCardPaidBill, carriedOnceJointCashOutflow, prepaidJointCashOutflow, prepaidIncomeOccurrence, liveOperatingPlanUnavailable, budgetAsOf, budgetKnobInputs, budgetRecommendInputs, budgetTrajectoryInputs, budgetBreakdownInputs, representedEventEffectiveBy, expandEvents, simulate, establishPaydaySnapshot, paydayBoundaryAccountObservation, postedAccountMovements, prePaydayBillsAccountCash,
-    cardPeriodMovements, payingSidePayment, carriedPayerReceipt, nextProvedPayerReceipts, stackCardSummary, stackCreditLines, stackCreditBreakdown, pendingHoldReleases, cardActivityForDisplay, heldCardLineCoversPayerGap,
-    knowledgeHorizon, viewRange, commitmentNeed, fundingSequence, majorPlans, planSpendPaydayFunding, savingsFundingPublication, budgetPeriodProgress, plannedDebt, debtPriority, paydayAllocation,
-    classifyCurrentPeriodTransaction, bankFeedFreshness, householdInternalMovements, observeTdTransferCounterparties, paydayPeriodOrigin, currentPeriodObligationStates, currentPeriodAction,
-    spendingCycle, incomeReceivedAmount, calendarIncomeContribution,
-    recommendWeekly, recommend, incomeDeadline, amandaHouseholdIncomeDeadline, counterfactuals,
-    budgetBreakdown, monthlyFromWeekly, withLunchMoneyBudgets, lunchMoneyTargetCarried, LUNCH_MONEY_BUDGET_CARRIED,
-    projectDebts, baselineTrajectory, daleEstimatedPayrollDeposits, projectedDalePayroll,
-    nextDue, nextPaymentOut, dueOnOrAfter, unallocatedCash, compactSnapshot, publicationTotals, publishedSpendType, rollupSpending, planStatus, below, mission, planPhases, nextMove, utilisation, capitalisingCashMinimumOccurrences,
-    startingCashAmount, spendableHouseholdCash, householdChequingRowValue, openingCashState, postedHouseholdChequingCash, resolveFundingSources, resolveActions, EPSILON, STEP,
-    billOccurrenceAmount, categorySpendingTrends, budgetIncomeHoldWithoutPicture, savedBudgetCloseDisplay,
-    visaPaymentReconciliation, visaPaymentPublication, CARD_PAYMENT_REASONS,
-    CARD_ESTIMATE_REASONS, CARD_ESTIMATE_CAUSE, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
-    CARD_PURCHASE_TWIN_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS,
-    cardCoverageEstimateBasis, LINKED_BILL_MISFIT_CHECKS };
+  const Forecast = registry.publicExports();
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
   // The exported recommend opens the packet-facts reuse scope around it
