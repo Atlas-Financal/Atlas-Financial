@@ -1198,7 +1198,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
       used: money(row.used),
       limit: money(row.limit),
       available: money(row.available),
-      overLimit: row.overLimit === true,
+      overLimit: row.overLimit,
       utilizationPct: row.pct == null ? null : round2(row.pct),
       trust: row.pendingUnknown ? 'unknown' : row.balanceTrust === 'estimated' ? 'estimated' : 'calculated',
       ...(row.balanceTrust === 'estimated' ? { balanceAsOf: row.balanceAsOf || null, trustReason: row.balanceReason || null } : {}),

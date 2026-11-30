@@ -162,6 +162,24 @@ function invented(extra) {
 }
 
 (async () => {
+  {
+    const data = invented();
+    const cases = [
+      { id: 'under', balance: 980, pending: 0, expected: false },
+      { id: 'over-with-pending', balance: 980, pending: 40, expected: true },
+      { id: 'unresolved', balance: 980, pending: null, expected: null },
+      { id: 'over-on-posted', balance: 1020, pending: null, expected: true },
+    ];
+    data.debts = cases.map(({ id, balance, pending }) => ({
+      id, label: id, limit: 1000, balance, pending, pendingUnknown: pending === null,
+    }));
+    const { packet } = buildPacket(data);
+    for (const { id, expected } of cases) {
+      const facility = packet.current.debts.facilities.find(row => row.id === id);
+      ok(facility && facility.overLimit === expected, 'card limit verdict — ' + id);
+    }
+  }
+
   const cases = [
     ['invented household with overdraft facilities, PayPal and an applied overlay', invented()],
     ['the committed served document (data.json)', JSON.parse(read('data.json'))],
