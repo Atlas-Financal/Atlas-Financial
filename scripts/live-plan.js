@@ -1684,23 +1684,21 @@ function observeInput(opts) {
   };
 }
 
+// The plain observation (ledger-edit effects proof, simulator replay, period-close writers, the CLI). It judges the
+// reading by the one rule (`judgeReading`, #1718) and throws the incumbent refusal when nothing qualifies. The
+// period-close writers pass `closingDay`; a capture with a closing day takes the previous-day view only when it is
+// the close itself (`previousDayClosing`, #1776), so a correction keeps its incumbent refusal.
 function fromObservation(opts, { previousDayClosing = false } = {}) {
   const input = observeInput(opts);
   const report = O.observe({ ...input,
     ...(opts && Object.hasOwn(opts, 'provedPayerReceipts') ? { provedPayerReceipts: opts.provedPayerReceipts } : {}) });
-  try {
-    const overlaid = overlayLiveState({ data: opts.data, report, closingDay: opts.closingDay });
-    return { report, ...overlaid };
-  } catch (error) {
-    if (!previousDayClosing || !opts.closingDay
-        || sanitizeLiveFailureReason(error.message) !== 'stale-live-cash-evidence') throw error;
-    // Archive admission also requires the bank date to match its closing edge.
-    const cashEvidence = requiredCashEvidence(opts.data, report, opts.payload, opts.accountMap);
-    const view = previousDayCurrentView(opts.data, opts.payload, opts.accountMap, report,
-      cashEvidence, opts.provedPayerReceipts, opts.priorPostedBillReceipts, { identity: input.identity });
-    if (!view || view.effectiveAsOf !== opts.closingDay) throw error;
-    return view;
-  }
+  const judged = judgeReading(opts.data, opts.payload, opts.accountMap, report, {
+    provedPayerReceipts: opts.provedPayerReceipts, postedBillReceipts: opts.priorPostedBillReceipts,
+    identity: input.identity, closingDay: opts.closingDay,
+    previousDay: !opts.closingDay || previousDayClosing });
+  if (judged.error) throw judged.error;
+  const { cashEvidence, error, ...overlaid } = judged;
+  return overlaid;
 }
 
 function forecastFrom(data, opts) {
@@ -2119,23 +2117,46 @@ function previousDayCurrentView(canonical, payload, accountMap, report, evidence
   return evaluated;
 }
 
-// Live acquisition and replay use the same original balance times before
-// either can qualify the overlay or the previous-day current view.
-function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts, postedBillReceipts) {
+// #1718: the one freshness rule. Every caller that judges a bank reading (the page's server entry, the plain
+// observation the ledger-edit effects proof, the simulator replay and the period-close writers read, and
+// settlement acquisition) asks this function, so none can call a reading current that another refuses.
+// Live acquisition and replay use the same original balance times before either can qualify the overlay or the
+// previous-day current view (OD-068). Returns { data, report, cashEvidence } plus, when nothing qualified, `error`:
+// the incumbent refusal, so a caller that throws on refusal throws exactly what it did before.
+//
+// A period-close capture passes its `closingDay`: a balance dated that day is current for the close, and a
+// previous-day view counts only when its evidence day is that closing day (archive admission also requires the
+// bank date to match the closing edge). It never selects the next calendar window; only the live Budget does.
+function judgeReading(canonical, payload, accountMap, report,
+  { operatingEvaluation, provedPayerReceipts, postedBillReceipts, identity, closingDay, previousDay = true } = {}) {
   const cashEvidence = requiredCashEvidence(canonical, report, payload, accountMap);
+  const refuse = (error, extra) => ({ report, cashEvidence, error,
+    data: failedOverlay(canonical, error && error.message ? error.message : 'overlay-failed', { report, ...extra }) });
   if (cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null)) {
-    const data = failedOverlay(canonical, 'stale-live-cash-evidence', { report, withholdCashEvidence: true });
-    return { data, report, cashEvidence };
+    return refuse(new Error('stale-live-cash-evidence'), { withholdCashEvidence: true });
   }
-  const data = applyObservedOverlay(canonical, report, operatingEvaluation);
-  if (data.liveOverlay?.applied !== true && data.liveOverlay?.reason === 'stale-live-cash-evidence') {
+  let error = null;
+  try {
+    const overlaid = overlayLiveState({ data: canonical, report, operatingEvaluation, closingDay });
+    return { ...overlaid, report, cashEvidence };
+  } catch (err) {
+    error = err || new Error('overlay-failed');
+  }
+  if (previousDay && sanitizeLiveFailureReason(error.message) === 'stale-live-cash-evidence') {
     let view = null;
-    try { view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts,
-      { forBudget: true }); }
-    catch (_) { view = null; }
-    if (view) return { data: view.data, report: view.report, cashEvidence };
+    try {
+      view = previousDayCurrentView(canonical, payload, accountMap, report, cashEvidence, provedPayerReceipts, postedBillReceipts,
+        { identity, forBudget: !closingDay });
+    } catch (_) { view = null; }
+    if (view && (!closingDay || view.effectiveAsOf === closingDay)) return { ...view, cashEvidence };
   }
-  return { data, report, cashEvidence };
+  return refuse(error, { cashEvidenceRefusal: error?.cashEvidenceRefusal });
+}
+
+function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts, postedBillReceipts) {
+  const { data, report: judged, cashEvidence } = judgeReading(canonical, payload, accountMap, report,
+    { operatingEvaluation, provedPayerReceipts, postedBillReceipts });
+  return { data, report: judged, cashEvidence };
 }
 
 async function applyForServer(canonical, env, options) {
@@ -2272,10 +2293,14 @@ async function acquireSettlementForServer(canonical, env, options) {
       return null;
     }
     const operatingEvaluation = OA.createRefreshEvaluation();
-    const data = StageTiming.sync('overlayMs',
-      () => applyObservedOverlay(canonical, paired.report, operatingEvaluation));
+    // #1718: the page's own rule, so a previous-day reading the page shows as current qualifies here too (and
+    // its refusal no longer clears the retained reading the page is still showing).
+    const judged = StageTiming.sync('overlayMs', () => judgeReading(canonical, payload, accountMap, paired.report,
+      { operatingEvaluation, provedPayerReceipts: Object.hasOwn(payload, 'provedPayerReceipts') ? payload.provedPayerReceipts : undefined,
+        postedBillReceipts: options.evidence.postedBillReceipts }));
+    const data = judged.data;
     const qualified = data.liveOverlay?.applied === true
-      && paired.report.observationReceipt?.readyForReconciliation === true;
+      && judged.report.observationReceipt?.readyForReconciliation === true;
     notify({ qualified, checkedAt: paired.report.fetchedAt || null, evidence: null });
     return qualified ? paired.acquisition : null;
   } catch (err) {
