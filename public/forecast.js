@@ -23724,11 +23724,13 @@
     // pre-event day-zero opening included. The walk itself (schedule,
     // payments, every other published field) is unchanged.
     // OD-045 (#1727 item 1; lead ruling 7278152521): when every such card's
-    // last known pending still stands (the overlay dated it), the consumer
-    // total is the walk's own reading from that pending, estimated, with each
-    // card's date. Nothing else here changes: the card's balance, room and
-    // over-limit stay unknown, and known owed and the pay-down order never
-    // see the carried value.
+    // last known pending still stands (the overlay dated it), the day-zero
+    // reading of the consumer total from that pending is published beside
+    // the mark as `consumerLastKnown`, estimated, with each card's date in
+    // `carriedPending`. `consumer` itself stays unknown, so every reader of
+    // the walk (the monthly trajectory, the phase verdict, the scoreboard,
+    // known owed and the pay-down order) keeps its base answer; only the
+    // dated Consumer debt reading reads the new field.
     const unknownCards = state.filter(s => !s.secured && s.pendingUnknown);
     const carriedPending = unknownCards.length && unknownCards.every(s => s.pendingCarriedAsOf)
       ? unknownCards.map(s => ({ id: s.id, asOf: s.pendingCarriedAsOf })) : [];
@@ -23759,7 +23761,9 @@
         // The cards whose unknown pending leaves the room unknown are named.
         const roomUnknownFrom = debts.filter(d => d && d.pendingUnknown && d.limit != null && d.available == null)
           .map(d => d.id);
-        return { ...mark, debts, consumer: carriedPending.length ? mark.consumer : null,
+        const lastKnown = carriedPending.length && mark.day === 0 && Number.isFinite(mark.consumer)
+          ? { consumerLastKnown: mark.consumer, consumerLastKnownTrust: 'estimated' } : {};
+        return { ...mark, debts, consumer: null, ...lastKnown,
           overLimitCount: mark.overLimitCount == null ? null
             : debts.filter(d => d && d.overLimit === true).length,
           ...(roomUnknown ? { headroom: null, headroomUnknownFrom: roomUnknownFrom } : {}) };
@@ -23779,8 +23783,9 @@
       // A walk from a stale card balance is an estimate (marks, headroom,
       // consumer totals, interest and crossings all start from it).
       ...(staleCardBalances.length ? { trust: 'estimated', staleBalances: staleCardBalances } : {}),
-      // The consumer series read from a last known pending (OD-045) is an estimate.
-      ...(carriedPending.length ? { trust: 'estimated', carriedPending } : {}),
+      // The cards and dates behind a day-zero consumerLastKnown (OD-045). The
+      // walk's own trust is unchanged; the reading carries its own estimated tag.
+      ...(carriedPending.length ? { carriedPending } : {}),
       // A dated principal-share split that failed closed, or an estimated
       // term, is named; an estimated term lowers the walk's trust.
       ...(Object.keys(principalShareUnknownFrom).length

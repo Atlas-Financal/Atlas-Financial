@@ -858,19 +858,28 @@ function staleCardBalanceNote(staleBalances, debts) {
   return 'estimate — ' + rows.map(r => `${label(r.id)} balance ${r.balanceAsOf
     ? 'as of ' + fmtDateLong(r.balanceAsOf) : 'undated'}`).join('; ') + ', before this statement cycle';
 }
-// OD-045 (#1727 item 1): the consumer-debt series read from a card's last known
-// pending names that card and the pending's date. Plain words, no trust word.
-function carriedPendingNote(carriedPending, debts) {
-  const rows = (Array.isArray(carriedPending) ? carriedPending : []).filter(r => r && r.id && r.asOf);
-  const label = id => ((debts || []).find(x => x && x.id === id) || {}).label || id;
-  return rows.map(r => `${label(r.id)} pending as of ${fmtDateLong(r.asOf)}`).join('; ');
-}
 function staleUtilisationRows(util) {
   return ((util && util.rows) || []).filter(r => r && r.balanceTrust === 'estimated')
     .map(r => ({ id: r.id, balanceAsOf: r.balanceAsOf || null }));
 }
+// OD-045 (#1727 item 1): the day-zero Consumer debt reading. The walk's own
+// total when known; otherwise the reading from a card's last known pending,
+// which Forecast publishes beside the mark (consumerLastKnown), never on it.
+function consumerReading(mark) {
+  if (!mark) return null;
+  if (mark.consumer != null) return mark.consumer;
+  return Number.isFinite(mark.consumerLastKnown) ? mark.consumerLastKnown : null;
+}
+// The card and date behind that reading, in plain words, no trust word.
+function carriedPendingNote(projection, mark, debts) {
+  if (!mark || mark.consumer != null || !Number.isFinite(mark.consumerLastKnown)) return '';
+  const rows = (projection && Array.isArray(projection.carriedPending) ? projection.carriedPending : [])
+    .filter(row => row && row.id && row.asOf);
+  const label = id => ((debts || []).find(x => x && x.id === id) || {}).label || id;
+  return rows.map(row => `${label(row.id)} pending as of ${fmtDateLong(row.asOf)}`).join('; ');
+}
 
-function currentOperatingConsumerDebtHeroTile(advice, liveOverlay, today, staleNote) {
+function currentOperatingConsumerDebtHeroTile(advice, liveOverlay, today, staleNote, carriedNote) {
   if (liveOperatingPlanUnavailable(advice, liveOverlay)) {
     return {
       lab: 'Consumer debt',
@@ -882,10 +891,10 @@ function currentOperatingConsumerDebtHeroTile(advice, liveOverlay, today, staleN
   const overToday = ((today && today.debts) || []).filter(x => x.overLimit);
   return {
     lab: 'Consumer debt',
-    val: today.consumer == null ? 'unavailable' : money(today.consumer),
+    val: consumerReading(today) == null ? 'unavailable' : money(consumerReading(today)),
     tone: overToday.length ? 'alert' : 'warn',
     note: `${money(today.headroom)} of credit left everywhere${overToday.length
-      ? ` — ${overToday.length} facility over its limit` : ''}${staleNote ? ` · ${staleNote}` : ''}`,
+      ? ` — ${overToday.length} facility over its limit` : ''}${staleNote ? ` · ${staleNote}` : ''}${carriedNote ? ` · ${carriedNote}` : ''}`,
   };
 }
 
@@ -7156,10 +7165,11 @@ function renderPlanSettlementUnavailable(d, reason) {
       extraFacilities: d.revolvingExtra,
     });
     if (opening && Array.isArray(opening.marks) && opening.marks[0]) {
-      consumer = opening.marks[0].consumer;
+      consumer = consumerReading(opening.marks[0]);
     }
-    if (opening && opening.trust === 'estimated') consumerStaleNote = [staleCardBalanceNote(opening.staleBalances, d.debts),
-      carriedPendingNote(opening.carriedPending, d.debts)].filter(Boolean).join(' · ');
+    if (opening && opening.trust === 'estimated') consumerStaleNote = staleCardBalanceNote(opening.staleBalances, d.debts);
+    const carriedNote = opening && Array.isArray(opening.marks) ? carriedPendingNote(opening, opening.marks[0], d.debts) : '';
+    if (carriedNote) consumerStaleNote = [consumerStaleNote, carriedNote].filter(Boolean).join(' · ');
   } catch { consumer = null; }
   const helocTrend = snap.heloc ? HELOC_TREND[snap.heloc.id] : null;
   setHtml('snapshot-tiles', [
@@ -7350,8 +7360,7 @@ function renderPlan(d, periods, history) {
       extraFacilities: d.revolvingExtra }));
   // Every debt line below is walked from these balances: one shared note.
   const debtStaleNote = debtProj && debtProj.trust === 'estimated'
-    ? [staleCardBalanceNote(debtProj.staleBalances, d.debts), carriedPendingNote(debtProj.carriedPending, d.debts)]
-      .filter(Boolean).join(' · ') : '';
+    ? staleCardBalanceNote(debtProj.staleBalances, d.debts) : '';
 
   // The alternative assumptions, decided and evaluated by the engine. This page
   // used to build both: a funding source holding `available: Infinity` for "if
@@ -7492,7 +7501,7 @@ function renderPlan(d, periods, history) {
         ? unavailableNote
         : !cap ? capView.reason || 'The weekly cap split is unavailable.'
         : `groceries, fuel, phones and medical — ${money(cap.foodFuelPlannedWeekly)}/wk of it food and fuel` },
-    currentOperatingConsumerDebtHeroTile(advice, d.liveOverlay, today, debtStaleNote),
+    currentOperatingConsumerDebtHeroTile(advice, d.liveOverlay, today, debtStaleNote, carriedPendingNote(debtProj, today, d.debts)),
   ].filter(Boolean).map(t => `
     <div class="tile ${escapeHtml(t.tone)}">
       <div class="lab">${escapeHtml(t.lab)}</div>
@@ -8012,7 +8021,8 @@ function renderPlan(d, periods, history) {
   // Secured debt, monthly interest and the HELOC month-on-month direction are
   // Forecast.compactSnapshot's — this page prints the tiles. Revolving
   // headroom already belongs to Forecast.utilisation.
-  const consumer = today.consumer;
+  const consumer = consumerReading(today);
+  const consumerCarriedNote = carriedPendingNote(debtProj, today, d.debts);
   const snap = Forecast.compactSnapshot(d.debts, d.helocHistory);
   // Pending charges have already spent the credit they are charged against,
   // so headroom is derived with them included rather than from posted
@@ -8022,7 +8032,7 @@ function renderPlan(d, periods, history) {
   const creditStaleNote = staleCardBalanceNote(staleUtilisationRows(util), d.debts);
   const helocTrend = snap.heloc ? HELOC_TREND[snap.heloc.id] : null;
   $('snapshot-tiles').innerHTML = [
-    { lab: 'Consumer debt', val: consumer == null ? 'Unknown' : money(consumer), note: (consumer == null ? 'a card\'s pending is unknown' : 'cards and revolving, excluding the house') + (debtStaleNote ? ` · ${debtStaleNote}` : '') },
+    { lab: 'Consumer debt', val: consumer == null ? 'Unknown' : money(consumer), note: (consumer == null ? 'a card\'s pending is unknown' : 'cards and revolving, excluding the house') + (debtStaleNote ? ` · ${debtStaleNote}` : '') + (consumerCarriedNote ? ` · ${consumerCarriedNote}` : '') },
     { lab: 'Mortgage + HELOC', val: snap.secured == null ? 'Unknown' : money(snap.secured), note: snap.secured == null ? 'a secured balance is unknown' : 'secured on the home' },
     { lab: 'Interest cost / month', val: snap.monthlyInterest == null ? 'Unknown' : money(snap.monthlyInterest), note: snap.monthlyInterest == null ? 'a debt interest figure is unknown' : 'across every debt, at current rates' },
     { lab: 'Credit left, everywhere', val: money(revolving), note: 'across all revolving facilities combined' + (creditStaleNote ? ` · ${creditStaleNote}` : '') },
