@@ -19,7 +19,7 @@
  * Invented inputs only. `node test/test-payday-search-shortcut.js`
  */
 const { readForecastSource } = require('./lib/engine-source');
-const vm = require('node:vm');
+const { runForecastSource } = require('./lib/engine-scripts');
 const Snap = require('../scripts/figures-snapshot.js');
 
 let failures = 0, checks = 0;
@@ -52,7 +52,7 @@ function load({ reference }) {
   }
   const probe = { n: 0, searches: [] };
   const context = { module: { exports: {} }, __probe: probe };
-  vm.runInNewContext(text, context, { filename: reference ? 'forecast-reference.js' : 'forecast-shortcut.js' });
+  runForecastSource(text, context, { filename: reference ? 'forecast-reference.js' : 'forecast-shortcut.js' });
   return { F: context.module.exports, probe };
 }
 

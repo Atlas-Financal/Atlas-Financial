@@ -22,7 +22,7 @@
  *
  * Invented data only. `node test/test-card-issuer-receipt-payment.js`
  */
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, CORE_ENGINE_PATHS_BEFORE_MATCHER } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -39,17 +39,16 @@ const ROOT = path.join(__dirname, '..');
 
 // Main before this repair (the card publication that never read the receipt flag), for the byte-for-byte "before" reading.
 const BASE = '06759b5c115275a0632137723dfefde126877042';
-const FILES = ['public/display-name.js', ...CORE_ENGINE_PATHS];
 const show = file => cp.execFileSync('git', ['show', BASE + ':' + file], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const readNow = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
-function engineOf(source) {
+function engineOf(source, paths = CORE_ENGINE_PATHS) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
-  for (const file of FILES) vm.runInContext(source(file), c);
+  for (const file of ['public/display-name.js', ...paths]) vm.runInContext(source(file), c);
   return c.Forecast;
 }
-const OLD = engineOf(show);
+const OLD = engineOf(show, CORE_ENGINE_PATHS_BEFORE_MATCHER);
 
 const synced = x => { x.payload.accounts[3].last_fetch = x.asOf + 'T17:00:00Z'; x.payload.accounts[3].plaid_last_successful_update = x.asOf + 'T17:00:00Z'; };
 // The observer, then Forecast, with the card evidence the page route carries (as test-card-target-credit-deduction.js does).

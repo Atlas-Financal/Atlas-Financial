@@ -12,7 +12,6 @@
  * evaluated here from recommend / projectDebts results, not from planPhases.
  */
 const fs = require('fs');
-const vm = require('vm');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
@@ -333,6 +332,7 @@ ok(/The cap assumes spending is paid in cash/.test(page),
 
 console.log('\n=== mutation: flipping the incumbent comparisons now fails ===');
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const FROM_FELL = '    const consumerFell = day90 && today ? day90.consumer < today.consumer : false;';
 const TO_FELL = '    const consumerFell = day90 && today ? day90.consumer > today.consumer : false;';
@@ -344,7 +344,7 @@ ok(FORECAST_SRC.split(FROM_THREE).length - 1 === 1,
   'the × 3 window impact appears once in the engine, so the mutation is aimed');
 const sandbox = { module: { exports: {} } };
 try {
-  vm.runInNewContext(
+  runForecastSource(
     FORECAST_SRC.replace(FROM_FELL, TO_FELL).replace(FROM_THREE, TO_THREE),
     sandbox, { filename: 'forecast-mutant.js' });
 } catch (e) {

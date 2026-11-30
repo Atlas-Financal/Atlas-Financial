@@ -13,8 +13,8 @@
  * stored copy against itself.
  */
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
-const vm = require('vm');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
@@ -432,7 +432,7 @@ ok(FORECAST_SRC.split(FROM).length - 1 === 1,
   'the total-debt accumulation appears once, so the mutation is aimed');
 const sandbox = { module: { exports: {} } };
 try {
-  vm.runInNewContext(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
+  runForecastSource(FORECAST_SRC.replace(FROM, TO), sandbox, { filename: 'forecast-mutant.js' });
 } catch (e) {
   ok(false, 'mutant engine loads', e.message);
 }

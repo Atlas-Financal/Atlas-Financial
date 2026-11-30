@@ -12,6 +12,7 @@
 // served plan and currentPeriodActuals reach Forecast.recommend and
 // Forecast.savingsFundingPublication exactly as public/plan.js passes them.
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
@@ -285,9 +286,9 @@ const cls = (p, payee) => {
   // Display membership never drops cash: the engine's own pending-cash
   // reading (loaded in a VM with that one reader exposed, as the A4a
   // still-to-fund parity does) is 100 with or without the link.
-  const vm = require('node:vm'), fs = require('node:fs');
+  const fs = require('node:fs');
   const ctx = { module: { exports: {} }, exports: {}, console };
-  vm.runInNewContext(readForecastSource(path.join(ROOT, 'public/forecast.js'))
+  runForecastSource(readForecastSource(path.join(ROOT, 'public/forecast.js'))
     .replace('const Forecast = {', 'const Forecast = { __sumCategoryActuals: sumCategoryActuals,'), ctx);
   const pendingCash = world => { const d = served(world);
     return ctx.module.exports.__sumCategoryActuals(d.plan, AS_OF, null, { currentPeriodActuals: d.liveOverlay.currentPeriodActuals }); };

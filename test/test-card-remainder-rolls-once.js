@@ -22,6 +22,7 @@
  * 10-16..10-29; Bills 500; one 25 card minimum due 2026-09-25. Every expectation is written by hand.
  * `node test/test-card-remainder-rolls-once.js` */
 const { readForecastSource } = require('./lib/engine-source');
+const { CARD_PURCHASE_MATCHING_SCRIPT } = require('./lib/engine-scripts');
 const path = require('node:path');
 const Module = require('node:module');
 const F = require('../public/forecast');
@@ -220,19 +221,30 @@ console.log('9. Only a payment noted to the card makes or pays a carry (Grok Bot
 }
 
 console.log('6. Mutants');
+const FORECAST_FILE = path.join(__dirname, '..', 'public', 'forecast.js');
+const MATCHER_FILE = path.join(path.dirname(FORECAST_FILE), CARD_PURCHASE_MATCHING_SCRIPT);
+function compile(from, to, tag, file = FORECAST_FILE) {
+  const source = readForecastSource(file);
+  if (source.split(from).length !== 2) throw new Error('mutant anchor not found exactly once: ' + tag);
+  const mod = new Module(FORECAST_FILE, module);
+  mod.filename = FORECAST_FILE;
+  mod.paths = Module._nodeModulePaths(path.dirname(FORECAST_FILE));
+  if (file === FORECAST_FILE) {
+    mod._compile(source.replace(from, to), file.replace(/\.js$/, '-' + tag + '.js'));
+  } else {
+    const matcher = new Module(MATCHER_FILE, mod);
+    matcher.filename = MATCHER_FILE;
+    matcher.paths = mod.paths;
+    matcher._compile(source.replace(from, to), MATCHER_FILE);
+    const shippedRequire = mod.require.bind(mod);
+    mod.require = name => name === './forecast-card-purchase-matching' ? matcher.exports : shippedRequire(name);
+    mod._compile(readForecastSource(FORECAST_FILE), FORECAST_FILE);
+  }
+  return mod.exports;
+}
 {
-  const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = readForecastSource(FILE);
-  const compile = (from, to, tag) => {
-    if (source.split(from).length !== 2) throw new Error('mutant anchor not found exactly once: ' + tag);
-    const mod = new Module(FILE, module);
-    mod.filename = FILE;
-    mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-    mod._compile(source.replace(from, to), FILE.replace(/\.js$/, '-' + tag + '.js'));
-    return mod.exports;
-  };
   const noCarry = compile("if (start === currentPeriodStart && previousPeriodStart && !(period.minimums || []).some(m => m.statement)) {",
-    'if (false) {', 'no-carry');
+    'if (false) {', 'no-carry', MATCHER_FILE);
   const m1 = withEngine(noCarry, () => run(world(pay(20, '2026-09-26'), OPTS)));
   ok(carriedRows(m1).length === 0 && walked(m1) === 0,
     'MUTANT (no carry): the 5.00 drops out of the walk and the Bills rows, which section 1 rejects', J([carriedRows(m1).length, walked(m1)]));
@@ -243,22 +255,12 @@ console.log('6. Mutants');
 }
 
 {
-  const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-  const source = readForecastSource(FILE);
-  const compile = (from, to, tag) => {
-    if (source.split(from).length !== 2) throw new Error('mutant anchor not found exactly once: ' + tag);
-    const mod = new Module(FILE, module);
-    mod.filename = FILE;
-    mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-    mod._compile(source.replace(from, to), FILE.replace(/\.js$/, '-' + tag + '.js'));
-    return mod.exports;
-  };
   const biweekly = x => { const o = x.data.plan.obligations[0]; delete o.date; o.frequency = 'biweekly'; o.anchor = '2026-09-25'; };
   const sharedId = compile("const id = row.obligationId + '#carried@' + row.carriedFrom;", 'const id = row.obligationId;', 'shared-id');
   const m3 = withEngine(sharedId, () => run(world(pay(20, '2026-09-26'), { ...OPTS, asOf: '2026-10-09', edit: biweekly })));
   ok(walked(m3) !== 5500, 'MUTANT (carry shares the obligation\'s identity): the same-day walk no longer counts 25.00 + 5.00, which section 5b rejects',
     J(walked(m3)));
-  const ownOnly = compile('!minimums.some(m => !m.carriedFrom)', '!minimums.length', 'carry-blocks-early-met');
+  const ownOnly = compile('!minimums.some(m => !m.carriedFrom)', '!minimums.length', 'carry-blocks-early-met', MATCHER_FILE);
   const m5 = withEngine(ownOnly, () => payDownCarry());
   ok(beyondCents(m5) === 4500, 'MUTANT (a carry switches early-met off): 45.00 beyond the minimum, 25.00 counted twice, which section 5c rejects',
     J(beyondCents(m5)));
@@ -275,11 +277,11 @@ console.log('6. Mutants');
   ok(carriedRows(m7).every(r => r.stackBillPart === 'other'),
     'MUTANT (rows mapped to a plan obligation by their own id): the carry is split as "other", not its card\'s minimum, which section 7 rejects',
     J(carriedRows(m7).map(r => r.stackBillPart)));
-  const anyPayment = compile('|| !(m.payments || []).length || !m.payments.every(part => part.confirmedNote)) continue;', ') continue;', 'any-payment');
+  const anyPayment = compile('|| !(m.payments || []).length || !m.payments.every(part => part.confirmedNote)) continue;', ') continue;', 'any-payment', MATCHER_FILE);
   const m9 = withEngine(anyPayment, () => run(world(payUnnamed(20, '2026-09-26'), OPTS)));
   ok(carriedLines(m9).length === 1,
     'MUTANT (any payment makes a carry): an unnamed transfer-to-card makes a 5.00 carry, which section 9 rejects', J(carriedLines(m9)));
-  const anyPayer = compile('if (minimum.carriedFrom && !confirmedNote) continue;', '', 'any-payer');
+  const anyPayer = compile('if (minimum.carriedFrom && !confirmedNote) continue;', '', 'any-payer', MATCHER_FILE);
   const m10 = withEngine(anyPayer, () => run(world([...pay(20, '2026-09-26'), ...payUnnamed(2, '2026-10-03')], OPTS)));
   ok(carriedRows(m10).some(r => cents(r.remaining) === 300),
     'MUTANT (any payment pays the carry): an unnamed 2.00 transfer shrinks it to 3.00, which section 9 rejects', J(carriedRows(m10).map(r => r.remaining)));

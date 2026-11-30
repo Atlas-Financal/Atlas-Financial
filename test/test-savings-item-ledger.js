@@ -1,5 +1,6 @@
 'use strict';
 const { readForecastSource } = require('./lib/engine-source');
+const { runForecastSource } = require('./lib/engine-scripts');
 const { stripUnconfirmedBills } = require('./lib/unconfirmed-bills-addition');
 const { stripPaydaySchedule: stripPayday } = require('./lib/payday-schedule-addition');
 const { stripBankCheck } = require('./lib/bank-check-addition');
@@ -403,7 +404,7 @@ const base = baseEngine();
   vm.runInNewContext(execFileSync('git', ['show', BASE + ':public/forecast.js'], { cwd: root, encoding: 'utf8', maxBuffer: 4000000 })
     .replace('const Forecast = {', 'const Forecast = { __stillToFund: savingsStillToFund,'), ctx);
   const ours = (() => { const c = { module: { exports: {} }, exports: {}, console };
-    vm.runInNewContext(readForecastSource()
+    runForecastSource(readForecastSource()
       .replace('const Forecast = {', 'const Forecast = { __stillToFund: savingsStillToFund,'), c); return c.module.exports; })();
   const values = [null, undefined, 0, 0.01, 1, 59.99, 60, 60.005, 170, -5, NaN, Infinity, '60'];
   for (const needed of values) for (const saved of values)
