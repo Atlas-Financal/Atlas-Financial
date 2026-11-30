@@ -94,12 +94,12 @@ async function paymentIdentityCases() {
 
 async function conflictingClassificationCases() {
   const cancelledPayee = 'Invented former service';
-  for (const [account, providerId, payee, reason, budget, credit, category = 'Utilities'] of [
+  for (const [account, providerId, payee, reason, budget, credit, category = 'Utilities', postedHold = 0] of [
     ['chequing-a', 3001, cancelledPayee, 'cancelled-service-charge', 216, 0],
     ['travelvisa', 3004, 'INTEREST CHARGE', 'revolving-finance-charge', 200, 16],
     ['heloc', 3006, 'INTEREST CHARGE', 'heloc-capitalised-interest', 200, 0],
     // Forecast can hold a cancelled-service debit with this category.
-    ['chequing-a', 3001, cancelledPayee, 'mortgage-labelled-debit', 200, 0, 'Mortgage'],
+    ['chequing-a', 3001, cancelledPayee, 'mortgage-labelled-debit', 200, 0, 'Mortgage', 16],
   ]) {
     const scenario = name => {
       const x = input({ payee: name, account_id: providerId, category_name: category });
@@ -127,9 +127,9 @@ async function conflictingClassificationCases() {
     const row = after.report.currentPeriodActuals.transactions.find(tx => tx.amount === 16);
     assert.equal(Forecast.classifyCurrentPeriodTransaction(row, after.data.plan).reason, reason);
 
-    // The $16 scheduled bill remains due. The debit adds $16 to Budget or
-    // Credit. The capitalised and held rows add no cash deduction here.
-    const surplus = 1000 - 16 - budget - 95 - credit;
+    // The scheduled bill remains due. Deduct the independently held mortgage
+    // debit once alongside the Budget and Credit amounts for this case.
+    const surplus = 1000 - 16 - budget - 95 - credit - postedHold;
     const page = await rendered(after.data, [0, 16, budget, surplus]);
     assert.match(page.blockHtml('waterfall'),
       new RegExp(`data-source="stackSummary\\.surplus\\.terms\\.credit">\\$${credit}<`));
