@@ -122,7 +122,18 @@ console.log('4. No trust, confidence or claim field moves from main (pending on 
   const s = serve([debit('2026-10-15', { pending: true }), debit('2026-10-17')]);
   const keys = new Set([...Object.keys(onMain), ...Object.keys(s.tags)]);
   const { authorizedTagKey } = require('./forecast-authorized-additions');
-  const moved = [...keys].filter(k => !(!(k in onMain) && authorizedTagKey(k, s.tags[k])) && s.tags[k] !== onMain[k]);
+  // #1769: this invented world's cash has not moved since its Oct 9 opening, so today's reading confirms every row
+  // unchanged and now dates it Oct 17. Cash needed / available now, withheld on main for want of a current row, is
+  // then published at its own rule's trust. That one field is the #1769 change and is asserted exactly; every other
+  // field must still equal main.
+  const DATED_1769 = '.defaultView.calendarPeriods.0.fromTodayFunding.trust';
+  ok(onMain[DATED_1769] === 'unavailable' && s.tags[DATED_1769] === 'calculated',
+    '#1769: cash needed / available now publishes once the unchanged cash is dated by today’s reading',
+    JSON.stringify([onMain[DATED_1769], s.tags[DATED_1769]]));
+  // The published figure also lists its periods, fields main never had; only new keys under it are allowed.
+  const underDated = k => k.startsWith('.defaultView.calendarPeriods.0.fromTodayFunding.') && !(k in onMain);
+  const moved = [...keys].filter(k => k !== DATED_1769 && !underDated(k)
+    && !(!(k in onMain) && authorizedTagKey(k, s.tags[k])) && s.tags[k] !== onMain[k]);
   ok(Object.keys(onMain).length > 100 && moved.length === 0,
     `all ${Object.keys(onMain).length} fields equal main, so none moves toward certainty`, JSON.stringify(moved.map(k => [k, onMain[k], s.tags[k]])));
   ok(s.claim === 'classified-incomplete', 'the unresolved pending copy keeps the category remaining claim classified-incomplete, never precise', s.claim);
