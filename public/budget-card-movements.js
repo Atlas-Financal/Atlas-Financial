@@ -8,10 +8,11 @@
  * records the stable card identity (data-budget-card-toggle /
  * data-budget-card-panel) at open() and restores it across remounts. */
 (function init(root, factory) {
-  const api = factory();
+  const api = factory(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./display-name') : root.DisplayName);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.BudgetCardMovements = api;
-})(globalThis, function buildApi() {
+})(globalThis, function buildApi(DisplayName) {
   const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const reasons = {
@@ -170,8 +171,14 @@
         ${reported(card) ? '<p class="card-movement-evidence">This dated observation does not establish both period endpoints.</p>' : ''}
         ${pub.observationAsOf ? `<p class="card-movement-evidence">Provider observation · ${day(pub.observationAsOf)}</p>` : ''}
       </details>`;
+    // A card-side payment credit (a non-HELOC card's row Forecast published as kind 'payment') is titled by the one
+    // display constant (DisplayName, display only); every other row keeps its item name, else its published payee.
+    const paymentTitle = DisplayName && DisplayName.CARD_PAYMENT_TITLE;
+    const title = tx => tx.cardPaymentTitle === true && paymentTitle ? paymentTitle
+      : typeof tx.displayName === 'string' && tx.displayName ? tx.displayName : tx.payee;
+    const titled = card => tx => card && card.id !== 'heloc' && tx && tx.kind === 'payment' ? { ...tx, cardPaymentTitle: true } : tx;
     const transactionRow = tx => `<div class="card-movement-row" data-card-movement-transaction="${escape(tx.id)}" data-card-movement-kind="${escape(tx.kind)}">
-      <time datetime="${escape(tx.date)}">${day(tx.date)}</time><span><b>${escape(typeof tx.displayName === 'string' && tx.displayName ? tx.displayName : tx.payee)}</b><small>${tx.pending ? 'Pending authorization' : allocationConfirmed(tx) ? tx.paymentAllocation.kind === 'reversal' ? 'Posted allocation reversal' : 'Posted payment' : tx.paymentAllocation?.kind === 'reversal' ? 'Posted movement · reversal allocation unconfirmed' : escape(kinds[tx.kind] || 'Movement · type unconfirmed')}</small>${allocation(tx)}</span>
+      <time datetime="${escape(tx.date)}">${day(tx.date)}</time><span><b>${escape(title(tx))}</b><small>${tx.pending ? 'Pending authorization' : allocationConfirmed(tx) ? tx.paymentAllocation.kind === 'reversal' ? 'Posted allocation reversal' : 'Posted payment' : tx.paymentAllocation?.kind === 'reversal' ? 'Posted movement · reversal allocation unconfirmed' : escape(kinds[tx.kind] || 'Movement · type unconfirmed')}</small>${allocation(tx)}</span>
       <span class="card-movement-amount ${tx.pending ? '' : 'is-' + escape(tx.direction)}">${tx.direction === 'up' ? '+' : tx.direction === 'down' ? '−' : ''}${money(tx.magnitude)}</span></div>`;
     const transaction = safe(transactionRow, () =>
       '<div class="card-movement-row" data-card-movement-transaction="unavailable"><span><b>Transaction unavailable</b><small>This row could not be read</small></span><span class="card-movement-amount">Unavailable</span></div>');
@@ -184,8 +191,8 @@
         ${lead(card)}
         ${balanceDetails(card)}
         <h4 class="card-movement-ledger-heading">Posted activity${!Array.isArray(card.posted) ? ' · unavailable' : card.postedCoverage === 'complete-provider-response' ? '' : ' · coverage incomplete'}</h4>
-        ${!Array.isArray(card.posted) ? unreadableList('Posted') : card.posted.map(transaction).join('') || `<p class="card-movement-note">${card.postedCoverage === 'complete-provider-response' && pub.role !== 'future' ? 'No posted movements returned in this period.' : 'No qualified posted activity available.'}</p>`}
-        <div class="card-movement-pending"><h4 class="card-movement-ledger-heading">Pending</h4>${!Array.isArray(card.pending) ? unreadableList('Pending') : card.pending.map(transaction).join('') || `<p class="card-movement-note">${card.pendingCoverage === 'complete-provider-response' ? 'No pending authorizations returned.' : card.pendingCoverage === 'not-observed' ? 'Pending activity not observed for this selected period.' : 'Pending coverage unavailable.'}</p>`}</div>
+        ${!Array.isArray(card.posted) ? unreadableList('Posted') : card.posted.map(titled(card)).map(transaction).join('') || `<p class="card-movement-note">${card.postedCoverage === 'complete-provider-response' && pub.role !== 'future' ? 'No posted movements returned in this period.' : 'No qualified posted activity available.'}</p>`}
+        <div class="card-movement-pending"><h4 class="card-movement-ledger-heading">Pending</h4>${!Array.isArray(card.pending) ? unreadableList('Pending') : card.pending.map(titled(card)).map(transaction).join('') || `<p class="card-movement-note">${card.pendingCoverage === 'complete-provider-response' ? 'No pending authorizations returned.' : card.pendingCoverage === 'not-observed' ? 'Pending activity not observed for this selected period.' : 'Pending coverage unavailable.'}</p>`}</div>
         ${listed(card) ? `<p class="card-movement-note">Payments reduce the ${card.id === 'heloc' ? 'HELOC' : 'card'} balance. ${card.id !== 'heloc' && rows(card.posted).some(allocationConfirmed) ? 'Household allocation does not automatically settle scheduled minimums; lender confirmation remains separate.' : 'Purpose unconfirmed: payments do not automatically settle scheduled minimums; lender confirmation remains separate.'}</p>` : ''}
         ${card.id !== 'heloc' && allocated(card) ? '<p class="card-movement-note">Payment and reversal allocations are shown separately. This window does not establish historical coverage or available cash. Issuer minimum satisfaction remains separate.</p>' : ''}
       </section>`, card => `<section class="card-movement-panel" id="budget-card-panel-${cardId(card)}" data-budget-card-panel="${cardId(card)}" data-card-movement-unavailable="true" aria-label="${cardName(card)} activity" hidden><p class="card-movement-lead">${cardName(card)} activity unavailable — this card could not be read.</p></section>`)).join('')}</section>`;

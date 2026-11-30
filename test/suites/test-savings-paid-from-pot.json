@@ -1,0 +1,1 @@
+["A purchase carrying an exact savings-item tag is paid from that item's pot (#1804, Dale): funded by a Savings to Bills move it shows on the item's tally and sheet and moves neither Balance After Deductions nor the Stack surplus or its waterfall; a tagged refund nets in the pot; the same purchase untagged still lowers both figures"]

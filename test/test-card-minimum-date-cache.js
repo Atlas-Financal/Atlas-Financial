@@ -1,6 +1,6 @@
 'use strict';
 const { readForecastSource } = require('./lib/engine-source');
-const vm = require('node:vm');
+const { runForecastSource } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const source = readForecastSource();
@@ -16,7 +16,7 @@ assert.equal(source.split(exportAnchor).length, 2, 'private test hook has one ex
 const testSource = source.replace(anchor, 'return { resolveOccurrences, mappedDate, originalDate, state, ownedDebits, statementRows, date };')
   .replace(exportAnchor, exportAnchor + ' privateDate: CardMinimumContract.date,');
 const context = { module: { exports: {} }, Date: ObservedDate, Map: ObservedMap };
-vm.runInNewContext(testSource, context, { filename: 'forecast-date-test.js' });
+runForecastSource(testSource, context, { filename: 'forecast-date-test.js' });
 const date = context.module.exports.privateDate;
 assert.equal(typeof date, 'function', 'private validator was actually exposed in this VM'); checks++;
 assert.equal(maps.length, 1); checks++;

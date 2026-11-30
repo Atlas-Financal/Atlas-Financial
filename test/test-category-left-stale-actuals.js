@@ -35,12 +35,12 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
 const ROOT = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const BASE = '2ea0cc18a6cc02456bb2e73f08b66088dc507aa4'; // main before this change
-function engine(source) {
+function engine(source, load = vm.runInContext) {
   const c = { console };
   c.window = c;
   vm.createContext(c);
   for (const file of ['public/display-name.js', 'public/' + CARD_PERIOD_SCRIPT]) vm.runInContext(read(file), c);
-  vm.runInContext(source, c);
+  load(source, c);
   return c.Forecast;
 }
 const OLD = engine(cp.execFileSync('git', ['show', BASE + ':public/forecast.js'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
@@ -131,12 +131,13 @@ console.log('2. Unchanged where the feed is current, or no actuals are in play')
 console.log('3. Mutant');
 {
   const { readForecastSource } = require('./lib/engine-source');
+  const { runForecastSource } = require('./lib/engine-scripts');
   const src = readForecastSource();
   const from = "if (useActuals && !lookback && packet && coverage.remainingClaim !== 'precise') {";
   assert.ok(src.includes(from));
-  const M1 = engine(src.replace(from, 'if (false) {'));
+  const M1 = engine(src.replace(from, 'if (false) {'), runForecastSource);
   ok(rows(active(advise(M1, world(true)))).get('groceries').remaining === 220, 'mutant caught: without the rule Left is the whole plan again');
-  const M2 = engine(src.replace(from, "if (useActuals && !lookback && packet && coverage.remainingClaim === 'unavailable') {"));
+  const M2 = engine(src.replace(from, "if (useActuals && !lookback && packet && coverage.remainingClaim === 'unavailable') {"), runForecastSource);
   ok(rows(active(advise(M2, fx.build(137.26, fx.asOf, { pendingCoverage: 'unknown' })))).get('other-spending').remaining === 312.74,
     'mutant caught: letting the posted-only claim through prints the upper bound as Left again');
 }

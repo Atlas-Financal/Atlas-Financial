@@ -43,7 +43,7 @@
  *      the words the household is shown rather than stopping at the engine.
  */
 
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const { CORE_ENGINE_PATHS, runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -565,7 +565,7 @@ function mutant(from, to) {
   if (occurrences !== 1) return { error: `target appears ${occurrences} time(s)` };
   const sandbox = { module: { exports: {} } };
   try {
-    vm.runInNewContext(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
+    runForecastSource(FORECAST_SRC.replace(from, to), sandbox, { filename: 'forecast-mutant.js' });
   } catch (e) { return { error: e.message }; }
   return { engine: sandbox.module.exports };
 }

@@ -4,6 +4,7 @@
   "public/app.js",
   "public/display-name.js",
   "public/forecast-card-period.js",
+  "public/forecast-card-purchase-matching.js",
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/balance-history.js",
@@ -24,5 +25,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "354acccb263e4ae47c323441b136a9d55b553e28fbf82231014add455770e645"
+ "html": "938fd8f5b93ff63536880bb6182398b3a01f62baa75a10b760443f3d852f52fc"
 }

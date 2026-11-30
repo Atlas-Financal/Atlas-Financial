@@ -1,0 +1,1342 @@
+'use strict';
+/* Forecast card purchase and payment matching. Forecast supplies its shared evidence helpers. */
+(function (root, factory) {
+  if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
+  else root.ForecastCardPurchaseMatching = factory;
+})(typeof window !== 'undefined' ? window : globalThis, function createCardPurchaseMatching({
+    BILLS_ACCOUNT_ID, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
+    CARD_COVERAGE_AGGREGATE_RULE, CARD_CREDIT_PURPOSE_ESTIMATE_BASIS,
+    CARD_DESTINATION_ESTIMATE_BASIS, CARD_ESTIMATE_REASONS, CARD_PAYMENT_NOTE_CARD_IDS,
+    CARD_PAYMENT_SOURCE_ESTIMATE_BASIS, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
+    CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, DESIGNATED_RESERVE_ID,
+    HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
+    addDays, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
+    classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
+    diffDays, financialDate, householdBudgetSupportingRows, householdCashLocationId,
+    isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
+    isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
+    obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
+    savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
+    transactionPendingState,
+}) {
+  // A Bills payment debit and its card-side credit post within this many
+  // calendar days of each other. Pairing also needs equal cents, both legs'
+  // payment identity and mutual uniqueness; it is never amount alone.
+  const CARD_PAYMENT_PAIR_DAYS = 3;
+
+  // A current opening and a unique matching bank reading prove the Bills
+  // balance, even when that balance cannot fund the card reserve.
+  function verifiedBillsBacking(plan, asOf, observedCash, bills, cents) {
+    if (cents == null || financialDate(plan.opening?.asOf) !== asOf
+      || observedCash?.complete !== true || financialDate(observedCash.asOf) !== asOf
+      || !Array.isArray(observedCash.accounts)) return false;
+    const billsReadingQualified = row => row.unknown !== true && ![row.confidence, row.status].some(tag =>
+      tag != null && !['verified', 'confirmed', 'calculated'].includes(tag));
+    if (!billsReadingQualified(bills) || bills.evidenceDate != null && financialDate(bills.evidenceDate) !== asOf) return false;
+    const observed = observedCash.accounts.filter(row => row?.id === BILLS_ACCOUNT_ID);
+    return observed.length === 1 && billsReadingQualified(observed[0])
+      && financialDate(observed[0].evidenceDate) === asOf && savingsCents(observed[0].value, true) === cents;
+  }
+  function reconcileCardPurchases(transactions, opts) {
+    opts = opts || {};
+    const plan = opts.plan || {};
+    const packet = opts.packet || opts.currentPeriodActuals || {};
+    const asOf = opts.asOf || packet.observationAsOf;
+    const input = Array.isArray(transactions) ? transactions : [];
+    const policy = plan.cardPurchaseCoverage;
+    // Owner rule (Dale 2026-11-04, #787 6641053911): coverage is aggregate per
+    // card per pay period. Under that rule no purchase-level intent record is
+    // read; this one ledger derives coverage from posted direction and account
+    // identity below. The explicit record contract is retained only for a
+    // policy that does not name the rule.
+    const aggregate = !!policy && policy.rule === CARD_COVERAGE_AGGREGATE_RULE;
+    const explicit = aggregate ? { payments: [], refunds: [], reversals: [] } : policy;
+    const cardLike = tx => tx && tx.accountRole !== 'household-external'
+      && (tx.accountRole === 'revolving-credit' || [tx.atlasAccountId, tx.accountId, tx.account]
+        .some(id => id && isRevolvingCardAccount({ account: id })));
+    const cardId = tx => {
+      const ids = [tx.atlasAccountId, tx.accountId, tx.account].filter(Boolean);
+      return ids.length && ids.every(id => id === ids[0])
+        && isRevolvingCardAccount(tx) && tx.accountRole !== 'household-external' ? ids[0] : null;
+    };
+    // The aggregate rule with an empty opening is a standing policy, not card
+    // evidence: alone it leaves a static (unobserved) plan on the incumbent
+    // path. A carried opening purchase is evidence and still requires it.
+    const required = (!!policy && (!aggregate || !Array.isArray(policy.opening?.purchases)
+      || policy.opening.purchases.length > 0))
+      || packet.cardCoverageRequired === true || input.some(cardLike);
+    if (!required) return { publication: { status: 'incumbent', reservedCash: 0,
+      purchases: [], active: [], payments: [], issues: [] }, annotations: new Map(), paymentAllocations: new Map() };
+    const issues = [];
+    const issue = (code, ref) => issues.push({ code, ...(ref ? { ref } : {}) });
+    // Posted debits out of a household account whose destination card is
+    // unconfirmed: applied to no card, listed To confirm (see the pairing below).
+    const destinationUnconfirmed = [];
+    // Posted card credits whose purpose (payment or refund) is unconfirmed:
+    // counted as neither, so no purchase is covered and no minimum is paid.
+    const purposeUnconfirmed = [];
+    // Posted card payment credits with no household cash leg (source
+    // unconfirmed): counted toward no card, listed To confirm.
+    const sourceUnconfirmed = [];
+    const opening = policy && policy.opening;
+    const validOpening = opening && opening.confirmed === true && savingsDate(opening.asOf)
+      && (aggregate || opening.asOf <= asOf) && opening.currency === 'cad'
+      && opening.fundingAccountId === 'chequing-a' && Array.isArray(opening.purchases);
+    if (!validOpening) issue('coverage-opening-unconfirmed');
+    const origin = validOpening ? opening.asOf : packet.coverageStart;
+    if (!savingsDate(asOf) || !savingsDate(origin) || packet.observationAsOf !== asOf
+      // PA-4a-2a (Atlas #811 B1): the coverage bounds must be valid calendar
+      // dates, in order, before any stamp can make this history complete.
+      || !savingsDate(packet.coverageStart) || !savingsDate(packet.coverageThrough)
+      || packet.coverageStart > packet.coverageThrough || packet.coverageStart > asOf
+      || packet.coverageStart > origin || packet.coverageThrough < asOf
+      || !coverageEvidenceComplete(packet.transactionCoverage, packet)
+      || !coverageEvidenceComplete(packet.pendingCoverage, packet)) issue('coverage-history-incomplete');
+    const unit = tx => tx.coverageCurrencyConflict !== true
+      && typeof tx.currency === 'string' && tx.currency.trim().toLowerCase() === 'cad';
+    const money = tx => savingsCents(tx.amount, true);
+    const debtRows = (opts.debts || plan.debts || []).filter(d => d && /^Revolving\b/i.test(d.structure || ''));
+    const label = account => debtRows.find(d => d.id === account)?.label || 'Credit card';
+    if (Array.isArray(packet.cardCoverageUnconfirmed) && packet.cardCoverageUnconfirmed.length) {
+      issue('coverage-currency-or-amount-unconfirmed');
+    }
+    const byRef = new Map(), purchases = new Map(), used = new Set(), payments = [];
+    // Private joins for the selected-card diagnostic only. Existing validation,
+    // allocations and financial publication remain the authority. These refs
+    // are replaced with allowlisted presentation facts before leaving Forecast.
+    const paymentLinks = opts.paymentDiagnostics === true ? new Map() : null;
+    const reversalLinks = opts.paymentDiagnostics === true ? new Map() : null;
+    // Cash legs the aggregate-period reconciler paired as payment reversals (the cash returned by a card payment). Reported only so
+    // the bank check can withhold: the aggregate reconciler's final verdict on the payment behind a reversal is decided later and
+    // this set is never an acceptance.
+    const aggregateReversalCashRefs = opts.paymentDiagnostics === true ? new Set() : null;
+    const conflictingPaymentIds = opts.paymentDiagnostics === true ? new Set() : null;
+    const conflictingReversalRefs = opts.paymentDiagnostics === true ? new Set() : null;
+    // A pending hold and its release, or a hold its posted final superseded (Forecast.pendingHoldReleases, the one
+    // decision the classifier, the Budget and the card publication read), is neither a purchase nor a credit here:
+    // coverage leaves it out exactly as they do, so it never withholds the plan as an unconfirmed purpose.
+    const holdReleaseLeg = tx => pendingHoldReleaseLeg(tx, packet);
+    const rows = input.filter(tx => tx && tx.date >= origin && tx.date <= asOf && !skipSplitParent(tx, packet)
+      && !holdReleaseLeg(tx));
+    // Broader movement labels identify a leg only after an explicit household
+    // confirmation names that reference. Category/hint alone never pairs a
+    // transfer, assigns purchase coverage, or settles a minimum.
+    const confirmedMovementRefs = new Set();
+    for (const record of [].concat(explicit?.payments || [], explicit?.reversals || [])) {
+      if (record?.confirmed !== true) continue;
+      for (const key of ['debitRef', 'creditRef', 'cardDebitRef', 'cashCreditRef']) {
+        if (typeof record[key] === 'string') confirmedMovementRefs.add(record[key]);
+      }
+    }
+    const recordedPaymentLike = tx => tx.cardPaymentIdentity === true || tx.kindHint === 'card-payment'
+      || normalizeCategoryLabel(tx.categoryLabel) === 'credit card payment'
+      || (confirmedMovementRefs.has(tx.coverageRef)
+        && (TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))
+          || ['payment', 'card-payment', 'bill-payment', 'transfer', 'internal-transfer']
+            .includes(normalizeCategoryLabel(tx.kindHint))));
+    // A posted TD "PAYMENT - THANK YOU" card credit (Grok Bot ruling) is a
+    // payment leg on that card. Recognised by that alone, it pairs only
+    // with a TD "TFR-TO C/C" debit (see pairLegs).
+    const tdPaymentCreditOnly = tx => !recordedPaymentLike(tx) && tx.pending === false && isTdCardPaymentCredit(tx);
+    // Lead dispatch U5: a Lunch Money group is the household's own record that
+    // its two rows are one card payment, when it spans two accounts and holds
+    // exactly one posted household-cash debit and one posted revolving-card
+    // credit of equal cents. Its rows are payment legs; reconcileCardPurchases
+    // pairs them with each other only (see groupPairs).
+    const groupMembers = new Map();
+    for (const tx of input) {
+      if (tx && tx.parentId != null && tx.isGroup !== true) {
+        const id = String(tx.parentId);
+        if (!groupMembers.has(id)) groupMembers.set(id, []);
+        groupMembers.get(id).push(tx);
+      }
+    }
+    // Lead ruling (#1322, rule 17): the category wins, as in #1316. A group in
+    // which either row carries a spending category is not a card payment; its
+    // rows read exactly as ungrouped (a refund stays a refund).
+    const spendingCategory = row => classifyCurrentPeriodTransaction({ ...row, amount: Math.abs(Number(row.amount)) },
+      plan, { packet }).householdSpending === true;
+    const spendingGroup = id => (groupMembers.get(String(id)) || []).some(spendingCategory);
+    const cardPaymentGroup = tx => {
+      const members = tx && tx.parentId != null ? groupMembers.get(String(tx.parentId)) : null;
+      if (!members || members.length !== 2 || spendingGroup(tx.parentId)) return false;
+      const accountOf = row => [row.atlasAccountId, row.accountId, row.account].find(id => id != null && id !== '');
+      if (accountOf(members[0]) == null || accountOf(members[0]) === accountOf(members[1])) return false;
+      // Owner rule (Dale, via the lead): money onto the card counts from Savings
+      // too, so a grouped Savings debit is a card-payment group exactly as a
+      // grouped Bills debit (lead ruling, ATLAS LEAD 11, 2026-11-19).
+      const debit = members.find(row => ['household-cash', 'household-reserve'].includes(row.accountRole)
+        && savingsCents(row.amount, true) > 0);
+      const credit = members.find(row => isRevolvingCardAccount(row) && savingsCents(row.amount, true) < 0);
+      return !!debit && !!credit && debit !== credit && debit.pending === false && credit.pending === false
+        && savingsCents(debit.amount, true) === -savingsCents(credit.amount, true);
+    };
+    const paymentLike = tx => recordedPaymentLike(tx) || tdPaymentCreditOnly(tx) || cardPaymentGroup(tx);
+    for (const tx of input) {
+      if (tx && (cardLike(tx) || paymentLike(tx)) && !savingsDate(tx.date)) issue('coverage-date-unconfirmed');
+      // Under the aggregate rule every card row before the opening is
+      // existing card debt, pending or posted.
+      if (tx && !aggregate && cardLike(tx) && tx.pending === true && tx.date < origin
+        && (classifyCurrentPeriodTransaction(tx, plan, { packet }).householdSpending
+          || tx.representedBill === true
+          || classifyCurrentPeriodTransaction(tx, plan, { packet }).kind === 'savings-item')
+        && !(validOpening && opening.purchases.some(p => p && p.ref === tx.coverageRef))) {
+        issue('coverage-pending-before-opening-unconfirmed', tx.coverageRef);
+      }
+    }
+    for (const tx of rows) {
+      const relevant = cardLike(tx) || (tx.accountRole !== 'household-external' && paymentLike(tx));
+      if (!relevant) continue;
+      if (cardLike(tx) && !cardId(tx)) issue('coverage-account-unconfirmed', tx.coverageRef);
+      if (!tx.coverageRef || byRef.has(tx.coverageRef)) { issue('coverage-identity-ambiguous', tx.coverageRef); continue; }
+      byRef.set(tx.coverageRef, tx);
+      if (!unit(tx) || money(tx) == null) issue('coverage-currency-or-amount-unconfirmed', tx.coverageRef);
+      if (tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence) {
+        issue('coverage-replacement-ambiguous', tx.coverageRef);
+      }
+      const account = cardId(tx), amount = money(tx);
+      if (!unit(tx) || amount == null) continue;
+      if (!account || !(amount > 0) || paymentLike(tx)) continue;
+      const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+      const pendingMatchingCardPaidBill = tx.pending === true
+        && (tx.pendingMatchingCardPaidBill === true
+          || cls.reason === 'pending-matching-card-paid-bill')
+        && cls.householdSpending !== true;
+      if (pendingMatchingCardPaidBill) {
+        // Still reserved as the unmatched card-paid bill. Do not also hold
+        // the pending authorization as uncovered card spend.
+        continue;
+      }
+      // A4b: an item-attributed card charge is still a card purchase. The
+      // card ledger stays its sole cash-deduction owner (never Savings E).
+      if (cls.householdSpending || cls.kind === 'savings-item' || tx.representedBill === true) {
+        purchases.set(tx.coverageRef, { ref: tx.coverageRef, accountId: account,
+          accountLabel: label(account), date: tx.date, amount: amount / 100,
+          categoryLabel: tx.categoryLabel || 'Category unavailable',
+          pending: transactionPendingState(tx) === 'pending', covered: 0, refunded: 0, audit: [] });
+      } else if (!['business', 'interest'].includes(cls.kind)
+        && !(cls.kind === 'transfer' && tx.excludeFromTotals === true)
+        && !(cls.kind === 'bill' && normalizeCategoryLabel(tx.categoryLabel) === 'other bank fees')) {
+        issue('coverage-purchase-purpose-unconfirmed', tx.coverageRef);
+      }
+    }
+    for (const row of validOpening ? opening.purchases : []) {
+      if (!row || !row.ref || purchases.has(row.ref) || byRef.has(row.ref)
+        || !savingsDate(row.date) || row.date >= origin || !row.accountId
+        || (!isRevolvingCardAccount({ account: row.accountId })
+          && debtRows.filter(d => d.id === row.accountId).length !== 1)
+        || savingsCents(row.amount) == null || savingsCents(row.covered) == null
+        || row.covered > row.amount) { issue('coverage-opening-entry-invalid'); continue; }
+      purchases.set(row.ref, { ref: row.ref, accountId: row.accountId,
+        accountLabel: label(row.accountId), date: row.date, amount: row.amount,
+        categoryLabel: row.categoryLabel || 'Category unavailable', pending: false,
+        covered: row.covered, refunded: 0, audit: [{ kind: 'confirmed-opening', amount: row.covered }] });
+    }
+    // Aggregate rule (owner, #787 6641053911). Per card and pay period:
+    // posted household payments onto the card cover that period's posted
+    // native-CAD purchases, net of refunds, as a total. The oldest uncovered
+    // amount is covered first; that order labels which purchase markers clear
+    // and never changes a card's total. Excess in a period pays existing card
+    // debt and never pre-pays a later period. A shortfall carries forward.
+    // A payment counts only as a posted pair: a card-side payment credit on
+    // the mapped card and a Bills or Savings payment debit of the same cents
+    // within the pairing window, each the other's only candidate. Unknown
+    // direction, account, pairing or pending state withholds; a pending leg
+    // counts only once posted. Money onto the card counts from Bills or
+    // Savings (owner rule); a Weekly-funded payment withholds (Codex P1, #849).
+    // Noted TD debits that paired with a posted TD PAYMENT - THANK YOU credit
+    // on the card the note names: the issuer's own receipt of that payment
+    // (lead dispatch U4, option A). Read by the observer only.
+    const notedCreditPairs = [], reversedPairs = new Set();
+    // Any paired payment reversal on the ledger: a twin beside one is never bounded here.
+    let paymentReversalSeen = false;
+    const derivedPolicy = aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, opening: policy.opening,
+      payments: [], refunds: [], reversals: [] } : null;
+    const aggregatePeriods = [], minimumCoverage = [], savingsFundedByRef = new Map();
+    // Grok Bot (Plan #6, 1795043398.586159; lead, 2026-11-19): the part of a
+    // pay-down (manual) card payment above that card's minimum in its pay
+    // period, or the whole payment when no minimum is due, left household
+    // cash and pays existing debt. This walk is its one authority: the same
+    // minimum-first allocation that settles the minimum. MBNA counts it only
+    // in a pay period whose manual account holds no posted purchase (one
+    // source per card per period); Triangle always.
+    const payDownBeyond = [], payDownActivity = new Map();
+    // Lead blocker on #1394: an early payment (no minimum in its own pay
+    // period) first meets the card's next minimum occurrence, which the next
+    // period still reserves; only the rest is beyond it. Each next occurrence
+    // is met once, across payments (cents left to meet, by occurrence).
+    const earlyMet = new Map();
+    if (aggregate) {
+      for (const key of ['payments', 'refunds', 'reversals']) {
+        if (policy[key] != null && !(Array.isArray(policy[key]) && policy[key].length === 0)) issue('coverage-records-invalid');
+      }
+      const periodOf = date => { const cycle = spendingCycle(plan, date); return cycle && cycle.start || null; };
+      // Owner fact (Dale 2026-11-04, via the lead): manual cards with no
+      // transaction feed and no new purchases. Their required inflow is the
+      // minimum only; a posted household debit carrying that card's payment
+      // identity pays the minimum first, then existing debt.
+      const payDownOnly = new Set(Array.isArray(policy.payDownOnly) ? policy.payDownOnly : []);
+      if (policy.payDownOnly != null && (!Array.isArray(policy.payDownOnly)
+        || policy.payDownOnly.some(id => !isRevolvingCardAccount({ account: id })))) issue('coverage-records-invalid');
+      const payDown = [];
+      if (validOpening && periodOf(origin) !== origin) issue('coverage-opening-not-pay-period-start');
+      const pairFrom = addDays(origin, -CARD_PAYMENT_PAIR_DAYS);
+      const pool = input.filter(tx => tx && savingsDate(tx.date) && tx.date >= pairFrom && tx.date <= asOf
+        && !skipSplitParent(tx, packet) && tx.accountRole !== 'household-external' && !holdReleaseLeg(tx));
+      const legs = { cardCredit: [], cardDebit: [], cashDebit: [], cashCredit: [], reserveDebit: [] };
+      const refundRows = [];
+      for (const tx of pool) {
+        const card = cardLike(tx), pay = paymentLike(tx);
+        const counted = tx.date >= origin;
+        // A payee destination its note contradicts pays no card (obs 4 b): it
+        // falls through as an ordinary cash leg, pairs with nothing (matches),
+        // and is listed To confirm with the conflict named.
+        if (!card && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
+          const cents = money(tx), cashLoc = householdCashLocationId(tx);
+          if (!counted) continue;
+          if (typeof tx.pending !== 'boolean') { issue('coverage-pending-status-unconfirmed', tx.coverageRef); continue; }
+          if (!unit(tx) || cents == null || !(cents > 0) || !['household-cash', 'household-reserve'].includes(tx.accountRole)
+            || (HOUSEHOLD_CHEQUING_IDS.indexOf(cashLoc) === -1 && cashLoc !== DESIGNATED_RESERVE_ID)) {
+            issue('coverage-payment-account-unconfirmed', tx.coverageRef); continue;
+          }
+          if (tx.pending === false) payDown.push({ card: { tx, account: tx.cardPaymentDestination, cents }, cash: { tx } });
+          continue;
+        }
+        if (card && payDownOnly.has(cardId(tx)) && counted) {
+          // A posted purchase on the manual account (by account and posting
+          // state only, never a merchant): that card's period has its own source.
+          const activityCents = money(tx), activityStart = periodOf(tx.date);
+          if (tx.pending === false && activityCents != null && activityCents > 0 && activityStart) {
+            if (!payDownActivity.has(cardId(tx))) payDownActivity.set(cardId(tx), new Set());
+            payDownActivity.get(cardId(tx)).add(activityStart);
+          }
+          issue('coverage-pay-down-card-activity-unexpected', tx.coverageRef); continue;
+        }
+        if (!card && !pay) continue;
+        const cents = money(tx);
+        if (typeof tx.pending !== 'boolean') { if (counted) issue('coverage-pending-status-unconfirmed', tx.coverageRef); continue; }
+        if (!unit(tx) || cents == null || !cents) continue; // currency and amount already withhold above
+        if (card) {
+          const account = cardId(tx);
+          if (!account) continue; // coverage-account-unconfirmed already raised
+          if (pay) (cents < 0 ? legs.cardCredit : legs.cardDebit).push({ tx, account, cents: Math.abs(cents) });
+          // A posted TD rewards redemption (Grok Bot ruling) is a known
+          // non-payment credit: no refund, no coverage, no issue. A pending
+          // one is unchanged.
+          else if (cents < 0 && counted && !isRevolvingCardFinanceCharge(tx)
+            && !(tx.pending === false && isTdRewardsRedemptionCredit(tx))) {
+            // Category refunds use the same ledger link as the household budget hold.
+            const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+            const asCharge = classifyCurrentPeriodTransaction({ ...tx, amount: -tx.amount }, plan, { packet });
+            // A refund the link publication attributes to a Savings item is
+            // classed 'savings-item' (direction 'refund'), exactly as its
+            // charge is on the purchase side: it reverses that purchase.
+            const itemRefund = cls.kind === 'savings-item' && cls.direction === 'refund'
+              && asCharge.kind === 'savings-item' && asCharge.occurrenceKey === cls.occurrenceKey;
+            if (itemRefund || linkedCategoryRefund(tx, cls, plan, { packet })) {
+              if (tx.pending === false) refundRows.push({ tx, account, cents: -cents });
+            }
+            // Lead dispatch 2026-11-18 (Dale, stop 2): a posted one is
+            // counted as neither a payment nor a refund, so every card
+            // purchase stays reserved; it is listed To confirm. A pending
+            // one still withholds.
+            else if (tx.pending === false) purposeUnconfirmed.push({ tx, account, cents: -cents });
+            else issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
+          }
+          continue;
+        }
+        const cashLoc = householdCashLocationId(tx);
+        if (tx.accountRole === 'household-cash' && HOUSEHOLD_CHEQUING_IDS.indexOf(cashLoc) !== -1) {
+          (cents > 0 ? legs.cashDebit : legs.cashCredit).push({ tx, account: cashLoc, cents: Math.abs(cents) });
+        } else if (tx.accountRole === 'household-reserve' || cashLoc === DESIGNATED_RESERVE_ID) {
+          if (cents > 0) legs.reserveDebit.push({ tx, account: cashLoc, cents });
+          else if (counted) issue('coverage-payment-account-unconfirmed', tx.coverageRef);
+        } else if (counted) issue('coverage-payment-account-unconfirmed', tx.coverageRef);
+      }
+      const near = (a, b) => a.cents === b.cents
+        && Math.abs(diffDays(a.tx.date, b.tx.date)) <= CARD_PAYMENT_PAIR_DAYS;
+      // A card leg and a cash leg can pair when they are near, and a TD
+      // "PAYMENT - THANK YOU" credit only with a TD "TFR-TO C/C" debit whose
+      // note names no card or this card.
+      // BACKLOG obs 4 (a) (lead ruling, 2026-11-19): the note is the bank-side
+      // identity, so no card credit pairs with a debit whose note names a
+      // different contract card, and a debit whose payee and note disagree
+      // pairs with no credit at all (obs 4 b). Such a near leg is contradicting
+      // evidence: the credit withholds, as below.
+      const notedElsewhere = (cash, card) => {
+        const noted = definiteNotedCard(cash.tx);
+        return !!(noted && noted !== card.account);
+      };
+      const matches = (card, cash) => near(card, cash)
+        && !notedElsewhere(cash, card) && !cardPaymentDestinationConflict(cash.tx)
+        && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
+          && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
+      // The card a posted TD "TFR-TO C/C" debit pays by its note: exactly one
+      // card in the fixed name table that the plan maps as a revolving card.
+      // A payee/note conflict pays no card by its note either (obs 4 b; Codex P1 on #1407).
+      const notePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
+        && !cardPaymentDestinationConflict(leg.tx)
+        && CARD_PAYMENT_NOTE_CARD_IDS.has(leg.tx.cardPaymentNoteDestination)
+        && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null;
+      // Mutually unique pairing. The card leg fixes the card and the period,
+      // except that a noted debit's own date fixes it (notePays).
+      // onMissing, when given, takes a posted counted leg with no cash leg
+      // instead of raising the missing code.
+      const pairLegs = (cardLegs, cashLegs, reserveLegs, missing, onMissing) => {
+        const pairs = [];
+        for (const leg of cardLegs) {
+          // Owner rule (Dale, via the lead): money onto the card counts
+          // whatever household account it comes from, Savings included.
+          const cash = [...cashLegs, ...reserveLegs].filter(other => matches(leg, other));
+          // The same predicate in both directions (census rank 1): a cash
+          // leg whose note names one card does not also count as "near" an
+          // equal same-day credit on another card.
+          const back = cash.length === 1 ? cardLegs.filter(other => matches(other, cash[0])) : [];
+          // A debit whose note names this card is a payment on the debit's own
+          // date, credit or no credit (#1298 review): one date for both paths,
+          // so a later credit across an opening rollover cannot count it again.
+          const date = cash.length === 1 && back.length === 1 && notePays(cash[0]) === leg.account
+            ? cash[0].tx.date : leg.tx.date;
+          const counted = date >= origin;
+          if (cash.length === 1 && back.length === 1) {
+            cash[0].paired = true;
+            if (counted && leg.tx.pending === false && cash[0].tx.pending === false) pairs.push({ card: leg, cash: cash[0], date });
+          } else if (leg.tx.date < origin || leg.tx.pending === true) continue;
+          // A near cash leg that cannot pair (another card's note, a non-TD
+          // debit) is contradicting evidence, not a missing source: it still
+          // withholds. Only a credit with no near household cash leg at all
+          // goes to onMissing.
+          else if (!cash.length) {
+            if (onMissing && ![...cashLegs, ...reserveLegs].some(other => near(leg, other))) onMissing(leg);
+            else issue(missing, leg.tx.coverageRef);
+          }
+          else issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
+        }
+        return pairs;
+      };
+      // A Bills or Savings leg is a coverage inflow: its cash left an account
+      // the household hold does not otherwise count as funding. A payment
+      // from Weekly also covers the card once (lead dispatch U3, census 11):
+      // billsAccountPeriodBalance takes its non-household share off the
+      // Bills-to-Weekly funding it counted against the hold, so that money is
+      // not released twice (Codex P1, #849). A reversal back to Weekly has no
+      // such reconciliation and still withholds.
+      const fundedLeg = weeklyOk => pair => {
+        const location = householdCashLocationId(pair.cash.tx);
+        if (location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
+          || pair.cash.tx.accountRole === 'household-reserve') return true;
+        if (weeklyOk && location === WEEKLY_ACCOUNT_ID) return true;
+        issue('coverage-weekly-funded-payment-unmodeled', pair.card.tx.coverageRef);
+        return false;
+      };
+      // Lead dispatch U5: Lunch Money's own card-payment link. A posted group
+      // (its rows share a parentId) that spans more than one account and holds
+      // exactly one household-cash debit and one card-payment credit of equal
+      // cents proves where that payment went: the two pair directly, whatever
+      // their dates or notes. Any other cross-account group holding a payment
+      // leg withholds. A same-account group (a split) and ungrouped legs pair
+      // as before. Grouped legs never pair outside their group.
+      const groupPairs = [];
+      {
+        const accountOf = tx => [tx.atlasAccountId, tx.accountId, tx.account].find(id => id != null && id !== '');
+        const legOf = new Map();
+        for (const [kind, list] of Object.entries(legs)) for (const leg of list) legOf.set(leg.tx, { kind, leg });
+        const groupIds = new Set([...legOf.keys()].filter(tx => tx.parentId != null).map(tx => String(tx.parentId)));
+        const grouped = new Set();
+        for (const id of groupIds) {
+          const members = input.filter(tx => tx && tx.parentId != null && String(tx.parentId) === id);
+          if (new Set(members.map(accountOf)).size < 2 || spendingGroup(id)) continue;
+          for (const tx of members) grouped.add(tx);
+          const shaped = members.map(tx => legOf.get(tx));
+          // A Savings debit is a reserve leg; it counts here as a Bills debit does
+          // (owner rule; lead ruling, ATLAS LEAD 11, 2026-11-19).
+          const cash = shaped.filter(m => m && (m.kind === 'cashDebit' || m.kind === 'reserveDebit'));
+          const card = shaped.filter(m => m && m.kind === 'cardCredit');
+          // A debit whose note names a card names its destination itself: a group
+          // that puts it on another card's credit is contradictory (#1322 pre-review).
+          const dest = cash.length === 1 ? cash[0].leg.tx.cardPaymentNoteDestination : null;
+          const valid = members.length === 2 && cash.length === 1 && card.length === 1
+            && ['household-cash', 'household-reserve'].includes(cash[0].leg.tx.accountRole)
+            && cash[0].leg.tx.pending === false && card[0].leg.tx.pending === false
+            && cash[0].leg.cents === card[0].leg.cents
+            && (dest == null || dest === card[0].leg.account)
+            // A debit whose payee and note name different cards pays no card,
+            // grouped or not (obs 4 b; Codex P1 on #1407): the group withholds.
+            && !cardPaymentDestinationConflict(cash[0].leg.tx);
+          const noted = valid ? notePays(cash[0].leg) : null;
+          const counted = members.some(tx => savingsDate(tx.date) && tx.date >= origin);
+          if (!valid) {
+            if (counted) issue('coverage-payment-group-unconfirmed', (card[0] || cash[0] || shaped.find(Boolean))?.leg.tx.coverageRef);
+            for (const m of shaped) if (m) m.leg.paired = true;
+            continue;
+          }
+          cash[0].leg.paired = true; card[0].leg.paired = true;
+          // One date rule with pairLegs (#1298): a debit whose note pays this card
+          // is a payment on the debit's own date, so a credit grouped with it after
+          // an opening rollover cannot count it again, and the mirror is not lost.
+          const date = noted === card[0].leg.account ? cash[0].leg.tx.date : card[0].leg.tx.date;
+          if (date >= origin) groupPairs.push({ card: card[0].leg, cash: cash[0].leg, date });
+        }
+        for (const kind of Object.keys(legs)) legs[kind] = legs[kind].filter(leg => !grouped.has(leg.tx));
+      }
+      const creditPairs = [...groupPairs,
+        // Lead dispatch 2026-11-18 (Dale, stop 2): a posted payment credit
+        // with no household cash leg covers no card; it is To confirm.
+        ...pairLegs(legs.cardCredit, legs.cashDebit, legs.reserveDebit, 'coverage-payment-source-unconfirmed',
+          leg => sourceUnconfirmed.push(leg))];
+      // The TD issuer identity is the credit's own PAYMENT - THANK YOU
+      // description, whatever category it is filed under (Codex P2, #1316).
+      for (const pair of creditPairs) {
+        if (pair.card.tx.pending === false && isTdCardPaymentCredit(pair.card.tx)
+          && notePays(pair.cash) === pair.card.account) notedCreditPairs.push(pair);
+      }
+      // Lead dispatch (census rank 1; Grok Bot's note ruling, #1275/#1277):
+      // a posted TD "TFR-TO C/C" debit whose "card payment: <card>" note names
+      // exactly one card in the fixed table is a payment to that card on its
+      // own. A card credit that pairs with it (above) wins and is counted
+      // once; only a debit no card leg claimed is paid by its note here. A
+      // missing, unknown or two-card note is unchanged (destination unconfirmed).
+      const notePaid = [];
+      for (const leg of [...legs.cashDebit, ...legs.reserveDebit]) {
+        const account = notePays(leg);
+        if (leg.paired || leg.tx.date < origin || !account) continue;
+        leg.paired = true;
+        notePaid.push({ card: { tx: leg.tx, account, cents: leg.cents }, cash: leg, date: leg.tx.date });
+      }
+      const paid = [...creditPairs, ...notePaid, ...payDown].filter(fundedLeg(true));
+      // A cash leg that already represents a scheduled occurrence (a card
+      // minimum, a card-paid bill) settles that occurrence first; only the
+      // rest of the pair can cover purchases, so one cash event never
+      // relieves both a scheduled requirement and the household hold.
+      // The card's own minimum occurrences are owned by the minimum-first step
+      // below, so a represented minimum is not carved out here a second time.
+      const minimumRows = (plan.obligations || []).filter(row => row && row.effect === 'payment'
+        && row.debtId != null && !row.nonCash && isRevolvingCardAccount({ account: row.debtId }));
+      const minimumIds = new Set(minimumRows.map(row => row.id));
+      const scheduledByTx = new Map(), representedTotal = new Map();
+      for (const entry of Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
+        if (!entry) continue;
+        for (const id of new Set([entry.transactionId, ...(Array.isArray(entry.transactionIds) ? entry.transactionIds : [])]
+          .filter(id => id != null).map(String))) {
+          const cents = savingsCents(entry.actual, true);
+          representedTotal.set(id, cents == null || representedTotal.get(id) === null ? null
+            : (representedTotal.get(id) || 0) + Math.abs(cents));
+        }
+        if (minimumIds.has(entry.id)) continue;
+        const ids = new Set([entry.transactionId, ...(Array.isArray(entry.transactionIds) ? entry.transactionIds : [])]
+          .filter(id => id != null).map(String));
+        for (const id of ids) {
+          const cents = savingsCents(entry.actual, true);
+          scheduledByTx.set(id, cents == null || scheduledByTx.get(id) === null ? null
+            : (scheduledByTx.get(id) || 0) + Math.abs(cents));
+        }
+      }
+      for (const pair of paid) {
+        const id = pair.cash.tx.id == null ? null : String(pair.cash.tx.id);
+        const scheduled = id != null && scheduledByTx.has(id) ? scheduledByTx.get(id) : 0;
+        const represented = id != null && representedTotal.has(id) ? representedTotal.get(id) : 0;
+        if (scheduled == null || represented == null || represented > pair.card.cents) {
+          issue('coverage-payment-scheduled-overlap-unresolved', pair.card.tx.coverageRef);
+          pair.scheduled = pair.card.cents;
+        } else pair.scheduled = scheduled;
+      }
+      const reversed = pairLegs(legs.cardDebit, legs.cashCredit, [], 'coverage-payment-reversal-unconfirmed').filter(fundedLeg(false));
+      if (reversed.length) paymentReversalSeen = true;
+      // An unpaired posted payment leg on Bills, Weekly or Savings has an
+      // unknown destination (Atlas partial review, #849). Dale's direction
+      // (lead dispatch 2026-11-18): one unconfirmed card payment never blanks
+      // the plan. A DEBIT out of a household account has already left that
+      // account (its observed balance holds it), so it is applied to no card:
+      // every card purchase stays reserved as if unpaid, which can only
+      // understate the money left, never overstate it. It is listed To
+      // confirm and the coverage is published as an estimate (below). A
+      // CREDIT back into Bills from an unknown card still withholds: ignoring
+      // money that came back could leave a purchase looking covered. So does
+      // a debit out of Weekly (below).
+      for (const leg of [...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit]) {
+        if (!leg.paired && leg.tx.date >= origin && leg.tx.pending === false) {
+          // Only a debit out of Bills or Savings degrades. A Weekly debit's cash
+          // was already counted against the household hold through the
+          // Bills-to-Weekly funding, so ignoring it is not proven cautious.
+          const location = householdCashLocationId(leg.tx);
+          const fromBillsOrSavings = location === BILLS_ACCOUNT_ID || location === DESIGNATED_RESERVE_ID
+            || leg.tx.accountRole === 'household-reserve';
+          if (legs.cashCredit.includes(leg) || !fromBillsOrSavings) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
+          else destinationUnconfirmed.push(leg);
+        }
+      }
+      // Walk each card's pay periods in order; the queue holds uncovered
+      // posted purchases (confirmed opening carry first, then by date).
+      const cards = new Map();
+      const cardState = account => {
+        if (!cards.has(account)) cards.set(account, { periods: new Map(), queue: [] });
+        return cards.get(account);
+      };
+      const bucket = (account, date) => {
+        const state = cardState(account), start = periodOf(date);
+        if (!start) { issue('coverage-period-unavailable'); return null; }
+        if (!state.periods.has(start)) state.periods.set(start, { purchases: [], refunds: [], payments: [], reversals: [] });
+        return state.periods.get(start);
+      };
+      const ordered = Array.from(purchases.values())
+        .sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
+      for (const row of ordered) {
+        if (payDownOnly.has(row.accountId)) { issue('coverage-pay-down-card-activity-unexpected'); continue; }
+        if (row.audit.some(entry => entry.kind === 'confirmed-opening')) cardState(row.accountId).queue.push(row);
+        else if (!row.pending) bucket(row.accountId, row.date)?.purchases.push(row);
+      }
+      for (const row of refundRows) bucket(row.account, row.tx.date)?.refunds.push(row);
+      for (const pair of paid) bucket(pair.card.account, pair.date || pair.card.tx.date)?.payments.push(pair);
+      for (const pair of reversed) bucket(pair.card.account, pair.card.tx.date)?.reversals.push(pair);
+      // Owner amendment (lead, #787, amends 6641053911): per card and period
+      // the required inflow is the minimum due in the period plus net new
+      // purchases. Payments apply to the minimum occurrence first.
+      const currentEnd = spendingCycle(plan, asOf)?.end || asOf;
+      const currentPeriodStart = spendingCycle(plan, asOf)?.start || null;
+      const previousPeriodStart = currentPeriodStart ? spendingCycle(plan, addDays(currentPeriodStart, -1))?.start || null : null;
+      for (const row of minimumRows) {
+        if (origin > currentEnd) continue;
+        for (const occurrence of obligationOccurrences(row, origin, currentEnd)) {
+          const cents = savingsCents(occurrence.amount);
+          if (cents == null) { issue('coverage-minimum-amount-unknown'); continue; }
+          if (!cents) continue;
+          const period = bucket(row.debtId, occurrence.date);
+          const scheduledDate = occurrence.scheduledDate || occurrence.date;
+          const reflectedThrough = statementPaymentsReflectedThrough(plan, row.id, scheduledDate);
+          if (period) (period.minimums = period.minimums || []).push({ id: row.id,
+            scheduledDate, date: occurrence.date, cents, covered: 0,
+            ...(occurrence.statement ? { statement: true } : {}),
+            ...(reflectedThrough ? { reflectedThrough } : {}) });
+        }
+      }
+      const remainingCents = row => savingsCents(row.amount) - savingsCents(row.refunded) - savingsCents(row.covered);
+      // Grok Bot (rule 17, #1620 7201859819): bank lines read a generic transfer-to-card description that names no card,
+      // and many card transfers are purchase backfill, not minimums. A payment is confirmed card-payment evidence for a
+      // carried remainder only when the household debit's own `card payment:` note names this card: one card, not
+      // "(by amount)", with no payee/note conflict. The card-side credit, the amount and the description never are.
+      const confirmedCardPaymentNote = (pair, account) => {
+        const tx = pair && pair.cash && pair.cash.tx;
+        const note = tx ? cardPaymentNoteEvidence(tx) : null;
+        return !!note && note.destination === account && note.byAmount !== true && !cardPaymentDestinationConflict(tx);
+      };
+      const consume = (state, cents, field, kind) => {
+        const taken = [];
+        while (cents > 0 && state.queue.length) {
+          const row = state.queue[0], take = Math.min(cents, remainingCents(row));
+          if (take > 0) {
+            row[field] = (savingsCents(row[field]) + take) / 100;
+            row.audit.push({ kind, amount: take / 100 });
+            taken.push({ ref: row.ref, date: row.date, amount: take / 100, categoryLabel: row.categoryLabel, cents: take });
+            cents -= take;
+          }
+          if (remainingCents(row) <= 0) state.queue.shift();
+        }
+        return { taken, left: cents };
+      };
+      const byLegDate = (a, b) => a.card.tx.date.localeCompare(b.card.tx.date)
+        || String(a.card.tx.coverageRef).localeCompare(String(b.card.tx.coverageRef));
+      for (const [account, state] of Array.from(cards).sort((a, b) => a[0].localeCompare(b[0]))) {
+        const periodList = Array.from(state.periods).sort((a, b) => a[0].localeCompare(b[0]));
+        // The current pay period gets a period of its own (no activity yet) when the one just closed left a known
+        // remainder to carry into it.
+        const previousEntry = periodList.find(([start]) => start === previousPeriodStart);
+        if (previousEntry && currentPeriodStart && !state.periods.has(currentPeriodStart)
+          && (previousEntry[1].minimums || []).length) {
+          state.periods.set(currentPeriodStart, { purchases: [], refunds: [], payments: [], reversals: [], carryOnly: true });
+          periodList.push([currentPeriodStart, state.periods.get(currentPeriodStart)]);
+        }
+        for (const [start, period] of periodList) {
+          const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
+          state.queue.push(...period.purchases);
+          let refunded = 0, paidIn = 0, reversedOut = 0;
+          for (const refund of period.refunds.sort((a, b) => a.tx.date.localeCompare(b.tx.date))) {
+            consume(state, refund.cents, 'refunded', 'aggregate-refund');
+            refunded += refund.cents; used.add(refund.tx.coverageRef);
+          }
+          for (const pair of period.reversals) {
+            reversedOut += pair.card.cents; used.add(pair.card.tx.coverageRef); used.add(pair.cash.tx.coverageRef);
+          }
+          // A payment reversal reduces this period's payments, latest first.
+          // One that exceeds them would uncover earlier coverage: withhold.
+          const sortedPayments = period.payments.sort(byLegDate);
+          for (const pair of sortedPayments) paidIn += pair.card.cents - pair.scheduled;
+          if (reversedOut > paidIn) issue('coverage-payment-reversal-unresolved');
+          for (const pair of period.reversals) aggregateReversalCashRefs?.add(pair.cash.tx.coverageRef);
+          let toReverse = Math.min(reversedOut, paidIn);
+          const effective = new Map();
+          for (const pair of sortedPayments.slice().reverse()) {
+            const cut = Math.min(toReverse, pair.card.cents - pair.scheduled); toReverse -= cut;
+            effective.set(pair, pair.card.cents - pair.scheduled - cut);
+            if (cut > 0) reversedPairs.add(pair);
+          }
+          // An unpaid card remainder rolls over to the next pay period, once (Dale, lead 13 item B; LEAD 14 #1620
+          // 7182740397): when the current pay period opens, each minimum of the period just closed that its own
+          // payments met only in part (a known remainder: 0 < covered < due) becomes one carried line in this period,
+          // "carried from" its original date, ahead of this period's own minimums (oldest due first), so this period's
+          // payments pay it first. Only the immediately previous period rolls, only into the current one, and a carried
+          // line never rolls again. Nothing rolls when the card's occurrence this period is a recorded statement (it
+          // already includes the past-due amount). A card with no activity of its own this period still gets the line.
+          if (start === currentPeriodStart && previousPeriodStart && !(period.minimums || []).some(m => m.statement)) {
+            period.minimums = period.minimums || [];
+            const previous = state.periods.get(previousPeriodStart);
+            for (const m of (previous && previous.minimums) || []) {
+              // Grok Bot (rule 17, #1620 7201859819): "partly paid" rests on confirmed card-payment notes only, never on
+              // a transfer's amount: every payment that covered part of it must be noted to this card.
+              if (m.carriedFrom || !(m.covered > 0) || !(m.covered < m.cents)
+                || !(m.payments || []).length || !m.payments.every(part => part.confirmedNote)) continue;
+              period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: m.cents - m.covered,
+                covered: 0, carriedFrom: m.date, carriedInto: start });
+            }
+          }
+          const minimums = (period.minimums || []).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+          for (const pair of sortedPayments) {
+            let amount = effective.get(pair), toMinimum = 0;
+            const minimumParts = [];
+            const confirmedNote = confirmedCardPaymentNote(pair, account);
+            for (const minimum of minimums) {
+              // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
+              // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
+              if (minimum.carriedFrom && !confirmedNote) continue;
+              // The issuer's minimum still owing already reflects this payment: the
+              // cutoff reads the household debit's own date, as the other two readers do.
+              if (minimum.reflectedThrough
+                && (pair.cash?.tx?.date || pair.date || pair.card.tx.date) <= minimum.reflectedThrough) continue;
+              const take = Math.min(amount - toMinimum, minimum.cents - minimum.covered);
+              if (take <= 0) continue;
+              minimum.covered += take; toMinimum += take;
+              (minimum.payments = minimum.payments || []).push({ creditRef: pair.card.tx.coverageRef, cents: take, confirmedNote });
+              minimumParts.push({ obligationId: minimum.id, scheduledDate: minimum.scheduledDate, amount: take / 100 });
+            }
+            amount -= toMinimum;
+            pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
+            const { taken, left } = consume(state, amount, 'covered', 'aggregate-coverage');
+            // Household chequing only: a Savings (reserve) funded payment's cents
+            // already left the Savings pool, never Balance After Deductions' cash.
+            let beyond = left;
+            // A carried line is not the period's own minimum: a payment beyond it still meets the card's next minimum early.
+            if (payDownOnly.has(account) && left > 0 && !minimums.some(m => !m.carriedFrom)) {
+              const next = minimumRows.filter(row => row.debtId === account)
+                .flatMap(row => obligationOccurrences(row, addDays(start, 1), addDays(start, 120))
+                  .map(occurrence => ({ key: row.id + '@' + (occurrence.scheduledDate || occurrence.date),
+                    date: occurrence.date, cents: savingsCents(occurrence.amount) })))
+                .filter(occurrence => occurrence.cents != null && occurrence.cents > 0 && periodOf(occurrence.date) > start)
+                .sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key))[0];
+              if (next) {
+                const open = earlyMet.has(next.key) ? earlyMet.get(next.key) : next.cents;
+                const meet = Math.min(beyond, open);
+                earlyMet.set(next.key, open - meet);
+                beyond -= meet;
+              }
+            }
+            if (payDownOnly.has(account) && beyond > 0
+              && HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(pair.cash.tx)) !== -1
+              && pair.cash.tx.accountRole === 'household-cash'
+              && !(account === 'mbna' && payDownActivity.get(account)?.has(start))) {
+              payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, cents: beyond });
+            }
+            // #843 finding 11: purchase cents a Savings leg paid. Those cents
+            // already left the Savings pool; Bills never pays them.
+            if (householdCashLocationId(pair.cash.tx) === DESIGNATED_RESERVE_ID || pair.cash.tx.accountRole === 'household-reserve') {
+              for (const part of taken) savingsFundedByRef.set(part.ref, (savingsFundedByRef.get(part.ref) || 0) + part.cents);
+            }
+            const backfill = amount - left;
+            used.add(pair.card.tx.coverageRef); used.add(pair.cash.tx.coverageRef);
+            derivedPolicy.payments.push({ id: pair.card.tx.coverageRef, confirmed: true, derived: true,
+              debitRef: pair.cash.tx.coverageRef, creditRef: pair.card.tx.coverageRef,
+              allocations: taken.map(part => ({ purchaseRef: part.ref, amount: part.amount })),
+              otherAmount: (left + pair.scheduled + toMinimum) / 100,
+              otherPurpose: left > 0 ? 'prior-debt' : pair.scheduled + toMinimum > 0 ? 'required-payment' : null });
+            payments.push({ id: pair.card.tx.coverageRef, date: pair.card.tx.date, accountLabel: label(account),
+              status: 'reconciled', amount: pair.card.cents / 100, backfill: backfill / 100,
+              cardPayment: left / 100, otherPurpose: left > 0 ? 'prior-debt' : null,
+              ...(pair.scheduled > 0 ? { scheduledPayment: pair.scheduled / 100 } : {}),
+              minimumPayment: toMinimum / 100, minimumOccurrences: minimumParts,
+              ...(effective.get(pair) !== pair.card.cents - pair.scheduled
+                ? { reversed: (pair.card.cents - pair.scheduled - effective.get(pair)) / 100 } : {}),
+              purchases: taken.map(({ cents, ...part }) => part), satisfiesMinimum: false, basis: 'aggregate-pay-period' });
+            paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
+              refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
+          }
+          const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
+          const paymentIndex = new Map(payments.map((row, index) => [row.id, index]));
+          for (const minimum of minimums) {
+            // The card ledger's fact for the bill authority to consume (an
+            // adapter point for the bill matcher; this ledger never sets a
+            // bill row's status itself).
+            minimumCoverage.push({ obligationId: minimum.id, scheduledDate: minimum.scheduledDate,
+              date: minimum.date, due: minimum.cents / 100, covered: minimum.covered / 100,
+              status: minimum.covered >= minimum.cents ? 'covered-by-payment' : minimum.covered > 0 ? 'partial' : 'to-confirm',
+              paymentRefs: (minimum.payments || []).map(part => part.creditRef),
+              paymentIndexes: (minimum.payments || []).map(part => paymentIndex.get(part.creditRef)),
+              ...(minimum.carriedFrom ? { carriedFrom: minimum.carriedFrom, carriedInto: minimum.carriedInto, debtId: account } : {}),
+              trust: 'calculated' });
+          }
+          if (period.carryOnly && !minimums.length) continue;
+          aggregatePeriods.push({ accountLabel: label(account), start,
+            minimumDue: minimums.reduce((sum, m) => sum + m.cents, 0) / 100,
+            minimumCovered: minimums.reduce((sum, m) => sum + m.covered, 0) / 100,
+            purchases: purchased / 100,
+            refunds: refunded / 100, payments: (paidIn - Math.min(reversedOut, paidIn)) / 100,
+            uncoveredCarried: shortfall / 100, trust: 'calculated' });
+        }
+      }
+    }
+    const checkedRow = (ref, sign, account) => {
+      const tx = byRef.get(ref);
+      const amount = tx && money(tx);
+      if (!tx || !unit(tx) || amount == null || amount * sign <= 0 || used.has(ref)
+        || tx.pending === true || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+        || (account && tx.atlasAccountId !== account)) return null;
+      return tx;
+    };
+    const records = explicit && explicit.payments;
+    if (explicit && (!Array.isArray(records) || !Array.isArray(explicit.refunds) || !Array.isArray(explicit.reversals))) {
+      issue('coverage-records-invalid');
+    }
+    for (const refund of explicit && Array.isArray(explicit.refunds) ? explicit.refunds : []) {
+      const row = purchases.get(refund && refund.purchaseRef);
+      const tx = refund && checkedRow(refund.refundRef, -1, row && row.accountId);
+      const amount = tx && -money(tx);
+      if (!refund || refund.confirmed !== true || !row || !tx || paymentLike(tx)
+        || tx.date < row.date || amount + savingsCents(row.refunded) + savingsCents(row.covered) > savingsCents(row.amount)) {
+        issue('coverage-refund-unconfirmed', refund && refund.refundRef); continue;
+      }
+      row.refunded = (savingsCents(row.refunded) + amount) / 100;
+      row.audit.push({ kind: 'confirmed-refund', ref: tx.coverageRef, amount: amount / 100 });
+      used.add(tx.coverageRef);
+    }
+    const paymentIds = new Set(), accepted = new Map(), heldIds = new Set();
+    // ATLAS-044 repair round (Systems BLOCKING 6256681905): the payment
+    // bound is judged on a shadow ledger, not the mutating covered counter.
+    // The shadow (a) credits a payment only with the release from its own
+    // intrinsically qualified confirmed reversals, so a prefix-conserved
+    // history that nets inside the bound stays qualified, and (b) keeps
+    // the declared claim of a confirmed record that cannot apply, so a
+    // broken retained record cannot silently free its cents for a later
+    // candidate. Pass order and the real counters are unchanged; whenever
+    // every claim applies, the shadow converges to the same end state.
+    const boundCovered = new Map();
+    for (const [ref, row] of purchases) boundCovered.set(ref, savingsCents(row.covered));
+    const declaredLegCounts = new Map();
+    const countDeclaredLeg = ref => {
+      if (typeof ref === 'string' && ref) declaredLegCounts.set(ref, (declaredLegCounts.get(ref) || 0) + 1);
+    };
+    for (const record of Array.isArray(records) ? records : []) {
+      if (record?.confirmed !== true) continue;
+      countDeclaredLeg(record.debitRef); countDeclaredLeg(record.creditRef);
+    }
+    for (const reversal of explicit && Array.isArray(explicit.reversals) ? explicit.reversals : []) {
+      if (reversal?.confirmed !== true) continue;
+      countDeclaredLeg(reversal.cardDebitRef); countDeclaredLeg(reversal.cashCreditRef);
+    }
+    // Reversal cohort qualification (ATLAS-044, Atlas ruling on the
+    // order-dependence reproduction): ONE qualification shared by the
+    // payment bound's release credit and the publication reversal pass, so
+    // the two agree in every array order. A reversal is first judged
+    // statically — confirmed, its payment's legs pair it, dates follow the
+    // payment, its declared legs are unambiguous, its parts are positive,
+    // unique and inside the payment's split, and parts plus otherAmount
+    // equal its pair amount exactly — with NO cumulative first-fit bound.
+    // The cohort is the set of statically valid reversals of one payment:
+    // when their parts for a purchase total more than the split (or their
+    // otherAmount total exceeds the payment's other), that cohort is
+    // conflicted as a whole and NONE of its reversals releases capacity or
+    // reduces published covered cents; an unconflicted cohort applies in
+    // full. Returns a Map from each qualified reversal record to its split.
+    const reversalCohort = (paymentId, splitMap, otherTotal, account, creditDate, cashDate) => {
+      const statics = [];
+      for (const reversal of explicit && Array.isArray(explicit.reversals) ? explicit.reversals : []) {
+        if (!reversal || reversal.confirmed !== true || reversal.paymentId !== paymentId) continue;
+        const cardDebit = checkedRow(reversal.cardDebitRef, 1, account);
+        const cashCredit = checkedRow(reversal.cashCreditRef, -1, 'chequing-a');
+        const rAmount = cardDebit && money(cardDebit);
+        const rOther = savingsCents(reversal.otherAmount);
+        const rSplit = new Map();
+        let rValid = cardDebit && cashCredit && paymentLike(cardDebit) && paymentLike(cashCredit)
+          && rAmount === -money(cashCredit) && cashCredit.accountRole === 'household-cash'
+          && cardDebit.date >= creditDate && cashCredit.date >= cashDate
+          && (declaredLegCounts.get(reversal.cardDebitRef) || 0) === 1
+          && (declaredLegCounts.get(reversal.cashCreditRef) || 0) === 1
+          && rOther != null;
+        for (const part of Array.isArray(reversal.allocations) ? reversal.allocations : []) {
+          const cents = part && savingsCents(part.amount), ref = part && part.purchaseRef;
+          if (cents == null || cents <= 0 || rSplit.has(ref) || !splitMap.has(ref)) rValid = false;
+          else rSplit.set(ref, cents);
+        }
+        if (!rValid || Array.from(rSplit.values()).reduce((a, b) => a + b, 0) + rOther !== rAmount) continue;
+        statics.push({ reversal, split: rSplit, other: rOther });
+      }
+      const totals = new Map(); let otherSum = 0;
+      for (const entry of statics) {
+        for (const [ref, cents] of entry.split) totals.set(ref, (totals.get(ref) || 0) + cents);
+        otherSum += entry.other;
+      }
+      // The cohort is the payment's WHOLE reversal cohort: one overclaimed
+      // split — or an overclaimed otherAmount total — disqualifies every
+      // reversal of this payment, including reversals for a disjoint
+      // purchase whose own subtotal fits. Only a separate payment forms a
+      // separate cohort.
+      let conflicted = otherSum > otherTotal;
+      for (const [ref, total] of totals) if (total > splitMap.get(ref)) conflicted = true;
+      const qualified = new Map();
+      if (!conflicted) for (const entry of statics) qualified.set(entry.reversal, entry.split);
+      return qualified;
+    };
+    const postedPurchase = ref => {
+      const tx = byRef.get(ref);
+      // Current rows require explicit posted status. The producer's optional
+      // raw posting fact is emitted for every account, not only Savings.
+      // Older explicit-posted rows and confirmed opening carry retain their
+      // existing qualification without requiring that later provenance leaf.
+      return tx ? tx.pending === false
+        && (!Object.prototype.hasOwnProperty.call(tx, 'savingsPostingEvidence') || tx.savingsPostingEvidence === 'posted')
+        : purchases.get(ref)?.audit.some(row => row.kind === 'confirmed-opening') === true;
+    };
+    for (const record of Array.isArray(records) ? records : []) {
+      const credit = record && checkedRow(record.creditRef, -1);
+      const debit = record && checkedRow(record.debitRef, 1, 'chequing-a');
+      const account = credit && cardId(credit);
+      const amount = credit && -money(credit);
+      const parts = record && Array.isArray(record.allocations) ? record.allocations : [];
+      const other = record && savingsCents(record.otherAmount);
+      const split = new Map();
+      let valid = record && record.id && !paymentIds.has(record.id) && record.confirmed === true
+        && credit && debit && account && paymentLike(credit) && paymentLike(debit)
+        && debit.accountRole === 'household-cash'
+        && money(debit) === amount && other != null
+        && (!other || ['prior-debt', 'required-payment', 'other'].includes(record.otherPurpose));
+      for (const part of parts) {
+        const row = purchases.get(part && part.purchaseRef), cents = part && savingsCents(part.amount);
+        // Per-allocation gross cap (Atlas ruling on the repair-round
+        // boundary question): a single allocation may not exceed the
+        // purchase itself, with no reversal credit — a reversal acts on
+        // a previously allocated amount, and excess pair money belongs
+        // in otherAmount. The net shadow bound below governs cumulative
+        // claims; this cap governs the allocation's own legitimacy.
+        if (!row || !postedPurchase(part.purchaseRef) || row.accountId !== account || cents == null || cents <= 0
+          || split.has(part.purchaseRef) || row.date > credit?.date
+          || cents > savingsCents(row.amount)) valid = false;
+        else split.set(part.purchaseRef, cents);
+      }
+      // The release this record may claim from its own confirmed reversals:
+      // exactly the qualified members of its reversal cohort (see
+      // reversalCohort above) — a conflicted cohort releases nothing, an
+      // unconflicted cohort releases in full, in any array order, and the
+      // publication pass below applies the same qualification.
+      const release = new Map();
+      if (valid) {
+        for (const rSplit of reversalCohort(record.id, split, other, account, credit.date, debit.date).values()) {
+          for (const [ref, cents] of rSplit) release.set(ref, (release.get(ref) || 0) + cents);
+        }
+      }
+      // Joint conservation (ATLAS-044): refunds and payment allocations
+      // share one bound — covered + refunded + this allocation, net of the
+      // record's own qualified reversal release, may not exceed the
+      // purchase amount. An overallocating record is rejected whole, never
+      // clamped, reclassified or absorbed.
+      if (valid) for (const [ref, cents] of split) {
+        const row = purchases.get(ref);
+        if ((boundCovered.get(ref) || 0) + savingsCents(row.refunded)
+          + cents - (release.get(ref) || 0) > savingsCents(row.amount)) valid = false;
+      }
+      const backfill = Array.from(split.values()).reduce((a,b) => a+b, 0);
+      if (!valid || backfill + other !== amount) {
+        if (paymentIds.has(record?.id)) conflictingPaymentIds?.add(record.id);
+        // A rejected confirmed record keeps its declared claim in the
+        // shadow: its cents are not freed for later records in this
+        // reconciliation (a missing leg does not release retained cents).
+        if (record && record.confirmed === true && record.id
+          && !paymentIds.has(record.id) && !heldIds.has(record.id)) {
+          heldIds.add(record.id);
+          for (const part of parts) {
+            const row = purchases.get(part && part.purchaseRef), cents = part && savingsCents(part.amount);
+            if (row && cents != null && cents > 0) {
+              boundCovered.set(part.purchaseRef, (boundCovered.get(part.purchaseRef) || 0) + cents);
+            }
+          }
+        }
+        issue('coverage-payment-intent-or-pair-unconfirmed', record && record.creditRef); continue;
+      }
+      for (const [ref, cents] of split) {
+        boundCovered.set(ref, (boundCovered.get(ref) || 0) + cents - (release.get(ref) || 0));
+      }
+      paymentIds.add(record.id); used.add(record.creditRef); used.add(record.debitRef);
+      const covered = [];
+      for (const [ref, cents] of split) {
+        const row = purchases.get(ref);
+        row.covered = (savingsCents(row.covered) + cents) / 100;
+        row.audit.push({ kind: 'confirmed-backfill', id: record.id, amount: cents / 100 });
+        covered.push({ ref, date: row.date, amount: cents / 100, categoryLabel: row.categoryLabel });
+      }
+      accepted.set(record.id, { account, amount, split, reversed: new Map(), other, otherReversed: 0,
+        date: credit.date, cashDate: debit.date,
+        ...(paymentLinks ? { diagnosticCreditRef: record.creditRef } : {}) });
+      payments.push({ id: record.id, date: credit.date, accountLabel: label(account),
+        status: 'reconciled', amount: amount / 100, backfill: backfill / 100,
+        cardPayment: other / 100, otherPurpose: record.otherPurpose || null,
+        purchases: covered, satisfiesMinimum: false });
+      paymentLinks?.set(record.creditRef, { index: payments.length - 1,
+        refs: [record.debitRef, record.creditRef, ...split.keys()] });
+    }
+    const cohortByPayment = new Map();
+    for (const reversal of explicit && Array.isArray(explicit.reversals) ? explicit.reversals : []) {
+      const payment = accepted.get(reversal && reversal.paymentId);
+      const cardDebit = reversal && checkedRow(reversal.cardDebitRef, 1, payment && payment.account);
+      const amount = cardDebit && money(cardDebit);
+      const other = reversal && savingsCents(reversal.otherAmount);
+      if (payment && !cohortByPayment.has(reversal.paymentId)) {
+        cohortByPayment.set(reversal.paymentId, reversalCohort(reversal.paymentId,
+          payment.split, payment.other, payment.account, payment.date, payment.cashDate));
+      }
+      const split = payment ? cohortByPayment.get(reversal.paymentId).get(reversal) : undefined;
+      if (!split || Array.from(split.values()).reduce((a, b) => a + b, 0) + other !== amount) {
+        if (reversal?.cardDebitRef) conflictingReversalRefs?.add(reversal.cardDebitRef);
+        issue('coverage-reversal-unconfirmed'); continue;
+      }
+      for (const [ref, cents] of split) {
+        const row = purchases.get(ref);
+        row.covered = (savingsCents(row.covered) - cents) / 100;
+        row.audit.push({ kind: 'confirmed-backfill-reversal', id: reversal.paymentId, amount: cents / 100 });
+        payment.reversed.set(ref, (payment.reversed.get(ref) || 0) + cents);
+      }
+      payment.otherReversed += other;
+      used.add(reversal.cardDebitRef); used.add(reversal.cashCreditRef);
+      reversalLinks?.set(reversal.cardDebitRef, { status: 'reconciled', kind: 'reversal',
+        parentRef: payment.diagnosticCreditRef,
+        backfill: Array.from(split.values()).reduce((a,b) => a+b, 0) / 100,
+        cardPayment: other / 100, otherPurpose: null,
+        purchases: Array.from(split, ([ref, cents]) => ({ date: purchases.get(ref).date,
+          amount: cents / 100, categoryLabel: purchases.get(ref).categoryLabel })),
+        refs: [reversal.cardDebitRef, reversal.cashCreditRef, ...split.keys()] });
+    }
+    for (const tx of aggregate ? [] : rows) {
+      const account = cardId(tx), amount = money(tx);
+      // An identified issuer interest credit moves debt; it does not refund
+      // a purchase or create a cash-coverage allocation.
+      if (isRevolvingCardFinanceCharge(tx) && !paymentLike(tx)) continue;
+      if (!used.has(tx.coverageRef) && ((account && amount < 0) || paymentLike(tx))) {
+        issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
+        if (account && paymentLike(tx) && amount < 0) {
+          payments.push({
+          id: tx.coverageRef, date: tx.date, accountLabel: label(account),
+          status: 'unreconciled', reason: 'payment-intent-unconfirmed',
+          amount: unit(tx) ? -amount / 100 : null, backfill: null, cardPayment: null,
+          purchases: [], satisfiesMinimum: false });
+          paymentLinks?.set(tx.coverageRef, { index: payments.length - 1, refs: [tx.coverageRef] });
+        }
+      }
+    }
+    const ledger = Array.from(purchases.values()).sort((a,b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref))
+      .map(row => ({ ...row, remaining: Math.max(0, savingsCents(row.amount)
+        - savingsCents(row.refunded) - savingsCents(row.covered)) / 100 }));
+    const knownReserve = ledger.reduce((sum,row) => sum + savingsCents(row.remaining), 0) / 100;
+    const bills = (plan.startingCash?.breakdown || []).filter(row => row?.id === BILLS_ACCOUNT_ID);
+    const billsBalance = bills.length === 1 && bills[0].unknown !== true && Number.isFinite(bills[0].value)
+      ? bills[0].value : null;
+    // Standing rule (Dale, #821 7223690915): one pending/posted purchase twin
+    // the observer could not resolve is held at its upper reserve, both copies
+    // unpaid, never as a second confirmed purchase. It reads only the
+    // observer's flags and the household budget's own pairing; it matches
+    // nothing. Anything else on the ledger keeps the twin withheld.
+    const twinRefs = aggregate && validOpening && issues.length === 2
+      && issues.every(row => row.code === 'coverage-replacement-ambiguous' && row.ref)
+      && issues[0].ref !== issues[1].ref ? issues.map(row => row.ref) : null;
+    const boundedTwin = !!twinRefs && !destinationUnconfirmed.length && !purposeUnconfirmed.length
+      && !sourceUnconfirmed.length && !paymentReversalSeen && packet.observationAsOf === asOf
+      && boundedPurchaseTwin(twinRefs.map(ref => byRef.get(ref)), twinRefs.map(ref => ledger.find(row => row.ref === ref)))
+      && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    if (boundedTwin) issues.length = 0;
+    function boundedPurchaseTwin(txs, rows) {
+      const posted = txs.find(tx => tx?.pending === false && transactionPendingState(tx) === 'posted');
+      const pending = txs.find(tx => tx?.pending === true && transactionPendingState(tx) === 'pending');
+      if (!posted || !pending || rows.some(row => !row)) return false;
+      const account = cardId(posted), cents = money(posted), cycle = spendingCycle(plan, asOf);
+      if (!account || cardId(pending) !== account || !(cents > 0) || money(pending) !== cents
+        || !unit(posted) || !unit(pending) || !cycle || posted.date !== pending.date
+        || spendingCycle(plan, posted.date)?.start !== cycle.start) return false;
+      if (txs.some(tx => tx.pendingPostedDuplicate !== true || tx.pendingPostedAmbiguous === true
+        || tx.contradictoryEvidence === true || tx.pendingBillCopy === true || tx.pendingMatchingCardPaidBill === true
+        || tx.representedBill === true || tx.parentId != null || tx.isGroup === true || tx.id == null || tx.id === ''
+        || tx.distinctPendingId != null)) return false;
+      if (String(posted.id) === String(pending.id) || posted.coverageRef === pending.coverageRef) return false;
+      // Both rows appear once, and nothing else in the packet is a possible replacement.
+      const all = Array.isArray(packet.transactions) ? packet.transactions : [];
+      if ([posted, pending].some(tx => all.filter(row => row && String(row.id) === String(tx.id)).length !== 1)
+        || all.some(row => row && !txs.includes(row) && (row.pendingPostedDuplicate === true
+          || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true))) return false;
+      // The household budget's own 1:1 pairing names each as the other's partner.
+      const pairs = new Map();
+      pendingPostedDuplicateIdSet(packet, null, pairs);
+      if (pairs.get(String(posted.id)) !== String(pending.id) || pairs.get(String(pending.id)) !== String(posted.id)) return false;
+      // One Budget treatment: the incumbent classifier sends both copies to the
+      // same household row by the same rule (one owner, one category, not an
+      // item or a confirmation), whatever their provider labels say.
+      const [a, b] = txs.map(tx => classifyCurrentPeriodTransaction(tx, plan, { packet }));
+      if (a.householdSpending !== true || b.householdSpending !== true || a.kind !== 'spend' || b.kind !== 'spend'
+        || a.needsConfirmation === true || b.needsConfirmation === true
+        || !a.categoryId || a.categoryId !== b.categoryId || !a.atlasRow || a.atlasRow !== b.atlasRow
+        || a.includeReason !== b.includeReason
+        || normalizeCategoryLabel(posted.categoryLabel) !== normalizeCategoryLabel(pending.categoryLabel)) return false;
+      // Both copies wholly unpaid: no payment, refund or allocation touched either.
+      if (rows.some(row => row.accountId !== account || savingsCents(row.amount) !== cents || savingsCents(row.covered) !== 0
+        || savingsCents(row.refunded) !== 0 || savingsCents(row.remaining) !== cents)) return false;
+      // The card's posted balance is today's accepted provider reading: the one
+      // live overlay row for this card's balance (the Credit line's own date
+      // evidence), dated today and equal to the balance in use. A same-day
+      // opening stamped onto a refused, stale, missing or conflicting reading
+      // has no such row. Pending exposure is a separate fact and proves nothing here.
+      const debt = debtRows.filter(row => row.id === account);
+      const live = opts.cardLiveOverlay;
+      const readings = live?.applied === true && Array.isArray(live.overlays)
+        ? live.overlays.filter(row => row?.locator === 'debts:' + account && row.field === 'balance') : [];
+      const balance = debt.length === 1 ? savingsCents(debt[0].balance, true) : null;
+      return balance != null && debt[0].balanceAsOfUnknown !== true && debt[0].unknown !== true
+        && financialDate(debt[0].balanceAsOf) === asOf && readings.length === 1
+        && financialDate(readings[0].evidenceDate) === asOf && savingsCents(readings[0].proposedValue, true) === balance;
+    }
+    const belowReserve = billsBalance != null && billsBalance < knownReserve;
+    const verifiedShortfall = aggregate && belowReserve && !issues.length
+      && !destinationUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
+      && packet.observationAsOf === asOf && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    if (billsBalance == null || (belowReserve && !verifiedShortfall)) issue('coverage-bills-backing-unconfirmed');
+    // An unconfirmed destination degrades only on its own. When anything else
+    // already withholds, it withholds with it exactly as before.
+    if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
+    if (issues.length) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
+    if (issues.length) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
+    // One basis per kind of unconfirmed row; more than one kind is the
+    // combined basis.
+    const estimateKinds = [[destinationUnconfirmed, CARD_DESTINATION_ESTIMATE_BASIS],
+      [purposeUnconfirmed, CARD_CREDIT_PURPOSE_ESTIMATE_BASIS], [sourceUnconfirmed, CARD_PAYMENT_SOURCE_ESTIMATE_BASIS]]
+      .filter(([rows]) => rows.length > 0).map(([, basis]) => basis);
+    const destinationEstimate = !issues.length && estimateKinds.length > 0;
+    const estimateBasis = !destinationEstimate ? null
+      : estimateKinds.length === 1 ? estimateKinds[0] : CARD_ROWS_ESTIMATE_BASIS;
+    // Opening carry can fall inside a cycle. Only a corresponding visible
+    // category row replaces its fallback, never a date boundary, equal amount
+    // or mere presence in the provider packet. Forecast owns both selections.
+    const activeCycle = spendingCycle(plan, asOf);
+    const categoryCoverage = activeCycle ? actualsCoverageState(asOf, activeCycle.start,
+      Object.assign({}, opts, { currentPeriodActuals: packet })) : null;
+    const categoryReady = categoryCoverage && ['precise', 'posted-only'].includes(categoryCoverage.remainingClaim);
+    const visibleRefs = new Set(categoryReady
+      ? householdBudgetSupportingRows(plan, packet, activeCycle.start, asOf, opts)
+        .filter(({ tx, amount }) => amount > 0 && isRevolvingCardAccount(tx)).map(({ tx }) => tx.coverageRef)
+      : []);
+    const carryBoundary = activeCycle?.start || origin;
+    const carryCards = new Map();
+    for (const row of ledger) {
+      const openingCarry = row.audit.some(entry => entry.kind === 'confirmed-opening');
+      if (!(row.remaining > 0) || visibleRefs.has(row.ref)
+        || !(openingCarry || row.date < carryBoundary)) continue;
+      let group = carryCards.get(row.accountId);
+      if (!group) {
+        group = { accountLabel: row.accountLabel, purchaseCount: 0,
+          earliestDate: row.date, latestDate: row.date, remaining: 0, purchases: [] };
+        carryCards.set(row.accountId, group);
+      }
+      group.purchaseCount += 1;
+      group.latestDate = row.date;
+      group.remaining = (savingsCents(group.remaining) + savingsCents(row.remaining)) / 100;
+      group.purchases.push({ date: row.date, categoryLabel: row.categoryLabel, remaining: row.remaining });
+    }
+    const carryRows = Array.from(carryCards.values());
+    const earlierPeriods = issues.length ? { status: 'unconfirmed', remaining: null, cards: [] }
+      : carryRows.length ? { status: 'ready',
+        remaining: carryRows.reduce((sum,row) => sum + savingsCents(row.remaining), 0) / 100,
+        cards: carryRows } : null;
+    // Publish local presentation keys, never provider or owner-supplied
+    // transaction references. Pair verification above uses the original identities.
+    const publishedPurchases = ledger.map(({ ref, accountId, audit, ...row }, index) => ({
+      ...row, id: 'coverage-purchase-' + (index + 1),
+      ...(boundedTwin && twinRefs.includes(ref) ? { replacementUnresolved: true } : {}),
+      audit: audit.map(({ ref, id, ...entry }) => entry),
+    }));
+    const publishedPayments = payments.map(({ id, purchases, ...row }, index) => ({
+      ...row, id: 'coverage-payment-' + (index + 1),
+      purchases: purchases.map(({ ref, ...purchase }) => purchase),
+    }));
+    const publication = { status: issues.length ? 'unavailable' : 'ready', asOf,
+      source: 'Forecast.visaPaymentReconciliation', currency: 'cad', fundingAccountId: 'chequing-a',
+      reason: !issues.length ? null : aggregate
+        ? 'Confirm the card-coverage opening, transaction units, and the account and direction of each card payment before using available cash.'
+        : 'Confirm the card-coverage opening, transaction units and explicit purchase/payment links before using available cash.',
+      ...(aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, periods: aggregatePeriods,
+        payDownBeyondMinimum: payDownBeyond.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
+        minimumCoverage: minimumCoverage.map(({ paymentRefs, paymentIndexes, ...row }) => ({ ...row,
+          paymentIds: paymentIndexes.filter(index => index != null).map(index => 'coverage-payment-' + (index + 1)) })) } : {}),
+      reservedCash: issues.length ? null : knownReserve, knownObservedReserve: knownReserve,
+      // Dale's direction (lead dispatch 2026-11-18): the payment is applied to
+      // no card, so every figure built on this coverage is an ESTIMATE (it
+      // can only understate the money left). Each payment is one To-confirm row.
+      ...(verifiedShortfall ? { trust: 'estimated', estimateBasis: CARD_BILLS_SHORTFALL_ESTIMATE_BASIS,
+        estimateReason: CARD_BILLS_SHORTFALL_ESTIMATE_REASON } : {}),
+      // The twin's own basis wins over a shortfall beside it: both hold every proposal.
+      ...(boundedTwin ? { trust: 'estimated', estimateBasis: CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
+        estimateReason: CARD_PURCHASE_TWIN_ESTIMATE_REASON } : {}),
+      ...(destinationEstimate ? { trust: 'estimated', estimateBasis,
+        estimateReason: CARD_ESTIMATE_REASONS[estimateBasis],
+        toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
+          question: cardPaymentDestinationConflict(leg.tx)
+            ? 'To confirm: which card did this pay? Its payee, category and note don\'t agree on one card.'
+            : 'To confirm: which card did this pay?',
+          ...(cardPaymentDestinationConflict(leg.tx) ? { diagnostic: 'card-payment-destination-conflict' } : {}),
+          date: leg.tx.date, amount: leg.cents / 100,
+          fromAccount: householdCashLocationId(leg.tx) || leg.tx.atlasAccountId || null }, leg.tx)),
+        ...purposeUnconfirmed.map(leg => ({ basis: CARD_CREDIT_PURPOSE_ESTIMATE_BASIS,
+          question: 'To confirm: was this card credit a payment or a refund?',
+          date: leg.tx.date, amount: leg.cents / 100, onCard: label(leg.account) })),
+        ...sourceUnconfirmed.map(leg => ({ basis: CARD_PAYMENT_SOURCE_ESTIMATE_BASIS,
+          question: 'To confirm: where did this card payment come from?',
+          date: leg.tx.date, amount: leg.cents / 100, onCard: label(leg.account) }))] } : {}),
+      purchases: publishedPurchases, active: publishedPurchases.filter(row => row.remaining > 0),
+      earlierPeriods,
+      payments: publishedPayments, issues: issues.map(({ code }) => ({ code })),
+      carryForward: aggregate ? 'period-shortfall-carries-until-later-payments-or-refunds'
+        : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };
+    // Each twin copy keeps its withheld marker: neither is shown as a purchase still to cover.
+    const twinCopy = row => boundedTwin && twinRefs.includes(row.ref);
+    const annotations = new Map(ledger.map(row => [row.ref, {
+      status: issues.length || twinCopy(row) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+      remaining: issues.length || twinCopy(row) ? null : row.remaining,
+      accountLabel: row.accountLabel,
+      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
+    }]));
+    // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
+    const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))
+      .map(pair => ({ debitRef: pair.cash.tx.coverageRef, card: pair.card.account }));
+    if (!paymentLinks) return { publication, annotations, householdVisibleRefs: visibleRefs, notedCreditPairs: noteReceipts,
+      ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
+    // Diagnostic identity is independent of the allocator's iteration order.
+    // Inspect all explicitly confirmed declarations, including rejected ones:
+    // the first accepted claimant cannot prove a multiply claimed movement.
+    const declaredRefs = new Map(), declaredIds = new Map(), purchaseClaims = new Map();
+    const declaredReversals = Array.isArray(explicit?.reversals) ? explicit.reversals : [];
+    const claim = (groups, key, amount, ref) => {
+      if (!groups.has(key)) groups.set(key, { total: 0, invalid: false, refs: new Set() });
+      const group = groups.get(key), cents = savingsCents(amount);
+      if (cents == null || !Number.isSafeInteger(group.total + cents)) group.invalid = true;
+      else group.total += cents;
+      if (typeof ref === 'string' && ref) group.refs.add(ref);
+    };
+    const countLegs = refs => {
+      for (const ref of new Set(refs.filter(ref => typeof ref === 'string' && ref))) {
+        declaredRefs.set(ref, (declaredRefs.get(ref) || 0) + 1);
+      }
+    };
+    for (const record of Array.isArray(records) ? records : []) {
+      if (record?.id) declaredIds.set(record.id, (declaredIds.get(record.id) || 0) + 1);
+      if (record?.confirmed !== true) continue;
+      countLegs([record.debitRef, record.creditRef]);
+      for (const part of Array.isArray(record.allocations) ? record.allocations : []) {
+        claim(purchaseClaims, part?.purchaseRef, part?.amount, record.creditRef);
+      }
+    }
+    for (const record of declaredReversals) if (record?.confirmed === true) countLegs([record.cardDebitRef, record.cashCreditRef]);
+    const ambiguousRefs = new Set(Array.from(declaredRefs).filter(([, count]) => count > 1).map(([ref]) => ref));
+    for (const [id, count] of declaredIds) if (count > 1) conflictingPaymentIds.add(id);
+    const diagnosticConflicts = new Map();
+    const conflict = (refs, reason) => {
+      for (const ref of refs) if (ref && !diagnosticConflicts.has(ref)) diagnosticConflicts.set(ref, reason);
+    };
+    for (const record of Array.isArray(records) ? records : []) {
+      if (record?.confirmed === true && (ambiguousRefs.has(record.debitRef)
+        || ambiguousRefs.has(record.creditRef) || conflictingPaymentIds.has(record.id))) {
+        conflict([record.creditRef], 'coverage-identity-ambiguous');
+      }
+    }
+    for (const record of declaredReversals) if (record?.confirmed === true
+      && (ambiguousRefs.has(record.cardDebitRef) || ambiguousRefs.has(record.cashCreditRef))) {
+      conflict([record.cardDebitRef], 'coverage-identity-ambiguous');
+    }
+    for (const [ref, group] of purchaseClaims) {
+      const purchase = purchases.get(ref);
+      const amount = purchase && savingsCents(purchase.amount);
+      const openingCovered = purchase?.audit.find(row => row.kind === 'confirmed-opening')?.amount || 0;
+      const initial = savingsCents(openingCovered);
+      // Declared payment claims share the bound with refunds that actually
+      // applied: the cohort total must fit beside opening cover and the
+      // purchase's refunded cents, not the gross amount alone. Reversals
+      // that actually applied against accepted payments net out of the
+      // declared total; unqualified reversal declarations change nothing.
+      const refunded = purchase && savingsCents(purchase.refunded);
+      let appliedReversed = 0;
+      for (const payment of accepted.values()) appliedReversed += payment.reversed.get(ref) || 0;
+      if (group.invalid || amount == null || initial == null || refunded == null
+        || group.total - appliedReversed > amount - initial - refunded) {
+        conflict(group.refs, 'coverage-allocation-conflict');
+      }
+    }
+    const paymentAllocations = new Map();
+    const unconfirmed = reason => ({ status: 'unreconciled', kind: 'payment', reason,
+      backfill: null, cardPayment: null, otherPurpose: null, purchases: [] });
+    for (const [ref, link] of paymentLinks) {
+      const row = publishedPayments[link.index];
+      const problem = issues.find(issue => issue.ref && link.refs.includes(issue.ref));
+      const ambiguous = link.refs.some(ref => ambiguousRefs.has(ref))
+        || conflictingPaymentIds.has(payments[link.index].id);
+      const declaredConflict = diagnosticConflicts.get(ref);
+      paymentAllocations.set(ref, problem || ambiguous || declaredConflict
+        ? unconfirmed(declaredConflict || (ambiguous ? 'coverage-identity-ambiguous' : problem.code)) : {
+        status: row.status, kind: 'payment', reason: row.reason || null,
+        backfill: row.backfill, cardPayment: row.cardPayment,
+        otherPurpose: ['prior-debt', 'required-payment', 'other'].includes(row.otherPurpose) ? row.otherPurpose : null,
+        purchases: row.purchases });
+    }
+    // These are validity bounds on explicit claims, not another allocation.
+    // The existing accepted parent's original split supplies each bound; a
+    // rejected sibling cannot leave an order-dependent first claimant certain.
+    const reversalClaims = new Map();
+    for (const record of declaredReversals) {
+      if (record?.confirmed !== true) continue;
+      if (!reversalClaims.has(record.paymentId)) reversalClaims.set(record.paymentId, { purchases: new Map(), other: new Map() });
+      const group = reversalClaims.get(record.paymentId);
+      for (const part of Array.isArray(record.allocations) ? record.allocations : []) {
+        claim(group.purchases, part?.purchaseRef, part?.amount, record.cardDebitRef);
+      }
+      claim(group.other, 'other', record.otherAmount, record.cardDebitRef);
+    }
+    for (const [id, group] of reversalClaims) {
+      const parent = accepted.get(id);
+      if (paymentAllocations.get(parent?.diagnosticCreditRef)?.status !== 'reconciled') continue;
+      for (const [ref, claims] of group.purchases) {
+        const capacity = parent.split.get(ref);
+        if (claims.invalid || capacity == null || claims.total > capacity) conflict(claims.refs, 'coverage-reversal-allocation-conflict');
+      }
+      const other = group.other.get('other');
+      if (other.invalid || other.total > parent.other) conflict(other.refs, 'coverage-reversal-allocation-conflict');
+    }
+    for (const [ref, { refs, parentRef, ...row }] of reversalLinks) {
+      const problem = issues.find(issue => issue.ref && refs.includes(issue.ref));
+      const parent = paymentAllocations.get(parentRef);
+      const declaredConflict = diagnosticConflicts.get(ref);
+      paymentAllocations.set(ref, problem || declaredConflict || parent?.status !== 'reconciled'
+        ? { ...unconfirmed(declaredConflict || problem?.code || 'coverage-reversal-unconfirmed'), kind: 'reversal' } : row);
+    }
+    // An unqualified declared reversal may still be an observed card movement.
+    // Show that missing proof without calling its cash counterpart confirmed.
+    for (const row of declaredReversals) {
+      if (row?.cardDebitRef && (!paymentAllocations.has(row.cardDebitRef) || conflictingReversalRefs.has(row.cardDebitRef)
+        || diagnosticConflicts.has(row.cardDebitRef))) {
+        paymentAllocations.set(row.cardDebitRef, { ...unconfirmed(diagnosticConflicts.get(row.cardDebitRef)
+          || 'coverage-reversal-unconfirmed'), kind: 'reversal' });
+      }
+    }
+    // The cash legs of the payments the reconciler ACCEPTED (status reconciled): the one proof that a household cash
+    // debit is a card payment counted on the card side. A declared record that was rejected, or whose card credit is
+    // missing, pending or on another account, is not in this set. The cash returned by an accepted explicit payment reversal
+    // (its parent payment reconciled and no conflict) is the other side of the same movement and joins it, so a payment and its
+    // full reversal each count once and cancel. An aggregate-period reversal is never accepted here (see aggregateReversalCashRefs).
+    const acceptedCashRefs = new Set();
+    for (const [ref, link] of paymentLinks) {
+      if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') acceptedCashRefs.add(link.refs[0]);
+    }
+    for (const [ref, link] of reversalLinks) {
+      if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[1] === 'string') acceptedCashRefs.add(link.refs[1]);
+    }
+    return { publication, annotations, paymentAllocations, householdVisibleRefs: visibleRefs, acceptedCashRefs, aggregateReversalCashRefs,
+      notedCreditPairs: noteReceipts, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
+  }
+
+  return reconcileCardPurchases;
+});
