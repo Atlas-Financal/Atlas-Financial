@@ -487,12 +487,21 @@
         // Revised A1 (2026-11-14): preserve known dated evidence at any age.
         // This producer supplies a BALANCE observation date, not a per-card
         // successful-sync instant or a transaction-through watermark. A MATCH
-        // with no overlay row, or a canonical fallback date, cannot supply it.
+        // with no overlay row, or a canonical fallback date, cannot supply it,
+        // except as below.
         const ownDates = observations.filter(row => row?.locator === 'debts:' + id && row.field === 'balance');
         // Refusal metadata has no value to bind its date to the shown balance.
         // It cannot substitute for this matching dated observation.
-        const ownDate = overlay?.applied === true && ownDates.length === 1 && ownDates[0] === observed
-          ? observed.evidenceDate : null;
+        // #1849 (LEAD 15 ruling): with no overlay row, the live plan's proven
+        // exact posted-balance MATCH marker (balanceMatchProven) supplies the
+        // date, bound to the shown balance. No other MATCH and no canonical
+        // date qualify.
+        const proven = debt?.balanceMatchProven;
+        const provenDate = ownDates.length === 0 && proven && date(proven.date) && proven.date <= asOf
+          && cents(proven.amount, true) !== null && cents(proven.amount, true) === cents(debt.balance, true)
+          ? proven.date : null;
+        const ownDate = overlay?.applied !== true ? null
+          : ownDates.length === 1 && ownDates[0] === observed ? observed.evidenceDate : provenDate;
         if (!ownDate) gaps.push('account-date-evidence-unavailable');
         const query = packet?.transactionWindow;
         if (role !== 'current') gaps.push('current-period-not-observed');

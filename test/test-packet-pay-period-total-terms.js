@@ -124,11 +124,11 @@ check('held outflows and linked savings spending are named terms of the current 
   assert.equal(bad.amount, 400);
   assert.deepEqual(bad.terms, { periodIncome: 1400, assignedBills: 0, householdBudgetHold: 400,
     savingsItemSpending: 200, heldOutflowSpending: 400 });
-  // The mortgage-labelled hold stays outside Surplus under OD-072:
-  // 1,400 - 400 - 200 = 800, which is 400 + 400.
+  // The posted hold and linked item each leave the same pay-period remainder once.
   const surplus = s.periods[0].stackSurplus;
-  assert.equal(surplus.amount, 800);
-  assert.deepEqual(surplus.terms, { income: 1400, bills: 0, household: 400, mortgage: 0, credit: 0, savingsItemSpending: 200 });
+  assert.equal(surplus.amount, bad.amount);
+  assert.deepEqual(surplus.terms, { income: 1400, bills: 0, household: 400, mortgage: 0, credit: 0,
+    savingsItemSpending: 200, unexplainedPostedCash: 400 });
   // Bills ending balance: 2,000 observed - 400 household still to come = 1,600.
   const ending = s.periods[0].billsEndingBalance;
   assert.equal(ending.amount, 1600);
