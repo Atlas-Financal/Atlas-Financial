@@ -7777,7 +7777,10 @@
     if (itemMember) {
       return { kind: 'savings-item', categoryId: null, householdSpending: false,
         reason: 'savings-item-attribution', includeReason: 'savings-item-attribution', atlasRow: null,
-        occurrenceKey: itemMember.occurrenceKey, direction: itemMember.direction };
+        occurrenceKey: itemMember.occurrenceKey, direction: itemMember.direction,
+        // #1893: the membership already says whether the exact savings tag (not a category link) attributes the row. A
+        // tagged purchase is paid from its item's pot (#1804); the card publication needs that to keep an unpaid minimum.
+        ...(itemMember.tagged === true ? { tagged: true } : {}) };
     }
     const amt = Number(tx.amount);
     if (isFinite(amt) && amt < 0) {
