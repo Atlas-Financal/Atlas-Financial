@@ -3591,275 +3591,37 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
   }
 }
 
-// The one shape a near-amount-and-payday rule may take: a credit rule with a
-// positive dollar tolerance and a whole number of business days.
-function nearPaydayRule(rule) {
-  return !!rule && rule.settlesWhen === SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY && rule.direction === 'credit'
-    && !!rule.atlasAccountId && Number.isFinite(rule.amountToleranceDollars) && rule.amountToleranceDollars > 0
-    && Number.isInteger(rule.postingBusinessDays) && rule.postingBusinessDays >= 0;
-}
-
-// Business days between a posting and the projected payday, either side
-// (Forecast.businessDaysAfter: Monday to Friday, no holiday calendar).
-function businessDaysApart(left, right) {
-  return left <= right ? Forecast.businessDaysAfter(left, right) : Forecast.businessDaysAfter(right, left);
-}
-
-// Q2 (owner decision 6967081727): the hits of the near-amount-and-payday rules.
-// Each qualifying credit is pushed under every occurrence it qualifies for; the
-// incumbent classifier then leaves two credits for one occurrence unresolved,
-// and representedEventHitGroups leaves every occurrence a shared credit
-// qualifies for To confirm, before any occurrence is classified.
-function nearPaydaySalaryHits(input, rules) {
-  const hits = [];
-  for (const { tx, amount, rule, mapping } of nearPaydaySalaryCandidates(input, rules)) {
-    // Each calendar day within reach of postingBusinessDays business days (a weekend adds at most
-    // two days per five), read from the income's own schedule.
-    const reach = rule.postingBusinessDays + 2 * Math.ceil((rule.postingBusinessDays + 1) / 5) + 2;
-    const events = scheduledEventsOnRange(input.plan, Forecast.addDays(tx.date, -reach), Forecast.addDays(tx.date, reach))
-      .filter(event => event && event.id === rule.eventId && event.kind === 'income' && event.amount > 0);
-    for (const event of events) {
-      if (businessDaysApart(tx.date, event.date) > rule.postingBusinessDays) continue;
-      if (!(Math.abs(Math.abs(amount) - Math.abs(Number(event.amount))) <= rule.amountToleranceDollars + IDENTITY_AMOUNT_EPSILON)) continue;
-      if (scheduledOccurrence(input.plan, rule.eventId, event.date).length !== 1) continue;
-      hits.push({
-        id: rule.eventId,
-        date: event.date,
-        postingDate: tx.date,
-        postingDateRelation: NEAR_PAYDAY_RELATION,
-        direction: 'credit',
-        providerTransactionId: tx.providerTransactionId,
-        providerAccountId: tx.providerAccountId,
-        payee: tx.payee,
-        identity: 'near-scheduled-amount-and-payday',
-        amountNotUsed: false,
-        observedAmount: amount,
-        atlasAccountId: mapping.canonical.id,
-        settlesWhen: SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY,
-      });
-    }
-  }
-  return hits;
-}
-
-// Every posted credit that could be her pay under a near-amount-and-payday rule, before timing and amount: each
-// exclusion nearPaydaySalaryHits applies (posted native CAD money in on the rule's account; no refund, reversal,
-// reimbursement, coaching or business mark; no non-salary income category; no other credit rule's identity; no
-// internal household move; a transfer only from the rule's salary source). One home for those exclusions: the
-// matcher adds the owner's window, and the early plain-credit hold (futureIncomeUncertainty) reads the same pairs.
-function nearPaydaySalaryCandidates(input, rules) {
-  const window = input && input.transactionWindow;
-  if (!window || window.complete !== true || !parseIsoDate(window.startDate) || !parseIsoDate(window.endDate)) return [];
-  const near = (rules || []).filter(nearPaydayRule);
-  if (!near.length || !input.plan) return [];
-  const others = (rules || []).filter(rule => rule && !nearPaydayRule(rule) && rule.direction === 'credit');
-  const mapDoc = input.accountMap;
-  const posted = tx => tx && tx.pending === false && tx.savingsPostingEvidence === 'posted'
-    && tx.contradictoryEvidence !== true && tx.currencySettlementUnconfirmed !== true && tx.currency === 'cad'
-    && !!parseIsoDate(tx.date) && tx.providerTransactionId != null;
-  const householdRole = mapping => !!mapping && ['household-cash', 'household-reserve'].includes(mapping.atlasRole);
-  // A posted debit of the same amount on another account, within the rule's business-day window of the credit.
-  const equalDebitsNear = (tx, amount, days) => (input.transactions || []).filter(other => other && other !== tx
-    && posted(other) && String(other.providerAccountId) !== String(tx.providerAccountId)
-    && lunchMoneyDebitAmount(other.amount) > 0 && amountsMatchExactly(lunchMoneyDebitAmount(other.amount), Math.abs(amount))
-    && businessDaysApart(other.date, tx.date) <= days);
-  // An internal household move: an equal debit on another household account within the window, the same day or
-  // posted days apart (#1294 review).
-  const internalMove = (tx, amount, days) => equalDebitsNear(tx, amount, days)
-    .some(other => householdRole(mappingFor(mapDoc, other.providerAccountId)));
-  // A credit Lunch Money marks as a transfer (excluded from totals, or a transfer category) is her pay only when its
-  // counterpart is the rule's own salary source account (TENNIS INCOME, the owner-confirmed path): an equal debit there
-  // within the window. Any other transfer is not her pay (#1294 review).
-  const transferFromSalarySource = (tx, amount, days, rule) => {
-    const source = ruleCounterpartExternalId(rule);
-    return !!source && equalDebitsNear(tx, amount, days).some(other => {
-      const mapping = mappingFor(mapDoc, other.providerAccountId);
-      return !!mapping && mapping.atlasRole === EXTERNAL_LIVE_ROLE && mappingExternalId(mapping) === source;
-    });
-  };
-  const textFields = tx => identityPayeeFields(tx).concat(identityOriginalNameFields(tx),
-    [tx.categoryLabel, tx.notes], (Array.isArray(tx.tags) ? tx.tags : []).map(tag => tag && typeof tag === 'object' ? tag.name : tag))
-    .filter(value => typeof value === 'string' && value.trim());
-  const notSalaryIncomeCategory = tx => tx.isIncome === true
-    && !NEAR_PAYDAY_SALARY_CATEGORY.test(String(tx.categoryLabel || ''));
-  const candidates = [];
-  for (const tx of input.transactions || []) {
-    if (!posted(tx)) continue;
-    const amount = lunchMoneyDebitAmount(tx.amount);
-    if (!(amount < 0)) continue;
-    const mapping = mappingFor(mapDoc, tx.providerAccountId);
-    if (!mapping || !mapping.canonical || mapping.atlasRole !== 'household-cash') continue;
-    if (textFields(tx).some(text => NEAR_PAYDAY_EXCLUDED_WORDS.some(word => word.test(text)))) continue;
-    if (notSalaryIncomeCategory(tx)) continue;
-    if (others.some(rule => ruleMatchesTransactionIdentity(tx, rule))) continue;
-    for (const rule of near) {
-      if (mapping.canonical.id !== rule.atlasAccountId) continue;
-      if (internalMove(tx, amount, rule.postingBusinessDays)) continue;
-      if (transactionIsTransfer(tx) && !transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule)) continue;
-      if (rulePayeeExcludePatterns(rule).some(pattern => anyIdentityFieldMatches(identityPayeeFields(tx), pattern)
-        || anyIdentityFieldMatches(identityOriginalNameFields(tx), pattern))) continue;
-      // Positive sign of salary, beyond passing the exclusions (#1334 review, lead rulings): a TENNIS INCOME transfer
-      // leg, or a payee matching the rule's salary aliases. A category is never enough: the household files non-pay
-      // credits under a generic income category.
-      const salaryEvidence = transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule)
-        || (Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length > 0
-          && payeeMatchesRule(tx, { payeePatterns: rule.salaryReceiptPayeePatterns, payeeMatchMode: 'exact',
-            payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] }));
-      candidates.push({ tx, amount, rule, mapping, salaryEvidence });
-    }
-  }
-  return candidates;
-}
-
-// A salary receipt and its uniquely paired transfer prove more than a generic
-// transfer of the expected amount. Keep source-account business cash excluded:
-// only configured employer payroll aliases, native CAD and a single scheduled
-// salary occurrence bracketed by deposit and transfer can earn this identity.
-function salaryReceiptTransferHits(input, rules) {
-  const diagnostic = input.salaryDiagnostic;
-  const window = input && input.transactionWindow;
-  const covered = !!window && window.complete === true && !!parseIsoDate(window.startDate)
-    && !!parseIsoDate(window.endDate) && !(window.startDate > window.endDate);
-  diagnostic?.window(covered, covered ? undefined : window ? 'WINDOW_INCOMPLETE' : 'WINDOW_MISSING');
-  if (!covered) return [];
-  const salaryRules = (rules || []).filter(rule => {
-    const eligible = rule
-    && ['amandaSalary15', 'amandaSalaryMonthEnd'].includes(rule.eventId)
-    && !nearPaydayRule(rule)
-    && rule.transactionKind === 'transfer' && rule.direction === 'credit'
-    && rule.atlasAccountId === 'chequing-a' && ruleCounterpartExternalId(rule)
-    && Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length;
-    diagnostic?.record(rule?.eventId, 'rule', !!eligible, eligible ? undefined : 'RULE_INELIGIBLE');
-    return eligible;
-  });
-  if (!salaryRules.length) return [];
-  const eligibleIds = new Set(salaryRules.map(rule => rule.eventId));
-  const nativePosted = tx => hasPostedReceipt(tx)
-    && tx.currencySettlementUnconfirmed !== true && tx.currency === 'cad'
-    && parseIsoDate(tx.date) && tx.date >= window.startDate && tx.date <= window.endDate
-    && tx.providerTransactionId != null;
-  const hits = [];
-  // Diagnostic attribution is separate from the native matcher below. A
-  // candidate needs an explicitly mapped external income source and exactly
-  // one native salary occurrence bracketed by that source and this household
-  // transfer. No selected rule date, amount match or final outcome assigns it.
-  // Pending/foreign evidence can be diagnosed only after this association;
-  // absent, malformed or ambiguous association leaves candidate gates unknown.
-  const diagnosticSources = diagnostic ? (input.transactions || []).filter(source => {
-    if (!source || source.isIncome !== true || !(lunchMoneyDebitAmount(source.amount) < 0)
-        || !parseIsoDate(source.date) || source.date < window.startDate || source.date > window.endDate) return false;
-    const mapping = mappingFor(input.accountMap, source.providerAccountId);
-    return !!mapping && (mapping.atlasRole === EXTERNAL_LIVE_ROLE || !!mappingExternalId(mapping));
-  }) : [];
-  const diagnosticBrackets = new Map();
-  function diagnosticCandidate(credit) {
-    if (!diagnostic || !credit || !parseIsoDate(credit.date)
-        || credit.date < window.startDate || credit.date > window.endDate
-        || !(lunchMoneyDebitAmount(credit.amount) < 0) || !transactionIsTransfer(credit)) return undefined;
-    const mapping = mappingFor(input.accountMap, credit.providerAccountId);
-    if (!mapping || mapping.atlasRole !== 'household-cash'
-        || !mapping.canonical || mapping.canonical.id !== 'chequing-a') return undefined;
-    const sources = new Map(), associations = new Map();
-    for (const source of diagnosticSources) {
-      if (source.date > credit.date) continue;
-      const key = source.date + '@' + credit.date;
-      if (!diagnosticBrackets.has(key)) diagnosticBrackets.set(key,
-        scheduledEventsOnRange(input.plan, source.date, credit.date)
-          .filter(event => event.kind === 'income' && eligibleIds.has(event.id)));
-      const occurrences = diagnosticBrackets.get(key);
-      if (occurrences.length !== 1) continue;
-      const occurrence = occurrences[0];
-      const recorder = diagnostic.forDate(source.date)?.forOccurrence(occurrence.id, occurrence.date);
-      if (!recorder) continue;
-      sources.set(source, recorder);
-      associations.set(occurrence.id + '@' + occurrence.date, occurrence);
-    }
-    if (associations.size !== 1) return undefined;
-    const occurrence = associations.values().next().value;
-    return { attempt: diagnostic.forDate(credit.date)?.forOccurrence(occurrence.id, occurrence.date), sources };
-  }
-  for (const credit of input.transactions || []) {
-    const candidate = diagnosticCandidate(credit);
-    const attempt = candidate && candidate.attempt;
-    const posted = !!nativePosted(credit);
-    for (const rule of salaryRules) attempt?.record(rule.eventId, 'nativePostedCad', posted,
-      posted ? undefined : 'CREDIT_UNQUALIFIED');
-    if (!posted || !(lunchMoneyDebitAmount(credit.amount) < 0)) continue;
-    const mapping = mappingFor(input.accountMap, credit.providerAccountId);
-    const householdCredit = !!mapping && mapping.atlasRole === 'household-cash'
-      && !!mapping.canonical && mapping.canonical.id === 'chequing-a';
-    for (const rule of salaryRules) attempt?.record(rule.eventId, 'householdCredit', householdCredit);
-    if (!householdCredit) continue;
-    for (const rule of salaryRules) {
-      const identityMatches = ruleMatchesTransactionIdentity(credit, rule);
-      attempt?.record(rule.eventId, 'transferIdentity', !!identityMatches);
-      if (!identityMatches) continue;
-      const counterpart = uniqueTransferCounterpart(credit, rule, input, credit.amount, attempt);
-      const counterpartPosted = !!nativePosted(counterpart);
-      attempt?.record(rule.eventId, 'nativePostedCad', counterpartPosted,
-        counterpart && !counterpartPosted ? 'CREDIT_UNQUALIFIED' : undefined);
-      if (!counterpartPosted) continue;
-      const sources = [];
-      for (const source of input.transactions || []) {
-        const sourceAttempt = candidate && candidate.sources.get(source);
-        const sourcePosted = !!nativePosted(source);
-        sourceAttempt?.record(rule.eventId, 'nativePostedCad', sourcePosted,
-          sourcePosted ? undefined : 'CREDIT_UNQUALIFIED');
-        if (!sourcePosted) continue;
-        const sourceIncome = source.isIncome === true && lunchMoneyDebitAmount(source.amount) < 0;
-        sourceAttempt?.record(rule.eventId, 'sourceIncome', sourceIncome);
-        if (!sourceIncome) continue;
-        const sourceTiming = !(source.date > credit.date);
-        sourceAttempt?.record(rule.eventId, 'sourceTiming', sourceTiming);
-        if (!sourceTiming) continue;
-        const amountMatches = amountsMatchExactly(source.amount, credit.amount);
-        sourceAttempt?.record(rule.eventId, 'amountGuard', amountMatches,
-          amountMatches ? undefined : 'AMOUNT_GUARD_MISMATCH');
-        if (!amountMatches) continue;
-        const sourceMap = mappingFor(input.accountMap, source.providerAccountId);
-        const roleMatches = !!sourceMap && sourceMap.atlasRole === EXTERNAL_LIVE_ROLE;
-        sourceAttempt?.record(rule.eventId, 'externalRole', roleMatches,
-          roleMatches ? undefined : 'SOURCE_ROLE_MISMATCH');
-        if (!roleMatches) continue;
-        const externalMatches = mappingExternalId(sourceMap) === ruleCounterpartExternalId(rule);
-        sourceAttempt?.record(rule.eventId, 'externalIdentity', externalMatches,
-          externalMatches ? undefined : 'EXTERNAL_ID_MISMATCH');
-        if (!externalMatches) continue;
-        const accountMatches = String(source.providerAccountId) === String(counterpart.providerAccountId);
-        sourceAttempt?.record(rule.eventId, 'sourceAccount', accountMatches,
-          accountMatches ? undefined : 'SOURCE_ACCOUNT_MISMATCH');
-        if (!accountMatches) continue;
-        const aliasMatches = payeeMatchesRule(source, { payeePatterns: rule.salaryReceiptPayeePatterns,
-          payeeMatchMode: 'exact', payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] });
-        sourceAttempt?.record(rule.eventId, 'payrollAlias', !!aliasMatches,
-          aliasMatches ? undefined : 'PAYROLL_ALIAS_MISMATCH');
-        if (!aliasMatches) continue;
-        // The nominal date is bracketed by actual receipt and actual transfer.
-        // Multiple eligible occurrences cannot borrow the same salary packet.
-        const occurrences = scheduledEventsOnRange(input.plan, source.date, credit.date)
-          .filter(event => event.kind === 'income' && eligibleIds.has(event.id));
-        const occurrenceMatches = occurrences.length === 1 && occurrences[0].id === rule.eventId;
-        sourceAttempt?.record(rule.eventId, 'occurrence', occurrenceMatches,
-          occurrenceMatches ? undefined : occurrences.length > 1 ? 'OCCURRENCE_AMBIGUOUS' : 'OCCURRENCE_MISSING');
-        if (!occurrenceMatches) continue;
-        sources.push({ source, occurrence: occurrences[0] });
-      }
-      attempt?.record(rule.eventId, 'payrollReceipt', sources.length === 1,
-        sources.length === 1 ? undefined : sources.length ? 'RECEIPT_AMBIGUOUS' : 'RECEIPT_MISSING');
-      if (sources.length !== 1) continue;
-      const { source, occurrence } = sources[0];
-      hits.push({ id: rule.eventId, date: occurrence.date, postingDate: credit.date,
-        postingDateRelation: 'salary-receipt-to-paired-transfer', direction: 'credit',
-        providerTransactionId: credit.providerTransactionId,
-        providerTransactionIds: [credit.providerTransactionId, counterpart.providerTransactionId, source.providerTransactionId],
-        providerAccountId: credit.providerAccountId, payee: credit.payee,
-        identity: 'employer-payroll+external-account+paired-transfer+occurrence',
-        amountNotUsed: false, observedAmount: lunchMoneyDebitAmount(source.amount),
-        atlasAccountId: 'chequing-a', settlesWhen: 'salary-receipt-and-paired-transfer' });
-    }
-  }
-  return hits;
-}
+const {
+  nearPaydayRule,
+  nearPaydaySalaryCandidates,
+  nearPaydaySalaryHits,
+  salaryReceiptTransferHits,
+} = require('./provider-observe-income.js')({
+  EXTERNAL_LIVE_ROLE,
+  Forecast,
+  IDENTITY_AMOUNT_EPSILON,
+  NEAR_PAYDAY_EXCLUDED_WORDS,
+  NEAR_PAYDAY_RELATION,
+  NEAR_PAYDAY_SALARY_CATEGORY,
+  SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY,
+  amountsMatchExactly,
+  anyIdentityFieldMatches,
+  hasPostedReceipt,
+  identityOriginalNameFields,
+  identityPayeeFields,
+  lunchMoneyDebitAmount,
+  mappingExternalId,
+  mappingFor,
+  parseIsoDate,
+  payeeMatchesRule,
+  ruleCounterpartExternalId,
+  ruleMatchesTransactionIdentity,
+  rulePayeeExcludePatterns,
+  scheduledEventsOnRange,
+  scheduledOccurrence,
+  transactionIsTransfer,
+  uniqueTransferCounterpart,
+});
 
 // E2 (lead ruling 2026-11-18, #821 6967807281, under Dale's standing
 // direction; Dale may veto). A card minimum stays withheld from automatic
