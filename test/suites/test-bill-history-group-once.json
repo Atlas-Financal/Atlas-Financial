@@ -1,0 +1,1 @@
+["The six-month bill payment history counts a Lunch Money transaction group once (#1838): parent and children that reconcile read as the parent alone, one payment; either level alone is unchanged; levels that disagree withhold the bill's history as duplicate-record; the rendered September total is $90, never $180"]
