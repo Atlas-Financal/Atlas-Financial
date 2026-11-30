@@ -102,7 +102,7 @@ const copies = {
   leavesLate: mutant(CUTOFF, "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 15);", 'leaves late'),
   // The card keeping a cutoff of its own instead of the tally's (lead ruling on #1805: one cutoff for both).
   ownCutoff: mutant(OFF_CARD,
-    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && addDays(item.date, 14) < shownOn).map(item => item.key));", 'own cutoff'),
+    "    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && savingsOccurrenceCutoff(null, item.date, false) < shownOn).map(item => item.key));", 'own cutoff'),
   // The next card reads its own start, not today.
   nextReadsToday: mutant("    const shownOn = role === 'current' ? financialDate(asOf) : typeof view.start === 'string' ? view.start : null;",
     "    const shownOn = financialDate(asOf);", 'next reads today'),

@@ -9,7 +9,7 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 // #1802 (OD-062). On the invented simulator household, the kite savings item is dated 2026-10-21, in the middle of
 // the 10-09 to 10-22 pay period, and carries one tagged purchase. Read through the served Stack page, it stays on the
 // Savings card, with its tally and list, until two weeks after its date (11-04), then leaves. In its own period it
-// keeps its share (saved / needed); once it is dated before the current period it shows its tally only, as the
+// keeps its share (funded / needed on the row, the tally in the opened item); once it is dated before the current period it shows its tally only, as the
 // balance already reflects the spend (the #1505 money ruling). Before #1802 it left the card from 10-09.
 const SEED = 73, PURCHASE_DAY = 5;
 const KITE = 'commitment:kite';
@@ -43,7 +43,8 @@ async function proveSavingsItemTwoWeeks() {
   assert.ok(ownItem, '#1802: the item stays on the card in the pay period that holds its date');
   assert.deepEqual([ownItem.saved, ownItem.needed], [need / 100, need / 100]);
   assert.equal(own.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100);
-  assert.equal(own.row, `Invented kite ${money(purchase.cents)} / ${money(need)}`, 'the served card prints the tally over the saved share');
+  // #1808: the row is funded / needed; its tally is in the opened item.
+  assert.equal(own.row, `Invented kite ${money(need)} / ${money(need)}`, 'the served card prints its funded / needed share');
 
   // The following period, on the last day of its two weeks (11-04): tally only, outside the card's totals.
   const after = await readCard(26, event);
@@ -53,7 +54,7 @@ async function proveSavingsItemTwoWeeks() {
   assert.deepEqual([afterItem.saved, afterItem.needed], [null, null], 'dated before the period: gone from the pour');
   assert.equal(after.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100,
     'its tally and list stay');
-  assert.equal(after.row, `Invented kite ${money(purchase.cents)}`);
+  assert.equal(after.row, 'Invented kite —', 'the row is listed with the dash, no funded or needed figure; it opens to its tally');
   const loom = after.savings.items.find(item => item.id === 'commitment:loom');
   assert.equal(after.savings.totals.needed, loom.needed, 'the tally-only row is outside the card totals');
 
