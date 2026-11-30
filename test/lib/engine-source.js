@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
-const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_RECOMMEND_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
+const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_RECOMMEND_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
@@ -11,6 +11,7 @@ const PAGE_PUBLICATION_SOURCE = path.join(ROOT, 'public', PAGE_PUBLICATION_SCRIP
 const FORECAST_BILLS_SOURCE = path.join(ROOT, 'public', FORECAST_BILLS_SCRIPT);
 const FORECAST_SAVINGS_SOURCE = path.join(ROOT, 'public', FORECAST_SAVINGS_SCRIPT);
 const FORECAST_RECOMMEND_SOURCE = path.join(ROOT, 'public', FORECAST_RECOMMEND_SCRIPT);
+const FORECAST_LEDGER_READING_SOURCE = path.join(ROOT, 'public', FORECAST_LEDGER_READING_SCRIPT);
 const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js');
 const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
 const PROVIDER_OBSERVE_INCOME_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-income.js');
@@ -46,6 +47,25 @@ function readForecastBillsSource(file = FORECAST_BILLS_SOURCE) {
 
 function readForecastSavingsSource() {
   return readEngineSource(FORECAST_SAVINGS_SOURCE);
+}
+
+// A3 step 6b: the ledger-reading functions moved out of forecast.js. A source check that names one of them reads
+// the new module's text: the whole module, one function by name, or forecast.js with the module appended.
+function readForecastLedgerReadingSource() {
+  return readEngineSource(FORECAST_LEDGER_READING_SOURCE);
+}
+
+function readForecastLedgerReadingFunction(name) {
+  const source = readForecastLedgerReadingSource();
+  const start = source.indexOf('\n  function ' + name + '(');
+  if (start < 0) throw new Error('forecast-ledger-reading.js has no function ' + name);
+  // A top-level function of the factory closes on its own line at two-space indent.
+  const end = source.indexOf('\n  }\n', start);
+  return source.slice(start + 1, end + 4);
+}
+
+function readForecastWithLedgerReading() {
+  return readForecastSource() + '\n' + readForecastLedgerReadingSource();
 }
 
 function readForecastPageProbe() {
@@ -134,6 +154,7 @@ function readProviderObserveSources() {
 
 module.exports = {
   readForecastSource, readForecastRecommendSource, readForecastEngineSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
+  readForecastLedgerReadingSource, readForecastLedgerReadingFunction, readForecastWithLedgerReading,
   readForecastPageProbe, replaceForecastPageProbeSource,
   exposeForecastPageProbe, compileForecastPageProbe, compileForecastEngineSource, readProviderObserveSource, readProviderObserveSources,
 };

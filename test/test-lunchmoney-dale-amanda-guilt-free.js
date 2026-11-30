@@ -414,8 +414,9 @@ console.log('\n=== live plan maps Lunch Money Dale/Amanda onto existing guilt-fr
 
 console.log('\n=== Lunch Money Dale/Amanda does not invent a second planner ===');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource();
+  const { readForecastWithLedgerReading } = require('./lib/engine-source');
+  // A3 step 6b: the ledger reading moved to public/forecast-ledger-reading.js; this check reads it too.
+  const src = readForecastWithLedgerReading();
   ok(/function lunchMoneyGuiltFreeCategoryOwner\(/.test(src)
       && /lunchmoney-category-dale/.test(src)
       && /lunchmoney-category-amanda/.test(src),
