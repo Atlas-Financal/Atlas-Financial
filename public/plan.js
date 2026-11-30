@@ -2694,24 +2694,40 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
   // payday answer. The basis is Forecast's own published one; nothing is computed.
   const cardBillsBackingShort = Forecast.cardCoverageEstimateBasis(advice && advice.cardPurchaseCoverage)
     === Forecast.CARD_BILLS_SHORTFALL_ESTIMATE_BASIS;
-  const available = cardBillsBackingShort ? null : known(alloc.available);
+  const action = advice?.currentPeriodAction;
+  const scheduledOnly = action?.scheduledActionsOnly === true;
+  const cashDate = alloc.cashBasis?.asOf || alloc.asOf;
+  const datedCash = scheduledOnly && isValidIsoCalendarDate(cashDate);
+  const available = cardBillsBackingShort || (scheduledOnly && !datedCash) ? null : known(alloc.available);
   const availableTag = asOfFor('available');
   const availableBlock = block('Money available',
     available == null || availableTag == null ? unavailableNote('Money available')
-      : `<p class="instruction-amount">${money2(available)}${availableTag}</p>`);
+      : `<p class="instruction-amount">${money2(available)}${availableTag}${datedCash ? ' as of ' + fmtDateLong(cashDate) : ''}</p>`);
 
   const obligations = alloc.obligations || {};
   // The heading names the requirement. The amount allocated toward it can
   // legitimately be zero while this same Forecast bucket reports a shortfall.
-  const billsValue = obligations.wanted;
-  const billsShortfall = obligations.shortfall;
-  const billsTag = asOfFor('obligations');
+  // On a payday before the bank sync, Forecast advances the schedule while
+  // the allocation still describes yesterday. Use the active period's
+  // published remainder and trust, with no claim about today's funding.
+  const activePeriod = scheduledOnly && !action.unavailable && Array.isArray(advice.payPeriodViews)
+    ? advice.payPeriodViews.find(row => row?.timelineRole === 'current'
+      && row.start === action.periodStart && row.end === action.periodEnd)
+    : null;
+  const billsValue = scheduledOnly ? activePeriod?.remainingBills : obligations.wanted;
+  const billsShortfall = scheduledOnly ? null : obligations.shortfall;
+  let billsTag = asOfFor('obligations');
+  if (scheduledOnly) {
+    billsTag = ['estimated', 'calculated'].includes(activePeriod?.periodBillLoadTrust)
+      ? (activePeriod.periodBillLoadTrust === 'estimated' ? ' (estimated)' : '') : null;
+  }
   const billsKnown = billsTag != null && Number.isFinite(billsValue);
   const billsAttention = billsTag != null && Number.isFinite(billsShortfall) && billsShortfall > 0
     ? `<p class="operating-note">Shortfall of ${money2(billsShortfall)} — bills are not fully covered.</p>` : '';
   const billsBlock = block('Bills & required minimums',
     (billsKnown ? `<p class="instruction-amount">${money2(billsValue)}${billsTag}</p>`
       : unavailableNote('Bills & required minimums'))
+    + (scheduledOnly && billsKnown ? '<p class="operating-note">Scheduled for this pay period. Funding is unconfirmed.</p>' : '')
     + billsAttention, { attention: billsAttention, headline: '<span role="img" aria-label="not available">—</span>' });
   if (onlyMoneyAndBills) {
     return `<div class="payday-instruction-shell"><div class="instruction-blocks">${availableBlock}${billsBlock}</div></div>`;
