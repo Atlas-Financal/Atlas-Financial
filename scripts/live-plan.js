@@ -2014,6 +2014,8 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
   // The observer proved the cohort's date but still needs semantic instants
   // to prove that the balances belong to the same reading.
   const incoherent = { day, instant: null };
+  // Replay keeps the provider payload's original acquisition time.
+  const acquiredAt = Date.parse(payload?.fetchedAt);
   let earliest = Infinity;
   let latest = -Infinity;
   const seen = new Set();
@@ -2027,6 +2029,9 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
     if (typeof value !== 'string' || !value.includes('T') || Forecast.financialDate(value) !== day) return incoherent;
     const at = Date.parse(value);
     if (!Number.isFinite(at)) return incoherent;
+    if (!Number.isFinite(acquiredAt) || at > acquiredAt) {
+      return { ...incoherent, unprovedAtAcquisition: true };
+    }
     seen.add(target.id);
     earliest = Math.min(earliest, at);
     latest = Math.max(latest, at);
@@ -2173,7 +2178,8 @@ function judgeReading(canonical, payload, accountMap, report,
     data: failedOverlay(canonical, error && error.message ? error.message : 'overlay-failed', { report, ...extra }) });
   // The page withholds a same-day cohort whose balances share no coherent reading time. That check stays the
   // page's own (other callers keep their incumbent answer for it); it is not part of the previous-day rule.
-  if (withholdIncoherentSameDay && cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null)) {
+  if (cashEvidence?.unprovedAtAcquisition ||
+      (withholdIncoherentSameDay && cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null))) {
     return refuse(new Error('stale-live-cash-evidence'), { withholdCashEvidence: true });
   }
   let error = null;

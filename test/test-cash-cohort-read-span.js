@@ -69,15 +69,15 @@ function payload({ at = REQUEST, bills, billsAt, spending, spendingAt, transfer 
     tx(97002, 1002, '2026-08-19', -300, 'Synthetic own transfer in')];
   return p;
 }
-async function evaluate(p) {
+async function evaluate(p, replayAt = p.fetchedAt) {
   let check = null;
-  const served = await quiet(() => Live.applyForServer(canonical(), env, {
+  const served = await quiet(() => Live.applyForServer(canonical(), { ...env, ATLAS_LIVE_OVERLAY_NOW: replayAt }, {
     evidence: { schema: Memory.SCHEMA, payload: Memory.sourceInputs(p) }, onObservation: v => { check = v; } }));
   const cash = served.plan.startingCash.breakdown.filter(row => row.id === 'chequing-a' || row.id === 'chequing-b')
     .reduce((sum, row) => sum + row.value, 0);
   return { observed: !!check, qualified: !!check && check.qualified === true, cohort: Memory.completeTransactionCohort(served),
     asOf: served.meta.asOf, reason: served.liveOverlay.retainedRefresh?.attempt?.reason || served.liveOverlay.reason || null,
-    observedCash: served.liveOverlay.observedCash, cash };
+    observedCash: served.liveOverlay.observedCash, cashEvidenceAt: check?.cashEvidenceAt, cash };
 }
 const pacific = (day, hm) => { // Aug is UTC-7 for the household
   const [h, m] = hm.split(':').map(Number);
@@ -214,12 +214,33 @@ async function proveSameDayReplay() {
     'a date-only same-day balance cannot prove a read span');
 }
 
+async function proveCashExistedAtAcquisition() {
+  const morning = pacific(TRANSFER_DAY, '09:00');
+  const laterReplay = pacific(TRANSFER_DAY, '20:00');
+  const read = (billsAt, spendingAt) => evaluate(payload({ at: morning, bills: 600, spending: 400,
+    billsAt, spendingAt, transfer: false }), laterReplay);
+
+  const early = await read(pacific(TRANSFER_DAY, '08:00'), pacific(TRANSFER_DAY, '08:10'));
+  eq([early.qualified, early.cash, early.cashEvidenceAt], [true, 1000, pacific(TRANSFER_DAY, '08:10')],
+    'a morning acquisition retains its original observed sum and bank instant on evening replay');
+  const equal = await read(morning, '2026-08-19T09:00:00.000-07:00');
+  eq([equal.qualified, equal.cash, equal.cashEvidenceAt], [true, 1000, morning],
+    'a bank reading exactly at acquisition qualifies across equivalent UTC offsets');
+  const future = await read(pacific(TRANSFER_DAY, '18:00'), pacific(TRANSFER_DAY, '18:10'));
+  eq([future.qualified, future.observedCash, future.cashEvidenceAt], [false, null, undefined],
+    '#1871: an evening replay cannot qualify evening balances from a morning acquisition');
+  const mixed = await read(morning, '2026-08-19T09:00:00.001-07:00');
+  eq([mixed.qualified, mixed.observedCash, mixed.cashEvidenceAt], [false, null, undefined],
+    'one spending account one millisecond after acquisition withholds the whole reading');
+}
+
 module.exports = { proveServedCashReadSpan };
 
 if (require.main === module) {
   (async () => {
     useInventedInputs();
     try {
+      await proveCashExistedAtAcquisition();
       await proveServedCashReadSpan();
       await provePreviousDayReadSpan();
       await proveSameDayReplay();
