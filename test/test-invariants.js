@@ -518,7 +518,10 @@ ok(/ownerTargetCount/.test(planJs2),
 //    compact snapshot summed raw balances while the tile used the projection.
 ok(neverRaw(/const consumer = d\.debts\.filter\(x => !x\.secured\)/).length === 0,
   'the compact snapshot no longer re-sums raw balances for consumer debt');
-ok(/const consumer = today\.consumer/.test(planJs2),
+// #1727 item 1: consumerReading(today) reads the same day-zero mark the tile shows (its consumer, or the dated last
+// known reading Forecast publishes beside it); it re-sums nothing.
+ok(/const consumer = (?:today\.consumer|consumerReading\(today\));/.test(planJs2)
+  && /function consumerReading\(mark\) \{[\s\S]{0,200}mark\.consumer[\s\S]{0,120}mark\.consumerLastKnown/.test(planJs2),
   'it reuses the projected day-zero figure the tile shows');
 
 // 4. Borrowing status was read from the single-source case, so a two-part
