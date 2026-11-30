@@ -57,7 +57,8 @@ const {
   compileForecastPageProbe,
   replaceForecastPageProbeSource: replaceOnce,
 } = require('./lib/engine-source');
-const SOURCE = readForecastPageProbe();
+// The shared cutoff lives in the Savings module (#1820), so its mutants go there.
+const SOURCE = { ...readForecastPageProbe(), savings: readForecastSavingsSource() };
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 // Each copy exposes its own stackSavings, so the pure pour can be called on an invented packet.
 // Today defaults to the card's start (a current card read on its first day) unless a case passes one.
