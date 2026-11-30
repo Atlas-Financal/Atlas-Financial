@@ -574,11 +574,11 @@
   // estimated. 'unavailable' (or any other word) is not covered.
   const COVERED_TRUST = ['calculated', 'verified', 'estimated'];
   const coveredOn = line => line.minimumCovered.value === true && COVERED_TRUST.includes(line.minimumCovered.trust);
-  // The published card summary leaves out the internal inputs (paidPosted, chargesCounted), so its shape
+  // The published card summary leaves out the internal inputs (paidPosted, chargesCounted, creditBound), so its shape
   // is unchanged.
   function stackCards(publication) {
     const cards = stackCardFigures(publication);
-    return cards && cards.map(({ paidPosted, chargesCounted, ...card }) => card);
+    return cards && cards.map(({ paidPosted, chargesCounted, creditBound, ...card }) => card);
   }
   function stackCardFigures(publication) {
     const pub = publication && publication.source === 'Forecast.cardPeriodMovements'
@@ -660,13 +660,20 @@
       // so withheld exactly when Spent is. Internal to this module, like paidPosted: stackCreditLines reads it.
       const chargesCounted = blocked(spentReasons) ? figure(null, null, gaps.concat(spentReasons))
         : figure(chargeCents / 100, spentTrust, spentReasons);
+      // #1723: a card credit whose purpose is unconfirmed (a payment's receipt, or a refund) withholds Spent, but it can only
+      // leave Spent where it is or lower it, and it is never a charge. When it is the only thing withholding Spent, the
+      // known rows bound it: Spent is at most spentUpper, and the charges already counted above are exactly counted.
+      // Internal to this module: stackCreditLines reads it for the Credit deduction only; Spent stays withheld.
+      const creditOnly = !gaps.length && spentReasons.includes('card-credit-purpose-unconfirmed')
+        && spentReasons.every(r => ['card-credit-purpose-unconfirmed', 'includes-pending', 'charge-category-unconfirmed'].includes(r));
+      const creditBound = spent.amount === null && creditOnly ? { spentUpper: spentCents / 100, counted: chargeCents / 100 } : null;
       const net = paid.amount == null || spent.amount == null
         ? figure(null, null, paid.reasons.concat(spent.reasons))
         : figure((paidCents - spentCents) / 100, weakest(paid.trust, spent.trust), paid.reasons.concat(spent.reasons));
       const state = net.amount == null ? null
         : !rows.length ? 'no-activity'
         : paidCents > spentCents ? 'ahead' : paidCents < spentCents ? 'behind' : 'even';
-      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, spent, net, state,
+      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, spent, net, state,
         ...(state == null ? { stateReasons: net.reasons } : {}), transactions };
     });
   }
@@ -865,6 +872,26 @@
     const deductionOf = (card, target) => {
       if (target.amount === null) return { amount: null, trust: 'unavailable', reasons: ['target-unavailable'].concat(target.reasons),
         target: null, alreadyCounted: null, beyondMinimumPaid: null };
+      // #1723 (desk ruling (E) stands; LEAD 15, corrected ruling): a posted payment whose card-side receipt is an
+      // unconfirmed credit withholds Spent, and the target falls to its lower bound (the minimum). Deducting that minimum
+      // in full, as if none of the card's charges were counted above, lowered Balance After Deductions and the surplus by the
+      // minimum with nothing else changed. Where that credit is the only gap, the card's known rows bound the deduction:
+      // the target is at most max(lower bound, Spent without the credit), and the counted charges are known, so the largest
+      // deduction any reading of the credit supports is that bound less the counted charges. Estimated, with its reason.
+      // Atlas reads the rows; it matches nothing (rule 17).
+      const bound = card.id !== 'heloc' && card.creditBound && target.reasons.includes('new-charges-unavailable')
+        ? card.creditBound : null;
+      if (bound) {
+        const high = Math.max(cents(target.amount), cents(bound.spentUpper));
+        const countedKnown = cents(bound.counted);
+        const beyondPaid = beyondOf(card.id);
+        const dueBound = Math.max(0, high - countedKnown);
+        const minCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
+        const nettedBound = Math.min(beyondPaid, Math.max(0, dueBound - minCents));
+        return { amount: (dueBound - nettedBound) / 100, trust: 'estimated', reasons: ['card-credit-purpose-unconfirmed'],
+          target: high / 100, alreadyCounted: countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
+          countedOffset: Math.min(high, countedKnown) / 100, beyondNetted: nettedBound / 100 };
+      }
       const counted = card.chargesCounted || null;
       const countedCents = card.id === 'heloc' ? 0 : counted && counted.amount !== null ? cents(counted.amount) : null;
       const beyond = beyondOf(card.id);
@@ -932,7 +959,7 @@
       const covered = paidForMinimum.amount === null || minimum.amount === null
         || paidForMinimum.reasons.includes('paid-unavailable-counted-as-zero') ? 'unknown'
         : cents(paidForMinimum.amount) >= cents(minimum.amount);
-      const { paidPosted, chargesCounted, ...shown } = card;
+      const { paidPosted, chargesCounted, creditBound, ...shown } = card;
       return { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(paidForMinimum.trust, minimum.trust),
