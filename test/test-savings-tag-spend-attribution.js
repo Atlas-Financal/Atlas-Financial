@@ -147,7 +147,13 @@ function taggedCardWorld(rows) {
     'the $100 stays in card debt and Spent, and Credit credits the item deduction once');
   assert.equal(withTag.period.plannedPeriodCloseTerms.savingsItemSpending, undefined, 'the tagged card charge is paid from the pot (#1804)');
   assert.equal(withTag.period.plannedPeriodCloseTerms.earlierCardPurchaseReserve, undefined, 'and no card reserve deducts it instead');
-  assert.equal(withTag.period.plannedPeriodClose, 1325, '500 opening + 1,000 payroll - 25 minimum - 150 budget');
+  // #1829, desk ruling (E): the card is one balance paid minimum-first, so the pot-funded payment of the $100 also
+  // satisfies the $25 minimum. Target = max(25, 100) = 100, all of it counted already (the item), so the card needs no
+  // cash beyond the minimum the bills hold: card term = 0 - 25 = -25, as Balance After Deductions takes it.
+  // Close = 500 opening + 1,000 payroll - 25 minimum - 150 budget - (-25) = 1,350 (it was 1,325, the double count).
+  assert.equal(withTag.period.plannedPeriodClose, 1350, '500 opening + 1,000 payroll - 25 minimum - 150 budget + 25 card term');
+  assert.equal(withTag.period.plannedPeriodClose, 500 + withTag.period.balanceAfterDeductions,
+    'the close is the opening plus Balance After Deductions');
   assert.equal(withTag.advice.savingsFunding.stock.reportedStock.amount, 250, 'tag evidence cannot draw the Savings reserve');
   assert.equal(cost(withTag).confirmedLinkedPaid.amount, null);
 }
@@ -319,7 +325,10 @@ function taggedCardWorld(rows) {
   const retailNet = 129 + 35 - 4;
   // #1804: the tagged retail is paid from the pot, so neither period figure deducts it.
   const periodRemainder = 1000 - 150 - 100;
-  const billsClose = 500 + periodRemainder - 25;
+  // #1829, desk ruling (E): the card is one balance paid minimum-first, so the pot-funded $35 card purchase also satisfies
+  // its $25 minimum (target max(25, 35) = 35, all counted). The close takes the card once, as Balance After Deductions
+  // does: 500 opening + 750 = 1,250 (it was 1,225, the minimum counted a second time).
+  const billsClose = 500 + periodRemainder;
   assert.deepEqual(ordinary, [500 - 129 + 4 - 100, 6000 - 100, 100, retailNet, undefined, periodRemainder, billsClose]);
   assert.deepEqual(observeInput(tagged), ordinary, 'a redundant HELOC receiving tag changes neither cash nor repayment nor actual retail spending');
 }
