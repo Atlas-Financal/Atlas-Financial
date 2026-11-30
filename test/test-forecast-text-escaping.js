@@ -233,7 +233,7 @@ const STACK_AREAS = {
   'a card sheet titles its card': ['household', 'sheet:card', new RegExp(`<h3 id="stack-sheet-title">Travel${POISON_ESC}`)],
   // The reviewer's four gaps (#1515): card-sheet transactions, Savings goals, the waterfall's debt-id attribute.
   'a card sheet lists a transaction by its (hostile) payee': ['cards', 'sheet:card', new RegExp(`<span class="stack-sheet-txl">${LABEL_ESC}`)],
-  'the Savings card names a goal by its (hostile) label': ['savings', 'cards', new RegExp(`<li class="sc-row sc-own"><span class="sc-n">${LABEL_ESC}`)],
+  'the Savings card names a goal by its (hostile) label': ['savings', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)? sc-own"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span class="sc-n">${LABEL_ESC}`)],
   'the waterfall carries a hostile debt id in its row attribute': ['hostile card ids (forced)', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="${ID_ESC}"`)],
   'the waterfall names a card by a hostile debt id when no label is known': ['hostile card ids (forced)', 'waterfall', new RegExp(`data-debt-id="${ID_ESC}"><span class="wf-name"><b>${ID_ESC}`)],
 };
