@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
+const emptyCardOpening = require('./fixtures/card-coverage-opening');
 const O = require('./fixtures/native-cad-observation')(require('../scripts/provider-observe.js'));
 
 let failures = 0;
@@ -312,20 +313,30 @@ console.log('\n=== absent from Other Spending and from normal-spending actuals =
   ok(near(action.excluded.bills, AMOUNT),
     'the $895 is excluded with represented bills',
     String(action.excluded && action.excluded.bills));
-  const traj = F.baselineTrajectory(plan, [], AS_OF, opts);
+  // The invented card has no carried coverage commitments at the 17 Sep
+  // cutover. Keep the full observer history for normal-spending actuals,
+  // including the earlier credit, and give Bills an identified opening.
+  const trajectoryPlan = { ...plan, cardPurchaseCoverage: emptyCardOpening('2026-09-17'),
+    startingCash: { breakdown: [{ id: 'chequing-a', value: plan.startingCash.amount }, { id: 'chequing-b', value: 0 }] } };
+  const traj = F.baselineTrajectory(trajectoryPlan, [], AS_OF, opts);
+  const withoutOpening = { ...trajectoryPlan, cardPurchaseCoverage: undefined };
+  const held = F.baselineTrajectory(withoutOpening, [], AS_OF, opts);
+  ok(held.status === 'unavailable' && held.months == null && held.payPeriods.length === 0,
+    'the same card history without a qualified opening continues to hold the trajectory',
+    held.reason);
   const normal = traj && traj.normalSpending;
   ok(traj && traj.status === 'ready' && normal && normal.status === 'ready'
       && near(normal.completedPeriod.amount, GROCERY)
       && near(normal.currentPeriod.actualToDate, COFFEE),
     'normal spending is completed $40 and current actual-to-date $12',
-    normal && `completed=${normal.completedPeriod && normal.completedPeriod.amount} `
-      + `current=${normal.currentPeriod && normal.currentPeriod.actualToDate} status=${normal.status}`);
+    normal ? `completed=${normal.completedPeriod && normal.completedPeriod.amount} `
+      + `current=${normal.currentPeriod && normal.currentPeriod.actualToDate} status=${normal.status}` : traj?.reason);
   ok(normal && near(normal.currentPeriod.fullPeriodEstimate, COFFEE + 100),
     'current full-period estimate adds the $100 grocery reserve, not the $895',
     String(normal && normal.currentPeriod && normal.currentPeriod.fullPeriodEstimate));
   const without = settledBundle().filter(row => row.id !== 9001);
   const bare = observe(AS_OF, without);
-  const bareNormal = F.baselineTrajectory(syntheticPlan(1000), [], AS_OF, {
+  const bareNormal = F.baselineTrajectory(trajectoryPlan, [], AS_OF, {
     currentPeriodActuals: bare.currentPeriodActuals,
   }).normalSpending;
   ok(bareNormal && near(bareNormal.completedPeriod.amount, normal.completedPeriod.amount)

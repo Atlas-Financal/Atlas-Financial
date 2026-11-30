@@ -95,7 +95,12 @@ for (const period of advice.payPeriodViews) {
   assert.equal(period.plannedCostFunding.contribution, null);
   if (period.fromTodayFunding) assert.equal(period.fromTodayFunding.contribution, null);
 }
-const acr = F.baselineTrajectory(data.plan, data.debts, AS_OF, { weeklyVariable: 0 }).additionalCashRequired;
+// This static synthetic case starts with a confirmed empty ledger and no observed movements.
+const trajectory = F.baselineTrajectory(data.plan, data.debts, AS_OF, { weeklyVariable: 0,
+  currentPeriodActuals: { observationAsOf: AS_OF, coverageStart: data.plan.cardPurchaseCoverage.opening.asOf,
+    coverageThrough: AS_OF, transactionCoverage: 'complete', pendingCoverage: 'complete', transactions: [] } });
+assert.equal(trajectory.status, 'ready', trajectory.reason);
+const acr = trajectory.additionalCashRequired;
 assert.equal(acr.fundedByDesignatedSavings.amount, Math.min(acr.amount, 301.17), 'ACR uses reserve cash once, never goal amounts or pool B');
 const silver = clone(starting); silver.silver = { value: 10000 }; silver.assets = [{ id: 'silver', value: 10000 }];
 assert.deepEqual(inventory(silver), initial, 'silver in balance is not added or assigned twice');

@@ -8,7 +8,7 @@ const O = require('../scripts/provider-observe');
 const UI = require('../public/savings-inventory');
 const { propertyTaxFixture, AS_OF, clone } = require('./fixtures/savings-earmarks');
 const { withServer } = require('./test-savings-evidence-integration');
-const { renderSurfaces } = require('./test-savings-earmarks-integration');
+const { renderSurfaces, servedTrajectory } = require('./test-savings-earmarks-integration');
 const BASE = 'ffe46ebe8201a130ed80843d489a91dc9f033d01';
 // Freeze the original purpose-savings canonical change, including its dated
 // reconciliation correction. Later owner budget instructions are independent.
@@ -101,7 +101,12 @@ async function main() {
   isolated.savingsEarmarks.pools.forEach(pool => { pool.goalRefs = []; });
   isolated.savingsPoolObservation = { asOf: AS_OF, accounts: [{ accountId: 'savings', value: 9999,
     currency: 'CAD', evidenceDate: AS_OF, pendingState: 'clear', source: 'provider-observe:lunchmoney' }] };
-  const need = F.baselineTrajectory(isolated, [], AS_OF, { weeklyVariable: 0 }).additionalCashRequired;
+  // This isolated synthetic cutover has a confirmed empty ledger and no observed movements.
+  const isolatedTrajectory = F.baselineTrajectory(isolated, [], AS_OF, { weeklyVariable: 0,
+    currentPeriodActuals: { observationAsOf: AS_OF, coverageStart: isolated.cardPurchaseCoverage.opening.asOf,
+      coverageThrough: AS_OF, transactionCoverage: 'complete', pendingCoverage: 'complete', transactions: [] } });
+  assert.equal(isolatedTrajectory.status, 'ready', isolatedTrajectory.reason);
+  const need = isolatedTrajectory.additionalCashRequired;
   assert.equal(need.amount, 1200 - 1000, 'independent cost less operating cash is the whole cash need');
   assert.equal(need.fundedByDesignatedSavings.amount, null, 'even abundant sports cash does not implicitly back the 200 shortfall');
   assert.equal(need.remainingAdditionalCashRequired.amount, null, 'no assumed funding decomposition');
@@ -148,7 +153,9 @@ async function main() {
     assert.equal(inv.pools[1].plannedGoals[0].target, 487.63);
     assert.equal(inv.pools[1].plannedGoals[0].targetTrust, 'estimated');
     assert.equal(rendered.advice.planSpendPaydayFunding.status, 'unavailable');
-    const acr = F.baselineTrajectory(served.plan, served.debts, AS_OF, { weeklyVariable: 0 }).additionalCashRequired;
+    const trajectory = servedTrajectory(served);
+    assert.equal(trajectory.status, 'ready', trajectory.reason);
+    const acr = trajectory.additionalCashRequired;
     assert.equal(acr.fundedByDesignatedSavings.amount, null);
     assert.equal(acr.remainingAdditionalCashRequired.amount, null);
     assert.match(acr.fundedByDesignatedSavings.reason, /Purpose savings/);
