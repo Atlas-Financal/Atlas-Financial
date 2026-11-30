@@ -234,7 +234,8 @@ for (const h of plan.startingCash.heldElsewhere || []) {
 // funding source decides whether covering an opening gap costs anything, and
 // the periods payload feeds the payday risk rows the page renders, so the
 // snapshot reads the page's computation rather than a reduced copy of it.
-const advice = F.recommend(plan, asOf, pageOptions(data, periods));
+const recommendationInputs = pageOptions(data, periods);
+const advice = F.recommend(plan, asOf, recommendationInputs);
 const savings = advice.savingsInventory;
 if (savings) {
   put('savings.setup', savings.status);
@@ -496,6 +497,8 @@ if (advice.operatingPlanUnavailable === true) {
 const trajectory = F.baselineTrajectory(plan, data.debts, asOf, {
   periods,
   extraFacilities: data.revolvingExtra,
+  // Use the observed card ledger while preserving the historical walk inputs.
+  cardCoverageInputs: recommendationInputs,
 });
 put('planning.trajectory.status', trajectory.status);
 if (trajectory.status === 'ready') {

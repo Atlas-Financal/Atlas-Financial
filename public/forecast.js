@@ -27211,6 +27211,10 @@
     if (!ctx || ctx.status !== 'ready') {
       return trajectoryUnavailable(ctx && ctx.reason || 'Forecast could not establish the baseline trajectory.');
     }
+    // Check the current observation. Two refreshes on the same day can have
+    // different holds, even when the caller still has the earlier weekly advice.
+    const coverage = cardCoverageState(plan, ctx.day, { ...opts?.cardCoverageInputs, ...opts, debts });
+    if (coverage.status === 'unavailable') return trajectoryUnavailable(coverage.reason);
     const day = ctx.day;
     const weekly = ctx.weekly;
     const horizon = ctx.horizon;
@@ -27577,6 +27581,7 @@
       weeklyVariable: opts.weekly,
       weeklyVariableIsRecommendation: opts.weeklyOverride == null,
       weeklyCapHolds: advice && advice.holds,
+      cardCoverageInputs: budgetRecommendInputs(data, opts),
       periods: opts.periods || null,
       extraFacilities: data && data.revolvingExtra,
       currentPeriodActuals: budgetCurrentActuals(data),
