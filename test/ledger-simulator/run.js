@@ -31,7 +31,8 @@ const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
 const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
-const outstandingConsensus = known.filter((cause) => cause !== 'line-payment' && cause !== 'false-minimum');
+const { sharedShoppingControl } = require('./shared-shopping');
+const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'shopping'].includes(cause));
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -133,6 +134,7 @@ async function run(opts) {
   };
   result.controls = await workedControls();
   if (modes === 'controls') return result;
+  result.controls.sharedShopping = [];
   result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
   if (modes === 'campaign')
     result.inventory = await inventory(seeds[0], (c, view) => {
@@ -162,7 +164,9 @@ async function run(opts) {
         knownOnly: true,
       };
       const out = inspect({ ...c, view });
-      if (name === 'line-payment') {
+      if (name === 'shopping') {
+        result.controls.sharedShopping.push(sharedShoppingControl(c, view));
+      } else if (name === 'line-payment') {
         result.controls.linePayment.current.push(linePaymentControl(c, view));
       } else if (!out.failures.some((f) => f.cause === cause)) {
         // The known-failure gate decides what a vanished consensus case means:
@@ -413,6 +417,8 @@ async function replayReport(file) {
   assert.equal(saved.schema, 2, 'schema 2 history-bound report required');
   const { reportId, ...contents } = saved;
   assert.equal(reportId, digest(contents), 'report identity mismatch');
+  assert.ok(Array.isArray(saved.controls?.sharedShopping),
+    'Missing shared Shopping controls. Replay reports that predate this expectation at their original revision.');
   const linePayment = saved.controls?.linePayment;
   assert.deepEqual(
     saved.consensus.map((g) => g.cause).sort(),
@@ -420,6 +426,17 @@ async function replayReport(file) {
     'incomplete consensus report'
   );
   let verified = 0;
+  assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'shared Shopping controls need a seed');
+  const shopping = [];
+  for (const seed of saved.seeds) {
+    const day = 3;
+    const events = [build(seed, 'shopping', day)];
+    const baseline = (await replay(seed, day, [])).view;
+    const view = (await replay(seed, day, events)).view;
+    shopping.push(sharedShoppingControl({ seed, day, events, baseline, panel: 'shopping' }, view));
+  }
+  assert.deepEqual(saved.controls.sharedShopping, shopping, 'shared Shopping control mismatch');
+  verified += shopping.length;
   if (linePayment) {
     assert.deepEqual(linePayment.historical, await historicalLinePayment(), 'historical line-payment mismatch');
     assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'line-payment control needs a seed');

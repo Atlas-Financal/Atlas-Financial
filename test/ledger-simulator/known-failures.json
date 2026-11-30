@@ -162,25 +162,6 @@
       }
     },
     {
-      "id": "ownerless-shopping",
-      "invariant": "figures",
-      "cause": "shopping",
-      "figure": "ownerless Shopping in Other",
-      "habit": "shopping",
-      "effect": "too-high",
-      "rootCause": "Consensus 5. A Shopping purchase with no person lands in Other spending.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "shopping",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "parked",
-        "ref": "Parked by Dale: a funded Shopping line (#1620 7233283301); shared Shopping stays in Other spending until he decides"
-      }
-    },
-    {
       "id": "advice-with-unresolved-evidence",
       "invariant": "no-move",
       "cause": "advice/unresolved",
