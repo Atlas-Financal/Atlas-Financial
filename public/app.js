@@ -646,14 +646,49 @@ function markPageDated(loadedDay) {
     document.body.insertBefore(notice, document.body.firstChild);
   } catch { /* the notice is a courtesy; the page is already correct without it */ }
 }
-function watchHouseholdDay() {
+// #1718 item 1 (OD-068): Lunch Money gives one bank update a day, so a reading the page shows as current ("Now")
+// stays current through the household day after its balance day; a reload then brings the same reading back as Now.
+// The tab therefore marks itself dated only once the clock is past that day as well, so it never calls a page old
+// that a reload would show as Now. `currentEvidenceDay` returns the balance day of the reading the page shows as
+// current, or null (no current reading): then the day it loaded is the limit, as before.
+// The balance day of the reading the page shows as current ("Now"): an applied live overlay that is not a retained
+// or dated view (plan.js marks any retained view "As of <day>", never Now). Anything else has no current reading.
+function shownCurrentDay(data) {
+  const overlay = data && data.liveOverlay;
+  const day = overlay && overlay.applied === true && !overlay.retainedRefresh && data.meta ? data.meta.asOf : null;
+  return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+// The shown reading's balance day, only when the next household day is still in the same pay period (Forecast's own
+// calendar). On payday a reload with the same reading opens the new pay period and its actions, so the open tab's
+// ended period must not stay current into it; then, or when the calendar cannot say, the reading does not extend.
+function extendableCurrentDay(data, forecast) {
+  const day = shownCurrentDay(data);
+  const next = day && dayAfter(day);
+  if (!next || !forecast || typeof forecast.spendingCycle !== 'function') return null;
+  try {
+    const shown = forecast.spendingCycle(data.plan, day), following = forecast.spendingCycle(data.plan, next);
+    return shown && following && typeof shown.start === 'string' && shown.start === following.start ? day : null;
+  } catch { return null; }
+}
+function dayAfter(day) {
+  const at = Date.parse(day + 'T12:00:00Z');
+  return Number.isFinite(at) ? new Date(at + 86400000).toISOString().slice(0, 10) : null;
+}
+function currentThrough(loadedDay, evidenceDay) {
+  const next = typeof evidenceDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(evidenceDay) && evidenceDay <= loadedDay
+    ? dayAfter(evidenceDay) : null;
+  return next && next > loadedDay ? next : loadedDay;
+}
+function watchHouseholdDay(currentEvidenceDay) {
   const loadedDay = householdDayNow();
   if (!loadedDay) return;
   let marked = false;
   // Reads the clock only: it makes no request, so a hidden tab across midnight stays silent.
   const check = () => {
     const day = householdDayNow();
-    if (marked || !day || day === loadedDay) return;
+    let evidenceDay = null;
+    try { evidenceDay = typeof currentEvidenceDay === 'function' ? currentEvidenceDay() : null; } catch { evidenceDay = null; }
+    if (marked || !day || day <= currentThrough(loadedDay, evidenceDay)) return;
     marked = true;
     markPageDated(loadedDay);
   };
@@ -971,7 +1006,7 @@ const App = (() => {
     }
     load();
     watchBudgetRelease();
-    watchHouseholdDay();
+    watchHouseholdDay(() => extendableCurrentDay(DATA, typeof Forecast !== 'undefined' ? Forecast : null));
   }
 
   return {

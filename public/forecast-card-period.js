@@ -78,7 +78,11 @@
     // Rule 2.
     const expected = typeof primitives.expectedMinimumCents === 'function' ? primitives.expectedMinimumCents(start, end) : null;
     if (expected instanceof Map) {
+      // OD-044: every eligible debit is recorded against each card minimum it fits before uniqueness is tested (#1831).
+      // A debit that fits two cards counts toward neither, and it still competes for each card it fits, so a second
+      // debit on one of those cards is never left as that card's only candidate.
       const byLine = new Map();
+      const fits = new Map();
       for (const d of noteless) {
         if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
         // An explicit e-transfer descriptor vetoes amount-only inference.
@@ -88,11 +92,13 @@
         const taken = (cardId, amount) => assigned.some(a => a.cardId === cardId && Math.abs(a.value - amount) <= INFER_TOLERANCE(amount));
         const lines = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
           && amounts.some(amount => !taken(cardId, amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))).map(([cardId]) => cardId);
-        if (lines.length !== 1) continue;
-        byLine.set(lines[0], (byLine.get(lines[0]) || []).concat([d]));
+        if (!lines.length) continue;
+        fits.set(d, lines);
+        for (const cardId of lines) byLine.set(cardId, (byLine.get(cardId) || []).concat([d]));
       }
-      for (const [cardId, debits] of byLine) {
-        if (debits.length === 1) debits[0].inferred = { cardId, reason: 'card-payment-inferred-by-minimum' };
+      for (const [d, lines] of fits) {
+        if (lines.length !== 1 || byLine.get(lines[0]).length !== 1) continue;
+        d.inferred = { cardId: lines[0], reason: 'card-payment-inferred-by-minimum' };
       }
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));

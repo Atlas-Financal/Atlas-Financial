@@ -129,7 +129,7 @@
       if (spend?.status === 'withheld') return plain('Tagged spending: Withheld');
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
-      const total = spend.retainedAsOf ? `≈${spent} · as of ${date(spend.retainedAsOf)}` : spent;
+      const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
       return '<dl>' + row('Spent', total) + '</dl>' + transactionList(spend.recon, displayName);
     };
     const cost = item.commitmentCost;
