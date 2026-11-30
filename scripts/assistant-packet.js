@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const Forecast = require('../public/forecast.js');
 const SalaryDiagnostic = require('./salary-match-diagnostic.js');
+const { transactionCoverageCauses } = require('./transaction-coverage-causes.js');
 
 const ROOT = path.join(__dirname, '..');
 const SCHEMA = 'atlas-assistant-packet/v1';
@@ -253,6 +254,22 @@ function cardCoverageIssueCodes(advice) {
   const codes = [...new Set(issues.map(issue => issue && issue.code)
     .filter(code => typeof code === 'string' && code.length <= 80 && CARD_COVERAGE_ISSUE_CODE.test(code)))].sort();
   return codes.length ? codes.slice(0, 32) : null;
+}
+
+// #1727 item 4: beside a hold for incomplete card history, the observer's
+// causes for that stamp, so a reader can see which check failed. Only the
+// closed words in scripts/transaction-coverage-causes.js pass.
+function historyCoverageCauses(data, advice) {
+  const codes = cardCoverageIssueCodes(advice);
+  if (!codes || !codes.includes('coverage-history-incomplete')) return null;
+  const actuals = data && data.liveOverlay && data.liveOverlay.currentPeriodActuals;
+  return transactionCoverageCauses(actuals && actuals.transactionCoverageCauses);
+}
+// The card coverage issue codes and, with them, the history causes.
+function cardCoverageIssueFields(data, advice) {
+  const cardCoverageIssues = cardCoverageIssueCodes(advice);
+  const historyCauses = historyCoverageCauses(data, advice);
+  return { ...(cardCoverageIssues ? { cardCoverageIssues } : {}), ...(historyCauses ? { historyCoverageCauses: historyCauses } : {}) };
 }
 
 // Lead ruling on #1358 (B2): card coverage published as an ESTIMATE (a card
@@ -1240,7 +1257,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
     spendableHouseholdCash: advice?.cardCoverageUnavailable === true
       && !(data.liveOverlay && data.liveOverlay.operatingPlan === 'unavailable')
       ? { status: 'unavailable', value: null, reason: unavailableReason,
-        ...(cardCoverageIssueCodes(advice) ? { cardCoverageIssues: cardCoverageIssueCodes(advice) } : {}),
+        ...cardCoverageIssueFields(data, advice),
         observedCash: Number.isFinite(spendable) ? money(spendable) : null,
         asOf, source: 'Forecast.recommend' }
       : openingCash.status === 'unavailable'
@@ -1358,11 +1375,10 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
   if (!advice) return unavailable('forecast-unavailable');
   if (operatingPlanUnavailable(data, advice)) {
     const reason = operatingPlanNote(data, advice);
-    const cardCoverageIssues = cardCoverageIssueCodes(advice);
     return {
       status: 'unavailable',
       reason,
-      ...(cardCoverageIssues ? { cardCoverageIssues } : {}),
+      ...cardCoverageIssueFields(data, advice),
       source: 'Forecast.recommend',
       recommendation: unavailable(reason),
       horizon: unavailable(reason),

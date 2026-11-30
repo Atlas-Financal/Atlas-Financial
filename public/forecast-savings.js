@@ -535,6 +535,20 @@
     result.status = 'available';
     return result;
   }
+  // The one cutoff for a savings item's tally and its place on the Savings
+  // card (OD-061/062; lead ruling on #1805): the item counts and stays through
+  // its date plus 14 days inclusive and leaves the day after. OD-061/062 name
+  // Christmas 2026's own window, through 2027-01-10.
+  function savingsOccurrenceCutoff(occurrenceKey, date, isCommitment) {
+    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);
+  }
+  // A plan commitment that is not also a bill or a budget category: the
+  // commitment kind of a savings item.
+  function savingsCommitmentId(plan, id) {
+    return (plan?.commitments || []).some(row => row?.id === id)
+      && !(plan?.bills || []).some(bill => bill?.id === id)
+      && !(plan?.budget?.categories || []).some(category => category?.id === id);
+  }
   // Exact tag and native occurrence qualify the display independently of
   // the pool and anchor. Keep the observer's one posting/duplicate decision.
   function savingsTaggedEvidence(plan, asOf, packet, publication = savingsLinkPublication(plan, asOf, packet)) {
@@ -563,9 +577,7 @@
         }
       }
       const occurrenceKey = ids.length === 1 ? ids[0] + '@' + date : null;
-      // OD-061/062 name this native occurrence and its Jan 10 return window.
-      const approvedReturnWindow = occurrenceKey === 'christmas-2026@2026-12-25' && ref.kind === 'commitment';
-      const cutoff = approvedReturnWindow ? '2027-01-10' : addDays(date, 14);
+      const cutoff = savingsOccurrenceCutoff(occurrenceKey, date, ref.kind === 'commitment');
       const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
       const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
       const window = packet.transactionWindow;
@@ -2845,6 +2857,7 @@
     savingsItemMember, savingsItemMembership, savingsLedgerEntry, savingsLedgerNamedIds,
     savingsLedgerOnlyIndexes, savingsLinkTarget, savingsPlannedRequirements, savingsPolicyBacking,
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
+    savingsCommitmentId, savingsOccurrenceCutoff,
     savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
   };
 });

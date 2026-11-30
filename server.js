@@ -575,15 +575,19 @@ app.get('/data.json', async (req, res) => {
     // fixture|live) may replace posted/pending for today's live plan only.
     // Production read-only Lunch Money uses live mode plus owner-supplied
     // secrets. Default without that flag remains the canonical file.
-    await settlementHttp.browserData(req, () => servedAtlasData(req, res, {
-      preferObservation: true, forceRefresh: req.query.refresh === 'force',
-      onCheck(check) {
-        if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
-        res.set('X-Atlas-Observation-Qualified', check.qualified ? 'true' : 'false');
-        if (check.checkedAt) res.set('X-Atlas-Observation-Checked-At', check.checkedAt);
-        if (check.retained && check.attemptedAt) res.set('X-Atlas-Observation-Attempted-At', check.attemptedAt);
-      },
-    }), served => { if (!res.destroyed) res.json(periodHistoryRead.withHistory(served)); });
+    await settlementHttp.browserData(req, async () => {
+      const served = await servedAtlasData(req, res, {
+        preferObservation: true, forceRefresh: req.query.refresh === 'force',
+        onCheck(check) {
+          if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
+          res.set('X-Atlas-Observation-Qualified', check.qualified ? 'true' : 'false');
+          if (check.checkedAt) res.set('X-Atlas-Observation-Checked-At', check.checkedAt);
+          if (check.retained && check.attemptedAt) res.set('X-Atlas-Observation-Attempted-At', check.attemptedAt);
+        },
+      });
+      if (!res.destroyed) await periodHistoryRead.prepareBudgetHold(served);
+      return served;
+    }, served => { if (!res.destroyed) res.json(periodHistoryRead.withHistory(served)); });
   } catch (err) {
     if (err.code === 'SETTLEMENT_RUNTIME_UNAVAILABLE' || err.code === 'SETTLEMENT_COMPOSITION_UNAVAILABLE') {
       if (!res.destroyed) res.status(503).json({ error: 'data unavailable' });

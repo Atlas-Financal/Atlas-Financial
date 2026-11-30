@@ -10,10 +10,13 @@
 // read leaves the served document exactly as it would be without history.
 // Only the fields Forecast reprints leave the archive.
 const SessionGate = require('./period-history-session-gate');
+const Forecast = require('../public/forecast');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const REFRESH_MS = 10 * 60 * 1000;
 const READ_TIMEOUT_MS = 60000;
+// Leave room within the browser's initial-load deadline after a live refresh.
+const BUDGET_RECOVERY_WAIT_MS = 25000;
 
 // The saved bank block, rebuilt key by key (the archive's closed projection already guarantees its shape; this keeps the
 // served copy closed too).
@@ -42,7 +45,7 @@ function served(record) {
 
 function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared } = {}) {
   const open = openStore || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
-  let records = null, loadedAt = -Infinity, loading = false, lastFailure = null;
+  let records = null, loadedAt = -Infinity, loading = null, lastFailure = null;
   async function load() {
     let store = null;
     try {
@@ -65,19 +68,40 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     }
   }
   function refresh() {
-    if (loading || clock() - loadedAt < REFRESH_MS) return;
+    if (loading || clock() - loadedAt < REFRESH_MS) return loading;
     // The archive role allows one session, shared with the capture writer. If a
     // capture holds it, skip this round without spending the refresh window;
     // the next served page asks again.
     const release = gate.tryAcquire();
-    if (!release) return;
-    loading = true; loadedAt = clock();
+    if (!release) return null;
+    loadedAt = clock();
     let timer;
     // The session is released when the read itself settles (its own timeouts
     // are bounded), not when the 60 s wait below gives up.
     const reading = load().catch(() => {}).finally(release);
-    Promise.race([reading, new Promise(resolve => { timer = setTimeout(resolve, READ_TIMEOUT_MS); if (timer.unref) timer.unref(); })])
-      .catch(() => {}).finally(() => { clearTimeout(timer); loading = false; });
+    loading = Promise.race([reading, new Promise(resolve => { timer = setTimeout(resolve, READ_TIMEOUT_MS); if (timer.unref) timer.unref(); })])
+      .catch(() => {}).finally(() => { clearTimeout(timer); loading = null; });
+    return loading;
+  }
+  async function prepareBudgetHold(data) {
+    if (env?.[FLAG] !== 'on' || records || !Forecast.budgetIncomeHoldWithoutPicture(data)) return;
+    let timer, expired = false;
+    const prepare = async () => {
+      const reading = refresh();
+      if (reading) return reading;
+      if (clock() - loadedAt < REFRESH_MS) return;
+      const holder = gate.currentRelease();
+      if (!holder) return;
+      await holder;
+      if (!expired) return refresh();
+    };
+    try {
+      await Promise.race([prepare(), new Promise(resolve => {
+        timer = setTimeout(() => { expired = true; resolve(); }, BUDGET_RECOVERY_WAIT_MS);
+        timer.unref?.();
+      })]);
+    } catch (_) { /* The existing history status and unavailable figure still apply. */ }
+    finally { clearTimeout(timer); }
   }
   function withHistory(data) {
     try {
@@ -94,7 +118,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
         ...(unavailable ? { periodHistoryStatus: unavailable } : {}) };
     } catch (_) { return data; }
   }
-  return Object.freeze({ withHistory });
+  return Object.freeze({ withHistory, prepareBudgetHold });
 }
 
 module.exports = { FLAG, REFRESH_MS, create, served };

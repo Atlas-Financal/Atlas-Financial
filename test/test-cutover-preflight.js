@@ -350,6 +350,33 @@ console.log('\n=== CASE 4 — fresh MATCH ===');
   ok(row && row.freshForRequestedAsOf === true, 'exact-date MATCH is freshForRequestedAsOf');
 }
 
+console.log('\n=== CASE 4b — a late-evening balance dates the opening by its own household day (#1718 item 6) ===');
+{
+  // Every balance was taken at 23:20 Vancouver on Aug 19, which is already Aug 20 in UTC (06:20Z). Read on Aug 20,
+  // an opening requested for Aug 20 (the day it is written) is refused: the balances belong to Aug 19. The same
+  // reading opens on Aug 19, its own balance day. Written from the household-day rule, not read from the code.
+  const data = makeData({ asOf: '2026-08-16' });
+  const late = '2026-08-20T06:20:00.000Z';
+  const accounts = matchingPostedAccounts(data, '2026-08-19')
+    .map(row => Object.assign({}, row, { updated_at: late, balance_last_update: late }));
+  const reading = () => Object.assign(makePayload('2026-08-20', accounts), { fetchedAt: '2026-08-20T16:00:00.000Z' });
+  const requestDay = previewAt(data, reading(), { cutoverAsOf: '2026-08-20' }).preview.openingCutover;
+  ok(requestDay.status === 'BLOCKED', 'an opening dated the request day is refused for balances from the evening before');
+  for (const locator of ['cash:chequing-a', 'cash:chequing-b', 'cash:savings']) {
+    const row = freshness(requestDay, locator);
+    ok(row && row.evidenceDate === '2026-08-19' && row.freshForRequestedAsOf === false,
+      `${locator} is dated its household balance day (Aug 19), not the UTC date, and is not fresh for Aug 20`);
+  }
+  ok(codes(requestDay.blockers).filter(code => code === 'stale-posted-opening-evidence').length >= 3,
+    'each required cash balance blocks the request-day opening as stale');
+  const balanceDay = previewAt(data, reading(), { cutoverAsOf: '2026-08-19' }).preview.openingCutover;
+  ok(['cash:chequing-a', 'cash:chequing-b', 'cash:savings'].every(locator => freshness(balanceDay, locator)?.freshForRequestedAsOf === true
+    && freshness(balanceDay, locator)?.freshnessBasis === C.FRESHNESS_EXACT_DAY),
+    'the same balances are fresh, by exact day, for an opening dated their balance day (Aug 19)');
+  ok(!codes(balanceDay.blockers).includes('stale-posted-opening-evidence') && balanceDay.status === 'READY_FOR_OWNER_REVIEW',
+    'the opening dated the balance day is ready for owner review');
+}
+
 console.log('\n=== CASE 5 — posted CHANGE does not by itself block cutover ===');
 {
   const data = makeData({ asOf: '2026-08-16', cash: { 'chequing-b': 200 } });
