@@ -658,6 +658,18 @@ function shownCurrentDay(data) {
   const day = overlay && overlay.applied === true && !overlay.retainedRefresh && data.meta ? data.meta.asOf : null;
   return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
 }
+// The shown reading's balance day, only when the next household day is still in the same pay period (Forecast's own
+// calendar). On payday a reload with the same reading opens the new pay period and its actions, so the open tab's
+// ended period must not stay current into it; then, or when the calendar cannot say, the reading does not extend.
+function extendableCurrentDay(data, forecast) {
+  const day = shownCurrentDay(data);
+  const next = day && dayAfter(day);
+  if (!next || !forecast || typeof forecast.spendingCycle !== 'function') return null;
+  try {
+    const shown = forecast.spendingCycle(data.plan, day), following = forecast.spendingCycle(data.plan, next);
+    return shown && following && typeof shown.start === 'string' && shown.start === following.start ? day : null;
+  } catch { return null; }
+}
 function dayAfter(day) {
   const at = Date.parse(day + 'T12:00:00Z');
   return Number.isFinite(at) ? new Date(at + 86400000).toISOString().slice(0, 10) : null;
@@ -994,7 +1006,7 @@ const App = (() => {
     }
     load();
     watchBudgetRelease();
-    watchHouseholdDay(() => shownCurrentDay(DATA));
+    watchHouseholdDay(() => extendableCurrentDay(DATA, typeof Forecast !== 'undefined' ? Forecast : null));
   }
 
   return {

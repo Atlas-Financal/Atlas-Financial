@@ -220,7 +220,7 @@ async function provePaydayPreviousDayBudget() {
   }
 }
 
-module.exports = { provePaydayPreviousDayBudget };
+module.exports = { provePaydayPreviousDayBudget, inventedPlan, bankReading, serve, IDENTITY, IDENTITY_RULES, YESTERDAY, PAYDAY };
 
 if (require.main === module) {
   provePaydayPreviousDayBudget().then(() => console.log('PASS payday with a previous-day bank reading (#1717)'), error => {

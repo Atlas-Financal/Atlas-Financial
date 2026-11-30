@@ -12,7 +12,10 @@
 //     balances); dated on D + 2 (a reload then is a dated view);
 //   - loaded on D + 1 with the same reading (dated D): dated on D + 2, as before (control);
 //   - loaded on D + 1 with a posting dated D + 1 beside it (the reading is held, not current): dated on D + 2, at the
-//     first day change, as before (control).
+//     first day change, as before (control);
+//   - overnight into payday (the invented payday fixture): loaded the day before payday with that day's reading, the
+//     tab is dated on payday. A reload then keeps the same bank reading but opens the new pay period and its actions
+//     (#1717), so the ended period must not stay current (ChatGPT Stand-in finding on #1827).
 //
 // The expectations are written from OD-068's day rule here, not read from the watcher. Invented household only.
 const assert = require('node:assert/strict');
@@ -23,6 +26,8 @@ const { world, date } = require('./household');
 const { fetchPayload } = require('./transport');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
+const Forecast = require('../../public/forecast');
+const Payday = require('./payday-previous-day-budget');
 
 const ROOT = path.join(__dirname, '..', '..');
 const IDENTITY = path.join(ROOT, 'docs', 'connectivity', 'transaction-identity.json');
@@ -45,10 +50,11 @@ function tab(data, loadedAt) {
   const ctx = vm.createContext({ Intl, Date: FakeDate, document, addEventListener() {},
     setInterval: fn => { intervals.push(fn); return null; }, confirm: () => false,
     fetch() { requests++; return Promise.reject(new Error('no request expected')); }, location: { reload() { reloads++; } },
-    SERVED: data });
-  // On main there is no current-reading getter; the watcher then only knows the day it loaded.
+    SERVED: data, FORECAST: Forecast });
+  // The page's own getter, as the boot wires it. On main there is none; the watcher then only knows the day it loaded.
   vm.runInContext(app.slice(start, end)
-    + '\nwatchHouseholdDay(() => (typeof shownCurrentDay === "function" ? shownCurrentDay(SERVED) : null));', ctx);
+    + '\nwatchHouseholdDay(() => (typeof extendableCurrentDay === "function" ? extendableCurrentDay(SERVED, FORECAST)'
+    + ' : typeof shownCurrentDay === "function" ? shownCurrentDay(SERVED) : null));', ctx);
   return {
     at(instant) { now = Date.parse(instant); intervals.forEach(fn => fn()); return attrs['data-page-day-passed'] || null; },
     quiet: () => requests === 0 && reloads === 0,
@@ -112,6 +118,37 @@ async function proveOpenTabCurrentThrough(seed = 73, day = 5) {
     assert.equal(held.current, false, 'precondition: the reading with a later posting is held');
     const t3 = tab(held.data, afternoon(day + 1));
     assert.equal(t3.at(afternoon(day + 2)), date(day + 1), 'control: a held reading is dated at the first day change');
+  } finally {
+    fs.readFileSync = realRead;
+  }
+  await provePaydayDated();
+}
+
+// Overnight into payday, on the invented payday fixture through the page's server entry.
+async function provePaydayDated() {
+  const { YESTERDAY, PAYDAY } = Payday;
+  const realRead = fs.readFileSync;
+  fs.readFileSync = (file, ...args) => {
+    if (typeof file === 'string' && path.resolve(file) === Payday.IDENTITY) return JSON.stringify(Payday.IDENTITY_RULES);
+    return realRead.call(fs, file, ...args);
+  };
+  const quiet = async fn => { const log = console.log, error = console.error; console.log = console.error = () => {};
+    try { return await fn(); } finally { console.log = log; console.error = error; } };
+  try {
+    const loaded = await quiet(() => Payday.serve(Payday.bankReading({ requestDay: YESTERDAY })));
+    assert.deepEqual([loaded.observation.qualified, loaded.data.meta.asOf], [true, YESTERDAY],
+      'precondition: the day before payday the page loads a current reading of that day');
+    const reload = await quiet(() => Payday.serve(Payday.bankReading()));
+    assert.deepEqual([reload.observation.qualified, reload.data.meta.asOf], [true, YESTERDAY],
+      'precondition: on payday a reload keeps the same bank reading current (OD-068)');
+    assert.equal(Forecast.spendingCycle(reload.data.plan, PAYDAY).start, PAYDAY,
+      'precondition: payday opens a new pay period, which the reload shows (#1717)');
+    assert.notEqual(Forecast.spendingCycle(loaded.data.plan, YESTERDAY).start, PAYDAY, 'precondition: the loaded page shows the ended period');
+    const open = tab(loaded.data, YESTERDAY + 'T20:00:00.000Z');
+    assert.equal(open.at(YESTERDAY + 'T20:00:00.000Z'), null, 'control: the day it loaded, nothing is marked');
+    assert.equal(open.at(PAYDAY + 'T20:00:00.000Z'), YESTERDAY,
+      '#1827 finding: on payday the open tab is dated, never keeping the ended pay period current');
+    assert.ok(open.quiet(), 'the watcher makes no request and never reloads');
   } finally {
     fs.readFileSync = realRead;
   }
