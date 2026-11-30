@@ -7,7 +7,7 @@
 //
 // Now a visible item opens whether or not it is tagged. A tagged item with rows
 // lists them; a tagged item with none shows the existing empty state (Spent $0,
-// no list); an untagged item shows its Saved figure and no tagged-spending
+// no list); an untagged item shows its Funded figure and no tagged-spending
 // lines. Display only: no figure, word or label changes, and nothing else on
 // the card changes except the untagged row's open control.
 //
@@ -103,13 +103,13 @@ const oldRule = {
     }
 
     console.log('2. What each sheet shows');
-    eq(sheetText(sheet('tagged')), 'Invented tagged goal Saved $65 Spent $35 Oct 12 Invented merchant $35',
+    eq(sheetText(sheet('tagged')), 'Invented tagged goal Funded $65 Spent $35 Oct 12 Invented merchant $35',
       'a tagged item lists its tagged rows');
-    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Saved $60 Spent $0',
+    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Funded $60 Spent $0',
       'a tagged item with no rows shows the existing empty state');
     eq(sheet('tagged-empty').includes('stack-sheet-tx'), false, 'with no transaction list');
-    eq(sheetText(sheet('untagged')), 'Invented untagged goal Saved $80',
-      'an untagged item shows its Saved figure and no tagged-spending lines');
+    eq(sheetText(sheet('untagged')), 'Invented untagged goal Funded $80',
+      'an untagged item shows its Funded figure and no tagged-spending lines');
     for (const id of ['tagged-empty', 'untagged']) {
       eq(/corner shop|Invented merchant/.test(sheet(id)), false, id + ': no other item\'s row and no untagged row is listed');
     }

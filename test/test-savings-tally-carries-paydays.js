@@ -84,7 +84,7 @@ function household(linked = true) {
     const cold1 = await serve(freshProcess(), linked, '2026-10-14', BEFORE);
     eq(cold1.data.liveOverlay.operatingPlan, 'live', 'the invented refresh is current');
     eq([cold1.tally?.status, cold1.tally?.amount], ['known', 35], 'the tally counts the tagged purchase');
-    eq(cold1.sheet, 'Invented tagged goal Saved $65 Spent $35 Oct 12 Invented merchant $35', 'the sheet lists it');
+    eq(cold1.sheet, 'Invented tagged goal Funded $65 Spent $35 Oct 12 Invented merchant $35', 'the sheet lists it');
 
     console.log('2. After the next payday, fresh process');
     const cold2 = await serve(freshProcess(), linked, '2026-10-26', AFTER);

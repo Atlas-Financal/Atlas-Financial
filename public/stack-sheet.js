@@ -144,7 +144,7 @@
       + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
-        : '<dl>' + row('Saved', num(funds) ? txMoney(funds) : null) + '</dl>')
+        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : null) + '</dl>')
       + spendHtml(spend) + members;
   }
 
