@@ -8,6 +8,7 @@
   "public/forecast-card-purchase-matching.js",
   "public/forecast-page-publication.js",
   "public/forecast-bills.js",
+  "public/forecast-ledger-reading.js",
   "public/forecast-savings.js",
   "public/forecast-budget-inputs.js",
   "public/forecast.js",
@@ -30,5 +31,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "f07133fb829a948ae3b1467209fdc6e84ab598b04ea8b4797a4cde2200b0c6cd"
+ "html": "6b32f798938ae06510e6b5c9f0578256ec71b9aef45b7ee051c5e959c2f57364"
 }
