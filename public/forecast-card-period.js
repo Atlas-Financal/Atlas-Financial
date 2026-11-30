@@ -35,6 +35,7 @@
     const allowed = (d, cardId) => !named.get(d) || named.get(d) === cardId;
     const rows = Array.isArray(packet && packet.transactions) ? packet.transactions : [];
     const landings = [];
+    const byIdentity = new Map();
     for (const tx of rows) {
       if (!tx || !['revolving-credit', 'heloc'].includes(tx.accountRole) || tx.contradictoryEvidence === true) continue;
       // Only a payment or transfer receipt can be a landing (never a purchase refund), and never a split parent.
@@ -51,29 +52,66 @@
       if (!pending && !(tx.pending === false && tx.savingsPostingEvidence !== 'pending')) continue;
       const cents = primitives.money(tx);
       if (cents === null || !(cents < 0)) continue;
-      landings.push({ tx, cardId, cents, pending, used: false });
+      const landing = { tx, cardId, cents, pending, duplicate: false };
+      // Repeated source identity cannot provide two independent receipts, even on different dates.
+      for (const key of [tx.id != null && 'id:' + tx.id, tx.coverageRef && 'ref:' + tx.coverageRef]) {
+        if (!key) continue;
+        const previous = byIdentity.get(key);
+        if (previous) previous.duplicate = landing.duplicate = true;
+        byIdentity.set(key, landing);
+      }
+      landings.push(landing);
     }
     const near = (debit, landing) => landing.cents === -debit.value
       && landing.tx.date >= primitives.addDays(debit.tx.date, -INFER_WINDOW_DAYS)
       && landing.tx.date <= primitives.addDays(debit.tx.date, INFER_WINDOW_DAYS);
-    // Note-tied (or otherwise named) payments take their own landing first, when it is the only one.
-    for (const debit of assigned) {
-      if (!(debit.value > 0)) continue;
-      const own = landings.filter(l => !l.used && l.cardId === debit.cardId && near(debit, l));
-      if (own.length === 1) own[0].used = true;
+    const nearby = new Map([...assigned, ...noteless].map(d => [d, landings.filter(l => near(d, l))]));
+    const competed = new Set(noteless.filter(d => nearby.get(d).length > 0));
+    const reserved = new Set();
+    function candidatesFor(debit) {
+      const mine = nearby.get(debit).filter(l => !reserved.has(l)
+        && (debit.cardId ? l.cardId === debit.cardId : allowed(debit, l.cardId)));
+      if (new Set(mine.map(l => l.cardId)).size > 1) return mine; // OD-044: competing lines stay held.
+      // Only the bank's original transfer code can distinguish equal payments.
+      // The issuer often supplies a generic description, leaving the dates as evidence.
+      const sent = debit.tx.originalDescriptionKnown === true && debit.tx.tfrDirection === 'TO' && debit.tx.tfrReference;
+      const compatible = mine.filter(({ tx }) =>
+        (!tx.tfrCounterpartyAccountId || tx.tfrCounterpartyAccountId === debit.tx.atlasAccountId)
+        && (!sent || tx.bankTfrReceipt !== true || sent === tx.tfrReference));
+      const referenced = compatible.filter(({ tx }) => sent && tx.bankTfrReceipt === true && sent === tx.tfrReference);
+      return referenced.length ? referenced : compatible;
     }
-    // Rule 1.
-    // A debit that matches any landing, reserved or not, competed for it: it never falls through to the minimum rule
-    // (Codex on #1650), so a reserved landing's twin stays unassigned.
-    const competed = new Set(noteless.filter(d => landings.some(l => near(d, l))));
-    const candidates = new Map(noteless.map(d => [d, named.get(d) === 'conflict' ? [] : landings.filter(l => !l.used && near(d, l) && allowed(d, l.cardId))]));
-    for (const d of noteless) {
-      const mine = candidates.get(d);
+    // Reserve uniquely identified noted receipts simultaneously before testing how
+    // many card lines fit an unnamed debit. A still-ambiguous note remains a competitor.
+    const notedCandidates = assigned.map(debit => [debit, candidatesFor(debit)]);
+    for (const [, own] of notedCandidates) {
+      if (own.length === 1) reserved.add(own[0]);
+    }
+    const unresolved = notedCandidates.filter(([, own]) => own.length > 1).map(([debit]) => debit).concat(noteless);
+    const candidates = new Map(unresolved.map(d => [d, candidatesFor(d)]));
+
+    // For equal debits sharing a window, qualify distinct same-day receipts only
+    // when every competitor has its own unique dated receipt on that same card.
+    const exact = new Map();
+    for (const [debit, mine] of candidates) {
+      if (new Set(mine.map(l => l.cardId)).size !== 1) continue;
+      const sameDay = mine.filter(l => l.tx.date === debit.tx.date);
+      if (sameDay.length === 1 && !sameDay[0].duplicate) exact.set(debit, sameDay[0]);
+    }
+    const resolved = new Map(candidates);
+    for (const [debit, sameDay] of exact) {
+      const peers = unresolved.filter(other => candidates.get(other).includes(sameDay));
+      if (peers.length > 1 && peers.every(other => exact.has(other))
+          && new Set(peers.map(other => exact.get(other))).size === peers.length) {
+        resolved.set(debit, [sameDay]);
+      }
+    }
+    for (const debit of noteless) {
+      const mine = resolved.get(debit);
       if (mine.length !== 1) continue;
       const landing = mine[0];
-      if (noteless.filter(other => candidates.get(other).includes(landing)).length !== 1) continue;
-      landing.used = true;
-      d.inferred = { cardId: landing.cardId, ...(landing.pending ? { reason: 'card-payment-inferred-pending-landing' } : {}) };
+      if (landing.duplicate || unresolved.some(other => other !== debit && resolved.get(other).includes(landing))) continue;
+      debit.inferred = { cardId: landing.cardId, ...(landing.pending ? { reason: 'card-payment-inferred-pending-landing' } : {}) };
     }
     // Rule 2.
     const expected = typeof primitives.expectedMinimumCents === 'function' ? primitives.expectedMinimumCents(start, end) : null;

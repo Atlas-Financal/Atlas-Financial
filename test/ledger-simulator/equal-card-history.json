@@ -1,0 +1,24 @@
+{
+  "revision": "9fadfd64612de1a923da490fd9c9108c1228c3a3",
+  "seed": 73,
+  "day": 5,
+  "inputDigest": "989cfded0df510a646af9e95d87020226a8129d0f62db04537ca17590b457a9e",
+  "baseline": { "qualified": true, "amounts": { "bad": 163206, "cardPaid": 0 } },
+  "view": {
+    "qualified": true,
+    "sourceDay": 5,
+    "amounts": { "bad": 157922, "cardPaid": 0 },
+    "heldRows": [
+      { "id": 1301025, "cents": 2642, "date": "2026-10-12", "reason": "transfer-debit-unproven" },
+      { "id": 1301027, "cents": 2642, "date": "2026-10-14", "reason": "transfer-debit-unproven" }
+    ]
+  },
+  "finding": {
+    "cause": "equal-card",
+    "figure": "card Paid back",
+    "expected": 5284,
+    "actual": 0,
+    "habit": "equal-card",
+    "check": "figures"
+  }
+}

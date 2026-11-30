@@ -47,6 +47,7 @@ function world(rows, edit) {
   packet.transactions = rows.map(raw => {
     const { notes, original_name, ...row } = raw;
     return { ...row, ...Forecast.classifyCurrentPeriodTransaction.derivedFlags(raw, plan),
+      ...(original_name ? { originalDescriptionKnown: true } : {}),
       coverageRef: 'invented-' + row.id, savingsPostingEvidence: row.pending ? 'pending' : 'posted' };
   });
   overlay.overlays = overlay.overlays.map(item => ({ ...item, evidenceDate: THIRD }));
@@ -138,6 +139,93 @@ test('3. ambiguity attributes nothing', async () => {
   assert.equal(twoForMinimum.heloc.paidBack.amount, 0, 'two debits for one line\'s minimum: neither');
 });
 
+test('3b. two equal payments with separate dated receipts on one card both count', async () => {
+  const first = debit(75, { id: 'first-debit' });
+  const second = debit(75, { id: 'second-debit', date: THIRD });
+  const firstReceipt = landing('travelvisa', 75, { id: 'first-receipt' });
+  const secondReceipt = landing('travelvisa', 75, { id: 'second-receipt', date: THIRD });
+  for (const rows of [[first, firstReceipt, second, secondReceipt], [secondReceipt, firstReceipt, second, first]]) {
+    const result = await read(rows);
+    assert.equal(result.travel.paidBack.amount, 150);
+    assert.equal(result.travel.paidBack.trust, 'calculated');
+    assert.equal(result.unassigned, '[]');
+  }
+
+  const sameDay = await read([first, { ...second, date: FIRST }, firstReceipt, { ...secondReceipt, date: FIRST }]);
+  assert.equal(sameDay.travel.paidBack.amount, 0, 'separate row IDs alone cannot establish the two pairs');
+  assert.equal(sameDay.unassigned, '[75,75]');
+
+  const replay = await read([first, second, firstReceipt, { ...secondReceipt, id: firstReceipt.id }]);
+  assert.equal(replay.travel.paidBack.amount, 0, 'the same issuer row seen on two dates is not two receipts');
+  assert.equal(replay.unassigned, '[75,75]');
+
+  const shared = await read([first, second, { ...firstReceipt, date: '2026-08-19' }]);
+  assert.equal(shared.travel.paidBack.amount, 0, 'both compete for the only receipt');
+  assert.equal(shared.unassigned, '[75,75]');
+
+  const extraReceipt = await read([first, firstReceipt, secondReceipt]);
+  assert.equal(extraReceipt.travel.paidBack.amount, 0, 'the exact date alone cannot choose between two receipts for one debit');
+  assert.equal(extraReceipt.unassigned, '[75]');
+
+  const otherLine = await read([first, firstReceipt, second, landing('heloc', 75, { date: THIRD })]);
+  assert.equal(otherLine.travel.paidBack.amount, 0);
+  assert.equal(otherLine.heloc.paidBack.amount, 0, 'equal amounts on different lines keep the OD-044 hold');
+  assert.equal(otherLine.unassigned, '[75,75]');
+});
+
+test('3c. separate bank references distinguish same-day payments and preserve the surviving receipt', async () => {
+  // Each debit also matches the scheduled minimum. When a pending receipt disappears,
+  // that minimum cannot count its debit a second time alongside the surviving payment.
+  const sent = (ref, extra = {}) => debit(20, { id: 'debit-' + ref, original_name: ref + ' TFR-TO C/C', ...extra });
+  const received = (ref, extra = {}) => landing('travelvisa', 20, { id: 'receipt-' + ref,
+    original_name: ref + ' TFR-FR INVENTED', displayedPayee: ref + ' TFR-FR INVENTED', ...extra });
+  const first = sent('QA101'), second = sent('QB202');
+  const posted = received('QA101'), pending = received('QB202', { pending: true });
+  const both = await read([pending, first, posted, second]);
+  assert.equal(both.travel.paidBack.amount, 40);
+  assert.equal(both.travel.paidBack.trust, 'estimated');
+  assert.ok(both.travel.paidBack.reasons.includes('card-payment-inferred-pending-landing'));
+  assert.equal(both.unassigned, '[]');
+
+  const dropped = await read([first, second, posted]);
+  assert.equal(dropped.travel.paidBack.amount, 20);
+  assert.equal(dropped.travel.paidBack.trust, 'estimated', 'the unassigned debit still makes the line incomplete');
+  assert.ok(dropped.travel.paidBack.reasons.includes('card-payment-destination-unconfirmed'));
+  assert.ok(!dropped.travel.paidBack.reasons.includes('card-payment-inferred-pending-landing'));
+  assert.equal(dropped.unassigned, '[20]');
+
+  const reused = await read([first, sent('QA101', { id: 'other-debit' }), posted]);
+  assert.equal(reused.travel.paidBack.amount, 0, 'two debits claim the same receipt and expected minimum');
+  assert.equal(reused.unassigned, '[20,20]');
+
+  // With no original bank text, the observer can still parse a reference from a display name.
+  // Such a reference cannot distinguish otherwise identical same-day pairs on either leg.
+  const displayOnly = row => ({ ...row, displayedPayee: row.original_name, original_name: null });
+  const secondPosted = received('QB202');
+  for (const rows of [
+    [displayOnly(first), displayOnly(second), posted, secondPosted],
+    [first, second, displayOnly(posted), displayOnly(secondPosted)],
+    [first, second, posted, secondPosted].map(displayOnly),
+  ]) {
+    const unproved = await read(rows);
+    assert.equal(unproved.travel.paidBack.amount, 0, 'editable transfer references cannot qualify the pairing');
+    assert.equal(unproved.unassigned, '[20,20]');
+  }
+});
+
+test('3d. a receipt with a known source can only support a debit from that source', async () => {
+  const first = debit(75, { id: 'first-source', atlasAccountId: 'chequing-a' });
+  const second = debit(75, { id: 'second-source', atlasAccountId: 'chequing-b' });
+  const forFirst = landing('travelvisa', 75, { id: 'receipt-for-first', tfrCounterpartyAccountId: 'chequing-a' });
+  const forSecond = landing('travelvisa', 75, { id: 'receipt-for-second', tfrCounterpartyAccountId: 'chequing-b' });
+  const paired = await read([first, second, forSecond, forFirst]);
+  assert.equal(paired.travel.paidBack.amount, 150);
+  assert.equal(paired.unassigned, '[]');
+  const conflict = await read([first, forSecond]);
+  assert.equal(conflict.travel.paidBack.amount, 0, 'a matching amount and date cannot override conflicting source evidence');
+  assert.equal(conflict.unassigned, '[75]');
+});
+
 test('4. a note wins, and a note-tied payment keeps its landing', async () => {
   const noted = await read([debit(80, { notes: 'card payment: HELOC' }), landing('travelvisa', 80)]);
   assert.equal(noted.heloc.paidBack.amount, 80, 'the note names the HELOC: counted there');
@@ -145,6 +233,11 @@ test('4. a note wins, and a note-tied payment keeps its landing', async () => {
   const reserved = await read([debit(300, { id: 'n', notes: 'card payment: HELOC' }), debit(300, { id: 'u' }), landing('heloc', 300)]);
   assert.equal(reserved.heloc.paidBack.amount, 300, 'the noted payment counts once');
   assert.equal(reserved.unassigned, '[300]', 'the un-noted twin cannot reuse the noted payment\'s landing');
+  const separate = await read([debit(300, { id: 'n', notes: 'card payment: HELOC' }), debit(300, { id: 'u' }),
+    landing('heloc', 300), landing('travelvisa', 300)]);
+  assert.equal(separate.heloc.paidBack.amount, 300);
+  assert.equal(separate.travel.paidBack.amount, 300, 'the un-noted debit has one candidate after the noted receipt is reserved');
+  assert.equal(separate.unassigned, '[]');
 });
 
 test('4b. an internal household transfer (a TFR-TO / TFR-FR pair between the chequing accounts, #1640) is never inferred', async () => {
@@ -228,7 +321,7 @@ test('6. mutants: landing reuse and the window edge are caught', async () => {
     Object.assign(real, mutant);
     try { return await read(rows, Forecast); } finally { Object.assign(real, keep); }
   };
-  const noReserve = compile('      if (own.length === 1) own[0].used = true;\n', '', 'no-reserve');
+  const noReserve = compile('      if (own.length === 1) reserved.add(own[0]);\n', '', 'no-reserve');
   const r = await withModule(noReserve, [debit(300, { id: 'n', notes: 'card payment: HELOC' }), debit(300, { id: 'u' }), landing('heloc', 300)]);
   assert.equal(r.heloc.paidBack.amount, 600, 'MUTANT (no reservation): the landing is used twice and 600 is counted, which test 4 rejects');
   const wide = compile('  const INFER_WINDOW_DAYS = 3;', '  const INFER_WINDOW_DAYS = 4;', 'wide-window');
