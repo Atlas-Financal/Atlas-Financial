@@ -5,6 +5,7 @@ const { world, date } = require('./household');
 const { observation, publish, remember, digest } = require('./replay');
 const { faults, targetFor } = require('./transport');
 const { inspect } = require('./oracle');
+const { transferEventsForAdvice } = require('./payment-evidence');
 
 // Cache only the immutable observation, never a display built against a prior
 // household. Complete input identity includes opening stock, plan, accounts,
@@ -22,7 +23,7 @@ function observationReader(limit = 256) {
   };
 }
 
-async function evaluate(c, events, read = observation, record = false) {
+async function evaluate(c, events, read = observation, record = false, compareAdvice = true) {
   const rows = [],
     rowIndex = new Map(),
     observations = [];
@@ -82,7 +83,7 @@ async function evaluate(c, events, read = observation, record = false) {
     clean: clean?.view,
     baseline: baseline?.view,
   };
-  const result = inspect(input);
+  const result = compareAdvice ? await inspectReading(input, read) : inspect(input);
   if (c.panel === 'retained-pending-topup') {
     // This supplements the current-day consensus with the precise historical
     // case. Both observed legs must prove yesterday's failure; today must
@@ -106,4 +107,26 @@ async function evaluate(c, events, read = observation, record = false) {
   return { ...result, rows, observations, current, prior, clean };
 }
 
-module.exports = { evaluate, observationReader };
+// Preserve the broad observation on every read. Only the same scheduled
+// instruction on a qualified, otherwise identical timeline clears the finding.
+async function inspectReading(input, read) {
+  const result = inspect(input);
+  const finding = result.failures.find((item) => item.cause === 'advice/unresolved');
+  if (!finding) return result;
+  const diagnostic = { moves: input.view.moves, status: 'dependency-unresolved' };
+  result.adviceDiagnostic = diagnostic;
+  const transfers = transferEventsForAdvice(input);
+  if (!transfers.length) return result;
+  const remaining = input.events.filter((event) => !transfers.includes(event));
+  const paired = await evaluate(input, remaining, read, false, false);
+  const after = paired.current.view;
+  if (!after.qualified || after.retained || after.unresolved || after.sourceDay !== input.day ||
+    after.actionMode !== 'between-paydays' || paired.failures.some((item) => item.cause === 'advice/unresolved') ||
+    JSON.stringify(after.moves) !== JSON.stringify(input.view.moves)) return result;
+  diagnostic.status = 'independent-scheduled-payment';
+  diagnostic.heldIds = input.view.heldRows.map((row) => row.id);
+  result.failures = result.failures.filter((item) => item !== finding);
+  return result;
+}
+
+module.exports = { evaluate, observationReader, inspectReading };

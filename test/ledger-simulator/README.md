@@ -48,6 +48,8 @@ The focused review cases include the mapped pay-down-only card, payer-gap retent
 
 The label catalogue covers the pre-mortems and representative public classification shapes, with invented personal and issuer labels. A private provider catalogue can change independently. The simulator measures how the supplied evidence is handled and does not establish how often the household performs a habit or which repair the owner authorizes.
 
+The report’s `adviceDiagnostics` records unresolved evidence alongside current payment instructions. An authored scheduled payment clears the dependency finding only if the same qualified replay with the unrelated held transfers removed produces the same bill, date, amount and movement flag. An unexplained or plausibly linked instruction still fails the gate. The original co-occurrence diagnostic follows the [simulator build brief](https://github.com/Atlas-Financal/Atlas-Financial/issues/1611#issuecomment-7231990282).
+
 ## Known-failure gate
 
 ```sh

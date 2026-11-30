@@ -25,7 +25,7 @@ const { build, generate, habits } = require('./habits');
 const { faults } = require('./transport');
 const { inspect, checks, known } = require('./oracle');
 const { replay, digest } = require('./replay');
-const { evaluate, observationReader } = require('./witness');
+const { evaluate, observationReader, inspectReading } = require('./witness');
 const { tokensFor, subset, shrink } = require('./shrink');
 const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
@@ -111,7 +111,12 @@ async function run(opts) {
   const candidates = new Map(),
     counts = new Map(),
     missing = new Set();
+  const adviceDiagnostics = [];
   function collect(c, checksResult) {
+    if (checksResult.adviceDiagnostic) {
+      adviceDiagnostics.push({ seed: c.seed, day: date(c.day), panel: c.panel || 'timeline',
+        fault: c.fault || null, ...checksResult.adviceDiagnostic });
+    }
     for (const name of checksResult.exercised) increment(stats.exercised, name);
     for (const f of checksResult.failures) {
       const k = signature(f),
@@ -130,13 +135,14 @@ async function run(opts) {
     days: modes === 'known-six' ? 0 : days,
     rates: opts.rates,
     stats,
+    adviceDiagnostics,
   };
   result.controls = await workedControls();
   if (modes === 'controls') return result;
   result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
   if (modes === 'campaign')
-    result.inventory = await inventory(seeds[0], (c, view) => {
-      const output = inspect({ ...c, view });
+    result.inventory = await inventory(seeds[0], async (c, view) => {
+      const output = await inspectReading({ ...c, firstDay: c.day, view });
       collect({ ...c, firstDay: c.day, baselineDay: c.day }, output);
     });
   for (const seed of seeds) {
@@ -232,7 +238,7 @@ async function run(opts) {
         stats.dailyReads++;
         if (clean.view.qualified) stats.qualifiedDays++;
         const c = { seed, day, events, firstDay: 0 };
-        collect(c, inspect({ ...c, view: clean.view, prior: yesterday.view }));
+        collect(c, await inspectReading({ ...c, view: clean.view, prior: yesterday.view }));
         for (const [name, f] of Object.entries(faults)) {
           const sampled = draw(seed, name, day, 'fault') / 2 ** 32 < (opts.rates[name] ?? f.rate);
           // Fixed coverage of each single fault on a separate clean timeline,
@@ -241,7 +247,7 @@ async function run(opts) {
           if (!sampled && (name !== rotation || opts.rates[name] === 0)) continue;
           const v = (await replay(seed, day, events, name, yesterday.raw)).view;
           const pair = { ...c, fault: name, panel: sampled ? 'timeline' : 'rotation' };
-          collect(pair, inspect({ ...pair, view: v, clean: clean.view, prior: yesterday.view }));
+          collect(pair, await inspectReading({ ...pair, view: v, clean: clean.view, prior: yesterday.view }));
           stats.pairedFaults++;
           increment(stats.faults, name);
           if (yesterday?.raw.qualified) stats.yesterdayControls++;
@@ -255,7 +261,7 @@ async function run(opts) {
         clean = await replay(seed, day, [], null, prior.raw);
       const v = (await replay(seed, day, [], name, prior.raw)).view;
       const c = { seed, day, firstDay: 4, events: [], fault: name, panel: 'qualified-fault' };
-      collect(c, inspect({ ...c, view: v, clean: clean.view, prior: prior.view }));
+      collect(c, await inspectReading({ ...c, view: v, clean: clean.view, prior: prior.view }));
       stats.pairedFaults++;
       stats.yesterdayControls++;
       increment(stats.faults, name);
