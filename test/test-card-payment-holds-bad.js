@@ -67,7 +67,8 @@ async function serve(rows) {
   eq([none.bad, none.surplus], [BAD, BAD], 'both figures are pay less max(minimum, purchases)');
   eq(none.surplusLine, 'Surplus after deductions +$700', 'the Stack waterfall prints that surplus');
 
-  for (const amount of [20, 25, 100]) {
+  // 300 returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1): the dated exact MATCH is proven since #1849.
+  for (const amount of [20, 25, 100, 300]) {
     console.log(`2. A ${amount} card payment posts, nothing else changed`);
     const paid = await serve([...PURCHASES, ...payment(amount)]);
     eq(paid.spent, null, 'the unconfirmed card-side credit still withholds Spent (nothing matched)');

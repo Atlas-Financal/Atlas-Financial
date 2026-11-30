@@ -79,7 +79,8 @@ function proveCardPaymentHoldsBad() {
     'the hand-written ledger reaches Forecast as written');
   assert.deepEqual([none.bad, none.surplus], [BAD, BAD], 'desk ruling (E): the card needs max(minimum, charges), counted once');
 
-  for (const amount of [MINIMUM - 5, MINIMUM, 100]) {
+  // PURCHASES returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1; proven since #1849).
+  for (const amount of [MINIMUM - 5, MINIMUM, 100, PURCHASES]) {
     // The card-side receipt as the ledger reads it when its purpose is not confirmed.
     const paid = read([...purchases(), ...payment(amount)]);
     assert.deepEqual([paid.spent.amount, paid.spent.reasons.includes('card-credit-purpose-unconfirmed')], [null, true],
