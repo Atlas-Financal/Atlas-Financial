@@ -757,15 +757,42 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const coldEvening = await serveFixed(freshProcess(), eveningAnswer, '2026-08-21T06:30:00.000Z', REQUEST, { preferObservation: true });
     eq([coldEvening.calls, coldEvening.data.meta.asOf, chequing(coldEvening)], [PROVIDER_GETS, '2026-08-20', 815],
       'F2: a cold process shows the same evening answer');
+    // #1797 (LEAD 15, 2026-11-30): a same-day reading lapses after the same gap, so a bank sync that lands later in the
+    // day reaches the next attended load. Here nothing new has synced, so the provider is asked and the figures stand.
+    // (Before #1797 this load replayed with no provider call. Replay inside the gap is proved in the #1797 block below:
+    // this harness pins the check time to REQUEST, so only loads shortly after REQUEST are inside the gap.)
     const m4 = await serveFixed(W, eveningAnswer, '2026-08-21T06:50:00.000Z', REQUEST, { preferObservation: true });
-    eq([m4.calls, m4.check.source, m4.check.qualified, m4.data.meta.asOf, chequing(m4)], [0, 'memory', true, '2026-08-20', 815],
-      'same-day reuse remains: the own-day cohort still replays twenty minutes later (23:50 Pacific) with no provider call');
+    eq([m4.calls, m4.check.qualified, m4.data.meta.asOf, chequing(m4)], [PROVIDER_GETS, true, '2026-08-20', 815],
+      '#1797: twenty minutes later (23:50 Pacific) the same-day reading has lapsed; the provider is asked again and the figures stand (815)');
     // A previous-day reading that is still the newest the bank has, once its check is older than the gap, asks again and stays current.
     const W2 = freshProcess();
     await serveFixed(W2, morningAnswer, REQUEST, REQUEST, { preferObservation: true });
     const sameAgain = await serveFixed(W2, morningAnswer, '2026-08-20T18:30:00.000Z', REQUEST, { preferObservation: true });
     eq([sameAgain.calls, sameAgain.check.qualified, sameAgain.data.meta.asOf], [PROVIDER_GETS, true, '2026-08-19'],
       'F2: no new sync yet: after the gap the provider is asked again and the same previous-day reading is still current');
+    // #1797: a same-day bank sync that lands after the first load. Morning read at 11:00 Pacific of a same-day sync
+    // (10:00 Pacific, balances 1,000 + 160 = 1,160). At 11:30 Pacific the bank syncs again (900 + 160 = 1,060: a 100
+    // purchase went out). A load three minutes after the first check still replays (inside the gap); the first attended
+    // load after the gap reads the provider and shows the new sync. Before #1797 it replayed 1,160 until the next day.
+    const sameDayFirst = payload({ sync: '2026-08-20T17:00:00.000Z', balances: [1000, 160] });
+    const sameDayLater = payload({ sync: '2026-08-20T18:30:00.000Z', balances: [900, 160] });
+    const S = freshProcess();
+    const s1 = await serveFixed(S, sameDayFirst, REQUEST, REQUEST, { preferObservation: true });
+    eq([s1.calls, s1.check.qualified, s1.data.meta.asOf, chequing(s1)], [PROVIDER_GETS, true, '2026-08-20', 1160],
+      '#1797 first load: one provider read of the same-day sync (1,000 + 160 = 1,160)');
+    const s2 = await serveFixed(S, sameDayLater, '2026-08-20T18:03:00.000Z', REQUEST, { preferObservation: true });
+    eq([s2.calls, s2.check.source, s2.data.meta.asOf, chequing(s2)], [0, 'memory', '2026-08-20', 1160],
+      '#1797: three minutes after the check the reading still replays (inside the gap, no provider call)');
+    const s3 = await serveFixed(S, sameDayLater, '2026-08-20T18:40:00.000Z', REQUEST, { preferObservation: true });
+    eq([s3.calls, s3.check.qualified, s3.data.meta.asOf, chequing(s3)], [PROVIDER_GETS, true, '2026-08-20', 1060],
+      '#1797: the first load after the gap reads the provider and shows the later same-day sync (900 + 160 = 1,060)');
+    // Control: no new sync. After the gap the provider is asked again and every figure is unchanged.
+    const C = freshProcess();
+    const c1 = await serveFixed(C, sameDayFirst, REQUEST, REQUEST, { preferObservation: true });
+    const c2 = await serveFixed(C, sameDayFirst, '2026-08-20T18:40:00.000Z', REQUEST, { preferObservation: true });
+    eq([c2.calls, c2.check.qualified, c2.data.meta.asOf, chequing(c2)], [PROVIDER_GETS, true, '2026-08-20', 1160],
+      '#1797 control: with no new sync, the provider is asked after the gap and the figures are unchanged (1,160)');
+    eq(noAttempt(c2.data), noAttempt(c1.data), '#1797 control: the re-read serves the same document as the first read');
     // F4: a newer own-day picture is never superseded by an older provider answer.
     const W3 = freshProcess();
     const own = await serveFixed(W3, payload({ sync: '2026-08-20T17:00:00.000Z', balances: [1000, 160] }), REQUEST, REQUEST, { forceRefresh: true });
@@ -777,8 +804,11 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq(older.data.liveOverlay.retainedRefresh?.attempt?.reason, 'stale-live-cash-evidence',
       'F4: the held-back older answer is recorded as a stale-evidence attempt on the saved picture');
     const after = await serveFixed(W3, morningAnswer, '2026-08-20T18:25:00.000Z', REQUEST, { preferObservation: true });
-    eq([after.calls, after.check.source, after.check.qualified, after.data.meta.asOf, chequing(after)], [0, 'memory', true, '2026-08-20', 1160],
-      'F4: its replay evidence is untouched: the next ordinary load replays the own-day picture with no provider call');
+    // #1797: twenty-five minutes after the own-day check its replay has lapsed, so the ordinary load asks the provider
+    // again. The provider still answers with the older reading, and F4 still holds: it never replaces the newer picture.
+    eq([after.calls, after.check.qualified, after.data.meta.asOf, chequing(after), after.data.liveOverlay.retainedRefresh?.attempt?.reason],
+      [PROVIDER_GETS, false, '2026-08-20', 1160, 'stale-live-cash-evidence'],
+      'F4: the next ordinary load after the gap asks again, and the older answer still does not replace the own-day picture (1,160)');
     // Control: an answer with the SAME bank day is not older, so it still replaces (a corrected transaction-only change).
     const W4 = freshProcess();
     await serveFixed(W4, morningAnswer, REQUEST, REQUEST, { forceRefresh: true });

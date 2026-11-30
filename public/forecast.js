@@ -1889,13 +1889,12 @@
       if (!(cents > 0)) continue;
       out.cents += cents;
       out.count += 1;
-      // #1758 extends OD-072 to posted generic transfer debits the same reader
-      // holds without a proved other side. A disputed minimum keeps its own
-      // treatment. The held reader has already excluded proved transfers and
-      // payments with an owner.
-      const unprovedTransfer = cls.reason === 'transfer-debit-unproven' && cls.cardMinimumDisagreement !== true;
+      // Both deficit readings deduct the same qualified posted cash hold. The
+      // reader already excludes owned debits and returns only the uncovered
+      // share of a partial payment. Preserve the native withdrawal/transfer
+      // rule for a disputed minimum; other disputed rows stay outside Stack.
       if (tx.pending === false && tx.savingsPostingEvidence === 'posted' && tx.currency?.toLowerCase() === 'cad'
-          && (tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true || unprovedTransfer)) {
+          && (cls.cardMinimumDisagreement !== true || tx.outgoingETransferIdentity === true || tx.cashWithdrawalIdentity === true)) {
         out.unexplainedPostedCashCents += cents;
       }
       if (!Number.isSafeInteger(out.cents)) return null;
