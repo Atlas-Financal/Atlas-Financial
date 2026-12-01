@@ -1015,6 +1015,23 @@
     };
   }
 
+  // The one withheld card coverage that does not withhold the trajectory (Dale, #821; OD-045): a single unresolved
+  // pending/posted twin on a card whose posted balance is the dated opening's own, so its last known pending is
+  // carried (scripts/live-plan.js carriedPendingDate sets pendingCarriedAsOf). The twin keeps the card coverage
+  // withheld, but the walk already keeps the card's consumer reading unknown on every mark. It holds exactly when
+  // the coverage's whole issue list is the one twin's two replacement-ambiguous rows (any other problem adds an
+  // issue, and a second pair makes four), the card minimums are known, and exactly one card is carried and none
+  // other has unknown pending. Nothing else is exempt, and the trajectory keeps the tags the walk gives it.
+  function carriedSingleTwinHold(plan, day, coverage, debts, opts) {
+    const issues = coverage && coverage.issues;
+    if (!Array.isArray(issues) || issues.length !== 2
+      || !issues.every(row => row && row.code === 'coverage-replacement-ambiguous')) return false;
+    if (cardMinimumState(plan, day, opts).status === 'unavailable') return false;
+    const unknown = (Array.isArray(debts) ? debts : []).filter(row => row && (row.pendingUnknown === true || row.unknownPending === true));
+    return unknown.length === 1 && unknown[0].pendingUnknown === true && !!financialDate(unknown[0].pendingCarriedAsOf)
+      && financialDate(unknown[0].pendingCarriedAsOf) <= day;
+  }
+
   // Read-only baseline cash+debt trajectory over the incumbent
   // knowledgeHorizon. Normal spending is the provisional recent
   // pay-period baseline when both Seaspan windows are covered, otherwise
@@ -1072,8 +1089,11 @@
     }
     // Check the current observation. Two refreshes on the same day can have
     // different holds, even when the caller still has the earlier weekly advice.
-    const coverage = cardCoverageState(plan, ctx.day, { ...opts?.cardCoverageInputs, ...opts, debts });
-    if (coverage.status === 'unavailable') return trajectoryUnavailable(coverage.reason);
+    const coverageOpts = { ...opts?.cardCoverageInputs, ...opts, debts };
+    const coverage = cardCoverageState(plan, ctx.day, coverageOpts);
+    if (coverage.status === 'unavailable' && !carriedSingleTwinHold(plan, ctx.day, coverage, debts, coverageOpts)) {
+      return trajectoryUnavailable(coverage.reason);
+    }
     const day = ctx.day;
     const weekly = ctx.weekly;
     const horizon = ctx.horizon;
