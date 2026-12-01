@@ -285,7 +285,7 @@
     get withDalePayrollWalkAdjustment() { return withDalePayrollWalkAdjustment; },
     get withholdCommitmentCost() { return withholdCommitmentCost; },
     get yearlyCardPaidSearchEnd() { return yearlyCardPaidSearchEnd; },
-    get CALENDAR_PERIOD_BUDGET_IDS() { return CALENDAR_PERIOD_BUDGET_IDS; },
+    get CALENDAR_PERIOD_BUDGET_IDS() { return CALENDAR_PERIOD_BUDGET_IDS; }, get SHOPPING_ROW_ID() { return SHOPPING_ROW_ID; },
     get CARD_CLOSE_REASONS() { return CARD_CLOSE_REASONS; },
     get CARD_MATCH_UNKNOWN_TEXT() { return CARD_MATCH_UNKNOWN_TEXT; },
     get DEFAULT_VIEW_BUDGET_LABELS() { return DEFAULT_VIEW_BUDGET_LABELS; },
@@ -7617,8 +7617,8 @@
       return { kind: 'hold-release', categoryId: null, householdSpending: false, atlasRow: null,
         reason: 'pending-hold-release', includeReason: 'pending-hold-release' };
     }
-    const cls = withMortgageDueNote(tx, plan, opts,
-      merchantLabelUnbudgetedResult(tx, classifyCurrentPeriodTransactionCore(tx, plan, opts)));
+    const cls = ownerAllowanceListing(tx, withMortgageDueNote(tx, plan, opts,
+      merchantLabelUnbudgetedResult(tx, classifyCurrentPeriodTransactionCore(tx, plan, opts))));
     if (cls && cls.householdSpending === true && tx && tx.accountRole === 'household-reserve'
         && Number(tx.amount) > 0) {
       // Atlas finding on 89fbdff: keep the core's warnings (cancelled-service
@@ -8258,7 +8258,7 @@
   // children/sports, combined Personal/shopping, and subscriptions are not
   // holds: subscriptions are itemized bills; Lunch Money Dale / Amanda
   // categories map directly to the two guilt-free ids; Shopping/Personal
-  // actuals still map there only with account/payee/note/tag evidence.
+  // actuals count there too (account/payee/note/tag evidence) and list in Shopping.
   // Other spend (`other-spend`, plannedMonthly 800) is not a calendar
   // hold: owner policy 2026-09-18 keeps that $800/month on Forecast /
   // Road Ahead / trajectory via budgetBreakdown. Owner 2026-09-26 reserves
@@ -8299,7 +8299,7 @@
     if (cls.needsConfirmation || cls.kind === 'unclassified') return true;
     if (isUncategorisedRemainderSpend(cls)) return true;
     const catId = cls.atlasRow || cls.categoryId;
-    return !!(catId && CALENDAR_PERIOD_BUDGET_IDS.indexOf(catId) >= 0);
+    return !!(catId && (CALENDAR_PERIOD_BUDGET_IDS.indexOf(catId) >= 0 || catId === SHOPPING_ROW_ID));
   }
   function otherSpendingEvidenceEligible(cls) {
     return householdBudgetSupportingSpendEligible(cls)
@@ -8316,7 +8316,7 @@
     'amanda-guilt-free': 'Amanda guilt-free spending',
     'other-spend': 'Other spend',
   };
-  const OTHER_SPENDING_ID = 'other-spending';
+  const OTHER_SPENDING_ID = 'other-spending', SHOPPING_ROW_ID = 'shopping'; // #1760: Shopping, a printed row, no target
   const OTHER_SPEND_ID = 'other-spend';
   const FUTURE_OTHER_SPEND_LABEL = 'Other Spend';
 
@@ -12357,7 +12357,7 @@
         }
         continue;
       }
-      if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId)) {
+      if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId) || (cls.atlasRow || cls.categoryId) === SHOPPING_ROW_ID) {
         result.push({ tx, cls, amount });
       } else if (calendarWithoutRow(cls.atlasRow || cls.categoryId)
           && !merchantLabelHasNoVisibleRow(tx, cls)) {
@@ -13644,7 +13644,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements,
+    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 
@@ -13984,7 +13984,7 @@
     }
     let remaining = 0;
     for (const row of budget.items) {
-      const hold = savingsCents(row && row.hold), spent = savingsCents(row && row.spent, true);
+      const hold = savingsCents(row && row.hold), spent = savingsCents(row && householdRowSpent(row), true);
       if (hold == null || spent == null) return unknown('household-budget-unavailable');
       // F is posted cash spending plus qualified settlement allocations.
       // Pending cash has not left Bills, so it stays inside the requirement.
@@ -14063,7 +14063,7 @@
   // it cannot raise the remainder past the hold. A row whose hold is itself negative (the Other row takes
   // its net refund as its hold when it has no target) holds nothing: its remainder is 0, never negative.
   function heldRemainder(row) {
-    return Math.max(0, Math.min(row.hold, Math.max(0, row.hold - row.spent)));
+    return Math.max(0, Math.min(row.hold, Math.max(0, row.hold - (householdRowSpent(row)))));
   }
   // What a household category row prints as Remaining: the same held remainder the from-today allowance sums,
   // so a net refund that takes spent below zero reads the hold, not planned - spent past it. A row over its
@@ -15242,7 +15242,7 @@
         if (typeof row.label === 'string' && record.content.period.start > entry.labelFrom) {
           entry.label = row.label; entry.labelFrom = record.content.period.start;
         }
-        const overCents = Math.max(0, cents(row.spent) - cents(row.planned));
+        const overCents = Math.max(0, cents(householdRowSpent(row)) - cents(row.planned));
         entry.periodsCounted += 1;
         if (overCents > 0) { entry.periodsOver += 1; entry.overCents += overCents; }
         rows.set(row.id, entry);

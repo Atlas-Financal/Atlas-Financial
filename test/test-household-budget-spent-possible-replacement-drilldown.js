@@ -139,7 +139,8 @@ function otherRow(p) {
 }
 function householdSpent(p) {
   return roundCent(((p && p.householdBudget) || []).reduce((s, row) => {
-    return s + (Number(row && row.spent) || 0);
+    // Each purchase once (#1760): less what the row shows that another row counts.
+    return s + (Number(row && row.spent) || 0) - (Number(row && row.spentCountedElsewhere) || 0);
   }, 0));
 }
 function confirmedFromRecon(row) {
