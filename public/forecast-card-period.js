@@ -455,6 +455,9 @@
           amount: value == null ? null : value / 100, magnitude: value == null ? null : Math.abs(value) / 100,
           direction: value == null ? null : value > 0 ? 'up' : value < 0 ? 'down' : 'flat',
           kind, pending: tx.pending === true, ...(replaced ? { replacedByPosted: true } : {}),
+          // #1893 (Dale, #821 7287669800): a charge the exact savings tag attributes to its item's pot (#1804). The pot will
+          // pay it, so no household-cash term deducts it; it is not "counted above", and it is no cash need on this card.
+          ...(kind === 'charge' && classification?.tagged === true ? { potFunded: true } : {}),
           ...(chargeCategoryUnconfirmed ? { chargeCategoryUnconfirmed,
             otherChargeCounted: primitives.otherChargeCounted?.(tx) === true } : {}) };
         const allocation = paymentAllocations?.get(tx.coverageRef);
@@ -604,7 +607,7 @@
   // is unchanged.
   function stackCards(publication) {
     const cards = stackCardFigures(publication);
-    return cards && cards.map(({ paidPosted, chargesCounted, ...card }) => card);
+    return cards && cards.map(({ paidPosted, chargesCounted, potFunded, ...card }) => card);
   }
   function stackCardFigures(publication) {
     const pub = publication && publication.source === 'Forecast.cardPeriodMovements'
@@ -629,7 +632,7 @@
       const gaps = Array.isArray(card.stackPendingGaps) ? card.stackPendingGaps
         : movement && movement.trust === 'calculated' && movement.completeness === 'complete'
         ? [] : (movement && Array.isArray(movement.reasons) && movement.reasons.length ? movement.reasons : ['posted-movement-unavailable']);
-      let paidCents = 0, spentCents = 0, postedPaidCents = 0, chargeCents = 0;
+      let paidCents = 0, spentCents = 0, postedPaidCents = 0, chargeCents = 0, potFundedCents = 0;
       const paidReasons = [], spentReasons = [], postedPaidReasons = [];
       let paidTrust = 'calculated', spentTrust = 'calculated', postedPaidTrust = 'calculated';
       for (const row of rows) {
@@ -663,8 +666,9 @@
         } else if (row.kind === 'charge' || row.kind === 'interest' || row.kind === 'refund') {
           spentCents += value;
           // A charge is a household purchase, a card-paid bill or a savings item (the classifier's spend / bill / savings-item):
-          // each is already deducted above the Credit line (the Household budget hold, the bills, the item term).
-          if (row.kind === 'charge') chargeCents += value;
+          // each is already deducted above the Credit line (the Household budget hold, the bills, the item term), except a
+          // savings-tagged charge its item's pot pays (#1804, #1893): nothing above deducts it, so it is kept apart.
+          if (row.kind === 'charge') { if (row.potFunded === true) potFundedCents += value; else chargeCents += value; }
         }
         // A posted rewards redemption (#1839) is neither paid back nor spending: it is in the balance movement only.
         else if (row.kind === 'rewards-redemption') continue;
@@ -688,13 +692,18 @@
       // so withheld exactly when Spent is. Internal to this module, like paidPosted: stackCreditLines reads it.
       const chargesCounted = blocked(spentReasons) ? figure(null, null, gaps.concat(spentReasons))
         : figure(chargeCents / 100, spentTrust, spentReasons);
+      // The charges inside Spent that the item's pot will pay (#1804, #1893): no household-cash term deducts them and they
+      // are no cash need on this card until a payment actually reaches it. Same rows and withholding as chargesCounted.
+      // Internal to this module.
+      const potFunded = blocked(spentReasons) ? figure(null, null, gaps.concat(spentReasons))
+        : figure(potFundedCents / 100, spentTrust, spentReasons);
       const net = paid.amount == null || spent.amount == null
         ? figure(null, null, paid.reasons.concat(spent.reasons))
         : figure((paidCents - spentCents) / 100, weakest(paid.trust, spent.trust), paid.reasons.concat(spent.reasons));
       const state = net.amount == null ? null
         : !rows.length ? 'no-activity'
         : paidCents > spentCents ? 'ahead' : paidCents < spentCents ? 'behind' : 'even';
-      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, spent, net, state,
+      return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, potFunded, spent, net, state,
         ...(state == null ? { stateReasons: net.reasons } : {}), transactions };
     });
   }
@@ -897,19 +906,31 @@
       const countedCents = card.id === 'heloc' ? 0 : counted && counted.amount !== null ? cents(counted.amount) : null;
       const beyond = beyondOf(card.id);
       const reasons = countedCents === null ? ['already-counted-unavailable'] : [];
-      const due = Math.max(0, cents(target.amount) - (countedCents || 0));
       const minimumCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
+      // #1893 (Dale, #821 7287669800): "A savings tag on a purchase, with no payment yet moved to the card, does not reduce the
+      // minimum." What the item's pot will pay (card.potFunded) is no cash need on this card, so the cash target is the largest
+      // of the minimum, the charges the pot does not pay and the over-limit amount, and those pot-funded charges are not
+      // "counted above" either (nothing above deducts them). The minimum therefore stays reserved until a payment has actually
+      // reached the card. The published target is unchanged; potFundedOffset names the part of it the pot will pay.
+      const potCents = card.id === 'heloc' || !card.potFunded || card.potFunded.amount === null ? 0 : (cents(card.potFunded.amount) || 0);
+      let targetCents = cents(target.amount);
+      if (potCents > 0 && target.newCharges !== null) {
+        targetCents = Math.max(minimumCents, Math.max(0, cents(target.newCharges) - potCents), overLimitOf(card.id, card).cents);
+      }
+      const potOffset = Math.max(0, cents(target.amount) - targetCents);
+      const due = Math.max(0, targetCents - (countedCents || 0));
       const netted = Math.min(beyond, Math.max(0, due - minimumCents));
       const amount = due - netted;
       // The two parts of target − deduction, published so a reader can show them without subtracting totals (OD-033; desk,
       // Plan #6: no catch-all offset): countedOffset = min(target, alreadyCounted), the part of the target the charges already
       // counted above cover (withheld counted charges cover none of it); beyondNetted = the part of the cash paid beyond the
       // minimum netted here. target − countedOffset − beyondNetted = amount, per line.
-      const offset = Math.min(cents(target.amount), countedCents || 0);
+      const offset = Math.min(targetCents, countedCents || 0);
       return { amount: amount / 100,
         trust: weakest(target.trust, countedCents === null ? 'estimated' : card.id === 'heloc' ? target.trust : counted.trust),
         reasons, target: target.amount, alreadyCounted: countedCents === null ? null : countedCents / 100,
-        beyondMinimumPaid: beyond / 100, countedOffset: offset / 100, beyondNetted: netted / 100 };
+        beyondMinimumPaid: beyond / 100, countedOffset: offset / 100, beyondNetted: netted / 100,
+        ...(potOffset > 0 ? { potFundedOffset: potOffset / 100 } : {}) };
     };
     const lines = cards.concat([heloc]).map(card => {
       const minimum = minimumOf(card.id);
@@ -960,7 +981,7 @@
       const covered = paidForMinimum.amount === null || minimum.amount === null
         || paidForMinimum.reasons.includes('paid-unavailable-counted-as-zero') ? 'unknown'
         : cents(paidForMinimum.amount) >= cents(minimum.amount);
-      const { paidPosted, chargesCounted, ...shown } = card;
+      const { paidPosted, chargesCounted, potFunded, ...shown } = card;
       return { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(paidForMinimum.trust, minimum.trust),
