@@ -11,7 +11,7 @@
   const BALANCE_VERDICTS = ['stale', 'current', 'not-assessed', 'undated', 'after-as-of'];
   const cardIdentities = [['travelvisa', 'Travel'], ['cashback', 'Cash Back'], ['tdcc', 'Emerald'],
     ['triangle', 'Triangle'], ['mbna', 'Amazon Mastercard']];
-  // Inferred destination (owner, Dale, #821 7174658128, amending rule 17 for this case): a posted Bills or Weekly debit
+  // Inferred destination (owner, Dale, #821 7174658128, amending rule 17 for this case): a posted Bills debit
   // that the paying side calls a card payment but that carries no `card payment:` note (and no conflicting destination)
   // counts toward a card or the HELOC when one of two rules names exactly one line. A note always wins; internal household
   // movements are excluded before this runs (unnotedHouseholdMovement). Read only: a landing is read as evidence, nothing
@@ -28,8 +28,9 @@
   const INFER_TOLERANCE = cents => Math.max(100, Math.round(Math.abs(cents) * 0.01));
   function inferDestinations(packet, start, end, assigned, unassigned, byCard, primitives) {
     const out = unassigned.map(entry => ({ ...entry, inferred: null }));
-    const noteless = out.filter(entry => entry.value > 0 && !entry.destination.reason
-      && typeof primitives.cardPaymentNote === 'function' && !primitives.cardPaymentNote(entry.tx));
+    const noteless = out.filter(({ tx, value, destination }) => value > 0 && !destination.reason
+      && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === 'chequing-a'
+      && typeof primitives.cardPaymentNote === 'function' && !primitives.cardPaymentNote(tx));
     // A debit whose own row names a line may only be confirmed to that line; two names that disagree infer nothing.
     const named = new Map(noteless.map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
     const allowed = (d, cardId) => !named.get(d) || named.get(d) === cardId;

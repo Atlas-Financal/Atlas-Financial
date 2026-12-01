@@ -102,13 +102,8 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       n.startsWith('topup') &&
       e.transfers.length > 0 &&
       e.transfers.every((m) => ownedCash.has(m.from) && ownedCash.has(m.to)) &&
-      (n !== 'topup-pending' ||
-        rows.some(
-          (r) =>
-            r.pending &&
-            r.key === 'weekly' &&
-            debits.some((d) => d.cents === -r.cents && d.payee.slice(0, 5) === r.payee.slice(0, 5))
-        )) &&
+      // A posted pair proves neutrality. The fixed unpaired panels instead require a hold.
+      e.transfers.every((m) => posted.some((r) => r.id === m.debit) && posted.some((r) => r.id === m.receipt)) &&
       debits.length &&
       debits.every((r) => heldIds.has(r.id)) &&
       delta === sum(debits, (r) => r.cents) &&
@@ -165,19 +160,18 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
         'figures'
       );
     }
-    // #1705: the right account, the right name and exactly the bill's amount, posted one or two days off its due
-    // date. Expected from the journal alone: the bill is paid (checked, nothing remaining). The status is the
-    // defect; the debit is not counted as Other spending, so no total moves (audit part 3 item 2).
+    // Rule 17 (#1705): these off-date debits have no qualifying payment history,
+    // native recurring link or approved note. The scheduled bill stays due.
     if (n.startsWith('bill-due-') && debits.length === 1 && debit.key === 'bills' && amount === t.bill
       && debit.payee === 'Invented kiln' && debit.when !== 3) {
       const bill = v.bills.find((b) => b.id === 'kiln' && b.date === date(3));
-      if (bill && !bill.checked && bill.remaining === t.bill && !inOther(debit.id))
+      if (!bill || bill.checked || bill.paid || bill.remaining !== t.bill)
         finding(
           'bill-off-day',
-          'bill paid off its due date shows unpaid',
-          { checked: true, remaining: 0 },
-          { checked: false, remaining: bill.remaining },
-          'bill-off-day',
+          'bill without off-date payment evidence',
+          { checked: false, paid: false, remaining: t.bill },
+          bill ? { checked: bill.checked, paid: bill.paid, remaining: bill.remaining } : null,
+          n,
           'lists'
         );
     }
