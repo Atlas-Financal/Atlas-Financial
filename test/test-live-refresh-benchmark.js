@@ -45,7 +45,10 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: 'b6064900fe40be99c1c424f1b47dcda7bf9f4cfdf1ee78bcb5c11f583d7d4190',
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01): only each such view's stackSummary.surplus
+    // changes, to the period's recorded snapshot or unavailable. Restoring the previous surplus objects of those views
+    // reproduces the previous digest exactly; data is unchanged.
+    forecast: 'f43254c160066317164a0802ecef6a1081578a370346a4dbc2b71762d535ed86',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -70,7 +73,10 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: '02bafe2d1428a0f591e04ec9fa3da300e93a3b79ba1a5f371c4dbf3729fb7869',
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01): only each such view's stackSummary.surplus
+    // changes, to the period's recorded snapshot or unavailable. Restoring the previous surplus objects of those views
+    // reproduces the previous digest exactly; data is unchanged.
+    forecast: '0eef1e16fcbdf4023083b75bcb140b098e58661e99c4b99c0bf1b29c358dc4eb',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -95,7 +101,10 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: 'b49c21085bfc0d587cedd7e76a1e1a5c011898854c872df04552ff2082ebeb99',
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01): only each such view's stackSummary.surplus
+    // changes, to the period's recorded snapshot or unavailable. Restoring the previous surplus objects of those views
+    // reproduces the previous digest exactly; data is unchanged.
+    forecast: '9f3646b1d846d8185eb04cbfee3acdb49a3b52ad69aafc3f7cc2edfa63f740fd',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

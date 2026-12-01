@@ -64,7 +64,9 @@ const withLines = n => source.replace(TAIL, '\n' + Array.from({ length: n }, () 
 ok(problems(withLines(3)).length === 0, 'a small wiring edit within the allowance passes');
 const grown = withLines(allowlist.wiringAllowanceLines + 5);
 ok(fails(grown, /lines, over its ceiling/), 'growth past the wiring allowance fails');
-const shrunk = source.split('\n').slice(0, -(allowlist.staleSlack + 20)).join('\n');
+// Measured from the recorded baseline, not from the file's current length, so a file within its wiring allowance still
+// shrinks to the same distance below its baseline.
+const shrunk = source.split('\n').slice(0, allowlist.baselineLines - allowlist.staleSlack - 20).join('\n');
 ok(fails(shrunk, /under its baseline/), 'a large shrink without lowering the baseline fails (the room cannot be re-used)');
 const fewerFunctions = source.split('\n').filter(l => !/\bfunction\b|=>/.test(l)).join('\n');
 ok(fails(fewerFunctions, /under its baseline/), 'removing many functions without lowering the baseline fails');
