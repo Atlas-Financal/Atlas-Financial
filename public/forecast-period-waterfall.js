@@ -12,7 +12,7 @@
   const {
   BILLS_ACCOUNT_ID, CALENDAR_PERIOD_BUDGET_IDS, CARD_CLOSE_REASONS, CARD_MATCH_UNKNOWN_TEXT, DALE_PAYROLL_REGIME_FROM,
   DEFAULT_VIEW_BUDGET_LABELS, FUTURE_OTHER_SPEND_LABEL, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
-  OTHER_SPENDING_ID, OTHER_SPEND_ID, actualsCoverageState, addDays, applyFutureTimelineDaleIncome,
+  OTHER_SPENDING_ID, OTHER_SPEND_ID, SHOPPING_ROW_ID, actualsCoverageState, addDays, applyFutureTimelineDaleIncome,
   applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, bigPurchasesGlance,
   billAssignedAmount, billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billNeedsDate,
   billOccurrenceRequirementUnknown, billOffPaydayWaterfall, billPricedPerOccurrence, billRowsAmountUnknown,
@@ -119,6 +119,10 @@
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const reconById = new Map();
     const confirmationRecon = [];
+    // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. A purchase an owner
+    // tag also counts toward a person's allowance stays counted once, in that allowance; it is listed here, apart.
+    const shoppingRecon = [];
+    const shoppingAlsoCounted = [];
     const otherCardCharges = new Set();
     let confirmationSpent = 0;
     // N3: where coverage is lost, the posted rows the packet DOES hold are still known spending.
@@ -148,6 +152,15 @@
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
             ? cardCoverageAnnotation(tx, cardCoverage) : null });
+        if (cls.alsoListedIn === SHOPPING_ROW_ID) {
+          shoppingAlsoCounted.push(Object.assign({}, row, { countedIn: catId,
+            countedInLabel: DEFAULT_VIEW_BUDGET_LABELS[catId] || catId }));
+        }
+        if (catId === SHOPPING_ROW_ID) {
+          shoppingRecon.push(row);
+          if (isDuplicate && row.pending === true) possibleDuplicateCategories.add(catId);
+          continue;
+        }
         if (otherSpendingEvidenceEligible(cls)) {
           confirmationRecon.push(row);
           const counted = row.pendingAmountEstimated ? row.amount : confirmedHouseholdAmount(tx, duplicateIds);
@@ -308,6 +321,27 @@
           : spent != null && possibleDuplicateCategories.has(id) ? possibleDuplicateTrust : {}),
         recon: actualsReady ? recon : [],
         pendingRecon,
+      });
+    }
+    if (shoppingRecon.length || shoppingAlsoCounted.length) {
+      const withheld = withheldCategories.has(SHOPPING_ROW_ID);
+      const spent = actualsReady && !withheld ? spentFromRecon(shoppingRecon) : null;
+      const knownSpent = coverageLost || withheld ? spentFromRecon(shoppingRecon) : null;
+      // No target: the whole of what is spent here is over a plan of nothing, and held (hold = max(planned, spent)).
+      const hold = lookback ? (spent != null ? roundCent(spent) : 0)
+        : spent != null ? roundCent(Math.max(0, spent)) : roundCent(knownSpent != null ? Math.max(0, knownSpent) : 0);
+      items.push({
+        id: SHOPPING_ROW_ID, label: 'Shopping', monthly: null, plannedWeekly: null, plannedPayday: null, planned: 0,
+        spent,
+        remaining: lookback || withheld ? null : spent != null ? budgetRowRemaining({ planned: 0, spent, hold }) : 0,
+        overspend: lookback || withheld ? null : spent != null ? roundCent(Math.max(0, spent)) : 0,
+        hold, projected: role === 'future',
+        ...(withheld ? { withheldReason: unresolvedCashReplacementCategories.has(SHOPPING_ROW_ID)
+          ? 'pending-replacement-unresolved' : 'dropped-row' } : {}),
+        ...(spent != null && possibleDuplicateCategories.has(SHOPPING_ROW_ID) ? possibleDuplicateTrust : {}),
+        recon: actualsReady ? shoppingRecon : [],
+        pendingRecon: actualsReady ? shoppingRecon.filter(r => r.pending === true) : [],
+        ...(actualsReady && shoppingAlsoCounted.length ? { alsoCounted: shoppingAlsoCounted } : {}),
       });
     }
     // Incumbent needsConfirmation / unclassified residual, plus an

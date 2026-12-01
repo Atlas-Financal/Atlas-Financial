@@ -524,7 +524,7 @@ console.log('\n=== 3. Walmart is Groceries, never Other spending ===');
     accountRole: 'household-cash',
   }, plan);
   // H1 (lead decision 2026-11-07): the explicit Shopping label wins.
-  ok(walmartCa.needsConfirmation === true && walmartCa.reason === 'personal-unassigned',
+  ok(walmartCa.kind === 'spend' && walmartCa.categoryId === 'shopping',
     'H1: the grocery merchant (no-space key) labelled Shopping follows its Lunch Money category');
   const packet = actualsPacket([tx, otherTx()]);
   const advice = recommend(packet);
@@ -560,7 +560,7 @@ console.log('\n=== 4. Meridian Farm is Groceries, not Dog food, not confirmation
     displayedPayee: 'MERIDIANFARM', originalMerchant: 'MERIDIANFARM',
     accountRole: 'household-cash',
   }, plan);
-  ok(truncated.needsConfirmation === true && truncated.reason === 'personal-unassigned',
+  ok(truncated.kind === 'spend' && truncated.categoryId === 'shopping',
     'H1: a truncated grocery-merchant key labelled Shopping follows its Lunch Money category');
   const packet = actualsPacket([tx, otherTx()]);
   const advice = recommend(packet);
@@ -653,8 +653,11 @@ console.log('\n=== 6. removing a represented bill from Household Budget avoids a
   ok(near(beforeSpent, SPENT_WITH_BILL) && near(afterSpent, SPENT_WITHOUT_BILL)
       && near(beforeSpent - afterSpent, GOOGLE_AMT),
     'Household Budget Spent falls by the represented $3.13 once the tx is linked');
-  ok(beforeOther && near(beforeOther.spent, roundCent(OTHER_AMT + GOOGLE_AMT)),
-    'unlinked Google sits in Other spending');
+  const beforeShopping = budgetRow(beforeActive, 'shopping');
+  ok(beforeOther && near(beforeOther.spent, OTHER_AMT)
+      && beforeShopping && near(beforeShopping.spent, GOOGLE_AMT)
+      && (beforeShopping.recon || []).some(tx => tx.id === 'tx-google'),
+    'unlinked Google, which the ledger files under Shopping, sits in the Shopping row, not Other (#1760)');
   ok(afterOther && near(afterOther.spent, OTHER_AMT)
       && !(afterOther.recon || []).some(tx => tx.id === 'tx-google'),
     'linked Google leaves Other spending');
@@ -1024,8 +1027,10 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     JSON.stringify(feeCls));
 
   function failClosedAmazon(cls, flags, label) {
-    ok(cls.kind !== 'bill' && cls.reason === 'personal-unassigned'
-        && cls.needsConfirmation === true && cls.householdSpending === true
+    // Owner (Dale, #821, 2026-11-30; #1760): no owner evidence leaves the purchase in the ledger's own category, the
+    // Shopping row. It is not an owner's, not a bill, and not Other.
+    ok(cls.kind === 'spend' && cls.categoryId === 'shopping'
+        && cls.needsConfirmation !== true && cls.householdSpending === true
         && cls.categoryId !== 'amanda-guilt-free' && cls.categoryId !== 'dale-guilt-free'
         && flags.personalOwner == null,
       label,
@@ -1086,13 +1091,13 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   amandaTravelAmazon(travelCls, travelFlags,
     'Amazon shopping on Travel Visa is Amanda guilt-free without a per-tx Amanda tag');
   failClosedAmazon(mbnaCls, mbnaFlags,
-    'Amazon shopping on MBNA without owner evidence stays personal-unassigned');
+    'Amazon shopping on MBNA without owner evidence stays in the Shopping row');
   failClosedAmazon(triangleCls, triangleFlags,
-    'AMZN shopping on Triangle without owner evidence stays personal-unassigned');
+    'AMZN shopping on Triangle without owner evidence stays in the Shopping row');
   amandaTravelAmazon(primeTravelCls, primeTravelFlags,
     'Amazon Prime on Travel Visa is Amanda guilt-free, not a bill');
   failClosedAmazon(primeMbnaCls, primeMbnaFlags,
-    'Amazon Prime Video on MBNA is not a bill and stays personal-unassigned');
+    'Amazon Prime Video on MBNA is not a bill and stays in the Shopping row');
   ok(amandaNoteCls.kind === 'spend' && amandaNoteCls.categoryId === 'amanda-guilt-free'
       && amandaNoteCls.includeReason === 'owner-evidence-amanda' // H1: Shopping label wins
       && amandaNoteFlags.personalOwner === 'amanda',
@@ -1183,16 +1188,19 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
       && near(amanda.spent, AMANDA_TRAVEL_AMAZON)
       && near(reconSum(amanda), AMANDA_TRAVEL_AMAZON),
     'Travel Visa Amazon/Prime enter Amanda guilt-free recon once');
+  const amazonShopping = budgetRow(amazonPeriod, 'shopping');
   ok(amazonOther && !otherAmazonIds.includes('tx-amazon')
       && !otherAmazonIds.includes('tx-amazon-prime')
-      && otherAmazonIds.includes('tx-amazon-mbna')
+      && !otherAmazonIds.includes('tx-amazon-mbna')
       && otherAmazonIds.includes('tx-other')
-      && near(amazonOther.spent, roundCent(OTHER_AMAZON_MBNA + OTHER_AMT))
-      && near(reconSum(amazonOther), roundCent(OTHER_AMAZON_MBNA + OTHER_AMT)),
-    'MBNA Amazon without owner evidence remains in Other with the $7.50 residual; Travel Visa Amazon does not');
+      && near(amazonOther.spent, OTHER_AMT)
+      && amazonShopping && (amazonShopping.recon || []).some(row => row && row.id === 'tx-amazon-mbna')
+      && near(amazonShopping.spent, OTHER_AMAZON_MBNA)
+      && near(reconSum(amazonShopping), OTHER_AMAZON_MBNA),
+    'MBNA Amazon without owner evidence is in the Shopping row (its ledger category); the $7.50 residual stays in Other; Travel Visa Amazon is in neither');
   ok(amazonIds.includes('tx-amazon') && amazonIds.includes('tx-amazon-prime')
       && amazonIds.includes('tx-amazon-mbna'),
-    'Amazon/Prime still appear in Household Budget recon, Travel Visa on Amanda and MBNA on Other');
+    'Amazon/Prime still appear in Household Budget recon, Travel Visa on Amanda and MBNA on Shopping');
 
   const shopifyPending = {
     id: 'tx-shopify-pending', date: '2026-08-31', amount: SHOPIFY_AMT,
@@ -1353,7 +1361,7 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     'Prime on Travel Visa classifies Amanda after merchant/tags are stripped, and is not a bill',
     JSON.stringify(primeStrippedCls));
   ok(publishedMbna && publishedMbna.personalOwner == null
-      && F.classifyCurrentPeriodTransaction(publishedMbna, plan).reason === 'personal-unassigned',
+      && F.classifyCurrentPeriodTransaction(publishedMbna, plan).categoryId === 'shopping',
     'MBNA Amazon without owner evidence does not stamp Amanda after overlay sanitizer');
   ok(publishedMbnaPay && publishedMbnaPay.kindHint === 'card-payment'
       && publishedMbnaPay.personalOwner == null
@@ -1369,13 +1377,13 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     },
     collapsedTransactions: [
       {
-        date: '2026-08-31', amount: SHOPIFY_AMT, pending: true, categoryLabel: 'Shopping',
+        date: '2026-08-31', amount: SHOPIFY_AMT, pending: true, categoryLabel: 'Online orders',
         payee: 'SHOPIFY INC/578523914', originalName: 'SHOPIFY INC/578523914',
         providerAccountId: '3006', providerTransactionId: 'lm-shop-pend',
         plaidMetadata: { transaction_id: 'plaid-shop-pend' },
       },
       {
-        date: '2026-08-31', amount: SHOPIFY_AMT, pending: false, categoryLabel: 'Shopping',
+        date: '2026-08-31', amount: SHOPIFY_AMT, pending: false, categoryLabel: 'Online orders',
         payee: 'SHOPIFY INC/578523914', originalName: 'SHOPIFY INC/578523914',
         providerAccountId: '3006', providerTransactionId: 'lm-shop-post',
         plaidMetadata: {
@@ -1553,12 +1561,12 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     },
     collapsedTransactions: [
       {
-        date: '2026-08-31', amount: 19.14, pending: true, categoryLabel: 'Shopping',
+        date: '2026-08-31', amount: 19.14, pending: true, categoryLabel: 'Online orders',
         payee: 'STORE 57852', originalName: 'STORE 57852 DOWNTOWN',
         providerAccountId: '3006', providerTransactionId: 'digit-pend-a',
       },
       {
-        date: '2026-08-31', amount: 19.14, pending: false, categoryLabel: 'Shopping',
+        date: '2026-08-31', amount: 19.14, pending: false, categoryLabel: 'Online orders',
         payee: 'STORE 57852', originalName: 'STORE 57852 DOWNTOWN',
         providerAccountId: '3006', providerTransactionId: 'digit-post-b',
       },
@@ -1769,13 +1777,13 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   const twoPosted = actualsPacket([
     {
       id: 'tx-posted-a', date: '2026-08-31', amount: 19.14,
-      pending: false, pendingTreatment: 'confirmed-settled', categoryLabel: 'Shopping',
+      pending: false, pendingTreatment: 'confirmed-settled', categoryLabel: 'Online orders',
       accountRole: 'revolving-credit', atlasAccountId: 'travelvisa', account: 'travelvisa',
       displayedPayee: 'STORE A', originalMerchant: 'STORE A',
     },
     {
       id: 'tx-posted-b', date: '2026-08-31', amount: 19.14,
-      pending: false, pendingTreatment: 'confirmed-settled', categoryLabel: 'Shopping',
+      pending: false, pendingTreatment: 'confirmed-settled', categoryLabel: 'Online orders',
       accountRole: 'revolving-credit', atlasAccountId: 'travelvisa', account: 'travelvisa',
       displayedPayee: 'STORE B', originalMerchant: 'STORE B',
     },
@@ -1876,7 +1884,7 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
     JSON.stringify(cursorFlags));
   const openai = F.classifyCurrentPeriodTransaction(otherAiTx(), plan);
   const openaiFlags = F.classifyCurrentPeriodTransaction.derivedFlags(otherAiTx());
-  ok(openai.reason === 'personal-unassigned' && openai.needsConfirmation === true
+  ok(openai.kind === 'spend' && openai.categoryId === 'shopping' && openai.needsConfirmation !== true
       && openai.categoryId !== 'dale-guilt-free' && openai.categoryId !== 'amanda-guilt-free'
       && openaiFlags.personalOwner == null && openaiFlags.daleGuiltFreeMerchant !== true,
     'OpenAI does not gain Dale from the Cursor rule',
@@ -1887,7 +1895,7 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
     accountRole: 'revolving-credit',
     displayedPayee: 'ChatGPT', originalMerchant: 'ChatGPT',
   }, plan);
-  ok(chatgpt.reason === 'personal-unassigned' && chatgpt.categoryId !== 'dale-guilt-free',
+  ok(chatgpt.categoryId === 'shopping' && chatgpt.categoryId !== 'dale-guilt-free',
     'ChatGPT merchant is not the Cursor rule');
 
   ok(near(CURSOR_AMT, 20) && near(OTHER_AMT, 7.50)
@@ -1910,9 +1918,12 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
     'Cursor is absent from Amanda guilt-free');
   ok(!(other && (other.recon || []).some(row => row && row.id === 'tx-cursor')),
     'Cursor is excluded from Other spending');
-  ok(other && (other.recon || []).some(row => row && row.id === 'tx-other-ai')
+  const shoppingRow = budgetRow(active, 'shopping');
+  ok(shoppingRow && (shoppingRow.recon || []).some(row => row && row.id === 'tx-other-ai')
+      && near(shoppingRow.spent, OTHER_AI_AMT)
+      && other && !(other.recon || []).some(row => row && row.id === 'tx-other-ai')
       && (other.recon || []).some(row => row && row.id === 'tx-other'),
-    'OpenAI and the Gifts residual remain Other / unassigned, not Dale');
+    'OpenAI is in the Shopping row (its ledger category) and the Gifts residual remains Other, not Dale');
 
   const map = {
     schema: 'atlas-provider-account-map/v1',
@@ -2574,7 +2585,7 @@ console.log('\n=== 16. Issuer revolving finance charges are debt/interest cost o
   };
   const merchantInterestName = {
     id: 'tx-interest-free-furniture', date: '2026-09-08', amount: 22.50,
-    pending: false, categoryLabel: 'Shopping',
+    pending: false, categoryLabel: 'Online orders',
     accountRole: 'revolving-credit', atlasAccountId: 'tdcc', account: 'tdcc',
     displayedPayee: 'Interest Free Furniture', originalMerchant: 'Interest Free Furniture',
   };

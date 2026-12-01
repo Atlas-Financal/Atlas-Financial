@@ -151,15 +151,15 @@ console.log('\n=== category-change controls: the Lunch Money category decides, a
   // A non-Fuel category at 7-Eleven NEVER becomes Fuel — not above
   // $30, not at any amount. Each outcome is the base outcome.
   const shopping = classify(rawTx({ categoryLabel: 'Shopping', amount: 44.19 }));
-  ok(!isFuel(shopping) && shopping.reason === 'personal-unassigned',
-    'raw: 7-Eleven $44.19 Shopping -> NOT Fuel (base personal-unassigned; merchant/amount never reclassify)',
+  ok(!isFuel(shopping) && shopping.categoryId === 'shopping',
+    'raw: 7-Eleven $44.19 Shopping -> NOT Fuel (base Shopping row (#1760); merchant/amount never reclassify)',
     describe(shopping));
   const shoppingPacket = classify(packetTx({ categoryLabel: 'Shopping', amount: 44.19 }));
-  ok(!isFuel(shoppingPacket) && shoppingPacket.reason === 'personal-unassigned',
+  ok(!isFuel(shoppingPacket) && shoppingPacket.categoryId === 'shopping',
     'packet: 7-Eleven $44.19 Shopping -> NOT Fuel through the canonical packet shape',
     describe(shoppingPacket));
   const justOver = classify(rawTx({ categoryLabel: 'Shopping', amount: 30.01 }));
-  ok(!isFuel(justOver) && justOver.reason === 'personal-unassigned',
+  ok(!isFuel(justOver) && justOver.categoryId === 'shopping',
     'raw: 7-Eleven $30.01 Shopping -> NOT Fuel (the removed override fired here)',
     describe(justOver));
   const fastFoodOver = classify(rawTx({ categoryLabel: 'Fast Food', amount: 35.00 }));
@@ -183,7 +183,7 @@ console.log('\n=== category-change controls: the Lunch Money category decides, a
     categoryLabel: 'Shopping', amount: 50.00,
     payee: '7-ELEVEN 4451', originalMerchant: '7-ELEVEN 4451', displayedPayee: '7-ELEVEN 4451',
   }));
-  ok(!isFuel(variant) && variant.reason === 'personal-unassigned',
+  ok(!isFuel(variant) && variant.categoryId === 'shopping',
     'raw: "7-ELEVEN 4451" $50.00 Shopping -> NOT Fuel (store-number variant changes nothing)',
     describe(variant));
   const transportation = classify(rawTx({ categoryLabel: 'Transportation', amount: 50.00 }));
@@ -195,15 +195,15 @@ console.log('\n=== category-change controls: the Lunch Money category decides, a
 console.log('\n=== below / exactly $30: base behaviour, and the Fuel label decides at every amount ===');
 {
   const exactThirty = classify(rawTx({ categoryLabel: 'Shopping', amount: 30.00 }));
-  ok(!isFuel(exactThirty) && exactThirty.reason === 'personal-unassigned',
-    'raw: 7-Eleven exactly $30.00 Shopping -> NOT Fuel; base personal-unassigned preserved',
+  ok(!isFuel(exactThirty) && exactThirty.categoryId === 'shopping',
+    'raw: 7-Eleven exactly $30.00 Shopping -> NOT Fuel; base Shopping row (#1760) preserved',
     describe(exactThirty));
   const exactThirtyPacket = classify(packetTx({ categoryLabel: 'Shopping', amount: 30.00 }));
-  ok(!isFuel(exactThirtyPacket) && exactThirtyPacket.reason === 'personal-unassigned',
+  ok(!isFuel(exactThirtyPacket) && exactThirtyPacket.categoryId === 'shopping',
     'packet: 7-Eleven exactly $30.00 Shopping -> NOT Fuel',
     describe(exactThirtyPacket));
   const justUnder = classify(rawTx({ categoryLabel: 'Shopping', amount: 29.99 }));
-  ok(!isFuel(justUnder) && justUnder.reason === 'personal-unassigned',
+  ok(!isFuel(justUnder) && justUnder.categoryId === 'shopping',
     'raw: 7-Eleven $29.99 Shopping -> NOT Fuel; base behaviour preserved',
     describe(justUnder));
   const snack = classify(rawTx({ categoryLabel: 'Fast Food', amount: 12.00 }));
@@ -232,14 +232,14 @@ console.log('\n=== no broadening: other merchants and unadded aliases ===');
     categoryLabel: 'Shopping', amount: 44.19,
     payee: 'Circle K', originalMerchant: 'Circle K', displayedPayee: 'Circle K',
   }));
-  ok(!isFuel(circleKShopping) && circleKShopping.reason === 'personal-unassigned',
+  ok(!isFuel(circleKShopping) && circleKShopping.categoryId === 'shopping',
     'raw: Circle K $44.19 Shopping -> NOT Fuel',
     describe(circleKShopping));
   const cornerShopping = classify(rawTx({
     categoryLabel: 'Shopping', amount: 44.19,
     payee: 'CORNER MARKET', originalMerchant: 'CORNER MARKET', displayedPayee: 'CORNER MARKET',
   }));
-  ok(!isFuel(cornerShopping) && cornerShopping.reason === 'personal-unassigned',
+  ok(!isFuel(cornerShopping) && cornerShopping.categoryId === 'shopping',
     'raw: CORNER MARKET $44.19 Shopping -> NOT Fuel',
     describe(cornerShopping));
   const petroFuel = classify(rawTx({
@@ -252,7 +252,7 @@ console.log('\n=== no broadening: other merchants and unadded aliases ===');
     categoryLabel: 'Shopping', amount: 50.00,
     payee: 'PETRO-CANADA', originalMerchant: 'PETRO-CANADA', displayedPayee: 'PETRO-CANADA',
   }));
-  ok(!isFuel(petroShopping) && petroShopping.reason === 'personal-unassigned',
+  ok(!isFuel(petroShopping) && petroShopping.categoryId === 'shopping',
     'raw: Petro-Canada $50.00 Shopping -> NOT Fuel',
     describe(petroShopping));
   const transportationOtherMerchant = classify(rawTx({
@@ -373,8 +373,8 @@ console.log('\n=== review-round controls: exclusion / non-purchase parity with b
     'raw: 7-Eleven $50.00 Shopping with Amanda owner evidence -> Amanda guilt-free, NOT Fuel',
     describe(amandaEvidence));
   const exclFlagMatchedPurchase = classify(rawTx({ categoryLabel: 'Shopping', excludeFromTotals: true, amount: 50.00 }));
-  ok(!isFuel(exclFlagMatchedPurchase) && exclFlagMatchedPurchase.reason === 'personal-unassigned',
-    'control: an exclude-from-totals flag on a matched purchase row classifies by category, exactly as on base (Shopping -> personal-unassigned), NOT Fuel',
+  ok(!isFuel(exclFlagMatchedPurchase) && exclFlagMatchedPurchase.categoryId === 'shopping',
+    'control: an exclude-from-totals flag on a matched purchase row classifies by category, exactly as on base (Shopping -> the Shopping row), NOT Fuel',
     describe(exclFlagMatchedPurchase));
 
   // Round 2 (BLOCK on efbaba6a): Eating out precedence is independent

@@ -871,9 +871,18 @@
           reason: 'personal-excluded', includeReason: 'personal-excluded',
         };
       }
-      if (owner === 'dale') return spendResult(DALE_GUILT_FREE_ID, 'owner-evidence-dale');
-      if (owner === 'amanda') return spendResult(AMANDA_GUILT_FREE_ID, 'owner-evidence-amanda');
-      return confirmationResult('personal-unassigned', 'personal-unassigned');
+      // Owner decision (Dale, #821, 2026-11-30; #1760): both facts count. The ledger's
+      // category (Shopping) decides the budget row; the owner tag or note also counts
+      // the purchase toward that person's allowance. Neither overrides the other. A
+      // purchase counted toward a person is still listed in the Shopping row, and is
+      // counted once in the household total.
+      if (owner === 'dale') {
+        return Object.assign(spendResult(DALE_GUILT_FREE_ID, 'owner-evidence-dale'), { alsoListedIn: PERSONAL_SHOPPING_ID });
+      }
+      if (owner === 'amanda') {
+        return Object.assign(spendResult(AMANDA_GUILT_FREE_ID, 'owner-evidence-amanda'), { alsoListedIn: PERSONAL_SHOPPING_ID });
+      }
+      return spendResult(PERSONAL_SHOPPING_ID, 'category:shopping');
     }
     if (matched && matched.id === DALE_GUILT_FREE_ID) {
       return spendResult(DALE_GUILT_FREE_ID, 'lunchmoney-category-dale');

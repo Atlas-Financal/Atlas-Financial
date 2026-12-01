@@ -285,7 +285,7 @@
     get withDalePayrollWalkAdjustment() { return withDalePayrollWalkAdjustment; },
     get withholdCommitmentCost() { return withholdCommitmentCost; },
     get yearlyCardPaidSearchEnd() { return yearlyCardPaidSearchEnd; },
-    get CALENDAR_PERIOD_BUDGET_IDS() { return CALENDAR_PERIOD_BUDGET_IDS; },
+    get CALENDAR_PERIOD_BUDGET_IDS() { return CALENDAR_PERIOD_BUDGET_IDS; }, get SHOPPING_ROW_ID() { return SHOPPING_ROW_ID; },
     get CARD_CLOSE_REASONS() { return CARD_CLOSE_REASONS; },
     get CARD_MATCH_UNKNOWN_TEXT() { return CARD_MATCH_UNKNOWN_TEXT; },
     get DEFAULT_VIEW_BUDGET_LABELS() { return DEFAULT_VIEW_BUDGET_LABELS; },
@@ -8258,7 +8258,7 @@
   // children/sports, combined Personal/shopping, and subscriptions are not
   // holds: subscriptions are itemized bills; Lunch Money Dale / Amanda
   // categories map directly to the two guilt-free ids; Shopping/Personal
-  // actuals still map there only with account/payee/note/tag evidence.
+  // actuals count there too (account/payee/note/tag evidence) and list in Shopping.
   // Other spend (`other-spend`, plannedMonthly 800) is not a calendar
   // hold: owner policy 2026-09-18 keeps that $800/month on Forecast /
   // Road Ahead / trajectory via budgetBreakdown. Owner 2026-09-26 reserves
@@ -8299,7 +8299,7 @@
     if (cls.needsConfirmation || cls.kind === 'unclassified') return true;
     if (isUncategorisedRemainderSpend(cls)) return true;
     const catId = cls.atlasRow || cls.categoryId;
-    return !!(catId && CALENDAR_PERIOD_BUDGET_IDS.indexOf(catId) >= 0);
+    return !!(catId && (CALENDAR_PERIOD_BUDGET_IDS.indexOf(catId) >= 0 || catId === SHOPPING_ROW_ID));
   }
   function otherSpendingEvidenceEligible(cls) {
     return householdBudgetSupportingSpendEligible(cls)
@@ -8316,7 +8316,7 @@
     'amanda-guilt-free': 'Amanda guilt-free spending',
     'other-spend': 'Other spend',
   };
-  const OTHER_SPENDING_ID = 'other-spending';
+  const OTHER_SPENDING_ID = 'other-spending', SHOPPING_ROW_ID = 'shopping'; // #1760: Shopping, a printed row, no target
   const OTHER_SPEND_ID = 'other-spend';
   const FUTURE_OTHER_SPEND_LABEL = 'Other Spend';
 
@@ -12357,7 +12357,7 @@
         }
         continue;
       }
-      if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId)) {
+      if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId) || (cls.atlasRow || cls.categoryId) === SHOPPING_ROW_ID) {
         result.push({ tx, cls, amount });
       } else if (calendarWithoutRow(cls.atlasRow || cls.categoryId)
           && !merchantLabelHasNoVisibleRow(tx, cls)) {

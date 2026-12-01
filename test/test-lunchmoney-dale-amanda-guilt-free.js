@@ -282,9 +282,12 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
   ok(amazonTravel.kind === 'spend' && amazonTravel.categoryId === 'amanda-guilt-free'
       && amazonTravel.includeReason === 'owner-evidence-amanda', // H1
     'Amazon + travelvisa on Shopping is still Amanda via standing merchant rule');
-  ok(openai.needsConfirmation === true && openai.reason === 'personal-unassigned'
-      && openai.categoryId !== 'dale-guilt-free' && openai.categoryId !== 'amanda-guilt-free',
-    'OpenAI on Shopping stays unassigned, not Dale/Amanda');
+  // Owner (Dale, #821, 2026-11-30; #1760): the ledger's category decides the row. OpenAI on Shopping is Shopping.
+  ok(openai.kind === 'spend' && openai.categoryId === 'shopping' && openai.needsConfirmation !== true
+      && !openai.alsoListedIn,
+    'OpenAI on Shopping is the Shopping row, not Other and not Dale/Amanda');
+  ok(cursor.alsoListedIn === 'shopping' && amazonTravel.alsoListedIn === 'shopping',
+    'an owner-evidenced Shopping purchase is also listed in the Shopping row');
   ok(canTire.kind === 'card-payment' && canTire.householdSpending === false
       && canTire.categoryId == null,
     'CAN TIRE MC debt identity still wins over a Dale Lunch Money category');
@@ -325,6 +328,7 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
   const dale = budgetRow(active, 'dale-guilt-free');
   const amanda = budgetRow(active, 'amanda-guilt-free');
   const other = otherRow(active);
+  const shoppingRow = budgetRow(active, 'shopping');
   ok(groceries && near(groceries.spent, GROCERY_AMT) && rowHas(groceries, 'tx-grocery'),
     'Groceries spent is only the Groceries tx');
   ok(fuelRow && near(fuelRow.spent, FUEL_AMT) && rowHas(fuelRow, 'tx-fuel'),
@@ -336,9 +340,17 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
   ok(amanda && rowHas(amanda, 'tx-amazon-travel') && !rowHas(amanda, 'tx-lm-dale')
       && near(amanda.spent, AMAZON_TRAVEL_AMT),
     'Amanda spent is still Amazon+travelvisa, not the Dale-categorized tx');
-  ok(other && rowHas(other, 'tx-openai') && !rowHas(other, 'tx-lm-dale')
-      && !rowHas(other, 'tx-cursor') && !rowHas(other, 'tx-amazon-travel'),
-    'OpenAI remains Other; classified Dale/Amanda/Cursor/Amazon do not');
+  ok(shoppingRow && rowHas(shoppingRow, 'tx-openai') && near(shoppingRow.spent, OPENAI_AMT)
+      && (!other || !rowHas(other, 'tx-openai')),
+    'OpenAI is in the Shopping row, counted there once, and not in Other');
+  ok(shoppingRow && !rowHas(shoppingRow, 'tx-cursor') && !rowHas(shoppingRow, 'tx-amazon-travel')
+      && (shoppingRow.alsoCounted || []).length === 2
+      && (shoppingRow.alsoCounted || []).some(r => r.id === 'tx-cursor' && /Dale/.test(r.countedInLabel))
+      && (shoppingRow.alsoCounted || []).some(r => r.id === 'tx-amazon-travel' && /Amanda/.test(r.countedInLabel))
+      && near(dale.spent, roundCent(DALE_AMT + CURSOR_AMT)) && near(amanda.spent, AMAZON_TRAVEL_AMT),
+    'Cursor and Amazon+travelvisa are listed in the Shopping row apart and counted once, in their person's allowance');
+  ok(!other || (!rowHas(other, 'tx-lm-dale') && !rowHas(other, 'tx-cursor') && !rowHas(other, 'tx-amazon-travel')),
+    'classified Dale/Amanda/Cursor/Amazon are not in Other');
 }
 
 console.log('\n=== 6. fresh Lunch Money category wins over stale local owner mapping ===');
