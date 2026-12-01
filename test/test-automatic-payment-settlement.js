@@ -4,6 +4,7 @@
 // fixture contains synthetic provider ids and sanitized payee shapes only.
 
 const fs = require('fs');
+const { checkNoScheduleBills } = require('./lib/check-no-schedule-bills');
 const path = require('path');
 const Forecast = require('../public/forecast.js');
 const O = require('../scripts/provider-observe.js');
@@ -128,8 +129,7 @@ ok(near(afterReserve, 0) && near(beforeReserve - afterReserve, EXPECTED),
 ok(IDS.every(id => (result.data.plan.opening.representedEvents || [])
     .some(item => item.id === id && item.date === '2026-08-16')),
   'the in-memory opening names each settled id+scheduled-date occurrence');
-ok(JSON.stringify(result.data.plan.bills) === JSON.stringify(canonical.plan.bills),
-  'settlement leaves the incumbent bill schedule unchanged');
+checkNoScheduleBills(ok, JSON.parse(canonicalBefore).plan.bills, canonical.plan.bills, result.data.plan.bills, report);
 ok(JSON.stringify(canonical) === canonicalBefore
     && fs.readFileSync(DATA_PATH, 'utf8') === canonicalFileBefore,
   'the observer and live overlay do not mutate canonical input');
