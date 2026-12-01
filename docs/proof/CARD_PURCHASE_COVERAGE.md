@@ -32,7 +32,10 @@ records withholds (`coverage-records-invalid`). No second ledger exists.
    the card and the period. A generic Bills "TFR-TO C/C" debit is tied to a
    specific card only by that unique card-side leg; without one it stays
    unconfirmed and withholds. A payment reversal is the mirror pair and reduces
-   that period's payments. A pending leg counts only once posted. A cash leg
+   that period's payments. A pending leg counts only once posted. A posted debit
+   whose own note names exactly this card is not claimed by a card receipt that
+   is still pending: its note counts it once now, and the receipt adds nothing
+   when it posts (#1835; OD-044). A cash leg
    that already represents a scheduled occurrence (a card minimum or a
    card-paid bill, by `representedActuals`) settles that occurrence first;
    only the rest of the pair covers purchases, so one cash event never relieves
