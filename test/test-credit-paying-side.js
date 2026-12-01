@@ -343,9 +343,49 @@ test('the head retains the unidentified debit reason even when no card has a min
   assert.equal(page.credit.unconfirmedPayments.length, 1);
 });
 
-test('pending transfers, other accounts and unrelated purchases never pay a posted minimum', async () => {
+test('OD-056 counts a named pending Bills payment once until posted or withdrawn (#1872)', async () => {
+  const pending = payment(EXACT, { amount: 20, pending: true });
+  const posted = payment(EXACT, { amount: 20, id: 'posted' });
+  const first = await render(FIRST, [pending]);
+  checkPayment(first, 20, 'estimated');
+  assert.equal(first.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.trust, 'estimated');
+  checkPayment(await render(THIRD, [posted]), 20, 'calculated');
+  checkPayment(await render(THIRD, [
+    { ...pending, pendingPostedDuplicate: true }, { ...posted, pendingPostedDuplicate: true },
+  ]), 20, 'calculated');
+  checkPayment(await render(THIRD, []), 0, 'estimated');
+});
+
+test('the named pending debit itself proves the payer was observed without a cash sync', async () => {
+  const pending = payment(EXACT, { amount: 20, pending: true });
+  const page = await render(FIRST, [pending], packet => {
+    packet.syncEvidence = packet.syncEvidence.filter(account => !['household-cash', 'household-reserve'].includes(account.role));
+  });
+  checkPayment(page, 20, 'estimated');
+});
+
+test('a named pending reversal withholds progress on the same card', async () => {
+  const page = await render(FIRST, [
+    payment(EXACT, { amount: 20, pending: true }),
+    payment(EXACT, { id: 'pending-return', amount: -20, pending: true }),
+  ]);
+  checkWithheld(page, 'payment-direction-unresolved');
+  const line = page.credit.lines.find(item => item.id === 'travelvisa');
+  assert.equal(line.stillToPayBack.amount, null);
+  assert.equal(page.credit.totals.minimumsCoveredCount, 0);
+});
+
+test('an ambiguous pending payment cannot cover its card minimum', async () => {
+  const page = await render(FIRST, [payment(EXACT, { pending: true, amount: 20, pendingPostedAmbiguous: true })]);
+  const line = page.credit.lines.find(row => row.id === 'travelvisa');
+  assert.notEqual(line.minimumCovered.value, true);
+  assert.ok(line.paidBack.amount === null || line.paidBack.amount === 0);
+});
+
+test('unnoted pending payments, a pending payment from another account and unrelated purchases do not pay the minimum', async () => {
   const rows = [
-    payment(EXACT, { pending: true }),
+    payment(undefined, { pending: true, amount: 20 }),
+    payment(EXACT, { id: 'weekly-pending', pending: true, atlasAccountId: 'chequing-b', amount: 20 }),
     payment(EXACT, { id: 'external', atlasAccountId: 'outside', accountRole: 'household-external' }),
     payment(EXACT, { id: 'groceries', kindHint: 'purchase', categoryLabel: 'Groceries' }),
     payment(undefined, { id: 'ordinary-transfer', kindHint: 'transfer', categoryLabel: 'Transfer' }),
@@ -883,7 +923,7 @@ function withCardPeriodMutant(from, to, run) {
 }
 
 test('a mutant that drops the duplicate hold lets a shared-identity deposit publish', async () => {
-  await withCardPeriodMutant('if (keys.some(key => duplicates.has(key))) {', 'if (false) {', async () => {
+  await withCardPeriodMutant("if (keys.some(key => identities.get(key)[pending ? 'total' : 'posted'] > 1)) {", 'if (false) {', async () => {
     const page = await render(FIRST, GIFT_ROWS.concat([FLAGGED_DEPOSIT, CONFLICTING_COPY]));
     assert.throws(() => assertAmbiguousIdentityWithheld(page, 'duplicate-identity'), assert.AssertionError,
       'MUTANT: without the duplicate hold a shared-identity deposit publishes progress');
