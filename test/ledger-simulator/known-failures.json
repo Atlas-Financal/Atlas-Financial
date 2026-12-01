@@ -86,25 +86,6 @@
       }
     },
     {
-      "id": "equal-card-payments",
-      "invariant": "figures",
-      "cause": "equal-card",
-      "figure": "card Paid back",
-      "habit": "equal-card",
-      "effect": "too-low",
-      "rootCause": "Consensus 3. Two equal payments to one card close together, each with its issuer receipt, read Paid back as zero.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-14",
-        "panel": "equal-card",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "backlog",
-        "ref": "BACKLOG.md work list, Agreed next: 'Same-card noted payments' (list added by #1689); lead to confirm it covers this case"
-      }
-    },
-    {
       "id": "malformed-statement-refresh",
       "invariant": "refresh",
       "cause": "refresh/malformed-statement",

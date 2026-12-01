@@ -1,9 +1,8 @@
 'use strict';
 
 // #1808 (Dale, #821 7263574345): on the Stack Savings card each item row always shows funded / needed, with its bar
-// on funding, and never switches to spent once a purchase is tagged. Opening the item shows Funded and Spent, then
-// its tagged purchases. Both views read Forecast's published figures; nothing is computed on the page. No Remaining
-// here (lead ruling on #1808: a separate Forecast change after #1804).
+// on funding, and never switches to spent once a purchase is tagged. The card and opened item read Forecast’s publications. These single
+// readings have no proven opening allocation. The sheet shows Spent and its rows; Funded and Remaining are dashes.
 //
 // Invented household (test/acceptance/harness.js): one sinking-fund goal of 100 due Nov 12, a tag linked to it and
 // a 35 purchase carrying that tag, through the observer and the served Stack scripts. Controls: a refund leaves the
@@ -84,11 +83,11 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
     const width = Number((s.row.match(/width:([\d.]+)%/) || [])[1]);
     assert.ok(Math.abs(width - Math.min(100, 100 * item.saved / item.needed)) < 1e-6);
   });
-  check(`${name}: the opened item shows Funded, then Spent, then its tagged purchases`, () => {
-    assert.deepEqual(terms(s.sheet), [['Funded', cents(item.saved)], ['Spent', cents(spend.amount)]]);
-    assert.ok(s.sheet.indexOf('>Spent<') < s.sheet.indexOf('<li'));
+  check(`${name}: the opened item shows its tally and purchases with dashes for unproven amounts`, () => {
+    assert.deepEqual(terms(s.sheet), [['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']]);
+    assert.ok(s.sheet.indexOf('>Remaining<') < s.sheet.indexOf('<li'));
     assert.equal((s.sheet.match(/<li/g) || []).length, rows.length, 'one row per tagged transaction');
-    assert.ok(!/Remaining|Saved/.test(walk(s.sheet).text), 'no remaining figure and no Saved label');
+    assert.ok(!/Saved/.test(walk(s.sheet).text), 'no Saved label');
   });
 }
 
