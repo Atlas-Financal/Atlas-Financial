@@ -609,36 +609,27 @@
   const paymentRow = row => row && row.effect === 'payment' && row.debtId && !row.nonCash;
 
   function statementRows(row, occurrences, out) {
-    const input = row && row.statementOccurrences;
-    const state = Object.assign(out || {}, { records: [], invalid: new Map(), rowInvalid: false, dateUnknown: false });
+    const input = row && row.statementOccurrences, state = Object.assign(out || {}, { records: [], invalid: new Map(), rowInvalid: false, dateUnknown: false });
     if (input == null) return state.records;
     if (!paymentRow(row) || !Array.isArray(input)) { state.rowInvalid = state.dateUnknown = true; return state.records; }
     const scheduledCounts = new Map(), dueCounts = new Map();
     for (const record of input) {
       if (!record || typeof record !== 'object' || !date(record.scheduledDate)
-          || occurrences(row, record.scheduledDate, record.scheduledDate).length !== 1) {
-        state.rowInvalid = state.dateUnknown = true;
-        continue;
-      }
+          || occurrences(row, record.scheduledDate, record.scheduledDate).length !== 1) { state.rowInvalid = state.dateUnknown = true; continue; }
       scheduledCounts.set(record.scheduledDate, (scheduledCounts.get(record.scheduledDate) || 0) + 1);
       if (date(record.dueDate)) dueCounts.set(record.dueDate, (dueCounts.get(record.dueDate) || 0) + 1);
     }
     if (state.rowInvalid) return state.records;
     for (const record of input) {
-      const sd = record.scheduledDate, dueOk = date(record.dueDate);
-      const start = dueOk && sd < record.dueDate ? sd : record.dueDate, end = dueOk && sd < record.dueDate ? record.dueDate : sd;
-      const dateBad = scheduledCounts.get(sd) > 1 || !dueOk || dueCounts.get(record.dueDate) > 1
-        || (start !== end && occurrences(row, start, end).length > 1)
-        || (Object.prototype.hasOwnProperty.call(record, 'dateConfidence')
-          && record.dateConfidence !== 'confirmed' && record.dateConfidence !== 'estimated');
-      const fieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && cents(record.minimum) != null
-        && (!Object.prototype.hasOwnProperty.call(record, 'paymentsReflectedThrough')
-          || (date(record.paymentsReflectedThrough) && record.paymentsReflectedThrough <= record.dueDate));
+      const sd = record.scheduledDate, dueOk = date(record.dueDate), fwd = dueOk && sd < record.dueDate;
+      const start = fwd ? sd : record.dueDate, end = fwd ? record.dueDate : sd;
+      const dateBad = scheduledCounts.get(sd) > 1 || !dueOk || dueCounts.get(record.dueDate) > 1 || (start !== end && occurrences(row, start, end).length > 1)
+        || (Object.prototype.hasOwnProperty.call(record, 'dateConfidence') && record.dateConfidence !== 'confirmed' && record.dateConfidence !== 'estimated');
+      const fieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && cents(record.minimum) != null && (!Object.prototype.hasOwnProperty.call(record,
+        'paymentsReflectedThrough') || (date(record.paymentsReflectedThrough) && record.paymentsReflectedThrough <= record.dueDate));
       if (!dateBad && fieldsOk) state.records.push(record);
       else {
-        if (dateBad) state.dateUnknown = true;
-        const prev = state.invalid.get(sd);
-        state.invalid.set(sd, { scheduledDate: sd, dueDate: !dateBad ? record.dueDate : null, dateUnknown: !!(prev?.dateUnknown || dateBad) });
+        state.dateUnknown = state.dateUnknown || dateBad; state.invalid.set(sd, { scheduledDate: sd, dueDate: !dateBad ? record.dueDate : null, dateUnknown: !!(state.invalid.get(sd)?.dateUnknown || dateBad) });
       }
     }
     return state.records;
@@ -678,10 +669,8 @@
       return { scheduledDate, date: scheduledDate, amount: plannedOccurrenceAmount(row, null, fixed, base),
         confidence: base.confidence, statement: false };
     });
-    const st = {}, statements = statementRows(row, occurrences, st), byScheduled = new Map();
-    const candidates = new Set(outflowDates(row, start, end));
-    // Include a moved occurrence even when its original date lies outside the
-    // window. Replacement precedes filtering; no estimated twin is emitted.
+    const st = {}, statements = statementRows(row, occurrences, st), byScheduled = new Map(), candidates = new Set(outflowDates(row, start, end));
+    // Include a moved occurrence even when its original date lies outside the window. Replacement precedes filtering; no estimated twin is emitted.
     let latest = null;
     for (const record of statements) {
       byScheduled.set(record.scheduledDate, record);
@@ -700,10 +689,8 @@
     // term wins over the carry.
     return Array.from(candidates).map(scheduledDate => {
       const invalidItem = st.invalid.get(scheduledDate);
-      if (st.rowInvalid || invalidItem) {
-        return { scheduledDate, date: invalidItem?.dueDate || scheduledDate, amount: null,
-          confidence: obligationScheduledBase(row, scheduledDate).confidence, statement: false, invalidStatement: true };
-      }
+      if (st.rowInvalid || invalidItem) return { scheduledDate, date: invalidItem?.dueDate || scheduledDate, amount: null,
+        confidence: obligationScheduledBase(row, scheduledDate).confidence, statement: false, invalidStatement: true };
       const statement = byScheduled.get(scheduledDate);
       if (latest && !statement && scheduledDate > latest.scheduledDate) {
         const regular = obligationScheduledBase(row, scheduledDate);
@@ -3354,8 +3341,7 @@
       // timing cutover is read date by date (ChatGPT 7098708528, 7099423097, 7100106374).
       const impossibleDates = impossibleYearlyDates(o, start, end);
       let impossibleDayReported = false;
-      const statementState = {};
-      if (o.statementOccurrences != null) CardMinimumContract.statementRows(o, occurrences, statementState);
+      const statementState = {}; CardMinimumContract.statementRows(o, occurrences, statementState);
       if (statementState.dateUnknown) unknowns.push({ carrier: 'obligation', id: o.id || null, date: start, dateUnknown: true, reason: 'statement-occurrence-invalid' });
       for (const occurrence of obligationOccurrences(o, start, end, periodStart)) {
         if (occurrence.statement !== true && !impossibleDayReported
@@ -13239,8 +13225,7 @@
       }
       for (const obligation of plan.obligations || []) {
         if (obligation.nonCash) continue;
-        const st = {};
-        if (obligation.statementOccurrences != null) CardMinimumContract.statementRows(obligation, occurrences, st);
+        const st = {}; CardMinimumContract.statementRows(obligation, occurrences, st);
         if (st.dateUnknown && billsCashScope(obligation)) issue('remaining-cash-unknown', 'A remaining obligation statement date is unknown.');
         for (const occurrence of obligationOccurrences(obligation, cycle.start, cycle.end, cycle.start)) {
           if (settled(obligation.id, occurrence.date) || occurrence.amount === 0) continue;
@@ -13982,8 +13967,8 @@
       // lastDue bounds the original cadence, not an issuer's statement replacement.
       if (o.frequency !== 'once' && asOf && savingsDate(o.lastDue) && o.lastDue < asOf) {
         const st = {};
-        let after = CardMinimumContract.statementRows(o, occurrences, st).some(record => record.dueDate >= asOf) || st.rowInvalid || st.dateUnknown;
-        for (const item of st.invalid.values()) if (!item.dueDate || item.dueDate >= asOf) after = true;
+        const after = CardMinimumContract.statementRows(o, occurrences, st).some(record => record.dueDate >= asOf) || st.rowInvalid || st.dateUnknown
+          || [...st.invalid.values()].some(item => !item.dueDate || item.dueDate >= asOf);
         if (!after) continue;
       }
       return unknown('card-payment-overlap-unresolved');

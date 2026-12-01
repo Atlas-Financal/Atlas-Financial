@@ -132,8 +132,8 @@ async function proveMalformedStatementRefresh() {
 
   // 4. Negative / mutation proof: dropping invalid records instead of withholding would substitute the plan minimum.
   const mutant = compileMutantForecast(
-    'if (st.rowInvalid || invalidItem) {',
-    'if (false) {'
+    'if (st.rowInvalid || invalidItem) return',
+    'if (false) return'
   );
   const mutantInput = world(seed, day, []);
   mutantInput.data.plan.obligations[0].statementOccurrences = [{ scheduledDate: 'unreadable', minimum: null }];
