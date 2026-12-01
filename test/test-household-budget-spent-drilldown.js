@@ -128,7 +128,7 @@ const fixtureTxs = [
   },
   {
     id: 'tx-other-b', date: '2026-09-01', amount: OTHER_B, pending: false,
-    categoryLabel: 'Shopping', accountRole: 'household-cash',
+    categoryLabel: 'Hobbies', accountRole: 'household-cash',
   },
   {
     id: 'tx-mortgage', date: '2026-08-28', amount: 1600, pending: false,
@@ -182,7 +182,7 @@ console.log('\n=== 1. constructed amounts reconcile independently of the rendere
   const otherA = F.classifyCurrentPeriodTransaction(fixtureTxs[5], plan);
   const otherB = F.classifyCurrentPeriodTransaction(fixtureTxs[6], plan);
   ok(otherA.needsConfirmation === true && otherB.needsConfirmation === true,
-    'Gifts and unlabeled Shopping are the incumbent residual');
+    'Gifts and Hobbies (no budget row) are the incumbent residual');
   ok(F.classifyCurrentPeriodTransaction(fixtureTxs[7], plan).kind === 'bill'
       && F.classifyCurrentPeriodTransaction(fixtureTxs[8], plan).kind === 'card-payment'
       && F.classifyCurrentPeriodTransaction(fixtureTxs[9], plan).kind === 'transfer'

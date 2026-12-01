@@ -243,16 +243,18 @@ console.log('\n=== 1–8 Amazon / ownership ===');
       && daleCls.categoryId !== 'dale-guilt-free' && daleCls.needsConfirmation !== true,
     '5. incidental Dale-style provider label does not override Amazon + Travel Visa',
     JSON.stringify(daleCls));
-  ok(mbnaCls.needsConfirmation === true && mbnaCls.categoryId !== 'amanda-guilt-free'
+  // Owner (Dale, #821, 2026-11-30; #1760): a purchase the ledger files under Shopping with no owner evidence is the
+  // Shopping row, not Other. The checks below keep their point: no owner is guessed from the merchant or the card.
+  ok(mbnaCls.categoryId === 'shopping' && mbnaCls.categoryId !== 'amanda-guilt-free'
       && mbnaFlags.amazonMerchant === true && mbnaFlags.personalOwner == null,
     '6. Amazon + MBNA does not automatically become Amanda',
     JSON.stringify({ mbnaCls, mbnaFlags }));
-  ok(triangleCls.needsConfirmation === true && triangleCls.categoryId !== 'amanda-guilt-free'
+  ok(triangleCls.categoryId === 'shopping' && triangleCls.categoryId !== 'amanda-guilt-free'
       && triangleFlags.amazonMerchant === true,
     '7. Amazon + another card does not automatically become Amanda',
     JSON.stringify({ triangleCls, triangleFlags }));
-  ok(openaiCls.needsConfirmation === true && openaiCls.categoryId !== 'amanda-guilt-free'
-      && amazonianCls.needsConfirmation === true && amazonianCls.categoryId !== 'amanda-guilt-free',
+  ok(openaiCls.categoryId === 'shopping' && openaiCls.categoryId !== 'amanda-guilt-free'
+      && amazonianCls.categoryId === 'shopping' && amazonianCls.categoryId !== 'amanda-guilt-free',
     '8. unrelated software / Amazonia on Travel Visa do not become Amanda');
   ok(primeCls.kind === 'spend' && primeCls.categoryId === 'amanda-guilt-free'
       && primeCls.kind !== 'bill' && primeCls.needsConfirmation !== true,
@@ -270,9 +272,11 @@ console.log('\n=== 1–8 Amazon / ownership ===');
       && rowHas(amanda, 'tx-amazon-travel') && rowHas(amanda, 'tx-prime-travel')
       && !rowHas(other, 'tx-amazon-travel') && !rowHas(other, 'tx-prime-travel'),
     '2–3. Amazon + Travel Visa is in Amanda Spent once and not in Other');
-  ok(other && rowHas(other, 'tx-amazon-mbna') && rowHas(other, 'tx-amazon-triangle')
-      && rowHas(other, 'tx-openai-travel') && !rowHas(amanda, 'tx-amazon-mbna'),
-    'MBNA / Triangle Amazon and unrelated Travel Visa software remain outside Amanda');
+  const shoppingRow = budgetRow(active, 'shopping');
+  ok(shoppingRow && rowHas(shoppingRow, 'tx-amazon-mbna') && rowHas(shoppingRow, 'tx-amazon-triangle')
+      && rowHas(shoppingRow, 'tx-openai-travel') && !rowHas(amanda, 'tx-amazon-mbna')
+      && !rowHas(other, 'tx-amazon-mbna') && !rowHas(other, 'tx-openai-travel'),
+    'MBNA / Triangle Amazon and unrelated Travel Visa software are in the Shopping row (the ledger category), outside Amanda');
 }
 
 function otherGift() {
@@ -586,12 +590,14 @@ console.log('\n=== sanitized live-overlay Amazon + Travel Visa ===');
   ok(amanda && near(amanda.spent, AMANDA_AMAZON) && near(reconSum(amanda), AMANDA_AMAZON)
       && (amanda.recon || []).length === 2,
     'sanitized overlay Amazon + Prime on Travel Visa contribute once each to Amanda Spent');
+  const shopping = budgetRow(active, 'shopping');
   ok(other && !((other.recon || []).some(item => near(item.amount, AMAZON_TRAVEL)))
       && !((other.recon || []).some(item => near(item.amount, PRIME_TRAVEL)))
-      && (other.recon || []).some(item => near(item.amount, AMAZON_MBNA))
-      && (other.recon || []).some(item => near(item.amount, OPENAI_TRAVEL))
-      && (other.recon || []).some(item => near(item.amount, OTHER_GIFT)),
-    'sanitized overlay keeps MBNA Amazon, OpenAI, and Gift Shop in Other, not Travel Visa Amazon');
+      && (other.recon || []).some(item => near(item.amount, OTHER_GIFT))
+      && shopping && (shopping.recon || []).some(item => near(item.amount, AMAZON_MBNA))
+      && (shopping.recon || []).some(item => near(item.amount, OPENAI_TRAVEL))
+      && !((other.recon || []).some(item => near(item.amount, AMAZON_MBNA) || near(item.amount, OPENAI_TRAVEL))),
+    'sanitized overlay keeps MBNA Amazon and OpenAI in the Shopping row, Gift Shop in Other, not Travel Visa Amazon');
 }
 
 if (failures) {

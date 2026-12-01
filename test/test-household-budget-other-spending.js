@@ -140,7 +140,7 @@ const fixtureTxs = [
   },
   {
     id: 'tx-other-b', date: '2026-09-01', amount: OTHER_B, pending: false,
-    categoryLabel: 'Shopping', accountRole: 'household-cash',
+    categoryLabel: 'Hobbies', accountRole: 'household-cash',
   },
   {
     id: 'tx-card', date: '2026-08-28', amount: 500, pending: false,
@@ -196,7 +196,7 @@ console.log('\n=== 1. independent fixture membership, not the production residua
   ok(otherA.needsConfirmation === true && otherA.categoryId !== 'groceries',
     'unmapped Gifts is the incumbent residual, not a planned category');
   ok(otherB.needsConfirmation === true && otherB.kind !== 'spend',
-    'unlabeled Shopping is the incumbent residual, not guilt-free');
+    'an unmapped Hobbies category is the incumbent residual, not guilt-free');
   ok(card.kind === 'card-payment' && transfer.kind === 'transfer' && income.kind === 'income',
     'card payment, household transfer, and income are excluded kinds');
 }

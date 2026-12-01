@@ -9,7 +9,7 @@
     BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
     financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
+    householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -726,7 +726,8 @@
       if (typeof amount !== 'number' || !Number.isFinite(amount)) return false;
       cents += Math.round(amount * 100);
     }
-    return cents === Math.round(row.spent * 100);
+    // Spent also shows the purchases listed under alsoCounted (#1760); only the rest is in recon.
+    return cents === Math.round(householdRowSpent(row) * 100);
   }
   function publishReconMatchesSpent(result) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {

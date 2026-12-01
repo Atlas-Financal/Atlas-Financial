@@ -201,8 +201,9 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
     }
     if (n === 'shopping' && debit?.label === 'Shopping') {
       const owners = allocations(v, debit.id);
-      if (owners.length !== 1 || owners[0][0] !== 'other-spending' || owners[0][1] !== amount)
-        finding('shopping', 'shared Shopping allocation', [['other-spending', amount]], owners, n, 'figures');
+      // Owner (Dale, #821, 2026-11-30; #1760): the ledger's Shopping category is the Shopping row, not Other.
+      if (owners.length !== 1 || owners[0][0] !== 'shopping' || owners[0][1] !== amount)
+        finding('shopping', 'shared Shopping allocation', [['shopping', amount]], owners, n, 'figures');
     }
     if (
       n === 'near-minimum' &&
