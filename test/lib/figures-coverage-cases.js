@@ -284,11 +284,11 @@ test('page options mirror the Budget page call as an engine-input parity subset'
   // that builder and the page is pinned to call it.
   const planSrc = fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8');
   assert.match(planSrc, /Forecast\.recommend\(plan, asOf, Forecast\.budgetRecommendInputs\(d, \{/);
-  const { readForecastSource } = require('./engine-source');
-  const forecastSrc = readForecastSource();
+  // The Budget input adapters live in their own module (A3 step 6a).
+  const forecastSrc = fs.readFileSync(path.join(ROOT, 'public/forecast-budget-inputs.js'), 'utf8');
   const body = name => {
     const start = forecastSrc.indexOf('  function ' + name + '(');
-    assert.ok(start >= 0, name + ' is defined in forecast.js');
+    assert.ok(start >= 0, name + ' is defined in forecast-budget-inputs.js');
     const end = forecastSrc.indexOf('\n  }\n', start);
     assert.ok(end > start, name + ' body is delimited');
     return forecastSrc.slice(start, end);

@@ -162,9 +162,9 @@ ok(never(/unallocated\s*<=\s*0/, /unallocated\s*<\s*0/).length === 0,
   'the page no longer picks the verdict or the negative class from the remainder (no page script, classic or Stack)', never(/unallocated\s*<=\s*0/, /unallocated\s*<\s*0/).join(', ') || 'none');
 
 console.log('\n=== mutation: halving the window conversion now fails ===');
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
-const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
+const FORECAST_SRC = sourceText(readForecastEngineSource());
 const FROM = '    const monthsInWindow = windowDays / (365.25 / 12);';
 const TO = '    const monthsInWindow = windowDays / (365.25 / 12) / 2;';
 ok(FORECAST_SRC.split(FROM).length - 1 === 1,

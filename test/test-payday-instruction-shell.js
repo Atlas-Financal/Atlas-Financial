@@ -236,6 +236,31 @@ const shell = (allocOverrides, scheduleOverrides, period = currentPeriod) =>
     // Forecast publication, never derived inside the shell.
     scheduleOverrides === null ? null : scheduleFixture(scheduleOverrides));
 
+check('scheduled-only payday uses the qualified active period and dates earlier cash', () => {
+  const render = (period, cashDate = '2026-09-24') => {
+    const advice = adviceFixture({ asOf: cashDate, obligations: { wanted: 0, shortfall: 75 } });
+    advice.currentPeriodAction = { scheduledActionsOnly: true, periodStart: currentPeriod.start, periodEnd: currentPeriod.end };
+    advice.payPeriodViews = [period];
+    return f.paydayInstructionShellHtml(advice, null, null, null, { onlyMoneyAndBills: true });
+  };
+  const qualified = { ...currentPeriod, remainingBills: 90, periodBillLoadTrust: 'calculated' };
+  const html = render(qualified);
+  assert.match(html, /\$90\.00/);
+  assert.match(html, /Funding is unconfirmed/i);
+  assert.match(html, /\$5,000\.00 as of 2026-09-24/);
+  assert.doesNotMatch(html, /Shortfall/);
+  const estimatedHtml = render({ ...qualified, periodBillLoadTrust: 'estimated' });
+  assert.match(estimatedHtml, /\$90\.00 \(not confirmed\)/);
+  assert.doesNotMatch(estimatedHtml, /estimated/i);
+  for (const override of [{ remainingBills: null }, { periodBillLoadTrust: 'unavailable' },
+    { start: '2026-09-11' }, { timelineRole: 'next' }]) {
+    const withheld = render({ ...qualified, ...override });
+    assert.match(withheld, /Bills & required minimums: unavailable/);
+    assert.doesNotMatch(withheld, /\$0\.00|\$90\.00|Shortfall/);
+  }
+  assert.match(render(qualified, null), /Money available: unavailable/);
+});
+
 check('B1: normal payday renders every block with exact Forecast figures', () => {
   const html = shell();
   assert.match(html, /data-payday-instruction-shell="2026-09-25"/);

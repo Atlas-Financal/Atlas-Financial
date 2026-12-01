@@ -13,16 +13,18 @@ const read = fs.readFileSync;
 const dataPath = path.join(root, 'data.json');
 const periodsPath = path.join(assets, 'periods.json');
 const identityPath = path.join(root, 'docs', 'connectivity', 'transaction-identity.json');
+let identityRules = { schema: 'atlas-provider-transaction-identity/v1', rules: [], billPaymentPayees: [] };
 fs.readFileSync = function (file, ...args) {
   const resolved = typeof file === 'string' ? path.resolve(file) : file;
   if (resolved === dataPath) throw new Error('This test uses invented observations only');
   if (resolved === periodsPath) return '{"monthly":[]}';
-  if (resolved === identityPath) return '{"schema":"atlas-provider-transaction-identity/v1","rules":[],"billPaymentPayees":[]}';
+  if (resolved === identityPath) return JSON.stringify(identityRules);
   return read.call(this, file, ...args);
 };
 
 const Live = require('../scripts/live-plan');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
+const rollover = require('./ledger-simulator/payday-previous-day-budget');
 const server = read(path.join(root, 'server.js'), 'utf8');
 assert.match(server, /const budgetHtml = fs\.readFileSync\(path\.join\(__dirname, 'public', 'index\.html'\), 'utf8'\)\s*\.replace\('Running build unavailable', RunningBuild\.label\(__dirname, runningBuildSha\)\);/);
 assert.match(server, /app\.get\(\['\/', '\/index\.html'\], \(_req, res\) => res\.type\('html'\)\.end\(budgetHtml\)\);/);
@@ -138,6 +140,28 @@ const amounts = async evidence => {
     const zero = await openBudget(browser, scenario(0, 0, 0), 1280);
     assert.deepEqual(await amounts(zero.evidence), { available: 'Unavailable', requirement: '$0.00', warning: [] });
     await zero.page.close();
+
+    // The last day's bill is already paid. Payday adds one different unpaid bill.
+    identityRules = rollover.IDENTITY_RULES;
+    for (const [requestDay, evidenceDay, expected] of [
+      [rollover.YESTERDAY, rollover.YESTERDAY, '$0.00'],
+      [rollover.PAYDAY, rollover.YESTERDAY, '$90.00'],
+      [rollover.PAYDAY, rollover.PAYDAY, '$90.00'],
+    ]) {
+      const payload = rollover.bankReading({ requestDay, evidenceDay, utilityPosted: true });
+      const { data, observation } = await rollover.serve(payload);
+      assert.equal(observation.qualified, true);
+      const { page, evidence } = await openBudget(browser, { data, asOf: requestDay }, 1280);
+      const { available, requirement, warning } = await amounts(evidence);
+      assert.equal(requirement, expected, `Budget on ${requestDay} with balances from ${evidenceDay}`);
+      assert.deepEqual(warning, []);
+      if (requestDay !== evidenceDay) {
+        assert.match(available, /\$1,305\.00 as of August 27/);
+        const bill = evidence.locator('[data-payday-breakdown="Bills & required minimums"]');
+        assert.match(await bill.textContent(), /Funding is unconfirmed/i);
+      }
+      await page.close();
+    }
   } finally {
     await browser.close();
     fs.readFileSync = read;

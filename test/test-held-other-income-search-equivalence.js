@@ -34,7 +34,7 @@
 // shown to save nothing on those worlds (the first head of this change did
 // exactly that, and its pin was green only because no world carried a walk).
 // Nothing is printed except counts and case labels.
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource, compileForecastEngineSource } = require('./lib/engine-source');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const Module = require('node:module');
@@ -42,7 +42,7 @@ const World = require('./fixtures/held-other-income-search-world');
 
 const ROOT = path.join(__dirname, '..');
 const FILE = path.join(ROOT, 'public', 'forecast.js');
-const SOURCE = readForecastSource(FILE);
+const SOURCE = readForecastEngineSource();
 
 const HOLDER = 'const holder = reuse && reuse.plan === plan && Array.isArray(reuse.entries) ? reuse : null;';
 const HIT = 'if (entry.start === start && heldOtherIncomeInputsMatch(entry.opts, given)) return new Set(entry.keys);';
@@ -58,11 +58,7 @@ const SEARCH_MEMO = '      let result = checked.get(cents);';
 const SEARCH_GUESS = '    if (guess != null && guess >= loC && guess < hiC && fits(guess)) {';
 
 function compile(source) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(source, FILE);
-  return mod.exports;
+  return compileForecastEngineSource(source, module, FILE);
 }
 const count = name => 'globalThis.__atlasHeldProof.' + name + ' += 1;';
 function once(needle) {
