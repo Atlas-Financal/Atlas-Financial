@@ -2056,16 +2056,25 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
   // The observer proved the cohort's date but still needs semantic instants
   // to prove that the balances belong to the same reading.
   const incoherent = { day, instant: null };
+  // #1863: judge every timed instant on this day first. Two known instants more
+  // than the approved span apart prove a straddle whatever the other balances
+  // carry, so a date-only or missing sibling cannot mask it.
   let earliest = Infinity;
   let latest = -Infinity;
+  let untimed = false;
   for (const value of instants) {
-    if (typeof value !== 'string' || !value.includes('T') || Forecast.financialDate(value) !== day) return incoherent;
-    const at = Date.parse(value);
-    if (!Number.isFinite(at)) return incoherent;
+    const at = typeof value === 'string' && value.includes('T') && Forecast.financialDate(value) === day
+      ? Date.parse(value) : NaN;
+    if (!Number.isFinite(at)) { untimed = true; continue; }
     earliest = Math.min(earliest, at);
     latest = Math.max(latest, at);
   }
-  if (seen.size !== required.size || latest - earliest > REQUIRED_CASH_READ_SPAN_MS) return incoherent;
+  // Provably more than the approved span apart: not one reading, for every
+  // caller. Distinguished from a cohort whose reading time is merely unproven
+  // (no instant), which only the page withholds (below).
+  // Only the request day's cohort is the #1863 case; an earlier day keeps its incumbent dated-view answer.
+  if (latest - earliest > REQUIRED_CASH_READ_SPAN_MS && day === requestDay) return { day, instant: null, spanExceeded: true };
+  if (untimed || latest - earliest > REQUIRED_CASH_READ_SPAN_MS || seen.size !== required.size) return incoherent;
   return { day, instant: new Date(latest).toISOString() };
 }
 
@@ -2206,9 +2215,12 @@ function judgeReading(canonical, payload, accountMap, report,
   const cashEvidence = requiredCashEvidence(canonical, report, payload, accountMap);
   const refuse = (error, extra) => ({ report, cashEvidence, error,
     data: failedOverlay(canonical, error && error.message ? error.message : 'overlay-failed', { report, ...extra }) });
-  // The page withholds a same-day cohort whose balances share no coherent reading time. That check stays the
-  // page's own (other callers keep their incumbent answer for it); it is not part of the previous-day rule.
-  if (cashEvidence?.unprovedAtAcquisition ||
+  // #1863: a same-day cohort whose required balances were provably read more than the approved
+  // span apart (spanExceeded: two timed balances on the request day too far apart, whatever the siblings carry) is not one reading
+  // for any caller — the page, the observation proof and settlement alike. A cohort whose reading
+  // time is merely unproven (no timed instant) keeps the page-only withholding below: the other
+  // callers' incumbent answer for it is unchanged.
+  if (cashEvidence?.unprovedAtAcquisition || cashEvidence?.spanExceeded ||
       (withholdIncoherentSameDay && cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null))) {
     return refuse(new Error('stale-live-cash-evidence'), { withholdCashEvidence: true });
   }
