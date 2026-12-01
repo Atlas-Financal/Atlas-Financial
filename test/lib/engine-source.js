@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
-const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_RECOMMEND_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
+const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, FORECAST_TRAJECTORY_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
@@ -11,7 +11,9 @@ const PAGE_PUBLICATION_SOURCE = path.join(ROOT, 'public', PAGE_PUBLICATION_SCRIP
 const FORECAST_BILLS_SOURCE = path.join(ROOT, 'public', FORECAST_BILLS_SCRIPT);
 const FORECAST_SAVINGS_SOURCE = path.join(ROOT, 'public', FORECAST_SAVINGS_SCRIPT);
 const FORECAST_RECOMMEND_SOURCE = path.join(ROOT, 'public', FORECAST_RECOMMEND_SCRIPT);
+const FORECAST_PERIOD_WATERFALL_SOURCE = path.join(ROOT, 'public', FORECAST_PERIOD_WATERFALL_SCRIPT);
 const FORECAST_LEDGER_READING_SOURCE = path.join(ROOT, 'public', FORECAST_LEDGER_READING_SCRIPT);
+const FORECAST_TRAJECTORY_SOURCE = path.join(ROOT, 'public', FORECAST_TRAJECTORY_SCRIPT);
 const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js');
 const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
 const PROVIDER_OBSERVE_INCOME_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-income.js');
@@ -31,10 +33,16 @@ function readForecastRecommendSource() {
   return readEngineSource(FORECAST_RECOMMEND_SOURCE);
 }
 
-// The engine text for probes that search or mutate recommend() and the plan-status group together with public/forecast.js:
-// the recommend module, the split marker, then forecast.js. runForecastSource (engine-scripts.js) splits it back.
+// The pay-period waterfall module's text (A3 step 6d).
+function readForecastPeriodWaterfallSource() {
+  return readEngineSource(FORECAST_PERIOD_WATERFALL_SOURCE);
+}
+
+// The engine text for probes that search or mutate recommend(), the plan-status group or the pay-period waterfall together
+// with public/forecast.js: the waterfall module, the split marker, the recommend module, the marker, then forecast.js.
+// runForecastSource (engine-scripts.js) and compileForecastEngineSource split it back.
 function readForecastEngineSource() {
-  return readForecastRecommendSource() + ENGINE_SPLIT + readForecastSource();
+  return readForecastPeriodWaterfallSource() + ENGINE_SPLIT + readForecastRecommendSource() + ENGINE_SPLIT + readForecastSource();
 }
 
 function readForecastPagePublicationSource(file = PAGE_PUBLICATION_SOURCE) {
@@ -66,6 +74,25 @@ function readForecastLedgerReadingFunction(name) {
 
 function readForecastWithLedgerReading() {
   return readForecastSource() + '\n' + readForecastLedgerReadingSource();
+}
+
+// A3 step 6e: baselineTrajectory, prepareBaselineTrajectoryWalk and projectDebts moved out of forecast.js. A source check that
+// names one of them reads the new module's text: the whole module, one function by name, or forecast.js with it appended.
+function readForecastTrajectorySource() {
+  return readEngineSource(FORECAST_TRAJECTORY_SOURCE);
+}
+
+function readForecastTrajectoryFunction(name) {
+  const source = readForecastTrajectorySource();
+  const start = source.indexOf('\n  function ' + name + '(');
+  if (start < 0) throw new Error('forecast-trajectory.js has no function ' + name);
+  // A top-level function of the factory closes on its own line at two-space indent.
+  const end = source.indexOf('\n  }\n', start);
+  return source.slice(start + 1, end + 4);
+}
+
+function readForecastWithTrajectory() {
+  return readForecastSource() + '\n' + readForecastTrajectorySource();
 }
 
 function readForecastPageProbe() {
@@ -103,19 +130,21 @@ function compileForecastProbeModule(source, filename, parent) {
   return probe.exports;
 }
 
-// Compile engine text from readForecastEngineSource() (possibly patched in either half) as CommonJS modules: the recommend
-// half is compiled on its own and handed to forecast.js through its require, so a patch in either half takes effect.
-// Text without the split marker is public/forecast.js alone.
+// Compile engine text from readForecastEngineSource() (possibly patched in any piece) as CommonJS modules: the waterfall and
+// recommend pieces are compiled on their own and handed to forecast.js through its require, so a patch in any piece takes
+// effect. Text with one marker is recommend then forecast.js; text without a marker is public/forecast.js alone.
 function compileForecastEngineSource(source, parent, filename = FORECAST_SOURCE) {
-  const at = source.indexOf(ENGINE_SPLIT);
+  const parts = source.split(ENGINE_SPLIT);
   const forecast = new Module(filename, parent);
   forecast.filename = filename;
   forecast.paths = Module._nodeModulePaths(path.dirname(filename));
-  if (at >= 0) {
-    const recommend = compileForecastProbeModule(source.slice(0, at), FORECAST_RECOMMEND_SOURCE, parent);
+  if (parts.length > 1) {
+    const patched = {};
+    if (parts.length === 3) patched['./forecast-period-waterfall'] = compileForecastProbeModule(parts[0], FORECAST_PERIOD_WATERFALL_SOURCE, parent);
+    patched['./forecast-recommend'] = compileForecastProbeModule(parts[parts.length - 2], FORECAST_RECOMMEND_SOURCE, parent);
     const shippedRequire = forecast.require.bind(forecast);
-    forecast.require = id => id === './forecast-recommend' ? recommend : shippedRequire(id);
-    source = source.slice(at + ENGINE_SPLIT.length);
+    forecast.require = id => (id in patched ? patched[id] : shippedRequire(id));
+    source = parts[parts.length - 1];
   }
   forecast._compile(source, filename);
   return forecast.exports;
@@ -153,7 +182,8 @@ function readProviderObserveSources() {
 }
 
 module.exports = {
-  readForecastSource, readForecastRecommendSource, readForecastEngineSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
+  readForecastTrajectorySource, readForecastTrajectoryFunction, readForecastWithTrajectory,
+  readForecastSource, readForecastRecommendSource, readForecastPeriodWaterfallSource, readForecastEngineSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
   readForecastLedgerReadingSource, readForecastLedgerReadingFunction, readForecastWithLedgerReading,
   readForecastPageProbe, replaceForecastPageProbeSource,
   exposeForecastPageProbe, compileForecastPageProbe, compileForecastEngineSource, readProviderObserveSource, readProviderObserveSources,

@@ -141,8 +141,8 @@ eq(F.expandEvents(p, '2026-10-08', '2026-10-08')[0].dateConfidence, 'confirmed',
     }] },
     extraDebt: { allocated: 0 },
   });
-  eq(/Oct 7 · estimated/.test(debtHtml) && /\$91\.23/.test(debtHtml), true,
-    'required-debt date keeps estimated indication while the amount stays confirmed');
+  eq(/Oct 7 · not confirmed/.test(debtHtml) && /\$91\.23/.test(debtHtml), true,
+    'required-debt date keeps a not-confirmed indication while the amount stays confirmed');
 }
 const duplicate = structuredClone(p);
 duplicate.obligations[0].statementOccurrences.push({ ...duplicate.obligations[0].statementOccurrences[0] });
