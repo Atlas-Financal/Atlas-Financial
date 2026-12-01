@@ -127,7 +127,7 @@
     };
     const spendHtml = (spend, funding) => {
       const remainingHtml = funding ? row('Remaining', num(funding.remaining.amount) ? txMoney(funding.remaining.amount) : '—') : '';
-      if (spend?.status === 'withheld') return plain('Tagged spending: Withheld') + (remainingHtml ? '<dl>' + remainingHtml + '</dl>' : '');
+      if (spend?.status === 'withheld') return `<dl><div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`;
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;

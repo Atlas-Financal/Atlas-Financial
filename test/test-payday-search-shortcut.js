@@ -18,7 +18,7 @@
  *
  * Invented inputs only. `node test/test-payday-search-shortcut.js`
  */
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
 const Snap = require('../scripts/figures-snapshot.js');
 
@@ -28,7 +28,7 @@ const ok = (cond, label, detail = '') => {
   if (!cond) { failures++; console.log(`  FAIL  ${label}${detail !== '' ? ' — ' + detail : ''}`); }
 };
 
-const SOURCE = readForecastSource();
+const SOURCE = readForecastEngineSource();
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
@@ -44,7 +44,7 @@ function load({ reference }) {
     + '  function maxFeasiblePaydayRemovalInner(plan, asOf, masterOpts, loBound, hiBound, extraDisabled) {', 'wrapper');
   text = replaceOnce(text, '  function protectedPlanCheck(plan, asOf, opts) {',
     '  function protectedPlanCheck(plan, asOf, opts) { __probe.n++;', 'probe counter');
-  text = replaceOnce(text, '  const Forecast = {', '  const Forecast = { __paydayPlanCheck: paydayPlanCheck,', 'export');
+  text = replaceOnce(text, '  const Forecast = {', '  const Forecast = { get __paydayPlanCheck() { return registry.lookup.paydayPlanCheck; },', 'export');
   if (reference) {
     text = replaceOnce(text, '      let result = checked.get(cents);', '      let result;', 'memo off');
     text = replaceOnce(text, '    if (guess != null && guess >= loC && guess < hiC && fits(guess)) {',

@@ -35,13 +35,15 @@ console.log('=== a stale card balance ===');
   const walk = F.projectDebts(plan, ds, AS_OF, { debtHorizonDays: 30 });
   ok(walk.trust === 'estimated', 'Forecast marks the debt walk estimated');
   const text = note(walk.staleBalances, ds);
-  ok(text === 'estimate — Invented card balance as of September 10, before this statement cycle',
+  ok(text === 'Not confirmed — Invented card balance as of September 10, before this statement cycle',
     'the note names the card, its balance date and the reason', text);
+  ok(!/estimate/i.test(text), 'the note carries no estimate wording', text);
   const util = F.utilisation(ds, [], plan);
   ok(note(utilRows(util), ds) === text, 'credit left reads the same note from utilisation');
   const tile = heroTile({}, null, walk.marks[0], text);
-  ok(tile && / · estimate — Invented card balance as of /.test(tile.note) && /credit left everywhere/.test(tile.note),
-    'the Consumer debt tile keeps its figure note and adds the estimate note', tile && tile.note);
+  ok(tile && / · Not confirmed — Invented card balance as of /.test(tile.note) && /credit left everywhere/.test(tile.note),
+    'the Consumer debt tile keeps its figure note and adds the not-confirmed note', tile && tile.note);
+  ok(tile && !/estimate/i.test(tile.note), 'the Consumer debt tile carries no estimate wording', tile && tile.note);
 }
 
 console.log('\n=== a current card balance ===');

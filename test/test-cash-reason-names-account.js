@@ -21,12 +21,17 @@ vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', con
 for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
 
 const SENTENCE = 'This chequing balance is not current for the proposal date.';
-// The acceptance fixture's chequing balances are not dated to the proposal day, so both
-// accounts publish a stale reason: exactly the repeated-sentence case.
-function sheet() {
+// Both chequing rows carry the opening's date, not the proposal day's, so both accounts publish a stale
+// reason: exactly the repeated-sentence case. The acceptance world's balances have not moved since the
+// opening, so today's reading now dates them (#1769); the rows are put back to the opening's date here, the
+// state a balance no reading has confirmed is in.
+function sheet(unconfirmed = true) {
   const w = H.baseWorld();
   const { data, error } = H.dataOf(w); assert.equal(error, null);
   const o = data.liveOverlay;
+  if (unconfirmed) for (const row of data.plan.startingCash.breakdown) {
+    if (['chequing-a', 'chequing-b'].includes(row.id)) row.evidenceDate = o.historicalOpeningAsOf;
+  }
   const advice = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: o.currentPeriodActuals,
     operatingPlan: o.operatingPlan, observedCash: o.observedCash });
   const current = advice.payPeriodViews.find(p => p.timelineRole === 'current');
@@ -34,6 +39,10 @@ function sheet() {
   return { advice, failures: (current.fromTodayFunding.evidenceFailures || []), html: vm.runInContext('budgetTodayCashCardHtml(ctx)', context) };
 }
 
+// #1769, stated by hand: an unchanged chequing balance is dated by today's reading, so the acceptance world as served
+// (no row put back) publishes no stale reason at all.
+assert.equal(sheet(false).failures.filter(f => f.code === 'cash-account-stale').length, 0,
+  '#1769: a chequing balance today’s reading confirms unchanged publishes no stale reason');
 const both = sheet();
 const stale = both.failures.filter(f => f.code === 'cash-account-stale');
 assert.equal(stale.length, 2, 'control: Forecast publishes one stale reason per chequing account');

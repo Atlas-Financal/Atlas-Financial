@@ -65,6 +65,21 @@ function classicTrust(html) {
   };
 }
 
+function checkCardBalance(data, active, pageTrust, asOf, pendingUnknown = false) {
+  const { buildPacket } = require('../../scripts/assistant-packet');
+  const id = 'travelvisa';
+  const credit = active.stackSummary.credit.lines.find(line => line.id === id).balance;
+  const packet = buildPacket({ data, periods: { monthly: [] }, questionsMarkdown: '', env: {}, now: CLOCK });
+  const facility = packet.current.debts.facilities.find(line => line.id === id);
+  assert.equal(credit.amount, 2000);
+  assert.equal(credit.trust, pageTrust);
+  assert.equal(credit.asOf, asOf);
+  assert.equal(facility.posted, credit.amount);
+  assert.equal(facility.available, pendingUnknown ? null : 3000);
+  assert.equal(facility.trust, pendingUnknown ? 'unknown' : credit.trust, 'the packet respects Credit and unknown pending');
+  assert.equal(facility.balanceAsOf, credit.asOf, 'the posted balance carries the date published by Credit');
+}
+
 async function proveDatedSavingsStillVisible() {
   const data = savingsFixture('backed-ready');
   const retained = { ...data, liveOverlay: { retainedRefresh: {
@@ -89,6 +104,7 @@ async function proveEarlyEmployerPicture() {
   const savedClock = Date.now;
   const mock = await provider({ accountId: 731001 });
   const canonical = Fixture.canonical();
+  canonical.debts.find(debt => debt.id === 'travelvisa').evidenceDate = Fixture.AS_OF;
   canonical.plan.income = canonical.plan.income.filter(row => row.id === 'payroll');
   Date.now = () => Date.parse(CLOCK);
   const env = { ...environment(mock.base), ATLAS_INVENTED_EARLY_EMPLOYER: '1',
@@ -130,6 +146,7 @@ async function proveEarlyEmployerPicture() {
     assert.equal(coldView.active.stackSummary.income.total.trust, 'unavailable');
     assert.match(coldView.classic, /data-budget-surface="unavailable"/);
 
+    let replayed;
     for (const options of [{ forceRefresh: true }, { preferObservation: true }]) {
       const providerReads = mock.calls.length;
       const held = await seeded.serve(canonical, env, options);
@@ -139,6 +156,7 @@ async function proveEarlyEmployerPicture() {
       assert.deepEqual(held.plan, prior.plan, 'the new deposit never reaches the held plan');
       assert.deepEqual(held.liveOverlay.currentPeriodActuals, prior.liveOverlay.currentPeriodActuals);
       const view = await render(held);
+      if (options.preferObservation) replayed = { data: held, active: view.active };
       assert.equal(view.active.stackSummary.income.total.amount, 2600);
       assert.equal(view.active.stackSummary.surplus.amount, shown.active.stackSummary.surplus.amount);
       assert.equal(view.active.stackSummary.income.total.trust, 'estimated', '#1713 retained income is at most estimated');
@@ -162,6 +180,22 @@ async function proveEarlyEmployerPicture() {
     assert.equal(recoveredView.active.stackSummary.income.total.trust, 'calculated');
     assert.deepEqual(classicTrust(recoveredView.classic), clearTrust);
     await proveDatedSavingsStillVisible();
+
+    // Loading the packet adds modules to the refresh controller's runtime identity.
+    // Read the saved outputs after the controller has finished its replay and recovery.
+    checkCardBalance(replayed.data, replayed.active, 'estimated', Fixture.AS_OF);
+    checkCardBalance(prior, shown.active, 'calculated', Fixture.AS_OF);
+
+    const undated = structuredClone(prior);
+    delete undated.debts.find(debt => debt.id === 'travelvisa').evidenceDate;
+    const undatedView = await render(undated);
+    checkCardBalance(undated, undatedView.active, 'estimated', null);
+    assert.ok(undatedView.active.stackSummary.credit.lines.find(line => line.id === 'travelvisa')
+      .balance.reasons.includes('balance-date-unavailable'));
+
+    const unknown = structuredClone(prior);
+    unknown.debts.find(debt => debt.id === 'travelvisa').pendingUnknown = true;
+    checkCardBalance(unknown, (await render(unknown)).active, 'calculated', Fixture.AS_OF, true);
   } finally {
     Date.now = savedClock;
     if (savedRefresh) require.cache[refreshPath] = savedRefresh;

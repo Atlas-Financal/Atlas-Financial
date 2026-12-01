@@ -148,8 +148,8 @@ function onceIncome(id, date, amount) {
   };
 }
 
-const { readForecastSource } = require('./lib/engine-source');
-const src = sourceText(readForecastSource());
+const { readForecastWithTrajectory } = require('./lib/engine-source');
+const src = sourceText(readForecastWithTrajectory());
 const helperStart = src.indexOf('function additionalCashRequiredFromWalkMin(');
 const helperEnd = src.indexOf('function simulate(', helperStart);
 const helperSrc = helperStart >= 0 && helperEnd > helperStart

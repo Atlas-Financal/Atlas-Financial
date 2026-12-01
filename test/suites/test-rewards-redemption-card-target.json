@@ -1,0 +1,1 @@
+["a posted TD rewards redemption stays out of the card's Spent and Paid, so it neither hides spending nor drops the repayment target to the minimum; a pending or unflagged credit still withholds (observer through Forecast, hand ledger, #1839)"]

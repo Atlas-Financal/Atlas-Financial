@@ -83,6 +83,26 @@ async function proveBudgetFigureDescriptors({ served = false } = {}) {
       assert.equal(await dialog.locator('dt').filter({ hasText: /^Spent$/ }).locator('..').locator('dd').innerText(), expected);
       assert.doesNotMatch(await root.innerText(), DESCRIPTOR);
       assert.doesNotMatch(await dialog.innerText(), DESCRIPTOR);
+      // innerText omits hidden mounts and closed details. Check text nodes and
+      // readable attributes throughout the real document; leave machine data-* alone.
+      const misplaced = await browser.page.evaluate(() => {
+        const words = /\b(?:estimated|calculated)\b/i;
+        const body = document.body;
+        const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        const matches = [];
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (!node.parentElement?.closest('script,style') && words.test(node.textContent)) matches.push(node.textContent.trim());
+        }
+        for (const el of body.querySelectorAll('[title],[aria-label],[aria-description],[aria-valuetext],[alt],[placeholder]')) {
+          for (const name of ['title', 'aria-label', 'aria-description', 'aria-valuetext', 'alt', 'placeholder']) {
+            const value = el.getAttribute(name);
+            if (value && words.test(value)) matches.push(name + ': ' + value);
+          }
+        }
+        return matches;
+      });
+      assert.deepEqual(misplaced, [], 'the whole document has no trust words in hidden text or accessible labels');
       assert.deepEqual(browser.errors, []);
     } finally {
       await browser.close();

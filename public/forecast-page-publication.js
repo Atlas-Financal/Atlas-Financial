@@ -1,6 +1,8 @@
 'use strict';
 /* Forecast page publications, using the shared helpers supplied by Forecast. */
 (function (root, factory) {
+  // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
+  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({

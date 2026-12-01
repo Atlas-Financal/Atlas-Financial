@@ -11,8 +11,8 @@
  * canonical opening. Posted refresh remains a B81 preview/approve write,
  * not a new cutover — proved by the existing test-b81-refresh.js suite.
  */
-const { readForecastSource } = require('./lib/engine-source');
-const { runForecastSource } = require('./lib/engine-scripts');
+const { readForecastSource, readForecastTrajectorySource } = require('./lib/engine-source');
+const { runForecastSource, runForecastTrajectorySource } = require('./lib/engine-scripts');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -520,14 +520,14 @@ console.log('\n=== mutation: window-only once outflows recreate the defect ===')
 
 console.log('\n=== mutation: debt walk that ignores dates before start recreates the blocker ===');
 {
-  const src = sourceText(readForecastSource());
+  const src = sourceText(readForecastTrajectorySource());
   const from = '      const applyOn = e.omittedRepayment && e.date < start ? start : cashWalkDate(e, start);';
   const to = '      const applyOn = e.date;';
   ok(src.split(from).length - 1 === 1,
     'the projectDebts cashWalkDate grouping appears once, so the mutation is aimed');
   const sandbox = { module: { exports: {} } };
   try {
-    runForecastSource(src.replace(from, to), sandbox, { filename: 'forecast-debt-mutant.js' });
+    runForecastTrajectorySource(src.replace(from, to), sandbox, { filename: 'forecast-debt-mutant.js' });
   } catch (err) {
     ok(false, 'debt-walk mutant engine loads', err.message);
   }

@@ -357,6 +357,30 @@ function trip() {
   assert.match(refundHtml, /Posted refund evidence/);
   assert.doesNotMatch(refundHtml, /Paid on|payment date/i, 'evidence display never shows a payment date');
 }
+{
+  // #1915: a tagged purchase already attached to the item (known tagged
+  // tally) never shows an identification message in the item's purchase
+  // list; it shows its payee name and date. The anchor references are
+  // removed so the foundation link target is unresolved while the tagged
+  // tally still counts the purchase.
+  const x = fixture();
+  x.map.savingsLinks.links = [link('tag')];
+  x.plan.savingsEarmarks.pools[0].goalRefs = [];
+  x.plan.savingsEarmarks.history[0].pools[0].allocations = [];
+  const packet = observe(x);
+  const a = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
+  const pub = F.savingsFundingPublication(a.savingsFunding, { asOf: x.asOf, advice: a });
+  const row = pub.rows.find(r => r.savingsLinks);
+  assert.equal(row.commitmentCost.taggedSpend.status, 'known', 'the tagged purchase is attached to the item');
+  assert.deepEqual(row.commitmentCost.taggedSpend.recon.map(r => r.id), ['tx-1']);
+  renderer.useTransactions(packet.transactions.map(t => ({ id: t.id,
+    label: t.displayedPayee || t.originalMerchant, amount: t.amount })));
+  const html = renderer.html(pub, { asOf: x.asOf, advice: a });
+  const purchase = html.match(/<li data-savings-unresolved-transaction="tx-1">([^<]*)<\/li>/);
+  assert(purchase, 'the attached purchase is listed');
+  assert.equal(purchase[1], '2026-10-03 · Invented merchant · $12.34', 'payee name and date, no identification message');
+  assert.doesNotMatch(purchase[1], /could not be identified|Unresolved/i);
+}
 
 // ------------------------------------------- settlementRowRelief adapter parity
 // The incumbent settlementRowRelief is loaded from a git blob of main before

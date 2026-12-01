@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { observation, replay } = require('./replay');
 const { inspect, checks } = require('./oracle');
+const { proveScheduledPaymentEvidence } = require('./test-payment-evidence');
 const { build } = require('./habits');
 const { date, providerId, world } = require('./household');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -279,6 +280,7 @@ async function workedControls() {
   );
   assert.equal(hit.size, checks.length);
   await creditReadingDateControl();
+  await proveScheduledPaymentEvidence();
   return {
     invariants: [...hit],
     priorQualified: true,
