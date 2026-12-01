@@ -249,7 +249,9 @@ check('scheduled-only payday uses the qualified active period and dates earlier 
   assert.match(html, /Funding is unconfirmed/i);
   assert.match(html, /\$5,000\.00 as of 2026-09-24/);
   assert.doesNotMatch(html, /Shortfall/);
-  assert.match(render({ ...qualified, periodBillLoadTrust: 'estimated' }), /\$90\.00 \(estimated\)/);
+  const estimatedHtml = render({ ...qualified, periodBillLoadTrust: 'estimated' });
+  assert.match(estimatedHtml, /\$90\.00 \(not confirmed\)/);
+  assert.doesNotMatch(estimatedHtml, /estimated/i);
   for (const override of [{ remainingBills: null }, { periodBillLoadTrust: 'unavailable' },
     { start: '2026-09-11' }, { timelineRole: 'next' }]) {
     const withheld = render({ ...qualified, ...override });
