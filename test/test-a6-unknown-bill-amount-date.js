@@ -25,6 +25,8 @@
  * `node test/test-a6-unknown-bill-amount-date.js`
  */
 const { readForecastSource } = require('./lib/engine-source');
+const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
+const { sourceText } = require('./test-source-text');
 const path = require('path');
 const F = require('../public/forecast.js');
 
@@ -312,9 +314,9 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
   // a provider price cutover (#1583) are each ignored on an undated bill).
   // The schedule-only sites are named by enclosing function and each is
   // checked for that schedule guard, so a new unguarded site fails here.
-  // Each shipped engine file is scanned on its own (the waterfall functions moved out of forecast.js in A3 step 6d).
-  const engineFiles = [['forecast.js', readForecastSource().split('\n')],
-    ['forecast-period-waterfall.js', require('./lib/engine-source').readForecastPeriodWaterfallSource().split('\n')]];
+  const engineFiles = ENGINE_SCRIPTS.map(name => ({
+    name, lines: sourceText(readForecastSource(path.join(__dirname, '..', 'public', name))).split('\n'),
+  }));
   const SCHEDULE_ONLY = {
     billScheduleBlocksNormalization: /if \(!billHasAmountSchedule\(bill\)\) return false;/,
     firstEligibleYearlyCardPaidOccurrence: /if \(billPricedPerOccurrence\(bill\)\) \{/,
@@ -326,27 +328,46 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
     || (SCHEDULE_ONLY[enclosing(lines, i)] && window(lines, i, 12).some(l => SCHEDULE_ONLY[enclosing(lines, i)].test(l)));
   const sites = lines => lines.map((l, i) => [l, i])
     .filter(([l]) => /\b(?:outflowDates|occurrences)\((?:b|bill)\s*,/.test(l));
-  const found = engineFiles.flatMap(([name, lines]) => sites(lines).map(site => [...site, name, lines]));
-  const unguarded = found.filter(([, i, , lines]) => !guarded(lines, i)).map(([, i, name]) => name + ':' + (i + 1));
-  ok(found.length >= 12, `the guard sees the plan-bill expander call sites (${found.length})`);
+  const inspect = ({ name, lines }) => sites(lines).map(([, index]) => ({
+    name, line: index + 1, owner: enclosing(lines, index), guarded: guarded(lines, index),
+  }));
+  const found = engineFiles.flatMap(inspect);
+  const unguarded = found.filter(site => !site.guarded).map(site => site.name + ':' + site.line);
+  ok(found.length >= 13, `the guard sees the plan-bill expander call sites (${found.length})`);
   ok(unguarded.length === 0, 'every plan-bill expander call site is behind billNeedsDate or a billHasAmountSchedule / billPricedPerOccurrence true branch', unguarded.join(', '));
+  const waterfalls = found.filter(site => site.owner === 'calendarPeriodWaterfalls' && site.name === 'forecast-period-waterfall.js');
+  ok(waterfalls.length >= 2, 'both waterfall expander sites are inspected in their owning module');
+
+  const savings = engineFiles.find(file => file.name === 'forecast-savings.js');
+  const savingsSite = found.filter(site => site.name === savings.name && site.owner === 'savingsDailyFunding');
+  const predicate = 'some(b => billPricedPerOccurrence(b)';
+  const mutated = savings.lines.map(line => line.replace(predicate, 'some(b => true'));
+  const rejected = inspect({ name: savings.name, lines: mutated }).filter(site => !site.guarded);
+  ok(savingsSite.length === 1 && savings.lines.filter(line => line.includes(predicate)).length === 1
+    && rejected.length === 1 && rejected[0].line === savingsSite[0].line,
+    'removing only the live savings date predicate rejects its expander site');
   // Negative controls: the checker rejects an unguarded call, and a schedule
   // guard does not excuse a call outside the three named functions.
   const bad = ['  function anyNewConsumer(plan) {', '    for (const b of plan.bills || []) {', '      for (const date of outflowDates(b, start, end)) {'];
   ok(sites(bad).length === 1 && !guarded(bad, 2), 'negative control: an unguarded call site is detected');
   const scheduleOnly = ['  function anyNewConsumer(plan) {', '    if (billHasAmountSchedule(b)) {', '      for (const date of outflowDates(b, start, end)) {'];
   ok(!guarded(scheduleOnly, 2), 'negative control: a schedule guard outside the named functions is not accepted');
-}
 
-console.log('=== one authority for the date state ===');
-{
-  const src = readForecastSource();
-  // The scan covers forecast.js and the waterfall module, the two files that can read a plan bill's date state.
-  const waterfallSrc = require('./lib/engine-source').readForecastPeriodWaterfallSource();
-  const start = src.indexOf('function billNeedsDate(bill)');
-  const end = src.indexOf('\n  }\n', start);
-  const outside = (src.slice(0, start) + src.slice(end) + '\n' + waterfallSrc).match(/\b(?:b|bill|item)\.needsDate\b/g) || [];
-  ok(start > 0 && outside.length === 0, 'no plan-bill needsDate read outside billNeedsDate', outside.join(', '));
+  console.log('=== one authority for the date state ===');
+  const dateAuthority = /^  function billNeedsDate\(bill\) \{[^]*?^  \}$/gm;
+  const facade = engineFiles.find(file => file.name === 'forecast.js').lines.join('\n');
+  ok((facade.match(dateAuthority) || []).length === 1, 'the billNeedsDate authority is present exactly once');
+  const directReads = ({ name, lines }) => {
+    const source = lines.join('\n');
+    const outside = name === 'forecast.js' ? source.replace(dateAuthority, match => match.replace(/[^\n]/g, ' ')) : source;
+    return outside.split('\n').flatMap((line, index) =>
+      /\b(?:b|bill|item)\.needsDate\b/.test(line) ? [name + ':' + (index + 1)] : []);
+  };
+  const outside = engineFiles.flatMap(directReads);
+  ok(outside.length === 0, 'no plan-bill needsDate read outside billNeedsDate', outside.join(', '));
+  const direct = directReads({ name: savings.name, lines: [...savings.lines, 'function invented(b) { return b.needsDate; }'] });
+  ok(direct.length === 1 && direct[0] === savings.name + ':' + (savings.lines.length + 1),
+    'a direct read in the savings module is detected at its source line');
 }
 
 console.log('=== shared bill/commitment input boundary and independent cash oracle ===');
