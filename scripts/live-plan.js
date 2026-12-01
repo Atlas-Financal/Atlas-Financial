@@ -693,8 +693,15 @@ function applyPendingOverlay(data, change) {
 // Today's observation found the card's pending exposure unknown (for
 // example a pending row with an unusable amount). The dated pending figure
 // is not carried forward as known, and unknown is never zero: the live plan
-// marks the exposure unknown instead.
-function markUnknownPending(data, report, liveAsOf) {
+// marks the exposure unknown instead, so known owed, headroom, over-limit and
+// the pay-down order keep their withheld answer.
+// OD-045 (#1727 item 1; lead ruling 7278152521): the last known pending is
+// still the last reading. When the dated opening knew it and nothing current
+// contradicts it (today's posted balance equals the opening's to the cent, so
+// nothing has posted since), the card also carries pendingCarriedAsOf, the
+// opening's date. Forecast reads that date only for the consumer-debt series,
+// estimated, and the page shows the date.
+function markUnknownPending(data, report, liveAsOf, opening, openingAsOf) {
   const marked = [];
   for (const row of reconRows(report)) {
     if (!row || row.fact !== 'pending' || row.unknown !== true) continue;
@@ -706,9 +713,26 @@ function markUnknownPending(data, report, liveAsOf) {
     if (!debt || debt.secured !== false || !hasPendingState(debt)) continue;
     if (marked.includes(id)) continue;
     debt.pendingUnknown = true;
+    delete debt.pendingCarriedAsOf;
+    const carriedFrom = carriedPendingDate(debt, opening ? debtRow(opening, id) : null, openingAsOf, liveAsOf);
+    if (carriedFrom) debt.pendingCarriedAsOf = carriedFrom;
     marked.push(id);
   }
   return marked;
+}
+
+// The opening's date when its known pending still stands for this card
+// (OD-045), else null: the opening knew a finite pending, the opening is not
+// dated after today, and today's posted balance is the opening's own.
+function carriedPendingDate(debt, openingDebt, openingAsOf, liveAsOf) {
+  const date = Forecast.financialDate(openingAsOf);
+  if (!openingDebt || !date || !liveAsOf || date > liveAsOf) return null;
+  if (openingDebt.pendingUnknown === true || openingDebt.unknownPending === true) return null;
+  if (openingDebt.pending == null || !isFinite(Number(openingDebt.pending))) return null;
+  if (Number(openingDebt.pending) !== Number(debt.pending)) return null;
+  const cents = v => (v == null || !isFinite(Number(v)) ? null : Math.round(Number(v) * 100));
+  if (cents(debt.balance) === null || cents(debt.balance) !== cents(openingDebt.balance)) return null;
+  return date;
 }
 
 // Owner policy is never rewritten by a refresh. One narrow exception (S2,
@@ -1614,7 +1638,7 @@ function overlayLiveState(input) {
   }
   stampCardBalanceDates(next, report, proposed, historicalOpeningAsOf, cutover.liveAsOf || liveAsOf);
   stampCashBalanceDates(next, report, proposed, cutover.liveAsOf || liveAsOf);
-  markUnknownPending(next, report, cutover.liveAsOf || liveAsOf);
+  markUnknownPending(next, report, cutover.liveAsOf || liveAsOf, data, historicalOpeningAsOf);
   clearObservedBillsEstimate(next, report, liveAsOf);
   assertOwnerPolicyUntouched(data, next, scheduledBills, scheduledObligations);
   // Amounts from Lunch Money (owner, Dale 2026-11-21): a scheduled bill takes its reviewed item's amount, applied
