@@ -148,8 +148,8 @@
     // draws a plain check, estimated a soft one; an unavailable, unknown or missing trust draws none.
     if (!covered || covered.value !== true || !CHECK_TRUST.has(covered.trust)) return '';
     const soft = typeof blocks.estClass === 'function' ? blocks.estClass(covered.trust, view) : '';
-    // The estimate is named too, as the Credit card's paidBackName does: a soft check is never an unqualified claim.
-    return `<span class="wf-check${soft}" role="img" aria-label="Minimum paid${soft ? ', estimated' : ''}">\u2713</span>`;
+    // Named the same whichever its trust: no trust or estimate wording on the page (#1914).
+    return `<span class="wf-check${soft}" role="img" aria-label="Minimum paid">\u2713</span>`;
   }
 
   // A card's minimum due date (Dale, 2026-11-21): the date of the one minimum occurrence Forecast counted for that card in this

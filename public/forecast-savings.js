@@ -3,13 +3,15 @@
 // Savings owns its ledger, inventory and funding projections inside Forecast.
 // The factory receives the incumbent cash, evidence and settlement functions.
 (function (root, factory) {
+  // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
+  factory.publicExports = ['savingsLinkTarget', 'savingsItemLedger', 'savingsInventory', 'savingsFundingTimeline', 'savingsDailyFunding', 'savingsEarmarksState'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastSavings = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastSavings({
   BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
   SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost, below,
   billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
-  billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfalls, cardCoverageState,
+  billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
   cardCoverageTrust, cardMatchEstimateEligible, cardMatchPeriodRemaining, cardStrictEstimateBasis,
   cashWalkDate, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
   commitmentPaymentLifecycle, commitmentPublicationCost, commitmentRange, commitmentSettledBy,
