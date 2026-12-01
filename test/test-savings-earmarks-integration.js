@@ -33,6 +33,11 @@ function renderSurfaces(served) {
   };
   return build('plan.js');
 }
+function servedTrajectory(served) {
+  const { currentPeriodActuals, observedCash, cardLiveOverlay } = served.liveOverlay;
+  return F.baselineTrajectory(served.plan, served.debts, served.meta.asOf,
+    { weeklyVariable: 0, currentPeriodActuals, observedCash, cardLiveOverlay });
+}
 async function main() {
   await withServer(fixture(), async server => {
     for (const [balance, residual, deficit] of [[301.17, 53.37, 0], [326.21, 78.41, 0], [259.06, 11.26, 0], [200, null, 47.80]]) {
@@ -53,14 +58,18 @@ async function main() {
       if (mode === 'currency') account.currency = 'usd';
       if (mode === 'noncash') account.type = 'credit';
       if (mode === 'duplicate-account') input.payload.accounts.push(clone(account));
-      if (mode === 'pending') input.payload.transactions.push({ id: 95001, account_id: 1003, date: AS_OF, amount: 2.09, payee: 'Synthetic withdrawal', is_pending: true });
+      if (mode === 'pending') input.payload.transactions.push({ id: 95001, account_id: 1003, date: AS_OF, amount: 2.09, currency: 'cad', payee: 'Synthetic withdrawal', is_pending: true });
       server.write(input); const served = await server.get(); const { advice } = renderSurfaces(served);
       assert.equal(served.liveOverlay.applied, true, mode + ' reserve leaves valid chequing usable');
       const pool = advice.savingsInventory.pools[0];
       assert.equal(pool.intent, 247.80); assert.equal(pool.unallocated, null);
       assert.ok(pool.allocations.every(a => a.backed === null));
       assert.ok(!advice.operatingPlanUnavailable);
-      assert.equal(F.baselineTrajectory(served.plan, served.debts, served.meta.asOf, { weeklyVariable: 0 }).additionalCashRequired.fundedByDesignatedSavings.amount, null);
+      const trajectory = servedTrajectory(served);
+      assert.equal(trajectory.status, 'ready', mode + ': ' + trajectory.reason);
+      const backing = trajectory.additionalCashRequired.fundedByDesignatedSavings;
+      assert.equal(backing.amount, null);
+      assert.match(backing.reason, /^Current designated reserve evidence is unproven/, mode);
     }
     const transfer = fixture();
     transfer.payload.accounts.find(a => a.id === 1003).balance = 281.17;
@@ -109,5 +118,5 @@ async function main() {
   });
   console.log('PASS savings integration: real authenticated server, GET observation/refresh, independent reserve evidence, pool transfers/refunds, preserved intent and both page mounts');
 }
-module.exports = { renderSurfaces, main };
+module.exports = { renderSurfaces, servedTrajectory, main };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

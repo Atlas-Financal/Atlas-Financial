@@ -59,18 +59,14 @@ function readTrajectory(world, rows, postedPayment) {
     },
   });
   const { data } = Live.fromObservation(input);
-  const opts = Forecast.budgetTrajectoryInputs(data, { holds: true }, {
+  const advice = Forecast.recommend(data.plan, DAY, Forecast.budgetRecommendInputs(data, { periods: PERIODS }));
+  const opts = Forecast.budgetTrajectoryInputs(data, advice, {
     periods: PERIODS, weekly: WEEKLY_SPEND, weeklyOverride: WEEKLY_SPEND,
   });
-  const advice = Forecast.recommend(data.plan, DAY, Forecast.budgetRecommendInputs(data, { periods: PERIODS }));
   const due = advice.payPeriodViews.find(view => view.role === 'active').bills.find(row => row.id === 'travel');
   const trajectory = Forecast.baselineTrajectory(data.plan, data.debts, DAY, opts);
-  assert.equal(trajectory.status, 'ready');
-  const month = trajectory.months[0];
-  assert.equal(month.cash.asOf, MONTH_END);
-  const packet = Assistant.projectBaselineTrajectory(data, PERIODS, null, { weekly: WEEKLY_SPEND, holds: true });
-  assert.equal(packet.months[0].cash.asOf, MONTH_END);
-  return { due, month, packetMonth: packet.months[0], period: trajectory.payPeriods[0] };
+  const packet = Assistant.projectBaselineTrajectory(data, PERIODS, null, { ...advice, weekly: WEEKLY_SPEND, holds: true });
+  return { due, coverage: advice.cardPurchaseCoverage, trajectory, packet };
 }
 
 function proveRoadAheadPaidCardMinimum() {
@@ -87,6 +83,11 @@ function proveRoadAheadPaidCardMinimum() {
   assert.equal(partial.due.remaining, MINIMUM - PARTIAL_PAYMENT);
   assert.equal(pending.due.remaining, MINIMUM);
   assert.equal(unproved.due.remaining, MINIMUM);
+  assert.equal(pending.coverage.status, 'unavailable', 'the pending payment leaves card coverage on full hold');
+  for (const projection of [pending.trajectory, pending.packet]) {
+    assert.equal(projection.status, 'unavailable', 'a full card hold withholds the monthly trajectory');
+    assert.equal(projection.months?.length || 0, 0);
+  }
 
   // The cash read already includes the posted debit. Through month-end, the
   // eleven days of variable spending use 110, and there is no other cash flow.
@@ -98,14 +99,15 @@ function proveRoadAheadPaidCardMinimum() {
     ['proved posted payment', proved, paidClose, PAYMENT, 0],
     ['partial posted payment', partial, normalClose, PARTIAL_PAYMENT, MINIMUM - PARTIAL_PAYMENT],
     ['unproved posted credit', unproved, unprovedClose, PAYMENT, MINIMUM],
-    // The debt estimate includes the pending card credit. It leaves the
-    // cash stock and the outstanding scheduled minimum untouched.
-    ['pending payment', pending, normalClose, PAYMENT, MINIMUM],
   ]) {
-    assert.equal(result.month.cash.amount, expected, name + ': Forecast cash closes to the hand walk');
-    assert.equal(result.packetMonth.cash.amount, expected, name + ': Road Ahead packet reprints the walk');
-    assert.equal(result.period.stage1.obligations.amount, remaining, name + ': period costs use the same remaining obligation');
-    assert.equal(result.month.debt.debts.find(debt => debt.id === 'travelvisa').balance,
+    assert.equal(result.trajectory.status, 'ready');
+    const month = result.trajectory.months[0], packetMonth = result.packet.months[0];
+    assert.equal(month.cash.asOf, MONTH_END);
+    assert.equal(packetMonth.cash.asOf, MONTH_END);
+    assert.equal(month.cash.amount, expected, name + ': Forecast cash closes to the hand walk');
+    assert.equal(packetMonth.cash.amount, expected, name + ': Road Ahead packet reprints the walk');
+    assert.equal(result.trajectory.payPeriods[0].stage1.obligations.amount, remaining, name + ': period costs use the same remaining obligation');
+    assert.equal(month.debt.debts.find(debt => debt.id === 'travelvisa').balance,
       CARD_BEFORE_PURCHASES + PURCHASES - cardCredit - remaining, name + ': debt applies only the remaining minimum');
   }
 }

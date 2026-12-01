@@ -13,7 +13,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastTrajectory({
   DALE_PAYROLL_REGIME_FROM, EPSILON, OWNER_HIGHEST_INTEREST_POLICY, REMAINDER_DUST, TRAJECTORY_MINIMUM_ACTUALS,
   addDays, additionalCashRequiredPacket, applyRoadAheadMonthCloseFunding, baselineTrajectorySpanPicture,
-  billRowObligationId, calendarMonthsIntersecting, cardMinimumState, cashWalkDate, currentPeriodActualsPacket,
+  billRowObligationId, calendarMonthsIntersecting, cardCoverageState, cardMinimumState, cashWalkDate, currentPeriodActualsPacket,
   debtPrincipalShareFor, debtPriority, declaresOneOffSupersede, diffDays, expandEvents, expandEventsForDebtWalk,
   financialDate, incomeReconciliationState, incomeStreamFor, isDaleBonusStream, isDalePayrollStream,
   isSeaspanPayrollEvidenceStream, isoDay, knowledgeHorizon, minimumPaymentFor, obligationHasAmountSchedule,
@@ -1015,6 +1015,31 @@
     };
   }
 
+  // The one withheld card coverage that does not withhold the trajectory (owner decision on #821): a single
+  // unmatched pending/posted PURCHASE twin on one card, with nothing posted since the dated opening, so the card's
+  // last known pending is carried (scripts/live-plan.js carriedPendingDate sets pendingCarriedAsOf). The walk already
+  // keeps that card's consumer reading unknown on every mark. The twin is verified structurally by the card-coverage
+  // authority, never inferred from issue codes: coverage names it (purchaseTwinHeld) only when its two
+  // withheld rows are one same-card, positive, household-spending pendingPostedDuplicate purchase pair with
+  // no payment, refund or credit leg anywhere in the ambiguity, and nothing else is withheld. Beside that, the
+  // card minimums are known, the twin's card is the one carried card and the only one whose pending is unknown,
+  // and the live overlay moved no card's posted balance since the opening. Anything else keeps the trajectory
+  // withheld, and the exempt trajectory keeps the tags the walk gives it.
+  function carriedSingleTwinHold(plan, day, coverage, debts, opts) {
+    const issues = coverage && coverage.issues;
+    const cardId = coverage && coverage.purchaseTwinHeld && coverage.purchaseTwinHeld.cardId;
+    if (!cardId || !Array.isArray(issues) || issues.length !== 2
+      || !issues.every(row => row && row.code === 'coverage-replacement-ambiguous')) return false;
+    if (cardMinimumState(plan, day, opts).status === 'unavailable') return false;
+    const live = opts && opts.cardLiveOverlay;
+    if (!live || live.applied !== true || !Array.isArray(live.overlays)
+      || live.overlays.some(row => row && String(row.locator).startsWith('debts:') && row.field === 'balance')) return false;
+    const unknown = (Array.isArray(debts) ? debts : []).filter(row => row && (row.pendingUnknown === true || row.unknownPending === true));
+    const carried = unknown.length === 1 ? unknown[0] : null;
+    const carriedOn = carried && financialDate(carried.pendingCarriedAsOf);
+    return !!carried && carried.id === cardId && carried.pendingUnknown === true && !!carriedOn && carriedOn <= day;
+  }
+
   // Read-only baseline cash+debt trajectory over the incumbent
   // knowledgeHorizon. Normal spending is the provisional recent
   // pay-period baseline when both Seaspan windows are covered, otherwise
@@ -1069,6 +1094,13 @@
     });
     if (!ctx || ctx.status !== 'ready') {
       return trajectoryUnavailable(ctx && ctx.reason || 'Forecast could not establish the baseline trajectory.');
+    }
+    // Check the current observation. Two refreshes on the same day can have
+    // different holds, even when the caller still has the earlier weekly advice.
+    const coverageOpts = { ...opts?.cardCoverageInputs, ...opts, debts };
+    const coverage = cardCoverageState(plan, ctx.day, coverageOpts);
+    if (coverage.status === 'unavailable' && !carriedSingleTwinHold(plan, ctx.day, coverage, debts, coverageOpts)) {
+      return trajectoryUnavailable(coverage.reason);
     }
     const day = ctx.day;
     const weekly = ctx.weekly;
