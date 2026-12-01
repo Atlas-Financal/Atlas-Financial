@@ -233,7 +233,9 @@ never outranks the repository.
 GitHub Actions and deterministic checks remain the hard mechanical gates.
 Independent agent review remains optional/advisory unless `CLAUDE.md` says a
 real defect itself blocks. The trigger-based Atlas Contract / Systems Review is
-separate and is performed by ChatGPT when required.
+separate and is performed by the eligible reviewer of record when required
+(`CLAUDE.md`, Roles, "Review and merge eligibility"; never the builder or a
+session on its exact model).
 
 A builder never satisfies the required architecture review with its own
 clean-context pass, and a surface switch never converts an owner-reserved item

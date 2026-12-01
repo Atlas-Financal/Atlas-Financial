@@ -44,7 +44,8 @@ them into a new master brief.
 | Standing financial facts | `docs/ACCOUNT_FACTS.md` |
 | Published figures and owner policy as encoded today | `data.json` |
 | What follows from `plan` | `Forecast` in `public/forecast.js` |
-| Work and findings | `BACKLOG.md` |
+| Working list (owner, next action, checkpoint) | GitHub Issues (OD-073/074) |
+| Preserved findings; feeds the build strategy | `BACKLOG.md` |
 | Questions only the household can answer | `docs/01_OPEN_QUESTIONS.md` |
 | Index of settled owner decisions (pointers only) | `docs/OWNER_DECISIONS.md` |
 

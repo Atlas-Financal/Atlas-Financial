@@ -11,6 +11,20 @@ not needed: the owner's earlier direct approval of the exact change, or a
 private diff showing 0 household fields moved, recorded by a non-builder). A green count formatter, an evidence receipt, and a
 builder's assertion do not perform that owner look.
 
+Two owner decisions of 2026-11-30 narrow when this private route is needed
+(`CLAUDE.md`, rule 16). First, an exact-head public comment reading
+`Comparison: unchanged` with `Coverage: complete` is the zero comparison for
+rule 16 and B3, so no private comparison is made for it (#821 7279617313).
+This private route stays for a changed, withheld or incomplete result. Second,
+while no private comparison is available, a changed or withheld result may
+merge after its review of record and green required checks if household
+fields were compared with complete coverage, and is then live-checked
+promptly after deploy, with any movement shown privately to the owner and a
+revert at once on "no" or an unexpected movement (#821 7284497262). The
+"Published figures review" job is informational, not a required check: its
+red "acceptance withheld" status is evidence the merger reads. Neither
+decision changes the owner's figures look or rule 15.
+
 An unchanged public result says only that no captured field moved on the
 household dated opening and the invented inputs. It does not cover household
 figures at a live opening, page rendering or page-side decisions, or a branch
