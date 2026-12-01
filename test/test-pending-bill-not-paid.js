@@ -3,7 +3,7 @@
  * Display only: Forecast already publishes stackBillPaymentEvidence 'pending-tied' and counts the plan, estimated, in
  * Bills paid; the Stack card (public/stack-cards.js stateRow) must not draw Paid or the Paid check for it.
  *
- *   1. Pending tied payment: the row's accessible amount reads "Pending $90", the mark reads "Payment pending", and
+ *   1. Pending tied payment: the row's accessible amount reads "Bill $90, payment pending", the mark reads "Payment pending", and
  *      neither "Paid" nor the check appears, through the real Stack page (loadStackPage over the served document).
  *   2. The same payment posted (tied): "Paid $84" and the check, as before.
  *   3. Totals unchanged: Bills paid still counts the pending row (estimated) and the posted row (calculated).
@@ -51,7 +51,7 @@ async function hydroRow(data) {
   console.log('1. A tied payment that is still pending reads pending, not paid');
   const pending = await hydroRow(served([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
   ok(pending.row.stackBillPaymentEvidence === 'pending-tied', 'control: Forecast publishes pending-tied evidence', pending.row.stackBillPaymentEvidence);
-  ok(/aria-label="Pending \$90"/.test(pending.li), 'the row amount is named "Pending $90"');
+  ok(/aria-label="Bill [$]90, payment pending"/.test(pending.li), 'the row amount is named as the bill amount with the payment pending ("Bill $90, payment pending")');
   ok(/aria-label="Payment pending"/.test(pending.li), 'the row carries a "Payment pending" mark');
   ok(!/Paid/.test(pending.li) && !pending.li.includes('sc-check') && !pending.li.includes('✓'), 'the row says nothing of Paid and draws no paid check');
 

@@ -152,7 +152,7 @@
     var pending = exact && evidence === 'pending-tied';
     // A pending or unmatched payment counts the plan; a differing posted payment may count above it (the Bills total
     // rule), so it is named from what it is, never "Planned".
-    var name = amountText == null ? null : pending ? 'Pending ' + amountText : exact ? 'Paid ' + amountText
+    var name = amountText == null ? null : pending ? 'Bill ' + amountText + ', payment pending' : exact ? 'Paid ' + amountText
       : evidence === 'posted-differs' ? amountText + ', payment not confirmed' : 'Planned ' + amountText;
     // A row's estimate is marked in its tap-in sheet, so the card prints it plain (owner decision, Dale, 2026-11-22), but
     // only when that sheet actually shows this same amount with its estimate marking (StackSheet.billHeadline, the

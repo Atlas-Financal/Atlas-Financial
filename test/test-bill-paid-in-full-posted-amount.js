@@ -150,7 +150,7 @@ console.log('3. A tied fixed bill keeps no remainder (D2); an untied one keeps i
 console.log('4. A tied pending payment counts as paid, marked pending, estimated at most');
 {
   const p = october(run([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  ok(p.evidence === 'pending-tied' && !p.check && /Pending [$]90/.test(p.li) && p.trust === 'estimated' && p.counted === 90,
+  ok(p.evidence === 'pending-tied' && !p.check && /Bill [$]90, payment pending/.test(p.li) && p.trust === 'estimated' && p.counted === 90,
     'pending tied by the note line: counted as paid, estimated, at the plan 90, but the card reads Pending, not Paid, until it posts', JSON.stringify([p.evidence, p.check, p.trust, p.counted]));
   ok(p.paid === 90 && p.paidTrust === 'estimated', 'summed in bills.paid at estimated', JSON.stringify([p.paid, p.paidTrust]));
   ok(p.row.status === 'pending', 'the row itself still reads pending: settlement and totals unchanged', p.row.status);
