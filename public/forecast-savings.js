@@ -11,7 +11,7 @@
   BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
   SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost, below,
   billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
-  billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfalls, cardCoverageState,
+  billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
   cardCoverageTrust, cardMatchEstimateEligible, cardMatchPeriodRemaining, cardStrictEstimateBasis,
   cashWalkDate, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
   commitmentPaymentLifecycle, commitmentPublicationCost, commitmentRange, commitmentSettledBy,

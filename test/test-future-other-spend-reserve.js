@@ -370,8 +370,8 @@ console.log('\n=== 4. Forecast stays the authority; unrelated published figures 
     }
   }
   ok(futureRows > 0, 'at least one future live row was checked');
-  const { readForecastSource } = require('./lib/engine-source');
-  const forecastSrc = sourceText(readForecastSource());
+  const { readForecastEngineSource } = require('./lib/engine-source');
+  const forecastSrc = sourceText(readForecastEngineSource());
   ok(/function futurePayPeriodOtherSpend\(/.test(forecastSrc)
       && /calendarHouseholdBudget\(/.test(forecastSrc)
       && /holdTrust = 'estimated'/.test(forecastSrc)
