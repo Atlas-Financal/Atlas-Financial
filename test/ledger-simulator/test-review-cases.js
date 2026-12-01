@@ -106,8 +106,11 @@ async function main() {
   const report = await run(flags);
   assert.equal(report.stats.habits['manual-row'], 7);
   assert.deepEqual(report.consensus.map((group) => group.cause).sort(), [
-    'bill', 'equal-card',
+    'bill',
   ]);
+  const equalCard = report.controls.equalCard;
+  assert.equal(equalCard.historical.finding.cause, 'equal-card');
+  assert.deepEqual(equalCard.current.map(control => control.paid), [equalCard.historical.finding.expected]);
   const linePayment = report.controls.linePayment;
   assert.deepEqual(report.controls.sharedShopping.map((c) => [c.seed, c.panel]), [[seed, 'shopping']]);
   assert.equal(linePayment.historical.finding.cause, 'line-payment');
@@ -131,6 +134,7 @@ async function main() {
     fs.writeFileSync(file, JSON.stringify(report));
     assert.ok((await replayReport(file)).verified >= 10);
     for (const [record, field, altered, error] of [
+      [equalCard.current[0], 'paid', 0, /equal-card control mismatch/],
       [report.controls, 'sharedShopping', [], /shared Shopping control mismatch/],
       [linePayment.historical, 'inputDigest', '0'.repeat(64), /historical line-payment mismatch/],
       [linePayment.current[0], 'extraDeduction', 1, /line-payment control mismatch/],
