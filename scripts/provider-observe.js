@@ -403,8 +403,16 @@ function loanBalanceEvidenceInstant(account) {
     ? postedBalanceEvidenceInstant({ balanceLastUpdate: account.balanceLastUpdate }) : null;
 }
 
-function normalizeLunchMoneyCategory(raw) {
+function normalizeLunchMoneyCategory(raw, parentGroupId) {
   if (!raw || raw.id == null) return null;
+  // #1878 (rule 17): Lunch Money stores no group on a transaction; a category
+  // belongs to a group, so a purchase follows its category when it moves.
+  // The read carries a category's group only when the category object names
+  // its group (`group_id`, present-but-null included) or is nested under a
+  // group. A read that carries neither says nothing about membership, so
+  // nothing is recorded and the incumbent label path stays in charge.
+  const groupKnown = Object.prototype.hasOwnProperty.call(raw, 'group_id')
+    || parentGroupId != null;
   return {
     id: String(raw.id),
     name: raw.name || raw.display_name || null,
@@ -413,18 +421,23 @@ function normalizeLunchMoneyCategory(raw) {
     excludeFromBudget: raw.exclude_from_budget === true,
     isGroup: raw.is_group === true || raw.is_group_parent === true,
     archived: raw.archived === true || raw.is_archived === true,
+    ...(groupKnown
+      ? { groupId: raw.group_id != null ? String(raw.group_id)
+        : parentGroupId != null ? String(parentGroupId) : null }
+      : {}),
   };
 }
 
 function categoryIndexFromPayload(payload) {
   const byId = new Map();
-  const add = raw => {
-    const cat = normalizeLunchMoneyCategory(raw);
+  const add = (raw, parentGroupId) => {
+    const cat = normalizeLunchMoneyCategory(raw, parentGroupId);
     if (!cat) return;
     byId.set(cat.id, cat);
-    for (const child of raw.children || []) add(child);
+    const childParent = cat.isGroup ? cat.id : parentGroupId;
+    for (const child of raw.children || []) add(child, childParent);
   };
-  for (const raw of payload && payload.categories || []) add(raw);
+  for (const raw of payload && payload.categories || []) add(raw, null);
   return byId;
 }
 
@@ -582,6 +595,10 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     kind: minimumCategoryDebt ? 'card-payment' : raw.kind || null,
     mcc: raw.mcc || raw.plaid_mcc || null,
     categoryId,
+    // Internal only, like categoryId: the Lunch Money group id never leaves
+    // this module. The sanitized pass translates it to an Atlas row label.
+    ...(fromIndex && Object.prototype.hasOwnProperty.call(fromIndex, 'groupId')
+      ? { categoryGroupId: fromIndex.groupId } : {}),
     categoryLabel: categoryName,
     minimumCategoryDebt,
     // A pending debit in an exact card-minimum category: a Payment pending
@@ -6311,6 +6328,33 @@ function budgetRowGroupIds(plan) {
   }
   return out;
 }
+// #1878 (rule 17, OD-018): the category label a sanitized row carries, after
+// the category's read group membership is applied. Forecast classifies by
+// label, so the membership crosses as the Atlas row's own label, never as a
+// Lunch Money id. A category known to belong to a group the plan names is
+// labelled with that row, so its purchases follow the category when it
+// moves groups; a category known to belong to no group is labelled with
+// nothing, so it reaches Other spending even when an old plan alias matches
+// its name. A group the plan names no row for, and a category whose
+// membership the read did not carry, keep the incumbent category name.
+function groupRowIdsForPlan(plan) {
+  const rowIdByGroup = new Map();
+  for (const [rowId, named] of budgetRowGroupIds(plan)) {
+    if (named && named.groupId) rowIdByGroup.set(named.groupId, rowId);
+  }
+  return rowIdByGroup;
+}
+function categoryLabelForPacket(tx, plan, rowIdByGroup) {
+  if (!tx || !Object.prototype.hasOwnProperty.call(tx, 'categoryGroupId')) {
+    return tx && tx.categoryLabel || null;
+  }
+  if (tx.categoryGroupId == null) return null;
+  const rowId = (rowIdByGroup || groupRowIdsForPlan(plan)).get(String(tx.categoryGroupId));
+  if (!rowId) return tx.categoryLabel || null;
+  const row = ((plan && plan.budget && plan.budget.categories) || [])
+    .find(cat => cat && cat.id === rowId);
+  return row && typeof row.label === 'string' && row.label ? row.label : tx.categoryLabel || null;
+}
 function sanitizedBudgetEvidence(raw, rawCategories, plan) {
   if (raw == null) return null;
   const unavailable = reason => ({ source: 'provider-observe:lunchmoney', status: 'unavailable', reason });
@@ -6716,6 +6760,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
   );
   const tagsById = tagIndexFromPayload(report);
+  const groupRowIds = groupRowIdsForPlan(opts.plan);
   const mapDoc = opts.accountMap;
   assertSavingsLinks(mapDoc);
   // The card-minimum owner's export (cardMinimumOwnership below). The pass marks
@@ -7029,7 +7074,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       savingsPostingEvidence,
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
-      categoryLabel: tx.categoryLabel || null,
+      categoryLabel: categoryLabelForPacket(tx, opts.plan, groupRowIds),
       displayedPayee: sanitizedMerchantIdentity(tx.payee),
       ...(displayedNote ? { displayedNote } : {}),
       originalMerchant: sanitizedMerchantIdentity(tx.originalName || tx.payee),
