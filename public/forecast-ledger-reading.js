@@ -1370,8 +1370,18 @@
     return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
+  // What one published household row counts itself: its Spent less the part another row counts (#1760, spentCountedElsewhere).
+  // An Unknown Spent (null, withheld, lookback, not ready) stays as it is, never 0: only two known numbers are subtracted.
+  function householdRowSpent(row) {
+    const spent = row ? row.spent : undefined;
+    if (typeof spent !== 'number' || !Number.isFinite(spent)) return spent;
+    const elsewhere = row.spentCountedElsewhere;
+    return typeof elsewhere === 'number' && Number.isFinite(elsewhere) && elsewhere !== 0
+      ? Math.round((spent - elsewhere) * 100) / 100 : spent;
+  }
+
   return {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements,
+    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent,
   };
 });

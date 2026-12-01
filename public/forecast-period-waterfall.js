@@ -26,7 +26,7 @@
   confidenceOrEstimated, confirmedHouseholdAmount, coverageListedOnce, coveringSpan, currentPeriodActualsPacket, 
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, earlyReceiptCloseReason, earlyReceiptOpeningSeed,
   earlyReceiptSeedOverlap, earlyReceiptSweptSeed, expandEvents, financialDate, finiteRecordedOpening, fundingSequence,
-  futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder,
+  futurePayPeriodOtherSpend, futureTimelineDaleDepositMaps, heldOutflowCycleSpend, heldOutflowReader, heldRemainder, householdRowSpent,
   historicalBillSettlementEvidence, historicalIncomeRowUnproven, historicalRemainingBills, historicalSettlementProven,
   historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows,
   incomeAlreadyInPaydayOpening, invalidAdjustedRows, isPaydayBoundaryOpening, isPossibleReplacementPending,
@@ -1447,7 +1447,7 @@
               : cardHeld ? cardMatchPeriodRemaining(plan, cardCoverage,
                 { householdBudget: budget.items, bills: assignedBillRows, spendingCycle: budget.spendingCycle }, asOf, opts)
               : budget.items.reduce((sum, row) =>
-                sum + Math.max(0, savingsCents(row.hold) - savingsCents(row.spent - (Number(row.spentCountedElsewhere) || 0), true)), 0);
+                sum + Math.max(0, savingsCents(row.hold) - savingsCents(householdRowSpent(row), true)), 0);
             // One D: when Savings planning qualified the same card-corrected
             // allowance, the seed must agree with it to the cent.
             const cardRemainingAgrees = !cardHeld || !Object.hasOwn(opts, 's1CardRemainingHouseholdCents')
@@ -2268,7 +2268,7 @@
         if (spendingFailures(p, false).length) {
           return unavailable('Current-period spending evidence is incomplete; future funding is unavailable.');
         }
-        allowance = roundCent(items.reduce((s, r) => s + Math.max(0, r.hold - (r.spent - (Number(r.spentCountedElsewhere) || 0))), 0));
+        allowance = roundCent(items.reduce((s, r) => s + Math.max(0, r.hold - (householdRowSpent(r))), 0));
       }
       const from = p.start < asOf ? asOf : p.start;
       // Monotonic pennies preserve the exact period allowance, including

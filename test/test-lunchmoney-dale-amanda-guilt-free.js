@@ -271,11 +271,10 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
     id: 'tx-ctmc', amount: 271, categoryLabel: 'Dale',
     displayedPayee: 'CAN TIRE MC', originalMerchant: 'CAN TIRE MC',
   }), plan);
-  // Owner (Dale, #821, 2026-11-30; #1760): both facts count. The note never moves the row; it also counts the purchase
-  // toward Dale, listed apart so the household still counts it once (spentCountedElsewhere on the allowance row).
+  // Owner (Dale, #821, 2026-12-01): Groceries is never a guilt-free budget; a Dale note moves nothing and counts nowhere else.
   ok(grocery.kind === 'spend' && grocery.categoryId === 'groceries'
-      && grocery.categoryId !== 'dale-guilt-free' && grocery.alsoListedIn === 'dale-guilt-free',
-    'Groceries stays Groceries with a Dale note, and also counts toward Dale');
+      && grocery.categoryId !== 'dale-guilt-free' && !grocery.alsoListedIn,
+    'Groceries stays Groceries with a Dale note, and counts toward no guilt-free row');
   ok(fuel.kind === 'spend' && fuel.categoryId === 'fuel',
     'Fuel category stays Fuel');
   ok(cursor.kind === 'spend' && cursor.categoryId === 'dale-guilt-free'

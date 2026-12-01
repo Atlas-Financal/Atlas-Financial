@@ -27,7 +27,7 @@
   payingSidePayment, pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet,
   periodWaterfallCombinedTrust, postedHouseholdChequingCash, prepareBaselineTrajectoryWalk,
   provenInternalMovementForTx, realCalendarDate, reconTxFrom, reconcileCardPurchases,
-  representedKeySet, reserveFundingState, roundCent, scheduledAmountState, scheduledInputState,
+  householdRowSpent, representedKeySet, reserveFundingState, roundCent, scheduledAmountState, scheduledInputState,
   seaspanPayPeriodsIntersecting, serialFundingAllocations, settlementReliefIndex, settlementRowRelief,
   simulate, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle,
   timelinePayPeriodWindows, transactionCoverageStatus, txMatchesScheduledIncome,
@@ -2707,7 +2707,7 @@
     if (!Number.isSafeInteger(entitlement) || !Number.isSafeInteger(remainingEntitlement)) return unknown('Period cents exceed exact arithmetic.');
     const daily = new Map(), incomes = new Map();
     for (const p of periods) {
-      const remaining = p.start <= day ? p.householdBudget.reduce((sum, row) => sum + Math.max(0, savingsCents(row.hold) - savingsCents(row.spent - (Number(row.spentCountedElsewhere) || 0), true)), 0) / 100 : p.budgetHold;
+      const remaining = p.start <= day ? p.householdBudget.reduce((sum, row) => sum + Math.max(0, savingsCents(row.hold) - savingsCents(householdRowSpent(row), true)), 0) / 100 : p.budgetHold;
       budgetAllowanceDays(daily, p.start <= day ? day : p.start, p.end, remaining, p.bills);
       for (const row of p.income || []) if (row.date >= day) incomes.set(row.id + '@' + row.date, row);
     }
@@ -2727,7 +2727,7 @@
     savingsDailyReserveContexts.set(walkPlan, derived.funding);
     const sim = simulate(walkPlan, day, walkOpts), linked = new Set(derived.items.map(item => item.id));
     const linkedSeq = seq.filter(c => linked.has(c.id));
-    const remainingHousehold = current.householdBudget.reduce((sum, row) => sum + Math.max(0, savingsCents(row.hold) - savingsCents(row.spent - (Number(row.spentCountedElsewhere) || 0), true)), 0) / 100;
+    const remainingHousehold = current.householdBudget.reduce((sum, row) => sum + Math.max(0, savingsCents(row.hold) - savingsCents(householdRowSpent(row), true)), 0) / 100;
     const seed = budgetSavingsCashSeed(plan, day, current.end, remainingHousehold, sim, linkedSeq);
     let paid = 0, capacity = savingsCents(seed.capacity, true), laterCapacity = Infinity;
     const payments = sim.events.filter(e => linked.has(e.id) && ['commitment', 'bill', 'reserve'].includes(e.kind));

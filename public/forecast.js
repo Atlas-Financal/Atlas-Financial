@@ -7629,7 +7629,8 @@
       const row = cls.atlasRow || cls.categoryId;
       const tag = tx && (tx.ownerTag === 'dale' || tx.ownerTag === 'amanda' ? tx.ownerTag
         : dale && !amanda ? 'dale' : amanda && !dale ? 'amanda' : null);
-      if (tag && row && row !== SHOPPING_ROW_ID && CALENDAR_PERIOD_BUDGET_IDS.indexOf(row) >= 0
+      // Owner decision (Dale, #821, 2026-12-01): Groceries is never a guilt-free purchase, whatever its tag or note.
+      if (tag && row && row !== SHOPPING_ROW_ID && row !== 'groceries' && CALENDAR_PERIOD_BUDGET_IDS.indexOf(row) >= 0
           && row !== 'dale-guilt-free' && row !== 'amanda-guilt-free') {
         return { ...cls, alsoListedIn: tag === 'dale' ? 'dale-guilt-free' : 'amanda-guilt-free' };
       }
@@ -13659,7 +13660,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements,
+    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 
@@ -13999,7 +14000,7 @@
     }
     let remaining = 0;
     for (const row of budget.items) {
-      const hold = savingsCents(row && row.hold), spent = savingsCents(row && row.spent - (Number(row.spentCountedElsewhere) || 0), true);
+      const hold = savingsCents(row && row.hold), spent = savingsCents(row && householdRowSpent(row), true);
       if (hold == null || spent == null) return unknown('household-budget-unavailable');
       // F is posted cash spending plus qualified settlement allocations.
       // Pending cash has not left Bills, so it stays inside the requirement.
@@ -14078,7 +14079,7 @@
   // it cannot raise the remainder past the hold. A row whose hold is itself negative (the Other row takes
   // its net refund as its hold when it has no target) holds nothing: its remainder is 0, never negative.
   function heldRemainder(row) {
-    return Math.max(0, Math.min(row.hold, Math.max(0, row.hold - (row.spent - (Number(row.spentCountedElsewhere) || 0)))));
+    return Math.max(0, Math.min(row.hold, Math.max(0, row.hold - (householdRowSpent(row)))));
   }
   // What a household category row prints as Remaining: the same held remainder the from-today allowance sums,
   // so a net refund that takes spent below zero reads the hold, not planned - spent past it. A row over its
@@ -15257,7 +15258,7 @@
         if (typeof row.label === 'string' && record.content.period.start > entry.labelFrom) {
           entry.label = row.label; entry.labelFrom = record.content.period.start;
         }
-        const overCents = Math.max(0, cents(row.spent - (Number(row.spentCountedElsewhere) || 0)) - cents(row.planned));
+        const overCents = Math.max(0, cents(householdRowSpent(row)) - cents(row.planned));
         entry.periodsCounted += 1;
         if (overCents > 0) { entry.periodsOver += 1; entry.overCents += overCents; }
         rows.set(row.id, entry);

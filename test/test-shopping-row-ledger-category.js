@@ -31,17 +31,21 @@ const MUTANTS = {
   'a tagged Shopping purchase is no longer listed in the Shopping row': ['forecast-ledger-reading.js',
     "{ alsoListedIn: PERSONAL_SHOPPING_ID });\n      }\n      if (owner === 'amanda')",
     "{});\n      }\n      if (owner === 'amanda')"],
-  // An owner tag on a Groceries purchase stops counting toward the person (the incumbent: Groceries only).
-  'a tag on a Groceries purchase does not count toward the allowance': ['forecast.js',
+  // An owner tag on a budgeted purchase stops counting toward the person (the incumbent: Groceries only).
+  'a tag on a budgeted purchase does not count toward the allowance': ['forecast.js',
     "return { ...cls, alsoListedIn: tag === 'dale' ? 'dale-guilt-free' : 'amanda-guilt-free' };",
     'return cls;'],
+  // Groceries is never guilt-free (Dale, #821, 2026-12-01): a tag on a Groceries purchase counts it toward the person again.
+  'a Groceries purchase is listed in the guilt-free row': ['forecast.js',
+    "row !== SHOPPING_ROW_ID && row !== 'groceries' && CALENDAR",
+    'row !== SHOPPING_ROW_ID && CALENDAR'],
   // A row's Spent stops including what another row counts (the Shopping row reads zero, as Terra found).
   'the row Spent leaves out the purchases another row counts': ['forecast-period-waterfall.js',
     'spent: roundCent(ownSpent + alsoSpent), spentCountedElsewhere: alsoSpent',
     'spent: ownSpent, spentCountedElsewhere: alsoSpent'],
   // The household sum stops excluding what another row counts: a tagged purchase is counted twice.
   'the household actual no longer excludes what another row counts': ['forecast-recommend.js',
-    'amount = roundCent(amount + row.spent - (Number(row.spentCountedElsewhere) || 0));',
+    'amount = roundCent(amount + householdRowSpent(row));',
     'amount = roundCent(amount + row.spent);'],
   // The row's Left is worked from its shown Spent instead of what it counts itself (a row would read the purchase as spent twice).
   'the row Left counts the purchases another row counts': ['forecast-period-waterfall.js',
@@ -85,6 +89,20 @@ const tx = extra => Object.assign({ id: 'tx', date: '2026-10-12', amount: 20, pe
   accountRole: 'household-cash', displayedPayee: 'Invented shop', originalMerchant: 'Invented shop' }, extra || {});
 const classify = row => F.classifyCurrentPeriodTransaction(row, plan);
 
+// The helper is read from the module source so a mutated copy can be tried the same way.
+function helperFrom(source) {
+  const m = /function householdRowSpent\(row\) \{[\s\S]*?\n  \}/.exec(source.replace(/\r\n/g, '\n'));
+  assert.ok(m, 'householdRowSpent is found');
+  return new Function(m[0] + '; return householdRowSpent;')();
+}
+function assertHelper(helper) {
+  assert.equal(helper({ spent: 46, spentCountedElsewhere: 17 }), 29, 'two known numbers are subtracted');
+  assert.equal(helper({ spent: 46 }), 46, 'nothing counted elsewhere');
+  assert.equal(helper({ spent: null, spentCountedElsewhere: 17 }), null, 'Unknown (withheld, lookback, not ready) stays null, never 0');
+  assert.equal(helper({ spentCountedElsewhere: 17 }), undefined, 'an absent Spent stays absent');
+  assert.equal(helper({ spent: 46, spentCountedElsewhere: null }), 46, 'an unknown counted-elsewhere subtracts nothing');
+}
+
 async function main() {
   if (process.env.SHOPPING_ROW_MUTANT) {
     await proveShoppingRowLedgerCategory();
@@ -124,6 +142,28 @@ async function main() {
     assert.equal(grocery().alsoListedIn, undefined, 'no tag, no second fact');
     assert.equal(grocery({ personalOwner: 'dale' }).alsoListedIn, undefined, 'a merchant or account rule is not an owner tag');
   });
+  await check('classifier: Groceries is never guilt-free, whatever its tag, note or served ownerTag', () => {
+    const groceryPlan = { budget: { categories: [{ id: 'groceries', label: 'Groceries', from: ['Groceries'] }, ...plan.budget.categories], excluded: [] } };
+    const grocery = extra => F.classifyCurrentPeriodTransaction(tx(Object.assign({ categoryLabel: 'Groceries',
+      displayedPayee: 'Save-On-Foods', originalMerchant: 'Save-On-Foods' }, extra)), groceryPlan);
+    for (const extra of [{ tags: [{ name: 'Dale' }] }, { note: 'Amanda' }, { ownerTag: 'dale' }]) {
+      const cls = grocery(extra);
+      assert.equal(cls.categoryId, 'groceries');
+      assert.equal(cls.alsoListedIn, undefined, 'a Groceries purchase counts toward no guilt-free row');
+    }
+  });
+  await check('household row Spent: an Unknown Spent stays Unknown; two known numbers are subtracted', () => {
+    assertHelper(helperFrom(fs.readFileSync(path.join(PUBLIC, 'forecast-ledger-reading.js'), 'utf8')));
+  });
+  await check('every read of spentCountedElsewhere goes through that one helper', () => {
+    const text = file => fs.readFileSync(path.join(PUBLIC, file), 'utf8').replace(/\r\n/g, '\n');
+    // The helper lives in forecast-ledger-reading.js and the waterfall publishes the field; nothing else reads it.
+    for (const file of fs.readdirSync(PUBLIC).filter(name => /^forecast.*\.js$/.test(name))) {
+      if (file === 'forecast-ledger-reading.js' || file === 'forecast-period-waterfall.js') continue;
+      assert.ok(!/spentCountedElsewhere/.test(text(file)), file + ' reads spentCountedElsewhere itself instead of using householdRowSpent');
+    }
+    assert.ok(!/\.spent\s*-\s*\(?\s*Number\(/.test(text('forecast-period-waterfall.js')), 'the waterfall subtracts through the helper');
+  });
   await check('classifier: a Shopping category the plan excludes as Business stays out of every row', () => {
     const excludedPlan = { budget: { ...plan.budget, excluded: [{ from: 'Shopping' }] } };
     assert.equal(F.classifyCurrentPeriodTransaction(tx(), excludedPlan).kind, 'business');
@@ -137,6 +177,18 @@ async function main() {
       assert.ok(/AssertionError/.test(run.stderr || ''), 'the failure is an assertion, not a crash: ' + (run.stderr || '').slice(0, 300));
     });
   }
+  await check('mutation: the helper turns Unknown into 0 -> the unit check fails', () => {
+    const source = fs.readFileSync(path.join(PUBLIC, 'forecast-ledger-reading.js'), 'utf8').replace(/\r\n/g, '\n');
+    const from = "if (typeof spent !== 'number' || !Number.isFinite(spent)) return spent;";
+    assert.ok(source.includes(from), 'mutation anchor not found');
+    assert.throws(() => assertHelper(helperFrom(source.replace(from, () => "if (typeof spent !== 'number' || !Number.isFinite(spent)) return Number(spent) || 0;"))), assert.AssertionError);
+  });
+  await check('mutation: a site that subtracts for itself is caught by the one-helper check', () => {
+    const source = fs.readFileSync(path.join(PUBLIC, 'forecast-savings.js'), 'utf8').replace(/\r\n/g, '\n');
+    const mutant = source.replace('householdRowSpent(row)', 'row.spent - (Number(row.spentCountedElsewhere) || 0)');
+    assert.ok(mutant !== source, 'mutation anchor not found');
+    assert.ok(/spentCountedElsewhere/.test(mutant) && !/spentCountedElsewhere/.test(source), 'the check would see the mutant');
+  });
   console.log(`  ${passed} checks passed`);
 }
 
