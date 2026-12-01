@@ -116,7 +116,7 @@ const coverage = (reflectedThrough, payDate, creditDate = payDate) => {
 // 3. The field fails closed: a malformed or post-due read date is not a statement.
 console.log('Input contract');
 {
-  const plan = { obligations: [{ id: 'c', debtId: 'card', effect: 'payment', frequency: 'monthly', day: 7, firstDue: ORIGINAL,
+  const plan = { income: [], bills: [], commitments: [], obligations: [{ id: 'c', debtId: 'card', effect: 'payment', frequency: 'monthly', day: 7, firstDue: ORIGINAL,
     payingAccount: 'chequing-a', amount: 10, confidence: 'estimated',
     statementOccurrences: [{ scheduledDate: ORIGINAL, dueDate: DUE, minimum: 10, currency: 'cad', confidence: 'confirmed' }] }] };
   const set = v => { plan.obligations[0].statementOccurrences[0].paymentsReflectedThrough = v; };
@@ -124,9 +124,19 @@ console.log('Input contract');
   ok(F.statementPaymentsReflectedThrough(plan, 'c', ORIGINAL) === '2035-10-08', 'a read date on the due date is kept');
   for (const bad of ['2035-10-09', '2035-13-01', 'soon', 20351001]) {
     set(bad);
-    ok(safe(() => F.statementPaymentsReflectedThrough(plan, 'c', ORIGINAL)) instanceof Error,
-      `a read date of ${JSON.stringify(bad)} is refused`);
+    const occ = F.obligationOccurrences(plan.obligations[0], ORIGINAL, DUE);
+    const state = F.scheduledAmountState(plan, ORIGINAL, DUE);
+    ok(F.statementPaymentsReflectedThrough(plan, 'c', ORIGINAL) === null
+      && occ.length === 1 && occ[0].amount === null && occ[0].statement === false
+      && F.expandEvents(plan, ORIGINAL, DUE).filter(e => e.id === 'c').length === 0
+      && state.status === 'unavailable' && state.issues.includes('statement-occurrence-invalid'),
+      `a read date of ${JSON.stringify(bad)} is strictly refused without substituting a minimum`);
   }
+  const badCategorized = outcome(categorized('2035-10-09', '2035-10-05'));
+  ok(badCategorized.linked === 0 && !badCategorized.bill,
+    'a post-due read date refuses the occurrence without crediting payments or aborting refresh');
+  ok(coverage('2026-09-21', '2026-09-19').length === 0,
+    'a post-due read date in card coverage refuses the occurrence without crediting payments');
   delete plan.obligations[0].statementOccurrences[0].paymentsReflectedThrough;
   ok(F.statementPaymentsReflectedThrough(plan, 'c', ORIGINAL) === null, 'no read date: null');
   ok(F.statementPaymentsReflectedThrough(plan, 'c', '2035-11-07') === null, 'another occurrence: null');

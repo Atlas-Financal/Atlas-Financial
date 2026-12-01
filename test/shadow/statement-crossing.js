@@ -36,8 +36,11 @@ function compareStatement({ year, month, day, cents }) {
       const plan = { obligations: [obligation], income: [], bills: [], commitments: [] };
       if (beyond >= 0) {
         assert.throws(() => minimumRows(plan, start, end), /crosses another original occurrence/);
-        assert.throws(() => Forecast.expandEvents(plan, start, end), /statement.*(?:cross|conflict|invalid)/i,
-          `reject statement ${scheduledDate} -> ${dueDate}`);
+        const events = Forecast.expandEvents(plan, start, end).filter(row => row.kind === 'obligation' && row.id === obligation.id && (row.scheduledDate || row.date) === scheduledDate);
+        assert.deepEqual(events, [], `reject crossing statement ${scheduledDate} -> ${dueDate} without fallback`);
+        const st = Forecast.scheduledAmountState(plan, start, end);
+        assert.equal(st.status, 'unavailable', `crossing statement ${scheduledDate} -> ${dueDate} withholds`);
+        assert.ok(st.issues.includes('statement-occurrence-invalid'), `crossing statement ${scheduledDate} -> ${dueDate} names reason`);
         continue;
       }
       const expected = minimumRows(plan, start, end).map(row => [row.date, row.scheduledDate, -row.cents]);

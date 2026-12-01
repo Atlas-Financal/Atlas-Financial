@@ -130,10 +130,15 @@ check('read-only diagnosis leaves input immutable',JSON.stringify(annotated),imm
  }
  for (const dueDate of ['2038-05-16', '2038-07-18']) {
   statement.dueDate = dueDate;
-  assert.throws(() => F.recommend(plan, '2038-06-01', {...opts, debts}),
-   /Statement due date conflicts with another occurrence/, 'Budget must reject crossing ' + dueDate);
-  assert.throws(() => F.simulate(plan, '2038-06-01', opts),
-   /Statement due date conflicts with another occurrence/, 'cash walk must reject crossing ' + dueDate);
+  const adv = F.recommend(plan, '2038-06-01', {...opts, debts});
+  const sim = F.simulate(plan, '2038-06-01', opts);
+  check('Budget rejects crossing ' + dueDate,
+   [adv.weekly, adv.scheduledAmounts?.status, adv.scheduledAmounts?.issues.includes('statement-occurrence-invalid'),
+    F.expandEvents(plan, '2038-06-01', '2038-06-30').filter(e => e.id === 'invented-cycle').length],
+   [null, 'unavailable', true, 0]);
+  check('cash walk rejects crossing ' + dueDate,
+   [sim.status, sim.ending, sim.scheduledAmounts?.issues.includes('statement-occurrence-invalid')],
+   ['unavailable', null, true]);
  }
 }
 const small=results.map(result=>result.label.includes('all historical debt marks')&&!result.pass
