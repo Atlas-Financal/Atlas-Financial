@@ -108,6 +108,72 @@ check('membership unreadable, the incumbent label answer stands', () => {
   assert.equal(r.otherSpent, 0);
 });
 
+check('non-budget categories keep their name and classification, whatever their group', () => {
+  // Grok Reviewer blocker on #1933 (7299607927): the membership translation
+  // must not overwrite labels Forecast keys non-budget classifications on.
+  // Each invented category below carries group membership; each must keep
+  // its Lunch Money name in the packet and its incumbent classification.
+  const cases = [
+    // [category object, amount, expected packet label, group rows that must stay 0]
+    [{ id: 202, name: 'Payment, Transfer', exclude_from_totals: true, group_id: null }, 40, 'Payment, Transfer'],
+    [{ id: 203, name: 'Credit Card Payment', exclude_from_totals: true, group_id: GROCERY_GROUP }, 55, 'Credit Card Payment'],
+    [{ id: 204, name: 'Personal Loan Payment', group_id: null }, 25, 'Personal Loan Payment'],
+    [{ id: 205, name: 'Business', group_id: DINING_GROUP }, 60, 'Business'],
+    [{ id: 206, name: 'Dale', group_id: null }, 15, 'Dale'],
+    [{ id: 207, name: 'Fuel', group_id: DINING_GROUP }, 33, 'Fuel'],
+    [{ id: 208, name: 'Mortgage', group_id: null }, 30, 'Mortgage'],
+    [{ id: 209, name: 'Interest charge', group_id: GROCERY_GROUP }, 12, 'Interest charge'],
+  ];
+  for (const [category, amount, expectedLabel] of cases) {
+    H.resetCaptures();
+    const w = world('old');
+    w.categories = [...categories('old'), category];
+    w.transactions = [
+      H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+      H.lm({ date: '2026-10-12', amount, payee: 'Invented payee ' + category.id, account: 'chequing-b', raw: { category_id: category.id } }),
+    ];
+    if (category.name === 'Business') {
+      w.planPatch = plan => { plan.budget.excluded = [{ from: 'Business', why: 'invented business line' }]; };
+    }
+    const { data, packet, error } = H.dataOf(w);
+    assert.equal(error, null, category.name + ': the live overlay is applied');
+    const row = (packet.transactions || []).find(tx => Number(tx.amount) === amount);
+    assert.ok(row, category.name + ': the row is in the packet');
+    assert.equal(row.categoryLabel, expectedLabel,
+      category.name + ': the packet keeps the Lunch Money name, not the group row label or null');
+    const advice = F.recommend(data.plan, data.plan.opening.asOf, F.budgetRecommendInputs(data, {}));
+    const current = (advice.payPeriodViews || []).find(v => v.start === '2026-10-09');
+    const spent = id => {
+      const r = (current.householdBudget || []).find(x => x && x.id === id);
+      return r ? Number(r.spent) : 0;
+    };
+    assert.equal(spent('groceries'), 0, category.name + ': not moved into the Groceries row');
+    assert.equal(spent('restaurants'), 0, category.name + ': not moved into the Restaurants row');
+    if (category.name === 'Fuel') assert.equal(spent('fuel'), 0, 'Fuel: no fuel row in this plan, and it is not spent elsewhere by group');
+    if (category.name === 'Mortgage') {
+      const cls = F.classifyCurrentPeriodTransaction(row, data.plan, { currentPeriodActuals: packet });
+      assert.equal(cls.kind, 'held-outflow', 'Mortgage: the incumbent held-outflow rule still sees the Mortgage label');
+    }
+    if (category.name === 'Personal Loan Payment') {
+      const other = (current.householdBudget || []).find(x => x && x.otherSpending);
+      assert.equal(other ? Number(other.spent) : 0, amount,
+        'Personal Loan Payment: still Other spending by its own name, not by a nulled label');
+    }
+  }
+  // An income category carrying an explicit no-group membership keeps its
+  // name: the payroll credit stays income, never a budget row.
+  {
+    H.resetCaptures();
+    const w = world('old');
+    w.categories = categories('old').map(c => c.name === 'Payroll' ? { ...c, group_id: null } : c);
+    const { packet, error } = H.dataOf(w);
+    assert.equal(error, null);
+    const payroll = (packet.transactions || []).find(tx => Number(tx.amount) === -1400);
+    assert.equal(payroll.categoryLabel, 'Payroll', 'Payroll: an ungrouped income category keeps its name');
+    assert.equal(payroll.isIncome, true);
+  }
+});
+
 check('a closed past period keeps its saved close after the category moves', () => {
   // As in test-missed-bill-once.js: the dated plan opens Sep 20, before the
   // closed Sep 25 - Oct 8 period, so an earlier refresh captures its close.

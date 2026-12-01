@@ -77,6 +77,35 @@ async function proveCategoryGroupMove() {
   assert.deepEqual(currentBudget('unreadable'), { groceries: PURCHASE, restaurants: 0, other: 0 },
     'membership the read did not carry keeps the incumbent label answer');
 
+  // Non-budget categories keep their name and classification (Grok Reviewer
+  // blocker on #1933): an ungrouped transfer category and a Fuel category in
+  // the dining group must not be relabelled or nulled by their membership.
+  for (const [category, amount] of [
+    [{ id: 202, name: 'Payment, Transfer', exclude_from_totals: true, group_id: null }, 40],
+    [{ id: 207, name: 'Fuel', group_id: 9200 }, 33],
+    [{ id: 208, name: 'Mortgage', group_id: null }, 30],
+  ]) {
+    H.resetCaptures();
+    const w = world('old');
+    w.categories = [...categories('old'), category];
+    w.transactions = [
+      H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+      H.lm({ date: '2026-10-12', amount, payee: 'Invented payee ' + category.id, account: 'chequing-b', raw: { category_id: category.id } }),
+    ];
+    const { data, packet, error } = H.dataOf(w);
+    assert.equal(error, null, category.name + ': the live overlay is applied');
+    const row = (packet.transactions || []).find(tx => Number(tx.amount) === amount);
+    assert.equal(row.categoryLabel, category.name, category.name + ': the packet keeps the Lunch Money name');
+    const advice = Forecast.recommend(data.plan, data.plan.opening.asOf, Forecast.budgetRecommendInputs(data, {}));
+    const current = (advice.payPeriodViews || []).find(v => v.start === '2026-10-09');
+    assert.deepEqual(budgetOf(current).groceries, 0, category.name + ': not in the Groceries row');
+    assert.deepEqual(budgetOf(current).restaurants, 0, category.name + ': not in the Restaurants row');
+    if (category.name === 'Mortgage') {
+      const cls = Forecast.classifyCurrentPeriodTransaction(row, data.plan, { currentPeriodActuals: packet });
+      assert.equal(cls.kind, 'held-outflow', 'Mortgage: the incumbent held-outflow rule still applies');
+    }
+  }
+
   // A closed past period keeps its saved close: captured under the old
   // group, still shown from the capture after the category moves.
   const dated = membership => {

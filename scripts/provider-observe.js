@@ -6337,6 +6337,26 @@ function budgetRowGroupIds(plan) {
 // nothing, so it reaches Other spending even when an old plan alias matches
 // its name. A group the plan names no row for, and a category whose
 // membership the read did not carry, keep the incumbent category name.
+// The translation applies only to ordinary budget-spend rows (Grok Reviewer
+// blocker on #1933, 7299607927): Forecast keys many non-budget
+// classifications on the same label, so any category whose name carries one
+// of those identities keeps its Lunch Money name exactly, whatever group
+// the read puts it in. That is income, transfer / payment and debt-payment
+// labels, bill and Mortgage labels, revolving finance-charge labels, the
+// owner guilt-free names, the exact Fuel identity, the uncategorised names
+// (whose merchant rules must still see an uncategorised row), rows the plan
+// excludes as Business, and any row flagged income or exclude-from-totals /
+// exclude-from-budget by the category itself.
+const NON_BUDGET_CATEGORY_LABELS = new Set([
+  'transfer', 'payment', 'payment, transfer', 'credit card payment', 'cc payment',
+  'personal loan payment',
+  'mortgage', 'bills', 'bill', 'subscription', 'subscriptions',
+  'insurance', 'telecom', 'telephone', 'natural gas',
+  'interest charge', 'purchase interest', 'cash advance interest',
+  'cash-advance interest', 'balance transfer interest', 'bt interest',
+  'retail interest', 'cash interest', 'finance charge',
+  'dale', 'amanda', 'fuel', 'uncategorised', 'uncategorized',
+]);
 function groupRowIdsForPlan(plan) {
   const rowIdByGroup = new Map();
   for (const [rowId, named] of budgetRowGroupIds(plan)) {
@@ -6348,6 +6368,19 @@ function categoryLabelForPacket(tx, plan, rowIdByGroup) {
   if (!tx || !Object.prototype.hasOwnProperty.call(tx, 'categoryGroupId')) {
     return tx && tx.categoryLabel || null;
   }
+  // Non-budget identities keep their Lunch Money name (see above): the
+  // category's own income / exclude flags, a label-keyed identity name, or
+  // a label the plan excludes as Business.
+  if (tx.isIncome === true || tx.excludeFromTotals === true || tx.excludeFromBudget === true) {
+    return tx.categoryLabel || null;
+  }
+  const label = String(tx.categoryLabel == null ? '' : tx.categoryLabel).trim().toLowerCase();
+  if (NON_BUDGET_CATEGORY_LABELS.has(label)) return tx.categoryLabel || null;
+  const excluded = ((plan && plan.budget && plan.budget.excluded) || []);
+  if (label && excluded.some(row => {
+    const from = String((row && (row.from || row.label)) == null ? '' : (row.from || row.label)).trim().toLowerCase();
+    return from && from === label;
+  })) return tx.categoryLabel || null;
   if (tx.categoryGroupId == null) return null;
   const rowId = (rowIdByGroup || groupRowIdsForPlan(plan)).get(String(tx.categoryGroupId));
   if (!rowId) return tx.categoryLabel || null;
