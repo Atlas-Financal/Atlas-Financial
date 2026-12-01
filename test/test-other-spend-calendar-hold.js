@@ -171,22 +171,7 @@ ok(near(INDEPENDENT_CYCLE, 367.97),
 
 console.log('\n=== 1. Allowlist / labels / glance membership ===');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = sourceText(readForecastSource());
-  const calendarIds = src.slice(
-    src.indexOf('const CALENDAR_PERIOD_BUDGET_IDS = ['),
-    src.indexOf('function householdBudgetSupportingSpendEligible('));
-  const glanceIds = src.slice(
-    src.indexOf('const DEFAULT_VIEW_BUDGET_IDS = ['),
-    src.indexOf('const CALENDAR_PERIOD_BUDGET_IDS = ['));
-  ok(!/'other-spend'/.test(calendarIds),
-    'CALENDAR_PERIOD_BUDGET_IDS omits other-spend');
-  ok(!/'other-spending'/.test(calendarIds),
-    'CALENDAR_PERIOD_BUDGET_IDS does not include confirmation other-spending');
-  ok(!/'other-spend'/.test(glanceIds),
-    'DEFAULT_VIEW_BUDGET_IDS kitchen-counter glance omits other-spend');
-  ok(/paydayCyclePlanned\(cat, windowStart, plan\)/.test(src),
-    'calendar Household Budget still uses incumbent paydayCyclePlanned');
+  require('./lib/calendar-budget-source-guard').checkCalendarBudgetSource();
 }
 
 console.log('\n=== 2. Dale Budget → Household budget is the calendar waterfall ===');

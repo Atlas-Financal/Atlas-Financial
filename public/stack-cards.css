@@ -50,6 +50,7 @@ html.stack-view .sc-cv{flex:none;width:14px;height:14px;opacity:.68}
 html.stack-view .sc-f>[role=img]{font-size:.6em;font-weight:600;opacity:.68}
 html.stack-view .sc-ck{display:flex;justify-content:flex-end}
 html.stack-view .sc-check{color:#0f7a43;font-size:20px;font-weight:800;line-height:1}
+html.stack-view .sc-pend{color:#5b6470;font-size:20px;font-weight:800;line-height:1}
 /* Bills account (Dale's decision on #821): sky blue, its own rules and secondary ink. */
 html.stack-view .sc-billsacct{--sc-line:#9fcbe8;--sc-muted:#2f5d7c}
 html.stack-view .sc-billsacct .sc-s,html.stack-view .sc-billsacct .sc-f i{color:var(--sc-muted);opacity:1}
