@@ -1,0 +1,1 @@
+["a purchase tagged to its savings item is paid from the pot but does not cover the card minimum until a payment reaches the card: Credit keeps the minimum reserved with zero, partial, exact and excess payments, and an untagged purchase is unchanged (observer through Forecast, hand ledger, #1893)"]

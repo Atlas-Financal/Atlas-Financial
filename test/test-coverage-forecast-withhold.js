@@ -230,9 +230,9 @@ console.log('\n=== 4. The coverage gate is its own gate: current Unknown, later 
           `${label}: the page's Income step is visible on the ${name} period`);
       }
       const chips = pageCtx.futureGravityHtml(a);
-      ok((alone ? /≈ ON TRACK \(estimate\)/.test(chips) : !/ON TRACK/.test(chips) && /VERDICT UNAVAILABLE/.test(chips))
+      ok((alone ? /≈ ON TRACK \(not confirmed\)/.test(chips) : !/ON TRACK/.test(chips) && /VERDICT UNAVAILABLE/.test(chips))
           && !/>ON TRACK</.test(chips),
-        `${label}: the page labels the verdict an estimate (≈), or prints none when card coverage is unknown; never a bare ON TRACK`);
+        `${label}: the page labels the verdict not confirmed (≈ … (not confirmed)), or prints none when card coverage is unknown; never a bare ON TRACK`);
     }
   }
   // A withheld future cost never prints as a zero set-aside.
