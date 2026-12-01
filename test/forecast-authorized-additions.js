@@ -138,6 +138,20 @@ function proveStackSurplus(view, surplus, bills) {
       assert.deepEqual(deductions, { bills: bills.other, household: view.budgetHold, mortgage: bills.mortgage,
         credit: credit / 100, ...(finite(item) && item > 0 ? { savingsItemSpending: item } : {}) },
       'authorized addition: overdue payroll withholds the income term and retains only the independent deductions');
+    } else if (surplus.terms && view.role !== 'lookback' && finite(surplus.terms.income)) {
+      // #1980: a card-coverage hold withholds the amount only. The terms it keeps must be the independent ones: the bills
+      // split, the Credit breakdown (else the minimums), the Household hold, and the same income, item and held cash.
+      const t = surplus.terms;
+      const breakdown = view.stackSummary.creditBreakdown;
+      const credit = breakdown ? cents(breakdown.total) : bills.cardMinimums.reduce((sum, row) => sum + cents(row.amount), 0);
+      const item = view.predictedEndingBalanceTerms?.savingsItemSpending;
+      assert.deepEqual(t, { income: t.income, bills: bills.other, household: view.budgetHold, mortgage: bills.mortgage,
+        credit: credit / 100, ...(finite(item) && item > 0 ? { savingsItemSpending: item } : {}),
+        ...(t.unexplainedPostedCash > 0 ? { unexplainedPostedCash: t.unexplainedPostedCash } : {}) },
+      'authorized addition: a withheld surplus keeps only the independent terms');
+      assert.equal(cents(t.income), cents(view.incomeTotal), 'authorized addition: a withheld surplus keeps the period income term');
+      assert.equal(t.unexplainedPostedCash ?? 0, view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0,
+        'authorized addition: a withheld surplus copies the held-outflow subtotal');
     } else {
       assert.equal(surplus.terms, null, 'authorized addition: a withheld surplus lists no terms when its basis is unproved');
     }
