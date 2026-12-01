@@ -312,7 +312,9 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
   // a provider price cutover (#1583) are each ignored on an undated bill).
   // The schedule-only sites are named by enclosing function and each is
   // checked for that schedule guard, so a new unguarded site fails here.
-  const src = readForecastSource().split('\n');
+  // Each shipped engine file is scanned on its own (the waterfall functions moved out of forecast.js in A3 step 6d).
+  const engineFiles = [['forecast.js', readForecastSource().split('\n')],
+    ['forecast-period-waterfall.js', require('./lib/engine-source').readForecastPeriodWaterfallSource().split('\n')]];
   const SCHEDULE_ONLY = {
     billScheduleBlocksNormalization: /if \(!billHasAmountSchedule\(bill\)\) return false;/,
     firstEligibleYearlyCardPaidOccurrence: /if \(billPricedPerOccurrence\(bill\)\) \{/,
@@ -324,8 +326,8 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
     || (SCHEDULE_ONLY[enclosing(lines, i)] && window(lines, i, 12).some(l => SCHEDULE_ONLY[enclosing(lines, i)].test(l)));
   const sites = lines => lines.map((l, i) => [l, i])
     .filter(([l]) => /\b(?:outflowDates|occurrences)\((?:b|bill)\s*,/.test(l));
-  const found = sites(src);
-  const unguarded = found.filter(([, i]) => !guarded(src, i)).map(([, i]) => 'forecast.js:' + (i + 1));
+  const found = engineFiles.flatMap(([name, lines]) => sites(lines).map(site => [...site, name, lines]));
+  const unguarded = found.filter(([, i, , lines]) => !guarded(lines, i)).map(([, i, name]) => name + ':' + (i + 1));
   ok(found.length >= 12, `the guard sees the plan-bill expander call sites (${found.length})`);
   ok(unguarded.length === 0, 'every plan-bill expander call site is behind billNeedsDate or a billHasAmountSchedule / billPricedPerOccurrence true branch', unguarded.join(', '));
   // Negative controls: the checker rejects an unguarded call, and a schedule
@@ -339,9 +341,11 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
 console.log('=== one authority for the date state ===');
 {
   const src = readForecastSource();
+  // The scan covers forecast.js and the waterfall module, the two files that can read a plan bill's date state.
+  const waterfallSrc = require('./lib/engine-source').readForecastPeriodWaterfallSource();
   const start = src.indexOf('function billNeedsDate(bill)');
   const end = src.indexOf('\n  }\n', start);
-  const outside = (src.slice(0, start) + src.slice(end)).match(/\b(?:b|bill|item)\.needsDate\b/g) || [];
+  const outside = (src.slice(0, start) + src.slice(end) + '\n' + waterfallSrc).match(/\b(?:b|bill|item)\.needsDate\b/g) || [];
   ok(start > 0 && outside.length === 0, 'no plan-bill needsDate read outside billNeedsDate', outside.join(', '));
 }
 

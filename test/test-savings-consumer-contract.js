@@ -209,19 +209,21 @@ const cases = [
   ['page HTML bytes', 'public/index.html', '<title>Household finances — payday plan</title>', '<title>Household finances  — payday plan</title>', /budget: page HTML/],
   // The export table and a module-scope binding are outside every function
   // definition: the residual pin covers them (Atlas 6552087494 item 5).
-  ['export table', 'public/forecast.js', '    recommendWeekly, recommend, incomeDeadline,', '    recommendWeekly, recommend, zzExportAlias: recommend, incomeDeadline,', /public\/forecast\.js: residual/],
+  ['export table (the registry public name list)', 'public/forecast.js', '    get viewRange() { return viewRange; },', '    get viewRange() { return viewRange; },\n    get zzExportAlias() { return viewRange; },', /public\/forecast\.js: residual/],
+  // The recommend module's own public name list (where `recommend` is now declared public): same detection, new owner.
+  ['export table (the recommend module public name list)', 'public/forecast-recommend.js', "'budgetPeriodProgress', 'periodBankCheck', 'recommend', 'unallocatedCash',", "'budgetPeriodProgress', 'periodBankCheck', 'recommend', 'zzExportAlias', 'unallocatedCash',", /public\/forecast-recommend\.js: residual/],
   // A DOM-driven module the capture cannot execute is pinned whole, so an
   // edit inside its unexecuted painter is caught (pre-review F6).
   ['DOM-driven painter', 'public/budget-blend.js', "    card.classList.add('tile', 't-goals');", "    card.classList.add('tile', 't-goals', 'zz');", /public\/budget-blend\.js: module/],
   ['DOM-driven anonymous wrapper', 'public/budget-blend.js', '(function blendBudget() {', '(function () {', /public\/budget-blend\.js: module/],
   // Declared limits (Atlas 6552087494; Muse 6552134028): their producer and
   // consumer source is guarded even though their values are not captured.
-  ['F1 producer (current fromTodayFunding)', 'public/forecast.js', 'current.fromTodayFunding = { status: forward.status, asOf,', 'current.fromTodayFunding = { status: forward.status, asOf, zzWitness: 1,', /forecast\.js#publishBudgetPeriodFundingCore#1: changed/],
-  ['F1 producer (withheld fromTodayFunding)', 'public/forecast.js', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = {', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = { zzWitness: 1,', /forecast\.js#withholdBudgetPeriodFunding#1: changed/, 'savings-estimated-close'],
+  ['F1 producer (current fromTodayFunding)', 'public/forecast-period-waterfall.js', 'current.fromTodayFunding = { status: forward.status, asOf,', 'current.fromTodayFunding = { status: forward.status, asOf, zzWitness: 1,', /forecast-period-waterfall\.js#publishBudgetPeriodFundingCore#1: changed/],
+  ['F1 producer (withheld fromTodayFunding)', 'public/forecast-recommend.js', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = {', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = { zzWitness: 1,', /forecast-recommend.js#withholdBudgetPeriodFunding#1: changed/, 'savings-estimated-close'],
   ['F1 consumer (From-today evidence)', 'public/plan.js', 'function calendarFromTodayEvidenceHtml(period, plan) {', 'function calendarFromTodayEvidenceHtml(period, plan) {\n  void 0;', /plan\.js#calendarFromTodayEvidenceHtml#1: changed/],
   ['F1 consumer (Today card)', 'public/plan.js', 'const today = current && current.fromTodayFunding;', 'const today = current && current.fromTodayFunding || undefined;', /plan\.js#budgetTodayCashCardHtml#1: changed/],
   ['F1 consumer (Costs ahead)', 'public/plan.js', 'const today = current?.fromTodayFunding;', 'const today = current?.fromTodayFunding || undefined;', /plan\.js#budgetUpcomingFundingHtml#1: changed/],
-  ['F5 producer (afterProposedFunding)', 'public/forecast.js', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions + 7 - row.contribution', /forecast\.js#publishBudgetPeriodFundingCore#1: changed/],
+  ['F5 producer (afterProposedFunding)', 'public/forecast-period-waterfall.js', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions + 7 - row.contribution', /forecast-period-waterfall\.js#publishBudgetPeriodFundingCore#1: changed/],
   ['F5 consumer (Balance After Deductions)', 'public/plan.js', 'fundedBalanceKnown ? funding.afterProposedFunding', 'fundedBalanceKnown ? funding.afterProposedFunding + 0', /plan\.js#calendarWaterfallHtml#1: changed/],
   ['pools gate consumer (compact stock)', 'public/plan.js', 'savingsInventory?.pools?.length === 2', 'savingsInventory?.pools?.length >= 2', /plan\.js#calendarWaterfallHtml#1: changed/],
   ['F1 consumer (spending section)', 'public/plan.js', "funding = period.timelineRole === 'current' ? period.fromTodayFunding : null;", "funding = period.timelineRole === 'current' ? period.fromTodayFunding || undefined : null;", /plan\.js#budgetSpendingSectionHtml#1: changed/],

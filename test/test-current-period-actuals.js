@@ -357,12 +357,13 @@ console.log('\n=== I. unclassified transaction is not dropped or guessed ===');
     { date: PAYDAY, amount: 9.99, pending: false, categoryLabel: null, accountRole: 'household-cash' },
   ];
   const plan = basePlan();
-  const { readForecastSource } = require('./lib/engine-source');
+  const { readForecastSource, readForecastLedgerReadingFunction } = require('./lib/engine-source');
   const src = readForecastSource();
   const helpers = src.slice(src.indexOf('function txMerchantExact'),
     src.indexOf('function classifyCurrentPeriodTransaction'));
+  // A3 step 6b: the ledger reading moved to public/forecast-ledger-reading.js; this check reads it too.
   const slice = src.slice(src.indexOf('function classifyCurrentPeriodTransaction'),
-    src.indexOf('function currentPeriodActualsPacket'));
+    src.indexOf('function currentPeriodActualsPacket')) + readForecastLedgerReadingFunction('classifyCurrentPeriodTransactionCore');
   ok(/displayedPayee/.test(helpers) && /originalMerchant/.test(helpers)
       && /merchantKnown === true/.test(helpers)
       && /function isDogFoodMerchant/.test(helpers)

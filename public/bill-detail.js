@@ -129,6 +129,12 @@
     return typeof globalThis === 'object' && globalThis.Forecast ? globalThis.Forecast : null;
   }
 
+  // A bill's printed name: its published label without the timing qualifier
+  // "(estimated timing)" (plan.js glanceLineLabel drops it the same way).
+  // Display only; the published label is unchanged.
+  const billName = label => (text(label).replace(/\s+/g, ' ').trim()
+    .replace(/\s*\(\s*estimated timing\s*\)/ig, '').trim()) || 'Bill details';
+
   function accountLabel(id, data) {
     const cash = data && data.plan && data.plan.startingCash;
     const rows = [...(cash && cash.breakdown || []), ...(cash && cash.heldElsewhere || []),
@@ -299,10 +305,10 @@
       + escape(text(summary.status) || text(row.status)) + '"' + dateAttr
       + ' data-bill-settlement="' + escape(text(row.settlement)) + '"'
       + (trusted ? ' data-bill-basis="schedule-trust-on-due"' : '') + '>'
-      + '<span>' + escape(text(summary.label) || text(row.label) || 'Bill details') + '</span>'
+      + '<span>' + escape(text(summary.label) ? billName(summary.label) : billName(row.label)) + '</span>'
       + '<span>' + escape(summary.amount) + '</span>'
       + '</summary>'
-      + '<div class="bill-detail-body"><h4>' + escape(text(row.label) || 'Bill details') + '</h4><dl>'
+      + '<div class="bill-detail-body"><h4>' + escape(billName(row.label)) + '</h4><dl>'
       + fact('Published status', trusted ? 'Settled by schedule' : text(row.status) || 'Unavailable')
       + fact('Settlement', text(row.settlement) || 'Unavailable')
       + (trusted ? fact('Settlement basis', 'Settled by schedule · payment not observed') : '')

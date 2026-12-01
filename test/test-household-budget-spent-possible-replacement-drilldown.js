@@ -16,7 +16,7 @@
  *
  * `node test/test-household-budget-spent-possible-replacement-drilldown.js`
  */
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastSource, readForecastWithLedgerReading, readProviderObserveSource } = require('./lib/engine-source');
 const fs = require('fs');
 // The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
 // stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
@@ -366,7 +366,7 @@ console.log('\n=== 10–11. no page script grows a second duplicate detector; Fo
     'function isPossibleReplacementPending(',
     'function confirmedHouseholdAmount(',
   ];
-  const forecastSrc = sourceText(readForecastSource());
+  const forecastSrc = sourceText(readForecastWithLedgerReading());
   for (const name of forecastHelpers) {
     ok(forecastSrc.indexOf(name) >= 0, 'Forecast authority helper remains: ' + name.trim());
   }

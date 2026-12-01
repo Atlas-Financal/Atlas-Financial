@@ -16,7 +16,7 @@
  */
 const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -27,7 +27,7 @@ const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
 // 1. Forecast's risk ids, read from planPhases' source: every quoted string
 // on the `id:` line of each risks.push({...}) in that function.
-const fcSrc = readForecastSource();
+const fcSrc = readForecastEngineSource();
 const start = fcSrc.indexOf('function planPhases(');
 check(start >= 0, 'Forecast has planPhases');
 const end = fcSrc.indexOf('\n  function ', start + 1);

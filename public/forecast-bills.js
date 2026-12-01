@@ -1,6 +1,8 @@
 'use strict';
 /* Forecast Bills occurrences and settlement, using the shared helpers supplied by Forecast. */
 (function (root, factory) {
+  // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
+  factory.publicExports = ['billPaymentState', 'fixedBillPartialPayment', 'billPaymentHistorySummary'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastBills = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastBills({
