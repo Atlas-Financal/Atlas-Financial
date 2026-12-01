@@ -15,16 +15,16 @@ const box = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, 
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), box);
 const orderOf = box.window.StackBlocks.orderOf;
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const D = ['bills', 'budget', 'savings', 'credit'];
+const D = ['bills', 'budget', 'credit', 'savings'];
 
 ok(eq(orderOf(D, []), D), 'nothing saved: the default order');
 ok(eq(orderOf(D, ['credit', 'savings', 'budget', 'bills']), ['credit', 'savings', 'budget', 'bills']), 'a full saved order is applied');
-ok(eq(orderOf(['bills', 'budget', 'savings', 'billsacct', 'credit'], ['credit', 'bills', 'budget', 'savings']),
+ok(eq(orderOf([...D, 'billsacct'], ['credit', 'bills', 'budget', 'savings']),
   ['credit', 'bills', 'budget', 'savings', 'billsacct']), 'a new card goes right after its default neighbour (Savings)');
 ok(eq(orderOf(['newfirst', 'bills', 'budget'], ['budget', 'bills']), ['newfirst', 'budget', 'bills']), 'a new first card goes first');
 ok(eq(orderOf(['bills', 'budget', 'credit'], ['savings', 'credit', 'bills', 'budget']), ['credit', 'bills', 'budget']),
   'a saved card not drawn now (Savings on another period) is skipped');
-ok(eq(orderOf(D, ['budget', 'budget', 'nope', 'bills']), ['budget', 'savings', 'credit', 'bills']),
-  'a duplicate and an unknown name are ignored; unnamed cards follow their default neighbours (Savings after Budget, Credit after Savings)');
+ok(eq(orderOf(D, ['budget', 'budget', 'nope', 'bills']), ['budget', 'credit', 'savings', 'bills']),
+  'a duplicate and an unknown name are ignored; unnamed cards follow their default neighbours (Credit after Budget, Savings after Credit)');
 ok(eq(orderOf([], ['bills']), []), 'no cards: nothing');
 console.log(`\n${checks} checks passed`);

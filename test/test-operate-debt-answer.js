@@ -127,7 +127,7 @@ const zero = JSON.parse(JSON.stringify(alloc));
 zero.extraDebt.allocated = 0;
 const zeroHtml = composer.operatingDebtAnswerHtml(zero);
 ok(zeroHtml.includes('Mortgage payment') && zeroHtml.includes('$25.00')
-  && zeroHtml.includes('estimated'),
+  && zeroHtml.includes('not confirmed') && !/estimated/i.test(zeroHtml),
   'displayed required debt amount and trust state come from Forecast');
 ok(zeroHtml.includes('No extra debt payment this payday.')
   && zeroHtml.includes('$0.00 extra principal allocated this payday'),

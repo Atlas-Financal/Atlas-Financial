@@ -486,7 +486,10 @@ try {
     if (creditShown) credit.setAttribute('data-stack-slot', 'credit');
     else credit.removeAttribute('data-stack-slot');
     credit.classList.toggle('stack-slot', creditShown);
-    if (creditShown) slots.push(credit);
+    if (creditShown) {
+      const budget = slots.findIndex(slot => slot.getAttribute('data-stack-slot') === 'budget');
+      slots.splice(budget < 0 ? slots.length : budget + 1, 0, credit);
+    }
     const byId = new Map(slots.map(slot => [slot.getAttribute('data-stack-slot'), slot]));
     const ids = orderOf([...byId.keys()], savedOrder());
     for (const id of ids) pile.appendChild(byId.get(id));

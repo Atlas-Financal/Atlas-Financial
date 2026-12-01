@@ -281,9 +281,9 @@ ok(handItems.every(item => item.label && liveSentence.includes(item.label)),
   handItems.filter(item => !liveSentence.includes(item.label)).map(i => i.label).join(', ')
     || liveSentence);
 
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
-const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
+const FORECAST_SRC = sourceText(readForecastEngineSource());
 const FROM = '        nearBoundary: nearBoundaryObligations(zeroSim.events, asOf, payFloor),';
 const TO = '        nearBoundary: { payday: null, until: null, items: [], total: 0 },';
 ok(FORECAST_SRC.split(FROM).length - 1 === 1,

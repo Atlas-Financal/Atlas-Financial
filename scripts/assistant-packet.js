@@ -1192,6 +1192,31 @@ function metadataBlock(data, opts, advice, settlement) {
   };
 }
 
+function facilityBalanceFields(row, balance, creditUnavailable) {
+  const posted = money(row.posted);
+  // A missing or mismatched stock cannot establish the usage or room derived
+  // from it. The limit and an independently observed pending amount still stand.
+  if (creditUnavailable || (balance && (posted === null || posted !== balance.amount
+      || !['calculated', 'estimated'].includes(balance.trust)))) {
+    return { posted: null, used: null, available: null, overLimit: null, utilizationPct: null,
+      trust: 'unknown', balanceAsOf: null };
+  }
+  if (balance) {
+    // The date and trust belong to Credit's stock, including a retained reading.
+    const trust = row.balanceTrust === 'estimated' ? 'estimated' : balance.trust;
+    return {
+      posted, trust: row.pendingUnknown ? 'unknown' : trust, balanceAsOf: balance.asOf,
+      ...(trust === 'estimated' ? { trustReason: balance.reasons?.[0] || row.balanceReason || null } : {}),
+    };
+  }
+  // Facilities outside Credit, including overdrafts, use Forecast.utilisation.
+  return {
+    posted,
+    trust: row.pendingUnknown || posted === null ? 'unknown' : row.balanceTrust === 'estimated' ? 'estimated' : 'calculated',
+    ...(row.balanceTrust === 'estimated' ? { balanceAsOf: row.balanceAsOf || null, trustReason: row.balanceReason || null } : {}),
+  };
+}
+
 function currentBlock(data, asOf, advice, used, settlement) {
   const plan = data && data.plan;
   if (!plan || !asOf) {
@@ -1218,20 +1243,21 @@ function currentBlock(data, asOf, advice, used, settlement) {
   const dueEvents = scheduleOnly ? scheduledPaymentEvents(action, events) : events;
   const nextDue = dueEvents ? Forecast.nextDue(dueEvents, dueDay) : null;
   const nextOut = dueEvents ? Forecast.nextPaymentOut(dueEvents, dueDay) : null;
+  const active = advice?.payPeriodViews?.find(view => view.timelineRole === 'current');
+  const creditLines = active?.stackSummary?.credit?.lines;
   const rows = used && Array.isArray(used.rows)
     ? used.rows.map(row => ({
       id: row.id,
       label: row.label,
-      posted: money(row.posted),
       pending: row.pendingUnknown ? null : money(row.pending),
       pendingUnknown: row.pendingUnknown === true,
       used: money(row.used),
       limit: money(row.limit),
       available: money(row.available),
-      overLimit: row.overLimit === true,
+      overLimit: row.overLimit,
       utilizationPct: row.pct == null ? null : round2(row.pct),
-      trust: row.pendingUnknown ? 'unknown' : row.balanceTrust === 'estimated' ? 'estimated' : 'calculated',
-      ...(row.balanceTrust === 'estimated' ? { balanceAsOf: row.balanceAsOf || null, trustReason: row.balanceReason || null } : {}),
+      ...facilityBalanceFields(row, creditLines?.find(line => line.id === row.id)?.balance,
+        !creditLines && data.debts?.some(debt => debt?.id === row.id)),
     }))
     : null;
   const snapshot = data.debts

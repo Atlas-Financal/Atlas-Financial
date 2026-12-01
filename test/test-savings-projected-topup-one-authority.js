@@ -46,19 +46,16 @@ const ok = (cond, label, detail = '') => {
 };
 
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { readForecastSource } = require('./lib/engine-source');
-const SOURCE = readForecastSource(FILE);
+const { readForecastEngineSource, compileForecastEngineSource } = require('./lib/engine-source');
+const SOURCE = readForecastEngineSource();
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
   return parts.join(to);
 };
 function compile(text, name) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(text, FILE.replace(/\.js$/, '-' + name + '.js'));
-  return mod.exports;
+  // The engine text: the recommend module and forecast.js (A3 step 6c), each compiled as its own module.
+  return compileForecastEngineSource(text, module, FILE.replace(/\.js$/, '-' + name + '.js'));
 }
 const SHIPPED = require('../public/forecast.js');
 // Mutant A: the projected packet reads the cash-walk schedule again.

@@ -35,9 +35,11 @@ const ok = (cond, label, detail = '') => {
 };
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { compileForecastPageProbe, readForecastPageProbe, readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
-const SOURCE = readForecastSource();
+const { compileForecastPageProbe, compileForecastEngineSource, readForecastPageProbe, readForecastEngineSource, readProviderObserveSource } = require('./lib/engine-source');
+const SOURCE = readForecastEngineSource();
 function compile(text, name, file = FILE) {
+  // Forecast text is the engine text (the recommend module and forecast.js, A3 step 6c); any other file is compiled alone.
+  if (file === FILE) return compileForecastEngineSource(text, module, file.replace(/.js$/, '-' + name + '.js'));
   const mod = new Module(file, module);
   mod.filename = file;
   mod.paths = Module._nodeModulePaths(path.dirname(file));

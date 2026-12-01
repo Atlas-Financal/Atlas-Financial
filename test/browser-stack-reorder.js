@@ -22,11 +22,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const fx = require('./fixtures/budget-surface-data');
+const H = require('./acceptance/harness');
 
 const root = path.join(__dirname, '..');
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+
+// Include the Savings card alongside the existing Bills, Budget, Credit and account cards.
+function allCards() {
+  const data = fx.served({ mortgageObligation: true });
+  const w = H.baseWorld(data.meta.asOf);
+  w.savingsPool = {};
+  w.commitments = data.plan.commitments.map(item => ({ ...item, sinkingFund: true }));
+  const { commitments, savingsEarmarks, savingsPoolObservation, startingCash } = H.planOf(w);
+  Object.assign(data.plan, { commitments, savingsEarmarks, savingsPoolObservation });
+  data.plan.startingCash.heldElsewhere = startingCash.heldElsewhere;
+  return data;
+}
 
 async function newContext(browser, { blockStorage = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
@@ -44,7 +57,7 @@ async function newContext(browser, { blockStorage = false } = {}) {
   await context.route('**/*', route => {
     const u = new URL(route.request().url());
     if (u.origin !== 'http://stack.test') return route.abort();
-    if (u.pathname === '/data.json') return route.fulfill({ json: fx.served({ mortgageObligation: true }) });
+    if (u.pathname === '/data.json') return route.fulfill({ json: allCards() });
     if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
     const file = path.join(root, 'public', u.pathname === '/' ? 'index.html' : u.pathname.slice(1));
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
@@ -85,14 +98,16 @@ async function holdAndDrag(page, from, toY, { holdMs = 650 } = {}) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
     console.log('1. Default order');
     const ctx = await newContext(browser);
     let { page, errors } = await open(ctx);
     const order0 = await slots(page);
-    ok(order0.length >= 3 && order0[order0.length - 1] === 'credit' && order0.includes('bills') && order0.includes('budget'),
-      'each card and Credit has its own slot, Credit last by default', JSON.stringify(order0));
+    const defaultOrder = ['bills', 'budget', 'credit', 'savings', 'billsacct'];
+    ok(await page.evaluate(() => localStorage.getItem('atlas.stackOrder.v1')) === null, 'the new device has no saved order');
+    ok(JSON.stringify(order0) === JSON.stringify(defaultOrder),
+      'on a new device Credit sits between Household budget and Savings', JSON.stringify(order0));
     const pile0 = await pileOrder(page);
     ok(pile0[0] === 'timeline' && pile0[1] === 'waterfall', 'the timeline and the income stack come first', JSON.stringify(pile0));
     ok(await page.$$eval('[data-stack-move]', els => els.length > 0 && els.every(b => b.tabIndex === -1 && b.getBoundingClientRect().width <= 1)),
@@ -189,11 +204,12 @@ async function holdAndDrag(page, from, toY, { holdMs = 650 } = {}) {
 
     console.log('8. A moved order lays out cleanly (Credit in the middle)');
     {
-      await page.evaluate(() => localStorage.setItem('atlas.stackOrder.v1', JSON.stringify(['bills', 'credit', 'budget', 'savings', 'billsacct'])));
+      const customOrder = ['bills', 'credit', 'budget', 'savings', 'billsacct'];
+      await page.evaluate(order => localStorage.setItem('atlas.stackOrder.v1', JSON.stringify(order)), customOrder);
       await page.reload();
       await page.waitForSelector('#stack-root [data-stack-slot]');
       const s = await slots(page);
-      ok(s.indexOf('credit') === 1 && s[0] === 'bills', 'the saved order is applied', JSON.stringify(s));
+      ok(JSON.stringify(s) === JSON.stringify(customOrder), 'the saved order is applied to every card', JSON.stringify(s));
       const hidden = await page.evaluate(() => [...document.querySelectorAll('#stack-root [data-stack-slot] > details > summary, #stack-root [data-stack-credit-toggle]')]
         .map(el => {
           el.scrollIntoView({ block: 'center' });
