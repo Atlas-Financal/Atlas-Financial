@@ -410,7 +410,9 @@ function cardTile(html, line) {
   const figure = plain(
     capture(card, /<span class="stack-credit-fig stack-n">([\s\S]*?)<\/button>/, 'card figures')
   ).replace(/[\s\u203a]+$/g, '');
-  const target = line.target.amount === 0 ? '' : ' / ' + shown(line.target.amount);
+  // #1979: a target published with new-charges-unavailable is a lower bound (≥), and a bound of zero is no known target (a dash).
+  const bound = line.target.reasons.includes('new-charges-unavailable');
+  const target = line.target.amount === 0 ? (bound ? ' / —' : '') : ' / ' + (bound ? '≥ ' : '') + shown(line.target.amount);
   const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
   assert.equal(figure, paid + target, 'rendered paid / target');
   assert.equal(card.includes('aria-label="Minimum covered'), line.minimumCovered.value === true, 'tile tick');
@@ -439,7 +441,8 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   assert.equal(r.s.credit.totals.target.amount, headTarget, 'head target is the sum of the displayed lines');
   if (r.s.credit.totals.paidBack.amount !== null)
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
-  assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + shown(headTarget));
+  const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
+  assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
   // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
   const rowsSum = breakdown.rows.some((row) => row.amount === null) ? null
     : breakdown.rows.reduce((a, row) => a + cents(row.amount), 0) / 100;
