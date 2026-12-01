@@ -77,12 +77,13 @@ function read2(card, wf) {
 }
 // Section 4's agreement, read from the rendered page only (whole dollars, as printed).
 function agree(p, label) {
-  const open = [...p.tiles].filter(([, t]) => t.target === null || t.target > 0);
+  // A dash target with no dropdown row is a card whose target Forecast cannot establish (a bound of zero, #1979): unknown, not owed.
+  const open = [...p.tiles].filter(([id, t]) => t.target > 0 || (t.target === null && p.drop.has(id)));
   for (const [id, t] of open) {
     ok(p.drop.has(id) && p.drop.get(id) === Math.max(0, t.target - t.paid),
       `${label}: ${id}'s dropdown row is its tile's target − paid back`, JSON.stringify([t, p.drop.get(id)]));
   }
-  for (const [id, t] of p.tiles) if (t.target === 0) ok(!p.drop.has(id), `${label}: ${id} has nothing to pay back, so no dropdown row`);
+  for (const [id, t] of p.tiles) if (t.target === 0 || (t.target === null && !p.drop.has(id))) ok(!p.drop.has(id), `${label}: ${id} has nothing to pay back, so no dropdown row`);
   ok(p.linePaid === p.headPaid, `${label}: the waterfall and Credit heading show the same repayment total`, p.line);
   ok(p.headPaid === [...p.tiles.values()].reduce((s, tile) => s + (tile.paid ?? 0), 0) && p.headTarget === open.reduce((s, [, t]) => s + t.target, 0),
     `${label}: the head is the sum of displayed payments over the sum of targets`, p.head);

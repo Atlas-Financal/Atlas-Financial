@@ -70,6 +70,11 @@
   const coverage = line => (line.minimumCovered && (line.minimumCovered.value === true || line.minimumCovered.value === false)
     && COVERAGE_TRUST.includes(line.minimumCovered.trust) ? line.minimumCovered.value : null);
   const dash = '<span class="stack-credit-dash" role="img" aria-label="not available">—</span>';
+  // A target Forecast publishes with this reason is a lower bound, not the full repayment target (the waterfall dropdown
+  // reads it too). It prints with "≥"; a bound of zero is no known target at all and prints as
+  // unavailable, never "$0" (Dale, 2026-12-01: totals never go blank, never a false zero). Only the published reasons are read.
+  const BOUND_REASONS = ['new-charges-unavailable'];
+  const isBound = target => !!target && Array.isArray(target.reasons) && target.reasons.some(reason => BOUND_REASONS.includes(reason));
 
   // One line, read for the row's figure "Paid back / Total to pay back" (OD-033, Dale, 2026-11-23). Only published values
   // are compared or printed; nothing is added or subtracted here:
@@ -91,8 +96,10 @@
     const notDue = published === 0 || (published == null && minReasons.includes('no-minimum-due-in-period'));
     // Zero omits the divisor, and null shows a dash. A lower-bound target keeps its published amount.
     const target = amountOf(line.target);
+    const bound = isBound(line.target);
+    // A bound of zero is no known target: a dash, never an omitted divisor that reads as "nothing to repay".
     const out = { paid, spent, min, notDue, minOff: published == null && !notDue, target: target === 0 ? null : target,
-      targetOff: target == null, x: null, tone: '', ok: false, xSoft: '', minSoft: est(view, trustOf(line.minimum)),
+      targetOff: target == null || (bound && target === 0), targetBound: bound && target > 0, x: null, tone: '', ok: false, xSoft: '', minSoft: est(view, trustOf(line.minimum)),
       targetSoft: est(view, trustOf(line.target)), tickSoft: '', chargesUnavailable };
     // The ✓ shares the minimum-coverage evidence used by the header and the waterfall.
     if (min != null && cv === true) {
@@ -121,7 +128,7 @@
     const xSoft = r.x == null ? '' : r.xSoft;
     const targetSoft = r.targetSoft;
     return `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
-      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${esc(money(r.target))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
+      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${r.targetBound ? '≥ ' : ''}${esc(money(r.target))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   const paidOfSpent = line => (amountOf(line.paid) != null && amountOf(line.spent) != null
     ? `${money(amountOf(line.paid))} of ${money(amountOf(line.spent))}` : '');
@@ -168,7 +175,10 @@
     const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;
     const paid = pb && num(pb.amount) ? pb.amount : null;
     const tg = t.target && typeof t.target === 'object' ? t.target : null;
-    const target = tg && num(tg.amount) ? tg.amount : null;
+    // The published total is printed as Forecast publishes it, except that a total of zero beside a card whose own published
+    // target is a lower bound is no known total: a dash, never "$0" (a presence check on the lines, never a sum).
+    const unknownZero = tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && isBound(line.target));
+    const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
     const covered = t.targetCovered && t.targetCovered.value === true && COVERAGE_TRUST.includes(t.targetCovered.trust)
       && !reading.lines.some(line => line && line.status === 'upcoming');
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
@@ -200,7 +210,10 @@
   // "Target": the published repayment target with its own trust; a withheld target is a dash.
   const targetRow = (line, view, rowHtml, soft, formatMoney) => {
     const target = amountOf(line.target);
-    return rowHtml('Target', target != null ? soft(formatMoney(target), est(view, trustOf(line.target))) : dash);
+    // A lower bound keeps its "≥"; a bound of zero is no known target, a dash, never "$0".
+    const bound = isBound(line.target);
+    return rowHtml('Target', target != null && !(bound && target === 0)
+      ? soft((bound ? '≥ ' : '') + formatMoney(target), est(view, trustOf(line.target))) : dash);
   };
   function unconfirmedPaymentsHtml(payments, h) {
     if (!Array.isArray(payments) || !payments.length) return '';
