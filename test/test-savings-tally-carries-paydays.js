@@ -18,6 +18,7 @@
 // `node test/test-savings-tally-carries-paydays.js`
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
+const O = require('../scripts/provider-observe');
 const H = require('./acceptance/harness');
 const Mock = require('./test-server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -55,7 +56,36 @@ function household(linked = true) {
   return { w, canonical: H.canonicalOf(w, H.planOf(w)), map: { ...H.accountMapOf(w), scope: 'live' } };
 }
 
+function checkLastVisibleDay() {
+  const linked = (id, date, tagId, effectiveFrom, effectiveThrough) => ({
+    goalRef: { kind: 'commitment', id }, occurrenceDate: date, tagId, effectiveFrom, effectiveThrough,
+  });
+  const seasonal = linked('christmas-2026', '2026-12-25', '731', '2026-12-01', '2027-01-06');
+  const ordinary = linked('invented-winter-goal', '2026-12-25', '732', '2026-11-24', '2027-01-06');
+  const later = linked('invented-later-goal', '2027-01-12', '733', '2026-12-07', '2027-01-12');
+  const plan = { commitments: [seasonal, ordinary, later].map(link => ({
+    id: link.goalRef.id, date: link.occurrenceDate, sinkingFund: true, amount: 100, flexibility: 'required',
+  })) };
+  const start = (day, savingsLinks) => {
+    const now = day + 'T18:00:00Z';
+    const days = O.postedHistoryDaysForCarriedSettlement({ now, plan, savingsLinks });
+    return O.lunchMoneyTransactionsUrl(now, days).startDate;
+  };
+
+  eq(start('2027-01-08', [seasonal, ordinary, later]), '2026-11-24',
+    'the earliest visible link supplies history on the ordinary item’s final day');
+  for (const day of ['2027-01-09', '2027-01-10']) {
+    eq(start(day, [later, ordinary, seasonal]), '2026-12-01',
+      'the seasonal item still requires its December history on ' + day);
+  }
+  eq(start('2027-01-11', [seasonal, ordinary, later]), '2026-12-07',
+    'after the seasonal item leaves, only the later item extends the read');
+  eq(start('2027-01-11', [seasonal, ordinary]), start('2027-01-11', []),
+    'expired links restore the ordinary history window');
+}
+
 (async () => {
+  checkLastVisibleDay();
   const realNow = Date.now;
   let instant = '2026-10-14T18:00:00.000Z';
   Date.now = () => Date.parse(instant);
@@ -84,7 +114,7 @@ function household(linked = true) {
     const cold1 = await serve(freshProcess(), linked, '2026-10-14', BEFORE);
     eq(cold1.data.liveOverlay.operatingPlan, 'live', 'the invented refresh is current');
     eq([cold1.tally?.status, cold1.tally?.amount], ['known', 35], 'the tally counts the tagged purchase');
-    eq(cold1.sheet, 'Invented tagged goal Funded $65 Spent $35 Oct 12 Invented merchant $35', 'the sheet lists it');
+    eq(cold1.sheet, 'Invented tagged goal Funded — Spent $35 Remaining — Oct 12 Invented merchant $35', 'the sheet lists it');
 
     console.log('2. After the next payday, fresh process');
     const cold2 = await serve(freshProcess(), linked, '2026-10-26', AFTER);
@@ -92,7 +122,7 @@ function household(linked = true) {
     eq([cold2.tally?.status, cold2.tally?.amount], ['known', 50], 'the tally carries: both tagged purchases, not withheld');
     eq(cold2.tally?.trust === 'verified', false, 'and is never called verified');
     eq(cold2.sheet.includes('Withheld'), false, 'the sheet is not withheld');
-    eq(/Spent \$50 Oct 25 Invented second shop \$15 Oct 12 Invented merchant \$35$/.test(cold2.sheet), true,
+    eq(/Spent \$50 Remaining — Oct 25 Invented second shop \$15 Oct 12 Invented merchant \$35$/.test(cold2.sheet), true,
       'the sheet lists both tagged purchases, the earlier one from the previous pay period');
 
     console.log('3. After the next payday, warm process');

@@ -24,7 +24,8 @@ function main(group) {
     // test.yml runs the standard group as parallel shards; each shard job sets
     // ATLAS_CI_SHARD to "<index>/<count>". Unset runs the whole group.
     const shard = process.env.ATLAS_CI_SHARD;
-    if (shard !== undefined && (group !== 'standard' || !/^[1-9]\/[1-9]$/.test(shard)))
+    // Up to 16 shards, no leading zero (test/test.js SHARD_ARG); test.js re-checks index <= count.
+    if (shard !== undefined && (group !== 'standard' || !/^([1-9]|1[0-6])\/([1-9]|1[0-6])$/.test(shard)))
       throw new Error('invalid-configuration');
     // test.yml also runs the refresh-isolation group as parallel parts; each
     // part job sets ATLAS_CI_PART to "<index>/<count>". Unset runs the whole

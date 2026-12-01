@@ -300,13 +300,61 @@ function lastKnownSavingsDisplay(previous, current, checkedAt) {
   if (!current) return null;
   const prior = compatibleSavingsDisplay(previous, current) ? previous.held : [];
   const held = current.rows.flatMap(row => {
-    if (row.spend) return [{ ...row, asOf: current.asOf, observedAt: checkedAt }];
+    if (row.spend) return [{ key: row.key, members: row.members, scope: row.scope, spend: row.spend,
+      asOf: current.asOf, observedAt: checkedAt }];
     if (!row.coverageGap) return [];
     const match = prior.find(entry => entry.key === row.key && isDeepStrictEqual(entry.members, row.members)
       && isDeepStrictEqual(entry.scope, row.scope));
     return match && Date.parse(match.observedAt) < Date.parse(checkedAt) ? [match] : [];
   });
   return { asOf: current.asOf, version: current.version, anchorRevision: current.anchorRevision, held };
+}
+
+function sameSavingsItem(a, b) {
+  return a.key === b.key && isDeepStrictEqual(a.members, b.members) && isDeepStrictEqual(a.scope, b.scope);
+}
+
+// A qualified reading with no item activity may establish what the item held.
+// Keep the preceding day's candidate as well: a purchase has a day, not a time,
+// so a second reading on the purchase day cannot establish that day's opening.
+function updateItemOpenings(previous, current, checkedAt) {
+  if (!current || !Number.isFinite(Date.parse(checkedAt))) return null;
+  if (previous && (Date.parse(checkedAt) <= Date.parse(previous.checkedAt) || current.asOf < previous.asOf)) return previous;
+  const prior = compatibleSavingsDisplay(previous, current) ? previous.rows : [];
+  const rows = current.rows.flatMap(row => {
+    const held = prior.find(entry => sameSavingsItem(entry, row));
+    let candidates = held?.candidates || [];
+    const observedActivity = held?.observedActivity || row.spend?.hasPurchases === true || !!row.spend?.recon?.length;
+    const proof = row.fundingProof;
+    if (!observedActivity && proof?.anchorEligible && proof.asOf === current.asOf) {
+      candidates = [structuredClone(proof), ...candidates.filter(candidate => candidate.asOf < proof.asOf).slice(0, 1)];
+    }
+    if (!candidates.length && !observedActivity) return [];
+    return [{ key: row.key, members: row.members, scope: row.scope, candidates, observedActivity,
+      observedProof: proof }];
+  });
+  return { version: current.version, anchorRevision: current.anchorRevision, asOf: current.asOf, checkedAt, rows };
+}
+
+function itemOpeningsForDisplay(state, current, checkedAt) {
+  if (!compatibleSavingsDisplay(state, current) || state.asOf !== current.asOf || state.checkedAt !== checkedAt) return null;
+  const rows = current.rows.flatMap(row => {
+    if (!row.fundingProof || row.spend?.status !== 'known') return [];
+    const item = state.rows.find(entry => sameSavingsItem(entry, row));
+    if (!item || !isDeepStrictEqual(item.observedProof, row.fundingProof)) return [];
+    // The current ledger can remove a tag or replace a pending purchase. Only
+    // a charge that still belongs to the item establishes its first-spend day.
+    const firstPurchase = row.spend.recon?.filter(tx => tx.amount > 0).map(tx => tx.date).sort()[0] || null;
+    if (!firstPurchase && (item.observedActivity || !row.fundingProof.anchorEligible)) return [];
+    // Two untouched observations can prove the earlier share as well. Never
+    // use the new observation as its own opening, even when the tally is zero.
+    const opening = item.candidates.find(candidate => candidate.asOf < (firstPurchase || current.asOf));
+    if (!opening) return [];
+    const cents = Forecast.savingsLinkTarget.openingFunding(opening, row.fundingProof, firstPurchase);
+    return Number.isSafeInteger(cents) ? [{ key: row.key, members: row.members, asOf: opening.asOf,
+      amount: cents / 100, trust: opening.trust }] : [];
+  });
+  return rows.length ? { asOf: current.asOf, version: current.version, anchorRevision: current.anchorRevision, rows } : null;
 }
 
 function create() {
@@ -362,8 +410,15 @@ function create() {
       if (slot?.display) slot.display.lastBudgetAccountId = accountId;
       if (slot?.cardActivity && slot.cardActivity.householdAccountId !== accountId) slot.cardActivity = null;
       if (slot?.clearDisplay && slot.clearDisplay.householdAccountId !== accountId) delete slot.clearDisplay.savingsDisplay;
+      if (slot?.clearDisplay && slot.clearDisplay.householdAccountId !== accountId) slot.savingsItemOpenings = null;
     },
     withLastKnownSavingsDisplay(context, householdAccountId, checkedAt, data, current) {
+      // Only this read may attach an opening under the current household attestation.
+      if (data?.liveOverlay && Object.hasOwn(data.liveOverlay, 'savingsItemOpenings')) {
+        const liveOverlay = { ...data.liveOverlay };
+        delete liveOverlay.savingsItemOpenings;
+        data = { ...data, liveOverlay };
+      }
       const clear = slot?.clearDisplay;
       if (!clear || clear.householdAccountId !== householdAccountId || !isDeepStrictEqual(clear.context, context)
         || data?.liveOverlay?.applied !== true || planWithheld(data)) return data;
@@ -378,9 +433,12 @@ function create() {
           // A packet-local row alias cannot identify a row on a later refresh.
           ...(spend.recon ? { recon: spend.recon.map(({ id, ...row }) => row) } : {}),
         } }));
-      if (!rows?.length) return data;
+      const openings = !data.liveOverlay.retainedRefresh && !displayWithheld(data) && clear.checkedAt === checkedAt
+        ? itemOpeningsForDisplay(slot.savingsItemOpenings, current, checkedAt) : null;
+      if (!rows?.length && !openings) return data;
       return { ...data, liveOverlay: { ...data.liveOverlay,
-        retainedSavingsSpend: structuredClone({ version: view.version, anchorRevision: view.anchorRevision, rows }) } };
+        ...(rows?.length ? { retainedSavingsSpend: structuredClone({ version: view.version, anchorRevision: view.anchorRevision, rows }) } : {}),
+        ...(openings ? { savingsItemOpenings: structuredClone(openings) } : {}) } };
     },
     withLastKnownCardActivity(context, householdAccountId, checkedAt, data) {
       const held = slot?.cardActivity;
@@ -414,6 +472,13 @@ function create() {
       const kept = slot?.clearDisplay && isDeepStrictEqual(slot.clearDisplay.context, nextDisplay?.context)
         ? slot.clearDisplay : null;
       const clearDisplay = !nextDisplay ? null : displayWithheld(nextDisplay.data) ? kept : nextDisplay;
+      let savingsItemOpenings = kept && kept.householdAccountId === clearDisplay?.householdAccountId
+        ? slot.savingsItemOpenings : null;
+      if (retained && clearDisplay === retained) {
+        savingsItemOpenings = retained.householdAccountId && retained.credentialSource === 'env'
+          && retained.lastBudgetAccountId === retained.householdAccountId && !retained.data.liveOverlay.retainedRefresh
+          ? updateItemOpenings(savingsItemOpenings, savingsDisplay, retained.checkedAt) : null;
+      }
       if (retained && clearDisplay === retained && savingsDisplay) {
         const prior = kept?.householdAccountId === retained.householdAccountId ? kept.savingsDisplay : null;
         retained.savingsDisplay = lastKnownSavingsDisplay(prior, savingsDisplay, retained.checkedAt);
@@ -426,7 +491,7 @@ function create() {
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
         sourceHouseholdAccountId: retained?.credentialSource === 'env' ? retained.householdAccountId : null,
-        display: nextDisplay, clearDisplay, cardActivity };
+        display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings };
     },
   });
 }

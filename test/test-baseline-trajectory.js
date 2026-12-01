@@ -19,7 +19,7 @@
  * borrowing. Available credit is not cash.
  * `node test/test-baseline-trajectory.js`
  */
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastWithTrajectory, readForecastTrajectoryFunction, readForecastTrajectorySource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -241,11 +241,12 @@ function ask(plan, debts, extraOpts) {
 
 console.log('=== 1. Forecast is the sole calculator ===');
 {
-  const src = sourceText(readForecastSource());
+  const src = sourceText(readForecastWithTrajectory());
   ok(/function baselineTrajectory\(/.test(src),
     'Forecast.baselineTrajectory is defined in public/forecast.js');
+    // The boundary: the trajectory section of forecast.js and the trajectory module it was split into (A3 step 6e).
     const body = src.slice(src.indexOf('function plannedWeeklyVariable('),
-    src.indexOf('function liveOperatingPlanUnavailable('));
+    src.indexOf('function liveOperatingPlanUnavailable(')) + sourceText(readForecastTrajectorySource());
   ok(/knowledgeHorizon\(/.test(body) && /budgetBreakdown\(/.test(body),
     'the boundary composes knowledgeHorizon and budgetBreakdown');
   ok(/simulate\(/.test(body) && /projectDebts\(/.test(body),
@@ -255,8 +256,7 @@ console.log('=== 1. Forecast is the sole calculator ===');
   ok(typeof F.prepareBaselineTrajectoryWalk !== 'function',
     'the shared walk helper is not a second exported engine');
   ok(/prepareBaselineTrajectoryWalk\(/.test(
-    src.slice(src.indexOf('function baselineTrajectory('),
-      src.indexOf('function liveOperatingPlanUnavailable('))),
+    sourceText(readForecastTrajectoryFunction('baselineTrajectory'))),
     'baselineTrajectory composes the shared walk helper');
   ok(!/recommend\(/.test(body) && !/recommendWeekly\(/.test(body),
     'the boundary does not search Forecast.recommend for a weekly cap');
@@ -282,12 +282,11 @@ console.log('=== 1. Forecast is the sole calculator ===');
     && typeof F.seaspanPayPeriodsIntersecting !== 'function',
     'the funding-stage helper is not a second exported engine');
   ok(/baselineTrajectorySpanPicture\(/.test(
-    src.slice(src.indexOf('function baselineTrajectory('),
-      src.indexOf('function liveOperatingPlanUnavailable('))),
+    sourceText(readForecastTrajectoryFunction('baselineTrajectory'))),
     'baselineTrajectory publishes month and pay-period funding from the shared span helper');
   ok(/baselineTrajectoryMonthFunding\(/.test(
     src.slice(src.indexOf('function baselineTrajectorySpanPicture('),
-      src.indexOf('function baselineTrajectory('))),
+      src.indexOf('function baselineTrajectorySpanPicture(') + 1 + src.slice(src.indexOf('function baselineTrajectorySpanPicture(') + 1).search(/\n  (?:function|const) /))),
     'the span helper reuses the monthly funding arithmetic');
   ok(!/function baselineTrajectoryPressure\(/.test(src) && !/function baselineTrajectoryDebtDirection\(/.test(src)
     && !/\b(pressure|debtDirection)\b\s*[,:}]/.test(body),
@@ -462,9 +461,7 @@ console.log('\n=== 4. Named dated split — 2026 modelled, 2027 Dale unavailable
   ok(traj.provenance.expandEvents2027DaleIncome === 'not-published',
     'provenance says expandEvents 2027 Dale income is not published');
 
-  const trajBody = sourceText(readForecastSource()).slice(
-    sourceText(readForecastSource()).indexOf('function baselineTrajectory('),
-    sourceText(readForecastSource()).indexOf('function liveOperatingPlanUnavailable('));
+  const trajBody = sourceText(readForecastTrajectoryFunction('baselineTrajectory'));
   ok(/regimeReady/.test(trajBody),
     'trajectory publishes estimated 2027 Dale net only when the Seaspan regime is ready');
 }

@@ -125,17 +125,18 @@
       const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
       return label + (tx.pending ? ' · Pending' : '');
     };
-    const spendHtml = spend => {
-      if (spend?.status === 'withheld') return plain('Tagged spending: Withheld');
+    const spendHtml = (spend, funding) => {
+      const remainingHtml = funding ? row('Remaining', num(funding.remaining.amount) ? txMoney(funding.remaining.amount) : '—') : '';
+      if (spend?.status === 'withheld') return `<dl><div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`;
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
-      const total = spend.retainedAsOf ? `≈${spent} · as of ${date(spend.retainedAsOf)}` : spent;
-      return '<dl>' + row('Spent', total) + '</dl>' + transactionList(spend.recon, displayName);
+      const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
+      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + transactionList(spend.recon, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
     const over = linkedPaid && cost.overspend?.status === 'known' ? cost.overspend.amount : null;
-    const funds = v.stackSummary.savings.items.find(entry => entry.id === item.key)?.saved;
+    const funds = item.itemFunding ? item.itemFunding.funded.amount : v.stackSummary.savings.items.find(entry => entry.id === item.key)?.saved;
     const planned = cost.originalCost?.status === 'known' ? cost.originalCost.amount : null;
     const spend = spendOf(item);
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
@@ -144,8 +145,8 @@
       + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
-        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : null) + '</dl>')
-      + spendHtml(spend) + members;
+        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '—' : null) + '</dl>')
+      + spendHtml(spend, item.itemFunding) + members;
   }
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.

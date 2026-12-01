@@ -1,13 +1,15 @@
 'use strict';
 /* Forecast page publications, using the shared helpers supplied by Forecast. */
 (function (root, factory) {
+  // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
+  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
     BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
     financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    roundCent, savingsCommitmentId, savingsDate, savingsOccurrenceCutoff,
+    roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -122,7 +124,7 @@
         surplus.reason = STACK_SURPLUS_UNAVAILABLE;
       }
       view.stackSummary = Object.assign(view.stackSummary || {},
-        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result, asOf, plan),
+        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;
@@ -172,7 +174,7 @@
     if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, trust: 'unavailable', reason: 'balance-negative' };
     return { cents, trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness };
   }
-  function stackSavings(view, result, asOf, plan) {
+  function stackSavings(view, result, asOf, plan, opts) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next') return null;
     const funding = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
@@ -285,6 +287,8 @@
       if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+        ...(taggedSpend && !ownerPaid ? { itemFunding: savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys },
+          taggedSpend, out.find(item => item.id === row.key), asOf, opts) } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });

@@ -1908,6 +1908,7 @@ function browserPlanComposer() {
     grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
     grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
     grab(planSrc, /^function currentOperatingCashHeroTiles\([\s\S]*?\n\}$/m, 'currentOperatingCashHeroTiles'),
+    grab(planSrc, /^function consumerReading\([\s\S]*?\n\}$/m, 'consumerReading'),
     grab(planSrc, /^function currentOperatingConsumerDebtHeroTile\([\s\S]*?\n\}$/m, 'currentOperatingConsumerDebtHeroTile'),
     grab(planSrc, /^function currentOperatingTransferNoteHtml\([\s\S]*?\n\}$/m, 'currentOperatingTransferNoteHtml'),
     grab(planSrc, /^function paydayActionRows\([\s\S]*?\n\}$/m, 'paydayActionRows'),
@@ -1953,10 +1954,10 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   const extra = {
     fetchedAt: GLANCE_FETCHED_AT,
     tweaks: {
-      cashAt: '2026-08-31T17:55:00.000Z',
-      cardAt: '2026-08-31T17:55:00.000Z',
-      loanAt: '2026-08-31T17:55:00.000Z',
-      triangleAt: '2026-08-31T17:55:00.000Z',
+      cashAt: '2026-08-31T12:10:00.000Z',
+      cardAt: '2026-08-31T12:10:00.000Z',
+      loanAt: '2026-08-31T12:10:00.000Z',
+      triangleAt: '2026-08-31T12:10:00.000Z',
     },
   };
   const failExtra = {
@@ -2926,8 +2927,9 @@ console.log('\n=== 21. named paycheck identity supplies actuals and applies when
 console.log('\n=== 22. an overlaid cash row takes the date of the reading that replaced it (#1742) ===');
 {
   // Hand-stated expectation: the opening is dated 2026-08-19, today's reading LIVE_AS_OF. A dated Bills row whose
-  // value the overlay replaces is dated LIVE_AS_OF; a dated row whose value is unchanged keeps the opening date; an
-  // undated row stays undated (the committed fixture's shape, unchanged).
+  // value the overlay replaces is dated LIVE_AS_OF; a dated row whose value today's reading confirms unchanged is
+  // dated by that reading too (#1769; before it, the row kept the opening date); an undated row stays undated (the
+  // committed fixture's shape, unchanged).
   const canonical = clone(liveData);
   const opening = canonical.plan.opening.asOf;
   ok(opening < LIVE_AS_OF, '#1742 fixture: the opening is older than the live reading');
@@ -2940,7 +2942,8 @@ console.log('\n=== 22. an overlaid cash row takes the date of the reading that r
   ok(row('chequing-a').evidenceDate === LIVE_AS_OF, '#1742: the dated Bills row is dated by the overlaying reading',
     String(row('chequing-a').evidenceDate));
   ok(!Object.prototype.hasOwnProperty.call(row('chequing-b'), 'evidenceDate'), '#1742: an undated row stays undated');
-  ok(row('savings').evidenceDate === opening, '#1742: a row no reading replaced keeps its own date');
+  ok(row('savings').evidenceDate === LIVE_AS_OF, '#1769: a dated row today’s reading confirms unchanged is dated by that reading',
+    String(row('savings').evidenceDate));
   ok(canonical.plan.startingCash.breakdown.find(r => r.id === 'chequing-a').evidenceDate === opening,
     '#1742: the cached opening row is not rewritten');
   filesUnchanged('#1742 overlaid cash row date');

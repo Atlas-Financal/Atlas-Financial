@@ -16,7 +16,7 @@
  *   3b. The dropdown is unchanged on a current period: main's renderer prints it byte for byte.
  *   4. In every case, per card and in total, read from the rendered page: dropdown = tile target − tile paid back
  *      (floored at 0); the Credit line's first figure = Σ the dropdown rows; the head = Σ tile paid back / Σ tile target over
- *      the cards with something to pay back; a card with nothing to pay back has no dropdown row and adds nothing.
+ *      all visible known amounts; a card with nothing to pay back has no dropdown row.
  *   5. Mutants: the completed-period minimum fallback restored, the head restored to the minimums, the head summed over
  *      every card (a quiet card with no payment evidence then blanks it), and the Credit line reading the deduction twice.
  *
@@ -102,8 +102,8 @@ function agree(p, label) {
   for (const [id, t] of p.tiles) if (t.target === 0) ok(!p.drop.has(id), `${label}: ${id} has nothing to pay back, so no dropdown row`);
   const dropSum = [...p.drop.values()].reduce((s, v) => s + v, 0);
   ok(p.lineStill === dropSum, `${label}: the Credit line's still to pay back is Σ the dropdown rows`, JSON.stringify([p.lineStill, [...p.drop]]));
-  ok(p.headPaid === open.reduce((s, [, t]) => s + t.paid, 0) && p.headTarget === open.reduce((s, [, t]) => s + t.target, 0),
-    `${label}: the head is Σ tile paid back / Σ tile target over the cards with something to pay back`, p.head);
+  ok(p.headPaid === [...p.tiles.values()].reduce((s, tile) => s + (tile.paid ?? 0), 0) && p.headTarget === open.reduce((s, [, t]) => s + t.target, 0),
+    `${label}: the head is the sum of displayed payments over the sum of targets`, p.head);
 }
 
 // 1. A completed pay period (invented world: periods 09-18..10-01 and 10-02..10-15; a 25.00 minimum due 09-25; 20.00 left
@@ -219,7 +219,7 @@ console.log('5. Mutants: each must fail a check above');
   const om = current(real, file => (file === 'public/stack-credit.js' ? overMinimums : read(file)));
   ok(overMinimums !== csrc && om.head !== '$350 / $350', 'MUTANT: the head restored to paid over the minimums due is caught', om.head);
   const msrc = read('public/forecast-card-period.js');
-  const everyLine = msrc.replace('const unseenPaid = openLines.filter(line => line.paidBack.amount === null);',
+  const everyLine = msrc.replace('const unseenPaid = paidLines.filter(line => line.paidBack.amount === null);',
     'const unseenPaid = lines.filter(line => line.paidBack.amount === null);');
   const el = completed(engine(file => (file === 'public/forecast-card-period.js' ? everyLine : read(file))));
   ok(everyLine !== msrc && el.headPaid === null, 'MUTANT: a head summed over every card is blanked by the quiet HELOC, which section 4 rejects', el.head);
