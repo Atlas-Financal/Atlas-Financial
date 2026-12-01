@@ -13,6 +13,7 @@
   "public/forecast-budget-inputs.js",
   "public/forecast-period-waterfall.js",
   "public/forecast-recommend.js",
+  "public/forecast-trajectory.js",
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/balance-history.js",
@@ -33,5 +34,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "18a587a064f66da8f95f7edf5822cf12669148b4d47f5110d7b0bb3ef9d41073"
+ "html": "1d3d53f33e44e0281ab8b9a7e389008be46cc8f3cdf28c8592ee0aa18a75ca2f"
 }
