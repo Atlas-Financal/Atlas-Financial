@@ -67,7 +67,7 @@ const faults = {
   'malformed-statement': {
     rate: 0.006,
     account: 'card',
-    fields: ['cardPaid', 'billLoad', 'bad', 'surplus', 'billsEnd'],
+    fields: ['cardPaid', 'cardMinimum', 'cardTarget', 'cardRemainder', 'billLoad', 'billPaid', 'bad', 'surplus', 'billsEnd'],
     plan(p) {
       p.obligations[0].statementOccurrences = [{ scheduledDate: 'unreadable', minimum: null }];
     },

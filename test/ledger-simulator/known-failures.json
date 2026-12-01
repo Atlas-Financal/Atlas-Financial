@@ -84,25 +84,6 @@
         "status": "backlog",
         "ref": "BACKLOG.md work list, Bills: 'The rest of the bills audit' (#1611 7224156180; list added by #1689)"
       }
-    },
-    {
-      "id": "malformed-statement-refresh",
-      "invariant": "refresh",
-      "cause": "refresh/malformed-statement",
-      "figure": "refresh exception",
-      "habit": "malformed-statement",
-      "effect": "refresh",
-      "rootCause": "Outside the six. One malformed card statement occurrence throws and refuses the whole refresh instead of withholding only that card.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-14",
-        "panel": "qualified-fault",
-        "fault": "malformed-statement"
-      },
-      "clearedBy": {
-        "status": "backlog",
-        "ref": "BACKLOG.md work list, Root causes: 'The rest of the whole-refresh refusals' (#1611 7224186247; list added by #1689)"
-      }
     }
   ]
 }
