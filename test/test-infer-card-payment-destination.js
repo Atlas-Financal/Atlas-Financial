@@ -370,3 +370,62 @@ test('6. mutants: landing reuse and the window edge are caught', async () => {
   const w = await withModule(wide, [debit(300), landing('heloc', 300, { date: '2026-08-14' })]);
   assert.equal(w.heloc.paidBack.amount, 300, 'MUTANT (±4 days): the day-4 landing counts, which test 1b rejects');
 });
+
+test('7. a posted receipt that already accounts for a minimum is never used again for that minimum (#1862)', async () => {
+  // Travel's only minimum is 20. The 20.00 debit has its own posted 20.00 receipt; the 20.50 debit has none and also fits
+  // the minimum's tolerance. By hand: the receipt accounts for 20.00, so 20.50 has no evidence left and stays unassigned.
+  const receipted = [debit(20, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20)];
+  const r = await read(receipted);
+  assert.equal(r.travel.paidBack.amount, 20, 'only the receipt-backed 20.00 counts');
+  assert.equal(r.unassigned, '[20.5]', 'the 20.50 stays on the list that needs a destination');
+  // The same rows with the first debit noted: the note already took the minimum (control, unchanged).
+  const noted = await read([debit(20, { id: 'a', notes: 'card payment: Travel Visa' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20)]);
+  assert.equal(noted.travel.paidBack.amount, 20);
+  assert.equal(noted.unassigned, '[20.5]');
+  // The 20.50 debit alone still fits the minimum and counts at estimated.
+  const alone = await read([debit(20.5, { id: 'b' })]);
+  assert.equal(alone.travel.paidBack.amount, 20.5);
+  assert.equal(alone.travel.paidBack.trust, 'estimated');
+  assert.ok(alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  // The receipt may arrive pending: it still backs its own debit, and the minimum is still taken once.
+  const pending = await read([debit(20, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20, { pending: true })]);
+  assert.equal(pending.travel.paidBack.amount, 20);
+  assert.equal(pending.unassigned, '[20.5]');
+  // An independent payment with its own receipt still counts beside it (a different amount, own receipt).
+  const extra = await read([debit(20, { id: 'a' }), debit(75, { id: 'c' }), landing('travelvisa', 20), landing('travelvisa', 75)]);
+  assert.equal(extra.travel.paidBack.amount, 95, 'each receipt counts exactly once');
+  assert.equal(extra.unassigned, '[]');
+  // Another line's minimum is untouched: the receipt-backed Travel debit does not take the HELOC minimum.
+  const other = await read([debit(20, { id: 'a' }), debit(210, { id: 'h' }), landing('travelvisa', 20)]);
+  assert.equal(other.travel.paidBack.amount, 20);
+  assert.equal(other.heloc.paidBack.amount, 210, 'the HELOC minimum is still met by its own debit');
+  assert.equal(other.unassigned, '[]');
+});
+
+test('7b. the same on the HELOC: Credit and Bills each count the receipt-backed 210 once (#1862)', async () => {
+  const page = await loadStackPage({ data: world([debit(210, { id: 'a' }), debit(210.5, { id: 'b' }), landing('heloc', 210)]) });
+  const view = page.context().recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
+  const heloc = view.stackSummary.credit.lines.find(l => l.id === 'heloc');
+  assert.equal(heloc.paidBack.amount, 210, 'Credit: the receipt-backed 210 only');
+  assert.equal(JSON.stringify(view.stackSummary.credit.unconfirmedPayments.map(p => p.amount)), '[210.5]');
+  assert.equal((view.bills || []).find(b => b.id === 'heloc-minimum').status, 'PAID', 'Bills: the minimum is settled by that one payment');
+});
+
+test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counted, which test 7 rejects (#1862)', async () => {
+  const FILE = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
+  const source = fs.readFileSync(FILE, 'utf8');
+  const from = '          || noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId';
+  assert.equal(source.split(from).length, 2, 'anchor found exactly once');
+  const mod = new Module(FILE, module);
+  mod.filename = FILE;
+  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
+  mod._compile(source.replace(from, '          || false && noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId'), FILE.replace(/\.js$/, '-reuse-receipt.js'));
+  const resolved = require.resolve('../public/forecast-card-period.js');
+  const real = require.cache[resolved].exports, keep = { ...real };
+  Object.assign(real, mod.exports);
+  try {
+    const r = await read([debit(20, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20)], Forecast);
+    assert.equal(r.travel.paidBack.amount, 40.5, 'MUTANT: the receipt is used twice');
+    assert.equal(r.unassigned, '[]');
+  } finally { Object.assign(real, keep); }
+});
