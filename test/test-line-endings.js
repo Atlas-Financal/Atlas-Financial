@@ -6,7 +6,9 @@
  * closing brace, or an LF-only boundary against CRLF still fails. What must
  * not fail is the same logical source represented as LF versus CRLF.
  */
-const { readForecastEngineSource } = require('./lib/engine-source');
+const { readForecastEngineSource, readForecastLedgerReadingSource, readForecastLedgerReadingFunction,
+  readForecastTrajectorySource, readForecastTrajectoryFunction, extractFactoryFunction,
+  readForecastPageProbe, exposeForecastPageProbe } = require('./lib/engine-source');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -101,6 +103,105 @@ ok(JSON.stringify(liveIds) === JSON.stringify(liveCrlfIds),
   'live LF and live CRLF extract the same mission ids');
 ok(!MISSION_BOUNDARY.exec(liveCrlf),
   'un-normalized live CRLF still misses the old LF-only boundary');
+
+console.log('\n=== ledger and trajectory extractors, both encodings (#1927) ===');
+// The shared extractor normalizes once at the reading authority, so the
+// declaration and closing-brace anchors see LF on either checkout. Feed the
+// same live module text as LF and as CRLF and prove identical bodies.
+const LEDGER_CASES = [
+  ['pendingPostedDuplicateIdSet', readForecastLedgerReadingSource, readForecastLedgerReadingFunction],
+  ['classifyCurrentPeriodTransactionCore', readForecastLedgerReadingSource, readForecastLedgerReadingFunction],
+  ['baselineTrajectory', readForecastTrajectorySource, readForecastTrajectoryFunction],
+];
+for (const [name, readModule, readFunction] of LEDGER_CASES) {
+  const lfBody = readFunction(name);
+  const crlfModule = sourceText(readModule()).replace(/\n/g, '\r\n');
+  const crlfBody = extractFactoryFunction(sourceText(crlfModule), name,
+    name.startsWith('baseline') ? 'forecast-trajectory.js' : 'forecast-ledger-reading.js');
+  ok(typeof lfBody === 'string' && lfBody.length > 0 && lfBody.startsWith('  function ' + name + '('),
+    `LF checkout extracts a non-empty ${name} body`, String(lfBody.length));
+  ok(crlfBody === lfBody,
+    `the same module as CRLF extracts the identical ${name} body`, String(crlfBody.length));
+}
+ok(/pendingByKey/.test(readForecastLedgerReadingFunction('pendingPostedDuplicateIdSet')),
+  'ledger duplicate-guard body carries its pairing logic for the merchant-name control');
+
+console.log('\n=== pre-fix extraction lost the body on CRLF (#1927 mutation) ===');
+// The old extractor accepted the declaration start on CRLF but searched a
+// closing brace followed by LF alone: end === -1, and slice(start + 1, 3) is
+// empty. Reproduce that logic on CRLF module text and require the loss, while
+// the shipped extractor returns the full body from the same text.
+{
+  const moduleText = readForecastLedgerReadingSource().replace(/\n/g, '\r\n');
+  const name = 'pendingPostedDuplicateIdSet';
+  const start = moduleText.indexOf('\n  function ' + name + '(');
+  const end = moduleText.indexOf('\n  }\n', start);
+  const oldBody = moduleText.slice(start + 1, end + 4);
+  ok(start >= 0 && end === -1 && oldBody === '',
+    'the pre-fix LF-only anchors find the declaration but lose the body on CRLF');
+  const fixedBody = extractFactoryFunction(sourceText(moduleText), name, 'forecast-ledger-reading.js');
+  ok(fixedBody === readForecastLedgerReadingFunction(name) && fixedBody.length > 0,
+    'the shipped extractor returns the full body from the same CRLF text', String(fixedBody.length));
+}
+
+console.log('\n=== incomplete and ambiguous ranges are rejected ===');
+{
+  const moduleText = readForecastLedgerReadingSource();
+  const name = 'pendingPostedDuplicateIdSet';
+  const full = extractFactoryFunction(moduleText, name, 'forecast-ledger-reading.js');
+  const truncated = 'const before = 1;\n  function ' + name + '(packet) {\n    return packet;\nconst after = 2;\n';
+  let incomplete = null;
+  try { extractFactoryFunction(truncated, name, 'probe'); } catch (e) { incomplete = e; }
+  ok(incomplete && /incomplete function/.test(incomplete.message),
+    'a function with no closing brace throws instead of returning a slice');
+  let ambiguous = null;
+  try { extractFactoryFunction(moduleText + '\n' + full, name, 'probe'); } catch (e) { ambiguous = e; }
+  ok(ambiguous && /ambiguous function/.test(ambiguous.message),
+    'a duplicated declaration throws instead of returning the first match');
+  let missing = null;
+  try { extractFactoryFunction(moduleText, 'noSuchFunctionHere', 'probe'); } catch (e) { missing = e; }
+  ok(missing && /has no function/.test(missing.message),
+    'an unknown name still throws');
+}
+
+console.log('\n=== factory-exposure anchors, both encodings ===');
+// The stack probes expose a private publication through multiline factory
+// anchors. On CRLF those anchors threw before the probe executed; normalized
+// once at the reading authority they match, identically on both encodings.
+{
+  const live = readForecastPageProbe();
+  const crlfSources = {
+    forecast: live.forecast.replace(/\n/g, '\r\n'),
+    publication: live.publication.replace(/\n/g, '\r\n'),
+  };
+  let threw = null;
+  try { exposeForecastPageProbe(crlfSources, 'probe'); } catch (e) { threw = e; }
+  ok(threw && /anchor not found/.test(threw.message),
+    'the pre-fix multiline anchors throw on raw CRLF sources');
+  const lfExposed = exposeForecastPageProbe(live, 'probe');
+  const crlfExposed = exposeForecastPageProbe(
+    { forecast: sourceText(crlfSources.forecast), publication: sourceText(crlfSources.publication) }, 'probe');
+  ok(JSON.stringify(crlfExposed) === JSON.stringify(lfExposed),
+    'normalized CRLF sources expose the same factory text as LF');
+}
+
+console.log('\n=== same controls and seeded mutation on both line endings ===');
+// The extracted bodies must carry the same assertion power either way: the
+// passing control holds on both, and one seeded removal inside the body fails
+// on both.
+{
+  const marker = 'pendingPostedDuplicateIdSet';
+  const lfBody = readForecastLedgerReadingFunction(marker);
+  const crlfBody = extractFactoryFunction(sourceText(readForecastLedgerReadingSource().replace(/\n/g, '\r\n')),
+    marker, 'forecast-ledger-reading.js');
+  const control = body => body.includes('  function ' + marker + '(') && body.length > 1000;
+  ok(control(lfBody) && control(crlfBody),
+    'the body control passes on LF and on CRLF');
+  const mutantLf = lfBody.replace('  function ' + marker + '(', '  function removed(');
+  const mutantCrlf = crlfBody.replace('  function ' + marker + '(', '  function removed(');
+  ok(!control(mutantLf) && !control(mutantCrlf),
+    'the seeded mutation inside the body fails on LF and on CRLF');
+}
 
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);
