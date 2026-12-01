@@ -387,7 +387,7 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   });
   const slabOf = html => { const m = /data-row="surplus">[\s\S]*?data-source="([^"]+)"[^>]*>([^<]*)</.exec(html); return m ? { source: m[1], text: unescape(m[2]) } : null; };
   // Independent of the block: the printed whole-dollar figures must add up. Total income, less every row marked −, is the Surplus.
-  const printedInt = t => (/^[−-]/.test(t) ? -1 : 1) * Number(t.replace(/[^\d]/g, ''));
+  const printedInt = t => /\d/.test(t) ? (/^[−-]/.test(t) ? -1 : 1) * Number(t.replace(/[^\d]/g, '')) : null;
   const sumsOnScreen = html => {
     const rows = rowsOf(html).filter(r => r.text !== null);
     const total = rows.find(r => r.row === 'total');
@@ -456,6 +456,12 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   const withheld = withItem();
   withheld.stackSummary.surplus = { amount: null, terms: null, trust: 'unavailable', projected: false, reason: 'withheld' };
   ok(!/savings-item/.test(W.html(ctxOf([withheld]), {})), 'a withheld Surplus (terms null) prints no savings-item row');
+  withheld.stackSummary.surplus.deductions = { credit: 0, savingsItemSpending: 200, savingsItemSpendingTrust: 'calculated' };
+  const independent = W.html(ctxOf([withheld]), {});
+  ok(/data-source="stackSummary\.surplus\.deductions\.savingsItemSpending">\$200</.test(independent)
+    && /data-source="stackSummary\.surplus\.deductions\.credit">\$0</.test(independent)
+    && sumsOnScreen(independent).surplus === null,
+  'an unavailable close keeps the independently published Savings item and Credit zero without a surplus');
 
   // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget hold, a linked $200 savings item).
   {
@@ -476,15 +482,20 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === 200 && cur.stackSummary.surplus.amount === 800
       && s.total === 1400 && s.surplus === 800 && s.minus.includes(200) && reconciles(s),
     'on the real Forecast publication: the printed rows add up to the published +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
-    let checked = 0;
+    let checked = 0, withheld = 0;
     const broke = [];
     for (const v of rec.payPeriodViews) {
       const t = sumsOnScreen(render(v));
-      if (t.total === null || t.surplus === null) continue;
+      if (v.stackSummary.surplus.amount === null) {
+        withheld++;
+        if (t.surplus !== null) broke.push([v.start, t]);
+        continue;
+      }
       checked++;
       if (!reconciles(t)) broke.push([v.start, t]);
     }
-    ok(checked > 0 && broke.length === 0, `every period with a published total and surplus reconciles on screen (${checked} checked)`, JSON.stringify(broke));
+    ok(checked > 0 && withheld > 0 && broke.length === 0,
+      `published results reconcile (${checked}) and withheld results stay blank (${withheld})`, JSON.stringify(broke));
   }
 
   // Mutants: dropping the row fails the reconciliation; printing a zero term changes the zero-term markup; a wrong source fails.

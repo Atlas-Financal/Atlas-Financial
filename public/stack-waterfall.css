@@ -73,6 +73,7 @@ html.stack-view .stack-waterfall .wf-slab .wf-dash { display: block; font-weight
 /* The surplus scales with the slab's own width, so a long value such as −$12,345.67 fits inside it at any phone
  * width (never clipped or spilling past the edge); 66px is the ceiling on a wide slab. */
 html.stack-view .stack-waterfall .wf-slab .n, html.stack-view .stack-waterfall .wf-slab .wf-dash { font-size: min(66px, 16cqi); white-space: nowrap; }
+html.stack-view .stack-waterfall .wf-slab .wf-asof { display: block; font-size: 13px; font-weight: 600; opacity: .7; }
 @media (prefers-reduced-motion: reduce) { html.stack-view .stack-waterfall .wf-toggle .lab::after { transition: none; } }
 /* A narrow phone (320px wide): the rows tighten so every label stays on one line and keeps a gap from its amount
  * ("Total income" touched its figure). Wider screens are untouched. */

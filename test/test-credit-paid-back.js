@@ -28,7 +28,7 @@ const vm = require('node:vm');
 const F = require('../public/forecast');
 const M = require('../public/forecast-card-period');
 const fx = require('./fixtures/stack-card-week');
-const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
+const { unreceivedOverdueStackPayroll, historicalStackSurplusExpected } = require('./forecast-authorized-additions');
 
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -165,7 +165,7 @@ ok(cents(b.total) === 625 && b.total === oldView.stackSummary.creditBreakdown.to
 const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodViews.length && rec.payPeriodViews.every((v, i) => {
   const o = old.payPeriodViews[i];
   const prior = o.stackSummary?.surplus;
-  let expected = prior;
+  let expected = historicalStackSurplusExpected(v, prior);
   if (unreceivedOverdueStackPayroll(v) && prior?.terms) {
     const { income: _income, ...deductions } = prior.terms;
     expected = { amount: null, terms: deductions, trust: 'unavailable', projected: prior.projected,
@@ -177,7 +177,7 @@ const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodView
     === JSON.stringify(o.stackSummary && o.stackSummary.credit && o.stackSummary.credit.totals.deduction);
 });
 ok(sameAsMain(advice, oldAdvice),
-  `Credit and Balance After Deductions are byte-equal to main and only overdue payroll withholds Stack Surplus on ${advice.payPeriodViews.length} views`);
+  `Credit and BAD match main, with exact overdue-payroll and historical surplus expectations on ${advice.payPeriodViews.length} views`);
 
 // The page: the real Stack shell, the real Credit card and the real waterfall, reading the view Forecast published (no stub,
 // no stand-in publication).
