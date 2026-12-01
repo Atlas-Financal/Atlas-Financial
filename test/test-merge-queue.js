@@ -100,6 +100,7 @@ const REQUIRED = {
   'Merge card mechanical fields': ['merge-card-check.yml', 'check'],
   'Exactly one primary risk label': ['risk-label-gate.yml', 'primary-risk-label'],
   'Incumbent privacy guard': ['privacy-guard.yml', 'privacy-guard'],
+  'Ledger simulator gate': ['ledger-simulator.yml', 'sample'],
 };
 // Required contexts that aggregate parallel jobs (test.yml shards `standard`,
 // parts `refresh-isolation`).
@@ -111,6 +112,16 @@ ok(queueSection.length > 0, 'docs/RISK_LABELS.md has a "Merge queue" section');
 for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
   const src = read('.github/workflows/' + file);
   ok(/\non:\n[\s\S]*?\n  merge_group:\n    types: \[checks_requested\]\n/.test(src), `${file} runs on merge_group`);
+  if (file === 'ledger-simulator.yml') {
+    // OD-075 requires the simulator on both events, for every change.
+    const events = (src.split(/^on:$/m)[1] || '').split(/^[^\s#]/m)[0];
+    const triggers = events.replace(/^[ \t]*#.*$/gm, '').split(/^(?=  [\w-]+:)/m)
+      .map(block => block.trimEnd());
+    ok(triggers.includes('  pull_request:'),
+      'the simulator runs on pull requests without event filters');
+    ok(triggers.includes('  merge_group:\n    types: [checks_requested]'),
+      'the simulator runs on checks_requested merge groups without event filters');
+  }
   const job = (src.split(new RegExp(`\\n  ${jobId}:\\n`))[1] || '').split(/\n  [A-Za-z0-9_-]+:\n/)[0];
   ok(job.length > 0, `${file} defines job ${jobId}`);
   const name = /^    name: (.*)$/m.exec(job);
@@ -135,7 +146,7 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
 {
   // The Setup section must name the same contexts, so an owner following it
   // never requires a PR-only commit status the queue commit cannot report.
-  const setup = (docs.split(/^## Setup$/m)[1] || '').split(/^## /m)[0];
+  const setup = (docs.split(/^## Setup$/m)[1] || '').split(/^##+ /m)[0];
   ok(Object.keys(REQUIRED).every(context => setup.includes('`' + context + '`')),
     'the Setup section names every queue-reported required check');
   ok(!/Add `tests`|Add[^.]*`risk-label\/primary`[^.]*required/.test(setup),
