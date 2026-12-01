@@ -215,7 +215,7 @@ const { readForecastSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
 const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
 const againstStart = FORECAST_SRC.indexOf('function againstCap(');
-const againstEnd = FORECAST_SRC.indexOf('function projectDebts', againstStart);
+const againstEnd = againstStart < 0 ? -1 : againstStart + 1 + FORECAST_SRC.slice(againstStart + 1).search(/\n  (?:function|const) /);
 const againstSrc = againstStart >= 0 && againstEnd > againstStart
   ? FORECAST_SRC.slice(againstStart, againstEnd) : '';
 ok(!!againstSrc, 'againstCap is readable from engine source');

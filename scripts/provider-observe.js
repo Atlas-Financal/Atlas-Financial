@@ -33,6 +33,7 @@ const StageTiming = require('./refresh-stage-timing');
 const R = require('./reconcile.js');
 const Credentials = require('./local-credentials.js');
 const SalaryDiagnostic = require('./salary-match-diagnostic.js');
+const CoverageCauses = require('./transaction-coverage-causes.js');
 const MinimumCategory = require('./card-minimum-category.js');
 const CoverageDiagnostics = require('./coverage-diagnostics.js');
 
@@ -77,6 +78,8 @@ const PENDING_QUERY_MAX_PAGES = 20;
 const PENDING_COVERAGE_REQUIRED_EVIDENCE =
   'GET /v2/transactions?is_pending=true with no start_date/end_date, paginated until has_more=false.';
 const Forecast = require('../public/forecast.js');
+const { savingsOccurrenceCutoff, savingsCommitmentId } =
+  require('../public/forecast-savings.js')({ addDays: Forecast.addDays });
 const ObservationMemory = require('./server-observation-memory.js');
 
 function fail(message) {
@@ -4657,13 +4660,16 @@ function postedHistoryDaysForCarriedSettlement(opts) {
   // #1801 (OD-061/062): a savings item's tally carries across pay periods, so
   // the read reaches back to each active link's start. Forecast counts a link
   // only when the read starts on or before it. A link is active until its
-  // item leaves the card (two weeks after its date) or its window ends,
+  // item leaves the card under Forecast's cutoff or its window ends,
   // whichever is later. The cap below still bounds the read.
   const savingsLinks = Array.isArray(opts && opts.savingsLinks) ? opts.savingsLinks : [];
   for (const link of savingsLinks) {
     if (!link || !parseIsoDate(link.effectiveFrom) || !parseIsoDate(link.effectiveThrough)
-      || !parseIsoDate(link.occurrenceDate) || link.effectiveThrough < link.effectiveFrom) continue;
-    const shown = link.effectiveThrough >= asOf || calendarDaysBetween(link.occurrenceDate, asOf) <= 14;
+      || !savingsLinkDate(link.occurrenceDate) || link.effectiveThrough < link.effectiveFrom) continue;
+    const ref = link.goalRef;
+    const cutoff = savingsOccurrenceCutoff(ref?.id + '@' + link.occurrenceDate, link.occurrenceDate,
+      ref?.kind === 'commitment' && savingsCommitmentId(plan, ref.id));
+    const shown = link.effectiveThrough >= asOf || asOf <= cutoff;
     if (link.effectiveFrom > asOf || !shown || link.effectiveFrom >= ordinaryStart) continue;
     if (!earliest || link.effectiveFrom < earliest) earliest = link.effectiveFrom;
   }
@@ -7334,6 +7340,19 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   }
   const coverageExceptCategories = transactionCoverage === 'incomplete' && !otherCoverageGap
     && droppedCategoryRows.length > 0;
+  // #1727 item 4: why the stamp is not complete, so a withheld history can say
+  // which check failed. Fixed words only (scripts/transaction-coverage-causes.js):
+  // no account, row, date or amount. Present only when the stamp is not complete.
+  const transactionCoverageCauses = transactionCoverage === 'complete' ? [] : CoverageCauses.transactionCoverageCauses([
+    ...(window.truncated === true || window.complete === false || window.hasMore === true ? ['window-truncated'] : []),
+    ...(cardCoverageUnconfirmed.length ? ['card-row-unconfirmed'] : []),
+    ...(currencyUnconfirmed.length ? ['currency-unconfirmed'] : []),
+    ...(droppedCoverageRows > 0 ? ['row-dropped'] : []),
+    ...(droppedCategoryRows.length ? ['category-row-dropped'] : []),
+    ...(syncEvidence.some(row => row.syncEvidence === 'failed') ? ['account-sync-failed'] : []),
+    ...(txs.some(tx => tx && tx.accountRole === 'unmapped' && !completeGroupParent(tx)) ? ['row-unmapped'] : []),
+    ...(positiveEvidenceGap ? ['evidence-unproven'] : []),
+  ]) || [];
   // Reuse the settled coverage decision before handing any suffix to Forecast.
   // A dropped or unresolved row could be the one that contradicts the suffix.
   if (transactionCoverage === 'complete' && pendingCoverageIsComplete(pending)
@@ -7498,6 +7517,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     },
     pendingCoverage,
     transactionCoverage,
+    ...(transactionCoverageCauses.length ? { transactionCoverageCauses } : {}),
     syncEvidence,
     ...(lastSyncedAt ? { lastSuccessfulSyncAt: lastSyncedAt } : {}),
     cardCoverageUnconfirmed,
@@ -7548,6 +7568,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       pending: row.pending === true ? true : undefined,
     }));
     packet.transactionCoverage = 'incomplete';
+    packet.transactionCoverageCauses = ['sanitization-failed'];
     delete packet.lunchMoneyRecurring;
     delete packet.lunchMoneyBudgets;
     delete packet.coverageExceptCategories;

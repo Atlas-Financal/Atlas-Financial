@@ -104,6 +104,22 @@ test('2. expected amount: no landing, within the tolerance of exactly one line\'
   assert.equal(travelPast.travel.paidBack.amount, 0, '21.01 does not');
 });
 
+test('OD-044 infers only a Bills debit and keeps other unnoted transfers unassigned (#1869)', async () => {
+  const weekly = { atlasAccountId: 'chequing-b' };
+  for (const [amount, receipts] of [[20, []], [75, [landing('travelvisa', 75)]]]) {
+    const other = await read([debit(amount, weekly), ...receipts]);
+    assert.deepEqual([other.travel.paidBack.amount, other.travel.minimumCovered.value, other.unassigned],
+      [0, false, JSON.stringify([amount])], 'the Weekly debit has no ledger destination');
+    const bills = await read([debit(amount), ...receipts]);
+    assert.deepEqual([bills.travel.paidBack.amount, bills.travel.minimumCovered.value, bills.unassigned],
+      [amount, true, '[]'], 'the otherwise identical Bills debit pays the one eligible card');
+  }
+
+  const noted = await read([debit(75, { ...weekly, notes: 'card payment: HELOC' }), landing('travelvisa', 75)]);
+  assert.deepEqual([noted.heloc.paidBack.amount, noted.travel.paidBack.amount, noted.unassigned],
+    [75, 0, '[]'], 'the Weekly payment follows its ledger note despite the matching receipt on another card');
+});
+
 test('2b. the expected minimum is the carried one (future minimums carry the latest statement, #821 7173859561)', async () => {
   // Travel's July statement says 35; the August 22 occurrence (no statement of its own) carries 35, estimated.
   const carried = plan => { plan.obligations.find(o => o.debtId === 'travelvisa').statementOccurrences =
@@ -139,7 +155,29 @@ test('3. ambiguity attributes nothing', async () => {
   assert.equal(twoForMinimum.heloc.paidBack.amount, 0, 'two debits for one line\'s minimum: neither');
 });
 
-test('3b. two equal payments with separate dated receipts on one card both count', async () => {
+test('3b. a debit that fits two minimums still competes for each (#1831, OD-044)', async () => {
+  // Invented minimums 100.00 (Travel) and 101.50 (HELOC). Tolerance: the larger of $1 and 1%, so Travel takes
+  // 99.00-101.00 and the HELOC 100.48-102.52 (hand-derived). 100.75 fits both; 99.25 and 100.25 fit only Travel.
+  const close = plan => {
+    plan.obligations.find(o => o.debtId === 'travelvisa').amount = 100;
+    plan.obligations.find(o => o.id === 'heloc-minimum').amount = 101.5;
+  };
+  const overlap = await read([debit(100.75, { id: 'a' }), debit(99.25, { id: 'b' })], null, close);
+  assert.equal(overlap.travel.paidBack.amount, 0, '#1831: 99.25 competes with 100.75 for the Travel minimum: neither counts');
+  assert.equal(overlap.heloc.paidBack.amount, 0, '100.75 fits both minimums: it counts toward neither');
+  assert.equal(overlap.unassigned, '[100.75,99.25]', 'both debits stay unassigned');
+  const bothFirst = await read([debit(99.25, { id: 'a' }), debit(100.25, { id: 'b' })], null, close);
+  assert.equal(bothFirst.travel.paidBack.amount, 0, 'control: two debits that fit only Travel: neither');
+  assert.equal(bothFirst.unassigned, '[99.25,100.25]');
+  const alone = await read([debit(99.25)], null, close);
+  assert.equal(alone.travel.paidBack.amount, 99.25, 'control: 99.25 alone fits only Travel: counted there, estimated');
+  assert.ok(alone.travel.paidBack.reasons.includes('card-payment-inferred-by-minimum'));
+  const bothLines = await read([debit(100.75)], null, close);
+  assert.deepEqual([bothLines.travel.paidBack.amount, bothLines.heloc.paidBack.amount], [0, 0],
+    'control: 100.75 alone fits both minimums: neither');
+});
+
+test('3c. two equal payments with separate dated receipts on one card both count', async () => {
   const first = debit(75, { id: 'first-debit' });
   const second = debit(75, { id: 'second-debit', date: THIRD });
   const firstReceipt = landing('travelvisa', 75, { id: 'first-receipt' });
@@ -173,7 +211,7 @@ test('3b. two equal payments with separate dated receipts on one card both count
   assert.equal(otherLine.unassigned, '[75,75]');
 });
 
-test('3c. separate bank references distinguish same-day payments and preserve the surviving receipt', async () => {
+test('3d. separate bank references distinguish same-day payments and preserve the surviving receipt', async () => {
   // Each debit also matches the scheduled minimum. When a pending receipt disappears,
   // that minimum cannot count its debit a second time alongside the surviving payment.
   const sent = (ref, extra = {}) => debit(20, { id: 'debit-' + ref, original_name: ref + ' TFR-TO C/C', ...extra });
@@ -213,17 +251,21 @@ test('3c. separate bank references distinguish same-day payments and preserve th
   }
 });
 
-test('3d. a receipt with a known source can only support a debit from that source', async () => {
+test('3e. a receipt with a known source can only support a Bills debit from that source', async () => {
   const first = debit(75, { id: 'first-source', atlasAccountId: 'chequing-a' });
-  const second = debit(75, { id: 'second-source', atlasAccountId: 'chequing-b' });
+  const second = debit(75, { id: 'second-source', date: THIRD, atlasAccountId: 'chequing-a' });
   const forFirst = landing('travelvisa', 75, { id: 'receipt-for-first', tfrCounterpartyAccountId: 'chequing-a' });
-  const forSecond = landing('travelvisa', 75, { id: 'receipt-for-second', tfrCounterpartyAccountId: 'chequing-b' });
+  const forSecond = landing('travelvisa', 75, { id: 'receipt-for-second', date: THIRD, tfrCounterpartyAccountId: 'chequing-a' });
   const paired = await read([first, second, forSecond, forFirst]);
   assert.equal(paired.travel.paidBack.amount, 150);
   assert.equal(paired.unassigned, '[]');
-  const conflict = await read([first, forSecond]);
+  const forWeekly = { ...forFirst, tfrCounterpartyAccountId: 'chequing-b' };
+  const conflict = await read([first, forWeekly]);
   assert.equal(conflict.travel.paidBack.amount, 0, 'a matching amount and date cannot override conflicting source evidence');
   assert.equal(conflict.unassigned, '[75]');
+  const weekly = await read([{ ...first, atlasAccountId: 'chequing-b' }, forWeekly]);
+  assert.equal(weekly.travel.paidBack.amount, 0, 'the receipt cannot expand unnoted inference beyond Bills (#1869)');
+  assert.equal(weekly.unassigned, '[75]');
 });
 
 test('4. a note wins, and a note-tied payment keeps its landing', async () => {

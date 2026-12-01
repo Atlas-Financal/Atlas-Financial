@@ -128,9 +128,9 @@
   // The card's last balance snapshot (#1447's line.balance, a stock, never a movement): printed only where the line's
   // paid and spent are not both published, with its own trust (soft when estimated). Nothing when unpublished, never $0.
   const balanceShown = line => line.id !== 'heloc' && !paidOfSpent(line) && amountOf(line.balance) != null;
-  // Its screen-reader name says what the bare number measures (Atlas on #1454): "Last balance $X", or "Last balance,
-  // estimated, $X" when soft. The visible text stays the number alone; role="img" makes the name the one announcement.
-  const balanceAttrs = (line, soft) => `role="img" aria-label="Last balance${soft ? ', estimated,' : ''} ${esc(money(amountOf(line.balance)))}"`;
+  // Its screen-reader name says what the bare number measures (Atlas on #1454): "Last balance $X".
+  // The visible text stays the number alone; role="img" makes the name the one announcement.
+  const balanceAttrs = line => `role="img" aria-label="Last balance ${esc(money(amountOf(line.balance)))}"`;
 
   function readingDateHtml(line, ctx) {
     const financialDate = ctx.Forecast?.financialDate;
@@ -144,11 +144,11 @@
 
   function lineHtml(line, view, ctx) {
     const r = readLine(line, view);
-    const tick = r.ok ? ` is-on${r.tickSoft}" role="img" aria-label="Minimum covered${r.tickSoft ? ', estimated' : ''}"` : '"';
+    const tick = r.ok ? ` is-on${r.tickSoft}" role="img" aria-label="Minimum covered"` : '"';
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
       + `<span class="stack-credit-tick${tick}>${TICK}</span>`
       + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
-      + (balanceShown(line) ? `<small class="stack-credit-bal stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line, est(view, trustOf(line.balance)))}>${esc(money(amountOf(line.balance)))}</small>` : '')
+      + (balanceShown(line) ? `<small class="stack-credit-bal stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${esc(money(amountOf(line.balance)))}</small>` : '')
       + readingDateHtml(line, ctx)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
@@ -228,7 +228,7 @@
     return head('Credit', line.label || '')
       + (r.x != null || r.target != null || r.min != null || !balanceShown(line)
         ? `<div class="stack-sheet-big stack-credit-big stack-n">${figureHtml(r)}</div>`
-        : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line, est(view, trustOf(line.balance)))}>${escape(formatMoney(amountOf(line.balance)))}</div>`)
+        : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${escape(formatMoney(amountOf(line.balance)))}</div>`)
       + '<dl>' + (!heloc && r.spent != null ? rowHtml('New charges', soft(formatMoney(r.spent), est(view, trustOf(line.spent)))) : '')
       + (r.min != null
         ? rowHtml('Minimum', soft(formatMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))

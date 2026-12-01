@@ -10,63 +10,6 @@
   },
   "entries": [
     {
-      "id": "topup-late",
-      "invariant": "internal-neutral",
-      "cause": "topup",
-      "figure": "Balance After Deductions / Bills period end",
-      "habit": "topup-late",
-      "effect": "internal-neutral",
-      "rootCause": "Consensus 1. An own-account top-up whose receiving leg is late is held as an outflow: Balance After Deductions falls by the transfer and Bills period end becomes unavailable.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "topup-late",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1681 Keep transfers between our own accounts out of spending and income"
-      }
-    },
-    {
-      "id": "topup-pending",
-      "invariant": "internal-neutral",
-      "cause": "topup",
-      "figure": "Balance After Deductions / Bills period end",
-      "habit": "topup-pending",
-      "effect": "internal-neutral",
-      "rootCause": "Consensus 1. Same as topup-late, with the receiving leg pending instead of late.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "topup-pending",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1681 Keep transfers between our own accounts out of spending and income"
-      }
-    },
-    {
-      "id": "topup-retained-pending",
-      "invariant": "internal-neutral",
-      "cause": "topup",
-      "figure": "retained pending top-up / Bills period end",
-      "habit": "topup-pending",
-      "effect": "internal-neutral",
-      "rootCause": "Consensus 1. A pending top-up kept on the retained reading after a missing-balance day still reduces Balance After Deductions and blanks Bills period end.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-14",
-        "panel": "retained-pending-topup",
-        "fault": "missing-balance"
-      },
-      "clearedBy": {
-        "status": "open-pr",
-        "ref": "#1681 Keep transfers between our own accounts out of spending and income"
-      }
-    },
-    {
       "id": "bill-above-plan",
       "invariant": "purchase-once",
       "cause": "bill",
@@ -143,82 +86,6 @@
       }
     },
     {
-      "id": "ownerless-shopping",
-      "invariant": "figures",
-      "cause": "shopping",
-      "figure": "ownerless Shopping in Other",
-      "habit": "shopping",
-      "effect": "too-high",
-      "rootCause": "Consensus 5. A Shopping purchase with no person lands in Other spending.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "shopping",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "parked",
-        "ref": "Parked by Dale: a funded Shopping line (#1620 7233283301); shared Shopping stays in Other spending until he decides"
-      }
-    },
-    {
-      "id": "surplus-omits-held-outflow",
-      "invariant": "figures",
-      "cause": "figures/remainder",
-      "figure": "Stack Surplus / Balance After Deductions",
-      "habit": "mixed",
-      "effect": "too-low",
-      "rootCause": "Outside the six. The remaining witness is a held payment above the HELOC minimum. Balance After Deductions deducts the hold and Stack Surplus omits it.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-13",
-        "panel": "timeline",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "Astra corrected first report, 'Held outflow omitted from Stack Surplus' (#1611 7233129551); no PR or backlog entry yet; lead to place"
-      }
-    },
-    {
-      "id": "advice-with-unresolved-evidence",
-      "invariant": "no-move",
-      "cause": "advice/unresolved",
-      "figure": "current money-move instructions",
-      "habit": "mixed",
-      "effect": "no-move",
-      "rootCause": "Outside the six. Forecast gives a pay instruction and money-movement-required while a row it depends on is still unresolved.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "timeline",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "Astra corrected first report, 'Payment instruction alongside unresolved evidence' (#1611 7233129551); no PR or backlog entry yet; lead to place"
-      }
-    },
-    {
-      "id": "advice-with-unresolved-thin-card",
-      "invariant": "no-move",
-      "cause": "advice/unresolved",
-      "figure": "current money-move instructions",
-      "habit": "thin-card",
-      "effect": "no-move",
-      "rootCause": "Outside the six. Same as advice-with-unresolved-evidence, reached through a thin card reading.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "rotation",
-        "fault": "thin-card"
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "Astra corrected first report, 'Payment instruction alongside unresolved evidence' (#1611 7233129551); no PR or backlog entry yet; lead to place"
-      }
-    },
-    {
       "id": "malformed-statement-refresh",
       "invariant": "refresh",
       "cause": "refresh/malformed-statement",
@@ -235,25 +102,6 @@
       "clearedBy": {
         "status": "backlog",
         "ref": "BACKLOG.md work list, Root causes: 'The rest of the whole-refresh refusals' (#1611 7224186247; list added by #1689)"
-      }
-    },
-    {
-      "id": "bill-paid-off-due-date",
-      "invariant": "lists",
-      "cause": "bill-off-day",
-      "figure": "bill paid off its due date shows unpaid",
-      "habit": "bill-off-day",
-      "effect": "lists",
-      "rootCause": "The bill's identity rule has no date window, so the default ties a payment only on the scheduled day; the same payment from the right account, under the right name and at the bill's amount one or two days early or late is not tied, so the bill shows no paid check and its full amount still due. Totals do not move.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-14",
-        "panel": "bill-due-early-2",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "#1705 A bill paid a day or two off its due date still shows unpaid; rule 17 applies (Grok Bot decides the window), observer code at T3's shared slot; lead to place"
       }
     }
   ]

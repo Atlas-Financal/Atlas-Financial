@@ -177,7 +177,7 @@ function display(today, prior) {
   }));
   const action = advice.currentPeriodAction;
   const alloc = advice.paydayAllocation;
-  const moves = (action?.todayActions || []).map((a) => ({ kind: a.kind, cents: cents(a.amount) }));
+  const moves = (action?.todayActions || []).map((a) => ({ kind: a.kind, id: a.id, date: a.date, cents: cents(a.amount) }));
   if (action?.moneyMovementRequired === true) moves.push({ kind: 'moneyMovementRequired' });
   if (alloc?.extraDebt?.target && alloc.extraDebt.allocated > 0 && alloc.extraDebt.status === 'ready')
     moves.push({ kind: 'extra-debt', cents: cents(alloc.extraDebt.allocated) });
@@ -273,6 +273,7 @@ function display(today, prior) {
           goalLedger.unresolved?.evidence?.length ||
           packet?.transactions?.some((t) => t.pendingPostedAmbiguous)
       ),
+    actionMode: action?.mode,
     moves,
   };
 }

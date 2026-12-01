@@ -9,6 +9,7 @@ const { assertBillPeriod } = require('../lib/stack-bill-payment');
 const { provider } = require('../test-server-observation-memory');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
+const { buildPacket } = require('../../scripts/assistant-packet');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const IDENTITY = path.join(ROOT, 'docs', 'connectivity', 'transaction-identity.json');
@@ -17,6 +18,7 @@ const PAYDAY = '2026-08-28';
 const BEFORE = '2026-08-14';
 const END = '2026-09-10';
 const OLD_UTILITY = { id: 'invented-yesterday', label: 'Invented Old Utility', date: YESTERDAY, amount: 70 };
+const NEW_UTILITY = { id: 'invented-today', label: 'Invented New Utility', date: PAYDAY, amount: 90 };
 const IDENTITY_RULES = { ...Fixture.identity, rules: [...Fixture.identity.rules, {
   eventId: OLD_UTILITY.id, payeePattern: OLD_UTILITY.label, atlasAccountId: 'chequing-a', direction: 'debit',
 }] };
@@ -26,7 +28,7 @@ function inventedPlan() {
   data.plan.income = data.plan.income.filter(row => row.id === 'payroll');
   data.plan.bills = [
     OLD_UTILITY,
-    { id: 'invented-today', label: 'Invented New Utility', date: PAYDAY, amount: 90 },
+    NEW_UTILITY,
   ].map(row => ({ ...row, frequency: 'once', confidence: 'confirmed', payingAccount: 'chequing-a' }));
   data.plan.obligations = [];
   data.plan.commitments = [];
@@ -94,6 +96,18 @@ function historicalBillFacts(ended) {
     totals: [ended.totalBillsThisPeriod, ended.unconfirmedBills, ended.remainingBills],
     actual: [actual.amount, actual.trust, actual.completeness, actual.evidence.length],
   };
+}
+
+function checkAssistantSchedule(data, view, bill) {
+  const packet = buildPacket({ data, periods: { monthly: [] }, questionsMarkdown: '', env: {}, now: bill.date + 'T18:00:00Z' });
+  const next = packet.current.nextSignificantObligations;
+  for (const item of [next.nextDue, next.nextPaymentOut]) {
+    assert.deepEqual([item.date, item.label, item.amount, item.daysUntil], [bill.date, bill.label, bill.amount, 0],
+      'the assistant names the bill due on the household day');
+  }
+  assert.deepEqual(Array.from(view.action.todayActions, row => [row.id, row.date, row.amount]),
+    [[bill.id, bill.date, bill.amount]], 'the selected Budget action agrees with the invented bill');
+  return packet.forecast;
 }
 
 async function provePaydayPreviousDayBudget() {
@@ -214,13 +228,34 @@ async function provePaydayPreviousDayBudget() {
     assert.equal(income.status, 'received', 'the matching posted payroll is received after sync');
     assert.equal(after.data.liveOverlay.paydayViewAsOf, undefined, 'the same-day path needs no separate display date');
     assert.deepEqual([income.actual, income.confidence], [-2600, 'confirmed'], 'the actual payroll keeps its posted evidence and trust');
+
+    const yesterday = checkAssistantSchedule(before.data, beforeView, OLD_UTILITY);
+    const synced = checkAssistantSchedule(after.data, afterView, NEW_UTILITY);
+    for (const [forecast, cash, due] of [[yesterday, 1215 + 160, 70], [synced, 3815 + 160, 90]]) {
+      assert.equal(forecast.paydayAllocation.obligations.allocated, due);
+      assert.equal(forecast.paydayAllocation.runningLeftover.afterBills, cash - due);
+      assert.equal(forecast.currentPeriodAction.currentShortfall, false);
+    }
+
+    const scheduled = checkAssistantSchedule(morning.data, morningView, NEW_UTILITY);
+    const action = scheduled.currentPeriodAction;
+    assert.equal(action.scheduledActionsOnly, true);
+    assert.equal(action.asOf, PAYDAY);
+    assert.deepEqual(action.todayActions.map(row => [row.id, row.date, row.amount]),
+      Array.from(morningView.action.todayActions, row => [row.id, row.date, row.amount]));
+    assert.equal(action.bills.find(row => row.id === NEW_UTILITY.id).actual, null);
+    assert.equal(action.currentShortfall, null, 'a reading before payday cannot settle the new shortfall verdict');
+    assert.equal(action.weeklyCap, null);
+    assert.equal(scheduled.paydayAllocation.status, 'unavailable');
+    assert.equal(scheduled.paydayAllocation.obligations, undefined);
+    assert.equal(scheduled.paydayAllocation.runningLeftover, undefined);
   } finally {
     fs.readFileSync = realRead;
     await mock.close();
   }
 }
 
-module.exports = { provePaydayPreviousDayBudget };
+module.exports = { provePaydayPreviousDayBudget, inventedPlan, bankReading, serve, IDENTITY, IDENTITY_RULES, YESTERDAY, PAYDAY };
 
 if (require.main === module) {
   provePaydayPreviousDayBudget().then(() => console.log('PASS payday with a previous-day bank reading (#1717)'), error => {

@@ -442,7 +442,7 @@ function capture(input, { now = () => new Date() } = {}) {
     // the resulting sanitized evidence; the process-local receipt keys stay out.
     refreshed = Live.fromObservation({ ...evidenceInput, priorPostedBillReceipts: clean.priorPostedBillReceipts,
       ...(derives ? { payload: { ...payload, amountHistory: clean.payload.amountHistory } } : {}) },
-    { previousDayClosing: kind === 'closing' });
+    { previousDayClosing: kind === 'closing', periodCapture: true });
     if (derives) payload.amountFixedDerivation = ObservationMemory.amountFixedDerivation(refreshed.report.derivedAmountFixed);
     // The bill sheet's payment series is a page view, never period history:
     // a captured close keeps no per-bill payment rows (Dale, 2026-11-18).
@@ -533,7 +533,7 @@ function latestClosedPeriod(clean) {
       identity: clean.identity, periods: clean.periods,
       priorPostedBillReceipts: clean.priorPostedBillReceipts,
       ...(priorCycle && priorCycle.end ? { closingDay: date(priorCycle.end) } : {}) },
-    { previousDayClosing: true });
+    { previousDayClosing: true, periodCapture: true });
     asOf = date(Operating.asOfFrom(refreshed.data, {}));
   } catch (_) { fail('history-forecast-capture-failed'); }
   // At the first post-rollover read, a qualified closing-day balance is
