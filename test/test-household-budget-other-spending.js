@@ -140,7 +140,7 @@ const fixtureTxs = [
   },
   {
     id: 'tx-other-b', date: '2026-09-01', amount: OTHER_B, pending: false,
-    categoryLabel: 'Shopping', accountRole: 'household-cash',
+    categoryLabel: 'Hobbies', accountRole: 'household-cash',
   },
   {
     id: 'tx-card', date: '2026-08-28', amount: 500, pending: false,
@@ -196,7 +196,7 @@ console.log('\n=== 1. independent fixture membership, not the production residua
   ok(otherA.needsConfirmation === true && otherA.categoryId !== 'groceries',
     'unmapped Gifts is the incumbent residual, not a planned category');
   ok(otherB.needsConfirmation === true && otherB.kind !== 'spend',
-    'unlabeled Shopping is the incumbent residual, not guilt-free');
+    'an unmapped Hobbies category is the incumbent residual, not guilt-free');
   ok(card.kind === 'card-payment' && transfer.kind === 'transfer' && income.kind === 'income',
     'card payment, household transfer, and income are excluded kinds');
 }
@@ -324,13 +324,12 @@ console.log('\n=== 5. page prints structured Planned / Spent / Remaining and Oth
       && !/needs confirmation/.test(html),
     'Other spending is labelled as unassigned, not as a total of spending outside the planned rows');
   const planSrc = read('public/plan.js');
-  const { readForecastSource } = require('./lib/engine-source');
-  const engineSrc = readForecastSource();
+  const { checkEngineSources, prohibitions } = require('./lib/engine-source-guard');
   // Every page script, the Stack page included, and the engine.
   const { neverRaw } = require('./lib/page-scripts');
-  ok(neverRaw(/Spending outside the budget categories above/).length === 0
-      && !/Spending outside the budget categories above/.test(engineSrc),
-    'no page script (classic or Stack) and not Forecast publishes the totality copy');
+  ok(neverRaw(prohibitions.obsoleteBudgetCopy).length === 0,
+    'no page script publishes the obsolete totality copy');
+  checkEngineSources(ok, prohibitions.obsoleteBudgetCopy, 'no Forecast module publishes the obsolete totality copy');
   ok(!/planned this period/.test(html) && !/spent this period/.test(html),
     'category rows are not sentence-dense this-period lines');
   const css = read('public/styles.css');

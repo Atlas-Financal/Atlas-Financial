@@ -8,7 +8,7 @@
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
   const {
-  BILLS_ACCOUNT_ID, EPSILON, HOUSEHOLD_CHEQUING_IDS, ISO_CALENDAR_DATE, OTHER_SPEND_ID, REFUND_LABELS,
+  BILLS_ACCOUNT_ID, CALENDAR_PERIOD_BUDGET_IDS, EPSILON, HOUSEHOLD_CHEQUING_IDS, ISO_CALENDAR_DATE, OTHER_SPEND_ID, REFUND_LABELS,
   TRANSFER_CATEGORY_LABELS, billAssignedAmount, billInPeriodAssignedLoad, cancelledServiceForTransaction,
   cardCoverageHolderFor, cardMoneyCents, cardPaymentDestinationConflict, classificationIncompleteHouseholdSpend,
   classifyCurrentPeriodTransaction, competingTransferCardEvidence, confirmationResult, confirmedHouseholdAmount,
@@ -871,9 +871,18 @@
           reason: 'personal-excluded', includeReason: 'personal-excluded',
         };
       }
-      if (owner === 'dale') return spendResult(DALE_GUILT_FREE_ID, 'owner-evidence-dale');
-      if (owner === 'amanda') return spendResult(AMANDA_GUILT_FREE_ID, 'owner-evidence-amanda');
-      return confirmationResult('personal-unassigned', 'personal-unassigned');
+      // Owner decision (Dale, #821, 2026-11-30; #1760): both facts count. The ledger's
+      // category (Shopping) decides the budget row; the owner tag or note also counts
+      // the purchase toward that person's allowance. Neither overrides the other. A
+      // purchase counted toward a person is still listed in the Shopping row, and is
+      // counted once in the household total.
+      if (owner === 'dale') {
+        return Object.assign(spendResult(DALE_GUILT_FREE_ID, 'owner-evidence-dale'), { alsoListedIn: PERSONAL_SHOPPING_ID });
+      }
+      if (owner === 'amanda') {
+        return Object.assign(spendResult(AMANDA_GUILT_FREE_ID, 'owner-evidence-amanda'), { alsoListedIn: PERSONAL_SHOPPING_ID });
+      }
+      return spendResult(PERSONAL_SHOPPING_ID, 'category:shopping');
     }
     if (matched && matched.id === DALE_GUILT_FREE_ID) {
       return spendResult(DALE_GUILT_FREE_ID, 'lunchmoney-category-dale');
@@ -1361,8 +1370,39 @@
     return { movements, byTxId, contradictedSources, pairedPendingSourceIds };
   }
 
+  // What one published household row counts itself: its Spent less the part another row counts (#1760, spentCountedElsewhere).
+  // An Unknown Spent (null, withheld, lookback, not ready) stays as it is, never 0: only two known numbers are subtracted.
+  function householdRowSpent(row) {
+    const spent = row ? row.spent : undefined;
+    if (typeof spent !== 'number' || !Number.isFinite(spent)) return spent;
+    const elsewhere = row.spentCountedElsewhere;
+    return typeof elsewhere === 'number' && Number.isFinite(elsewhere) && elsewhere !== 0
+      ? Math.round((spent - elsewhere) * 100) / 100 : spent;
+  }
+
+  // Owner (Dale, 2026-11-30; #1760): the ledger's category decides the row, and an owner tag on the purchase also counts it
+  // toward that person's allowance. A tag never moves the purchase; it adds a second, listed fact (alsoListedIn). The tag is
+  // the ledger's own: a tag or note naming exactly one of Dale and Amanda (the served packet carries it as ownerTag, the raw
+  // tags and notes being stripped). Unlike personalSpendOwner it reads no merchant rule and no account name. Owner decision
+  // (Dale, #821, 2026-12-01): Groceries is never a guilt-free purchase, whatever its tag or note. Shopping is handled where
+  // it is classified, above.
+  function ownerAllowanceListing(tx, cls) {
+    if (!tx || !cls || cls.kind !== 'spend' || cls.householdSpending !== true || cls.needsConfirmation === true || cls.alsoListedIn) return cls;
+    const row = cls.atlasRow || cls.categoryId;
+    if (!row || row === PERSONAL_SHOPPING_ID || row === 'groceries' || row === DALE_GUILT_FREE_ID || row === AMANDA_GUILT_FREE_ID
+        || CALENDAR_PERIOD_BUDGET_IDS.indexOf(row) < 0) return cls;
+    let tag = tx.ownerTag === 'dale' || tx.ownerTag === 'amanda' ? tx.ownerTag : null;
+    if (!tag) {
+      const blob = [tx.notes, tx.note, tx.tags, tx.tag].map(value => (Array.isArray(value) ? value : [value])
+        .map(item => (item && typeof item === 'object' ? item.name || item.label || item.id : item) || '').join(' ')).join(' ');
+      const dale = /\bdale\b/i.test(blob), amanda = /\bamanda\b/i.test(blob);
+      tag = dale && !amanda ? 'dale' : amanda && !dale ? 'amanda' : null;
+    }
+    return tag ? { ...cls, alsoListedIn: tag === 'dale' ? DALE_GUILT_FREE_ID : AMANDA_GUILT_FREE_ID } : cls;
+  }
+
   return {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements,
+    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   };
 });

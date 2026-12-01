@@ -169,7 +169,14 @@ console.log('2b. The from-today remainder of a row is never below nothing and ne
   const src = readForecastSource();
   const m = /function heldRemainder\(row\) \{[\s\S]*?\n  \}/.exec(src);
   assert.ok(m, 'heldRemainder is found in forecast.js');
-  const heldRemainder = new Function(m[0] + '; return heldRemainder;')();
+  // heldRemainder reads a row's own count through householdRowSpent (public/forecast-ledger-reading.js); evaluate both.
+  const h = /function householdRowSpent\(row\) \{[\s\S]*?\n  \}/.exec(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'forecast-ledger-reading.js'), 'utf8').replace(/\r\n/g, '\n'));
+  assert.ok(h, 'householdRowSpent is found in forecast-ledger-reading.js');
+  const heldRemainder = new Function(h[0] + '\n' + m[0] + '; return heldRemainder;')();
+  // A row's Spent can show a purchase another row counts (#1760): the remainder uses what the row counts itself, and an
+  // Unknown Spent is never read as 0 beyond the hold.
+  assert.equal(heldRemainder({ hold: 150, spent: 46, spentCountedElsewhere: 17 }), 121);
+  checks++;
   // [hold, spent, remainder], each worked by hand: the remainder is hold - spent, floored at 0, capped at the hold.
   for (const [hold, spent, want] of [[150, 80, 70], [150, 0, 150], [150, 150, 0], [150, 200, 0], [150, -40, 150], [150, -25, 150],
     [-40, -40, 0], [-40, 0, 0], [-40, 10, 0], [0, 0, 0], [0, -5, 0]]) {
