@@ -185,6 +185,17 @@ console.log('9. Every card, minimum due or not: $0 only with no minimum, no new 
   // A payment far under the limit cannot have hidden an overage: no reason added (Cash Back, used + paid under its limit).
   const cb = lineOf(fx.fixture(), 'cashback', noMin);
   ok(!cb.target.reasons.includes('over-limit-payments-unproven'), 'a card far under its limit after its payment: no payments reason', JSON.stringify(cb.target));
+  // The posted 250 covers the 40 minimum and the 114.20 of known charges. A
+  // balance of 2264.20 against a 2250 limit leaves the repayment target open.
+  const due = bills([{ debtId: 'cashback', amount: 40 }]);
+  const overLimit = lineOf(withLimit(fx.fixture(), 'cashback', 2250), 'cashback', due);
+  assert.equal(overLimit.target.amount, 114.20);
+  assert.equal(overLimit.paidBack.amount, 250);
+  assert.equal(overLimit.minimumCovered.value, true);
+  assert.deepEqual(overLimit.stillToPayBack, { amount: null, trust: 'unavailable', reasons: ['over-limit-payments-unproven'] });
+  assert.deepEqual(overLimit.targetCovered, { value: 'unknown', trust: 'unavailable', reasons: ['over-limit-payments-unproven'] });
+  const underLimit = lineOf(fx.fixture(), 'cashback', due);
+  assert.deepEqual([underLimit.stillToPayBack.amount, underLimit.targetCovered.value], [0, true]);
   // Amazon Mastercard: a manual card (Spent withheld), no minimum this period, over its limit, and its balance a stale
   // estimate (dated before its statement cycle). By hand: 760.00 - 700.00 = 60.00 over; target 60.00, estimated.
   const stale = withLimit(fx.fixture(), 'mbna', 700);
