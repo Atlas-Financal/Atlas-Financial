@@ -179,9 +179,9 @@ function computeContract(sources, roots) {
   };
 }
 
-// The route census excludes forecast.js and the recommend module moved out of it (A3 step 6c; the selector's own
-// definition and its recommendation code are not page routes); the source guard includes both.
-const CENSUS_EXCLUDED = new Set(['forecast.js', 'forecast-recommend.js']);
+// The route census excludes forecast.js and the modules moved out of it (A3 steps 6c and 6d; the selector's own
+// definition, its recommendation code and the pay-period waterfall are not page routes); the source guard includes all.
+const CENSUS_EXCLUDED = new Set(['forecast.js', 'forecast-recommend.js', 'forecast-period-waterfall.js']);
 function loadSources(root, { includeForecast = false } = {}) {
   const out = {};
   for (const f of fs.readdirSync(path.join(root, 'public'))) {
