@@ -2478,7 +2478,7 @@
       if (!action || !action.debtId) return action;
       const row = (util.rows || []).find(r => r.id === action.debtId);
       let status = action.status;
-      if (!row || row.pendingUnknown === true || row.overLimit === true) status = 'open';
+      if (!row || row.pendingUnknown === true || row.balanceUnknown === true || row.overLimit === true) status = 'open';
       else status = 'done';
       return Object.assign({}, action, { status });
     });
@@ -16516,6 +16516,7 @@
     const rows = (debts || []).filter(x => x.limit != null).map(x => {
       const unknownPending = pendingUnknown(x);
       const pending = unknownPending ? null : (x.pending || 0);
+      if (knownAmount(x.balance) === null) return { id: x.id, label: x.label, posted: null, pending, used: null, limit: x.limit, pendingUnknown: unknownPending, balanceUnknown: true, available: null, overLimit: null, overLimitBy: null, pct: null }; // #1884: limit minus an unreadable balance (the knownAmount rule) has no known answer, never the whole limit; the limit and a known pending stand
       const used = unknownPending ? x.balance : openingBalance(x);
       return {
         id: x.id, label: x.label, posted: x.balance, pending, used, limit: x.limit,
@@ -16542,12 +16543,11 @@
       rows,
       // The headline the Plan quotes. Pending is already inside `used`, so a
       // card that is economically full contributes nothing here.
-      // A card whose pending is unknown has unpublished room (available
-      // null), which is unknown, not $0: the total is unknown then.
-      totalAvailable: rows.some(r => r.pendingUnknown && r.available == null) ? null
+      // A card whose pending or posted balance is unknown has unpublished room (available null), unknown, not $0: so is the total.
+      totalAvailable: rows.some(r => (r.pendingUnknown || r.balanceUnknown) && r.available == null) ? null
         : rows.reduce((s, r) => s + (r.available || 0), 0),
-      ...(rows.some(r => r.pendingUnknown && r.available == null)
-        ? { totalAvailableUnknownFrom: rows.filter(r => r.pendingUnknown && r.available == null).map(r => r.id) } : {}),
+      ...(rows.some(r => (r.pendingUnknown || r.balanceUnknown) && r.available == null)
+        ? { totalAvailableUnknownFrom: rows.filter(r => (r.pendingUnknown || r.balanceUnknown) && r.available == null).map(r => r.id) } : {}),
       totalPending: rows.reduce((s, r) => s + (r.pending || 0), 0),
       overLimitCount: rows.filter(r => r.overLimit === true).length,
       ...(rows.some(r => r.balanceTrust === 'estimated')

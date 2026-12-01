@@ -18,7 +18,7 @@
   financialDate, incomeReconciliationState, incomeStreamFor, isDaleBonusStream, isDalePayrollStream,
   isSeaspanPayrollEvidenceStream, isoDay, knowledgeHorizon, minimumPaymentFor, obligationHasAmountSchedule,
   obligationRegularAmountUnknown, occurrences, oneOffSupersedeAudit, openingBalance, openingCashState,
-  pendingUnknown, plannedWeeklyVariable, postedPlusPending, projectedDalePayroll, provisionalRecentNormalSpending,
+  knownAmount, pendingUnknown, plannedWeeklyVariable, postedPlusPending, projectedDalePayroll, provisionalRecentNormalSpending,
   publishedAvailable, publishedOverLimit, publishedOverLimitBy, representedKeySet, resolveExtraFacilities, roundCent,
   savingsFundingTimeline, scheduledAmountState, seaspanPayPeriodsIntersecting, simulate, staleCardBalanceList,
   trajectoryUnavailable, withCardBalanceFreshness, withCoveredCardMinimums,
@@ -795,6 +795,33 @@
             : debts.filter(d => d && d.overLimit === true).length,
           ...(roomUnknown ? { headroom: null, headroomUnknownFrom: roomUnknownFrom } : {}) };
       });
+    }
+    // #1884: an unsecured debt whose posted balance is missing or unreadable (the knownAmount rule) opened the walk at
+    // $0, because openingBalance reads a missing balance as 0. What it owes, its room, its over-limit state and its
+    // crossing are unknown on every mark, and so are consumer debt and the revolving headroom: its limit is never
+    // published as room. The card is named; every other debt's row is unchanged.
+    const balanceUnknownIds = new Set((debts || [])
+      .filter(x => x && !x.secured && knownAmount(x.balance) === null).map(x => x.id));
+    if (balanceUnknownIds.size) {
+      pubMarks = pubMarks.map(mark => {
+        const debts = (mark.debts || []).map(d => (d && balanceUnknownIds.has(d.id)
+          ? { ...d, balance: null, postedBalance: null, available: null, overLimit: null, overLimitBy: null, firstOver: null }
+          : d));
+        const roomUnknownFrom = debts.filter(d => d && d.limit != null && d.available == null
+          && (balanceUnknownIds.has(d.id) || d.pendingUnknown)).map(d => d.id);
+        // A last known consumer reading (OD-045) was summed with this card at $0, so it is not carried either.
+        const rest = { ...mark };
+        delete rest.consumerLastKnown;
+        delete rest.consumerLastKnownTrust;
+        return { ...rest, debts, consumer: null,
+          overLimitCount: mark.overLimitCount == null ? null
+            : debts.filter(d => d && d.overLimit === true).length,
+          ...(roomUnknownFrom.length ? { headroom: null, headroomUnknownFrom: roomUnknownFrom } : {}) };
+      });
+      for (const s of state) {
+        if (balanceUnknownIds.has(s.id) && s.limit != null && !crossingsUnknownFrom.includes(s.id)) crossingsUnknownFrom.push(s.id);
+      }
+      crossings = crossings.filter(c => !balanceUnknownIds.has(c.id));
     }
     return {
       marks: pubMarks, byId: pubById, end, unabsorbed: pubUnabsorbed,
