@@ -280,11 +280,10 @@ ok(!/estimat/i.test(card) && !/sc-est|est-/i.test(card), 'no estimate styling an
 console.log('4. Mutants');
 const mutant = (label, file, from, to, check) => {
   const src = read(file);
-  assert.ok(src.includes(from), 'mutant anchor missing: ' + label);
+  assert.equal(src.split(from).length, 2, 'expected one mutant anchor: ' + label);
   const sources = f => f === file ? src.replace(from, to) : read(f);
-  let caught = false;
-  try { caught = !check(sources); } catch (e) { caught = true; }
-  ok(caught, 'mutant caught: ' + label);
+  // Only an explicit failed behavior check counts. Loading and probe errors propagate.
+  ok(check(sources) === false, 'mutant caught: ' + label);
 };
 const fresh = sources => activeOf(advise(engine(sources), world())).stackSummary.billsAccount;
 // Required mutant: letting a Weekly-account (chequing-b) row in MUST fail!
@@ -295,6 +294,15 @@ mutant('a Weekly-account row leaks into Bills transactions', 'public/forecast.js
     const txs = fresh(sources).transactions;
     return !txs.some(r => r.id === 'weekly-dining' || r.id === 'weekly-credit');
   });
+// A malformed copy must fail at load time, before its transaction predicate runs.
+let checkedRows = false;
+assert.throws(() => mutant('invalid transaction module', 'public/forecast.js',
+  'if (loc !== BILLS_ACCOUNT_ID) continue;', 'if (', sources => {
+    const transactions = fresh(sources).transactions;
+    checkedRows = true;
+    return Array.isArray(transactions);
+  }), { name: 'SyntaxError' });
+ok(!checkedRows, 'an unloadable module cannot count as a detected transaction regression');
 mutant('rows outside the current pay period leak in', 'public/forecast.js',
   'if (tx.date < cycle.start || tx.date > cycle.end) continue;',
   'if (false) continue;',
