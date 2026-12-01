@@ -331,9 +331,9 @@ ok(/The cap assumes spending is paid in cash/.test(page),
   'the always-on cash-not-cards line stays on the page as copy');
 
 console.log('\n=== mutation: flipping the incumbent comparisons now fails ===');
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
-const FORECAST_SRC = sourceText(readForecastSource('public/forecast.js'));
+const FORECAST_SRC = sourceText(readForecastEngineSource());
 const FROM_FELL = '    const consumerFell = day90 && today ? day90.consumer < today.consumer : false;';
 const TO_FELL = '    const consumerFell = day90 && today ? day90.consumer > today.consumer : false;';
 const FROM_THREE = '      const windowImpact = transfer.amount * 3;';

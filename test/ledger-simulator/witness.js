@@ -2,9 +2,11 @@
 
 const assert = require('node:assert/strict');
 const { world, date } = require('./household');
+const { build } = require('./habits');
 const { observation, publish, remember, digest } = require('./replay');
 const { faults, targetFor } = require('./transport');
 const { inspect } = require('./oracle');
+const { unprovedTopupControl } = require('./unproved-topup');
 
 // Cache only the immutable observation, never a display built against a prior
 // household. Complete input identity includes opening stock, plan, accounts,
@@ -82,28 +84,48 @@ async function evaluate(c, events, read = observation, record = false) {
     clean: clean?.view,
     baseline: baseline?.view,
   };
-  const result = inspect(input);
-  if (c.panel === 'retained-pending-topup') {
-    // This supplements the current-day consensus with the precise historical
-    // case. Both observed legs must prove yesterday's failure; today must
-    // actually retain that same qualified publication.
-    assert.ok(prior && clean && baseline);
-    const old = inspect({ ...input, day: c.day - 1, view: prior.view, knownOnly: true });
-    result.failures = old.failures
-      .filter(
-        (f) =>
-          f.cause === 'topup' &&
-          prior.view.qualified &&
-          current.view.retained &&
-          current.view.sourceDay === prior.raw.day &&
-          current.view.retainedReceipt?.asOf === date(prior.raw.day) &&
-          current.view.publishedAsOf === date(prior.raw.day) &&
-          current.view.amounts.bad === prior.view.amounts.bad &&
-          current.view.amounts.billsEnd === null
-      )
-      .map((f) => ({ ...f, figure: 'retained pending top-up / Bills period end' }));
-  }
-  return { ...result, rows, observations, current, prior, clean };
+  return { ...inspect(input), rows, observations, current, prior, clean, baseline };
 }
 
-module.exports = { evaluate, observationReader };
+async function retainedTopupControl(seed) {
+  const panel = 'retained-pending-topup';
+  const day = 5, priorDay = day - 1;
+  const event = build(seed, 'topup-pending', 3);
+  const events = [event];
+  const { current, prior, clean, baseline, rows, observations } = await evaluate(
+    { seed, day, firstDay: event.start, baselineDay: priorDay, fault: 'missing-balance', panel, knownOnly: true },
+    events, observation, true
+  );
+  // Each pending receipt was visible yesterday and has since been replaced
+  // by its posting. Only the qualified read on the new day can use that posting.
+  const pendingIds = event.rows.filter((r) => r.pending).map((r) => r.id);
+  const readIds = (r, pending) => r.rows.map((index) => rows[index])
+    .filter((tx) => Boolean(tx.is_pending) === pending).map((tx) => tx.id);
+  const yesterday = observations.find((r) => r.role === 'history' && r.day === date(priorDay));
+  const today = observations.find((r) => r.role === 'reading');
+  assert.equal(pendingIds.length, event.transfers.length);
+  assert.deepEqual(readIds(yesterday, true).sort((a, b) => a - b), pendingIds.sort((a, b) => a - b));
+  assert.deepEqual(readIds(today, true), []);
+  const posted = new Set(readIds(today, false));
+  assert.ok(event.transfers.every((move) => posted.has(move.receipt)));
+
+  unprovedTopupControl({ seed, day: priorDay, events, baseline: baseline.view }, prior.view);
+  const v = current.view;
+  assert.ok(!v.qualified && v.retained && v.sourceDay === priorDay);
+  assert.equal(v.publishedAsOf, date(priorDay));
+  assert.equal(v.retainedReceipt?.asOf, date(priorDay));
+  assert.equal(v.retainedReceipt?.observedAt, prior.raw.payload.fetchedAt);
+  assert.equal(v.retainedReceipt?.attempt?.attemptedAt, current.raw.payload.fetchedAt);
+  assert.equal(v.retainedReceipt?.attempt?.reason, 'missing-live-cash-evidence');
+  assert.deepEqual(v.heldRows, prior.view.heldRows, 'retain the same debits and amounts');
+  assert.equal(v.held, prior.view.held);
+  assert.deepEqual(v.amounts, prior.view.amounts, 'retain the qualified figures and withheld Bills close');
+  assert.ok(v.tileIssues.includes('unpaired-bills-transfer'));
+  assert.ok(clean.view.qualified && Number.isSafeInteger(clean.view.amounts.billsEnd));
+  const debitIds = new Set(event.transfers.map((move) => move.debit));
+  assert.ok(!clean.view.heldRows.some((row) => debitIds.has(row.id)),
+    'the qualified read with posted receipts clears these holds');
+  return { seed, panel, reads: observations, rows };
+}
+
+module.exports = { evaluate, observationReader, retainedTopupControl };

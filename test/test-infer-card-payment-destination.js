@@ -103,6 +103,22 @@ test('2. expected amount: no landing, within the tolerance of exactly one line\'
   assert.equal(travelPast.travel.paidBack.amount, 0, '21.01 does not');
 });
 
+test('OD-044 infers only a Bills debit and keeps other unnoted transfers unassigned (#1869)', async () => {
+  const weekly = { atlasAccountId: 'chequing-b' };
+  for (const [amount, receipts] of [[20, []], [75, [landing('travelvisa', 75)]]]) {
+    const other = await read([debit(amount, weekly), ...receipts]);
+    assert.deepEqual([other.travel.paidBack.amount, other.travel.minimumCovered.value, other.unassigned],
+      [0, false, JSON.stringify([amount])], 'the Weekly debit has no ledger destination');
+    const bills = await read([debit(amount), ...receipts]);
+    assert.deepEqual([bills.travel.paidBack.amount, bills.travel.minimumCovered.value, bills.unassigned],
+      [amount, true, '[]'], 'the otherwise identical Bills debit pays the one eligible card');
+  }
+
+  const noted = await read([debit(75, { ...weekly, notes: 'card payment: HELOC' }), landing('travelvisa', 75)]);
+  assert.deepEqual([noted.heloc.paidBack.amount, noted.travel.paidBack.amount, noted.unassigned],
+    [75, 0, '[]'], 'the Weekly payment follows its ledger note despite the matching receipt on another card');
+});
+
 test('2b. the expected minimum is the carried one (future minimums carry the latest statement, #821 7173859561)', async () => {
   // Travel's July statement says 35; the August 22 occurrence (no statement of its own) carries 35, estimated.
   const carried = plan => { plan.obligations.find(o => o.debtId === 'travelvisa').statementOccurrences =
