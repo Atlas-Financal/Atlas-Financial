@@ -25,6 +25,7 @@
  * `node test/test-a6-unknown-bill-amount-date.js`
  */
 const { readForecastSource } = require('./lib/engine-source');
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const path = require('path');
 const F = require('../public/forecast.js');
 
@@ -312,9 +313,12 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
   // a provider price cutover (#1583) are each ignored on an undated bill).
   // The schedule-only sites are named by enclosing function and each is
   // checked for that schedule guard, so a new unguarded site fails here.
-  // Each shipped engine file is scanned on its own (the waterfall functions moved out of forecast.js in A3 step 6d).
-  const engineFiles = [['forecast.js', readForecastSource().split('\n')],
-    ['forecast-period-waterfall.js', require('./lib/engine-source').readForecastPeriodWaterfallSource().split('\n')]];
+  // Each shipped core engine source is scanned on its own (the waterfall
+  // functions moved out of forecast.js in A3 step 6d, and savingsDailyFunding
+  // lives in forecast-savings.js), so the function boundary and the line
+  // lookback stay within one file. A new expander call in any module is seen.
+  const engineFiles = CORE_ENGINE_PATHS.map(publicPath =>
+    [publicPath.replace(/^public\//, ''), readForecastSource(path.join(__dirname, '..', publicPath)).split('\n')]);
   const SCHEDULE_ONLY = {
     billScheduleBlocksNormalization: /if \(!billHasAmountSchedule\(bill\)\) return false;/,
     firstEligibleYearlyCardPaidOccurrence: /if \(billPricedPerOccurrence\(bill\)\) \{/,
@@ -328,8 +332,30 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
     .filter(([l]) => /\b(?:outflowDates|occurrences)\((?:b|bill)\s*,/.test(l));
   const found = engineFiles.flatMap(([name, lines]) => sites(lines).map(site => [...site, name, lines]));
   const unguarded = found.filter(([, i, , lines]) => !guarded(lines, i)).map(([, i, name]) => name + ':' + (i + 1));
-  ok(found.length >= 12, `the guard sees the plan-bill expander call sites (${found.length})`);
+  ok(found.length >= 13, `the guard sees the plan-bill expander call sites (${found.length})`);
   ok(unguarded.length === 0, 'every plan-bill expander call site is behind billNeedsDate or a billHasAmountSchedule / billPricedPerOccurrence true branch', unguarded.join(', '));
+  // Owner pins (#1926): the savings call lives in its module, and the two
+  // waterfall calls follow theirs, so a verbatim move back to the facade fails here.
+  const savingsSites = found.filter(([, , name]) => name === 'forecast-savings.js');
+  ok(savingsSites.length === 1 && savingsSites.every(([, i, , lines]) => enclosing(lines, i) === 'savingsDailyFunding'),
+    'the savings-module expander call is seen in its owner file (savingsDailyFunding)',
+    savingsSites.map(([, i, name]) => name + ':' + (i + 1)).join(', '));
+  const waterfallSites = found.filter(([, , name]) => name === 'forecast-period-waterfall.js');
+  ok(waterfallSites.length === 2 && waterfallSites.every(([, i, , lines]) => enclosing(lines, i) === 'calendarPeriodWaterfalls'),
+    'the two waterfall expander calls follow their owner (calendarPeriodWaterfalls)',
+    waterfallSites.map(([, i, name]) => name + ':' + (i + 1)).join(', '));
+  // Mutation proof (#1926): the live savings call sits in the true branch of
+  // billPricedPerOccurrence(b). Removing only that predicate in memory must
+  // flag the savings site, while the shipped text flags nothing.
+  const savingsLines = engineFiles.find(([name]) => name === 'forecast-savings.js')[1];
+  const anchorParts = savingsLines.join('\n').split('billPricedPerOccurrence(b)');
+  ok(anchorParts.length === 2, 'mutation anchor occurs exactly once in the savings module');
+  const mutantLines = anchorParts.join('true').split('\n');
+  const shippedSavingsAt = sites(savingsLines).map(([, i]) => i);
+  const mutantUnguarded = sites(mutantLines).filter(([, i]) => !guarded(mutantLines, i));
+  ok(mutantUnguarded.length === 1 && shippedSavingsAt.length === 1 && mutantUnguarded[0][1] === shippedSavingsAt[0],
+    'mutation control: removing the savings price-cutover guard flags the live savings call site',
+    mutantUnguarded.map(([, i]) => 'forecast-savings.js:' + (i + 1)).join(', '));
   // Negative controls: the checker rejects an unguarded call, and a schedule
   // guard does not excuse a call outside the three named functions.
   const bad = ['  function anyNewConsumer(plan) {', '    for (const b of plan.bills || []) {', '      for (const date of outflowDates(b, start, end)) {'];
@@ -341,11 +367,13 @@ console.log('=== every plan-bill date-expander call site is behind the date auth
 console.log('=== one authority for the date state ===');
 {
   const src = readForecastSource();
-  // The scan covers forecast.js and the waterfall module, the two files that can read a plan bill's date state.
-  const waterfallSrc = require('./lib/engine-source').readForecastPeriodWaterfallSource();
+  // The scan covers every shipped core engine source, not just the facade:
+  // forecast.js with the billNeedsDate body cut out, plus each module text.
+  const moduleText = CORE_ENGINE_PATHS.filter(publicPath => publicPath !== 'public/forecast.js')
+    .map(publicPath => readForecastSource(path.join(__dirname, '..', publicPath))).join('\n');
   const start = src.indexOf('function billNeedsDate(bill)');
   const end = src.indexOf('\n  }\n', start);
-  const outside = (src.slice(0, start) + src.slice(end) + '\n' + waterfallSrc).match(/\b(?:b|bill|item)\.needsDate\b/g) || [];
+  const outside = (src.slice(0, start) + src.slice(end) + '\n' + moduleText).match(/\b(?:b|bill|item)\.needsDate\b/g) || [];
   ok(start > 0 && outside.length === 0, 'no plan-bill needsDate read outside billNeedsDate', outside.join(', '));
 }
 
