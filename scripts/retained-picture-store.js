@@ -1,0 +1,170 @@
+'use strict';
+// Persisted last good picture (owner decision, Dale, 2026-12-01, #821 7315017025: "Yes, use Neon (Recommended)").
+//
+// Dale, 2026-12-01: "total should never go blank just because of an unknown. It should just show me the latest view of
+// what we did know." The last good retained picture (`clearDisplay` in scripts/server-observation-memory.js) lived only
+// in process memory, so every deploy or restart lost it and a first read that was withheld showed a blank shell. This
+// module saves that ONE picture in the private period-history Neon database (own schema, one row; setup SQL in
+// docs/PRIVATE_PERIOD_HISTORY.md) and loads it at boot.
+//
+// What it is not: it adds no provider and no read of any bank or Lunch Money; it holds only what the retained picture
+// already holds; it grants no freshness (the picture keeps its own checkedAt and is served only as the dated retained
+// picture); it never replaces a picture this process already holds; and every failure (switch off, no database,
+// missing table, corrupt or oversized row, busy session) leaves exactly the memory-only behaviour that existed before.
+// Nothing here logs picture content: log lines carry fixed codes only.
+const { isDeepStrictEqual } = require('node:util');
+const SessionGate = require('./period-history-session-gate');
+const ObservationMemory = require('./server-observation-memory');
+
+const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
+const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
+const SCHEMA = 'atlas-retained-picture/v1';
+const SOURCE = 'live';
+const MAX_BYTES = 8 * 1024 * 1024;
+const RESTORE_WAIT_MS = 4000;
+const SESSION_WAIT_MS = 3000;
+const RETRY_MS = 5 * 60 * 1000;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+
+const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
+function enabled(env) {
+  // Never in demo mode (the made-up household): demo neither loads nor writes it. The demo server also refuses a
+  // startup environment carrying either key; this is the second, independent guard.
+  return !!env && env.ATLAS_DEMO !== '1' && env[FLAG] === 'on' && typeof env[URL_ENV] === 'string' && env[URL_ENV].length > 0;
+}
+
+// A complete, non-withheld, service-ENV retained picture: the only thing ever saved or restored.
+function validPicture(p) {
+  return isObject(p) && isObject(p.context) && p.credentialSource === 'env'
+    && p.householdAccountId != null && p.lastBudgetAccountId === p.householdAccountId
+    && typeof p.checkedAt === 'string' && ISO.test(p.checkedAt) && Number.isFinite(Date.parse(p.checkedAt))
+    && isObject(p.data) && p.data.liveOverlay?.applied === true
+    && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data)
+    && projectable(p);
+}
+// The picture must be USABLE, not only well-formed: it is proved by running, in a guarded dry run, the same path the page
+// runs on it. That is the retained dated projection the server serves (live-plan withLatestCompleteRefresh), then the
+// Stack's own call into Forecast on the saved plan (public/stack-shell.js prepare: Forecast.recommend with
+// Forecast.budgetRecommendInputs, then Forecast.savedBudgetCloseDisplay). Any throw, a result of the wrong shape, or a
+// date that is not a real calendar day (Forecast.financialDate, the existing date helper) rejects the row, so an
+// incomplete or mistyped plan is never installed, whatever field it is missing. This class is closed here once: the test
+// asserts a family of structurally incomplete pictures, not one example.
+function projectable(p) {
+  try {
+    const Live = require('./live-plan');
+    const Forecast = require('../public/forecast');
+    const day = value => typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) && Forecast.financialDate(value) === value;
+    if (!day(p.checkedAt.slice(0, 10))) return false;
+    // The plan sections the page reads, by type. Forecast tolerates a missing section as Unknown; a saved picture, which
+    // this process wrote whole, must carry every one of them or it is not the picture that was saved.
+    const plan = p.data.plan;
+    if (!isObject(plan) || !Array.isArray(plan.bills) || !plan.bills.every(isObject) || !isObject(plan.budget) || !Array.isArray(plan.budget.categories)
+      || !isObject(plan.startingCash) || !Array.isArray(plan.startingCash.breakdown) || !plan.startingCash.breakdown.every(isObject)
+      || !isObject(p.data.meta) || !isObject(p.data.refreshTrust) || !isObject(p.data.liveOverlay.currentPeriodActuals)) return false;
+    const shown = Live.withLatestCompleteRefresh(p, { source: null, qualified: false, checkedAt: null, attemptedAt: null,
+      reason: 'current-plan-withheld' });
+    const retained = shown?.liveOverlay?.retainedRefresh;
+    if (!retained || retained.observedAt !== p.checkedAt || !day(retained.asOf) || !isObject(shown.plan) || !isObject(shown.meta)
+      || !day(shown.meta.asOf) || !isObject(shown.liveOverlay) || !isObject(shown.refreshTrust)) return false;
+    const advice = Forecast.recommend(shown.plan, shown.meta.asOf, Forecast.budgetRecommendInputs(shown, { periods: null }));
+    if (!isObject(advice) || !Array.isArray(advice.payPeriodViews)) return false;
+    Forecast.savedBudgetCloseDisplay(shown, advice);
+    return true;
+  } catch (_) { return false; }
+}
+// The saved text for a picture, or null when it is not one this module may save.
+function encode(picture) {
+  try {
+    if (!validPicture(picture)) return null;
+    const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture });
+    return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
+  } catch (_) { return null; }
+}
+// The picture in a saved text, or null for anything unreadable, oversized, foreign or not a clear picture.
+function decode(text) {
+  try {
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) return null;
+    const parsed = JSON.parse(text);
+    if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || Object.keys(parsed).length !== 3) return null;
+    return validPicture(parsed.picture) ? parsed.picture : null;
+  } catch (_) { return null; }
+}
+
+function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
+  restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS } = {}) {
+  let env = baseEnv;
+  const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
+  // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
+  let retryAt = 0;
+  let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
+  const note = (outcome) => { try { log(JSON.stringify({ type: 'retained-picture', outcome })); } catch (_) { /* Diagnostics only. */ } };
+  const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
+  async function session() {
+    // One archive session at a time (CONNECTION LIMIT 1): wait briefly for a holder, then give up quietly.
+    const deadline = Date.now() + sessionWaitMs;
+    for (;;) {
+      const release = gate.tryAcquire();
+      if (release) return release;
+      const holder = gate.currentRelease();
+      if (!holder || Date.now() >= deadline) return null;
+      await Promise.race([holder, new Promise(resolve => {
+        const t = setTimeout(resolve, Math.max(1, deadline - Date.now())); t.unref?.();
+      })]);
+    }
+  }
+  async function withStore(fn) {
+    const release = await session();
+    if (!release) return { status: 'busy' };
+    let store = null;
+    try { store = await openStore(); return { status: 'ok', value: await fn(store) }; }
+    catch (error) { return { status: 'failed', code: codeOf(error) }; }
+    finally {
+      try { if (store && typeof store.retire === 'function') await store.retire(); } catch (_) { /* The owner retires. */ }
+      release();
+    }
+  }
+  async function load(liveContext) {
+    const result = await withStore(store => store.readPicture());
+    if (result.status !== 'ok') { retryAt = clock() + RETRY_MS; return note(result.status === 'busy' ? 'busy' : result.code); }
+    restored = true;
+    if (result.value == null) return note('none-saved');
+    const picture = decode(result.value);
+    if (!picture) return note('ignored-unreadable');
+    // Bound to the live source it came from: the account map and category mapping it was computed under must equal
+    // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
+    if (!liveContext || !isDeepStrictEqual(picture.context, liveContext)) return note('ignored-identity');
+    if (observations.restoreClear(picture)) { savedAt = picture.checkedAt; note('restored'); }
+    else note('kept-memory');
+  }
+  // Starts the one boot load (idempotent until it succeeds). Resolves, never rejects, within restoreWaitMs: a slow or
+  // absent database delays the first refresh by at most that long and then changes nothing.
+  function ready(callerEnv, liveContext) {
+    env = callerEnv || baseEnv;
+    if (!enabled(env) || !observations || restored || observations.holdsPicture() || (!restoring && clock() < retryAt)) return null;
+    if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => { restoring = null; });
+    let timer;
+    return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
+      .finally(() => clearTimeout(timer));
+  }
+  // Called after a publication. Writes only when the in-memory clear picture is newer than what is saved, and only a
+  // complete non-withheld one (encode refuses anything else). Fire-and-forget; one write at a time; never throws.
+  function offer(callerEnv) {
+    try {
+      env = callerEnv || baseEnv;
+      if (!enabled(env) || !observations) return;
+      if (saving) { pending = true; return; }
+      const picture = observations.exportClear();
+      if (!picture || (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt))) return;
+      const record = encode(picture);
+      if (!record) return;
+      saving = true;
+      withStore(store => store.writePicture({ checkedAt: picture.checkedAt, record })).then(result => {
+        if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value); }
+        else note(result.status === 'busy' ? 'busy' : result.code);
+      }).catch(() => {}).finally(() => { saving = false; if (pending) { pending = false; offer(env); } });
+    } catch (_) { saving = false; }
+  }
+  return Object.freeze({ ready, offer });
+}
+
+module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, enabled, encode, decode, create };

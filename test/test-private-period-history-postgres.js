@@ -352,7 +352,7 @@ test('P8 shared owner: closed profile set; settlement default untouched; archive
   const owner = await openOwner({ ...base(), Client: w.Client, profile: 'period-history' });
   assert.equal(w.config.application_name, 'atlas-period-history');
   assert.deepEqual(w.config.ssl, { rejectUnauthorized: true, servername: HOST });
-  assert.deepEqual(Object.keys(owner).sort(), ['onLoss', 'periodHistory', 'retire', 'status']);
+  assert.deepEqual(Object.keys(owner).sort(), ['onLoss', 'periodHistory', 'retainedPicture', 'retire', 'status']);
   assert.ok(w.queries.slice(0, 4).every(q => /^SELECT\b/.test(q.text)));
   assert.equal((await owner.retire()).close, 'confirmed');
 

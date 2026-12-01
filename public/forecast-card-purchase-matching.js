@@ -416,7 +416,15 @@
             ? cash[0].tx.date : leg.tx.date;
           const counted = date >= origin;
           if (cash.length === 1 && back.length === 1) {
-            cash[0].paired = true;
+            // A posted debit whose own note names exactly this card, beside a
+            // card receipt that is still pending, is not claimed by that
+            // pending receipt: it stays free for its note to count it once
+            // (notePaid), and the receipt counts nothing until it posts, when
+            // the pair above counts it instead. Without the note nothing
+            // changes (OD-044; desk ruling E: a ledger note always wins).
+            const notedBesidePending = leg.tx.pending === true && cash[0].tx.pending === false
+              && notePays(cash[0]) === leg.account;
+            if (!notedBesidePending) cash[0].paired = true;
             if (counted && leg.tx.pending === false && cash[0].tx.pending === false) pairs.push({ card: leg, cash: cash[0], date });
           } else if (leg.tx.date < origin || leg.tx.pending === true) continue;
           // A near cash leg that cannot pair (another card's note, a non-TD
