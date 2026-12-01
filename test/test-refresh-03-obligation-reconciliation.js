@@ -7,7 +7,7 @@
  * Amount/date/account constraints are checked on that matrix, not by calling
  * the receipt function twice. Canonical no-write is a file-tree hash.
  */
-const { readForecastSource, readProviderObserveSource } = require('./lib/engine-source');
+const { readForecastEngineSource, readProviderObserveSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -529,7 +529,7 @@ console.log('\n=== M. canonical files are unchanged; incumbents remain ===');
   ok(after.periods === beforeTree.periods, 'periods.json bytes unchanged');
   ok(after.snapshots === beforeTree.snapshots, 'snapshots/ bytes unchanged');
   const observeSrc = readProviderObserveSource(OBSERVE_JS);
-  const forecastSrc = readForecastSource(FORECAST_JS);
+  const forecastSrc = readForecastEngineSource();
   ok(/function reconcile/.test(fs.readFileSync(RECONCILE_JS, 'utf8')),
     'scripts/reconcile.js remains the compare authority');
   ok(/function overlayLiveState|overlayLiveState/.test(fs.readFileSync(LIVE_JS, 'utf8')),
@@ -549,7 +549,8 @@ console.log('\n=== M. canonical files are unchanged; incumbents remain ===');
     'reconciliationReceipt preserves the current payday-period origin');
   ok(/function currentPeriodObligationStates/.test(forecastSrc),
     'Forecast.currentPeriodObligationStates exists');
-  const obligationFn = /function currentPeriodObligationStates[\s\S]*?\n  function currentPeriodAction/.exec(forecastSrc);
+  // The function's body ends at the next top-level declaration, whichever script holds it (A3 step 6c moved the next one).
+  const obligationFn = /function currentPeriodObligationStates[\s\S]*?\n  (?:function|const) /.exec(forecastSrc);
   ok(!!obligationFn, 'currentPeriodObligationStates is a distinct Forecast function');
   ok(obligationFn && !/paydayAllocation\(/.test(obligationFn[0]),
     'currentPeriodObligationStates does not compute paydayAllocation');

@@ -106,16 +106,17 @@ async function main() {
   const report = await run(flags);
   assert.equal(report.stats.habits['manual-row'], 7);
   assert.deepEqual(report.consensus.map((group) => group.cause).sort(), [
-    'bill', 'equal-card', 'topup',
+    'bill', 'equal-card',
   ]);
   const linePayment = report.controls.linePayment;
   assert.deepEqual(report.controls.sharedShopping.map((c) => [c.seed, c.panel]), [[seed, 'shopping']]);
   assert.equal(linePayment.historical.finding.cause, 'line-payment');
   assert.deepEqual(linePayment.current.map((control) => [control.seed, control.extraDeduction]), [[seed, 0]]);
-  const held = report.consensus
-    .find((g) => g.cause === 'topup')
-    .witnesses.find((p) => p.panel === 'retained-pending-topup');
-  assert.equal(held.kept, 2);
+  const transfers = report.controls.unprovedTopups;
+  assert.deepEqual(transfers.map((c) => [c.seed, c.panel]), [
+    [seed, 'topup-late'], [seed, 'topup-pending'], [seed, 'retained-pending-topup'],
+  ]);
+  const held = transfers[2];
   const pending = held.rows.findIndex((r) => r.is_pending);
   assert.ok(pending >= 0);
   assert.ok(held.reads.some((o) => o.day === date(4) && o.role === 'history' && o.rows.includes(pending)));
@@ -133,6 +134,7 @@ async function main() {
       [report.controls, 'sharedShopping', [], /shared Shopping control mismatch/],
       [linePayment.historical, 'inputDigest', '0'.repeat(64), /historical line-payment mismatch/],
       [linePayment.current[0], 'extraDeduction', 1, /line-payment control mismatch/],
+      [report.controls, 'unprovedTopups', transfers.slice(1), /unproved transfer control mismatch/],
     ]) {
       const original = record[field];
       record[field] = altered;
@@ -147,7 +149,7 @@ async function main() {
     delete report.reportId;
     report.reportId = digest(report);
     fs.writeFileSync(file, JSON.stringify(report));
-    await assert.rejects(() => replayReport(file), /historical input or qualification mismatch/);
+    await assert.rejects(() => replayReport(file), /unproved transfer control mismatch/);
   } finally {
     fs.unlinkSync(file);
     fs.rmdirSync(dir);
@@ -230,7 +232,8 @@ async function main() {
       );
   }
   assert.ok(
-    !report.consensus.find((g) => g.cause === 'topup').witnesses.some((w) => w.habit === 'topup-studio')
+    ![...report.consensus, ...report.additional].some((g) =>
+      g.cause === 'topup' && g.witnesses.some((w) => w.habit === 'topup-studio'))
   );
   const bills = [build(seed, 'parked-purchase', 13)];
   for (const fault of ['edit-between-pages', 'missing-balance']) {

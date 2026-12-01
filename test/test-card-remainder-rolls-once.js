@@ -224,6 +224,7 @@ console.log('6. Mutants');
 const FORECAST_FILE = path.join(__dirname, '..', 'public', 'forecast.js');
 const MATCHER_FILE = path.join(path.dirname(FORECAST_FILE), CARD_PURCHASE_MATCHING_SCRIPT);
 const BILLS_FILE = path.join(path.dirname(FORECAST_FILE), FORECAST_BILLS_SCRIPT);
+const TRAJECTORY_FILE = path.join(path.dirname(FORECAST_FILE), 'forecast-trajectory.js');
 function compile(from, to, tag, file = FORECAST_FILE) {
   const source = readForecastSource(file);
   if (source.split(from).length !== 2) throw new Error('mutant anchor not found exactly once: ' + tag);
@@ -288,7 +289,7 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   const m10 = withEngine(anyPayer, () => run(world([...pay(20, '2026-09-26'), ...payUnnamed(2, '2026-10-03')], OPTS)));
   ok(carriedRows(m10).some(r => cents(r.remaining) === 300),
     'MUTANT (any payment pays the carry): an unnamed 2.00 transfer shrinks it to 3.00, which section 9 rejects', J(carriedRows(m10).map(r => r.remaining)));
-  const noTrace = compile('    if (omissionTrace && Array.isArray(omissionTrace.items)) {\n      const carriedLines', '    if (false) {\n      const carriedLines', 'no-trace');
+  const noTrace = compile('    if (omissionTrace && Array.isArray(omissionTrace.items)) {\n      const carriedLines', '    if (false) {\n      const carriedLines', 'no-trace', TRAJECTORY_FILE);
   const m8 = withEngine(noTrace, () => absorbedWithUnknown());
   ok(!(m8['2026-10-05:travel#carried@2026-09-25'] > 0),
     'MUTANT (the carry left out of the omission trace): an unrelated unknown amount drops it from the debt walk, which section 8 rejects', J(m8));
