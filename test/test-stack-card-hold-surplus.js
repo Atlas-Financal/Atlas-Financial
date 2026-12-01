@@ -31,7 +31,7 @@ const ok = (cond, label, detail = '') => {
 };
 
 const SOURCE = readForecastPageProbe();
-const GUARD = '      if (result && result.cardCoverageUnavailable === true) {';
+const GUARD = "      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback') {";
 const mutant = compileForecastPageProbe(replaceOnce(SOURCE, GUARD, '      if (false) {', 'guard off'), module, 'no-card-hold-guard');
 
 async function read(rows, Forecast) {
@@ -43,7 +43,7 @@ async function read(rows, Forecast) {
   const html = page.blockHtml('waterfall');
   return { held: Memory.displayWithheld(data), assistant: packet.forecast.payPeriodTotals.status,
     printed: /data-source="stackSummary\.surplus\.amount">([^<]+)/.exec(html)?.[1] ?? null,
-    surplus: page.context().recommendation.payPeriodViews.map(v => v.stackSummary?.surplus), status: page.status() };
+    surplus: page.context().recommendation.payPeriodViews.filter(v => v.role !== 'lookback').map(v => v.stackSummary?.surplus), status: page.status() };
 }
 
 (async () => {
@@ -54,8 +54,8 @@ async function read(rows, Forecast) {
   const cold = await read([['card', 12, null, 'purchase']]);
   ok(cold.status === 'rendered' && cold.held && cold.assistant === 'unavailable', 'display held, assistant unavailable');
   ok(!/\d/.test(cold.printed || ''), 'waterfall prints no surplus amount', String(cold.printed));
-  ok(cold.surplus.every(s => s && s.amount === null && s.trust === 'unavailable' && s.terms === null),
-    'every period surplus published unavailable');
+  ok(cold.surplus.every(s => s && s.amount === null && s.trust === 'unavailable'),
+    'every active and future period surplus published unavailable (a closed lookback period keeps its figure)');
   console.log('3. Mutant without the guard');
   const bad = await read([['card', 12, null, 'purchase']], mutant);
   ok(/\$837/.test(bad.printed || ''), 'mutant prints the larger figure', String(bad.printed));

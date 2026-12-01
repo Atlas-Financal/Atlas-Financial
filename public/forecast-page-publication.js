@@ -119,9 +119,10 @@
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
       // card's new purchase could push above what the last good read supports.
-      if (result && result.cardCoverageUnavailable === true) {
+      // A lookback period is already closed: today's unmatched purchase cannot move it, so it keeps its figure.
+      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback') {
+        // The terms stay: the waterfall reads its independent deductions (Credit, bills) from them.
         surplus.amount = null;
-        surplus.terms = null;
         surplus.trust = 'unavailable';
         surplus.reason = STACK_SURPLUS_CARD_HOLD;
       }

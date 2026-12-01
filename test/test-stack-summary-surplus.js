@@ -320,8 +320,8 @@ function audit(F) {
         if (sum !== cents(v.periodBillLoad) || b.trust !== (v.periodBillLoadTrust || 'calculated')
           || b.cardMinimums.some(c => !(c.amount > 0) || typeof c.debtId !== 'string')) r.splitFail++;
       }
-      // #1980: an unmatched card purchase holds the whole answer, so no surplus is published beside it.
-      const termsKnown = !unreceivedOverdueStackPayroll(v) && rec.cardCoverageUnavailable !== true
+      // #1980: an unmatched card purchase holds every non-lookback view, so no surplus is published beside it.
+      const termsKnown = !unreceivedOverdueStackPayroll(v) && (rec.cardCoverageUnavailable !== true || v.role === 'lookback')
         && finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
       if (!s || (s.amount === null) === termsKnown) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;

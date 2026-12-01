@@ -98,7 +98,7 @@ function assertUnknownRemainderWithPaidMinimum({ summary, waterfall }) {
   assert.doesNotMatch(waterfall, /\$0\b/);
 }
 
-function assertCharge({ summary, line, sheet, tile }, inOther = true) {
+function assertCharge({ summary, line, sheet, tile }, inOther = true, held = false) {
   assert.match(sheet, /<dt>New charges<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the card sheet shows both charges');
   assert.match(tile, /class="stack-credit-of"> \/ \$117<\/i>/, 'the card row shows the full target');
   assert.equal(line.spent.amount, 117);
@@ -118,7 +118,12 @@ function assertCharge({ summary, line, sheet, tile }, inOther = true) {
   assert.equal(line.deduction.amount, inOther ? 0 : 37);
   assert.equal(summary.surplus.terms.credit, inOther ? 0 : 37);
   assert.equal(summary.surplus.terms.household, inOther ? 187 : 150);
-  assert.equal(summary.surplus.amount, 813, 'invented income $1,000 less the $150 grocery hold and one $37 charge');
+  // #1980: a pending twin of a posted purchase holds the card coverage. If the two were separate purchases the surplus
+  // would be lower than 813, so no surplus amount is published; every term above still reads as before.
+  if (held) {
+    assert.equal(summary.surplus.amount, null, 'a pending twin holds the card coverage: no surplus amount');
+    assert.equal(summary.surplus.trust, 'unavailable');
+  } else assert.equal(summary.surplus.amount, 813, 'invented income $1,000 less the $150 grocery hold and one $37 charge');
 }
 
 function withOldChargeWithhold() {
@@ -149,7 +154,7 @@ function withOldChargeWithhold() {
   const copies = pair.transactions.filter(tx => tx.displayedPayee === 'Invented merchant');
   assert.equal(new Set(copies.map(tx => tx.id)).size, 2, 'both distinct provider IDs reach Forecast');
   assert.equal(copies.filter(tx => tx.pending).length, 1);
-  assertCharge(pair);
+  assertCharge(pair, true, true);
   assert.ok(!pair.line.spent.reasons.includes('includes-pending'), 'the pending copy adds nothing');
 
   // A native payment receipt is a credit and stays out of new charges.
