@@ -1,0 +1,132 @@
+'use strict';
+// Persisted last good picture (owner decision, Dale, 2026-12-01, #821 7315017025: "Yes, use Neon (Recommended)").
+//
+// Dale, 2026-12-01: "total should never go blank just because of an unknown. It should just show me the latest view of
+// what we did know." The last good retained picture (`clearDisplay` in scripts/server-observation-memory.js) lived only
+// in process memory, so every deploy or restart lost it and a first read that was withheld showed a blank shell. This
+// module saves that ONE picture in the private period-history Neon database (own schema, one row; setup SQL in
+// docs/PRIVATE_PERIOD_HISTORY.md) and loads it at boot.
+//
+// What it is not: it adds no provider and no read of any bank or Lunch Money; it holds only what the retained picture
+// already holds; it grants no freshness (the picture keeps its own checkedAt and is served only as the dated retained
+// picture); it never replaces a picture this process already holds; and every failure (switch off, no database,
+// missing table, corrupt or oversized row, busy session) leaves exactly the memory-only behaviour that existed before.
+// Nothing here logs picture content: log lines carry fixed codes only.
+const SessionGate = require('./period-history-session-gate');
+const ObservationMemory = require('./server-observation-memory');
+
+const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
+const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
+const SCHEMA = 'atlas-retained-picture/v1';
+const MAX_CHARS = 8 * 1024 * 1024;
+const RESTORE_WAIT_MS = 4000;
+const SESSION_WAIT_MS = 3000;
+const RETRY_MS = 5 * 60 * 1000;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+
+const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
+function enabled(env) {
+  return !!env && env[FLAG] === 'on' && typeof env[URL_ENV] === 'string' && env[URL_ENV].length > 0;
+}
+
+// A complete, non-withheld, service-ENV retained picture: the only thing ever saved or restored.
+function validPicture(p) {
+  return isObject(p) && isObject(p.context) && p.credentialSource === 'env'
+    && p.householdAccountId != null && p.lastBudgetAccountId === p.householdAccountId
+    && typeof p.checkedAt === 'string' && ISO.test(p.checkedAt) && Number.isFinite(Date.parse(p.checkedAt))
+    && isObject(p.data) && p.data.liveOverlay?.applied === true
+    && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data);
+}
+// The saved text for a picture, or null when it is not one this module may save.
+function encode(picture) {
+  try {
+    if (!validPicture(picture)) return null;
+    const text = JSON.stringify({ schema: SCHEMA, picture });
+    return text.length <= MAX_CHARS ? text : null;
+  } catch (_) { return null; }
+}
+// The picture in a saved text, or null for anything unreadable, oversized, foreign or not a clear picture.
+function decode(text) {
+  try {
+    if (typeof text !== 'string' || text.length > MAX_CHARS) return null;
+    const parsed = JSON.parse(text);
+    if (!isObject(parsed) || parsed.schema !== SCHEMA || Object.keys(parsed).length !== 2) return null;
+    return validPicture(parsed.picture) ? parsed.picture : null;
+  } catch (_) { return null; }
+}
+
+function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
+  restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS } = {}) {
+  let env = baseEnv;
+  const openStore = open || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
+  // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
+  let retryAt = 0;
+  let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
+  const note = (outcome) => { try { log(JSON.stringify({ type: 'retained-picture', outcome })); } catch (_) { /* Diagnostics only. */ } };
+  const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
+  async function session() {
+    // One archive session at a time (CONNECTION LIMIT 1): wait briefly for a holder, then give up quietly.
+    const deadline = Date.now() + sessionWaitMs;
+    for (;;) {
+      const release = gate.tryAcquire();
+      if (release) return release;
+      const holder = gate.currentRelease();
+      if (!holder || Date.now() >= deadline) return null;
+      await Promise.race([holder, new Promise(resolve => {
+        const t = setTimeout(resolve, Math.max(1, deadline - Date.now())); t.unref?.();
+      })]);
+    }
+  }
+  async function withStore(fn) {
+    const release = await session();
+    if (!release) return { status: 'busy' };
+    let store = null;
+    try { store = await openStore(); return { status: 'ok', value: await fn(store) }; }
+    catch (error) { return { status: 'failed', code: codeOf(error) }; }
+    finally {
+      try { if (store && typeof store.retire === 'function') await store.retire(); } catch (_) { /* The owner retires. */ }
+      release();
+    }
+  }
+  async function load() {
+    const result = await withStore(store => store.readPicture());
+    if (result.status !== 'ok') { retryAt = clock() + RETRY_MS; return note(result.status === 'busy' ? 'busy' : result.code); }
+    restored = true;
+    if (result.value == null) return note('none-saved');
+    const picture = decode(result.value);
+    if (!picture) return note('ignored-unreadable');
+    if (observations.restoreClear(picture)) { savedAt = picture.checkedAt; note('restored'); }
+    else note('kept-memory');
+  }
+  // Starts the one boot load (idempotent until it succeeds). Resolves, never rejects, within restoreWaitMs: a slow or
+  // absent database delays the first refresh by at most that long and then changes nothing.
+  function ready(callerEnv) {
+    env = callerEnv || baseEnv;
+    if (!enabled(env) || !observations || restored || (!restoring && clock() < retryAt)) return null;
+    if (!restoring) restoring = load().catch(() => {}).finally(() => { restoring = null; });
+    let timer;
+    return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
+      .finally(() => clearTimeout(timer));
+  }
+  // Called after a publication. Writes only when the in-memory clear picture is newer than what is saved, and only a
+  // complete non-withheld one (encode refuses anything else). Fire-and-forget; one write at a time; never throws.
+  function offer(callerEnv) {
+    try {
+      env = callerEnv || baseEnv;
+      if (!enabled(env) || !observations) return;
+      if (saving) { pending = true; return; }
+      const picture = observations.exportClear();
+      if (!picture || (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt))) return;
+      const record = encode(picture);
+      if (!record) return;
+      saving = true;
+      withStore(store => store.writePicture({ checkedAt: picture.checkedAt, record })).then(result => {
+        if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value); }
+        else note(result.status === 'busy' ? 'busy' : result.code);
+      }).catch(() => {}).finally(() => { saving = false; if (pending) { pending = false; offer(env); } });
+    } catch (_) { saving = false; }
+  }
+  return Object.freeze({ ready, offer });
+}
+
+module.exports = { FLAG, URL_ENV, SCHEMA, MAX_CHARS, enabled, encode, decode, create };

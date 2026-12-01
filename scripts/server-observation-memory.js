@@ -406,6 +406,20 @@ function create() {
       return structuredClone({ ...slot.clearDisplay,
         ...(current ? { lastBudgetAccountId: current.lastBudgetAccountId, attempt: current.attempt } : {}) });
     },
+    // Retained-picture persistence (#821 7315017025; scripts/retained-picture-store.js). exportClear hands out a copy
+    // of the last non-withheld picture; restoreClear installs a saved one at boot, and only into an EMPTY slot: a
+    // picture this process already holds is newer than anything saved, so it is never replaced. The restored picture
+    // is also the newest display, as after a good read in a long-lived process. No evidence is restored, so nothing
+    // replays and nothing is fresh: it is dated display only.
+    exportClear() {
+      return slot?.clearDisplay ? structuredClone(slot.clearDisplay) : null;
+    },
+    restoreClear(saved) {
+      if (slot?.display || slot?.clearDisplay || !saved || typeof saved !== 'object') return false;
+      slot = { context: null, evidence: null, postedBills: null, sourceHouseholdAccountId: null,
+        display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null, savingsItemOpenings: null };
+      return true;
+    },
     observeBudget(accountId) {
       if (slot?.display) slot.display.lastBudgetAccountId = accountId;
       if (slot?.cardActivity && slot.cardActivity.householdAccountId !== accountId) slot.cardActivity = null;

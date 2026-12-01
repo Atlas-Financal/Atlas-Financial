@@ -161,6 +161,9 @@ if (!isMainThread) {
   const Credentials = require('./local-credentials');
   const ObservationMemory = require('./server-observation-memory');
   const observations = ObservationMemory.create();
+  // Persisted last good picture (#821 7315017025). Inert unless ATLAS_PERIOD_HISTORY_CAPTURE=on and the period-history
+  // database is configured; every failure leaves the memory-only behaviour.
+  const retainedPictures = require('./retained-picture-store').create({ observations });
   // Off unless ATLAS_PERIOD_HISTORY_CAPTURE=on; offer() never throws or waits.
   const periodCapture = require('./period-history-refresh-capture').create();
   const root = path.resolve(__dirname, '..') + path.sep;
@@ -749,6 +752,8 @@ if (!isMainThread) {
             // Fire-and-forget period-history capture of this same qualified
             // evidence; nothing served waits on it or depends on its result.
             periodCapture.offer({ canonical, evidence: result.check.evidence, env, day: job.day });
+            // Save the last good picture when this publication made a newer one. Nothing served waits on it.
+            retainedPictures.offer(env);
           } else if (typeof result.check?.checkedAt === 'string') {
             // A dated provider answer that does not qualify is the current
             // truth: it supersedes any retained qualified observation.
@@ -846,6 +851,12 @@ if (!isMainThread) {
       if (options.forceRefresh) return Promise.reject(unavailable('live-refresh-unavailable'));
       servedPath('canonical');
       return Live.applyForServer(canonical, env);
+    }
+    // Boot: load the saved last good picture before the first refresh decides what to serve when it is withheld. Bounded;
+    // a slow or absent database changes nothing. Re-enters serve once, after the load has settled.
+    if (options.retainedPictureReady !== true) {
+      const loading = retainedPictures.ready(env);
+      if (loading) return loading.then(() => serve(canonical, env, { ...options, retainedPictureReady: true }));
     }
     const signal = options.signal;
     if (signal?.aborted) return Promise.reject(unavailable('live-refresh-cancelled'));

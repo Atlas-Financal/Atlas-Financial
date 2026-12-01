@@ -20,6 +20,8 @@ const { canonical, digest, validateCandidate, planAppend, periodKey } = History.
 const ENV_NAME = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
 const DEFAULT_SCHEMA = 'atlas_period_history';
 const PROJECTION_SCHEMA = 'atlas-private-period-history-projection/v1';
+const PICTURE_SCHEMA = 'atlas_retained_picture';
+const PICTURE_MAX_CHARS = 8 * 1024 * 1024;
 // Transaction-scoped advisory lock: 'ATLS' / 'PH'. Released at COMMIT/ROLLBACK
 // and by PostgreSQL when the session ends, so no stale lock survives a crash.
 const LOCK = [1096043603, 20552];
@@ -412,7 +414,35 @@ function createPeriodHistoryPostgresStore({ client, schema = DEFAULT_SCHEMA, cla
     if (!result || result.command !== 'INSERT' || ![0, 1].includes(result.rowCount)) fail('history-store-unavailable');
     return result.rowCount === 1;
   }
-  return Object.freeze({ append: serial(append), read: serial(read), claimWindow: serial(claimWindow), owns });
+  // Retained picture (owner decision, Dale, 2026-12-01, #821 7315017025): ONE row in its own schema, holding the
+  // last good retained page picture so a restart or deploy does not blank the totals. The schema and table names are
+  // fixed (never configurable), every statement is parameterised, and the role needs SELECT, INSERT and UPDATE on that
+  // one table only. The write never replaces a newer saved picture (the WHERE guard), so two instances cannot move it
+  // backwards. Nothing here reads or writes `revisions`.
+  const PICTURE = '"' + PICTURE_SCHEMA + '".picture';
+  async function readPicture() {
+    let result;
+    try { result = await q('SELECT record FROM ' + PICTURE + ' WHERE slot = 1'); }
+    catch (error) { if (owns(error)) throw error; fail('history-io-failed'); }
+    const rows = result && Array.isArray(result.rows) ? result.rows : null;
+    if (!rows || rows.length > 1) fail('history-io-failed');
+    if (!rows.length) return null;
+    return typeof rows[0]?.record === 'string' ? rows[0].record : fail('history-io-failed');
+  }
+  async function writePicture({ checkedAt, record } = {}) {
+    if (typeof record !== 'string' || !record.length || record.length > PICTURE_MAX_CHARS
+      || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || Number.isNaN(Date.parse(checkedAt))) fail('history-picture-invalid');
+    let result;
+    try {
+      result = await q('INSERT INTO ' + PICTURE + ' (slot, checked_at, record) VALUES (1, $1::timestamptz, $2)'
+        + ' ON CONFLICT (slot) DO UPDATE SET checked_at = EXCLUDED.checked_at, record = EXCLUDED.record'
+        + ' WHERE ' + PICTURE + '.checked_at < EXCLUDED.checked_at', [checkedAt, record]);
+    } catch (error) { if (owns(error)) throw error; fail('history-io-failed'); }
+    if (!result || result.command !== 'INSERT' || ![0, 1].includes(result.rowCount)) fail('history-io-failed');
+    return result.rowCount === 1 ? 'written' : 'kept-newer';
+  }
+  return Object.freeze({ append: serial(append), read: serial(read), claimWindow: serial(claimWindow),
+    readPicture: serial(readPicture), writePicture: serial(writePicture), owns });
 }
 
 // ---------------------------------------------------------------------------
@@ -466,8 +496,9 @@ async function openPeriodHistoryPostgres({ env = process.env, Client, schema = D
   };
   return Object.freeze({ append: wrap(owner.periodHistory.append), read: wrap(owner.periodHistory.read),
     claimWindow: wrap(owner.periodHistory.claimWindow),
+    readPicture: wrap(owner.periodHistory.readPicture), writePicture: wrap(owner.periodHistory.writePicture),
     retire: owner.retire, status: owner.status, onLoss: owner.onLoss });
 }
 
-module.exports = { ENV_NAME, DEFAULT_SCHEMA, PROJECTION_SCHEMA, project, createPeriodHistoryPostgresStore,
+module.exports = { ENV_NAME, DEFAULT_SCHEMA, PICTURE_SCHEMA, PICTURE_MAX_CHARS, PROJECTION_SCHEMA, project, createPeriodHistoryPostgresStore,
   parseDatabaseUrl, openPeriodHistoryPostgres, owns };

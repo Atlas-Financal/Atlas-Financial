@@ -399,6 +399,67 @@ The local real-PostgreSQL test runs this exact block, then proves that the
 owner's preflight accepts the result and the role cannot rewrite history. Adding
 the variable activates nothing by itself.
 
+### Saved last good picture (owner-approved 2026-12-01; one new table, one row)
+
+Owner decision (Dale, 2026-12-01, [#821 7315017025](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7315017025)):
+"Yes, use Neon (Recommended)." The Render disk is wiped on every deploy, so the
+server's last good page picture (`clearDisplay`, the retained picture the page
+shows when a refresh is withheld) was lost on every restart and a withheld first
+read showed a blank shell. Dale: "total should never go blank just because of an
+unknown. It should just show me the latest view of what we did know."
+
+This is the second exception to the rule above (the first is the sanitized
+period-history projection). It holds **that one picture only**, in **one row of
+one table in its own schema**, in the same Neon database, through the same
+connection owner, role, secret (`ATLAS_PERIOD_HISTORY_DATABASE_URL`) and
+activation switch (`ATLAS_PERIOD_HISTORY_CAPTURE=on`). It adds no provider, no
+bank or Lunch Money access, and no new secret. Unlike the archive above it is
+**not** a sanitized projection: it is the same figures the page already shows,
+saved so they survive a restart. It is never in git, the browser, logs or any
+public output.
+
+- **Code**: `scripts/retained-picture-store.js` (save and load), the
+  `readPicture` / `writePicture` statements in
+  `scripts/private-period-history-postgres.js`, exposed by the connection owner.
+- **Writes**: only after a complete, non-withheld read, and only when that picture
+  is newer than the one saved. The statement itself refuses to replace a newer
+  saved picture. A withheld, incomplete or non-ENV-sourced picture is never saved.
+- **Boot**: the first live refresh waits at most four seconds for the saved picture,
+  then proceeds. It is installed only into an empty memory slot; a picture the
+  process already holds is never replaced. It carries no evidence, so it never
+  replays and is never fresh: it is dated display, shown with its own "Last
+  updated" date.
+- **Failure**: switch off, no URL, no table, the database down, the one archive
+  session busy, or a missing, corrupt, foreign or oversized row all leave the
+  memory-only behaviour that existed before. Boot never fails and a refresh never
+  waits on the database beyond the bound above. A failed load is retried at most
+  every five minutes. Log lines carry fixed codes only (`restored`,
+  `none-saved`, `ignored-unreadable`, `kept-memory`, `busy`, `written`,
+  `kept-newer` or a `history-*` code), never picture content.
+- **Size**: one row, capped at 8 MiB of text.
+
+**Owner setup (one time, only if the archive above is already running).** Paste the
+block below into Neon's SQL Editor and run it once. It reuses the existing writer
+role; it adds no role, no password and no variable. Until it is run the store
+quietly does nothing.
+
+<!-- retained-picture-setup-sql:start -->
+```sql
+CREATE SCHEMA atlas_retained_picture;
+CREATE TABLE atlas_retained_picture.picture (
+  slot smallint PRIMARY KEY CHECK (slot = 1),
+  checked_at timestamptz NOT NULL,
+  record text NOT NULL
+);
+GRANT USAGE ON SCHEMA atlas_retained_picture TO atlas_period_history_writer;
+GRANT SELECT, INSERT, UPDATE ON atlas_retained_picture.picture TO atlas_period_history_writer;
+```
+<!-- retained-picture-setup-sql:end -->
+
+The connection owner's catalog preflight inspects only the `atlas_period_history`
+schema, so adding this schema leaves it unchanged. The writer role keeps no
+`DELETE`, `TRUNCATE` or `CREATE` right here. Nothing migrates at startup.
+
 ### Capture on refresh (#818; off until the owner turns it on)
 
 `scripts/period-history-refresh-capture.js` runs only when the Render variable
