@@ -2,8 +2,8 @@
 /* The waterfall's Credit dropdown (owner, Dale, 2026-11-20): "only showing what minimums are due that pay period. And once
  * that minimum is paid I want a check mark here as well."
  *
- *   - Its rows are exactly Forecast's stackSummary.bills.cardMinimums for the selected period: a card with no minimum due
- *     in the period has no row.
+ *   - Its rows are the selected period's published credit lines with a minimum, payment or target (falling back to
+ *     stackSummary.bills.cardMinimums when no lines are published): a card with nothing due, paid or targeted has no row.
  *   - A row carries a check exactly when the Credit block's one reading (StackCredit.line, Forecast.stackCreditLines)
  *     publishes that card's minimumCovered.value as true, joined by debt id. Soft when that coverage is estimated. None
  *     for false or 'unknown', none in a projected or future period, none without a published coverage.
@@ -40,13 +40,15 @@ function load(waterfallSource = read('public/stack-waterfall.js')) {
 }
 const fig = (amount, trust = 'calculated') => ({ amount, trust, reasons: [] });
 const covered = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
-const line = (id, cov) => ({ id, label: 'Forecast ' + id, paid: fig(1), spent: fig(1), net: fig(0), minimum: fig(10), toGo: fig(0),
+const line = (id, cov, minimumAmount = 10, paidAmount = 1) => ({ id, label: 'Forecast ' + id, paid: fig(paidAmount), spent: fig(1), net: fig(0), minimum: fig(minimumAmount), toGo: fig(0),
   state: 'x', status: 'paid-back', minimumCovered: cov, balance: fig(null), transactions: [] });
 
 // Invented period: three minimums due (cardA paid, cardB not yet, cardE paid on an estimated check), the HELOC's cash
 // minimum with no published coverage, and cardC whose minimum is not due this period although its coverage reads true.
-const LINES = [line('cardA', covered(true)), line('cardB', covered(false)), line('cardC', covered(true)),
-  line('cardD', covered('unknown')), line('cardE', covered(true, 'estimated')), line('heloc', covered('unknown'))];
+// Each line's minimum matches its cardMinimums amount below; cardC publishes nothing due, paid or targeted, so the
+// dropdown (which now reads the credit lines) gives it no row.
+const LINES = [line('cardA', covered(true), 25), line('cardB', covered(false), 30), line('cardC', covered(true), 0, 0),
+  line('cardD', covered('unknown'), 15), line('cardE', covered(true, 'estimated'), 12), line('heloc', covered('unknown'), 210)];
 function view(over = {}) {
   return Object.assign({ start: '2031-03-01', end: '2031-03-14', timelineRole: 'current',
     stackSummary: { bills: { mortgage: 0, other: 0, trust: 'calculated',

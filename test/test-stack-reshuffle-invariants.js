@@ -440,11 +440,12 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   if (r.s.credit.totals.paidBack.amount !== null)
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
   assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + shown(headTarget));
-  // OD-057: the Credit line is the total still to pay back (Σ the dropdown rows, withheld when any is) over the deduction.
+  // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
   const rowsSum = breakdown.rows.some((row) => row.amount === null) ? null
     : breakdown.rows.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
-  assert.equal(cell(html, 'stackSummary.creditBreakdown.stillToPayBack.amount'), rowsSum === null ? null : Math.round(rowsSum));
+  assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'),
+    r.s.credit.totals.paidBack.amount === null ? null : Math.round(r.s.credit.totals.paidBack.amount));
   assert.ok(ids.length);
   for (const id of ids) {
     const line = r.s.credit.lines.find((l) => l.id === id);
@@ -756,12 +757,12 @@ async function compact(p) {
     const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
     const drop = capture(html, /(<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>)/, 'historical dropdown');
     // Finding 9, fixed by BUILD 7: the completed period's dropdown prints the published remainder (25 − 20 = 5), and its
-    // Credit line reads that remainder over the historical cash deduction, the 25 minimum.
+    // Credit line reads the 20 paid back over the historical cash deduction, the 25 minimum.
     const index = historical.stackSummary.creditBreakdown.rows.findIndex((row) => row.debtId === 'travelvisa');
     assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums', name + ': completed period keeps the minimums basis');
     assert.equal(cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'), 5, name + ': completed dropdown shows the remainder');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
-    assert.equal(cell(html, 'stackSummary.creditBreakdown.stillToPayBack.amount'), 5, name + ': completed Credit line remainder');
+    assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
     assert.equal(cell(html, 'stackSummary.surplus.terms.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
     assert.equal(historical.stackSummary.surplus.terms.credit, 25, name + ': completed Surplus still takes the minimum');
   }
