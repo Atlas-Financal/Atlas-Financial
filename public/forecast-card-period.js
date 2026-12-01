@@ -147,7 +147,7 @@
     const unconfirmedPayments = [];
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
     const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set() }]));
-    const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set() }]));
+    const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set(), debits: [] }]));
     const globalGaps = new Set();
     const query = packet?.transactionWindow;
     const syncRows = Array.isArray(packet?.syncEvidence) ? packet.syncEvidence : [];
@@ -212,7 +212,10 @@
         if (pending) {
           if (!pendingObserved) { gaps.add('pending-payment-coverage-incomplete'); continue; }
           if (value < 0) gaps.add('payment-direction-unresolved');
-          else bucket.cents += value;
+          else {
+            bucket.cents += value;
+            bucket.debits.push({ date: tx.date, cents: value });
+          }
           continue;
         }
         debitSeen ||= value > 0;
@@ -300,10 +303,25 @@
       if (!total && !reasons.length) reasons.push('no-confirmed-paying-side-payments');
       return { amount: total / 100, trust: reasons.length ? 'estimated' : 'calculated', reasons };
     };
-    const figures = id => {
+    const figures = (id, issuerMinimums) => {
       // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
       const pending = inFlight.get(id);
-      return { payerPaid: paid(id), ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: paid(id, pending) } : {}) };
+      const figures = { payerPaid: paid(id), ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: paid(id, pending) } : {}) };
+      if (issuerMinimums === undefined) return figures;
+      if (issuerMinimums === null) return { ...figures, issuerMinimumRemaining: null };
+      // The reconciler owns posted coverage. Credit alone also admits identified pending
+      // debits (OD-056). Apply each once to the eligible outstanding occurrences.
+      const remaining = issuerMinimums.map(row => row.remaining);
+      for (const debit of pending.debits.slice().sort((a, b) => a.date.localeCompare(b.date))) {
+        let available = debit.cents;
+        for (const [i, minimum] of issuerMinimums.entries()) {
+          if (minimum.cutoff && debit.date <= minimum.cutoff) continue;
+          const applied = Math.min(remaining[i], available);
+          remaining[i] -= applied;
+          available -= applied;
+        }
+      }
+      return { ...figures, issuerMinimumRemaining: remaining.reduce((sum, value) => sum + value, 0) / 100 };
     };
     return { figures, unconfirmedPayments };
   }
@@ -382,7 +400,8 @@
       const issues = [];
       const card = { id, label, status: role === 'future' ? 'not-observed' : 'unavailable',
         netChange: { amount: null, magnitude: null, direction: null, trust: 'unavailable', completeness: 'unavailable' },
-        ...payer.figures(id),
+        ...payer.figures(id, windowKnown && role !== 'future'
+          ? paymentAllocations?.issuerMinimumsFor?.(id, start, end) : undefined),
         ...(id !== 'heloc' ? { postedMovement: { amount: null, magnitude: null, direction: null,
           trust: 'unavailable', completeness: 'unavailable', reasons: issues } } : {}),
         opening: null, closing: null, reportedBalance: null, posted: [], pending: [],
@@ -1063,27 +1082,33 @@
       // below half a dollar because the Stack displays whole dollars and would print it as $0.
       const chargesUnavailable = target.reasons.includes('new-charges-unavailable');
       const overLimitUnknown = target.reasons.includes('over-limit-unknown');
-      const remainderCents = targetCents === null || towardCents === null ? null : Math.max(0, targetCents - towardCents);
+      const issuerRemaining = published(card.id)?.issuerMinimumRemaining;
+      const issuerUnknown = issuerRemaining === null && towardCents > 0;
+      // Gross cash sent still reduces the charge/over-limit target. It cannot
+      // discharge a statement minimum a second time. Both requirements are on one card.
+      const remainderCents = targetCents === null || towardCents === null || issuerUnknown ? null
+        : Math.max(0, targetCents - towardCents, cents(issuerRemaining) || 0);
       const remainderUnavailable = remainderCents === null || ((chargesUnavailable || overLimitUnknown) && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
-        .concat(towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitUnknown ? ['over-limit-unknown'] : []))];
+        .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitUnknown ? ['over-limit-unknown'] : []))];
       const stillToPayBack = remainderUnavailable
         ? { amount: null, trust: 'unavailable', reasons: coverageReasons }
         : { amount: remainderCents / 100, trust: weakest(target.trust, progress.trust), reasons: [] };
       // A lower-bound target can show the target is not yet covered, never that it is.
       const targetCovered = remainderUnavailable || chargesUnavailable || (overLimitUnknown && !(towardCents < targetCents))
         ? { value: 'unknown', trust: 'unavailable', reasons: coverageReasons.slice() }
-        : { value: targetCents > 0 && towardCents >= targetCents, trust: weakest(target.trust, progress.trust), reasons: [] };
+        : { value: targetCents > 0 && remainderCents === 0, trust: weakest(target.trust, progress.trust), reasons: [] };
       // OD-056: a qualified pending Bills debit contributes at estimated strength until it posts or disappears.
       const paidForMinimum = progress;
-      const covered = paidForMinimum.amount === null || minimum.amount === null
+      const covered = issuerUnknown || paidForMinimum.amount === null || minimum.amount === null
         || paidForMinimum.reasons.includes('paid-unavailable-counted-as-zero') ? 'unknown'
-        : cents(paidForMinimum.amount) >= cents(minimum.amount);
+        : cents(paidForMinimum.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       return { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(paidForMinimum.trust, minimum.trust),
-          reasons: covered === 'unknown' ? [...new Set(paidForMinimum.reasons.concat(minimum.reasons))] : [] } };
+          reasons: covered === 'unknown' ? [...new Set(paidForMinimum.reasons.concat(minimum.reasons,
+            issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] } };
     });
     // Totals over the stated cards only (lead ruling, 2026-11-19): a partial
     // sum is incomplete, not an estimate, so its completeness is explicit and
