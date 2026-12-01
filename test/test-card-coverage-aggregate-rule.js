@@ -396,6 +396,39 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     'generic C/C transfer: the minimum is not paid by it');
   // Activity on a no-feed card contradicts the owner fact and withholds.
   withheld(run(mbna([['card', 30, null, 'purchase']])), 'coverage-pay-down-card-activity-unexpected', 'unexpected purchase');
+  // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
+  // card is counted when it shows up. Its card-side receipt is never
+  // unexpected activity; a new charge still is.
+  const noted = { notes: 'card payment: MBNA; from Bills', category_name: 'Transfer' };
+  const receipt = run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted]]));
+  ready(receipt, 0, 'noted receipt with its unnoted Bills debit: coverage ready');
+  assert.notEqual(receipt.coverage.trust, 'estimated', 'the paired receipt leaves nothing to confirm');
+  assert.equal((receipt.coverage.toConfirm || []).length, 0, 'the paired receipt leaves nothing to confirm');
+  assert.deepEqual(receipt.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
+    'the receipt and its Bills debit pay the minimum');
+  assert.notEqual(receipt.period.fromTodayFunding.availableNow, null, 'the pay-period totals publish');
+  assert.ok(!receipt.coverage.issues.some(i => i.code === 'coverage-payment-destination-unconfirmed'));
+  const categorised = run(mbna([['bills', 60, null, 'cash'], ['card', -60, null, 'credit']]));
+  ready(categorised, 0, 'card-payment receipt paired with its Bills debit');
+  assert.deepEqual([categorised.coverage.payments[0].minimumPayment, categorised.coverage.payments[0].cardPayment], [25, 35]);
+  // The same payment seen on both sides (payee-identified debit and the card's
+  // receipt) counts once.
+  const both = run(mbna([pay(25), ['card', -25, null, 'credit', noted]]));
+  ready(both, 0, 'payee-identified debit and its receipt');
+  assert.equal(both.coverage.payments.length, 1, 'one payment, not two');
+  assert.equal((both.coverage.toConfirm || []).length, 0, 'the receipt is that payment, not a second one to confirm');
+  assert.deepEqual(both.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']]);
+  // A receipt with no household cash leg pays no card: To confirm, not blank.
+  const alone = run(mbna([['card', -25, null, 'credit', noted]]));
+  assert.equal(alone.coverage.status, 'ready', JSON.stringify(alone.coverage.issues));
+  assert.equal(alone.coverage.trust, 'estimated', 'unpaired receipt: an estimate');
+  assert.deepEqual(alone.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']]);
+  assert.notEqual(alone.period.fromTodayFunding.availableNow, null, 'unpaired receipt: totals still publish');
+  // New spending beside a receipt still withholds.
+  withheld(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
+    'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
+  withheld(run(mbna([['card', 40, null, 'credit']])), 'coverage-pay-down-card-activity-unexpected',
+    'a charge filed as a card payment is still new activity');
   // A stale manual balance keeps its own date and is refused as current; a
   // higher stale balance is never counted as a household purchase.
   const stale = run(mbna([], { edit: x => {

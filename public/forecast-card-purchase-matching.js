@@ -286,7 +286,15 @@
       const legs = { cardCredit: [], cardDebit: [], cashDebit: [], cashCredit: [], reserveDebit: [] };
       const refundRows = [];
       for (const tx of pool) {
-        const card = cardLike(tx), pay = paymentLike(tx);
+        const card = cardLike(tx);
+        // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
+        // card is counted when it shows up, expected or not; it is never
+        // unexpected activity. A card-side credit there is a payment leg like any
+        // other: it counts only by pairing with its household cash leg (or as
+        // the same payment as a payee-identified debit, below); unpaired, it pays
+        // no card and is To confirm. Only new spending stays unexpected.
+        const payDownReceipt = card && payDownOnly.has(cardId(tx)) && money(tx) != null && money(tx) < 0;
+        const pay = paymentLike(tx) || payDownReceipt;
         const counted = tx.date >= origin;
         // A payee destination its note contradicts pays no card (obs 4 b): it
         // falls through as an ordinary cash leg, pairs with nothing (matches),
@@ -302,7 +310,7 @@
           if (tx.pending === false) payDown.push({ card: { tx, account: tx.cardPaymentDestination, cents }, cash: { tx } });
           continue;
         }
-        if (card && payDownOnly.has(cardId(tx)) && counted) {
+        if (card && payDownOnly.has(cardId(tx)) && counted && !payDownReceipt) {
           // A posted purchase on the manual account (by account and posting
           // state only, never a merchant): that card's period has its own source.
           const activityCents = money(tx), activityStart = periodOf(tx.date);
@@ -355,6 +363,15 @@
       }
       const near = (a, b) => a.cents === b.cents
         && Math.abs(diffDays(a.tx.date, b.tx.date)) <= CARD_PAYMENT_PAIR_DAYS;
+      // #821 (Dale, 2026-12-01): a pay-down-only card's receipt of a payment the
+      // household debit already pays by its payee identity (payDown above) is
+      // that same payment, counted once there. Each must be the other's only
+      // near candidate; anything else stays a payment leg and pairs as usual.
+      {
+        const twinOf = leg => payDown.filter(p => p.card.account === leg.account && near(p.card, leg));
+        legs.cardCredit = legs.cardCredit.filter(leg => !(payDownOnly.has(leg.account) && twinOf(leg).length === 1
+          && legs.cardCredit.filter(other => other.account === leg.account && near(other, twinOf(leg)[0].card)).length === 1));
+      }
       // A card leg and a cash leg can pair when they are near, and a TD
       // "PAYMENT - THANK YOU" credit only with a TD "TFR-TO C/C" debit whose
       // note names no card or this card.
