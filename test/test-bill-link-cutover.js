@@ -245,5 +245,31 @@ console.log('10. Reviewer case (date tag, owner stop 2): plan day 20 estimated, 
   ok(J(ev1) === J(['estimated']), 'an unknown earlier tag reads estimated, never more certain', J(ev1));
 }
 
+
+console.log('11. Two rules for one bill and item that record different linkedFrom months: rule order never picks the date (#1990)');
+{
+  const early = { ...RULE, linkedFrom: '2026-10-01' }, late = { ...RULE, linkedFrom: '2026-11-01' };
+  const look = (rules, asOf, payments = []) => serve([item('2025-01-01')], rules, asOf, payments);
+  const rowKey = s => J(s.rows.map(r => [r.date, r.status, r.period]));
+  for (const asOf of ['2026-10-21', '2026-10-23', '2026-11-20']) {
+    const ab = look([early, late], asOf), ba = look([late, early], asOf);
+    ok(rowKey(ab) === rowKey(ba), `as of ${asOf}: reversing the rules changes no served date, status or period`, J([ab.rows, ba.rows]));
+    ok(J(ab.published) === J(ba.published), `as of ${asOf}: the published rows, trust tags included, are identical in both orders`);
+    const unlinked = serve([item('2025-01-01')], [], asOf, []);
+    ok(rowKey(ab) === rowKey(unlinked), `as of ${asOf}: a conflicting link leaves the plan's own dates, as if unlinked`, J(ab.rows));
+    ok(!ab.published.some(b => b.dateConfidence === 'confirmed'), `as of ${asOf}: no occurrence is published as provider-confirmed`, J(ab.published.map(b => [b.date, b.dateConfidence])));
+  }
+  const review = rules => O.recurringBillScheduleReview({ status: 'read', items: [{ recurringId: ID, startDate: '2025-01-01', endDate: null, currency: 'cad',
+    accountRole: 'household-cash', expectedDates: [], foundTransactionLocalIds: [], granularity: 'month', quantity: 1, anchorDate: '2026-11-16' }] },
+  rules, { bills: [{ ...BILL }], obligations: [] }, '2026-10-21', {});
+  for (const rules of [[early, late], [late, early], [early, late, early]]) {
+    const got = review(rules);
+    ok(got.schedules.length === 0 && J(got.refused) === J([{ billId: 'band', obligationId: null, reasonCode: 'link-anchor-conflict' }]),
+      'conflicting months refuse with link-anchor-conflict', J(got));
+  }
+  const same = review([early, { ...early }, late].slice(0, 2));
+  ok(same.schedules.length === 1 && same.schedules[0].timing.timingBefore.from === '2026-10-01', 'two rules that agree still apply the one month', J(same.refused));
+  ok(O.RECURRING_REFUSAL_CODES.includes('link-anchor-conflict'), 'link-anchor-conflict is a closed refusal code');
+}
 console.log(`\n${checks - failures}/${checks} passed`);
 if (failures) process.exit(1);

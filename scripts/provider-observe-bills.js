@@ -986,7 +986,7 @@ const RECURRING_SCHEDULE_FIELDS = new Set(['status', 'criteria', 'criteria.start
 const RECURRING_REFUSAL_CODES = Object.freeze(['not-started', 'rule-names-no-event', 'several-rules', 'several-items',
   'no-plan-row', 'plan-row-ambiguous', 'plan-row-unsupported', 'once-bill', 'account-mismatch', 'date-invalid',
   'item-ended', 'cadence-unmapped', 'cadence-amount-unconfirmed', 'day-after-statement-due', 'cutover-unsafe',
-  'expected-dates-mismatch', 'link-anchor-missing']);
+  'expected-dates-mismatch', 'link-anchor-missing', 'link-anchor-conflict']);
 const RECURRING_REFUSAL_KEYS = Object.freeze(['billId', 'obligationId', 'reasonCode']);
 // The plan-id shape a served refusal may carry: lowercase, starting with a
 // letter, letters, digits and hyphens. An all-digit Lunch Money id never fits.
@@ -1240,7 +1240,11 @@ function recurringBillScheduleReview(block, identityRules, plan, asOf, opts) {
     for (const rule of identityRules || []) {
       if (ruleLunchMoneyRecurringIds(rule).includes(item.recurringId) && rule.eventId) {
         eventIds.add(String(rule.eventId));
-        if (typeof rule.linkedFrom === 'string') linkedFromByBill.set(String(rule.eventId), rule.linkedFrom);
+        // Collect every recorded link start month this item's rules carry for
+        // the bill, as a set, so rule order cannot choose between them (#1990).
+        const key = String(rule.eventId);
+        if (!linkedFromByBill.has(key)) linkedFromByBill.set(key, new Set());
+        if (typeof rule.linkedFrom === 'string') linkedFromByBill.get(key).add(rule.linkedFrom);
       }
     }
     const only = eventIds.size === 1 ? [...eventIds][0] : null;
@@ -1265,7 +1269,12 @@ function recurringBillScheduleReview(block, identityRules, plan, asOf, opts) {
     if (matches[0].frequency === 'once') { refuse(billId, 'once-bill'); continue; }
     // A bill link without a recorded linkedFrom (an ISO first of a month)
     // changes no timing: fail closed.
-    const linkedFrom = linkedFromByBill.get(billId);
+    // Rules naming this bill and item must agree on that month: two different
+    // recorded months cannot establish a cutover, whatever order the rules arrive in, so the plan's own dates
+    // stand (#1990). No tie-break, so no schedule is invented.
+    const linkedSet = linkedFromByBill.get(billId) || new Set();
+    if (linkedSet.size > 1) { refuse(billId, 'link-anchor-conflict'); continue; }
+    const linkedFrom = [...linkedSet][0];
     if (!(typeof linkedFrom === 'string' && /^\d{4}-\d{2}-01$/.test(linkedFrom) && realIsoDay(linkedFrom))) {
       refuse(billId, 'link-anchor-missing'); continue;
     }
