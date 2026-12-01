@@ -103,7 +103,7 @@ console.log('3. Mutants are caught');
   const r1 = { id: 'g', spent: 25, recon: [tx(10), tx(15), tx(15, { id: 'twin', pending: true, pendingPostedDuplicate: true })] };
   twinCounted({ payPeriodViews: [{ householdBudget: [r1] }] });
   ok(r1.reconMatchesSpent === false, 'counting the pending twin is caught');
-  const unrounded = exposeWith(replaceOnce(SOURCE, '    return cents === Math.round(row.spent * 100);', '    return cents / 100 === row.spent || Math.abs(cents / 100 - row.spent) < 0.011;', 'tolerant'), 'tolerant');
+  const unrounded = exposeWith(replaceOnce(SOURCE, '    return cents === Math.round(householdRowSpent(row) * 100);', '    return cents / 100 === row.spent || Math.abs(cents / 100 - row.spent) < 0.011;', 'tolerant'), 'tolerant');
   const r2 = { id: 'g', spent: 11.01, recon: [tx(10), tx(1)] };
   unrounded({ payPeriodViews: [{ householdBudget: [r2] }] });
   ok(r2.reconMatchesSpent === true, 'a one-cent tolerance (which would call the mismatch a match) is caught by the 10 + 1.005 case');

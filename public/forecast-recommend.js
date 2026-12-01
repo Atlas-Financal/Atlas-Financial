@@ -27,7 +27,7 @@
   currentPeriodActualsPacket, currentPeriodInflows, currentPeriodObligationStates, dalePayrollWalkAdjustment,
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, drawnOn, emptyCategoryActuals,
   essentialNeedBreakdown, essentialPeriodPlanned, essentialPeriodUsesCyclePlanned, expandEvents, financialDate,
-  fundingSequence, heldRemainder, historicalIncomePerMonth, householdChequingOpeningRows,
+  fundingSequence, heldRemainder, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
   householdInternalMovementIndex, householdInternalMovements, incomeReceivedAmount, incomeReconciliationState,
   isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isJointCashOutflow, isOverdueProtectedItem,
   isRecognizedHouseholdReserve, isRevolvingCardAccount, knowledgeHorizon, knownAmount, knownOwed,
@@ -2202,12 +2202,12 @@
       for (const row of categories.filter(row => row && !row.informational)) {
         const rowTrust = fieldTrust(row, 'trust', 'calculated');
         if (!finite(row.spent) || !trusted(rowTrust)) { missing = true; continue; }
-        amount = roundCent(amount + row.spent);
+        amount = roundCent(amount + householdRowSpent(row)); // each purchase once (#1760)
         const recon = Array.isArray(row.recon) ? row.recon : [];
         pending ||= recon.some(tx => tx.pending === true
           && (tx.pendingPostedDuplicate !== true || tx.pendingAmountEstimated === true));
         if (rowTrust === 'estimated') trust = 'estimated';
-        evidence.push({ id: row.id, spent: row.spent, otherSpending: row.otherSpending === true, recon });
+        evidence.push({ id: row.id, spent: roundCent(householdRowSpent(row)), otherSpending: row.otherSpending === true, recon });
       }
       if (!finite(amount)) missing = true;
       householdActual = { ...stamp(missing ? null : amount, missing ? 'unavailable' : pending ? 'estimated' : trust,

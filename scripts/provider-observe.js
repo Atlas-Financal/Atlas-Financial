@@ -7200,6 +7200,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       tfrDirection: flags.tfrDirection || null,
       ...(flags.bankTfrReceipt === true ? { bankTfrReceipt: true } : {}),
       personalOwner,
+      // The ledger's own tag or note naming one person (#1760); the raw tags and notes never leave this reader.
+      ...(explicitOwner === 'dale' || explicitOwner === 'amanda' ? { ownerTag: explicitOwner } : {}),
       isGroup: tx.isGroup === true,
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
