@@ -249,6 +249,7 @@ function display(today, prior) {
       cardSpent: card?.spent?.trust,
       linePaid: line?.paidBack?.trust,
     },
+    unconfirmedPayments: (credit?.unconfirmedPayments || []).map(p => ({ date: p.date, cents: cents(p.amount) })),
     contradictoryPayment: (credit?.unconfirmedPayments || []).some(
       (p) => p.amount < 0 || p.reason === 'card-payment-destination-conflict'
     ),

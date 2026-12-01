@@ -32,8 +32,9 @@ const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
 const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
+const { historicalEqualCard, equalCardControl } = require('./equal-card');
 const { sharedShoppingControl } = require('./shared-shopping');
-const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup', 'shopping'].includes(cause));
+const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup', 'shopping', 'equal-card'].includes(cause));
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -149,6 +150,7 @@ async function run(opts) {
   };
   result.controls = await workedControls();
   if (modes === 'controls') return result;
+  result.controls.equalCard = { historical: await historicalEqualCard(), current: [] };
   result.controls.sharedShopping = [];
   result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
   result.controls.unprovedTopups = [];
@@ -171,6 +173,8 @@ async function run(opts) {
         result.controls.sharedShopping.push(sharedShoppingControl(c, view));
       } else if (name === 'line-payment') {
         result.controls.linePayment.current.push(linePaymentControl(c, view));
+      } else if (name === 'equal-card') {
+        result.controls.equalCard.current.push(equalCardControl(c, view));
       } else if (cause === 'topup') {
         result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
       } else if (!out.failures.some((f) => f.cause === cause)) {
@@ -413,9 +417,11 @@ async function replayReport(file) {
     'Missing unproved transfer controls. Replay reports that predate these controls at their original revision.');
   const linePayment = saved.controls.linePayment;
   assert.ok(linePayment, 'missing line-payment control');
+  const equalCard = saved.controls.equalCard;
+  const expectedConsensus = equalCard ? outstandingConsensus : [...outstandingConsensus, 'equal-card'];
   assert.deepEqual(
     saved.consensus.map((g) => g.cause).sort(),
-    [...outstandingConsensus].sort(),
+    [...expectedConsensus].sort(),
     'incomplete consensus report'
   );
   let verified = 0;
@@ -442,6 +448,19 @@ async function replayReport(file) {
   verified += unprovedTopups.length;
   assert.deepEqual(saved.controls.sharedShopping, shopping, 'shared Shopping control mismatch');
   verified += shopping.length;
+  if (equalCard) {
+    assert.deepEqual(equalCard.historical, await historicalEqualCard(), 'historical equal-card mismatch');
+    assert.deepEqual(equalCard.current.map(c => c.seed), saved.seeds, 'missing equal-card control');
+    for (const [index, seed] of saved.seeds.entries()) {
+      const day = 5;
+      const events = [build(seed, 'equal-card', day - 2)];
+      const baseline = (await replay(seed, day, [])).view;
+      const view = (await replay(seed, day, events)).view;
+      assert.deepEqual(equalCard.current[index], equalCardControl({ seed, day, events, baseline }, view),
+        'equal-card control mismatch');
+      verified++;
+    }
+  }
   for (const group of [...saved.consensus, ...saved.additional])
     for (const proof of group.witnesses) {
       const events = proof.operations.flatMap((op) =>
