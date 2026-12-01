@@ -480,3 +480,37 @@ test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counte
     assert.equal(mixed.travel.paidBack.amount, 40.5, 'MUTANT: the noted 11 is not summed with the receipted 9');
   } finally { Object.assign(real, keep); }
 });
+
+test('9. a covered minimum is no evidence about where an ambiguous debit landed (OD-044, #1831)', async () => {
+  // Invented equal minimums of 20 on the Travel card and the HELOC. A separate noted 35 covers Travel (an overpayment).
+  const equal = plan => { plan.obligations.find(o => o.id === 'heloc-minimum').amount = 20; };
+  const noted = debit(35, { id: 'n', notes: 'card payment: Travel Visa' });
+  const alone = await read([debit(20, { id: 'u' })], null, equal);
+  assert.deepEqual([alone.travel.paidBack.amount, alone.heloc.paidBack.amount, alone.unassigned], [0, 0, '[20]'], 'control: an unnoted 20 fits both lines: nothing');
+  const both = await read([noted, debit(20, { id: 'u' })], null, equal);
+  assert.equal(both.travel.paidBack.amount, 35, 'the noted 35 counts toward Travel');
+  assert.equal(both.heloc.paidBack.amount, 0, 'the unnoted 20 still fits two lines: it does not settle the HELOC alone');
+  assert.equal(both.unassigned, '[20]');
+  const receipt = await read([noted, debit(20, { id: 'u' }), landing('heloc', 20)], null, equal);
+  assert.equal(receipt.heloc.paidBack.amount, 20, 'positive control: a HELOC receipt of 20 settles the HELOC');
+  // Single candidate: a covered line still vetoes reuse (#1862), so a second debit of that amount is not inferred.
+  const single = await read([noted, debit(20.5, { id: 'u' })], null);
+  assert.equal(single.travel.paidBack.amount, 35, 'a covered minimum is not counted a second time');
+  // Mutant: candidates filtered by the covered veto before the ambiguity check.
+  const FILE = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
+  const source = fs.readFileSync(FILE, 'utf8');
+  const from = 'amounts.some(amount => Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));\n        if (!fitting.length) continue;';
+  assert.equal(source.split(from).length, 2, 'filter anchor found exactly once');
+  const mod = new Module(FILE, module);
+  mod.filename = FILE;
+  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
+  mod._compile(source.replace(from, 'amounts.some(amount => !taken(cardId, amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));\n        if (!fitting.length) continue;'),
+    FILE.replace(/\.js$/, '-filter-first.js'));
+  const resolved = require.resolve('../public/forecast-card-period.js');
+  const real = require.cache[resolved].exports, keep = { ...real };
+  Object.assign(real, mod.exports);
+  try {
+    const m = await read([noted, debit(20, { id: 'u' })], Forecast, equal);
+    assert.equal(m.heloc.paidBack.amount, 20, 'MUTANT: the covered Travel line is dropped first, so the HELOC takes the 20');
+  } finally { Object.assign(real, keep); }
+});

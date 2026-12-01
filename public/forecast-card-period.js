@@ -129,6 +129,7 @@
       for (const a of assigned) if (a.value > 0) covered.set(a.cardId, (covered.get(a.cardId) || 0) + a.value);
       for (const o of noteless) if (o.inferred) covered.set(o.inferred.cardId, (covered.get(o.inferred.cardId) || 0) + o.value);
       const fits = new Map();
+      const open = new Set();
       for (const d of noteless) {
         if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
         // An explicit e-transfer descriptor vetoes amount-only inference.
@@ -137,14 +138,18 @@
         // A minimum is taken once the line's covered total reaches it less the tolerance (#1862): no unnoted debit is then
         // inferred toward it, so each payment and receipt counts exactly once, an overpayment included.
         const taken = (cardId, amount) => covered.has(cardId) && covered.get(cardId) >= amount - INFER_TOLERANCE(amount);
-        const lines = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
-          && amounts.some(amount => !taken(cardId, amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))).map(([cardId]) => cardId);
-        if (!lines.length) continue;
+        // Ambiguity is assessed over every line the debit fits, covered or not (OD-044: two candidate cards count it toward
+        // nothing). A covered total is no evidence about where this debit landed; it only vetoes the single chosen line.
+        const fitting = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
+          && amounts.some(amount => Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));
+        if (!fitting.length) continue;
+        const lines = fitting.map(([cardId]) => cardId);
         fits.set(d, lines);
         for (const cardId of lines) byLine.set(cardId, (byLine.get(cardId) || []).concat([d]));
+        if (fitting.length === 1 && fitting[0][1].some(amount => !taken(fitting[0][0], amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))) open.add(d);
       }
       for (const [d, lines] of fits) {
-        if (lines.length !== 1 || byLine.get(lines[0]).length !== 1) continue;
+        if (lines.length !== 1 || byLine.get(lines[0]).length !== 1 || !open.has(d)) continue;
         d.inferred = { cardId: lines[0], reason: 'card-payment-inferred-by-minimum' };
       }
     }
