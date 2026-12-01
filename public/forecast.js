@@ -178,6 +178,7 @@
     get otherSpendingEvidenceEligible() { return otherSpendingEvidenceEligible; },
     get otherSpendPayPeriodTarget() { return otherSpendPayPeriodTarget; },
     get outgoingETransfersPublication() { return outgoingETransfersPublication; },
+    get OWNER_HIGHEST_INTEREST_POLICY() { return OWNER_HIGHEST_INTEREST_POLICY; },
     get ownerConfirmedCommitmentCost() { return ownerConfirmedCommitmentCost; },
     get parseTdInternalTransferIdentity() { return parseTdInternalTransferIdentity; },
     get partlyPaidRemainderAbs() { return partlyPaidRemainderAbs; },
@@ -19939,9 +19940,13 @@
   const { calendarHouseholdBudget, calendarPeriodWaterfalls } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-period-waterfall') : root.ForecastPeriodWaterfall);
 
+  // The owner policy that sends the true surplus to the highest-interest debt (A3 step 6e: shared by projectDebts and the
+  // recommend module, so it lives here and each reads it through the registry).
+  const OWNER_HIGHEST_INTEREST_POLICY = 'true-surplus-highest-interest';
+
   // Recommendation and plan status (A3 step 6c): public/forecast-recommend.js.
   const {
-    currentPeriodAction, OWNER_HIGHEST_INTEREST_POLICY, paydayExtraDebtAbsorbable, PENDING_CASH_FLOOR_BASIS,
+    currentPeriodAction, paydayExtraDebtAbsorbable, PENDING_CASH_FLOOR_BASIS,
     prePaydayBillsAccountCash, paydayAllocation, STEP, recommendWeekly, estimateUnconfirmedOpeningPeriod,
     budgetPeriodProgress, budgetBillHasPostedActual, budgetBillPostedLink, periodBankCheck, recommend,
     unallocatedCash, compactSnapshot, publicationTotals, publishedSpendType, rollupSpending, planStatus, mission,
