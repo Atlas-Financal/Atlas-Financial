@@ -105,44 +105,6 @@
       }
     },
     {
-      "id": "advice-with-unresolved-evidence",
-      "invariant": "no-move",
-      "cause": "advice/unresolved",
-      "figure": "current money-move instructions",
-      "habit": "mixed",
-      "effect": "no-move",
-      "rootCause": "Outside the six. Forecast gives a pay instruction and money-movement-required while a row it depends on is still unresolved.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "timeline",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "Astra corrected first report, 'Payment instruction alongside unresolved evidence' (#1611 7233129551); no PR or backlog entry yet; lead to place"
-      }
-    },
-    {
-      "id": "advice-with-unresolved-thin-card",
-      "invariant": "no-move",
-      "cause": "advice/unresolved",
-      "figure": "current money-move instructions",
-      "habit": "thin-card",
-      "effect": "no-move",
-      "rootCause": "Outside the six. Same as advice-with-unresolved-evidence, reached through a thin card reading.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "rotation",
-        "fault": "thin-card"
-      },
-      "clearedBy": {
-        "status": "unplaced",
-        "ref": "Astra corrected first report, 'Payment instruction alongside unresolved evidence' (#1611 7233129551); no PR or backlog entry yet; lead to place"
-      }
-    },
-    {
       "id": "malformed-statement-refresh",
       "invariant": "refresh",
       "cause": "refresh/malformed-statement",
