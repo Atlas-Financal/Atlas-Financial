@@ -149,9 +149,9 @@ function membersAgree(r, label) {
   ok(page.status() === 'rendered', 'the Stack page renders the served data');
   ok(/data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/.test(page.blockHtml('credit')), 'the page head reads $25 / $117');
   const wf = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
-  ok(/data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount">\$92</.test(wf)
+  ok(/data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$25</.test(wf)
     && /data-debt-id="travelvisa"[\s\S]*?stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$92</.test(wf),
-    'the page\'s Credit line and its Travel row both read $92');
+    'the page\'s Credit line shows $25 paid and the Travel row shows $92 left');
 
   console.log('2. Cold: never known, so withheld');
   ok(cold.line.stillToPayBack.amount === null && cold.s.creditBreakdown.stillToPayBack.amount === null
@@ -190,7 +190,7 @@ function membersAgree(r, label) {
   const payerPage = await loadStackPage({ data: payerCase.data });
   const payerWf = payerPage.sandbox.StackWaterfall.html(payerPage.context(), { creditOpen: true });
   ok(/data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/.test(payerPage.blockHtml('credit'))
-    && /data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount">\$92</.test(payerWf), 'the page reads $25 / $117 and a $92 Credit line');
+    && /data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$25</.test(payerWf), 'the page reads $25 / $117 and a $92 Credit line');
   // Never carried across changed charges, a reversal, a cold start or another household; newer complete data replaces it.
   const changed = read(warmThen({ payerSyncFailed: true, extra: true }).data);
   ok(!changed.line.activityObservedAt && changed.s.creditBreakdown.stillToPayBack.amount === null, 'a payer gap with changed charges (129): not carried, a dash');

@@ -163,9 +163,30 @@ function assertTransferRepayment(page) {
   const due = page.credit.lines.find(line => line.minimum.amount === 20);
   assert.equal(due.stillToPayBack.amount, 0);
   const html = page.openWaterfall();
-  assert.match(html, /Still to pay back on each card/);
+  assert.match(html, /Paid back \/ Target/);
   assert.match(waterfallCardRow(html, due.id), /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$0<\/span>/);
 }
+
+test('the Credit dropdown keeps the amount paid and the minimum when charges are unavailable (#1873)', async () => {
+  const page = await render(FIRST, [payment(EXACT, { amount: 20 })], packet => {
+    packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
+  });
+  const line = page.credit.lines.find(row => row.id === 'travelvisa');
+  assert.deepEqual([line.paidBack.amount, line.minimum.amount, line.stillToPayBack.amount], [20, 20, null]);
+  assert.ok(line.target.reasons.includes('new-charges-unavailable'));
+  const row = waterfallCardRow(page.openWaterfall(), line.id);
+  assert.match(plain(row), /\$20\s*\/\s*≥\s*\$20/);
+  assert.match(plain(row), /Minimum\s+\$20/);
+  assert.match(plain(row), /Left\s+—/);
+  assert.match(row, /aria-label="Minimum paid"/);
+  assert.doesNotMatch(row, /Not yet known/);
+  const partial = await render(FIRST, [payment(EXACT, { amount: 5 })], packet => {
+    packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
+  });
+  const partialRow = plain(waterfallCardRow(partial.openWaterfall(), line.id));
+  assert.match(partialRow, /\$5 \/ ≥ \$20/);
+  assert.match(partialRow, /Left ≥ \$15/);
+});
 
 test('a household transfer pair leaves the Credit head and waterfall at the noted repayment', async () => {
   assertTransferRepayment(await render(FIRST, [payment(EXACT)]));

@@ -36,7 +36,7 @@ html.stack-view .stack-waterfall .wf-toggle .lab::after {
 }
 html.stack-view .stack-waterfall .wf-toggle:disabled .lab::after { display: none; }
 html.stack-view .stack-waterfall .wf-credit.open .wf-toggle .lab::after { transform: rotate(45deg); }
-/* The Credit line's two figures (OD-057): still to pay back / the deduction, on one line, the same ink. */
+/* The Credit line shows paid back beside the deduction. */
 html.stack-view .stack-waterfall .wf-of { white-space: nowrap; }
 html.stack-view .stack-waterfall .wf-of i { font-style: normal; font-weight: 700; }
 html.stack-view .stack-waterfall .wf-of .n[data-unpublished] { display: none; }
@@ -89,4 +89,23 @@ html.stack-view .stack-waterfall .wf-slab .n, html.stack-view .stack-waterfall .
   html.stack-view .stack-waterfall .wf-av { display: none; }
   html.stack-view .stack-waterfall .wf-cards { padding-left: 28px; }
   html.stack-view .stack-waterfall .wf-card, html.stack-view .stack-waterfall .wf-card .n { font-size: 15px; }
+}
+
+html.stack-view .stack-waterfall .wf-card .wf-card-figures {
+  flex-direction: column; align-items: flex-end; gap: 2px; text-align: right;
+}
+html.stack-view .stack-waterfall .wf-card .wf-card-ratio {
+  white-space: nowrap;
+}
+html.stack-view .stack-waterfall .wf-card .wf-card-detail {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px;
+}
+html.stack-view .stack-waterfall .wf-card .wf-card-detail > span {
+  white-space: nowrap;
+}
+html.stack-view .stack-waterfall .wf-card .wf-card-detail .n {
+  font-size: inherit;
+}
+html.stack-view .stack-waterfall .wf-card .wf-card-detail .wf-check {
+  margin-inline-start: 4px;
 }

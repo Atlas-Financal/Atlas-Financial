@@ -134,7 +134,7 @@ if (threads.isMainThread) (async () => {
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
     assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$117/);
     assert.match(page.blockHtml('credit'), /data-stack-credit-total><span class="stack-credit-x">\$0<\/span><i> \/ \$117<\/i>/, `${name}: the head reads $0 / $117`);
-    assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount">\$117</, `${name}: the Credit line's remainder is $117`);
+    assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$0</, `${name}: the Credit line's paid back is $0`);
 
     const spentKey = `period.${held.view.start}.stackCard.${cardId}.spent`;
     const snapshot = buildFiguresSnapshot(data, []);

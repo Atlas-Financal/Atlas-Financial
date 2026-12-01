@@ -93,7 +93,8 @@ function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, pa
 
 function assertUnknownRemainderWithPaidMinimum({ summary, waterfall }) {
   assert.equal(summary.creditBreakdown.rows.find(row => row.debtId === cardId).amount, null);
-  assert.match(waterfall, /Not yet known<br><span class="wf-check"[^>]*aria-label="Minimum paid">✓<\/span> <span[^>]*>Minimum paid<\/span>/);
+  assert.match(waterfall, /Minimum <span[^>]*>\$25<\/span><span class="wf-check"[^>]*aria-label="Minimum paid">✓<\/span>/);
+  assert.match(waterfall, /Left .*aria-label="not available"/);
   assert.doesNotMatch(waterfall, /\$0\b/);
 }
 
@@ -237,7 +238,7 @@ function withOldChargeWithhold() {
   assert.equal(roundsToZero.line.paidBack.amount, 24.51);
   assert.equal(roundsToZero.line.target.amount, 25);
   assertUnknownRepayment(roundsToZero);
-  assert.match(roundsToZero.waterfall, /Not yet known/);
+  assert.match(roundsToZero.waterfall, /Left .*aria-label="not available"/);
   assert.doesNotMatch(roundsToZero.waterfall, /Minimum paid|\$0\b/);
   const halfDollar = await render([candidate('Transfer')], { paymentAmount: 24.50 });
   assertPublishedRemainder(halfDollar, 0.50, 1);
