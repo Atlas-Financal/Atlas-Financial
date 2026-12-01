@@ -16,16 +16,22 @@ function sharedShoppingControl({ seed, day, events, baseline }, view) {
   assert.ok(!debit.pending && debit.sync <= day && debit.cents > 0);
   assert.ok(baseline.qualified && view.qualified && baseline.sourceDay === day && view.sourceDay === day);
 
-  const expected = [['other-spending', debit.cents]];
+  // Owner (Dale, #821, 2026-11-30; #1760): a purchase the ledger files under Shopping, with no owner evidence, is
+  // counted once, in the Shopping row, and not in Other spending.
+  const expected = [['shopping', debit.cents]];
   const owners = allocations(view, debit.id);
-  assert.deepEqual(owners, expected, 'the purchase has exactly one published allocation, in Other');
+  assert.deepEqual(owners, expected, 'the purchase has exactly one published allocation, in Shopping');
+  const shopping = view.budgets.find(row => row.id === 'shopping');
+  const baseShopping = baseline.budgets.find(row => row.id === 'shopping');
+  assert.ok(shopping && Number.isSafeInteger(shopping.spent));
+  assert.ok(!baseShopping || Number.isSafeInteger(baseShopping.spent));
+  const rows = shopping.rows.filter(row => row.id === debit.id);
+  assert.deepEqual(rows.map(row => row.cents), [debit.cents], 'one charge in the Shopping detail');
+  assert.equal(shopping.spent - (baseShopping?.spent ?? 0), debit.cents, 'Shopping total');
   const other = view.budgets.find(row => row.id === 'other-spending');
   const baseOther = baseline.budgets.find(row => row.id === 'other-spending');
-  assert.ok(other && Number.isSafeInteger(other.spent));
-  assert.ok(!baseOther || Number.isSafeInteger(baseOther.spent));
-  const rows = other.rows.filter(row => row.id === debit.id);
-  assert.deepEqual(rows.map(row => row.cents), [debit.cents], 'one charge in the Other detail');
-  assert.equal(other.spent - (baseOther?.spent ?? 0), debit.cents, 'Other total');
+  assert.equal((other?.spent ?? 0) - (baseOther?.spent ?? 0), 0, 'Other does not carry it');
+  assert.ok(!(other?.rows || []).some(row => row.id === debit.id), 'it is not in the Other detail');
   for (const field of ['spending', 'bad', 'surplus']) assert.ok(Number.isSafeInteger(baseline.amounts[field]));
   assert.equal(view.amounts.spending, baseline.amounts.spending + debit.cents, 'total spending');
   assert.equal(view.amounts.bad, baseline.amounts.bad - debit.cents, 'Balance After Deductions');
