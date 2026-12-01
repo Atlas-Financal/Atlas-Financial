@@ -6,7 +6,7 @@
  *
  * `node test/test-master-forecast.js`
  */
-const { readForecastSource } = require('./lib/engine-source');
+const { checkEngineSources, prohibitions } = require('./lib/engine-source-guard');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -1704,7 +1704,7 @@ console.log('\n=== live opening: Q19, buffer, cards, undated rows ===');
     'Forecast emits Linden birthday once at −500 on 2026-12-09');
   ok(decEvents.filter(e => e.id === 'seattle-dec').length === 1,
     'seattle-dec emits once through 31 Dec, separate from Linden');
-  ok(!/emergency reserve/i.test(readForecastSource()),
+  checkEngineSources(ok, prohibitions.reserveWording,
     'the engine does not relabel the $500 buffer as an emergency reserve');
 
   const windowEnd = F.addDays(asOf, (live.plan.windowDays || 91) - 1);
