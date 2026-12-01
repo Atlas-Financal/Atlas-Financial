@@ -424,6 +424,36 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.equal(alone.coverage.trust, 'estimated', 'unpaired receipt: an estimate');
   assert.deepEqual(alone.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']]);
   assert.notEqual(alone.period.fromTodayFunding.availableNow, null, 'unpaired receipt: totals still publish');
+  // #1983: a shop refund (grouped or ungrouped) on a pay-down-only card is not
+  // a card-payment receipt and must not pair with an unnoted Bills debit.
+  const spendingRefund = run(world([['bills', 10, null, 'cash'],
+    ['card', -10, null, 'refund', { payee: 'Invented shop', is_group_parent: true }]]));
+  assert.equal(spendingRefund.coverage.status, 'ready', 'spending-card grouped refund: coverage ready');
+  assert.equal(spendingRefund.coverage.estimateBasis, 'card-payment-destination-unconfirmed',
+    'spending-card grouped refund: Bills debit stays unconfirmed');
+  assert.equal(spendingRefund.coverage.payments.length, 0, 'spending-card grouped refund: no payment paired');
+  const paydownGroupedRefund = run(mbna([['bills', 10, null, 'cash'],
+    ['card', -10, null, 'refund', { payee: 'Invented shop', is_group_parent: true }]]));
+  assert.equal(paydownGroupedRefund.coverage.status, 'ready', 'paydown grouped refund: no unexpected-activity withhold');
+  assert.equal(paydownGroupedRefund.coverage.estimateBasis, 'card-payment-destination-unconfirmed',
+    'paydown grouped refund: Bills debit stays unconfirmed');
+  assert.equal(paydownGroupedRefund.coverage.payments.length, 0, 'paydown grouped refund: no payment paired');
+  assert.equal(paydownGroupedRefund.coverage.payDownBeyondMinimum.length, 0,
+    'paydown grouped refund: no manualCardPaymentBeyondMinimum');
+  assert.deepEqual(paydownGroupedRefund.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
+    'paydown grouped refund: minimum stays unpaid');
+  assert.equal(paydownGroupedRefund.period.stackSummary.credit.lines.find(l => l.id === 'mbna').paidBack.amount, 0,
+    'paydown grouped refund: Credit Paid back stays 0');
+  const paydownUngroupedRefund = run(mbna([['bills', 10, null, 'cash'],
+    ['card', -10, null, 'refund', { payee: 'Invented shop' }]]));
+  assert.equal(paydownUngroupedRefund.coverage.status, 'ready', 'paydown ungrouped refund: no unexpected-activity withhold');
+  assert.equal(paydownUngroupedRefund.coverage.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'paydown ungrouped refund: both destination and credit purpose stay unconfirmed');
+  assert.equal(paydownUngroupedRefund.coverage.payments.length, 0, 'paydown ungrouped refund: no payment paired');
+  assert.equal(paydownUngroupedRefund.coverage.payDownBeyondMinimum.length, 0,
+    'paydown ungrouped refund: no manualCardPaymentBeyondMinimum');
+  assert.deepEqual(paydownUngroupedRefund.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
+    'paydown ungrouped refund: minimum stays unpaid');
   // New spending beside a receipt still withholds.
   withheld(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
     'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
