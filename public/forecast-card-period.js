@@ -1084,28 +1084,21 @@
 
   function creditHeadTotals(lines, unconfirmedPayments) {
     const out = {};
-    // The Credit head (OD-052, Dale, 2026-11-25: "it should be [total paid back]/[sum of the card targets]"), over the lines
-    // the page shows (stackCreditLines's own, or a current view's retained display lines, #1669). Over those with something
-    // to pay back (a target above $0, or a withheld one), the HELOC included: the sum of their printed Paid back over the
-    // sum of their targets, so the head adds up against those rows. A line with a published $0 target
-    // adds nothing to either side (as a card with no minimum due added nothing to the old head), so a quiet card with no
-    // payment evidence never withholds the head. Each side is withheld (amount null) when any of its lines' figures is,
-    // never a partial sum. An unidentified return withholds the paid side, as it withholds each such line's progress.
-    // targetCovered is true only when every such line is published covered, so an overpaid card never shows another card's
-    // shortfall as covered.
-    // A zero lower bound still leaves coverage unresolved. Its paid amount
-    // does not join the head's sum against positive or withheld targets.
+    // OD-052: add the payments on the displayed rows, including a payment toward an older
+    // balance on a card with no target this period. A quiet zero-target row with no payment
+    // evidence does not withhold the total. Coverage still belongs to each card with an open target.
     const coverageLines = lines.filter(hasOpenCreditTarget);
-    const openLines = coverageLines.filter(line => cents(line.target.amount) !== 0);
-    const unseenPaid = openLines.filter(line => line.paidBack.amount === null);
+    const paidLines = lines.filter(line => cents(line.target.amount) !== 0 || cents(line.paidBack.amount) > 0
+      || line.paidBack.reasons?.includes('payment-direction-unresolved'));
+    const unseenPaid = paidLines.filter(line => line.paidBack.amount === null);
     // An unidentified return withholds the paid side even with nothing to pay back, as it withholds minimumsPaid.
     const reversalHeld = (unconfirmedPayments || []).some(payment => payment.amount < 0);
     out.paidBack = unseenPaid.length || reversalHeld
       ? { amount: null, trust: 'unavailable',
         reasons: [...new Set(unseenPaid.flatMap(line => line.paidBack.reasons).concat(reversalHeld ? ['payment-direction-unresolved'] : []))] }
-      : { amount: openLines.reduce((sum, line) => sum + cents(line.paidBack.amount), 0) / 100,
-        trust: openLines.length ? weakest(...openLines.map(line => line.paidBack.trust)) : weakest(...lines.map(line => line.target.trust)),
-        reasons: [...new Set(openLines.flatMap(line => line.paidBack.reasons))] };
+      : { amount: paidLines.reduce((sum, line) => sum + cents(line.paidBack.amount), 0) / 100,
+        trust: paidLines.length ? weakest(...paidLines.map(line => line.paidBack.trust)) : weakest(...lines.map(line => line.target.trust)),
+        reasons: [...new Set(paidLines.flatMap(line => line.paidBack.reasons))] };
     const unseenTarget = lines.filter(line => line.target.amount === null);
     out.target = unseenTarget.length
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(unseenTarget.flatMap(line => line.target.reasons))] }
