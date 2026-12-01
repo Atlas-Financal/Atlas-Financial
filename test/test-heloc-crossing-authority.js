@@ -9,7 +9,7 @@
  * 2026-08-19 opening (L-006), not a behaviour specification for other
  * households.
  */
-const { sourceText } = require('./test-source-text');
+const { checkEngineSources, prohibitions } = require('./lib/engine-source-guard');
 const {
   findCrossingDateClaims,
   storedCrossingClaims,
@@ -174,11 +174,8 @@ ok(scannedPages.some(s => s.file === 'public/plan.js') && scannedPages.some(s =>
 ok(pageSourceClaims.length === 0,
   'No page script (classic or Stack) hardcodes a HELOC crossing calendar day',
   pageSourceClaims.join(' | ') || 'none');
-const { readForecastSource } = require('./lib/engine-source');
-const forecastSourceClaims = findCrossingDateClaims(sourceText(readForecastSource('public/forecast.js')));
-ok(forecastSourceClaims.length === 0,
-  'Forecast source does not hardcode a HELOC crossing calendar day',
-  forecastSourceClaims.join(' | ') || 'none');
+checkEngineSources(ok, prohibitions.crossingDate,
+  'Forecast source does not hardcode a HELOC crossing calendar day');
 
 console.log('\n=== stored-date guard fails closed on any calendar day ===');
 {

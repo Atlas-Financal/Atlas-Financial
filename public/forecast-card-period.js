@@ -23,6 +23,7 @@
   //      Forecast expects for exactly one line in the period (primitives.expectedMinimumCents, the plan's own scheduled
   //      occurrences, so the HELOC settlement and Paid back read one figure). Trust: estimated.
   //   Ambiguity (two lines, two debits for one landing, or two debits for one line's minimum) attributes nothing.
+  //   A payment counts once: a minimum is taken once the debits already attributed to the line (note or receipt) cover it (#1862).
   // Returns every unassigned debit with its inferred destination, or null to stay unassigned.
   const INFER_WINDOW_DAYS = 3;
   const INFER_TOLERANCE = cents => Math.max(100, Math.round(Math.abs(cents) * 0.01));
@@ -121,22 +122,34 @@
       // A debit that fits two cards counts toward neither, and it still competes for each card it fits, so a second
       // debit on one of those cards is never left as that card's only candidate.
       const byLine = new Map();
+      // ONE covered total per line: every debit already attributed to it by any evidence (its own note, or its own receipt
+      // through rule 1, posted or pending), counted once each and fixed before this rule runs, so the result does not depend
+      // on debit order and adding evidence to a debit never makes another debit count.
+      const covered = new Map();
+      for (const a of assigned) if (a.value > 0) covered.set(a.cardId, (covered.get(a.cardId) || 0) + a.value);
+      for (const o of noteless) if (o.inferred) covered.set(o.inferred.cardId, (covered.get(o.inferred.cardId) || 0) + o.value);
       const fits = new Map();
+      const open = new Set();
       for (const d of noteless) {
         if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
         // An explicit e-transfer descriptor vetoes amount-only inference.
         // The exact note and two-sided evidence are already handled above.
         if (d.tx.eTransferDescriptor === true || d.tx.outgoingETransferIdentity === true) continue;
-        // A minimum that an already-named payment matches is taken: it is never claimed again by a second debit.
-        const taken = (cardId, amount) => assigned.some(a => a.cardId === cardId && Math.abs(a.value - amount) <= INFER_TOLERANCE(amount));
-        const lines = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
-          && amounts.some(amount => !taken(cardId, amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))).map(([cardId]) => cardId);
-        if (!lines.length) continue;
+        // A minimum is taken once the line's covered total reaches it less the tolerance (#1862): no unnoted debit is then
+        // inferred toward it, so each payment and receipt counts exactly once, an overpayment included.
+        const taken = (cardId, amount) => covered.has(cardId) && covered.get(cardId) >= amount - INFER_TOLERANCE(amount);
+        // Ambiguity is assessed over every line the debit fits, covered or not (OD-044: two candidate cards count it toward
+        // nothing). A covered total is no evidence about where this debit landed; it only vetoes the single chosen line.
+        const fitting = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
+          && amounts.some(amount => Math.abs(d.value - amount) <= INFER_TOLERANCE(amount)));
+        if (!fitting.length) continue;
+        const lines = fitting.map(([cardId]) => cardId);
         fits.set(d, lines);
         for (const cardId of lines) byLine.set(cardId, (byLine.get(cardId) || []).concat([d]));
+        if (fitting.length === 1 && fitting[0][1].some(amount => !taken(fitting[0][0], amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))) open.add(d);
       }
       for (const [d, lines] of fits) {
-        if (lines.length !== 1 || byLine.get(lines[0]).length !== 1) continue;
+        if (lines.length !== 1 || byLine.get(lines[0]).length !== 1 || !open.has(d)) continue;
         d.inferred = { cardId: lines[0], reason: 'card-payment-inferred-by-minimum' };
       }
     }

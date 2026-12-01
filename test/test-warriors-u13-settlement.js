@@ -12,7 +12,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const emptyCardOpening = require('./fixtures/card-coverage-opening');
 const O = require('./fixtures/native-cad-observation')(require('../scripts/provider-observe.js'));
@@ -259,9 +258,8 @@ console.log('=== one $895 Warriors commitment, not a floor ===');
   ok(/Named warriors is the once Logan Warriors Elite Academy U13/.test(identity.owns || '')
       && /Do not invent a prior-period versus current-period surplus split/.test(identity.owns || ''),
     'the identity contract names this one commitment and refuses a surplus split');
-  const { readForecastSource } = require('./lib/engine-source');
-  const forecastSrc = sourceText(readForecastSource());
-  ok(!/warriors/i.test(forecastSrc),
+  const { checkEngineSources } = require('./lib/engine-source-guard');
+  checkEngineSources(ok, /warriors/i,
     'Forecast has no Warriors-specific classifier');
 }
 

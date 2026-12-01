@@ -348,11 +348,10 @@ if (!liveWriterRefused) {
 
 console.log('\n=== 8. snapshots are not an input to Forecast current-state decisions ===');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const forecastSrc = readForecastSource();
-  ok(!/snapshots\//.test(forecastSrc) && !/balance-history/.test(forecastSrc),
+  const { checkEngineSources, prohibitions } = require('./lib/engine-source-guard');
+  checkEngineSources(ok, prohibitions.historyReference,
     'Forecast source does not mention snapshots/ or balance-history');
-  ok(!/require\(['"]\.\/scripts\/snapshot-balances/.test(forecastSrc),
+  checkEngineSources(ok, prohibitions.historyWriter,
     'Forecast does not load the snapshot writer');
   const before = F.startingCashAmount(live.plan);
   const rec = F.recommend(live.plan, live.plan.opening.asOf, {

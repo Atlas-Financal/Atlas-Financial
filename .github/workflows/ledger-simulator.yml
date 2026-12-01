@@ -1,11 +1,10 @@
 name: invented ledger simulator
 
-# Advisory today: this check is not in the required list, so a red result
-# does not block a merge. Its exit status is honest: it fails when the fixed
+# OD-075 requires this job on pull requests and merge groups. It fails when the
 # invented sample shows a failure that is not in
 # test/ledger-simulator/known-failures.json, when a recorded failure stops
 # reproducing (remove its entry), or when the harness or the ledger is broken.
-# It already runs on merge_group with a stable name, so making it required is
+# Requiring this job on main involved
 # a settings decision (the lead's and Dale's) plus the required-check list in
 # docs/RISK_LABELS.md and test/test-merge-queue.js.
 on:

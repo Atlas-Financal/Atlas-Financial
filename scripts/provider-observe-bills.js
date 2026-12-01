@@ -986,7 +986,7 @@ const RECURRING_SCHEDULE_FIELDS = new Set(['status', 'criteria', 'criteria.start
 const RECURRING_REFUSAL_CODES = Object.freeze(['not-started', 'rule-names-no-event', 'several-rules', 'several-items',
   'no-plan-row', 'plan-row-ambiguous', 'plan-row-unsupported', 'once-bill', 'account-mismatch', 'date-invalid',
   'item-ended', 'cadence-unmapped', 'cadence-amount-unconfirmed', 'day-after-statement-due', 'cutover-unsafe',
-  'expected-dates-mismatch', 'link-anchor-missing']);
+  'expected-dates-mismatch', 'link-anchor-missing', 'link-anchor-conflict']);
 const RECURRING_REFUSAL_KEYS = Object.freeze(['billId', 'obligationId', 'reasonCode']);
 // The plan-id shape a served refusal may carry: lowercase, starting with a
 // letter, letters, digits and hyphens. An all-digit Lunch Money id never fits.
@@ -1110,7 +1110,7 @@ function sanitizedRecurringEvidence(raw, opts) {
 // too, wherever Forecast expands it exactly (recurringItemTiming): monthly,
 // quarterly, biweekly and yearly; and an ended item stops the bill after its
 // end date (lastDue). This retires Grok Bot's monthly-only cadence guard.
-// Any doubt keeps the plan's own cadence, day and tags: an unavailable read,
+// Any doubt keeps the plan's cadence and day. A linked fallback date is estimated: an unavailable read,
 // a cadence Forecast cannot map, an item not yet started, an item named by
 // zero or several rules, a bill named by several items, a once bill, a
 // paying account whose role does not match, or expected dates the mapped
@@ -1211,6 +1211,11 @@ function applyRecurringAmount(bill, schedule) {
   return { ...bill, amount: schedule.amount };
 }
 function applyRecurringSchedule(bill, schedule) {
+  if (Object.hasOwn(schedule, 'fallbackFrom')) {
+    if (bill.id !== schedule.billId || bill.frequency === 'once' || !validBillLinkDate(schedule.fallbackFrom)) return bill;
+    // Preserve any existing pre-link cadence. No field of the plan's schedule comes from a rejected item.
+    return { ...bill, dateConfidence: 'estimated', timingBefore: bill.timingBefore || billTimingBefore(bill, schedule.fallbackFrom) };
+  }
   const out = { ...bill };
   for (const field of RECURRING_TIMING_FIELDS) delete out[field];
   for (const field of RECURRING_TIMING_FIELDS) if (Object.hasOwn(schedule.timing, field)) out[field] = schedule.timing[field];
@@ -1221,10 +1226,46 @@ function applyRecurringSchedule(bill, schedule) {
   return out;
 }
 
+// Forecast's existing timing cutover carries the plan's historical date confidence on either outcome.
+function billTimingBefore(bill, from) {
+  const before = { from };
+  for (const field of RECURRING_CUTOVER_FIELDS) if (bill[field] !== undefined) before[field] = bill[field];
+  before.dateConfidence = bill.dateConfidence === 'confirmed' ? 'confirmed' : 'estimated';
+  return before;
+}
+
+function validBillLinkDate(from) {
+  return realIsoDay(from) && from.endsWith('-01');
+}
+
+function recurringBillDateFallbacks(identityRules, plan, schedules) {
+  const applied = new Set(schedules.map(s => s.billId));
+  const anchors = new Map();
+  for (const rule of identityRules || []) {
+    if (!rule?.eventId || !ruleLunchMoneyRecurringIds(rule).length) continue;
+    const from = rule.linkedFrom;
+    // Only a recorded, unambiguous link date can separate provider timing from plan history.
+    if (!anchors.has(rule.eventId)) anchors.set(rule.eventId, from);
+    else if (anchors.get(rule.eventId) !== from) anchors.set(rule.eventId, null);
+  }
+  const fallbacks = [];
+  const bills = Array.isArray(plan?.bills) ? plan.bills : [];
+  const obligations = Array.isArray(plan?.obligations) ? plan.obligations : [];
+  for (const bill of bills) {
+    if (!bill || bill.frequency === 'once' || applied.has(bill.id)) continue;
+    const from = anchors.get(bill.id);
+    if (!validBillLinkDate(from)) continue;
+    if (bills.filter(row => row?.id === bill.id).length !== 1 || obligations.some(row => row?.id === bill.id)) continue;
+    fallbacks.push({ billId: bill.id, fallbackFrom: from });
+  }
+  return fallbacks;
+}
+
 function recurringBillScheduleReview(block, identityRules, plan, asOf, opts) {
   const refused = [];
-  const done = schedules => ({ schedules, refused });
-  if (!block || block.status !== 'read' || !Array.isArray(block.items) || !plan || !asOf) return done([]);
+  const done = schedules => ({ schedules, refused, fallbacks: recurringBillDateFallbacks(identityRules, plan, schedules) });
+  if (!plan || !asOf) return { schedules: [], refused, fallbacks: [] };
+  if (!block || block.status !== 'read' || !Array.isArray(block.items)) return done([]);
   const bills = Array.isArray(plan.bills) ? plan.bills : [];
   const obligations = Array.isArray(plan.obligations) ? plan.obligations : [];
   const rowOf = eventId => {
@@ -1240,7 +1281,11 @@ function recurringBillScheduleReview(block, identityRules, plan, asOf, opts) {
     for (const rule of identityRules || []) {
       if (ruleLunchMoneyRecurringIds(rule).includes(item.recurringId) && rule.eventId) {
         eventIds.add(String(rule.eventId));
-        if (typeof rule.linkedFrom === 'string') linkedFromByBill.set(String(rule.eventId), rule.linkedFrom);
+        // Collect every recorded link start month this item's rules carry for
+        // the bill, as a set, so rule order cannot choose between them (#1990).
+        const key = String(rule.eventId);
+        if (!linkedFromByBill.has(key)) linkedFromByBill.set(key, new Set());
+        if (typeof rule.linkedFrom === 'string') linkedFromByBill.get(key).add(rule.linkedFrom);
       }
     }
     const only = eventIds.size === 1 ? [...eventIds][0] : null;
@@ -1265,8 +1310,13 @@ function recurringBillScheduleReview(block, identityRules, plan, asOf, opts) {
     if (matches[0].frequency === 'once') { refuse(billId, 'once-bill'); continue; }
     // A bill link without a recorded linkedFrom (an ISO first of a month)
     // changes no timing: fail closed.
-    const linkedFrom = linkedFromByBill.get(billId);
-    if (!(typeof linkedFrom === 'string' && /^\d{4}-\d{2}-01$/.test(linkedFrom) && realIsoDay(linkedFrom))) {
+    // Rules naming this bill and item must agree on that month: two different
+    // recorded months cannot establish a cutover, whatever order the rules arrive in, so the plan's own dates
+    // stand (#1990). No tie-break, so no schedule is invented.
+    const linkedSet = linkedFromByBill.get(billId) || new Set();
+    if (linkedSet.size > 1) { refuse(billId, 'link-anchor-conflict'); continue; }
+    const linkedFrom = [...linkedSet][0];
+    if (!validBillLinkDate(linkedFrom)) {
       refuse(billId, 'link-anchor-missing'); continue;
     }
     const bill = matches[0];
@@ -1302,10 +1352,7 @@ function recurringBillScheduleReview(block, identityRules, plan, asOf, opts) {
     // Preserve that date trust even when only the source of the cadence changes.
     // An identical prior cadence keeps the same dates, but the served
     // confirmation still starts at linkedFrom, not in the plan's history.
-    const before = {};
-    for (const field of RECURRING_CUTOVER_FIELDS) if (bill[field] !== undefined) before[field] = bill[field];
-    timing.timingBefore = { from: linkedFrom, ...before,
-      dateConfidence: bill.dateConfidence === 'confirmed' ? 'confirmed' : 'estimated' };
+    timing.timingBefore = billTimingBefore(bill, linkedFrom);
     const amount = recurringBillAmount(item, bill, opts && opts.amounts);
     out.push({ billId, recurringId: item.recurringId, timing, dateConfidence: 'confirmed', source: 'lunchmoney-recurring',
       // The item's amount applies from the link's own validated linkedFrom, whether or not the timing changed (#1583 review

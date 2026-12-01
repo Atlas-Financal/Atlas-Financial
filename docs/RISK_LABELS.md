@@ -514,10 +514,10 @@ reviews remain the surviving authorities.
 
 ## Setup
 
-The labels are created from `.github/labels.yml`. The ruleset on `main`
-requires the five GitHub Actions job checks `standard`, `refresh-isolation`,
-`Merge card mechanical fields`, `Exactly one primary risk label`, and
-`Incumbent privacy guard` (read from the live ruleset, 2026-11-07). Those job
+The labels are created from `.github/labels.yml`. The [active ruleset on `main`](https://github.com/Atlas-Financal/Atlas-Financial/rules/26472012)
+requires six GitHub Actions job checks `standard`, `refresh-isolation`,
+`Merge card mechanical fields`, `Exactly one primary risk label`,
+`Incumbent privacy guard`, and `Ledger simulator gate`. Those job
 checks, not the `risk-label/primary` and `privacy-guard` commit statuses the
 gates also publish on a PR head, are the required contexts: they are the ones
 reported on both pull requests and merge-queue commits (see "Merge queue").
@@ -549,11 +549,11 @@ duties are unchanged: exact-head review, merge card, risk label, no open owner
 question. The reviewed head is the pull request head; the queue adds only
 `main`'s already-merged commits on top of it.
 
-**Required checks and what each does in the queue.** All five run on the
+**Required checks and what each does in the queue.** All six run on the
 `merge_group` event, and none is skipped there:
 
-- `standard` and `refresh-isolation` (`test.yml`; `standard` aggregates six
-  parallel shards of the suite) — the full suite on the queue
+- `standard` and `refresh-isolation` (see `test.yml` for current shard
+  membership) — the full suite on the queue
   commit. This is the main value of the queue: the combined code is tested.
 - `Merge card mechanical fields` (`merge-card-check.yml`) — reads the pull
   request number from the group ref and the pull request head from the group
@@ -571,6 +571,9 @@ question. The reviewed head is the pull request head; the queue adds only
   against its base with the guard from that base (a commit on `main`). The
   `privacy-guard` and `risk-label/primary` commit statuses stay pull-request
   only; in the queue the job's own check is the result.
+- `Ledger simulator gate` (`ledger-simulator.yml`, job `sample`) — runs the gate
+  self-tests and checks the invented sample against the known-failure ledger
+  on both pull requests and merge groups ([OD-075](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250592765)).
 
 Trust limit, stated plainly: the trusted-definition (`pull_request_target`)
 runs of the privacy and risk-label gates judge the pull request head with the
@@ -607,7 +610,7 @@ the printed diff into the merge card as usual.
 
 **Owner's one-time step (repository setting; not done by any agent).** In
 GitHub: Settings → Rules → Rulesets → the ruleset that targets `main` (the one
-with the five required checks) → tick **Require merge queue** and choose:
+with the six required checks) → tick **Require merge queue** and choose:
 
 | Setting | Choose | Why |
 |---|---|---|
@@ -619,7 +622,7 @@ with the five required checks) → tick **Require merge queue** and choose:
 | Require all queue entries to pass required checks | On | No pull request lands on a red run. |
 | Status check timeout | 60 minutes | The suite takes about 40 minutes. |
 
-Leave the five required status checks and the other rules as they are, and
+Leave the six required status checks and the other rules as they are, and
 leave "Require branches to be up to date before merging" off. After saving,
 the merge button on a pull request becomes "Merge when ready" / "Add to merge
 queue"; a merger queues instead of merging directly. Removing the queue is the
