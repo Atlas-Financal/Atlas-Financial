@@ -462,6 +462,14 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     && /data-source="stackSummary\.surplus\.deductions\.credit">\$0</.test(independent)
     && sumsOnScreen(independent).surplus === null,
   'an unavailable close keeps the independently published Savings item and Credit zero without a surplus');
+  // A last recorded snapshot prints no Savings items line even when a savings item is published beside it: the snapshot
+  // carries no formula and no term, and today's deduction never sits beside it.
+  const snapItem = withItem();
+  snapItem.stackSummary.surplus = { amount: 60, terms: null, trust: 'estimated', projected: false, basis: 'last-recorded-snapshot',
+    asOf: '2030-01-25', deductions: { credit: 0, savingsItemSpending: 200, savingsItemSpendingTrust: 'calculated' } };
+  const snapOut = W.html(ctxOf([snapItem]), {});
+  ok(!/savings-item|Savings items/.test(snapOut) && !/\$200/.test(snapOut) && /As of Jan 25/.test(snapOut),
+    'a snapshot period prints no Savings items line and no deduction amount, whatever deductions are published');
 
   // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget hold, a linked $200 savings item).
   {

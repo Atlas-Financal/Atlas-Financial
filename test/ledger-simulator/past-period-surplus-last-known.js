@@ -96,6 +96,7 @@ async function provePastPeriodSurplusLastKnown() {
   const rows = /^[\s\S]*?(?=<div class="wf-slab)/.exec(snap.waterfall)[0];
   assert.doesNotMatch(rows, /\$\d/, 'no amount from today\'s plan beside the snapshot');
   assert.equal((rows.match(/class="wf-dash"/g) || []).length, 8, 'Dale, Amanda, Other, Total, Bills, Budget, Mortgage and Credit each read a dash');
+  assert.doesNotMatch(rows, /savings-item|Savings items/, 'Savings items has no term on a snapshot period, so it prints no line');
   assert.equal((rows.match(/data-unpublished="true"/g) || []).length, (rows.match(/data-source=/g) || []).length, 'every row is unpublished');
 
   // A record without a usable figure is no snapshot.
