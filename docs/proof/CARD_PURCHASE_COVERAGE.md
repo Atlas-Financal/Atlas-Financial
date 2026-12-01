@@ -82,7 +82,11 @@ payee identity (MBNA, CAN TIRE MC; the observer stamps it as
 `cardPaymentDestination`) pays the minimum first and then existing debt. A
 generic "TFR-TO C/C" names no card and stays unconfirmed. A payment onto such a
 card is counted when it shows up, expected or not (Dale, #821, 2026-12-01): a
-card-side credit there is a payment leg, never unexpected activity. It pairs
+card-side credit there is a payment leg only when it carries payment or transfer
+identity (not a merchant refund or group parent, matching `ForecastCardPeriod`),
+never unexpected activity; a non-payment credit (such as a shop refund) follows
+the same refund or purpose-unconfirmed path as an ordinary card and never pairs
+with an unrelated Bills debit (#1983). It pairs
 with its household cash leg as any card payment does; when the household debit
 already pays the card by its payee identity, the receipt is that same payment
 and counts once; unpaired, it pays no card and is To confirm. Any other
