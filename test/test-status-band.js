@@ -30,7 +30,7 @@
  *      authority moves; the household reads the same words.
  */
 
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const { CORE_ENGINE_PATHS, runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
 // The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
@@ -491,7 +491,7 @@ console.log('\n=== 10. mutation: breaking the engine breaks the answer ===');
  * the real engine on a case above. A decision that survives being broken was
  * not being tested — which is exactly what B73 recorded about these two blocks
  * while they lived in the page. */
-const FORECAST_SRC = sourceText(readForecastSource());
+const FORECAST_SRC = sourceText(readForecastEngineSource());
 function mutant(from, to) {
   from = sourceText(from);
   to = sourceText(to);

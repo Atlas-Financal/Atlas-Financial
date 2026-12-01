@@ -11,6 +11,7 @@
   "public/forecast-ledger-reading.js",
   "public/forecast-savings.js",
   "public/forecast-budget-inputs.js",
+  "public/forecast-recommend.js",
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/balance-history.js",
@@ -31,5 +32,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "6b32f798938ae06510e6b5c9f0578256ec71b9aef45b7ee051c5e959c2f57364"
+ "html": "c1bcae1e93461970175e10576df4c950114947da19ea018260714848ea68e764"
 }

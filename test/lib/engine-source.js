@@ -3,13 +3,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
-const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT } = require('./engine-scripts');
+const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_RECOMMEND_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
 const PAGE_PUBLICATION_SOURCE = path.join(ROOT, 'public', PAGE_PUBLICATION_SCRIPT);
 const FORECAST_BILLS_SOURCE = path.join(ROOT, 'public', FORECAST_BILLS_SCRIPT);
 const FORECAST_SAVINGS_SOURCE = path.join(ROOT, 'public', FORECAST_SAVINGS_SCRIPT);
+const FORECAST_RECOMMEND_SOURCE = path.join(ROOT, 'public', FORECAST_RECOMMEND_SCRIPT);
 const FORECAST_LEDGER_READING_SOURCE = path.join(ROOT, 'public', FORECAST_LEDGER_READING_SCRIPT);
 const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js');
 const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
@@ -23,6 +24,17 @@ function readEngineSource(file) {
 
 function readForecastSource(file = FORECAST_SOURCE) {
   return readEngineSource(file);
+}
+
+// The recommend module's text (A3 step 6c).
+function readForecastRecommendSource() {
+  return readEngineSource(FORECAST_RECOMMEND_SOURCE);
+}
+
+// The engine text for probes that search or mutate recommend() and the plan-status group together with public/forecast.js:
+// the recommend module, the split marker, then forecast.js. runForecastSource (engine-scripts.js) splits it back.
+function readForecastEngineSource() {
+  return readForecastRecommendSource() + ENGINE_SPLIT + readForecastSource();
 }
 
 function readForecastPagePublicationSource(file = PAGE_PUBLICATION_SOURCE) {
@@ -91,6 +103,24 @@ function compileForecastProbeModule(source, filename, parent) {
   return probe.exports;
 }
 
+// Compile engine text from readForecastEngineSource() (possibly patched in either half) as CommonJS modules: the recommend
+// half is compiled on its own and handed to forecast.js through its require, so a patch in either half takes effect.
+// Text without the split marker is public/forecast.js alone.
+function compileForecastEngineSource(source, parent, filename = FORECAST_SOURCE) {
+  const at = source.indexOf(ENGINE_SPLIT);
+  const forecast = new Module(filename, parent);
+  forecast.filename = filename;
+  forecast.paths = Module._nodeModulePaths(path.dirname(filename));
+  if (at >= 0) {
+    const recommend = compileForecastProbeModule(source.slice(0, at), FORECAST_RECOMMEND_SOURCE, parent);
+    const shippedRequire = forecast.require.bind(forecast);
+    forecast.require = id => id === './forecast-recommend' ? recommend : shippedRequire(id);
+    source = source.slice(at + ENGINE_SPLIT.length);
+  }
+  forecast._compile(source, filename);
+  return forecast.exports;
+}
+
 function compileForecastPageProbe(sources, parent, name) {
   const modules = new Map([
     ['./forecast-page-publication', compileForecastProbeModule(sources.publication, PAGE_PUBLICATION_SOURCE, parent)],
@@ -123,8 +153,8 @@ function readProviderObserveSources() {
 }
 
 module.exports = {
-  readForecastSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
+  readForecastSource, readForecastRecommendSource, readForecastEngineSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
   readForecastLedgerReadingSource, readForecastLedgerReadingFunction, readForecastWithLedgerReading,
   readForecastPageProbe, replaceForecastPageProbeSource,
-  exposeForecastPageProbe, compileForecastPageProbe, readProviderObserveSource, readProviderObserveSources,
+  exposeForecastPageProbe, compileForecastPageProbe, compileForecastEngineSource, readProviderObserveSource, readProviderObserveSources,
 };

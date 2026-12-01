@@ -143,8 +143,11 @@ function taggedCardWorld(rows) {
   assert.equal(withTag.advice.cardPurchaseCoverage.reservedCash, 100, 'the card ledger still protects the unpaid charge');
   assert.equal(withoutTag.advice.cardPurchaseCoverage.reservedCash, 100);
   const card = withTag.period.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
-  assert.deepEqual([card.balance.amount, card.spent.amount, card.deduction.alreadyCounted, card.deduction.amount], [500, 100, 100, 0],
-    'the $100 stays in card debt and Spent, and Credit credits the item deduction once');
+  // #1893 (Dale, #821 7287669800): the pot will pay the $100, nothing above deducts it, and no payment has reached the card, so
+  // the $25 minimum stays reserved: cash target max(25, 100 - 100, 0) = 25, nothing counted above, deduction 25.
+  assert.deepEqual([card.balance.amount, card.spent.amount, card.deduction.alreadyCounted, card.deduction.amount], [500, 100, 0, 25],
+    'the $100 stays in card debt and Spent, but the unpaid $25 minimum stays reserved');
+  assert.equal(withTag.period.balanceAfterDeductions, 1000 - 25 - 150, 'Balance After Deductions: 1,000 payroll - 25 minimum - 150 budget');
   assert.equal(withTag.period.plannedPeriodCloseTerms.savingsItemSpending, undefined, 'the tagged card charge is paid from the pot (#1804)');
   assert.equal(withTag.period.plannedPeriodCloseTerms.earlierCardPurchaseReserve, undefined, 'and no card reserve deducts it instead');
   assert.equal(withTag.period.plannedPeriodClose, 1325, '500 opening + 1,000 payroll - 25 minimum - 150 budget');
@@ -318,8 +321,10 @@ function taggedCardWorld(rows) {
   const ordinary = observeInput(input);
   const retailNet = 129 + 35 - 4;
   // #1804: the tagged retail is paid from the pot, so neither period figure deducts it.
-  const periodRemainder = 1000 - 150 - 100;
-  const billsClose = 500 + periodRemainder - 25;
+  // #1893: the Travel card's own $25 minimum stays reserved (the pot pays the tagged $35, and no payment has reached that
+  // card), beside the HELOC's $100: 1,000 - 150 - 100 - 25. The close is the opening plus that remainder.
+  const periodRemainder = 1000 - 150 - 100 - 25;
+  const billsClose = 500 + periodRemainder;
   assert.deepEqual(ordinary, [500 - 129 + 4 - 100, 6000 - 100, 100, retailNet, undefined, periodRemainder, billsClose]);
   assert.deepEqual(observeInput(tagged), ordinary, 'a redundant HELOC receiving tag changes neither cash nor repayment nor actual retail spending');
 }
