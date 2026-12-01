@@ -147,9 +147,12 @@
     // Forecast's one paid rule (stackBillPaidEvidence): a posted payment of exactly the plan, or one Grok Bot verified
     // with a "bill verified" note (counted at its own amount). The same rows stackSummary.bills.paid sums.
     var exact = r.stackBillPaid === true;
+    // A tied payment that is still pending counts in Bills paid (estimated) but is not yet paid: the row reads pending,
+    // never Paid, and the check gives way to a pending mark until the payment posts.
+    var pending = exact && evidence === 'pending-tied';
     // A pending or unmatched payment counts the plan; a differing posted payment may count above it (the Bills total
     // rule), so it is named from what it is, never "Planned".
-    var name = amountText == null ? null : exact ? 'Paid ' + amountText
+    var name = amountText == null ? null : pending ? 'Bill ' + amountText + ', payment pending' : exact ? 'Paid ' + amountText
       : evidence === 'posted-differs' ? amountText + ', payment not confirmed' : 'Planned ' + amountText;
     // A row's estimate is marked in its tap-in sheet, so the card prints it plain (owner decision, Dale, 2026-11-22), but
     // only when that sheet actually shows this same amount with its estimate marking (StackSheet.billHeadline, the
@@ -159,7 +162,8 @@
     var soft = amountText != null && isEst(r.stackBillAmountTrust) && !sheetMarks(r, target);
     return '<li class="sc-row sc-bill' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span class="sc-n">' + esc(label) + '</span>' +
       '<span class="sc-a' + estCls(soft) + '"' + (name ? ' aria-label="' + esc(name) + '"' : '') + '>' + (amountText == null ? DASH : esc(amountText)) + '</span>' +
-      '<span class="sc-ck">' + (exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
+      '<span class="sc-ck">' + (pending ? '<span class="sc-pend" role="img" aria-label="Payment pending">\u2026</span>'
+        : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
   function billsCard(view) {

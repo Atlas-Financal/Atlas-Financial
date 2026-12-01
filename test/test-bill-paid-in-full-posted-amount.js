@@ -15,7 +15,7 @@
  *   2b. Tied from the item's side (the row carries no recurring id): found under the rule's item is tied; under another
  *      item, under two items, twice under one, with pagination doubt, or with no read, is not.
  *   3. A tied fixed bill (amountFixed, D2) keeps no remainder; an untied one keeps it.
- *   4. A pending payment tied by the note line: paid on the card, marked pending, estimated at most, counted at the plan; gone once the
+ *   4. A pending payment tied by the note line: counted as paid but read as pending on the card (no Paid, no check), estimated at most, counted at the plan; gone once the
  *      pending row is gone.
  *   5. Controls: an untied payee-only payment of another amount stays unpaid at the plan; a category-only link stays
  *      unpaid; an untied payment equal to the plan is still checked (unchanged); a card minimum is unchanged.
@@ -150,8 +150,8 @@ console.log('3. A tied fixed bill keeps no remainder (D2); an untied one keeps i
 console.log('4. A tied pending payment counts as paid, marked pending, estimated at most');
 {
   const p = october(run([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  ok(p.evidence === 'pending-tied' && p.check && p.trust === 'estimated' && p.counted === 90,
-    'pending tied by the note line: paid on the card, estimated, counted at the plan 90 until it posts', JSON.stringify([p.evidence, p.check, p.trust, p.counted]));
+  ok(p.evidence === 'pending-tied' && !p.check && /Bill [$]90, payment pending/.test(p.li) && p.trust === 'estimated' && p.counted === 90,
+    'pending tied by the note line: counted as paid, estimated, at the plan 90, but the card reads Pending, not Paid, until it posts', JSON.stringify([p.evidence, p.check, p.trust, p.counted]));
   ok(p.paid === 90 && p.paidTrust === 'estimated', 'summed in bills.paid at estimated', JSON.stringify([p.paid, p.paidTrust]));
   ok(p.row.status === 'pending', 'the row itself still reads pending: settlement and totals unchanged', p.row.status);
   const recPending = october(run([pay('2026-10-12', 84, { pending: true, ...tied })]));
