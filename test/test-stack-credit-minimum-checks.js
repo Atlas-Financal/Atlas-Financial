@@ -98,8 +98,15 @@ console.log('3. Never guessed');
   ok(!CHECK.test(render(view({ evidenceState: 'projected' })).html), 'a projected period: no check');
   ok(!CHECK.test(render(view(), { lines: null }).html), 'no Credit reading (no Forecast): no check, and the rows still show');
   ok(Object.keys(render(view(), { lines: null }).rows).length === 5, 'the due rows are unchanged without a reading');
+  // A line joins a row by debt id only: a line labelled like cardB but with another id never lends its check to cardB's
+  // row. It may draw its own row (rows now come from the published lines), and the check sits only on that row.
   const byName = [line('Forecast cardB', covered(true))];
-  ok(!CHECK.test(render(view(), { lines: byName }).html), 'a line whose id differs is never matched by its name');
+  const named = view();
+  named.stackSummary.creditBreakdown = { rows: [{ debtId: 'cardB', amount: 30, trust: 'calculated' }] };
+  const mismatch = render(named, { lines: byName });
+  ok(!CHECK.test(mismatch.rows.cardB), 'a line whose id differs is never matched by its name: the cardB row has no check', mismatch.rows.cardB);
+  ok(CHECK.test(mismatch.rows['Forecast cardB']) && (mismatch.html.match(/✓/g) || []).length === 1,
+    'the check appears once, only on the row that carries the line\'s own id');
 }
 
 console.log('3b. Only a coverage Forecast vouches for (REVIEWER 2, 7047727410)');
