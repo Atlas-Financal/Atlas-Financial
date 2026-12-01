@@ -6,7 +6,9 @@
  * closing brace, or an LF-only boundary against CRLF still fails. What must
  * not fail is the same logical source represented as LF versus CRLF.
  */
-const { readForecastEngineSource } = require('./lib/engine-source');
+const assert = require('node:assert/strict');
+const { readForecastEngineSource, readForecastLedgerReadingFunction, readForecastTrajectoryFunction,
+  readForecastPageProbe, exposeForecastPageProbe } = require('./lib/engine-source');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -61,6 +63,28 @@ ok(missionIds(sourceText(MALFORMED)) == null,
   'a function with no closing brace is still unreadable after normalization');
 ok(missionIds(sourceText('const x = 1;\n')) == null,
   'unrelated source is not a match');
+
+console.log('\n=== split factory declarations, both encodings ===');
+for (const newline of ['\n', '\r\n']) {
+  const encode = text => text.split('\n').join(newline);
+  const facade = '  const {\n    billPaidState,\n  } = publication;';
+  const factory = '  return {\n    billPaidState,\n  };';
+  const read = file => encode(file.endsWith('forecast.js') ? facade : factory);
+  const sources = readForecastPageProbe(read);
+  const exposed = exposeForecastPageProbe(sources, 'inventedProbe');
+  assert.match(exposed.forecast, /inventedProbe, billPaidState,/);
+  assert.match(exposed.publication, /inventedProbe, billPaidState,/);
+  assert.throws(() => exposeForecastPageProbe({ ...sources, publication: '' }, 'inventedProbe'), /anchor/);
+  for (const extract of [readForecastLedgerReadingFunction, readForecastTrajectoryFunction]) {
+    const declaration = '  function example() {\n    return 1;\n  }';
+    const neighbour = '  function neighbour() {\n    return 2;\n  }';
+    const factory = declaration + '\n' + neighbour;
+    assert.equal(extract('example', encode(factory)), declaration);
+    assert.match(extract('example', encode(factory.replace('return 1;', 'return 3;'))), /return 3;/);
+    assert.throws(() => extract('example', encode(factory.replace('  }', ''))), /incomplete declaration/);
+    assert.throws(() => extract('example', encode(factory + '\n' + declaration)), /expected one declaration/);
+  }
+}
 
 console.log('\n=== trailing-newline split and evidence fence ===');
 const DISC = "        .filter(s => s.type === 'discretionary')\n";

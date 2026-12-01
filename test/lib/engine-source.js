@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { sourceText } = require('../test-source-text');
 const path = require('node:path');
 const Module = require('node:module');
 const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, FORECAST_TRAJECTORY_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
@@ -63,13 +64,22 @@ function readForecastLedgerReadingSource() {
   return readEngineSource(FORECAST_LEDGER_READING_SOURCE);
 }
 
-function readForecastLedgerReadingFunction(name) {
-  const source = readForecastLedgerReadingSource();
-  const start = source.indexOf('\n  function ' + name + '(');
-  if (start < 0) throw new Error('forecast-ledger-reading.js has no function ' + name);
-  // A top-level function of the factory closes on its own line at two-space indent.
-  const end = source.indexOf('\n  }\n', start);
-  return source.slice(start + 1, end + 4);
+// Factory declarations start at two spaces and close at that indent. Stop at
+// the next declaration so a missing brace cannot borrow its neighbour's end.
+function factoryDeclaration(raw, name, file) {
+  const lines = sourceText(raw).split('\n');
+  const starts = lines.flatMap((line, index) => line.startsWith('  function ' + name + '(') ? [index] : []);
+  if (starts.length !== 1) throw new Error(file + ': expected one declaration of ' + name + ', found ' + starts.length);
+  const start = starts[0];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i] === '  }') return lines.slice(start, i + 1).join('\n');
+    if (/^  (?:function |return \{)/.test(lines[i])) break;
+  }
+  throw new Error(file + ': incomplete declaration of ' + name);
+}
+
+function readForecastLedgerReadingFunction(name, source = readForecastLedgerReadingSource()) {
+  return factoryDeclaration(source, name, 'forecast-ledger-reading.js');
 }
 
 function readForecastWithLedgerReading() {
@@ -82,21 +92,16 @@ function readForecastTrajectorySource() {
   return readEngineSource(FORECAST_TRAJECTORY_SOURCE);
 }
 
-function readForecastTrajectoryFunction(name) {
-  const source = readForecastTrajectorySource();
-  const start = source.indexOf('\n  function ' + name + '(');
-  if (start < 0) throw new Error('forecast-trajectory.js has no function ' + name);
-  // A top-level function of the factory closes on its own line at two-space indent.
-  const end = source.indexOf('\n  }\n', start);
-  return source.slice(start + 1, end + 4);
+function readForecastTrajectoryFunction(name, source = readForecastTrajectorySource()) {
+  return factoryDeclaration(source, name, 'forecast-trajectory.js');
 }
 
 function readForecastWithTrajectory() {
   return readForecastSource() + '\n' + readForecastTrajectorySource();
 }
 
-function readForecastPageProbe() {
-  return { forecast: readForecastSource(), publication: readForecastPagePublicationSource() };
+function readForecastPageProbe(read = readEngineSource) {
+  return { forecast: sourceText(read(FORECAST_SOURCE)), publication: sourceText(read(PAGE_PUBLICATION_SOURCE)) };
 }
 
 // Keep each mutant in its owning module and continue to require exactly one
