@@ -1,11 +1,14 @@
 'use strict';
 /* #1979: when Forecast cannot establish a card's new charges for the period, its published repayment target is a lower bound
- * (reason new-charges-unavailable). The Credit card sheet, the card row and the Credit head must never print that bound as an
- * exact target, and a bound of zero must never print "$0" (Dale, 2026-12-01: totals never go blank, never a false zero):
+ * (reason new-charges-unavailable). The Credit card sheet and the card row must never print that bound as an exact target, and
+ * a bound of zero must never print "$0" on the sheet, the row or the Credit head (Dale, 2026-12-01: totals never go blank, never
+ * a false zero). The head's positive total stays exactly as Forecast publishes it: Forecast's totals.target carries no bound
+ * reason and its covered-state tests pin that exact head, so marking it is a separate Forecast-side change:
  *
  *   1. An invented card with a $47 purchase, an unlinked $16 merchant credit and no payment, with a $25 minimum: Forecast
- *      publishes a target of 25 with the bound reason. The sheet, the row and the head read "≥ $25".
- *   2. The same card with no minimum: the published bound is 0. The sheet, the row and the head show the unavailable dash, never
+ *      publishes a target of 25 with the bound reason. The sheet and the row read "≥ $25"; the head stays Forecast's exact total
+ *      (asserted, so the limit is tested and a later change to it is deliberate).
+ *   2. The same card with no minimum: the published bound is 0. The sheet, the row, the sheet headline and the head show the unavailable dash, never
  *      "$0", and the row keeps no bare "/ $0" divisor.
  *   3. Control: a published complete target (no bound reason) still prints exactly, with no "≥".
  *
@@ -55,6 +58,7 @@ async function scenario(hasMinimum) {
   ok(a.card.target.amount === 25 && a.card.target.newCharges === null && a.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a bound of 25 with new-charges-unavailable', JSON.stringify(a.card.target));
   ok(a.target === '≥ $25', 'the card sheet Target reads "≥ $25"', a.target);
+  ok(/\/ \$25$/.test(a.head), 'the Credit head stays Forecast\'s exact total (known limit, a follow-up to #1979)', a.head);
   ok(/\/ ≥ \$25$/.test(a.row), 'the Credit row reads "/ ≥ $25"', a.row);
 
   console.log('2. Unknown new charges, no minimum: a bound of zero never prints as $0');
