@@ -16,6 +16,7 @@
  */
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
+const emptyCardOpening = require('./fixtures/card-coverage-opening');
 const F = require('../public/forecast');
 const A = require('../scripts/assistant-packet');
 const RATE = 20, DAILY = RATE / 100 / 365;
@@ -26,8 +27,11 @@ function world(balance, payment) {
   w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance,
     pending: 0, rate: RATE, limit: 2000, statementCloseDay: 17 }];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
-  if (payment) w.planPatch = plan => { plan.obligations.push({ id: 'overpay', label: 'Invented overpayment', debtId: 'travelvisa',
-    effect: 'payment', frequency: 'once', date: payment.date, amount: payment.amount, payingAccount: 'chequing-a', confidence: 'confirmed' }); };
+  w.planPatch = plan => {
+    plan.cardPurchaseCoverage = emptyCardOpening(w.asOf);
+    if (payment) plan.obligations.push({ id: 'overpay', label: 'Invented overpayment', debtId: 'travelvisa',
+      effect: 'payment', frequency: 'once', date: payment.date, amount: payment.amount, payingAccount: 'chequing-a', confidence: 'confirmed' });
+  };
   const { data, packet, error } = H.dataOf(w);
   assert.equal(error, null);
   return { data, packet, asOf: w.asOf };
