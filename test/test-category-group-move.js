@@ -95,7 +95,7 @@ check('moved to a new group, the same 17 lands in the new group row, not the old
 
 check('removed from every group, the same 17 is Other spending, not the old row', () => {
   const r = read('none');
-  assert.equal(r.purchaseRow.categoryLabel, null);
+  assert.equal(r.purchaseRow.categoryLabel, 'No budget group', 'a categorised row with a neutral no-group label, never empty');
   assert.equal(r.otherSpent, PURCHASE);
   assert.equal(r.spent('groceries'), 0, 'the old alias no longer holds the purchase (old behaviour: Groceries 17)');
   assert.equal(r.spent('restaurants'), 0);
@@ -208,6 +208,32 @@ check('a closed past period keeps its saved close after the category moves', () 
   assert.equal(closedSpent('groceries'), PURCHASE, 'the saved close still shows the purchase in its original row');
   assert.equal(closedSpent('restaurants'), 0, 'the move does not rewrite the saved close into the new row');
   assert.equal(closedOther ? Number(closedOther.spent) : 0, 0, 'the move does not rewrite the saved close into Other spending');
+});
+check('a known ungrouped category stays categorised, so merchant rules do not re-sort it', () => {
+  // Terra blocker on #1933 (7305468771): an empty label read as uncategorised
+  // and let the dog-food merchant rule put an ungrouped Groceries purchase in
+  // Pets. The same merchant must land in Other spending in every membership
+  // that names a category, and the incumbent answer stays for unreadable.
+  const dogFood = membership => {
+    H.resetCaptures();
+    const w = world(membership);
+    w.transactions[1] = H.lm({ date: '2026-10-12', amount: PURCHASE, payee: 'SURREY MEAT', account: 'chequing-b', raw: { category_id: 201 } });
+    const { data, error } = H.dataOf(w);
+    assert.equal(error, null);
+    const advice = F.recommend(data.plan, data.plan.opening.asOf, F.budgetRecommendInputs(data, {}));
+    const current = (advice.payPeriodViews || []).find(v => v.start === '2026-10-09');
+    const rows = current.householdBudget || [];
+    const spent = id => { const r = rows.find(x => x && x.id === id); return r ? Number(r.spent) : 0; };
+    const other = rows.find(x => x && x.otherSpending);
+    return { groceries: spent('groceries'), pets: spent('pets'), other: other ? Number(other.spent) : 0 };
+  };
+  const none = dogFood('none');
+  assert.equal(none.pets, 0, 'ungrouped: not Pets');
+  assert.equal(none.groceries, 0, 'ungrouped: not Groceries');
+  assert.equal(none.other, PURCHASE, 'ungrouped: Other spending');
+  const old = dogFood('old');
+  assert.equal(old.pets, 0, 'in a named group the category still suppresses the merchant rule');
+  assert.equal(old.groceries, PURCHASE);
 });
 
 console.log(`  ${passed} checks passed`);

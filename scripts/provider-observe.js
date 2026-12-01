@@ -6357,6 +6357,14 @@ const NON_BUDGET_CATEGORY_LABELS = new Set([
   'retail interest', 'cash interest', 'finance charge',
   'dale', 'amanda', 'fuel', 'uncategorised', 'uncategorized',
 ]);
+// A category known to belong to no group is still a categorised row: an empty
+// label would read as uncategorised and re-enable the merchant rules (dog
+// food, grocery, fuel) that an explicit category suppresses. This fixed
+// Atlas-owned label matches no plan row alias and no label-keyed identity, so
+// Forecast's existing unmatched-label path puts the purchase in Other
+// spending. It is not a mapping: it says only that the ledger put the
+// category in no group.
+const NO_GROUP_PACKET_LABEL = 'No budget group';
 function groupRowIdsForPlan(plan) {
   const rowIdByGroup = new Map();
   for (const [rowId, named] of budgetRowGroupIds(plan)) {
@@ -6381,7 +6389,7 @@ function categoryLabelForPacket(tx, plan, rowIdByGroup) {
     const from = String((row && (row.from || row.label)) == null ? '' : (row.from || row.label)).trim().toLowerCase();
     return from && from === label;
   })) return tx.categoryLabel || null;
-  if (tx.categoryGroupId == null) return null;
+  if (tx.categoryGroupId == null) return NO_GROUP_PACKET_LABEL;
   const rowId = (rowIdByGroup || groupRowIdsForPlan(plan)).get(String(tx.categoryGroupId));
   if (!rowId) return tx.categoryLabel || null;
   const row = ((plan && plan.budget && plan.budget.categories) || [])
