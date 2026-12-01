@@ -96,7 +96,17 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa') {
   assert.equal(plain(head), '$' + sumOf(credit, 'paidBack') + ' / $' + sumOf(credit, 'target'));
   assert.equal(credit.totals.paidBack.amount, sumOf(credit, 'paidBack'));
   assert.equal(credit.totals.target.amount, sumOf(credit, 'target'));
-  assert.match(plain(page.sheet(cardId)), new RegExp('Paid back \\+?\\$' + amount + '(?![\\d.])'));
+  const sheetHtml = page.sheet(cardId);
+  const sheetText = plain(sheetHtml);
+  if (line.paidBack.reasons.includes('includes-pending')) {
+    assert.ok(sheetHtml.includes('stack-credit-pend') && /aria-label="Payment pending"/.test(sheetHtml),
+      'pending payment sheet shows the pending mark');
+    assert.match(sheetText, new RegExp('Paid back \\u2026 \\+?\\$' + amount + '(?![\\d.])'));
+  } else {
+    assert.ok(!sheetHtml.includes('stack-credit-pend') && !/aria-label="Payment pending"/.test(sheetHtml),
+      'non-pending payment sheet has no pending mark');
+    assert.match(sheetText, new RegExp('Paid back \\+?\\$' + amount + '(?![\\d.])'));
+  }
 }
 
 test('a ledger-named paying transfer pays its own card before the issuer posts and exactly once afterwards', async () => {

@@ -25,6 +25,9 @@
   const TICK = '<svg width="13" height="13" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.3 5 8.6l4.5-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // The pending-row marker in the card sheet: a hollow dot with the accessible name "pending" (no printed word, rule B5).
   const PENDING_DOT = '<span class="stack-sheet-txp" role="img" aria-label="pending"></span>';
+  // The pending-payment mark on the Credit row and sheet: an ellipsis in muted ink with the accessible name
+  // "Payment pending" (no visible status word, rule B5; matches the Bills card's pending mark).
+  const PENDING_MARK = '<span class="stack-credit-pend" role="img" aria-label="Payment pending">\u2026</span>';
   const CHEV = '<svg class="stack-chev" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 2.5 9.5 7 5 11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // The one Forecast reading per render: memoised on the ctx object the shell passes to every block, so the sheet
@@ -99,7 +102,7 @@
     const bound = isBound(line.target);
     // A bound of zero is no known target: a dash, never an omitted divisor that reads as "nothing to repay".
     const out = { paid, spent, min, notDue, minOff: published == null && !notDue, target: target === 0 ? null : target,
-      targetOff: target == null || (bound && target === 0), targetBound: bound && target > 0, x: null, tone: '', ok: false, xSoft: '', minSoft: est(view, trustOf(line.minimum)),
+      targetOff: target == null || (bound && target === 0), targetBound: bound && target > 0, x: null, paidPending: false, tone: '', ok: false, xSoft: '', minSoft: est(view, trustOf(line.minimum)),
       targetSoft: est(view, trustOf(line.target)), tickSoft: '', chargesUnavailable };
     // The ✓ shares the minimum-coverage evidence used by the header and the waterfall.
     if (min != null && cv === true) {
@@ -111,13 +114,15 @@
     // what is left is the card's Still to pay back, in the Credit dropdown.
     const toward = amountOf(line.paidBack);
     if (toward != null) out.x = toward;
+    out.paidPending = toward != null && Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending');
     const covered = line.targetCovered && line.targetCovered.value === true && COVERAGE_TRUST.includes(line.targetCovered.trust);
     if (out.x != null && covered && line.status !== 'upcoming') out.tone = 'good';
     return out;
   }
-  // X is named for a screen reader: "Paid back $20". The visible text stays the number; role="img" makes the name the
-  // announcement.
-  const xName = r => (r.x == null ? '' : 'Paid back ' + money(r.x));
+  // X is named for a screen reader: "Paid back $20" (or "Paid back $20, payment pending" when it includes a pending
+  // payment). The visible figure stays the number (with the pending ellipsis when pending); role="img" makes the name
+  // the announcement.
+  const xName = r => (r.x == null ? '' : 'Paid back ' + money(r.x) + (r.paidPending ? ', payment pending' : ''));
   // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
   // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
   const signed = r => (r.x > 0 ? '+' + money(r.x) : money(r.x));
@@ -127,7 +132,8 @@
     const tone = r.tone ? ` is-${r.tone}` : '';
     const xSoft = r.x == null ? '' : r.xSoft;
     const targetSoft = r.targetSoft;
-    return `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
+    return (r.paidPending ? PENDING_MARK : '')
+      + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
       + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${r.targetBound ? '≥ ' : ''}${esc(money(r.target))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   const paidOfSpent = line => (amountOf(line.paid) != null && amountOf(line.spent) != null
@@ -246,7 +252,7 @@
       + (r.min != null
         ? rowHtml('Minimum', soft(formatMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
         : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
-      + (!heloc && r.x != null ? rowHtml('Paid back', soft(formatMoney(r.x), est(view, trustOf(line.paidBack)))) : '')
+      + (!heloc && r.x != null ? rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '') + soft(formatMoney(r.x), est(view, trustOf(line.paidBack)))) : '')
       + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft, formatMoney))
       + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '')
       + '</dl>'

@@ -188,7 +188,12 @@
       return !!debit && !!credit && debit !== credit && debit.pending === false && credit.pending === false
         && savingsCents(debit.amount, true) === -savingsCents(credit.amount, true);
     };
-    const paymentLike = tx => recordedPaymentLike(tx) || tdPaymentCreditOnly(tx) || cardPaymentGroup(tx);
+    // A standalone group parent (isGroup with no child rows linking the legs) is
+    // never a payment leg on either spending or pay-down cards, matching
+    // ForecastCardPeriod's landing rule. Separately evidenced two-child payment
+    // groups pair through their non-group child rows via cardPaymentGroup above.
+    const paymentLike = tx => tx.isGroup !== true
+      && (recordedPaymentLike(tx) || tdPaymentCreditOnly(tx) || cardPaymentGroup(tx));
     for (const tx of input) {
       if (tx && (cardLike(tx) || paymentLike(tx)) && !savingsDate(tx.date)) issue('coverage-date-unconfirmed');
       // Under the aggregate rule every card row before the opening is
@@ -306,11 +311,22 @@
         const card = cardLike(tx);
         // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
         // card is counted when it shows up, expected or not; it is never
-        // unexpected activity. A card-side credit there is a payment leg like any
-        // other: it counts only by pairing with its household cash leg (or as
-        // the same payment as a payee-identified debit, below); unpaired, it pays
-        // no card and is To confirm. Only new spending stays unexpected.
-        const payDownReceipt = card && payDownOnly.has(cardId(tx)) && money(tx) != null && money(tx) < 0;
+        // unexpected activity. A card-side credit there is a payment leg only when
+        // it carries payment or transfer identity (not a merchant refund or group
+        // parent, matching ForecastCardPeriod's landing rule): it counts only by
+        // pairing with its household cash leg (or as the same payment as a
+        // payee-identified debit, below); unpaired, it pays no card and is To
+        // confirm. A non-payment credit (e.g. a shop refund) follows the same
+        // refund / purpose-unconfirmed path as an ordinary card. Only new
+        // spending (non-credit activity) stays unexpected.
+        const payDownCredit = card && payDownOnly.has(cardId(tx)) && money(tx) != null && money(tx) < 0;
+        const payDownReceipt = payDownCredit && tx.isGroup !== true
+          && (paymentLike(tx)
+            || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))
+            || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment']
+              .includes(normalizeCategoryLabel(tx.kindHint || tx.kind))
+            || tx.tdCardPaymentIdentity === true
+            || tx.tdCardPaymentCredit === true);
         const pay = paymentLike(tx) || payDownReceipt;
         const counted = tx.date >= origin;
         // A payee destination its note contradicts pays no card (obs 4 b): it
@@ -327,7 +343,7 @@
           if (tx.pending === false) payDown.push({ card: { tx, account: tx.cardPaymentDestination, cents }, cash: { tx } });
           continue;
         }
-        if (card && payDownOnly.has(cardId(tx)) && counted && !payDownReceipt) {
+        if (card && payDownOnly.has(cardId(tx)) && counted && !payDownCredit) {
           // A posted purchase on the manual account (by account and posting
           // state only, never a merchant): that card's period has its own source.
           const activityCents = money(tx), activityStart = periodOf(tx.date);
