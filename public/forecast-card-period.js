@@ -122,6 +122,10 @@
       // A debit that fits two cards counts toward neither, and it still competes for each card it fits, so a second
       // debit on one of those cards is never left as that card's only candidate.
       const byLine = new Map();
+      // Cents each line already has from debits its own receipt attributed (rule 1), fixed before this rule runs, so the
+      // result does not depend on debit order.
+      const receipted = new Map();
+      for (const o of noteless) if (o.inferred) receipted.set(o.inferred.cardId, (receipted.get(o.inferred.cardId) || 0) + o.value);
       const fits = new Map();
       for (const d of noteless) {
         if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
@@ -129,10 +133,10 @@
         // The exact note and two-sided evidence are already handled above.
         if (d.tx.eTransferDescriptor === true || d.tx.outgoingETransferIdentity === true) continue;
         // A minimum that an already-named payment matches is taken: it is never claimed again by a second debit. A debit
-        // that a card receipt already attributed (rule 1) accounts for the minimum the same way, so its receipt is never
-        // counted a second time through the amount rule (#1862). Each receipt counts exactly once.
+        // that a card receipt already attributed (rule 1) accounts for the minimum the same way, singly or together: receipted payments that sum to the minimum less
+        // the tolerance take it, an overpayment included, so its receipt is never counted a second time through the amount rule (#1862). Each receipt counts exactly once.
         const taken = (cardId, amount) => assigned.some(a => a.cardId === cardId && Math.abs(a.value - amount) <= INFER_TOLERANCE(amount))
-          || noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId && Math.abs(o.value - amount) <= INFER_TOLERANCE(amount));
+          || receipted.has(cardId) && receipted.get(cardId) >= amount - INFER_TOLERANCE(amount);
         const lines = [...expected].filter(([cardId, amounts]) => byCard.has(cardId) && allowed(d, cardId)
           && amounts.some(amount => !taken(cardId, amount) && Math.abs(d.value - amount) <= INFER_TOLERANCE(amount))).map(([cardId]) => cardId);
         if (!lines.length) continue;

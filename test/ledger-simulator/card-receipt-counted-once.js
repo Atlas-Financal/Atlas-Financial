@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
 
-const GUARD = '          || noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId';
+const GUARD = '          || receipted.has(cardId) && receipted.get(cardId) >= amount';
 // Child mode (below): patch the module before anything loads it.
 if (process.argv[2] === '--mutated' && require.main === module) {
   const original = Module._extensions['.js'];
@@ -13,7 +13,7 @@ if (process.argv[2] === '--mutated' && require.main === module) {
     if (!filename.endsWith('forecast-card-period.js')) return original(module, filename);
     const source = fs.readFileSync(filename, 'utf8');
     if (!source.includes(GUARD)) { console.log('GUARD NOT FOUND'); process.exit(2); }
-    return module._compile(source.replace(GUARD, '          || false && noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId'), filename);
+    return module._compile(source.replace(GUARD, '          || false && receipted.get(cardId) >= amount'), filename);
   };
 }
 
@@ -54,6 +54,10 @@ async function proveCardReceiptCountedOnce() {
   assert.equal(both.card.paidBack.amount, AMOUNT, 'Credit line: the receipt-backed payment only');
   assert.deepEqual(both.unassigned, [AMOUNT + 0.5], 'the other debit stays on the list that needs a destination');
   assert.equal(both.card.minimumCovered.value, true, 'the minimum is covered by the one receipt-backed payment');
+  // A receipted payment above the minimum covers it too.
+  const over = await read([{ ...first, cents: 2500 }, second, { ...receipt, cents: -2500 }]);
+  assert.equal(over.paid, 2500, 'an overpayment with its own receipt counts once');
+  assert.deepEqual(over.unassigned, [AMOUNT + 0.5], 'the other debit stays unassigned');
   // Control: with no receipt the second debit alone still fits the minimum.
   const alone = await read([second]);
   assert.equal(alone.paid, AMOUNT * 100 + 50, 'unchanged: a lone debit that fits the minimum counts');

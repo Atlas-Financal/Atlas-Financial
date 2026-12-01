@@ -395,6 +395,25 @@ test('7. a posted receipt that already accounts for a minimum is never used agai
   const extra = await read([debit(20, { id: 'a' }), debit(75, { id: 'c' }), landing('travelvisa', 20), landing('travelvisa', 75)]);
   assert.equal(extra.travel.paidBack.amount, 95, 'each receipt counts exactly once');
   assert.equal(extra.unassigned, '[]');
+  // Order does not matter: the unnoted debit listed first.
+  const reversed = await read([debit(20.5, { id: 'b' }), debit(20, { id: 'a' }), landing('travelvisa', 20)]);
+  assert.equal(reversed.travel.paidBack.amount, 20);
+  assert.equal(reversed.unassigned, '[20.5]');
+  // Overpayment (#1862, review): a receipted 25 already covers the 20 minimum, so an unnoted 20.50 stays unassigned.
+  const over = await read([debit(25, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 25)]);
+  assert.equal(over.travel.paidBack.amount, 25, 'only the receipted 25 counts');
+  assert.equal(over.unassigned, '[20.5]');
+  // With its own receipt the 20.50 is a distinct payment and counts too.
+  const overOwn = await read([debit(25, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 25), landing('travelvisa', 20.5)]);
+  assert.equal(overOwn.travel.paidBack.amount, 45.5);
+  assert.equal(overOwn.unassigned, '[]');
+  // Cumulative (#1862, review): receipted 11 and 9 together cover the 20 minimum.
+  const parts = await read([debit(11, { id: 'a' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 11), landing('travelvisa', 9)]);
+  assert.equal(parts.travel.paidBack.amount, 20, 'the two receipted payments count once each');
+  assert.equal(parts.unassigned, '[20.5]');
+  // Part of a minimum is not all of it: a receipted 9 leaves the minimum open, so a lone unnoted 20 still counts (estimated).
+  const partial = await read([debit(9, { id: 'a' }), debit(20, { id: 'b' }), landing('travelvisa', 9)]);
+  assert.equal(partial.travel.paidBack.amount, 29);
   // Another line's minimum is untouched: the receipt-backed Travel debit does not take the HELOC minimum.
   const other = await read([debit(20, { id: 'a' }), debit(210, { id: 'h' }), landing('travelvisa', 20)]);
   assert.equal(other.travel.paidBack.amount, 20);
@@ -414,12 +433,12 @@ test('7b. the same on the HELOC: Credit and Bills each count the receipt-backed 
 test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counted, which test 7 rejects (#1862)', async () => {
   const FILE = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
   const source = fs.readFileSync(FILE, 'utf8');
-  const from = '          || noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId';
+  const from = '          || receipted.has(cardId) && receipted.get(cardId) >= amount';
   assert.equal(source.split(from).length, 2, 'anchor found exactly once');
   const mod = new Module(FILE, module);
   mod.filename = FILE;
   mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(source.replace(from, '          || false && noteless.some(o => o !== d && o.inferred && o.inferred.cardId === cardId'), FILE.replace(/\.js$/, '-reuse-receipt.js'));
+  mod._compile(source.replace(from, '          || false && receipted.get(cardId) >= amount'), FILE.replace(/\.js$/, '-reuse-receipt.js'));
   const resolved = require.resolve('../public/forecast-card-period.js');
   const real = require.cache[resolved].exports, keep = { ...real };
   Object.assign(real, mod.exports);
@@ -427,5 +446,9 @@ test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counte
     const r = await read([debit(20, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 20)], Forecast);
     assert.equal(r.travel.paidBack.amount, 40.5, 'MUTANT: the receipt is used twice');
     assert.equal(r.unassigned, '[]');
+    const over = await read([debit(25, { id: 'a' }), debit(20.5, { id: 'b' }), landing('travelvisa', 25)], Forecast);
+    assert.equal(over.travel.paidBack.amount, 45.5, 'MUTANT: the overpayment leaves the minimum open');
+    const parts = await read([debit(11, { id: 'a' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 11), landing('travelvisa', 9)], Forecast);
+    assert.equal(parts.travel.paidBack.amount, 40.5, 'MUTANT: the cumulative payments leave the minimum open');
   } finally { Object.assign(real, keep); }
 });
