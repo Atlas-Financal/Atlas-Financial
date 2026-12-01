@@ -10,7 +10,8 @@ const prohibitions = {
   crossingDate: source => findCrossingDateClaims(source).length > 0,
   obsoleteBudgetCopy: /Spending outside the budget categories above/,
   historyReference: /snapshots\/|balance-history/,
-  historyWriter: /require\(['"]\.\/scripts\/snapshot-balances/,
+  // Any module reference that resolves to the snapshot writer, whatever its relative prefix.
+  historyWriter: /(?:require\s*\(|import\s*\(|\bimport\s+|\bfrom\s+)\s*['"][^'"\n]*\/snapshot-balances(?:\.js)?['"]/,
   reserveWording: /emergency reserve/i,
   balancingAdjustment: /leftover\s*=\s*operatingCash|plugAdjustment|forceEqual|balancingPlug\s*=/,
 };

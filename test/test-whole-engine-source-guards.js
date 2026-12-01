@@ -27,6 +27,10 @@ const probes = [
   [prohibitions.historyReference, "const sample = 'snapshots/invented';"],
   [prohibitions.historyReference, "const sample = 'balance-history';"],
   [prohibitions.historyWriter, "require('./scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "require('../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, 'require("../scripts/snapshot-balances.js");'],
+  [prohibitions.historyWriter, "import('../../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "import writer from '../scripts/snapshot-balances.js';"],
   [prohibitions.reserveWording, '// Emergency Reserve'],
   [prohibitions.balancingAdjustment, 'const balancingPlug = 0;'],
 ];
@@ -44,6 +48,10 @@ for (const [matcher, text] of probes) {
   expectOwners(matcher, new Map(), []);
   expectOwners(matcher, new Map([[facade, text]]), [facade]);
   expectOwners(matcher, new Map([[ledger, text]]), [ledger]);
+}
+// Other module references are left alone.
+for (const control of ["require('../scripts/periods');", "require('./snapshot-balances-invented');", "require('../scripts/not-snapshot-balances');"]) {
+  expectOwners(prohibitions.historyWriter, new Map([[facade, control]]), []);
 }
 const first = '// The invented line crosses its limit.';
 const second = '// 12 March';
