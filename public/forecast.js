@@ -15393,14 +15393,14 @@
     const eligible = (debts || []).filter(d => d &&
       (d.id === 'heloc' || (!d.secured && /^Revolving\b/i.test(d.structure || ''))));
     const owing = [];
-    for (const d of eligible) {
-      // Inspect the raw field first. Number(null) === 0, so a missing or
-      // null balance would otherwise look like a cleared facility and drop
-      // out of the owing set.
+    for (let d of eligible) {
+      // Inspect the raw field first. Number(null) === 0, so a missing or null balance would otherwise look like a cleared
+      // facility and drop out of the owing set.
       if (knownAmount(d.balance) === null) { // #1884: blank or whitespace text is unknown too, never Number('') === 0
         return unavailable(`${d.label || d.id} has an unknown balance.`);
       }
-      const posted = Number(d.balance);
+      const posted = knownAmount(d.balance); // #1884: what owes and is ordered below is the admitted number, never the raw text ("92" + 2 = "922")
+      d = { ...d, balance: posted, ...(typeof d.pending === 'string' && knownAmount(d.pending) !== null ? { pending: knownAmount(d.pending) } : {}) };
       if (pendingUnknown(d) && !(posted > EPSILON)) {
         return unavailable(`${d.label || d.id} may owe an unknown pending balance.`);
       }

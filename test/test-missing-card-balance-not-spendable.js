@@ -482,4 +482,29 @@ console.log('\n=== 13. mutant: without admission, text joins instead of adding =
     'mutant sizes planned borrowing from 78, so section 12 would fail');
 }
 
+console.log('\n=== 14. the pay-down order reads the admitted number (Sol finding at e0052d15) ===');
+// Invented: one eligible revolving card, posted 92, pending 2, under the owner-stated highest-interest policy. By hand,
+// it owes 94 whichever way the amounts are written; a blank balance is unknown, so the order is unavailable.
+const priorityPlan = { nextDollar: { policy: 'true-surplus-highest-interest', provenance: 'owner-stated' } };
+const priorityCard = (balance, pending) => ({ ...budgetCard(balance), pending });
+{
+  for (const [label, b, p] of [['numbers', 92, 2], ['balance as text', '92', 2], ['balance and pending as text', ' 92 ', '2']]) {
+    const r = F.debtPriority(priorityPlan, [priorityCard(b, p)]);
+    eq([r.status, r.target && r.target.id, r.target && r.target.balance], ['ready', 'budget-card', 94],
+      `${label}: debtPriority targets the card owing 94 (never 922, never clear)`);
+  }
+  for (const [label, value] of [['one space', ' '], ['empty string', ''], ['null', null]]) {
+    eq(F.debtPriority(priorityPlan, [priorityCard(value, 2)]).status, 'unavailable',
+      `posted ${label}: debtPriority is unavailable (the balance is unknown), never owing 2`);
+  }
+  const FROM = "      d = { ...d, balance: posted, ...(typeof d.pending === 'string'";
+  const src = readForecastSource();
+  eq(src.split(FROM).length - 1, 1, 'the pay-down admission appears once, so the mutant is aimed');
+  const box = { module: { exports: {} } };
+  runForecastSource(src.replace(FROM, "      d = { ...d, ...(false && typeof d.pending === 'string'"), box,
+    { filename: 'forecast-mutant.js' });
+  eq(box.module.exports.debtPriority(priorityPlan, [priorityCard('92', 2)]).target.balance, 922,
+    'mutant reads the raw text and orders the card as owing 922 again (the Sol defect), so this section would fail');
+}
+
 console.log(`\n${checks} checks passed`);
