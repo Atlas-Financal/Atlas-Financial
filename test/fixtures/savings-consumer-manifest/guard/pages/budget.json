@@ -13,6 +13,7 @@
   "public/forecast-budget-inputs.js",
   "public/forecast-period-waterfall.js",
   "public/forecast-recommend.js",
+  "public/forecast-trajectory.js",
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/balance-history.js",

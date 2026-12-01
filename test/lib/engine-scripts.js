@@ -15,18 +15,19 @@ const FORECAST_REGISTRY_SCRIPT = 'forecast-registry.js';
 const FORECAST_BUDGET_INPUTS_SCRIPT = 'forecast-budget-inputs.js';
 const FORECAST_PERIOD_WATERFALL_SCRIPT = 'forecast-period-waterfall.js';
 const FORECAST_RECOMMEND_SCRIPT = 'forecast-recommend.js';
+const FORECAST_TRAJECTORY_SCRIPT = 'forecast-trajectory.js';
 const FORECAST_SCRIPT = 'forecast.js';
 const CHEQUING_SCRIPT = 'forecast-chequing.js';
 const coreScripts = [
   FORECAST_REGISTRY_SCRIPT, CARD_PERIOD_SCRIPT, CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT,
-  FORECAST_BILLS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_BUDGET_INPUTS_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, FORECAST_SCRIPT,
+  FORECAST_BILLS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_BUDGET_INPUTS_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, FORECAST_TRAJECTORY_SCRIPT, FORECAST_SCRIPT,
 ];
 const ENGINE_SCRIPTS = Object.freeze([...coreScripts, CHEQUING_SCRIPT]);
 const CORE_ENGINE_PATHS = Object.freeze(coreScripts.map(file => 'public/' + file));
 const CORE_ENGINE_PATHS_BEFORE_MATCHER = Object.freeze([CARD_PERIOD_SCRIPT, FORECAST_SCRIPT].map(file => 'public/' + file));
 const ENGINE_PATHS = Object.freeze(ENGINE_SCRIPTS.map(file => 'public/' + file));
 const PROBE_DEPENDENCIES = [
-  FORECAST_REGISTRY_SCRIPT, FORECAST_BUDGET_INPUTS_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT,
+  FORECAST_REGISTRY_SCRIPT, FORECAST_BUDGET_INPUTS_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, FORECAST_TRAJECTORY_SCRIPT, CARD_PURCHASE_MATCHING_SCRIPT, PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT,
   FORECAST_LEDGER_READING_SCRIPT, FORECAST_SAVINGS_SCRIPT,
 ];
 
@@ -54,6 +55,19 @@ function runForecastSource(source, sandbox, options) {
   return vm.runInContext(source, sandbox, options);
 }
 
+// A3 step 6e: like runForecastSource, but the supplied text is public/forecast-trajectory.js (a mutant of the moved code);
+// the other dependencies and public/forecast.js load from disk.
+function runForecastTrajectorySource(trajectorySource, sandbox, options) {
+  const { readForecastSource } = require('./engine-source');
+  vm.createContext(sandbox);
+  for (const name of PROBE_DEPENDENCIES) {
+    const filename = path.join(__dirname, '..', '..', 'public', name);
+    vm.runInContext(name === FORECAST_TRAJECTORY_SCRIPT ? trajectorySource : readForecastSource(filename), sandbox, { filename });
+  }
+  const forecast = path.join(__dirname, '..', '..', 'public', FORECAST_SCRIPT);
+  return vm.runInContext(readForecastSource(forecast), sandbox, { ...options, filename: (options && options.filename) || forecast });
+}
+
 module.exports = {
   CARD_PERIOD_SCRIPT,
   CARD_PURCHASE_MATCHING_SCRIPT,
@@ -64,6 +78,7 @@ module.exports = {
   FORECAST_REGISTRY_SCRIPT,
   FORECAST_BUDGET_INPUTS_SCRIPT,
   FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT,
+  FORECAST_TRAJECTORY_SCRIPT,
   FORECAST_SCRIPT,
   CHEQUING_SCRIPT,
   ENGINE_SCRIPTS,
@@ -72,4 +87,5 @@ module.exports = {
   ENGINE_PATHS,
   ENGINE_SPLIT,
   runForecastSource,
+  runForecastTrajectorySource,
 };
