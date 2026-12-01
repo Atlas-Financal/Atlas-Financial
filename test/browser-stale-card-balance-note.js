@@ -73,14 +73,15 @@ const data = balanceAsOf => ({
       } else {
         assert.doesNotMatch(rowText, /estimate/, 'current: the visible card row carries no estimate');
       }
-      const note = /estimate — Invented card balance as of [^,]+, before this statement cycle/;
+      const note = /Not confirmed — Invented card balance as of [^,]+, before this statement cycle/;
       if (label === 'stale') {
-        assert.match(text.tiles, /Consumer debt[\s\S]*estimate — Invented card balance as of/, 'stale: Consumer debt tile carries the note');
-        assert.match(text.tiles, /Credit left, everywhere[\s\S]*estimate — Invented card balance as of/, 'stale: Credit left tile carries the note');
+        assert.match(text.tiles, /Consumer debt[\s\S]*Not confirmed — Invented card balance as of/, 'stale: Consumer debt tile carries the note');
+        assert.match(text.tiles, /Credit left, everywhere[\s\S]*Not confirmed — Invented card balance as of/, 'stale: Credit left tile carries the note');
         assert.match(text.tiles, note, 'stale: the note names the card and its balance date');
-        assert.match(text.score, /Estimate: Invented card balance as of/, 'stale: the debt scoreboard says its lines are walked from an estimate');
+        assert.match(text.score, /Not confirmed: Invented card balance as of/, 'stale: the debt scoreboard says its lines are walked from a not-confirmed balance');
+        assert.doesNotMatch(text.tiles + text.score, /estimate/i, 'stale: no estimate wording anywhere in the note surfaces');
       } else {
-        assert.doesNotMatch(text.tiles + text.score + text.hero, /estimate — |Estimate: Invented card/, 'current: no stale-card note anywhere');
+        assert.doesNotMatch(text.tiles + text.score + text.hero, /Not confirmed — |Not confirmed: Invented card/, 'current: no stale-card note anywhere');
       }
       assert.deepEqual(errors, [], `${label}: no page errors`);
       await page.close();

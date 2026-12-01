@@ -62,8 +62,8 @@ const SOURCE = { ...readForecastPageProbe(), savings: readForecastSavingsSource(
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
 // Each copy exposes its own stackSavings, so the pure pour can be called on an invented packet.
 // Today defaults to the card's start (a current card read on its first day) unless a case passes one.
-const EXPOSE = ['  function stackSavings(view, result, asOf, plan) {',
-  '  globalThis.__stackSavings = (view, result, asOf, plan) => stackSavings(view, result, asOf === undefined ? view.start : asOf, plan);\n  function stackSavings(view, result, asOf, plan) {'];
+const EXPOSE = ['  function stackSavings(',
+  '  globalThis.__stackSavings = (view, result, asOf = view.start, plan, opts) => stackSavings(view, result, asOf, plan, opts);\n  function stackSavings('];
 function copy(text, name) {
   const F = compile(replaceOnce(text, ...EXPOSE, 'expose ' + name), name);
   const pour = globalThis.__stackSavings;
@@ -78,7 +78,7 @@ const CUTOFF = "    return isCommitment && occurrenceKey === 'christmas-2026@202
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
   shipped,
-  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf, plan),', '', 'pass off'), 'without') },
+  without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf, plan, opts),', '', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
   noCap: mutant('      const take = Math.min(savingsFigureCents(item.needed), left);', '      const take = savingsFigureCents(item.needed);', 'no cap'),

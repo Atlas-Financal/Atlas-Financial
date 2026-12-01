@@ -1908,6 +1908,7 @@ function browserPlanComposer() {
     grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
     grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
     grab(planSrc, /^function currentOperatingCashHeroTiles\([\s\S]*?\n\}$/m, 'currentOperatingCashHeroTiles'),
+    grab(planSrc, /^function consumerReading\([\s\S]*?\n\}$/m, 'consumerReading'),
     grab(planSrc, /^function currentOperatingConsumerDebtHeroTile\([\s\S]*?\n\}$/m, 'currentOperatingConsumerDebtHeroTile'),
     grab(planSrc, /^function currentOperatingTransferNoteHtml\([\s\S]*?\n\}$/m, 'currentOperatingTransferNoteHtml'),
     grab(planSrc, /^function paydayActionRows\([\s\S]*?\n\}$/m, 'paydayActionRows'),
@@ -1953,10 +1954,10 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   const extra = {
     fetchedAt: GLANCE_FETCHED_AT,
     tweaks: {
-      cashAt: '2026-08-31T17:55:00.000Z',
-      cardAt: '2026-08-31T17:55:00.000Z',
-      loanAt: '2026-08-31T17:55:00.000Z',
-      triangleAt: '2026-08-31T17:55:00.000Z',
+      cashAt: '2026-08-31T12:10:00.000Z',
+      cardAt: '2026-08-31T12:10:00.000Z',
+      loanAt: '2026-08-31T12:10:00.000Z',
+      triangleAt: '2026-08-31T12:10:00.000Z',
     },
   };
   const failExtra = {

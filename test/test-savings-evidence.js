@@ -45,7 +45,7 @@ function loadEngine(source) {
   m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file));
   // Expose only the existing publication seam for deliberately malformed
   // upstream publications; no production API or calculation is substituted.
-  m._compile(source.replace('const Forecast = {', 'const Forecast = { testPublishBudgetPeriodFunding: publishBudgetPeriodFunding,'), file);
+  m._compile(source.replace('const Forecast = {', 'const Forecast = { get testPublishBudgetPeriodFunding() { return registry.lookup.publishBudgetPeriodFunding; },'), file);
   return m.exports;
 }
 function observed(s) {

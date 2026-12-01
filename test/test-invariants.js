@@ -205,7 +205,8 @@ ok(near(mortgageDebt.cashPayment, mortgageObligation.amount),
 // cash obligations as household cash, deriving that from the obligation being
 // non-cash rather than reading a field.
 const { readForecastSource } = require('./lib/engine-source');
-const forecast = sourceText(readForecastSource());
+const { readForecastRecommendSource } = require('./lib/engine-source');
+const forecast = sourceText(readForecastSource() + '\n' + readForecastRecommendSource());
 // Code, not prose. A comment explaining a defect must not read as the defect,
 // and a comment naming a rule must not stand in for the rule.
 const codeOnly = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -423,7 +424,7 @@ const planJs2Code = planJs2.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm
 // Finish-line audit finding 12: the page's recommend inputs come from the one
 // shared builder, which is where the ranked sources are handed over.
 ok(/Forecast\.budgetRecommendInputs\(d,/.test(planJs2Code)
-    && /fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(readForecastSource())),
+    && /fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(read('public/forecast-budget-inputs.js'))),
   'the page hands the ranked sources to the engine rather than choosing one itself');
 ok(/advice\.funding/.test(planJs2), 'and reads the allocation back');
 {
@@ -518,7 +519,10 @@ ok(/ownerTargetCount/.test(planJs2),
 //    compact snapshot summed raw balances while the tile used the projection.
 ok(neverRaw(/const consumer = d\.debts\.filter\(x => !x\.secured\)/).length === 0,
   'the compact snapshot no longer re-sums raw balances for consumer debt');
-ok(/const consumer = today\.consumer/.test(planJs2),
+// #1727 item 1: consumerReading(today) reads the same day-zero mark the tile shows (its consumer, or the dated last
+// known reading Forecast publishes beside it); it re-sums nothing.
+ok(/const consumer = (?:today\.consumer|consumerReading\(today\));/.test(planJs2)
+  && /function consumerReading\(mark\) \{[\s\S]{0,200}mark\.consumer[\s\S]{0,120}mark\.consumerLastKnown/.test(planJs2),
   'it reuses the projected day-zero figure the tile shows');
 
 // 4. Borrowing status was read from the single-source case, so a two-part
@@ -1514,7 +1518,7 @@ ok((periods.monthly || []).length > 0, 'and a monthly series', `${periods.monthl
 
 // Every data.json key must be read by some page, or it is dead weight that
 // will drift out of date unnoticed.
-const allScripts = ['app.js', 'forecast.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
+const allScripts = ['app.js', 'forecast.js', 'forecast-budget-inputs.js', 'forecast-recommend.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
   .map(file => read('public/' + file)).join('\n');
 // The Deep Dive and Records pages were removed under #822. They were the only
 // readers of the keys below. The keys stay in data.json until the owner

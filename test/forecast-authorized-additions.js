@@ -201,9 +201,16 @@ function proveStackCredit(view, credit, breakdown, surplus) {
         assert.equal(line.targetCovered.trust, 'unavailable', 'authorized addition: lower-bound coverage has unavailable trust');
         assert.ok(line.targetCovered.reasons.includes('new-charges-unavailable'), 'authorized addition: withheld coverage names the missing charges');
       }
-      // The deduction's two published parts close it per line, so no reader needs the totals to show them.
-      if (line.deduction.amount !== null) assert.equal(cents(line.target.amount) - cents(line.deduction.countedOffset) - cents(line.deduction.beyondNetted),
-        cents(line.deduction.amount), 'authorized addition: target − countedOffset − beyondNetted is the deduction, per line');
+      // The deduction's two published parts close it per line, so no reader needs the totals to show them. They close on the
+      // target the deduction used: the line's target, except where only an unconfirmed card credit withholds Spent (#1723),
+      // where the deduction uses the known rows' upper bound, never below the line's target.
+      if (line.deduction.amount !== null) {
+        const bounded = line.deduction.reasons.includes('card-credit-purpose-unconfirmed');
+        if (bounded) assert.ok(cents(line.deduction.target) >= cents(line.target.amount), 'authorized addition: a bounded deduction target is never below the line target');
+        else assert.equal(cents(line.deduction.target), cents(line.target.amount), 'authorized addition: the deduction target is the line target');
+        assert.equal(cents(line.deduction.target) - cents(line.deduction.countedOffset) - cents(line.deduction.beyondNetted),
+          cents(line.deduction.amount), 'authorized addition: target − countedOffset − beyondNetted is the deduction, per line');
+      }
     }
     // OD-052: the Credit head's totals, worked here from the lines: Σ paid back over the lines with something to pay back
     // (a target that is not a published $0) and Σ target over every line (the HELOC included), each withheld when any of
