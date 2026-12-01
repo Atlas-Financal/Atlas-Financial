@@ -167,7 +167,11 @@ const snapBlock = pageCode.slice(
 );
 ok(!/\.reduce\(/.test(snapBlock) && !/filter\s*\(\s*x\s*=>\s*x\.secured/.test(snapBlock),
   'the snapshot block no longer sums secured debt');
-ok(/const consumer = today\.consumer/.test(page),
+// #1727 item 1: consumerReading(today) reads the same day-zero mark (its consumer, or the dated last known reading
+// Forecast publishes beside it); it sums nothing.
+ok(/const consumer = (?:today\.consumer|consumerReading\(today\));/.test(page)
+  && /function consumerReading\(mark\) \{[\s\S]{0,200}mark\.consumer[\s\S]{0,120}mark\.consumerLastKnown/.test(page)
+  && !/function consumerReading\(mark\) \{[^}]*\.reduce\(/.test(page),
   'consumer debt on the same strip is still the projected day-zero figure');
 
 console.log('\n=== mutation: annual / 12 → / 6 now fails ===');

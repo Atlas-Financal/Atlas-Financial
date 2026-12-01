@@ -13,6 +13,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastRecommend = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRecommend({
+  OWNER_HIGHEST_INTEREST_POLICY,
   publishBudgetPeriodFundingCore, savingsClosingWalks,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
@@ -210,8 +211,6 @@
       spendPermission: null, weeklyCap: null, moneyMovementRequired: null,
       noMovementToday: null, todayActions: [], currentShortfall: null };
   }
-
-  const OWNER_HIGHEST_INTEREST_POLICY = 'true-surplus-highest-interest';
 
   function paydayExtraDebtAbsorbable(opts, priority) {
     const debts = opts.debts || [];
@@ -4388,7 +4387,7 @@
   }
 
   return {
-    currentPeriodAction, OWNER_HIGHEST_INTEREST_POLICY, paydayExtraDebtAbsorbable, PAYDAY_PROBE_ID, paydayMasterOpts,
+    currentPeriodAction, paydayExtraDebtAbsorbable, PAYDAY_PROBE_ID, paydayMasterOpts,
     paydayProbeOpts, paydayPlanCheck, paydayBoundaryGuess, maxFeasiblePaydayRemoval, PROTECTED_PATH_IDENTITY,
     protectedPathUnavailable, PENDING_CASH_FLOOR_BASIS, protectedPathPacket, plannedDalePaydayNote,
     projectedDaleOccurrenceNet, dalePayrollEventOn, dalePayrollRepresented, retainedPrePaydayBillsBase,

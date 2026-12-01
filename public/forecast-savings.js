@@ -1343,7 +1343,7 @@
   // or after that date. That money is deducted from B once, here: a linked
   // purchase on a Savings account, and the Savings leg of a card payment that
   // covered a linked item card charge. Same-day is treated as not included
-  // (conservative). A linked refund to Savings after the date offsets only that
+  // (conservative). A posted linked refund to Savings after the date offsets only that
   // account's direct and card-payment amounts. Any row that cannot be placed against its account's
   // balance date withholds the goal allocation; it is never a zero.
   function savingsReportedItemLiabilities(plan, day, opts, reported, withheld) {
@@ -1365,7 +1365,9 @@
       if (tx.accountRole !== 'household-reserve' && !accounts.has(id)) continue;
       if (!accounts.has(id) || !savingsDate(cutoff) || !savingsDate(tx.date)) return hold;
       if (cents > 0 && tx.date >= cutoff) charges.set(id, (charges.get(id) || 0) + cents);
-      if (cents < 0 && tx.date > cutoff) refunds.set(id, (refunds.get(id) || 0) - cents);
+      if (cents < 0 && tx.date > cutoff && tx.pending === false && tx.savingsPostingEvidence === 'posted') {
+        refunds.set(id, (refunds.get(id) || 0) - cents);
+      }
     }
     const paid = new Map();
     if (cardRefs.size) {

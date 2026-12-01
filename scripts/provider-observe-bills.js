@@ -365,16 +365,16 @@ function derivedAmountFixedBills(history, opts) {
         }
       }
       if (due < current) {
-        // An uncertain assignment or a waived occurrence cannot establish a cutover price.
+        // An uncertain assignment or a waived occurrence cannot establish a fixed price.
         const resolved = !tied && closest <= interval / 2 && payableDates.has(due);
         completed.push({ ...row, due: resolved ? due : null });
       }
     }
     if (completed.length < AMOUNT_FIXED_MIN_COUNT) continue;
     const sample = completed.slice(-AMOUNT_FIXED_SAMPLE);
-    // Forecast prices the scheduled occurrence. A late posting for an earlier occurrence still belongs to its old price.
-    if (cut !== undefined && (sample.some(row => !row.due || row.due < cut.from)
-      || new Set(sample.map(row => row.due)).size !== sample.length)) continue;
+    // Each sampled debit must identify a distinct completed occurrence priced at the current rate.
+    if (sample.some(row => !row.due || (cut !== undefined && row.due < cut.from))) continue;
+    if (new Set(sample.map(row => row.due)).size !== sample.length) continue;
     if (!sample.every(row => row.cents === plannedCents)) continue;
     if (Forecast.diffDays(sample[sample.length - 1].date, end) > 2 * interval) continue;
     (kind === 'obligation' ? out.obligationIds : out.billIds).push(id);

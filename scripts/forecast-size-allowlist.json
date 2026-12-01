@@ -1,8 +1,8 @@
 {
  "_about": "Reviewed allowlist for scripts/forecast-size-guard.js. Retire with the guard when the A3 splits are complete (docs/FORECAST_MODULES.md).",
- "baselineFunctions": 751,
- "baselineArrows": 999,
- "baselineLines": 19960,
+ "baselineFunctions": 748,
+ "baselineArrows": 930,
+ "baselineLines": 18680,
  "wiringAllowanceLines": 40,
  "staleSlack": 200,
  "exceptions": []
