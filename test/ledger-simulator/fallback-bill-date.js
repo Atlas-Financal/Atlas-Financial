@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const F = require('../../public/forecast');
+const Live = require('../../scripts/live-plan');
+const { checkNoScheduleBills } = require('../lib/check-no-schedule-bills');
 
 function fallbackWorld(review, linkedFrom = '2026-10-01') {
   const w = H.baseWorld('2026-10-14');
@@ -19,7 +21,39 @@ function fallbackWorld(review, linkedFrom = '2026-10-01') {
   return w;
 }
 
+function proveFallbackSettlement() {
+  const w = fallbackWorld(null);
+  w.bills[0].day = 12;
+  const rule = w.identityRules.find(row => row.eventId === 'studio');
+  rule.payeePattern = 'Invented studio';
+  w.transactions.push(H.lm({ date: '2026-10-12', account: 'chequing-a', payee: rule.payeePattern, amount: 80 }));
+  H.productionOpening(w);
+  const canonical = H.canonicalOf(w, H.planOf(w));
+  const before = H.clone(canonical);
+  const observe = () => Live.fromObservation({ data: canonical, payload: H.rawPayload(w),
+    accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
+  const linked = observe();
+  assert.deepEqual(linked.report.recurringBillDateFallbacks, [{ billId: 'studio', fallbackFrom: '2026-10-01' }]);
+  checkNoScheduleBills(assert.ok, before.plan.bills, canonical.plan.bills, linked.data.plan.bills, linked.report);
+  assert.deepEqual(linked.data.plan.bills[0].timingBefore,
+    { from: '2026-10-01', frequency: 'monthly', day: 12, dateConfidence: 'confirmed' });
+  assert.deepEqual(linked.data.plan.opening.representedEvents,
+    [{ id: 'studio', date: '2026-10-12', effectiveAsOf: w.asOf }]);
+
+  // The same posted debit settles the same occurrence with only payee identity.
+  delete rule.lunchMoneyRecurringIds;
+  const unlinked = observe();
+  assert.deepEqual(unlinked.report.recurringBillDateFallbacks || [], []);
+  assert.deepEqual(unlinked.data.plan.bills, before.plan.bills);
+  assert.deepEqual(linked.data.plan.opening.representedEvents, unlinked.data.plan.opening.representedEvents);
+  const settled = linked.report.currentPeriodActuals.representedActuals;
+  assert.ok(settled.some(row => row.id === 'studio' && row.date === '2026-10-12' && row.actual === 80));
+  assert.deepEqual(settled, unlinked.report.currentPeriodActuals.representedActuals);
+  assert.deepEqual(canonical, before);
+}
+
 function proveFallbackBillDate() {
+  proveFallbackSettlement();
   for (const [review, linkedFrom, day, tag] of [
     ['day', '2026-10-01', '2026-10-20', 'estimated'],
     [null, '2026-10-01', '2026-10-20', 'estimated'],
