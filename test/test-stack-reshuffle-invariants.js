@@ -473,8 +473,14 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
       row.amount === null ? null : Math.round(row.amount)
     );
     const d = line.deduction;
-    if (d.amount !== null)
-      assert.equal(cents(d.amount), cents(line.target.amount) - cents(d.countedOffset) - cents(d.beyondNetted));
+    if (d.amount !== null) {
+      // The deduction's parts add up on the target it used. That is the line's target, except where only an unconfirmed
+      // card credit withholds Spent (#1723): the deduction then uses the known rows' upper bound, never a lower one.
+      const bounded = d.reasons.includes('card-credit-purpose-unconfirmed');
+      if (bounded) assert.ok(cents(d.target) >= cents(line.target.amount), id + ' bounded target is never below the line target');
+      else assert.equal(cents(d.target), cents(line.target.amount), id + ' deduction target is the line target');
+      assert.equal(cents(d.amount), cents(d.target) - cents(d.countedOffset) - cents(d.beyondNetted));
+    }
   }
   if (r.s.surplus.terms)
     assert.equal(
@@ -604,7 +610,10 @@ function generated(p) {
     );
     assert.equal(l.stillToPayBack.trust, unpaidMinimum === null ? 'unavailable' : 'estimated', name + ' remainder trust');
     assert.equal(cents(r.view.budgetHold), hold);
-    assert.equal(cents(r.s.surplus.amount), surplus - 2500);
+    // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row, so the
+    // Credit deduction is bounded by it under desk ruling (E): max(0, minimum - known charges), not the whole minimum.
+    // A reshuffle that loses the counted charges themselves (as a transfer or payment) still deducts the minimum.
+    assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - purchases[0]) : 2500), name + ' surplus');
     surfaces(r);
   }
   for (const name of ['payerRecategorized', 'plainRecategorized']) {

@@ -360,12 +360,25 @@ console.log('7. Already counted above agrees with what the Household budget hold
     'a purchase: the hold counts 100.00 and the card counts the same 100.00 already counted above');
   // A standalone refund beside it: the hold does not net it (100.00 still held); the card cannot confirm the credit, so it
   // counts nothing above and deducts its whole target, estimated. Never a deduction reduced by a refund the hold kept.
-  const ref = active(advise([['card', 100, null, 'purchase'], ['card', -100, null, 'refund']]));
+  // The card's balance carries no date here, so its MATCH proves no sync (#1849 keeps that refused) and another gap stays:
+  // the old fall-back is what is protected.
+  const undatedCard = { edit: x => { synced(x); x.payload.accounts[3].balance_last_update = null; x.payload.accounts[3].updated_at = null; } };
+  const ref = active(advise([['card', 100, null, 'purchase'], ['card', -100, null, 'refund']], F, undatedCard));
   const rl = travel(ref);
   ok(cents(holdOf(ref, 'groceries')) === 10000 && rl.deduction.alreadyCounted === null
     && cents(rl.deduction.amount) === cents(rl.target.amount) && rl.deduction.trust === 'estimated',
-    'a standalone refund: the hold keeps the 100.00; the card counts nothing above and deducts its whole target, estimated',
+    'a standalone refund, card undated: the hold keeps the 100.00; the card counts nothing above and deducts its whole target, estimated',
     JSON.stringify([holdOf(ref, 'groceries'), rl.deduction]));
+  // #1723: with the card's evidence proven (dated), the unconfirmed credit is the only gap. It can only lower Spent, so the
+  // known rows bound the deduction: the target is at most 100.00 (the purchase), all of it already counted above by the hold,
+  // so the card needs 0.00 on top, estimated. Spent stays withheld and the credit stays unmatched (rule 17).
+  const bounded = active(advise([['card', 100, null, 'purchase'], ['card', -100, null, 'refund']]));
+  const bl = travel(bounded);
+  ok(cents(holdOf(bounded, 'groceries')) === 10000 && bl.spent.amount === null && bl.spent.reasons.includes('card-credit-purpose-unconfirmed')
+    && cents(bl.deduction.alreadyCounted) === 10000 && cents(bl.deduction.target) === 10000 && cents(bl.deduction.amount) === 0
+    && bl.deduction.trust === 'estimated',
+    'a standalone refund, card proven: Spent stays withheld; the known purchase is counted above, so the bounded deduction is 0.00, estimated',
+    JSON.stringify([holdOf(bounded, 'groceries'), bl.spent, bl.deduction]));
   // A group-parent row (the one form the hold nets): the card withholds its coverage and deducts its whole target.
   const grp = active(advise([['card', 100, null, 'purchase', { is_group: true }]]));
   const gl = travel(grp);

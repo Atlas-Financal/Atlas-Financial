@@ -382,7 +382,7 @@ console.log('3. Mutants: each must fail a check above');
   const HM = realm(file => (file === 'public/forecast-card-period.js' ? helocSide : read(file))).ForecastCardPeriod;
   const hm = helocLine([row('payment', -150)], undefined, HM);
   ok(cents(hm.paidBack.amount) === 15000, 'MUTANT (HELOC-side rule restored): the HELOC\'s own 150.00 credit counts again, which section 2c rejects');
-  const leak = cp2.replace('cards.map(({ paidPosted, chargesCounted, potFunded, ...card }) => card)', 'cards.map(({ chargesCounted, potFunded, ...card }) => card)');
+  const leak = cp2.replace('cards.map(({ paidPosted, chargesCounted, creditBound, potFunded, ...card }) => card)', 'cards.map(({ chargesCounted, creditBound, potFunded, ...card }) => card)');
   ok(leak !== cp2 && Object.keys(realm(file => (file === 'public/forecast-card-period.js' ? leak : read(file))).Forecast
     .stackCardSummary(pub([['a', []]]))[0]).includes('paidPosted'), 'MUTANT (internal amount not stripped): the summary leaks paidPosted, which section 2c rejects');
   const wsrc = read('public/stack-waterfall.js');
