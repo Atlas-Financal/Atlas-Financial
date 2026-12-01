@@ -6593,7 +6593,7 @@
       feasible: null, capacity: null };
 
     const facilityId = opts.plannedDebtFacility || null;
-    const debts = opts.debts || [];
+    const debts = withCardBalanceFreshness(opts.debts || [], plan, asOf); // #1884: admitted once (numeric text becomes a number)
     const facility = facilityId ? debts.find(d => d.id === facilityId) : null;
     if (facility && knownAmount(facility.balance) === null) return { ...denied, status: 'unavailable', reason: 'facility-balance-unknown', facilityId, permitted: null, borrowed: null, interest: null, feasible: null, capacity: null, endingBalance: null }; // #1884: an unreadable facility balance (the knownAmount rule) leaves its room, any draw and the ending verdict unknown, decided before any draw is sized
     const capacity = facilityCapacity(facility, opts);
@@ -6712,7 +6712,7 @@
       horizonDays: horizon.days, viewDays: horizon.days,
       debtHorizonDays: horizon.days,
       weeklyVariable: opts.weeklyVariable != null ? opts.weeklyVariable : 0,
-      injections, plannedFlows,
+      injections, plannedFlows, debts,
     });
     const post = simulateModel(plan, asOf, walkOpts);
     const hasCadence = monthlyPayment > 0 && plannedFlows.length > 0;
@@ -15397,7 +15397,7 @@
       // Inspect the raw field first. Number(null) === 0, so a missing or
       // null balance would otherwise look like a cleared facility and drop
       // out of the owing set.
-      if (d.balance == null || !isFinite(Number(d.balance))) {
+      if (knownAmount(d.balance) === null) { // #1884: blank or whitespace text is unknown too, never Number('') === 0
         return unavailable(`${d.label || d.id} has an unknown balance.`);
       }
       const posted = Number(d.balance);
@@ -16497,12 +16497,12 @@
     const f = debt && debt.balanceTrust === 'estimated' && debt.balanceFreshness;
     return f ? { balanceTrust: 'estimated', balanceAsOf: f.balanceAsOf, balanceReason: f.reason } : {};
   }
-  // Copies only the debts whose balance is stale; current debts pass through
-  // unchanged, so a household with current balances sees identical output.
+  // Copies only the debts whose balance is stale; current debts pass through unchanged, so a household with current balances sees identical
+  // output. #1884: it also admits each debt: a balance, pending or limit given as numeric text (the knownAmount rule) becomes that number here, once, so no later sum (openingBalance, utilisation, plannedDebt, the walk) joins text ("92" + 2 = "922").
   function withCardBalanceFreshness(debts, plan, asOf) {
-    if (!Array.isArray(debts)) return debts;
-    let changed = false;
+    if (!Array.isArray(debts)) return debts; let changed = false;
     const out = debts.map(d => {
+      for (const k of ['balance', 'pending', 'limit']) if (d && typeof d[k] === 'string' && knownAmount(d[k]) !== null) { d = { ...d, [k]: knownAmount(d[k]) }; changed = true; }
       const freshness = cardBalanceFreshness(d, plan, asOf);
       if (!freshness || (d && d.balanceFreshness)) return d;
       changed = true;

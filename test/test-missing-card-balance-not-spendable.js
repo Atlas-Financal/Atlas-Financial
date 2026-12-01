@@ -27,6 +27,13 @@
  *      Through utilisation, every walk mark, the Plan scoreboard (desktop and stacked) and the assistant packet.
  *   3. a whitespace-only posted balance is unknown, like a missing one; a numeric 0 stays a real zero.
  *
+ * Second re-review repair (Sol findings on d92f829b): a balance given as numeric text is admitted as that number.
+ *   Budget card posted 92, pending 2, limit 1,000; other card room 800. By hand: used 94, room 906, credit left
+ *   1,706; a permitted 100 draw fits (capacity 906) and is feasible. The same answers, as numbers, when the balance
+ *   is the text "92", and when balance, pending and limit are all text (" 92 ", "2", "1000"). Before the repair the
+ *   text "92" gave used "922", room 78 and a 78 draw marked infeasible. Checked through utilisation, the walk (marks
+ *   and ending state), the Plan tile and scoreboard, the assistant packet, plannedDebt and recommend, plus a mutant.
+ *
 
  * Invented data only. `node test/test-missing-card-balance-not-spendable.js`
  */
@@ -292,11 +299,15 @@ function renderScoreboard(cards) {
   vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', ctx);
   try { vm.runInContext('renderPlan(served, null, null)', ctx); } catch (e) { /* DOM stub limit after the scoreboard */ }
   const table = (els['score-table'] || {}).innerHTML || '';
-  const row = (table.match(/<td>Facilities over limit<\/td>([\s\S]*?)<\/tr>/) || [])[1] || '';
-  const desktop = [...row.matchAll(/<td class="num[^"]*">([^<]*)<\/td>/g)].map(m => m[1]);
-  const stacked = [...((els['score-cards'] || {}).innerHTML || '')
-    .matchAll(/<span>Facilities over limit<\/span><span>([^<]*)<\/span>/g)].map(m => m[1]);
-  return { desktop, stacked };
+  const pick = label => {
+    const row = (table.split('<td>' + label + '</td>')[1] || '').split('</tr>')[0];
+    const desktop = [...row.matchAll(/<td class="num[^"]*">([^<]*)<\/td>/g)].map(m => m[1]);
+    const stacked = ((els['score-cards'] || {}).innerHTML || '').split('<span>' + label + '</span><span>').slice(1)
+      .map(part => part.split('</span>')[0]);
+    return { desktop, stacked };
+  };
+  return Object.assign(pick('Facilities over limit'), { revolving: pick('Revolving credit left'),
+    tiles: (els['snapshot-tiles'] || {}).innerHTML || '' });
 }
 {
   const zeroUnder = renderScoreboard(debts(0));
@@ -408,6 +419,67 @@ console.log('\n=== 11. mutants for the re-review repairs: each brings its findin
   eq([blank.rows[0].available, blank.totalAvailable], [1000, 1800],
     'mutant shared qualification reads a whitespace-only balance as a real zero and publishes the whole limit again');
   eq(blankIsZero.utilisation(debts(0), [], plan).totalAvailable, 1800, 'the numeric-zero control is the same either way');
+}
+
+console.log('\n=== 12. numeric text is admitted as its number, with pending, on every path (Sol finding) ===');
+const textCard = (balance, pending, limit) => ({ ...budgetCard(balance), pending, limit });
+const SPELLINGS = [['numbers', 92, 2, 1000], ['balance as text', '92', 2, 1000],
+  ['balance, pending and limit as text', ' 92 ', '2', '1000']];
+const textDebts = (b, p, l) => [textCard(b, p, l), otherCard()];
+const textOpts = (b, p, l) => ({ ...drawOpts(0), debts: textDebts(b, p, l) });
+{
+  for (const [label, b, p, l] of SPELLINGS) {
+    const util = F.utilisation(textDebts(b, p, l), [], plan);
+    const row = util.rows.find(r => r.id === 'budget-card');
+    eq([row.posted, row.pending, row.used, row.available, row.limit, util.totalAvailable],
+      [92, 2, 94, 906, 1000, 1706], `${label}: utilisation — used 94 (never "922"), room 906, credit left 1,706, all numbers`);
+    const walk = F.projectDebts(plan, textDebts(b, p, l), START, {});
+    const day0 = walk.marks[0].debts.find(d => d.id === 'budget-card');
+    eq([day0.balance, day0.available, walk.marks[0].headroom], [94, 906, 1706],
+      `${label}: walk day zero — balance 94, room 906, headroom 1,706`);
+    ok(typeof walk.byId['budget-card'].balance === 'number' && walk.byId['budget-card'].balance > 94,
+      `${label}: the walk's ending balance is a number (interest added on 94), never text`,
+      JSON.stringify(walk.byId['budget-card'].balance));
+    const pd = F.plannedDebt(drawPlan, START, textOpts(b, p, l));
+    eq([pd.capacity, pd.borrowed, pd.draws.map(d => d.amount), pd.feasible, typeof pd.endingBalance],
+      [906, 100, [100], true, 'number'], `${label}: plannedDebt — capacity 906, one 100 draw, feasible, numeric ending`);
+    const rec = F.recommend(drawPlan, START, { ...textOpts(b, p, l), scenario: 'expected', targetBuffer: 0,
+      extraDebtMonthly: 0, incomeOverrides: {}, disabled: [] }).plannedDebt;
+    eq([rec.capacity, rec.borrowed, rec.feasible], [906, 100, true], `${label}: Forecast.recommend embeds the same answer`);
+    const tile = capturePlanTiles({ ...pageWorld(0), debts: textDebts(b, p, l) });
+    ok(tile.includes('Credit left, everywhere $1,706'), `${label}: the Plan tile prints $1,706`, tile);
+    const board = renderScoreboard(textDebts(b, p, l));
+    eq([board.revolving.desktop[0], board.revolving.stacked[0]], ['$1,706', '$1,706'],
+      `${label}: the Plan scoreboard's Revolving credit left today is $1,706 on the table and the stacked card`);
+  }
+  const fx = require('./fixtures/budget-surface-data.js');
+  const Assistant = require('../scripts/assistant-packet.js');
+  const packetRow = (b, p, l) => {
+    const data = fx.served();
+    const card = data.debts.find(d => d.limit != null && !d.secured);
+    Object.assign(card, { balance: b, pending: p, limit: l });
+    const packet = Assistant.buildPacket({ data, periods: null, questionsMarkdown: '', now: '2026-08-20T18:00:00.000Z', env: {} });
+    return packet.current.debts.facilities.find(r => r.id === card.id);
+  };
+  for (const [label, b, p, l] of SPELLINGS) {
+    const r = packetRow(b, p, l);
+    eq([r.posted, r.pending, r.used, r.available, r.limit], [92, 2, 94, 906, 1000],
+      `${label}: the assistant packet's facility row — used 94, room 906, all numbers`);
+  }
+}
+
+console.log('\n=== 13. mutant: without admission, text joins instead of adding ===');
+{
+  const FROM = "      for (const k of ['balance', 'pending', 'limit']) if (d && typeof d[k] === 'string'";
+  const src = readForecastSource();
+  eq(src.split(FROM).length - 1, 1, 'the admission rule appears once, so the mutant is aimed');
+  const box = { module: { exports: {} } };
+  runForecastSource(src.replace(FROM, "      for (const k of []) if (d && typeof d[k] === 'string'"), box,
+    { filename: 'forecast-mutant.js' });
+  const row = box.module.exports.utilisation(textDebts('92', 2, 1000), [], plan).rows[0];
+  eq([row.used, row.available], ['922', 78], 'mutant joins "92" and 2 into "922" and publishes 78 of room (the Sol defect)');
+  eq(box.module.exports.plannedDebt(drawPlan, START, textOpts('92', 2, 1000)).capacity, 78,
+    'mutant sizes planned borrowing from 78, so section 12 would fail');
 }
 
 console.log(`\n${checks} checks passed`);
