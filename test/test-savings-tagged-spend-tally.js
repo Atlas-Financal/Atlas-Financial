@@ -496,6 +496,14 @@ async function provePreviousDayAbsenceProof() {
     'a provider row asserting its own absence stays pending when the open query includes it');
 }
 
-provePreviousDayAbsenceProof().then(() => {
-  console.log('Savings tagged-spend tally and previous-day authorization evidence passed.');
-}).catch(error => { console.error(error); process.exitCode = 1; });
+// The previous-day proof reuses the simulator scenario helpers, which reach the
+// browser harness, so it runs only where Playwright is installed (the hosted
+// npm test runner has none; the simulator gate covers the same scenarios there).
+const hasPlaywright = (() => { try { require.resolve('playwright'); return true; } catch { return false; } })();
+if (!hasPlaywright) {
+  console.log('Savings tagged-spend tally passed (previous-day authorization evidence: skipped, Playwright not installed).');
+} else {
+  provePreviousDayAbsenceProof().then(() => {
+    console.log('Savings tagged-spend tally and previous-day authorization evidence passed.');
+  }).catch(error => { console.error(error); process.exitCode = 1; });
+}
