@@ -5,6 +5,7 @@
 //   L1 the owner setup SQL in the doc yields a catalog the shared owner accepts
 //   L2 PostgreSQL itself refuses UPDATE, DELETE, TRUNCATE and DDL by the writer
 //   L3 revisions survive a server restart with every hash intact
+//   L6 the saved-picture owner SQL (docs block, run exactly): effective grants, guarded upsert, archive still append-only
 //   L4 wrong password, untrusted CA, missing schema and a second session fail
 //      closed with only a stage/category/SQLSTATE diagnostic
 const test = require('node:test');
@@ -121,4 +122,57 @@ test('L5 capture_window_claims on real PostgreSQL: INSERT-only role claims once 
       window_start timestamptz NOT NULL, claimed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (window_start))`);
     await local.admin('GRANT INSERT ON atlas_period_history.capture_window_claims TO atlas_period_history_writer');
   }
+});
+
+test('L6 saved last good picture on real PostgreSQL: documented SQL, exact grants, guarded upsert, archive unchanged', async t => {
+  if (skip) return t.skip(skip);
+  await local.admin('TRUNCATE atlas_retained_picture.picture');
+  // The owner preflight still accepts the archive after the picture schema exists (it inspects only atlas_period_history).
+  const archive = await open();
+  assert.deepEqual(Object.keys(archive).sort(), ['append', 'claimWindow', 'onLoss', 'read', 'retire', 'status'], 'archive handle has no picture operation');
+  await archive.retire();
+  const store = await Pg.openRetainedPicturePostgres({ env: { [Pg.ENV_NAME]: local.url }, Client: local.LocalClient });
+  assert.equal(await store.readPicture(), null, 'nothing saved yet');
+  assert.equal(await store.writePicture({ checkedAt: '2030-03-01T10:00:00.000Z', record: '{"invented":"first"}' }), 'written');
+  assert.equal(await store.readPicture(), '{"invented":"first"}');
+  assert.equal(await store.writePicture({ checkedAt: '2030-03-01T09:00:00.000Z', record: '{"invented":"older"}' }), 'kept-newer',
+    'the guarded upsert refuses an older picture');
+  assert.equal(await store.writePicture({ checkedAt: '2030-03-01T10:00:00.000Z', record: '{"invented":"same"}' }), 'kept-newer',
+    'and an equal one');
+  assert.equal(await store.readPicture(), '{"invented":"first"}');
+  assert.equal(await store.writePicture({ checkedAt: '2030-03-01T11:00:00.000Z', record: '{"invented":"newer"}' }), 'written');
+  assert.equal(await store.readPicture(), '{"invented":"newer"}');
+  assert.equal(Number((await local.admin('SELECT count(*)::int AS n FROM atlas_retained_picture.picture')).rows[0].n), 1, 'one row only');
+  await store.retire();
+  // Effective privileges of the writer role, as the catalog reports them: exactly USAGE + SELECT/INSERT/UPDATE.
+  const priv = (await local.admin(`SELECT
+    has_schema_privilege('atlas_period_history_writer','atlas_retained_picture','USAGE') AS usage,
+    has_schema_privilege('atlas_period_history_writer','atlas_retained_picture','CREATE') AS create_,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','SELECT') AS sel,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','INSERT') AS ins,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','UPDATE') AS upd,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','DELETE') AS del,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','TRUNCATE') AS trunc,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','REFERENCES') AS refs,
+    has_table_privilege('atlas_period_history_writer','atlas_retained_picture.picture','TRIGGER') AS trig,
+    (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'atlas_retained_picture' AND c.relkind IN ('r','v','m','f','p','S') ) AS relations,
+    (SELECT count(*)::int FROM pg_class c WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = 'atlas_period_history_writer')) AS owned`)).rows[0];
+  assert.deepEqual({ ...priv }, { usage: true, create_: false, sel: true, ins: true, upd: true, del: false, trunc: false,
+    refs: false, trig: false, relations: 1, owned: 0 });
+  // PostgreSQL itself refuses delete, truncate and DDL by the writer role on the picture table and schema.
+  const raw = new local.LocalClient({ host: HOST, port: local.port, database: 'neondb', user: 'atlas_period_history_writer',
+    password: local.password, ssl: { rejectUnauthorized: true, servername: HOST } });
+  await raw.connect();
+  try {
+    for (const sql of [
+      'DELETE FROM atlas_retained_picture.picture',
+      'TRUNCATE atlas_retained_picture.picture',
+      'CREATE TABLE atlas_retained_picture.extra (x int)',
+      'ALTER TABLE atlas_retained_picture.picture ADD COLUMN x int',
+      'DROP TABLE atlas_retained_picture.picture',
+      "UPDATE atlas_period_history.revisions SET record = record || ' '",
+      'DELETE FROM atlas_period_history.revisions',
+    ]) await assert.rejects(raw.query(sql), e => e.code === '42501', 'refused: ' + sql.split(' ').slice(0, 2).join(' '));
+  } finally { await raw.end(); }
 });
