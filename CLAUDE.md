@@ -1311,6 +1311,10 @@ nobody. B1 and B3 keep their per-merger direct delivery.
 
 ## Testing
 
+Every `truth-audit` fix includes an invented Ledger simulator regression for that
+defect in the same PR. The case must distinguish the old wrong result from the
+independently expected outcome ([OD-076](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250592765)).
+
 ```bash
 npm test
 ```
