@@ -95,5 +95,26 @@ console.log('4. Future-plan rows print no estimate wording');
   check(html.includes('Not confirmed'), 'the confidence chip prints neutrally');
 }
 
+console.log('5. Estimated figures always carry the neutral qualifier');
+{
+  const heloc = page('helocInterestPhrase');
+  const withCycle = heloc({ monthlyInterest: 210, monthlyInterestConfidence: 'estimated',
+    monthlyInterestCycleDate: '2026-11-01' });
+  check(withCycle.includes('(not confirmed)') && /November 1/.test(withCycle) && !/estimated/i.test(withCycle),
+    'estimated with a cycle date keeps the date and the qualifier: ' + withCycle);
+  const withoutCycle = heloc({ monthlyInterest: 210, monthlyInterestConfidence: 'estimated' });
+  check(withoutCycle.includes('(not confirmed)') && !/estimated/i.test(withoutCycle),
+    'estimated without a cycle date is still qualified: ' + withoutCycle);
+  const confirmed = heloc({ monthlyInterest: 210, monthlyInterestConfidence: 'confirmed' });
+  check(confirmed === '$210 interest' && !/not confirmed/i.test(confirmed),
+    'a confirmed amount stays bare: ' + confirmed);
+  const unknown = heloc({ monthlyInterest: null, monthlyInterestConfidence: 'unknown' });
+  check(/amount unknown/.test(unknown), 'an unknown amount is still never printed as a figure: ' + unknown);
+  const riskWhat = page('RISK_WHAT').estimatedCommitments({ count: 3, total: 450 });
+  check(riskWhat === '3 commitments totalling $450 are not confirmed.',
+    'the commitments risk still states the risk, neutrally: ' + riskWhat);
+  noEstimated(riskWhat, 'the commitments risk carries no estimate wording');
+}
+
 console.log(`\nAll bill estimated-timing checks passed (${checks}).`);
 process.exit(0);

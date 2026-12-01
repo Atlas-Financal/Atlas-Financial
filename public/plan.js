@@ -491,13 +491,13 @@ const PHASE_BODY = {
 // The HELOC risk's interest phrase. A row without a dated schedule keeps the
 // incumbent copy exactly. A scheduled row names its own cycle: an unknown
 // amount is never printed as a figure, and the cycle date is named in words.
-// An estimated amount with no published cycle carries a plain neutral
-// qualifier instead, so it never reads as more certain (#1914).
+// An estimated amount always carries a plain neutral qualifier — with or
+// without a published cycle — so it never reads as more certain (#1914).
 function helocInterestPhrase(r) {
   if (!Object.prototype.hasOwnProperty.call(r, 'monthlyInterestConfidence')) return `${money(r.monthlyInterest)}/month interest`;
   const cycle = r.monthlyInterestCycleDate ? ` for the cycle charged ${fmtDateLong(r.monthlyInterestCycleDate)}` : '';
   if (r.monthlyInterest == null || r.monthlyInterestConfidence === 'unknown') return `interest${cycle} (amount unknown)`;
-  const neutral = r.monthlyInterestConfidence === 'estimated' && !cycle ? ' (not confirmed)' : '';
+  const neutral = r.monthlyInterestConfidence === 'estimated' ? ' (not confirmed)' : '';
   return `${money(r.monthlyInterest)} interest${cycle}${neutral}`;
 }
 const RISK_WHAT = {
@@ -7699,7 +7699,7 @@ function renderPlan(d, periods, history) {
   }).join('');
 
   $('score-note').innerHTML = verdictUnavailable ? escapeHtml(status.reason) :
-    (debtStaleNote ? `<b>${escapeHtml(debtStaleNote.replace(/^estimate — /, 'Estimate: '))}</b> — the debt lines are walked from it. ` : '') +
+    (debtStaleNote ? `<b>${escapeHtml(debtStaleNote.replace(/^Not confirmed — /, 'Not confirmed: '))}</b> — the debt lines are walked from it. ` : '') +
     (gap && fundingPlan ? `Assumes the opening gap is covered by ` +
       `<b>${fundingPlan.parts.map(p => `${money2(p.amount)} from ${escapeHtml(p.short)}`).join(' plus ')}</b>` +
       (fundingPlan.borrowed > 0
