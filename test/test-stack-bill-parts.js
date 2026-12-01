@@ -253,7 +253,9 @@ console.log('4. Mutants are caught');
   ok(hydroCards(hydroWorld(countedOnly, false, true))['2026-10-12'].check === true, 'comparing with the counted amount only is caught (an overpayment gets the check)');
   // The page checks every matched payment: the pending and differing rows gain a check.
   const file = path.join(__dirname, '..', 'public', 'stack-cards.js');
-  const allCheck = replaceOnce(fs.readFileSync(file, 'utf8'), "'<span class=\"sc-ck\">' + (exact ?", "'<span class=\"sc-ck\">' + (r.stackBillPaymentEvidence !== 'none' ?", 'all check');
+  // The pending mark gives way and every matched payment gets the check (pending and unconfirmed rows gain one).
+  const allCheck = replaceOnce(replaceOnce(fs.readFileSync(file, 'utf8'), "(pending ? '<span class=\"sc-pend\"", "(false ? '<span class=\"sc-pend\"", 'all check: no pending mark'),
+    ": exact ? '<span class=\"sc-check\"", ": r.stackBillPaymentEvidence !== 'none' ? '<span class=\"sc-check\"", 'all check');
   const box = { module: { exports: {} }, window: { StackBlocks: globalThis.StackBlocks }, StackBlocks: globalThis.StackBlocks }; box.exports = box.module.exports;
   require('vm').runInNewContext(allCheck, box);
   const m = box.module.exports.buildCardsHTML ? box.module.exports : box.window.StackCards;
