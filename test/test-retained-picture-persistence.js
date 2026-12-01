@@ -359,3 +359,59 @@ test('I5 a growth or unusable picture is never saved or restored (byte cap and p
   const wide = structuredClone(picture); wide.data.invented = 'é'.repeat(Pictures.MAX_BYTES / 2 + 1);
   assert.equal(Pictures.encode(wide), null, 'size is capped in bytes, not characters');
 });
+
+// ---- The unusable-picture class, closed once (Astra review, 20a3a801): a family, not one example ----
+const F = require('../public/forecast');
+const INCOMPLETE = {
+  'plan is empty': p => { p.data.plan = {}; }, 'plan is an array': p => { p.data.plan = []; }, 'plan is text': p => { p.data.plan = 'x'; },
+  'bills missing': p => { p.data.plan.bills = null; }, 'bills are text': p => { p.data.plan.bills = 'x'; },
+  'bill rows are junk': p => { p.data.plan.bills = [null, 7]; },
+  'starting cash missing': p => { p.data.plan.startingCash = null; }, 'starting cash breakdown is text': p => { p.data.plan.startingCash.breakdown = 'x'; },
+  'income is a number': p => { p.data.plan.income = 7; }, 'income missing': p => { p.data.plan.income = null; },
+  'budget is empty': p => { p.data.plan.budget = {}; }, 'budget missing': p => { p.data.plan.budget = null; },
+  'debts are text': p => { p.data.debts = 'x'; },
+  'meta missing': p => { p.data.meta = null; },
+  'as-of is not a calendar day (Feb 30)': p => { p.data.meta.asOf = '2026-02-30'; },
+  'as-of month 13': p => { p.data.meta.asOf = '2026-13-01'; },
+  'as-of is a word': p => { p.data.meta.asOf = 'yesterday'; }, 'as-of is a number': p => { p.data.meta.asOf = 20260820; },
+  'checked-at is not a calendar day': p => { p.checkedAt = '2026-02-30T10:00:00.000Z'; },
+  'effective as-of is not a calendar day': p => { p.data.liveOverlay.effectiveAsOf = '2026-02-30'; },
+  'actuals missing': p => { p.data.liveOverlay.currentPeriodActuals = null; },
+  'refresh trust missing': p => { p.data.refreshTrust = null; },
+};
+test('R12 structurally incomplete pictures stay unavailable after identity is confirmed, and Budget compute stays usable', async () => {
+  const source = process_(fakeDatabase());
+  source.observations.publish('k', evidence, display(complete()));
+  const good = source.observations.exportClear();
+  assert.ok(Pictures.encode(good), 'the intact control is saved');
+  let rawThrows = 0;
+  for (const [name, mutate] of Object.entries(INCOMPLETE)) {
+    const broken = structuredClone(good); mutate(broken);
+    // The dry run is the page's own computation: where the page would throw, the row must not get that far.
+    let throws = false;
+    try { F.recommend(broken.data.plan, broken.data.meta && broken.data.meta.asOf, F.budgetRecommendInputs(broken.data, { periods: null })); }
+    catch (_) { throws = true; rawThrows++; }
+    assert.equal(Pictures.encode(broken), null, 'not saved: ' + name);
+    const record = JSON.stringify({ schema: Pictures.SCHEMA, source: 'live', picture: broken });
+    assert.equal(Pictures.decode(record), null, 'not decoded: ' + name);
+    const db = fakeDatabase({ row: { checkedAt: goodAt, record } });
+    const p = process_(db);
+    await p.store.ready(ENV, CONTEXT);
+    p.observations.observeBudget(7);
+    assert.equal(p.observations.holdsPicture(), false, 'nothing installed: ' + name);
+    assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'unavailable after confirmation: ' + name);
+    assert.equal(p.observations.readDisplay(CONTEXT), null, 'and not the newest display either: ' + name);
+    // A withheld first read after the bad row still shows the honest unavailable state, never the bad picture.
+    p.observations.publish('w', laterEvidence('2026-08-21T09:00:00.000Z'), display(withheld(), '2026-08-21T09:00:00.000Z'));
+    assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'a withheld read cannot resurrect it: ' + name);
+    void throws;
+  }
+  assert.ok(rawThrows >= 10, 'the family really includes pictures on which the page computation throws (' + rawThrows + ')');
+  // The intact picture, by contrast, restores and its Budget computation runs.
+  const db = fakeDatabase({ row: { checkedAt: goodAt, record: Pictures.encode(good) } });
+  const ok = process_(db);
+  await ok.store.ready(ENV, CONTEXT); ok.observations.observeBudget(7);
+  const shown = ok.observations.readClearDisplay(CONTEXT);
+  assert.ok(shown);
+  assert.ok(Array.isArray(F.recommend(shown.data.plan, shown.data.meta.asOf, F.budgetRecommendInputs(shown.data, { periods: null })).payPeriodViews));
+});

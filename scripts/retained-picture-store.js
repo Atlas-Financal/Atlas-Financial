@@ -42,17 +42,34 @@ function validPicture(p) {
     && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data)
     && projectable(p);
 }
-// The picture must be usable as the retained display, not only well-formed: the page builds its dated projection from
-// it, so a row missing what that needs (dates, metadata, plan) is refused at restore, before anything is installed.
+// The picture must be USABLE, not only well-formed: it is proved by running, in a guarded dry run, the same path the page
+// runs on it. That is the retained dated projection the server serves (live-plan withLatestCompleteRefresh), then the
+// Stack's own call into Forecast on the saved plan (public/stack-shell.js prepare: Forecast.recommend with
+// Forecast.budgetRecommendInputs, then Forecast.savedBudgetCloseDisplay). Any throw, a result of the wrong shape, or a
+// date that is not a real calendar day (Forecast.financialDate, the existing date helper) rejects the row, so an
+// incomplete or mistyped plan is never installed, whatever field it is missing. This class is closed here once: the test
+// asserts a family of structurally incomplete pictures, not one example.
 function projectable(p) {
   try {
     const Live = require('./live-plan');
+    const Forecast = require('../public/forecast');
+    const day = value => typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) && Forecast.financialDate(value) === value;
+    if (!day(p.checkedAt.slice(0, 10))) return false;
+    // The plan sections the page reads, by type. Forecast tolerates a missing section as Unknown; a saved picture, which
+    // this process wrote whole, must carry every one of them or it is not the picture that was saved.
+    const plan = p.data.plan;
+    if (!isObject(plan) || !Array.isArray(plan.bills) || !plan.bills.every(isObject) || !isObject(plan.budget) || !Array.isArray(plan.budget.categories)
+      || !isObject(plan.startingCash) || !Array.isArray(plan.startingCash.breakdown) || !plan.startingCash.breakdown.every(isObject)
+      || !isObject(p.data.meta) || !isObject(p.data.refreshTrust) || !isObject(p.data.liveOverlay.currentPeriodActuals)) return false;
     const shown = Live.withLatestCompleteRefresh(p, { source: null, qualified: false, checkedAt: null, attemptedAt: null,
       reason: 'current-plan-withheld' });
     const retained = shown?.liveOverlay?.retainedRefresh;
-    return !!retained && retained.observedAt === p.checkedAt && typeof retained.asOf === 'string'
-      && /^\d{4}-\d{2}-\d{2}$/.test(retained.asOf) && isObject(shown.plan) && isObject(shown.meta)
-      && isObject(shown.liveOverlay) && isObject(shown.refreshTrust);
+    if (!retained || retained.observedAt !== p.checkedAt || !day(retained.asOf) || !isObject(shown.plan) || !isObject(shown.meta)
+      || !day(shown.meta.asOf) || !isObject(shown.liveOverlay) || !isObject(shown.refreshTrust)) return false;
+    const advice = Forecast.recommend(shown.plan, shown.meta.asOf, Forecast.budgetRecommendInputs(shown, { periods: null }));
+    if (!isObject(advice) || !Array.isArray(advice.payPeriodViews)) return false;
+    Forecast.savedBudgetCloseDisplay(shown, advice);
+    return true;
   } catch (_) { return false; }
 }
 // The saved text for a picture, or null when it is not one this module may save.
