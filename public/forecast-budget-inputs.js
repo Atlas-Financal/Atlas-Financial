@@ -72,6 +72,7 @@
       weeklyVariable: opts.weekly,
       weeklyVariableIsRecommendation: opts.weeklyOverride == null,
       weeklyCapHolds: advice && advice.holds,
+      cardCoverageInputs: budgetRecommendInputs(data, opts),
       periods: opts.periods || null,
       extraFacilities: data && data.revolvingExtra,
       currentPeriodActuals: budgetCurrentActuals(data),

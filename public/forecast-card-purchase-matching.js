@@ -1041,12 +1041,16 @@
     const twinRefs = aggregate && validOpening && issues.length === 2
       && issues.every(row => row.code === 'coverage-replacement-ambiguous' && row.ref)
       && issues[0].ref !== issues[1].ref ? issues.map(row => row.ref) : null;
-    const boundedTwin = !!twinRefs && !destinationUnconfirmed.length && !purposeUnconfirmed.length
+    // The twin's structure is judged apart from today's balance reading, so a twin that has no such reading
+    // (nothing posted since the opening) can still be told from any other ambiguity (#1846).
+    const twinTxs = twinRefs && twinRefs.map(ref => byRef.get(ref)), twinRows = twinRefs && twinRefs.map(ref => ledger.find(row => row.ref === ref));
+    const twinShape = !!twinRefs && !destinationUnconfirmed.length && !purposeUnconfirmed.length
       && !sourceUnconfirmed.length && !paymentReversalSeen && packet.observationAsOf === asOf
-      && boundedPurchaseTwin(twinRefs.map(ref => byRef.get(ref)), twinRefs.map(ref => ledger.find(row => row.ref === ref)))
+      && boundedPurchaseTwin(twinTxs, twinRows, false)
       && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    const boundedTwin = twinShape && boundedPurchaseTwin(twinTxs, twinRows, true);
     if (boundedTwin) issues.length = 0;
-    function boundedPurchaseTwin(txs, rows) {
+    function boundedPurchaseTwin(txs, rows, balanceReading) {
       const posted = txs.find(tx => tx?.pending === false && transactionPendingState(tx) === 'posted');
       const pending = txs.find(tx => tx?.pending === true && transactionPendingState(tx) === 'pending');
       if (!posted || !pending || rows.some(row => !row)) return false;
@@ -1080,6 +1084,7 @@
       // Both copies wholly unpaid: no payment, refund or allocation touched either.
       if (rows.some(row => row.accountId !== account || savingsCents(row.amount) !== cents || savingsCents(row.covered) !== 0
         || savingsCents(row.refunded) !== 0 || savingsCents(row.remaining) !== cents)) return false;
+      if (!balanceReading) return true;
       // The card's posted balance is today's accepted provider reading: the one
       // live overlay row for this card's balance (the Credit line's own date
       // evidence), dated today and equal to the balance in use. A same-day
@@ -1191,6 +1196,9 @@
           date: leg.tx.date, amount: leg.cents / 100, onCard: label(leg.account) }))] } : {}),
       purchases: publishedPurchases, active: publishedPurchases.filter(row => row.remaining > 0),
       earlierPeriods,
+      // A single same-card purchase twin that stays withheld because today's balance reading does not back it
+      // (#1846). It names the card; the trajectory reads it with the card's carried pending.
+      ...(twinShape && !boundedTwin ? { purchaseTwinHeld: { cardId: cardId(twinTxs[0]) } } : {}),
       payments: publishedPayments, issues: issues.map(({ code }) => ({ code })),
       carryForward: aggregate ? 'period-shortfall-carries-until-later-payments-or-refunds'
         : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };

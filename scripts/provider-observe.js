@@ -5503,8 +5503,11 @@ function observeCore(input, capture) {
     identityRules,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
   });
+  // A qualified previous-day view evaluates cash at the balance instant.
+  // Its complete pending list was acquired on the original provider request.
+  const pendingListAcquiredAt = input.pendingListAcquiredAt ?? normalized.fetchedAt;
   const absentPendingIds = new Set((input.payload.transactions || [])
-    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === normalized.fetchedAt)
+    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === pendingListAcquiredAt)
     .map(tx => String(tx.id)));
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
     accountMap: mapDoc,
