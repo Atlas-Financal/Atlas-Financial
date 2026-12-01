@@ -39,6 +39,14 @@ const MUTANTS = {
   'a Groceries purchase is listed in the guilt-free row': ['forecast-ledger-reading.js',
     "row === 'groceries' || ",
     ''],
+  // The allowance stops inheriting the withhold of the category that counts the same purchase (Unknown becomes an exact figure).
+  'the allowance does not carry the category withhold': ['forecast-period-waterfall.js',
+    'if (withheldCategories.has(r.countedIn)) {',
+    'if (false && withheldCategories.has(r.countedIn)) {'],
+  // The allowance stops inheriting a possible-duplicate mark from the category that counts the same purchase.
+  'the allowance does not carry the category possible-duplicate mark': ['forecast-period-waterfall.js',
+    'if (possibleDuplicateCategories.has(r.countedIn)) possibleDuplicateCategories.add(alsoId);',
+    ''],
   // A row's Spent stops including what another row counts (the Shopping row reads zero, as Terra found).
   'the row Spent leaves out the purchases another row counts': ['forecast-period-waterfall.js',
     'spent: roundCent(ownSpent + alsoSpent), spentCountedElsewhere: alsoSpent',
@@ -103,9 +111,55 @@ function assertHelper(helper) {
   assert.equal(helper({ spent: 46, spentCountedElsewhere: null }), 46, 'an unknown counted-elsewhere subtracts nothing');
 }
 
+// Invented case: three same-amount purchases in a budgeted category, all tagged Dale, one pending with two possible posted
+// successors (the provider marks the pending one an unresolved replacement). The category is withheld, so the person
+// allowance that lists the same purchases must not publish an exact amount for them.
+function proveWithheldPrimaryCarriesToAllowance() {
+  const AS_OF = '2026-09-01';
+  const base = { accountRole: 'household-cash', atlasAccountId: 'chequing-a', account: 'chequing-a', categoryLabel: 'Household',
+    displayedPayee: 'Invented hardware', originalMerchant: 'Invented hardware', ownerTag: 'dale', amount: 13 };
+  const txs = [
+    Object.assign({ id: 'p1', date: '2026-08-31', pending: true, pendingTreatment: 'unresolved', cashPurchaseReplacement: 'unresolved' }, base),
+    Object.assign({ id: 'q1', date: '2026-09-01', pending: false, pendingTreatment: 'confirmed-settled' }, base),
+    Object.assign({ id: 'q2', date: '2026-09-01', pending: false, pendingTreatment: 'confirmed-settled' }, base),
+  ];
+  const plan = { defaults: { targetBuffer: 500 },
+    startingCash: { breakdown: [{ id: 'chequing-a', label: 'BILLS ACCOUNT', value: 8000 }, { id: 'chequing-b', value: 0 }] },
+    opening: { asOf: AS_OF, priorAsOf: '2026-08-28', representedEvents: [] },
+    income: [{ id: 'payroll', label: 'Payroll', frequency: 'biweekly', anchor: '2026-08-14', amount: 4264, confidence: 'confirmed' }],
+    bills: [], obligations: [], commitments: [],
+    budget: { categories: [
+      { id: 'household', label: 'Household', class: 'essential', plannedPayday: 60, ownerLine: 'Household' },
+      { id: 'dale-guilt-free', label: 'Dale guilt-free spending', class: 'discretionary', plannedPayday: 150, ownerLine: 'Dale guilt-free spending' },
+    ] } };
+  const packet = { schema: 'atlas-current-period-actuals/v1', observationAsOf: AS_OF, coverageStart: '2026-07-01', coverageThrough: AS_OF,
+    pendingCoverage: 'complete', transactionCoverage: 'complete', representedActuals: [], transactions: txs };
+  const read = actuals => {
+    const advice = F.recommend(plan, AS_OF, { targetBuffer: 500, debts: [], currentPeriodActuals: actuals, representedEvents: [] });
+    return ((advice.defaultView.calendarPeriods || []).find(v => v.id === 'this-pay-period') || {}).householdBudget || [];
+  };
+  // Uncertain, not withheld: a pending purchase that looks like the posted one is a possible duplicate in the category,
+  // so the allowance that lists the tagged posted purchase is marked the same way, though the pending copy itself is untagged.
+  const dup = Object.assign({}, packet, { transactions: [
+    Object.assign({}, base, { id: 'p9', date: '2026-08-31', pending: true, pendingPostedDuplicate: true, ownerTag: null }),
+    Object.assign({ id: 'q9', date: '2026-09-01', pending: false, pendingTreatment: 'confirmed-settled' }, base)] });
+  const dupRows = read(dup);
+  assert.equal(dupRows.find(r => r.id === 'household').estimateReason, 'possible-duplicate', 'the category is marked a possible duplicate');
+  assert.equal(dupRows.find(r => r.id === 'dale-guilt-free').estimateReason, 'possible-duplicate', 'the allowance carries the same doubt');
+  const rows0 = read(packet);
+  const rows = rows0;
+  const household = rows.find(r => r.id === 'household'), dale = rows.find(r => r.id === 'dale-guilt-free');
+  assert.ok(household && dale, 'both rows are published');
+  assert.ok(household.withheldReason, 'the category is withheld while the replacement is unresolved');
+  assert.equal(household.spent, null, 'the withheld category publishes no Spent');
+  assert.ok(dale.withheldReason, 'the allowance that lists the same purchases carries the withhold');
+  assert.equal(dale.spent, null, 'the allowance publishes no exact amount (not 39) for purchases that may be one purchase');
+}
+
 async function main() {
   if (process.env.SHOPPING_ROW_MUTANT) {
     await proveShoppingRowLedgerCategory();
+    proveWithheldPrimaryCarriesToAllowance();
     console.log('MUTANT SURVIVED');
     return;
   }
@@ -142,6 +196,7 @@ async function main() {
     assert.equal(grocery().alsoListedIn, undefined, 'no tag, no second fact');
     assert.equal(grocery({ personalOwner: 'dale' }).alsoListedIn, undefined, 'a merchant or account rule is not an owner tag');
   });
+  await check('a purchase whose category is withheld is withheld in the allowance that lists it too', proveWithheldPrimaryCarriesToAllowance);
   await check('classifier: Groceries is never guilt-free, whatever its tag, note or served ownerTag', () => {
     const groceryPlan = { budget: { categories: [{ id: 'groceries', label: 'Groceries', from: ['Groceries'] }, ...plan.budget.categories], excluded: [] } };
     const grocery = extra => F.classifyCurrentPeriodTransaction(tx(Object.assign({ categoryLabel: 'Groceries',

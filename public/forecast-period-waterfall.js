@@ -180,6 +180,18 @@
         }
       }
     }
+    // A row that shows a purchase another row counts carries that row's doubt: where the counting row is withheld (an
+    // unresolved pending/posted replacement, a dropped row) or its Spent is a possible duplicate, this row's Spent is too,
+    // never promoted to an exact figure for the same purchase (#1760).
+    for (const [alsoId, list] of alsoById) {
+      for (const r of list) {
+        if (withheldCategories.has(r.countedIn)) {
+          withheldCategories.add(alsoId);
+          if (unresolvedCashReplacementCategories.has(r.countedIn)) unresolvedCashReplacementCategories.add(alsoId);
+        }
+        if (possibleDuplicateCategories.has(r.countedIn)) possibleDuplicateCategories.add(alsoId);
+      }
+    }
     // Savings audit (PR 1): debits paid from the Savings account in this
     // window. Shown on the Budget as spending, marked paid from Savings;
     // never part of any category, Other spending, or the hold below.
