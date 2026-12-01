@@ -188,7 +188,12 @@
       return !!debit && !!credit && debit !== credit && debit.pending === false && credit.pending === false
         && savingsCents(debit.amount, true) === -savingsCents(credit.amount, true);
     };
-    const paymentLike = tx => recordedPaymentLike(tx) || tdPaymentCreditOnly(tx) || cardPaymentGroup(tx);
+    // A standalone group parent (isGroup with no child rows linking the legs) is
+    // never a payment leg on either spending or pay-down cards, matching
+    // ForecastCardPeriod's landing rule. Separately evidenced two-child payment
+    // groups pair through their non-group child rows via cardPaymentGroup above.
+    const paymentLike = tx => tx.isGroup !== true
+      && (recordedPaymentLike(tx) || tdPaymentCreditOnly(tx) || cardPaymentGroup(tx));
     for (const tx of input) {
       if (tx && (cardLike(tx) || paymentLike(tx)) && !savingsDate(tx.date)) issue('coverage-date-unconfirmed');
       // Under the aggregate rule every card row before the opening is

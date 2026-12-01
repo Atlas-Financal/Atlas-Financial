@@ -454,6 +454,48 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     'paydown ungrouped refund: no manualCardPaymentBeyondMinimum');
   assert.deepEqual(paydownUngroupedRefund.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
     'paydown ungrouped refund: minimum stays unpaid');
+  // #1994: a standalone group parent labelled Credit Card Payment (no child rows)
+  // must not pair on either a pay-down card or a spending card, while a
+  // separately evidenced two-child payment group still pairs cleanly.
+  const paydownStandaloneParent = run(mbna([['bills', 10, null, 'cash'],
+    ['card', -10, null, 'credit', { payee: 'PAYMENT RECEIVED', is_group_parent: true }]]));
+  assert.equal(paydownStandaloneParent.coverage.status, 'ready', 'paydown standalone group parent: coverage ready');
+  assert.equal(paydownStandaloneParent.coverage.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'paydown standalone group parent: destination and credit purpose stay unconfirmed');
+  assert.equal(paydownStandaloneParent.coverage.payments.length, 0, 'paydown standalone group parent: no payment paired');
+  assert.equal(paydownStandaloneParent.coverage.payDownBeyondMinimum.length, 0,
+    'paydown standalone group parent: no manualCardPaymentBeyondMinimum');
+  assert.deepEqual(paydownStandaloneParent.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
+    'paydown standalone group parent: minimum stays unpaid');
+  assert.equal(paydownStandaloneParent.period.stackSummary.credit.lines.find(l => l.id === 'mbna').paidBack.amount, 0,
+    'paydown standalone group parent: Credit Paid back stays 0');
+  const spendingStandaloneParent = run(world([['bills', 10, null, 'cash'],
+    ['card', -10, null, 'credit', { payee: 'PAYMENT RECEIVED', is_group_parent: true }]]));
+  assert.equal(spendingStandaloneParent.coverage.status, 'ready', 'spending standalone group parent: coverage ready');
+  assert.equal(spendingStandaloneParent.coverage.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'spending standalone group parent: destination and credit purpose stay unconfirmed');
+  assert.equal(spendingStandaloneParent.coverage.payments.length, 0, 'spending standalone group parent: no payment paired');
+  assert.equal(spendingStandaloneParent.period.stackSummary.credit.lines.find(l => l.id === 'travelvisa').paidBack.amount, 0,
+    'spending standalone group parent: Credit Paid back stays 0');
+  const twoChildPaydownGroup = run(mbna([
+    ['card', 0, null, 'credit', { id: 9100, is_group_parent: true }],
+    ['bills', 25, null, 'cash', { id: 9101, parent_id: 9100, category_name: 'Transfer' }],
+    ['card', -25, null, 'credit', { id: 9102, parent_id: 9100, category_name: 'Transfer' }],
+  ]));
+  ready(twoChildPaydownGroup, 0, 'two-child payment group on pay-down card still pairs');
+  assert.equal(twoChildPaydownGroup.coverage.payments.length, 1, 'two-child pay-down payment group: one payment paired');
+  assert.deepEqual(twoChildPaydownGroup.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
+    'two-child pay-down payment group: pays the minimum');
+  const twoChildSpendingGroup = run(world([
+    ['card', 25, null, 'purchase'],
+    ['card', 0, null, 'credit', { id: 9200, is_group_parent: true }],
+    ['bills', 25, null, 'cash', { id: 9201, parent_id: 9200, category_name: 'Transfer' }],
+    ['card', -25, null, 'credit', { id: 9202, parent_id: 9200, category_name: 'Transfer' }],
+  ]));
+  ready(twoChildSpendingGroup, 25, 'two-child payment group on spending card still pairs (covers minimum first)');
+  assert.equal(twoChildSpendingGroup.coverage.payments.length, 1, 'two-child spending payment group: one payment paired');
+  assert.deepEqual(twoChildSpendingGroup.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
+    'two-child spending payment group: pays the minimum');
   // New spending beside a receipt still withholds.
   withheld(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
     'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');

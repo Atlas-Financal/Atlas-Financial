@@ -6,16 +6,25 @@ const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
 
 const GUARD = 'const payDownReceipt = payDownCredit && tx.isGroup !== true';
+const PAYMENT_LIKE_GUARD = 'const paymentLike = tx => tx.isGroup !== true';
 // Child mode (below): patch the module before anything loads it.
-if (process.argv[2] === '--mutated' && require.main === module) {
+if ((process.argv[2] === '--mutated' || process.argv[2] === '--mutated-payment-like') && require.main === module) {
   const original = Module._extensions['.js'];
   Module._extensions['.js'] = (module, filename) => {
     if (!filename.endsWith('forecast-card-purchase-matching.js')) return original(module, filename);
     const source = fs.readFileSync(filename, 'utf8');
-    if (!source.includes(GUARD)) { console.log('GUARD NOT FOUND'); process.exit(2); }
+    if (process.argv[2] === '--mutated') {
+      if (!source.includes(GUARD)) { console.log('GUARD NOT FOUND'); process.exit(2); }
+      const mutated = source.replace(
+        /const payDownReceipt = payDownCredit && tx\.isGroup !== true[\s\S]*?\);/,
+        'const payDownReceipt = payDownCredit;'
+      );
+      return module._compile(mutated, filename);
+    }
+    if (!source.includes(PAYMENT_LIKE_GUARD)) { console.log('PAYMENT_LIKE_GUARD NOT FOUND'); process.exit(2); }
     const mutated = source.replace(
-      /const payDownReceipt = payDownCredit && tx\.isGroup !== true[\s\S]*?\);/,
-      'const payDownReceipt = payDownCredit;'
+      /const paymentLike = tx => tx\.isGroup !== true\s*&& \(([^;]+)\);/,
+      'const paymentLike = tx => $1;'
     );
     return module._compile(mutated, filename);
   };
@@ -92,6 +101,32 @@ async function provePayDownCardShopRefund() {
   assert.equal(paydownUngroupedRefund.estimateBasis, 'card-coverage-rows-unconfirmed',
     'ungrouped refund: both destination and credit purpose stay unconfirmed');
 
+  const standalonePaydownParent = await read('manual', [
+    DEBIT,
+    { id: 774006, key: 'manual', cents: -CENTS, payee: 'PAYMENT RECEIVED', label: 'Credit Card Payment',
+      raw: { is_group_parent: true } },
+  ]);
+  assert.deepEqual(standalonePaydownParent.view.coverageIssues, [],
+    'standalone paydown group parent: no unexpected-activity withhold');
+  assert.equal(standalonePaydownParent.creditPaid, 0, 'standalone paydown group parent: Credit paid is 0');
+  assert.equal(standalonePaydownParent.namedPaymentTerm, 0,
+    'standalone paydown group parent: must not assign unrelated Bills cash to manualCardPaymentBeyondMinimum');
+  assert.equal(standalonePaydownParent.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'standalone paydown group parent: unconfirmed destination and credit purpose stay intact');
+
+  const standaloneSpendingParent = await read('card', [
+    DEBIT,
+    { id: 774007, key: 'card', cents: -CENTS, payee: 'PAYMENT RECEIVED', label: 'Credit Card Payment',
+      raw: { is_group_parent: true } },
+  ]);
+  assert.deepEqual(standaloneSpendingParent.view.coverageIssues, [],
+    'standalone spending group parent: coverage ready');
+  assert.equal(standaloneSpendingParent.creditPaid, 0, 'standalone spending group parent: Credit paid is 0');
+  assert.equal(standaloneSpendingParent.namedPaymentTerm, 0,
+    'standalone spending group parent: manualCardPaymentBeyondMinimum is 0');
+  assert.equal(standaloneSpendingParent.estimateBasis, 'card-coverage-rows-unconfirmed',
+    'standalone spending group parent: unconfirmed destination and credit purpose stay intact');
+
   const realReceipt = await read('manual', [
     DEBIT,
     { id: 774005, key: 'manual', cents: -CENTS, payee: 'PAYMENT RECEIVED', label: 'Payment, Transfer',
@@ -104,12 +139,14 @@ async function provePayDownCardShopRefund() {
 }
 
 async function provePayDownCardShopRefundMutationCaught() {
-  const child = spawnSync(process.execPath, [__filename, '--mutated'], { encoding: 'utf8', timeout: 120000 });
-  assert.equal(child.status, 0, 'the mutant must be caught: ' + child.stdout + child.stderr);
-  assert.match(child.stdout, /MUTANT CAUGHT/);
+  for (const flag of ['--mutated', '--mutated-payment-like']) {
+    const child = spawnSync(process.execPath, [__filename, flag], { encoding: 'utf8', timeout: 120000 });
+    assert.equal(child.status, 0, `the mutant (${flag}) must be caught: ` + child.stdout + child.stderr);
+    assert.match(child.stdout, /MUTANT CAUGHT/);
+  }
 }
 
-if (process.argv[2] === '--mutated' && require.main === module) {
+if ((process.argv[2] === '--mutated' || process.argv[2] === '--mutated-payment-like') && require.main === module) {
   provePayDownCardShopRefund().then(
     () => { console.log('MUTANT SURVIVED'); process.exit(1); },
     error => { console.log('MUTANT CAUGHT: ' + String(error.message).split('\n')[0]); process.exit(0); });
