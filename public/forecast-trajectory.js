@@ -1015,21 +1015,29 @@
     };
   }
 
-  // The one withheld card coverage that does not withhold the trajectory (Dale, #821; OD-045): a single unresolved
-  // pending/posted twin on a card whose posted balance is the dated opening's own, so its last known pending is
-  // carried (scripts/live-plan.js carriedPendingDate sets pendingCarriedAsOf). The twin keeps the card coverage
-  // withheld, but the walk already keeps the card's consumer reading unknown on every mark. It holds exactly when
-  // the coverage's whole issue list is the one twin's two replacement-ambiguous rows (any other problem adds an
-  // issue, and a second pair makes four), the card minimums are known, and exactly one card is carried and none
-  // other has unknown pending. Nothing else is exempt, and the trajectory keeps the tags the walk gives it.
+  // The one withheld card coverage that does not withhold the trajectory (owner decision on #821): a single
+  // unmatched pending/posted PURCHASE twin on one card, with nothing posted since the dated opening, so the card's
+  // last known pending is carried (scripts/live-plan.js carriedPendingDate sets pendingCarriedAsOf). The walk already
+  // keeps that card's consumer reading unknown on every mark. The twin is verified structurally by the card-coverage
+  // authority, never inferred from issue codes: coverage names it (purchaseTwinHeld) only when its two
+  // withheld rows are one same-card, positive, household-spending pendingPostedDuplicate purchase pair with
+  // no payment, refund or credit leg anywhere in the ambiguity, and nothing else is withheld. Beside that, the
+  // card minimums are known, the twin's card is the one carried card and the only one whose pending is unknown,
+  // and the live overlay moved no card's posted balance since the opening. Anything else keeps the trajectory
+  // withheld, and the exempt trajectory keeps the tags the walk gives it.
   function carriedSingleTwinHold(plan, day, coverage, debts, opts) {
     const issues = coverage && coverage.issues;
-    if (!Array.isArray(issues) || issues.length !== 2
+    const cardId = coverage && coverage.purchaseTwinHeld && coverage.purchaseTwinHeld.cardId;
+    if (!cardId || !Array.isArray(issues) || issues.length !== 2
       || !issues.every(row => row && row.code === 'coverage-replacement-ambiguous')) return false;
     if (cardMinimumState(plan, day, opts).status === 'unavailable') return false;
+    const live = opts && opts.cardLiveOverlay;
+    if (!live || live.applied !== true || !Array.isArray(live.overlays)
+      || live.overlays.some(row => row && String(row.locator).startsWith('debts:') && row.field === 'balance')) return false;
     const unknown = (Array.isArray(debts) ? debts : []).filter(row => row && (row.pendingUnknown === true || row.unknownPending === true));
-    return unknown.length === 1 && unknown[0].pendingUnknown === true && !!financialDate(unknown[0].pendingCarriedAsOf)
-      && financialDate(unknown[0].pendingCarriedAsOf) <= day;
+    const carried = unknown.length === 1 ? unknown[0] : null;
+    const carriedOn = carried && financialDate(carried.pendingCarriedAsOf);
+    return !!carried && carried.id === cardId && carried.pendingUnknown === true && !!carriedOn && carriedOn <= day;
   }
 
   // Read-only baseline cash+debt trajectory over the incumbent
