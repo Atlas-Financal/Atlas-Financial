@@ -2091,12 +2091,18 @@ function householdBudgetMetric(label, amount, opts) {
     // keeps that pending row visible with a possible-duplicate mark: it may
     // be a second real purchase. It does not infer identity from merchant,
     // date, or amount.
+    const rowName = (tx, fallback = '') => {
+      const displayed = typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
+      const original = typeof tx.originalMerchant === 'string' ? tx.originalMerchant.trim() : '';
+      const payee = displayed || original;
+      // Savings and other evidence lists keep their published item names.
+      const payeeRaw = opts.categoryPayee || typeof DisplayName === 'undefined' ? payee : DisplayName.displayName(tx, payee);
+      return payeeRaw || fallback;
+    };
     const txs = recon.filter(Boolean).slice().sort((a, b) => {
       const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
       if (dateCmp) return dateCmp;
-      const aLabel = (typeof DisplayName !== 'undefined' ? DisplayName.displayName(a, a.displayedPayee || a.originalMerchant || '') : (a.displayedPayee || a.originalMerchant || ''));
-      const bLabel = (typeof DisplayName !== 'undefined' ? DisplayName.displayName(b, b.displayedPayee || b.originalMerchant || '') : (b.displayedPayee || b.originalMerchant || ''));
-      const labelCmp = aLabel.localeCompare(bLabel);
+      const labelCmp = rowName(a).localeCompare(rowName(b));
       if (labelCmp) return labelCmp;
       const amtCmp = (Number(a.amount) || 0) - (Number(b.amount) || 0);
       if (amtCmp) return amtCmp;
@@ -2106,12 +2112,9 @@ function householdBudgetMetric(label, amount, opts) {
       return `<div class="${cls}"><dt>${label}</dt><dd>${value}</dd></div>`;
     }
     const lines = txs.map(tx => {
-      const displayed = String(tx.displayedPayee || '').trim();
-      const original = String(tx.originalMerchant || '').trim();
-      // A purchase marked with an "item:" note is shown by that item alone
-      // (DisplayName, display only); the payee is not shown beside it.
-      const payeeRaw = (typeof DisplayName !== 'undefined' ? DisplayName.displayName(tx, displayed || original) : (displayed || original))
-        || (typeof tx.bankDescription === 'string' && tx.bankDescription.trim() ? 'Bank description: ' + tx.bankDescription.trim() : 'Merchant unavailable');
+      const unknownName = opts.categoryPayee ? '—' : 'Merchant unavailable';
+      const payeeRaw = rowName(tx, typeof tx.bankDescription === 'string' && tx.bankDescription.trim()
+        ? 'Bank description: ' + tx.bankDescription.trim() : unknownName);
       const pending = tx.pending === true
         ? '<span class="household-budget-tx-pending">Pending</span>'
         : '';
@@ -2238,7 +2241,7 @@ function householdBudgetCategoryHtml(row, opts = {}) {
     else metrics.push(householdBudgetMetric('Planned', row.planned));
   }
   if (row.spent != null || recon.length || datedOtherPlan) {
-    metrics.push(householdBudgetMetric('Spent', row.spent, { recon, id: row.id, unavailableText: datedOtherPlan ? 'Unavailable' : null }));
+    metrics.push(householdBudgetMetric('Spent', row.spent, { recon, id: row.id, categoryPayee: true, unavailableText: datedOtherPlan ? 'Unavailable' : null }));
   }
   // A row Forecast withholds (remainingTrust 'unavailable', T3 bug hunt 2) keeps its Remaining line, reading Unavailable.
   if ((!other || datedOtherPlan) && !historicalPlanUnknown && (row.remaining != null || datedOtherPlan || row.remainingTrust === 'unavailable')) {
