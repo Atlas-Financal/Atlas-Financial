@@ -59,7 +59,7 @@ const P = vm.runInNewContext(`${source}\n({ liveOperatingPlanUnavailable, liveOp
 // builder, which passes this exact effective verdict to recommend.
 const CALLER_BUILDER = /operatingPlan: overlay && \(liveOperatingPlanUnavailable\(null, overlay\)\s*\? 'unavailable' : overlay\.operatingPlan\),/;
 const CALLER = { test: src => /Forecast\.recommend\(plan, asOf, Forecast\.budgetRecommendInputs\(d,/.test(src)
-  && CALLER_BUILDER.test(readForecastSource()) };
+  && CALLER_BUILDER.test(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'forecast-budget-inputs.js'), 'utf8')) };
 P.effectiveLiveOperatingPlan = o => o && (P.liveOperatingPlanUnavailable(null, o) ? 'unavailable' : o.operatingPlan);
 
 // Synthetic fail-closed overlay, as served by a cold process whose first

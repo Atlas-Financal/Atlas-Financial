@@ -272,14 +272,15 @@ function monthFingerprint(row) {
 
 console.log('=== 1. Forecast is the sole calculator; pay-period helper is not exported ===');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = sourceText(readForecastSource());
+  const { readForecastWithTrajectory, readForecastTrajectoryFunction } = require('./lib/engine-source');
+  const src = sourceText(readForecastWithTrajectory());
   const spanFn = src.slice(
     src.indexOf('function seaspanPayPeriodsIntersecting('),
     src.indexOf('function trajectoryUnavailable('));
-  const pictureFn = src.slice(
-    src.indexOf('function baselineTrajectorySpanPicture('),
-    src.indexOf('function baselineTrajectory('));
+  // The span picture ends at the next top-level declaration (baselineTrajectory moved to its own module, A3 step 6e).
+  const pictureStart = src.indexOf('function baselineTrajectorySpanPicture(');
+  const pictureFn = src.slice(pictureStart, pictureStart + 1 + src.slice(pictureStart + 1).search(/\n  (?:function|const) /));
+  const trajectoryFn = sourceText(readForecastTrajectoryFunction('baselineTrajectory'));
   ok(/function seaspanPayPeriodsIntersecting\(/.test(src)
     && /function baselineTrajectorySpanPicture\(/.test(src),
     'pay-period series lives inside public/forecast.js');
@@ -292,12 +293,10 @@ console.log('=== 1. Forecast is the sole calculator; pay-period helper is not ex
   ok(!/calendarMonthsIntersecting/.test(spanFn),
     'pay-period spans are not calendar-month windows');
   ok(/baselineTrajectorySpanPicture\(/.test(
-    src.slice(src.indexOf('function baselineTrajectory('),
-      src.indexOf('function liveOperatingPlanUnavailable('))),
+    trajectoryFn),
     'baselineTrajectory composes the shared span picture for months and pay periods');
   ok(/prepareBaselineTrajectoryWalk\(/.test(
-    src.slice(src.indexOf('function baselineTrajectory('),
-      src.indexOf('function liveOperatingPlanUnavailable('))),
+    trajectoryFn),
     'pay-period series uses the same prepareBaselineTrajectoryWalk as months');
   ok(!/recommend\(/.test(pictureFn) && !/paydayAllocation\(/.test(pictureFn)
     && !/nextDollar/.test(pictureFn),

@@ -6,7 +6,7 @@
  * closing brace, or an LF-only boundary against CRLF still fails. What must
  * not fail is the same logical source represented as LF versus CRLF.
  */
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastEngineSource } = require('./lib/engine-source');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -88,7 +88,7 @@ ok(idsFrom(fenceCrlf) == null,
   'the pre-B88 `\\n` fence opener misses CRLF');
 
 console.log('\n=== live forecast.js, both encodings ===');
-const live = readForecastSource();
+const live = readForecastEngineSource();
 const liveLf = sourceText(live);
 const liveCrlf = liveLf.replace(/\n/g, '\r\n');
 const liveIds = missionIds(liveLf);

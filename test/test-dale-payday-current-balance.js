@@ -143,8 +143,8 @@ function vancouverDate(instant) {
 
 const composer = loadComposer();
 const planSrc = read('public/plan.js');
-const { readForecastSource } = require('./lib/engine-source');
-const forecastSrc = sourceText(readForecastSource());
+const { readForecastEngineSource } = require('./lib/engine-source');
+const forecastSrc = sourceText(readForecastEngineSource());
 
 console.log('=== 1. Identity stays canonical chequing-a ===');
 {

@@ -11,7 +11,7 @@
 // textually disabled (the incumbent once-per-probe behaviour), evaluated in
 // its own module instance. Counts come from counters injected into a private
 // copy of the source; public/forecast.js exposes no test hook.
-const { readForecastSource } = require('./lib/engine-source');
+const { readForecastSource, readForecastRecommendSource } = require('./lib/engine-source');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -19,6 +19,8 @@ const { sourceText } = require('./test-source-text');
 
 const SRC_PATH = path.join(__dirname, '..', 'public', 'forecast.js');
 const SOURCE = sourceText(readForecastSource(SRC_PATH));
+// A3 step 6c: the search and its coverage-failure constants live in the recommend module; its text is mutated on its own.
+const RECOMMEND_SOURCE = sourceText(readForecastRecommendSource());
 const INPUTS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'cardcov-probe-inputs.json'), 'utf8'));
 const clone = v => structuredClone(v);
 // A confirmed synthetic commitment 20 days out makes paydayAllocation's cent
@@ -46,11 +48,12 @@ function load({ reuse, recommendationReuse = reuse, searchMissingCoverage = fals
   let src = SOURCE
     .replace(ANCHOR_COVERAGE, ANCHOR_COVERAGE + '\n    __counts.cardCoverageState++;')
     .replace(ANCHOR_SIM, ANCHOR_SIM + '\n    __counts.simulateModel++;');
+  let recommendSrc = RECOMMEND_SOURCE;
   if (searchMissingCoverage) {
     for (const name of ['coverageUnavailable', 'fixedCoverageFailure']) {
       const prefix = 'const ' + name + ' = ';
-      once(SOURCE, prefix);
-      src = src.replace(prefix, prefix + 'false && ');
+      once(RECOMMEND_SOURCE, prefix);
+      recommendSrc = recommendSrc.replace(prefix, prefix + 'false && ');
     }
   }
   const hasReuse = SOURCE.includes(REUSE_SWITCH);
@@ -63,7 +66,12 @@ function load({ reuse, recommendationReuse = reuse, searchMissingCoverage = fals
   }
   const counts = { cardCoverageState: 0, simulateModel: 0 };
   const mod = { exports: {} };
-  const req = id => require(path.join(path.dirname(SRC_PATH), id));
+  const shipped = id => require(path.join(path.dirname(SRC_PATH), id));
+  // The recommend module is compiled from its (possibly mutated) text and handed to forecast.js through its require.
+  const recommendMod = { exports: {} };
+  // eslint-disable-next-line no-new-func
+  new Function('module', 'exports', 'require', '__counts', recommendSrc)(recommendMod, recommendMod.exports, shipped, counts);
+  const req = id => id === './forecast-recommend' ? recommendMod.exports : shipped(id);
   // eslint-disable-next-line no-new-func
   new Function('module', 'exports', 'require', '__counts', src)(mod, mod.exports, req, counts);
   return { F: mod.exports, counts, hasReuse };

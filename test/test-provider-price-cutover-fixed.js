@@ -91,6 +91,13 @@ check('completed payments at the old price', payments, { amounts: [70, 70, 70, 7
 check('plain bill at its plan price', payments, { from: null, fixed: true });
 check('plain bill at another price', payments, { from: null, amounts: [93, 93, 93, 93, 93], fixed: false });
 
+check('three different posting days for one plain bill occurrence cannot establish a fixed price',
+  ['2026-09-04', '2026-09-05', '2026-09-06'], { from: null, fixed: false });
+check('a plain bill payment halfway between two due dates cannot establish a fixed price',
+  ['2026-06-20', '2026-08-05', '2026-09-05'], { from: null, fixed: false });
+check('three distinct completed plain bill occurrences qualify even when posting days shift',
+  ['2026-07-04', '2026-08-06', '2026-09-05'], { from: null, fixed: true });
+
 test('a cutover without its earlier price stays withheld', () => {
   const input = observationInput(payments);
   const result = Live.fromObservation(input);
