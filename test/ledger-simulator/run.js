@@ -32,7 +32,8 @@ const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
 const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
-const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup'].includes(cause));
+const { sharedShoppingControl } = require('./shared-shopping');
+const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup', 'shopping'].includes(cause));
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -142,6 +143,7 @@ async function run(opts) {
   };
   result.controls = await workedControls();
   if (modes === 'controls') return result;
+  result.controls.sharedShopping = [];
   result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
   result.controls.unprovedTopups = [];
   if (modes === 'campaign')
@@ -159,7 +161,9 @@ async function run(opts) {
       const day = name === 'equal-card' ? 5 : 3;
       const { context: c, view } = await fixedPanel(seed, name, day, (await base(day)).view);
       const out = inspect({ ...c, view });
-      if (name === 'line-payment') {
+      if (name === 'shopping') {
+        result.controls.sharedShopping.push(sharedShoppingControl(c, view));
+      } else if (name === 'line-payment') {
         result.controls.linePayment.current.push(linePaymentControl(c, view));
       } else if (cause === 'topup') {
         result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
@@ -397,6 +401,8 @@ async function replayReport(file) {
   assert.equal(saved.schema, 2, 'schema 2 history-bound report required');
   const { reportId, ...contents } = saved;
   assert.equal(reportId, digest(contents), 'report identity mismatch');
+  assert.ok(Array.isArray(saved.controls?.sharedShopping),
+    'Missing shared Shopping controls. Replay reports that predate this expectation at their original revision.');
   assert.ok(Array.isArray(saved.controls?.unprovedTopups),
     'Missing unproved transfer controls. Replay reports that predate these controls at their original revision.');
   const linePayment = saved.controls.linePayment;
@@ -411,8 +417,11 @@ async function replayReport(file) {
   assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'controls need a seed');
   assert.deepEqual(linePayment.current.map((c) => c.seed), saved.seeds, 'missing line-payment control');
   const unprovedTopups = [];
+  const shopping = [];
   for (const seed of saved.seeds) {
     const baseline = (await replay(seed, 3, [])).view;
+    const shop = await fixedPanel(seed, 'shopping', 3, baseline);
+    shopping.push(sharedShoppingControl(shop.context, shop.view));
     const payment = await fixedPanel(seed, 'line-payment', 3, baseline);
     assert.deepEqual(linePayment.current.find((c) => c.seed === seed),
       linePaymentControl(payment.context, payment.view), 'line-payment control mismatch');
@@ -425,6 +434,8 @@ async function replayReport(file) {
   }
   assert.deepEqual(saved.controls.unprovedTopups, unprovedTopups, 'unproved transfer control mismatch');
   verified += unprovedTopups.length;
+  assert.deepEqual(saved.controls.sharedShopping, shopping, 'shared Shopping control mismatch');
+  verified += shopping.length;
   for (const group of [...saved.consensus, ...saved.additional])
     for (const proof of group.witnesses) {
       const events = proof.operations.flatMap((op) =>
