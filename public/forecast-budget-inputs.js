@@ -50,6 +50,8 @@
       // Only what the card publication reads of the overlay (its applied flag and per-account overlays).
       cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays } : null,
       ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
+      ...(overlay?.applied === true && !overlay.retainedRefresh && overlay.savingsItemOpenings
+        ? { savingsItemOpenings: overlay.savingsItemOpenings } : {}),
       operatingPlan: overlay && (liveOperatingPlanUnavailable(null, overlay)
         ? 'unavailable' : overlay.operatingPlan),
       observedCash: overlay && overlay.observedCash,

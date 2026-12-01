@@ -3,8 +3,12 @@
 // Read the current pay period from an invented ledger, through the real
 // observer, Stack boot, Classic panel, and assistant projection. Reconcile
 // each fact against hand arithmetic, not against the first renderer.
-// BAD/Stack deficit are comparable only in this world: the minimum is the
-// whole Credit deduction, with no manual excess or other distinct terms.
+// BAD/Stack deficit are comparable only in this world: the Credit deduction is
+// one card's, with no manual excess or other distinct terms. Two readings of it:
+// with the card's purchases counted above, the deduction is bounded (desk ruling
+// (E): the card needs max(minimum, purchases), and the held purchase already
+// covers it, so counting the minimum too would deduct it twice); with the
+// purchases unconfirmed, the minimum is the whole deduction (the fallback).
 // Bills close is a different account stock; it is NEVER equated to deficit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -39,11 +43,15 @@ function inventedWorld() {
   }
 }
 
-function expected(paid, held = 0) {
+function expected(paid, held = 0, bounded = true) {
   // Posted payer debit and issuer receipt are one transfer, not two payments.
   const remaining = MINIMUM - paid;
   const billsNow = BILLS_OPENING - paid - held;
-  return { paid, remaining, billsNow, held, deficit: INCOME - PURCHASE - MINIMUM - held,
+  // Bounded: the card needs max(minimum, purchases) and the held purchase
+  // already covers it, so only max(minimum, purchases) - purchases is deducted
+  // (0 here). Fallback (no card-side evidence): the whole minimum.
+  const deduction = bounded ? Math.max(MINIMUM, PURCHASE) - PURCHASE : MINIMUM;
+  return { paid, remaining, billsNow, held, deficit: INCOME - PURCHASE - deduction - held,
     billsClose: billsNow - remaining - PURCHASE, covered: remaining === 0 };
 }
 
@@ -196,7 +204,8 @@ function agree(record, e) {
     for (const key of fields) assert.equal(row[key], expected, scope + '.' + key);
   };
   all('deficit', e.deficit, deficit, ['page', 'panel', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
-  assert.equal(deficit.namedDeficit, true, 'deficit.namedDeficit');
+  // The row is named a deficit only while the figure is below zero; at 0 it reads as a surplus.
+  assert.equal(deficit.namedDeficit, e.deficit < 0, 'deficit.namedDeficit');
   all('deficit', e.held, deficit, ['heldByStack', 'heldByPanel']);
   all('minimum', MINIMUM, minimum, ['sheet', 'credit', 'bills', 'assistant']);
   all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
@@ -223,6 +232,10 @@ async function proveCrossSurfaceConsistency() {
   // The held posted outflow behind #1758 changes the deficit once and is
   // already absent from observed Bills cash, not a second remaining bill.
   agree(await observe(world, 2500, 5000), expected(2500, 5000));
+  // The fallback still applies where the card's movement is unconfirmed (no
+  // card-side receipt at all, so none of the purchases are counted above): the
+  // minimum is the whole deduction, and the same surfaces agree on it.
+  agree(await observe(world, 0), expected(0, 0, false));
 
   // Deliberately corrupt one observed read at a time. Always start from the
   // same good observation, so a failure can't be masked by an earlier one.
@@ -230,6 +243,7 @@ async function proveCrossSurfaceConsistency() {
     ['period', 'assistant', ['2026-10-02', '2026-10-15']],
     ['deficit', 'page', 2500],
     ['deficit', 'panel', -25],
+    ['deficit', 'published', -2500], // the fallback figure where the bound applies
     ['minimum', 'displayedCovered', true],
     ['paidBack', 'sheet', 3000],
     ['remaining', 'walk', 2000],
