@@ -172,9 +172,7 @@
     const labels = [];
     for (const r of item.alsoCounted) if (r && typeof r.countedInLabel === 'string' && !labels.includes(r.countedInLabel)) labels.push(r.countedInLabel);
     return labels.map(label => {
-      const list = transactionList(item.alsoCounted.filter(r => r && r.countedInLabel === label),
-        tx => (window.DisplayName ? window.DisplayName.displayName(tx, tx.displayedPayee || tx.originalMerchant || '')
-          : (tx.displayedPayee || tx.originalMerchant || '')));
+      const list = transactionList(item.alsoCounted.filter(r => r && r.countedInLabel === label), budgetPayee);
       return list ? '<h3 class="stack-sheet-txh">' + esc('Also counted in ' + label) + '</h3>' + list : '';
     }).join('');
   }
@@ -188,12 +186,14 @@
   // and amount as published. The category sheet uses the ledger payee, then the original bank text.
   function budgetTransactionsHtml(item, v) {
     if (!v || v.capturedClose || item.reconMatchesSpent !== true || item.withheldReason || item.projected === true) return '';
-    return transactionList(item.recon, tx => {
-      const payee = typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
-      const original = typeof tx.originalMerchant === 'string' ? tx.originalMerchant.trim() : '';
-      const description = typeof tx.bankDescription === 'string' ? tx.bankDescription.trim() : '';
-      return payee || original || (description ? 'Bank description: ' + description : '—');
-    });
+    return transactionList(item.recon, budgetPayee);
+  }
+
+  function budgetPayee(tx) {
+    const payee = typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
+    const original = typeof tx.originalMerchant === 'string' ? tx.originalMerchant.trim() : '';
+    const description = typeof tx.bankDescription === 'string' ? tx.bankDescription.trim() : '';
+    return payee || original || (description ? 'Bank description: ' + description : '—');
   }
 
   function transactionList(recon, name) {

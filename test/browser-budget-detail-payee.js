@@ -36,6 +36,24 @@ async function check(view, data) {
   }
 }
 
+async function checkShoppingDetail() {
+  const { shoppingData } = require('./ledger-simulator/shopping-row-ledger-category');
+  const { page, errors, close } = await openBudget(shoppingData(), { view: 'stack' });
+  try {
+    await page.locator('[data-stack-card="budget"] > summary').click();
+    await page.locator('[data-stack-sheet="budget:shopping"]:visible').click();
+    const sheet = page.locator('.stack-sheet');
+    assert.deepEqual(await sheet.locator('dl + ul li:visible').allInnerTexts(), ['Oct 12\nInvented shop one\n$31']);
+    const headings = sheet.getByRole('heading', { name: /^Also counted in / });
+    const linked = headings.locator('xpath=following-sibling::*[1]').locator('li:visible');
+    assert.equal(await headings.count(), 2);
+    assert.deepEqual((await linked.allInnerTexts()).sort(), ['Oct 12\nInvented shop two\n$29', 'Oct 13\nInvented shop three\n$11']);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+}
+
 async function main() {
   assert.equal(fixture.invented, true);
   const data = structuredClone(fixture.data);
@@ -50,6 +68,7 @@ async function main() {
   const classic = await check('classic', data);
   const stack = await check('stack', data);
   assert.deepEqual({ classic, stack }, { classic: expected, stack: expected });
+  await checkShoppingDetail();
   console.log('PASS Budget names, dates, amounts and Credit receipts in Classic and Stack');
 }
 
