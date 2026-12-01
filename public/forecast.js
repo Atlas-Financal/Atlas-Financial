@@ -13035,7 +13035,8 @@
         ...(Object.hasOwn(terms, 'earlierCardPurchaseReserve') ? [terms.earlierCardPurchaseReserve] : []),
         ...(Object.hasOwn(terms, 'savingsItemSpending') ? [terms.savingsItemSpending] : []),
         ...(Object.hasOwn(terms, 'heldOutflowSpending') ? [terms.heldOutflowSpending] : []),
-        ...(Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') ? [terms.manualCardPaymentBeyondMinimum] : [])]
+        ...(Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') ? [terms.manualCardPaymentBeyondMinimum] : []),
+        ...(Object.hasOwn(terms, 'cardRepaymentAdjustment') ? [terms.cardRepaymentAdjustment] : [])]
         .every(v => typeof v === 'number' && Number.isFinite(v));
     if (!known) {
       return { plannedPeriodClose: null, plannedPeriodCloseTrust: 'unknown', plannedPeriodCloseTerms: null,
@@ -13058,7 +13059,8 @@
         : 'opening-plus-income-minus-bills-budget-and-annual-savings')
           + (Object.hasOwn(terms, 'savingsItemSpending') ? '-and-savings-item-spending' : '')
           + (Object.hasOwn(terms, 'heldOutflowSpending') ? '-and-held-outflow-spending' : '')
-          + (Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') ? '-and-manual-card-payment-beyond-minimum' : ''),
+          + (Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') ? '-and-manual-card-payment-beyond-minimum' : '')
+          + (Object.hasOwn(terms, 'cardRepaymentAdjustment') ? '-and-card-repayment-adjustment' : ''),
         deficit: close < 0 },
       // Every estimate source carries its own reason; one never hides another.
       plannedPeriodCloseReason: [
@@ -15322,10 +15324,15 @@
       const earlierCardReserve = role === 'active' && !lookback && !planUnavailable && cardCoverage.status === 'ready'
         ? readyCloseCardReserveCents(plan, asOf, opts, cardCoverage,
           assignedBillRows.filter(row => billBelongsOnPaydayWaterfall(row, openingAsOf, openingSource)), itemSpend?.refs) : 0;
+      // #1829, desk ruling (E) (#1573): the close takes the same card term Balance After Deductions takes, from the one
+      // card-target publication (periodCardCredit), so a card minimum is never counted beside the purchases it repays.
+      // A card needs max(minimum, target) this period, not both: the bill load already holds the minimum and the hold the
+      // counted purchases, and cardRepaymentAdjustment = Credit − the minimums. A withheld adjustment withholds the close.
       const cashAfterHouseholdBudget = cashAfterBills != null && !annualSavingsUnknown && !annualSnapshotCarryUnknown
         && earlierCardReserve != null && itemSpend != null && heldSpend != null && beyondMinimum != null && budget.hold != null
+        && cardAdjustmentCents != null
         ? roundCent(cashAfterBills - budget.hold - annualSavingsNeed - earlierCardReserve / 100 - itemSpend.cents / 100
-          - heldSpend.cents / 100 - beyondMinimum.cents / 100) : null;
+          - heldSpend.cents / 100 - beyondMinimum.cents / 100 - cardAdjustmentCents / 100) : null;
       // PA-4a-2b option (b): under a card hold the active planned close and
       // its dependent carry consume ONE qualified result on the close's own
       // basis (the rows this close deducts, from its opening). Only a
@@ -15755,7 +15762,9 @@
           ...(itemSpend?.cents > 0 ? { savingsItemSpending: itemSpend.cents / 100 } : {}),
           ...(heldSpend?.cents > 0 ? { heldOutflowSpending: heldSpend.cents / 100 } : {}),
           ...(beyondMinimum?.cents > 0 ? { manualCardPaymentBeyondMinimum: beyondMinimum.cents / 100 } : {}),
-        }, [plannedTermsTrust, annualSavingsNeedTrust, plannedOpeningTrust, ...(lookback ? [] : [cardCoverageTrust(cardCoverage)])],
+          ...(cardAdjustmentCents ? { cardRepaymentAdjustment: cardAdjustmentCents / 100 } : {}),
+        }, [plannedTermsTrust, annualSavingsNeedTrust, plannedOpeningTrust, ...(lookback ? [] : [cardCoverageTrust(cardCoverage)]),
+          ...(cardAdjusts ? [cardCredit.remainderTrust] : [])],
         lookback || cardCoverage.status !== 'unavailable' ? 'none'
           : activeCardClose ? (activeCardClose.status === 'qualified' ? 'match'
             : activeCardClose.status === 'hard' ? 'hard' : 'unqualified')
