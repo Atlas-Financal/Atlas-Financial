@@ -1865,14 +1865,14 @@ function fixturePathsFromEnv(env) {
 }
 
 function observeForOverlay(canonical, payload, accountMap, onCoverageDiagnostic, priorPostedBillReceipts, provedPayerReceipts,
-  identity = loadIdentity()) {
+  identity = loadIdentity(), pendingListAcquiredAt) {
   return O.observe({ ...observeInput({
     data: canonical,
     payload,
     accountMap,
     identity,
     priorPostedBillReceipts,
-  }), onCoverageDiagnostic,
+  }), onCoverageDiagnostic, pendingListAcquiredAt,
     // Explicit server list only. A field on the provider payload is not proof.
     ...(provedPayerReceipts !== undefined ? { provedPayerReceipts } : {}) });
 }
@@ -2089,7 +2089,7 @@ function sourceWindowCoversEvidenceAndRequest(payload, evidenceDay, requestDay) 
 // Shared by the display-only dated view (OD-2) and the previous-day current
 // view (OD-068), so both read the same observer, overlay and Forecast.
 function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
-  { identity, paydayViewAsOf, operatingEvaluation } = {}) {
+  { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt } = {}) {
   const dated = { ...payload, fetchedAt: evidence.instant,
     // Rows dated after the evidence day did not exist as of that day.
     transactions: (Array.isArray(payload.transactions) ? payload.transactions : [])
@@ -2100,7 +2100,8 @@ function evidenceDayEvaluation(canonical, payload, accountMap, report, provedPay
       ? payload.transactionWindow.endDate : evidence.day } };
   // The prior proved posted bill receipts follow the evaluation, so a bill paid before the balance and renamed
   // since stays paid (the same continuity the full-day read has); never dropped for the dated read.
-  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts, identity);
+  const datedReport = observeForOverlay(canonical, dated, accountMap, undefined, postedBillReceipts, provedPayerReceipts,
+    identity, pendingListAcquiredAt);
   // #1843: the caller's one-operation evaluation when it has one, so the source-replay check of the same previous-day
   // reading reuses Forecast's answer for an identical input (the evaluation compares the complete input and asks Forecast
   // again on any difference) instead of computing the whole plan a second time.
@@ -2184,7 +2185,7 @@ function previousDayCurrentView(canonical, payload, accountMap, report, evidence
   const paydayViewAsOf = forBudget && Forecast.spendingCycle(canonical.plan, requestDay)?.start === requestDay
     ? requestDay : undefined;
   const evaluated = evidenceDayEvaluation(canonical, payload, accountMap, report, provedPayerReceipts, evidence, postedBillReceipts,
-    { identity, paydayViewAsOf, operatingEvaluation });
+    { identity, paydayViewAsOf, operatingEvaluation, pendingListAcquiredAt: payload.fetchedAt });
   if (!evaluated || !ObservationMemory.completeTransactionCohort(evaluated.data)) return null;
   return evaluated;
 }

@@ -1,7 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
+const path = require('node:path');
 const H = require('../acceptance/harness');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
@@ -27,8 +29,9 @@ const activeAuthorization = { plaid_metadata: { transaction_id: 'invented-active
 
 const scenarios = [
   { name: 'stale pending copy', dated: [pending, posted], open: [], spent: 100, entries: [[100, false]],
-    replay: true, served: true, stack: true },
-  { name: 'pending still present', dated: [pending, posted], open: [pending], spent: 200, entries: [[100, true], [100, false]], served: true },
+    replay: true, served: true, stack: true, previousDay: true },
+  { name: 'pending still present', dated: [pending, posted], open: [pending], spent: 200, entries: [[100, true], [100, false]],
+    served: true, previousDay: true },
   { name: 'provider row cannot assert absence', dated: [{ ...pending, atlasPendingAbsentAt: '2026-10-14T18:00:00.000Z' }, posted],
     open: [pending], spent: 200, entries: [[100, true], [100, false]] },
   { name: 'native authorization still present under another row id',
@@ -90,7 +93,7 @@ function world(dated) {
 // Keep the two source query responses independent. The dated response may
 // still carry a superseded copy, while the unbounded response lists only live
 // pending rows. All HTTP requests stay on this invented loopback fixture.
-async function acquire(w, livePending, pendingHasMore = false) {
+async function acquire(w, livePending, pendingHasMore = false, acquiredAt) {
   const input = H.rawPayload(w);
   const endpoints = {
     '/v2/me': { account_id: 700001 },
@@ -128,7 +131,7 @@ async function acquire(w, livePending, pendingHasMore = false) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
-    const payload = await Observer.fetchLunchMoneyLive('invented-fixture', input.fetchedAt, 45, {
+    const payload = await Observer.fetchLunchMoneyLive('invented-fixture', acquiredAt ?? input.fetchedAt, 45, {
       env: { [Observer.API_BASE_ENV]: 'http://127.0.0.1:' + server.address().port + '/v2' },
       maxPages: 1,
     });
@@ -143,11 +146,36 @@ function observe(w, payload) {
   const { data } = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload,
     accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
   assert.equal(data.liveOverlay.applied, true);
+  return publishedFigures(data);
+}
+
+function publishedFigures(data) {
   const asOf = F.budgetAsOf(data);
   const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
   const period = advice.payPeriodViews.find(row => row.role === 'active');
   const goal = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice }).rows.find(row => row.key === 'commitment:' + goalId);
   return { data, period, cost: goal.commitmentCost };
+}
+
+async function proveOlderDatedView(w) {
+  const { payload } = await acquire(w, [], false, '2026-10-16T18:00:00.000Z');
+  const identity = path.join(H.ROOT, 'docs', 'connectivity', 'transaction-identity.json');
+  const read = fs.readFileSync;
+  fs.readFileSync = (file, ...args) => typeof file === 'string' && path.resolve(file) === identity
+    ? JSON.stringify(H.identityOf(w)) : read.call(fs, file, ...args);
+  try {
+    let observation;
+    const data = await Live.applyForServer(H.canonicalOf(w, H.planOf(w)), {
+      ATLAS_LIVE_OVERLAY: 'live',
+      ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...H.accountMapOf(w), scope: 'live' }),
+    }, { evidence: { schema: ObservationMemory.SCHEMA, payload: ObservationMemory.sourceInputs(payload) },
+      onObservation: row => { observation = row; } });
+    assert.deepEqual([observation.qualified, observation.evidenceDayView, data.meta.asOf],
+      [false, true, '2026-10-14'], 'the two-day-old reading is a historical view');
+    const tally = publishedFigures(data).cost.taggedSpend;
+    assert.deepEqual([tally.status, tally.amount, tally.recon.map(row => row.pending)],
+      ['known', 200, [true, false]], 'the Oct 16 list cannot retire an authorization in the historical Oct 14 view');
+  } finally { fs.readFileSync = read; }
 }
 
 function assertFigures(result, scenario) {
@@ -202,6 +230,15 @@ async function proveSavingsDatedPurchase({ served = false } = {}) {
       const differentReading = observe(w, { ...replay, fetchedAt: '2026-10-14T18:00:01.000Z' });
       assertFigures(differentReading, scenarios.find(item => item.name === 'pending still present'));
     }
+    if (scenario.previousDay) {
+      // The next day's read still has yesterday's balances and the same posted
+      // purchase. Only the provider's list can prove its old authorization gone.
+      const next = await acquire(w, scenario.open, false, '2026-10-15T18:00:00.000Z');
+      const replayed = observe(w, ObservationMemory.sourceInputs(next.payload));
+      assert.equal(replayed.data.meta.asOf, '2026-10-14', 'cash stays dated to the previous day');
+      assertFigures(replayed, { ...scenario, name: '#1867 previous-day ' + scenario.name });
+      if (served) await assertStack(replayed.data, scenario);
+    }
     if (!served || !scenario.served) continue;
     if (scenario.stack) await assertStack(result.data, scenario);
     const p = await H.openBudget(result.data);
@@ -225,6 +262,7 @@ async function proveSavingsDatedPurchase({ served = false } = {}) {
     } finally { await p.close(); }
   }
   const w = world([pending, posted]);
+  await proveOlderDatedView(w);
   const { payload } = await acquire(w, [], true);
   assert.ok(payload.transactions.every(row => !Object.hasOwn(row, 'atlasPendingAbsentAt')),
     'a truncated pending query supplies no proof of absence');
@@ -244,4 +282,4 @@ if (require.main === module) {
     .catch(error => { console.error(error); process.exit(1); });
 }
 
-module.exports = { proveSavingsDatedPurchase };
+module.exports = { proveSavingsDatedPurchase, world, acquire, observe, pending, posted };
