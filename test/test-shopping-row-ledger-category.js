@@ -32,13 +32,13 @@ const MUTANTS = {
     "{ alsoListedIn: PERSONAL_SHOPPING_ID });\n      }\n      if (owner === 'amanda')",
     "{});\n      }\n      if (owner === 'amanda')"],
   // An owner tag on a budgeted purchase stops counting toward the person (the incumbent: Groceries only).
-  'a tag on a budgeted purchase does not count toward the allowance': ['forecast.js',
-    "return { ...cls, alsoListedIn: tag === 'dale' ? 'dale-guilt-free' : 'amanda-guilt-free' };",
+  'a tag on a budgeted purchase does not count toward the allowance': ['forecast-ledger-reading.js',
+    "return tag ? { ...cls, alsoListedIn: tag === 'dale' ? DALE_GUILT_FREE_ID : AMANDA_GUILT_FREE_ID } : cls;",
     'return cls;'],
   // Groceries is never guilt-free (Dale, #821, 2026-12-01): a tag on a Groceries purchase counts it toward the person again.
-  'a Groceries purchase is listed in the guilt-free row': ['forecast.js',
-    "row !== SHOPPING_ROW_ID && row !== 'groceries' && CALENDAR",
-    'row !== SHOPPING_ROW_ID && CALENDAR'],
+  'a Groceries purchase is listed in the guilt-free row': ['forecast-ledger-reading.js',
+    "row === 'groceries' || ",
+    ''],
   // A row's Spent stops including what another row counts (the Shopping row reads zero, as Terra found).
   'the row Spent leaves out the purchases another row counts': ['forecast-period-waterfall.js',
     'spent: roundCent(ownSpent + alsoSpent), spentCountedElsewhere: alsoSpent',

@@ -7617,24 +7617,8 @@
       return { kind: 'hold-release', categoryId: null, householdSpending: false, atlasRow: null,
         reason: 'pending-hold-release', includeReason: 'pending-hold-release' };
     }
-    const cls = withMortgageDueNote(tx, plan, opts,
-      merchantLabelUnbudgetedResult(tx, classifyCurrentPeriodTransactionCore(tx, plan, opts)));
-    // Owner (Dale, 2026-11-30; #1760): the ledger's category decides the row, and an owner tag on the purchase also
-    // counts it toward that person's allowance. A tag never moves the purchase; it adds a second, listed fact.
-    if (cls && cls.kind === 'spend' && cls.householdSpending === true && cls.needsConfirmation !== true && !cls.alsoListedIn) {
-      // The ledger's own owner evidence: a tag or note naming exactly one of Dale and Amanda (the served packet carries
-      // it as ownerTag, the raw tags and notes being stripped). Unlike personalSpendOwner it reads no merchant rule and no account name.
-      const blob = tx && [tx.notes, tx.note, tx.tags, tx.tag].map(evidenceBlob).join(' ');
-      const dale = /\bdale\b/i.test(blob), amanda = /\bamanda\b/i.test(blob);
-      const row = cls.atlasRow || cls.categoryId;
-      const tag = tx && (tx.ownerTag === 'dale' || tx.ownerTag === 'amanda' ? tx.ownerTag
-        : dale && !amanda ? 'dale' : amanda && !dale ? 'amanda' : null);
-      // Owner decision (Dale, #821, 2026-12-01): Groceries is never a guilt-free purchase, whatever its tag or note.
-      if (tag && row && row !== SHOPPING_ROW_ID && row !== 'groceries' && CALENDAR_PERIOD_BUDGET_IDS.indexOf(row) >= 0
-          && row !== 'dale-guilt-free' && row !== 'amanda-guilt-free') {
-        return { ...cls, alsoListedIn: tag === 'dale' ? 'dale-guilt-free' : 'amanda-guilt-free' };
-      }
-    }
+    const cls = ownerAllowanceListing(tx, withMortgageDueNote(tx, plan, opts,
+      merchantLabelUnbudgetedResult(tx, classifyCurrentPeriodTransactionCore(tx, plan, opts))));
     if (cls && cls.householdSpending === true && tx && tx.accountRole === 'household-reserve'
         && Number(tx.amount) > 0) {
       // Atlas finding on 89fbdff: keep the core's warnings (cancelled-service
@@ -13660,7 +13644,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent,
+    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 
