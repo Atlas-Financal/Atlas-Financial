@@ -65,8 +65,25 @@
     const required = (!!policy && (!aggregate || !Array.isArray(policy.opening?.purchases)
       || policy.opening.purchases.length > 0))
       || packet.cardCoverageRequired === true || input.some(cardLike);
+    // Keep reference-keyed payment verdicts iterable as before. The same diagnostics
+    // carry a separate lookup for the minimum allocations owned by this reconciler.
+    const paymentAllocations = new Map(), issuerMinimumsByPeriod = new Map();
+    const issuerRows = opts.paymentDiagnostics && (plan.obligations || []).filter(row =>
+      row?.effect === 'payment' && Array.isArray(row.statementOccurrences)
+      && row.statementOccurrences.some(record => record?.paymentsReflectedThrough));
+    if (issuerRows?.length) {
+      paymentAllocations.issuerMinimumsFor = (account, start, end) => {
+        const rows = issuerMinimumsByPeriod.get(account + '@' + start);
+        if (rows !== undefined) return rows;
+        // A plan can have a statement without a usable coverage ledger. Distinguish
+        // this from an ordinary minimum, for which Credit reads gross payer progress.
+        if (issuerRows.some(row => row.debtId === account && obligationOccurrences(row, start, end)
+          .some(occ => occ.amount > 0 && statementPaymentsReflectedThrough(plan, row.id, occ.scheduledDate || occ.date)))) return null;
+        return undefined;
+      };
+    }
     if (!required) return { publication: { status: 'incumbent', reservedCash: 0,
-      purchases: [], active: [], payments: [], issues: [] }, annotations: new Map(), paymentAllocations: new Map() };
+      purchases: [], active: [], payments: [], issues: [] }, annotations: new Map(), paymentAllocations };
     const issues = [];
     const issue = (code, ref) => issues.push({ code, ...(ref ? { ref } : {}) });
     // Posted debits out of a household account whose destination card is
@@ -774,6 +791,13 @@
             paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
               refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
           }
+          // Credit consumes the same posted allocations as Bills when a statement already
+          // includes earlier payments. Keep the per-occurrence remainder for pending progress.
+          if (issuerRows?.length && minimums.some(minimum => minimum.reflectedThrough)) {
+            issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
+              cutoff: minimum.reflectedThrough || null, remaining: minimum.cents - minimum.covered
+            })));
+          }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
           const paymentIndex = new Map(payments.map((row, index) => [row.id, index]));
           for (const minimum of minimums) {
@@ -1292,7 +1316,7 @@
         conflict(group.refs, 'coverage-allocation-conflict');
       }
     }
-    const paymentAllocations = new Map();
+    if (publication.status !== 'ready') issuerMinimumsByPeriod.clear();
     const unconfirmed = reason => ({ status: 'unreconciled', kind: 'payment', reason,
       backfill: null, cardPayment: null, otherPurpose: null, purchases: [] });
     for (const [ref, link] of paymentLinks) {
