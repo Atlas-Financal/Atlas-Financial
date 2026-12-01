@@ -760,7 +760,7 @@ console.log('=== L5. ATLAS-067 tags: a /tags 404 fails the live fetch closed ===
     '  const classify = (r) => {',
     '    if (!r) return null;',
     '    const c = F.classifyCurrentPeriodTransaction(r, data.plan);',
-    '    return c ? { kind: c.kind, categoryId: c.categoryId, reason: c.reason || null } : null;',
+    '    return c ? { kind: c.kind, categoryId: c.categoryId, atlasRow: c.atlasRow || null, reason: c.reason || null } : null;',
     '  };',
     '  process.stdout.write(JSON.stringify({',
     "    outcome: 'resolved',",
@@ -802,8 +802,9 @@ console.log('=== L5. ATLAS-067 tags: a /tags 404 fails the live fetch closed ===
     'a bare-ID tag named Amanda assigns the personal owner when /tags answers',
     JSON.stringify(tags200.A));
   ok(tags200.classifyA && tags200.classifyA.kind === 'spend'
-    && tags200.classifyA.categoryId === 'amanda-guilt-free',
-    'the Amanda-tagged row classifies into her guilt-free bucket',
+    && tags200.classifyA.categoryId === 'shopping'
+    && tags200.classifyA.atlasRow === 'amanda-guilt-free',
+    'the Amanda-tagged Shopping row stays Shopping with her guilt-free allowance row (#1760)',
     JSON.stringify(tags200.classifyA));
   ok(tags200.O && tags200.O.fuelEvidence === true,
     'an object-embedded fuel tag name keeps its evidence without the index',

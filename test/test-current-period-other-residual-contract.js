@@ -186,9 +186,10 @@ console.log('\n=== 1–8 Amazon / ownership ===');
   const travel = amazonTravel();
   const travelCls = F.classifyCurrentPeriodTransaction(travel, plan);
   const travelFlags = F.classifyCurrentPeriodTransaction.derivedFlags(travel);
-  ok(travelCls.kind === 'spend' && travelCls.categoryId === 'amanda-guilt-free'
+  ok(travelCls.kind === 'spend' && travelCls.categoryId === 'shopping'
       // H1: an explicit Lunch Money Shopping label wins; the personal-shopping
       // owner evidence still names Amanda.
+      && travelCls.atlasRow === 'amanda-guilt-free'
       && travelCls.needsConfirmation !== true && travelCls.includeReason === 'owner-evidence-amanda'
       && travelFlags.amazonMerchant === true && travelFlags.personalOwner === 'amanda',
     '1. Amazon + Travel Visa → Amanda guilt-free',
@@ -236,25 +237,32 @@ console.log('\n=== 1–8 Amazon / ownership ===');
   const mbnaFlags = F.classifyCurrentPeriodTransaction.derivedFlags(mbna);
   const triangleFlags = F.classifyCurrentPeriodTransaction.derivedFlags(triangle);
 
-  ok(noTagCls.kind === 'spend' && noTagCls.categoryId === 'amanda-guilt-free'
+  ok(noTagCls.kind === 'spend' && noTagCls.categoryId === 'shopping'
+      && noTagCls.atlasRow === 'amanda-guilt-free'
       && noTagCls.needsConfirmation !== true,
     '4. Amazon + Travel Visa without an Amanda LM tag still follows the standing owner rule');
-  ok(daleCls.kind === 'spend' && daleCls.categoryId === 'amanda-guilt-free'
-      && daleCls.categoryId !== 'dale-guilt-free' && daleCls.needsConfirmation !== true,
+  ok(daleCls.kind === 'spend' && daleCls.categoryId === 'shopping'
+      && daleCls.atlasRow === 'amanda-guilt-free'
+      && daleCls.atlasRow !== 'dale-guilt-free' && daleCls.needsConfirmation !== true,
     '5. incidental Dale-style provider label does not override Amazon + Travel Visa',
     JSON.stringify(daleCls));
-  ok(mbnaCls.needsConfirmation === true && mbnaCls.categoryId !== 'amanda-guilt-free'
+  ok(mbnaCls.kind === 'spend' && mbnaCls.categoryId === 'shopping'
+      && mbnaCls.needsConfirmation !== true && mbnaCls.categoryId !== 'amanda-guilt-free'
       && mbnaFlags.amazonMerchant === true && mbnaFlags.personalOwner == null,
     '6. Amazon + MBNA does not automatically become Amanda',
     JSON.stringify({ mbnaCls, mbnaFlags }));
-  ok(triangleCls.needsConfirmation === true && triangleCls.categoryId !== 'amanda-guilt-free'
+  ok(triangleCls.kind === 'spend' && triangleCls.categoryId === 'shopping'
+      && triangleCls.needsConfirmation !== true && triangleCls.categoryId !== 'amanda-guilt-free'
       && triangleFlags.amazonMerchant === true,
     '7. Amazon + another card does not automatically become Amanda',
     JSON.stringify({ triangleCls, triangleFlags }));
-  ok(openaiCls.needsConfirmation === true && openaiCls.categoryId !== 'amanda-guilt-free'
-      && amazonianCls.needsConfirmation === true && amazonianCls.categoryId !== 'amanda-guilt-free',
+  ok(openaiCls.kind === 'spend' && openaiCls.categoryId === 'shopping'
+      && openaiCls.needsConfirmation !== true && openaiCls.categoryId !== 'amanda-guilt-free'
+      && amazonianCls.kind === 'spend' && amazonianCls.categoryId === 'shopping'
+      && amazonianCls.needsConfirmation !== true && amazonianCls.categoryId !== 'amanda-guilt-free',
     '8. unrelated software / Amazonia on Travel Visa do not become Amanda');
-  ok(primeCls.kind === 'spend' && primeCls.categoryId === 'amanda-guilt-free'
+  ok(primeCls.kind === 'spend' && primeCls.categoryId === 'shopping'
+      && primeCls.atlasRow === 'amanda-guilt-free'
       && primeCls.kind !== 'bill' && primeCls.needsConfirmation !== true,
     'Amazon Prime on Travel Visa is Amanda ownership, not a bill',
     JSON.stringify(primeCls));
@@ -317,7 +325,7 @@ console.log('\n=== 9–16 known rules beat Other ===');
     'tx-walmart': 'groceries',
     'tx-pitt': 'fuel',
     'tx-surrey': 'pets',
-    'tx-cursor': 'dale-guilt-free',
+    'tx-cursor': 'shopping',
   };
   for (const row of known) {
     const cls = F.classifyCurrentPeriodTransaction(row, plan, {
@@ -340,7 +348,8 @@ console.log('\n=== 9–16 known rules beat Other ===');
         JSON.stringify(cls));
     } else {
       ok(cls.kind === 'spend' && cls.categoryId === expect[row.id]
-          && cls.needsConfirmation !== true,
+          && cls.needsConfirmation !== true
+          && (row.id !== 'tx-cursor' || cls.atlasRow === 'dale-guilt-free'),
         row.id + ' classifies to ' + expect[row.id] + ', not Other',
         JSON.stringify(cls));
     }
@@ -573,7 +582,8 @@ console.log('\n=== sanitized live-overlay Amazon + Travel Visa ===');
     personalOwner: null,
   };
   const strippedCls = F.classifyCurrentPeriodTransaction(strippedNoText, plan);
-  ok(strippedCls.kind === 'spend' && strippedCls.categoryId === 'amanda-guilt-free'
+  ok(strippedCls.kind === 'spend' && strippedCls.categoryId === 'shopping'
+      && strippedCls.atlasRow === 'amanda-guilt-free'
       && strippedCls.includeReason === 'owner-evidence-amanda'
       && strippedCls.needsConfirmation !== true,
     'Forecast classifies stripped amazonMerchant + travelvisa as Amanda without raw merchant text',

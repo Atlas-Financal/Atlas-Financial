@@ -431,11 +431,13 @@ console.log('\n=== represented membership is not also guilt-free or Other ===');
       && memberCls.reason === 'represented-bill',
     'the settled membership charge is a represented bill, not spending',
     JSON.stringify(memberCls));
-  ok(shopCls.kind === 'spend' && shopCls.categoryId === 'amanda-guilt-free'
+  ok(shopCls.kind === 'spend' && shopCls.categoryId === 'shopping'
+      && shopCls.atlasRow === 'amanda-guilt-free'
       && shopCls.includeReason === 'owner-evidence-amanda' && shopCls.kind !== 'bill', // H1: Shopping label wins; owner evidence names Amanda
     'ordinary Amazon shopping on Travel Visa stays Amanda guilt-free',
     JSON.stringify(shopCls));
-  ok(otherCls.kind === 'spend' && otherCls.categoryId === 'amanda-guilt-free'
+  ok(otherCls.kind === 'spend' && otherCls.categoryId === 'shopping'
+      && otherCls.atlasRow === 'amanda-guilt-free'
       && otherCls.kind !== 'bill' && otherCls.includeReason === 'owner-evidence-amanda', // H1
     'the $24.63 Prime-like charge stays guilt-free shopping and does not settle',
     JSON.stringify(otherCls));

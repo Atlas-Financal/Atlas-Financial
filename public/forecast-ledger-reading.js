@@ -871,9 +871,21 @@
           reason: 'personal-excluded', includeReason: 'personal-excluded',
         };
       }
-      if (owner === 'dale') return spendResult(DALE_GUILT_FREE_ID, 'owner-evidence-dale');
-      if (owner === 'amanda') return spendResult(AMANDA_GUILT_FREE_ID, 'owner-evidence-amanda');
-      return confirmationResult('personal-unassigned', 'personal-unassigned');
+      // Dale #1760 (owner decision, #821 7291589235): both. The ledger
+      // category decides the budget row, and the owner tag also counts
+      // the purchase toward that person's guilt-free allowance. The
+      // category stays Shopping; the allowance row rides atlasRow, so
+      // the digest shows it in Shopping while the calendar budget keeps
+      // it in the guilt-free row.
+      if (owner === 'dale') {
+        return Object.assign(spendResult(PERSONAL_SHOPPING_ID, 'owner-evidence-dale'),
+          { atlasRow: DALE_GUILT_FREE_ID });
+      }
+      if (owner === 'amanda') {
+        return Object.assign(spendResult(PERSONAL_SHOPPING_ID, 'owner-evidence-amanda'),
+          { atlasRow: AMANDA_GUILT_FREE_ID });
+      }
+      return spendResult(PERSONAL_SHOPPING_ID, 'category:shopping');
     }
     if (matched && matched.id === DALE_GUILT_FREE_ID) {
       return spendResult(DALE_GUILT_FREE_ID, 'lunchmoney-category-dale');

@@ -245,7 +245,8 @@ console.log('\n=== A6. a "Dale" note on a linked row never makes it Dale spend =
     categoryLabel: 'Shopping', displayedPayee: 'SYNTHETIC STORE', originalMerchant: 'SYNTHETIC STORE',
     originalName: 'SYNTHETIC STORE', accountRole: 'household-cash', note: NOTE, notes: NOTE };
   const pc = cls(personal);
-  ok(pc.categoryId === 'dale-guilt-free' && pc.includeReason === 'owner-evidence-dale',
+  ok(pc.categoryId === 'shopping' && pc.atlasRow === 'dale-guilt-free'
+      && pc.includeReason === 'owner-evidence-dale',
     'contrast: the same note on an unlinked Shopping row is still Dale (owner attribution unchanged)', why(pc));
 }
 

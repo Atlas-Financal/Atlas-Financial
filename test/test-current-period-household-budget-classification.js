@@ -524,7 +524,13 @@ console.log('\n=== 3. Walmart is Groceries, never Other spending ===');
     accountRole: 'household-cash',
   }, plan);
   // H1 (lead decision 2026-11-07): the explicit Shopping label wins.
-  ok(walmartCa.needsConfirmation === true && walmartCa.reason === 'personal-unassigned',
+  // #1760: the label wins over the grocery-merchant rule, but the H1
+  // repair still holds the row: a confirmed grocery merchant labelled
+  // Shopping is visible in Other (held for confirmation), not Groceries
+  // and not silent Shopping spend.
+  ok(walmartCa.kind === 'unclassified'
+      && walmartCa.reason === 'lunchmoney-label-unbudgeted-merchant-row'
+      && walmartCa.needsConfirmation === true && walmartCa.householdSpending === true,
     'H1: the grocery merchant (no-space key) labelled Shopping follows its Lunch Money category');
   const packet = actualsPacket([tx, otherTx()]);
   const advice = recommend(packet);
@@ -560,7 +566,12 @@ console.log('\n=== 4. Meridian Farm is Groceries, not Dog food, not confirmation
     displayedPayee: 'MERIDIANFARM', originalMerchant: 'MERIDIANFARM',
     accountRole: 'household-cash',
   }, plan);
-  ok(truncated.needsConfirmation === true && truncated.reason === 'personal-unassigned',
+  // H1: as above — the truncated grocery-merchant key labelled Shopping
+  // follows its Lunch Money category; the H1 repair holds the row visible
+  // in Other rather than counting it as Groceries or silent Shopping spend.
+  ok(truncated.kind === 'unclassified'
+      && truncated.reason === 'lunchmoney-label-unbudgeted-merchant-row'
+      && truncated.needsConfirmation === true && truncated.householdSpending === true,
     'H1: a truncated grocery-merchant key labelled Shopping follows its Lunch Money category');
   const packet = actualsPacket([tx, otherTx()]);
   const advice = recommend(packet);
@@ -1024,15 +1035,17 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     JSON.stringify(feeCls));
 
   function failClosedAmazon(cls, flags, label) {
-    ok(cls.kind !== 'bill' && cls.reason === 'personal-unassigned'
-        && cls.needsConfirmation === true && cls.householdSpending === true
+    ok(cls.kind !== 'bill' && cls.kind === 'spend' && cls.categoryId === 'shopping'
+        && cls.includeReason === 'category:shopping'
+        && cls.needsConfirmation !== true && cls.householdSpending === true
         && cls.categoryId !== 'amanda-guilt-free' && cls.categoryId !== 'dale-guilt-free'
         && flags.personalOwner == null,
       label,
       JSON.stringify({ cls, personalOwner: flags.personalOwner }));
   }
   function amandaTravelAmazon(cls, flags, label) {
-    ok(cls.kind === 'spend' && cls.categoryId === 'amanda-guilt-free'
+    ok(cls.kind === 'spend' && cls.categoryId === 'shopping'
+        && cls.atlasRow === 'amanda-guilt-free'
         && cls.needsConfirmation !== true && cls.kind !== 'bill'
         && cls.includeReason === 'owner-evidence-amanda' // H1: Shopping label wins
         && flags.amazonMerchant === true && flags.personalOwner === 'amanda',
@@ -1086,14 +1099,15 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
   amandaTravelAmazon(travelCls, travelFlags,
     'Amazon shopping on Travel Visa is Amanda guilt-free without a per-tx Amanda tag');
   failClosedAmazon(mbnaCls, mbnaFlags,
-    'Amazon shopping on MBNA without owner evidence stays personal-unassigned');
+    'Amazon shopping on MBNA without owner evidence is Shopping spend, not Amanda guilt-free');
   failClosedAmazon(triangleCls, triangleFlags,
-    'AMZN shopping on Triangle without owner evidence stays personal-unassigned');
+    'AMZN shopping on Triangle without owner evidence is Shopping spend, not Amanda guilt-free');
   amandaTravelAmazon(primeTravelCls, primeTravelFlags,
     'Amazon Prime on Travel Visa is Amanda guilt-free, not a bill');
   failClosedAmazon(primeMbnaCls, primeMbnaFlags,
-    'Amazon Prime Video on MBNA is not a bill and stays personal-unassigned');
-  ok(amandaNoteCls.kind === 'spend' && amandaNoteCls.categoryId === 'amanda-guilt-free'
+    'Amazon Prime Video on MBNA is not a bill and is Shopping spend');
+  ok(amandaNoteCls.kind === 'spend' && amandaNoteCls.categoryId === 'shopping'
+      && amandaNoteCls.atlasRow === 'amanda-guilt-free'
       && amandaNoteCls.includeReason === 'owner-evidence-amanda' // H1: Shopping label wins
       && amandaNoteFlags.personalOwner === 'amanda',
     'explicit Amanda note on Travel Visa Amazon still lands Amanda via the standing owner rule',
@@ -1321,7 +1335,8 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     pending: true, categoryLabel: 'Shopping', accountRole: 'revolving-credit',
     atlasAccountId: 'travelvisa', personalOwner: taggedTravel.personalOwner,
   }, plan);
-  ok(taggedCls.kind === 'spend' && taggedCls.categoryId === 'amanda-guilt-free'
+  ok(taggedCls.kind === 'spend' && taggedCls.categoryId === 'shopping'
+      && taggedCls.atlasRow === 'amanda-guilt-free'
       && taggedCls.includeReason === 'owner-evidence-amanda',
     'explicit Amanda tag that survived strip still classifies amanda-guilt-free',
     JSON.stringify(taggedCls));
@@ -1332,7 +1347,8 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     amazonMerchant: strippedTravel.amazonMerchant,
     personalOwner: null,
   }, plan);
-  ok(strippedCls.kind === 'spend' && strippedCls.categoryId === 'amanda-guilt-free'
+  ok(strippedCls.kind === 'spend' && strippedCls.categoryId === 'shopping'
+      && strippedCls.atlasRow === 'amanda-guilt-free'
       && strippedCls.includeReason === 'owner-evidence-amanda', // H1: Shopping label wins
     'Travel Visa Amazon after overlay strip still classifies Amanda guilt-free from amazonMerchant + account',
     JSON.stringify(strippedCls));
@@ -1348,12 +1364,14 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
     personalOwner: null,
   }, plan);
   ok(primeStrippedCls.kind !== 'bill' && primeStrippedCls.kind === 'spend'
-      && primeStrippedCls.categoryId === 'amanda-guilt-free'
+      && primeStrippedCls.categoryId === 'shopping'
+      && primeStrippedCls.atlasRow === 'amanda-guilt-free'
       && primeStrippedCls.includeReason === 'owner-evidence-amanda', // H1
     'Prime on Travel Visa classifies Amanda after merchant/tags are stripped, and is not a bill',
     JSON.stringify(primeStrippedCls));
   ok(publishedMbna && publishedMbna.personalOwner == null
-      && F.classifyCurrentPeriodTransaction(publishedMbna, plan).reason === 'personal-unassigned',
+      && F.classifyCurrentPeriodTransaction(publishedMbna, plan).kind === 'spend'
+      && F.classifyCurrentPeriodTransaction(publishedMbna, plan).categoryId === 'shopping',
     'MBNA Amazon without owner evidence does not stamp Amanda after overlay sanitizer');
   ok(publishedMbnaPay && publishedMbnaPay.kindHint === 'card-payment'
       && publishedMbnaPay.personalOwner == null
@@ -1848,6 +1866,8 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
 console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is not ===');
 {
   const plan = syntheticPlan();
+  // cursorTx() is uncategorised (categoryLabel null), so the Dale
+  // guilt-free merchant rule — not the Shopping branch (#1760) — applies.
   const cursor = F.classifyCurrentPeriodTransaction(cursorTx(), plan);
   ok(cursor.kind === 'spend' && cursor.categoryId === 'dale-guilt-free'
       && cursor.needsConfirmation !== true && cursor.householdSpending === true
@@ -1876,7 +1896,8 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
     JSON.stringify(cursorFlags));
   const openai = F.classifyCurrentPeriodTransaction(otherAiTx(), plan);
   const openaiFlags = F.classifyCurrentPeriodTransaction.derivedFlags(otherAiTx());
-  ok(openai.reason === 'personal-unassigned' && openai.needsConfirmation === true
+  ok(openai.kind === 'spend' && openai.categoryId === 'shopping'
+      && openai.includeReason === 'category:shopping' && openai.needsConfirmation !== true
       && openai.categoryId !== 'dale-guilt-free' && openai.categoryId !== 'amanda-guilt-free'
       && openaiFlags.personalOwner == null && openaiFlags.daleGuiltFreeMerchant !== true,
     'OpenAI does not gain Dale from the Cursor rule',
@@ -1887,7 +1908,8 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
     accountRole: 'revolving-credit',
     displayedPayee: 'ChatGPT', originalMerchant: 'ChatGPT',
   }, plan);
-  ok(chatgpt.reason === 'personal-unassigned' && chatgpt.categoryId !== 'dale-guilt-free',
+  ok(chatgpt.kind === 'spend' && chatgpt.categoryId === 'shopping'
+      && chatgpt.categoryId !== 'dale-guilt-free',
     'ChatGPT merchant is not the Cursor rule');
 
   ok(near(CURSOR_AMT, 20) && near(OTHER_AMT, 7.50)
@@ -1912,7 +1934,7 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
     'Cursor is excluded from Other spending');
   ok(other && (other.recon || []).some(row => row && row.id === 'tx-other-ai')
       && (other.recon || []).some(row => row && row.id === 'tx-other'),
-    'OpenAI and the Gifts residual remain Other / unassigned, not Dale');
+    'OpenAI and the Gifts residual remain Other spending, not Dale');
 
   const map = {
     schema: 'atlas-provider-account-map/v1',
@@ -1977,7 +1999,8 @@ console.log('\n=== 11. Dale 2026-09-02 Cursor is Dale guilt-free; other AI is no
       && !Object.prototype.hasOwnProperty.call(cursorPub, 'tags'),
     'overlay stamps Cursor personalOwner dale before Amanda tags are stripped');
   const cursorPubCls = F.classifyCurrentPeriodTransaction(cursorPub, plan);
-  ok(cursorPubCls.kind === 'spend' && cursorPubCls.categoryId === 'dale-guilt-free'
+  ok(cursorPubCls.kind === 'spend' && cursorPubCls.categoryId === 'shopping'
+      && cursorPubCls.atlasRow === 'dale-guilt-free'
       && cursorPubCls.categoryId !== 'amanda-guilt-free',
     'stripped Cursor packet still classifies Dale guilt-free');
   ok(openaiPub && openaiPub.personalOwner == null
@@ -2094,6 +2117,18 @@ console.log('\n=== 13. Dale 2026-09-02 PITT MEADOWS CE is Fuel, never Other; oth
       pittMeadowsCeTx({ id: 'tx-pmce-' + String(label), categoryLabel: label }), plan);
     const base = F.classifyCurrentPeriodTransaction(
       neutral({ id: 'tx-neutral-' + String(label), categoryLabel: label }), plan);
+    if (label === 'Shopping') {
+      // #1760: a Shopping label is Shopping spend at a merchant with no
+      // identity rule; at a fuel-identity merchant the H1 repair still holds
+      // the row for confirmation — the label wins (not Fuel), but the row
+      // stays visible in Other rather than counting as Shopping spend.
+      ok(cls.includeReason !== 'fuel-merchant' && cls.categoryId !== 'fuel'
+          && cls.needsConfirmation === true && cls.householdSpending === true
+          && cls.reason === 'lunchmoney-label-unbudgeted-merchant-row',
+        'H1: the fuel identity labelled "Shopping" follows its Lunch Money category (held, not Fuel)',
+        shapeOf(cls) + ' vs ' + shapeOf(base));
+      continue;
+    }
     ok(cls.includeReason !== 'fuel-merchant' && shapeOf(cls) === shapeOf(base),
       'H1: the fuel identity labelled ' + JSON.stringify(label) + ' follows its Lunch Money category',
       shapeOf(cls) + ' vs ' + shapeOf(base));

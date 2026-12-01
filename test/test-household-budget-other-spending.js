@@ -195,8 +195,10 @@ console.log('\n=== 1. independent fixture membership, not the production residua
     'eating-out tx classifies as Eating out');
   ok(otherA.needsConfirmation === true && otherA.categoryId !== 'groceries',
     'unmapped Gifts is the incumbent residual, not a planned category');
-  ok(otherB.needsConfirmation === true && otherB.kind !== 'spend',
-    'unlabeled Shopping is the incumbent residual, not guilt-free');
+  ok(otherB.kind === 'spend' && otherB.categoryId === 'shopping'
+      && otherB.includeReason === 'category:shopping' && otherB.needsConfirmation !== true,
+    'unlabeled Shopping is plain Shopping spend, not guilt-free (#1760)',
+    JSON.stringify(otherB));
   ok(card.kind === 'card-payment' && transfer.kind === 'transfer' && income.kind === 'income',
     'card payment, household transfer, and income are excluded kinds');
 }

@@ -181,8 +181,12 @@ console.log('\n=== 1. constructed amounts reconcile independently of the rendere
     'eating-out fixture classifies as Eating out');
   const otherA = F.classifyCurrentPeriodTransaction(fixtureTxs[5], plan);
   const otherB = F.classifyCurrentPeriodTransaction(fixtureTxs[6], plan);
-  ok(otherA.needsConfirmation === true && otherB.needsConfirmation === true,
-    'Gifts and unlabeled Shopping are the incumbent residual');
+  ok(otherA.needsConfirmation === true,
+    'Gifts is the incumbent residual, held for confirmation');
+  ok(otherB.kind === 'spend' && otherB.categoryId === 'shopping'
+      && otherB.includeReason === 'category:shopping' && otherB.needsConfirmation !== true,
+    'unlabeled Shopping is plain Shopping spend, not the residual (#1760)',
+    JSON.stringify(otherB));
   ok(F.classifyCurrentPeriodTransaction(fixtureTxs[7], plan).kind === 'bill'
       && F.classifyCurrentPeriodTransaction(fixtureTxs[8], plan).kind === 'card-payment'
       && F.classifyCurrentPeriodTransaction(fixtureTxs[9], plan).kind === 'transfer'

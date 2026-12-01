@@ -276,15 +276,18 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
     'Groceries stays Groceries even with a Dale note');
   ok(fuel.kind === 'spend' && fuel.categoryId === 'fuel',
     'Fuel category stays Fuel');
-  ok(cursor.kind === 'spend' && cursor.categoryId === 'dale-guilt-free'
+  ok(cursor.kind === 'spend' && cursor.categoryId === 'shopping'
+      && cursor.atlasRow === 'dale-guilt-free'
       && cursor.includeReason === 'owner-evidence-dale', // H1: Shopping label wins; owner evidence names Dale
     'Cursor on Shopping is still Dale via merchant identity');
-  ok(amazonTravel.kind === 'spend' && amazonTravel.categoryId === 'amanda-guilt-free'
+  ok(amazonTravel.kind === 'spend' && amazonTravel.categoryId === 'shopping'
+      && amazonTravel.atlasRow === 'amanda-guilt-free'
       && amazonTravel.includeReason === 'owner-evidence-amanda', // H1
     'Amazon + travelvisa on Shopping is still Amanda via standing merchant rule');
-  ok(openai.needsConfirmation === true && openai.reason === 'personal-unassigned'
+  ok(openai.kind === 'spend' && openai.categoryId === 'shopping'
+      && openai.includeReason === 'category:shopping' && openai.needsConfirmation !== true
       && openai.categoryId !== 'dale-guilt-free' && openai.categoryId !== 'amanda-guilt-free',
-    'OpenAI on Shopping stays unassigned, not Dale/Amanda');
+    'OpenAI on Shopping is Shopping spend, not Dale/Amanda');
   ok(canTire.kind === 'card-payment' && canTire.householdSpending === false
       && canTire.categoryId == null,
     'CAN TIRE MC debt identity still wins over a Dale Lunch Money category');
