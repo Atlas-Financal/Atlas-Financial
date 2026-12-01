@@ -2176,15 +2176,15 @@ function previousDayCurrentView(canonical, payload, accountMap, report, evidence
 // previous-day view counts only when its evidence day is that closing day (archive admission also requires the
 // bank date to match the closing edge). It never selects the next calendar window; only the live Budget does.
 function judgeReading(canonical, payload, accountMap, report,
-  { operatingEvaluation, provedPayerReceipts, postedBillReceipts, identity, closingDay, previousDay = true,
-    withholdIncoherentSameDay = false } = {}) {
+  { operatingEvaluation, provedPayerReceipts, postedBillReceipts, identity, closingDay, previousDay = true } = {}) {
   const cashEvidence = requiredCashEvidence(canonical, report, payload, accountMap);
   const refuse = (error, extra) => ({ report, cashEvidence, error,
     data: failedOverlay(canonical, error && error.message ? error.message : 'overlay-failed', { report, ...extra }) });
-  // The page withholds a same-day cohort whose balances share no coherent reading time. That check stays the
-  // page's own (other callers keep their incumbent answer for it); it is not part of the previous-day rule.
+  // #1863: the approved same-day read-span check is part of this shared decision, so every caller
+  // (the page, the observation proof and settlement) withholds a same-day cohort whose balances
+  // share no coherent reading time.
   if (cashEvidence?.unprovedAtAcquisition ||
-      (withholdIncoherentSameDay && cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null))) {
+      (cashEvidence && !cashEvidence.instant && cashEvidence.day === liveAsOfFrom(report, null))) {
     return refuse(new Error('stale-live-cash-evidence'), { withholdCashEvidence: true });
   }
   let error = null;
@@ -2207,7 +2207,7 @@ function judgeReading(canonical, payload, accountMap, report,
 
 function evaluateObservation(canonical, payload, accountMap, report, operatingEvaluation, provedPayerReceipts, postedBillReceipts) {
   const { data, report: judged, cashEvidence } = judgeReading(canonical, payload, accountMap, report,
-    { operatingEvaluation, provedPayerReceipts, postedBillReceipts, withholdIncoherentSameDay: true });
+    { operatingEvaluation, provedPayerReceipts, postedBillReceipts });
   return { data, report: judged, cashEvidence };
 }
 

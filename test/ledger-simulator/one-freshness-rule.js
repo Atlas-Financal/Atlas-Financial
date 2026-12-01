@@ -87,6 +87,32 @@ async function proveOneFreshnessRule(seed = 73, day = 5) {
       'control: fromObservation reads day D current at the same stock');
     assert.equal(own.settlement.current, true, 'control: settlement acquisition qualifies day D');
 
+    // #1863: the same-day straddle. Required balances read ten hours apart on day D
+    // (08:00 and 18:00 household time) are not one reading for any caller, even
+    // though each balance is dated day D. October household time is UTC-7.
+    const { providerId } = require('./household');
+    const straddle = (payload, billsAt, weeklyAt) => {
+      const next = structuredClone(payload);
+      const setAt = (role, iso) => {
+        const row = next.accounts.find(a => String(a.id) === String(providerId(role)));
+        row.balance_last_update = iso; row.updated_at = iso;
+      };
+      setAt('bills', billsAt); setAt('pool', billsAt); setAt('weekly', weeklyAt);
+      return next;
+    };
+    const apart = straddle(sameDay, date(day) + 'T15:00:00.000Z', date(day + 1) + 'T01:00:00.000Z');
+    const heldSameDay = await all(apart);
+    assert.deepEqual([heldSameDay.page.current, heldSameDay.observed.current, heldSameDay.settlement.current],
+      [false, false, false], '#1863: a same-day reading ten hours apart is held by every caller');
+    assert.equal(heldSameDay.observed.refused, 'stale-live-cash-evidence',
+      '#1863: fromObservation keeps the stale refusal for the straddled same-day reading');
+    // Within the approved 60-minute span the same balances are one reading for every caller.
+    const together = straddle(sameDay, date(day) + 'T15:00:00.000Z', date(day) + 'T15:30:00.000Z');
+    const within = await all(together);
+    assert.deepEqual([within.page.current, within.observed.current, within.settlement.current], [true, true, true],
+      '#1863 control: balances read thirty minutes apart on day D are current for every caller');
+    assert.deepEqual(within.observed.cash, stock, '#1863 control: the within-span reading keeps the projected stock');
+
     // The next household day, nothing new since the balance.
     const nextDay = { ...structuredClone(sameDay), fetchedAt: date(day + 1) + 'T18:00:00.000Z',
       transactionWindow: { ...sameDay.transactionWindow, endDate: date(day + 1) } };
