@@ -6365,6 +6365,28 @@ const NON_BUDGET_CATEGORY_LABELS = new Set([
 // spending. It is not a mapping: it says only that the ledger put the
 // category in no group.
 const NO_GROUP_PACKET_LABEL = 'No budget group';
+// Forecast matches packet labels against the plan's configurable budget
+// aliases, so a fixed literal could be configured as an alias and then pull a
+// known-ungrouped purchase into that row (Terra blocker on #1933, 7314231334).
+// The label is therefore chosen per plan: any string anywhere under
+// plan.budget (row ids, labels, aliases, exclusions, nested config) and any
+// label-keyed identity is avoided by suffixing until it is unique, so no
+// configured row or identity can ever read it.
+function noGroupLabelForPlan(plan) {
+  const taken = new Set(NON_BUDGET_CATEGORY_LABELS);
+  const norm = v => String(v == null ? '' : v).trim().toLowerCase();
+  const seen = new Set();
+  const walk = v => {
+    if (typeof v === 'string') { taken.add(norm(v)); return; }
+    if (!v || typeof v !== 'object' || seen.has(v)) return;
+    seen.add(v);
+    for (const k of Object.keys(v)) { taken.add(norm(k)); walk(v[k]); }
+  };
+  walk(plan && plan.budget);
+  let label = NO_GROUP_PACKET_LABEL;
+  for (let n = 2; taken.has(norm(label)); n += 1) label = NO_GROUP_PACKET_LABEL + ' (' + n + ')';
+  return label;
+}
 function groupRowIdsForPlan(plan) {
   const rowIdByGroup = new Map();
   for (const [rowId, named] of budgetRowGroupIds(plan)) {
@@ -6372,7 +6394,7 @@ function groupRowIdsForPlan(plan) {
   }
   return rowIdByGroup;
 }
-function categoryLabelForPacket(tx, plan, rowIdByGroup) {
+function categoryLabelForPacket(tx, plan, rowIdByGroup, noGroupLabel) {
   if (!tx || !Object.prototype.hasOwnProperty.call(tx, 'categoryGroupId')) {
     return tx && tx.categoryLabel || null;
   }
@@ -6389,7 +6411,7 @@ function categoryLabelForPacket(tx, plan, rowIdByGroup) {
     const from = String((row && (row.from || row.label)) == null ? '' : (row.from || row.label)).trim().toLowerCase();
     return from && from === label;
   })) return tx.categoryLabel || null;
-  if (tx.categoryGroupId == null) return NO_GROUP_PACKET_LABEL;
+  if (tx.categoryGroupId == null) return noGroupLabel || noGroupLabelForPlan(plan);
   const rowId = (rowIdByGroup || groupRowIdsForPlan(plan)).get(String(tx.categoryGroupId));
   if (!rowId) return tx.categoryLabel || null;
   const row = ((plan && plan.budget && plan.budget.categories) || [])
@@ -6802,6 +6824,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   );
   const tagsById = tagIndexFromPayload(report);
   const groupRowIds = groupRowIdsForPlan(opts.plan);
+  const noGroupLabel = noGroupLabelForPlan(opts.plan);
   const mapDoc = opts.accountMap;
   assertSavingsLinks(mapDoc);
   // The card-minimum owner's export (cardMinimumOwnership below). The pass marks
@@ -7115,7 +7138,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       savingsPostingEvidence,
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
-      categoryLabel: categoryLabelForPacket(tx, opts.plan, groupRowIds),
+      categoryLabel: categoryLabelForPacket(tx, opts.plan, groupRowIds, noGroupLabel),
       displayedPayee: sanitizedMerchantIdentity(tx.payee),
       ...(displayedNote ? { displayedNote } : {}),
       originalMerchant: sanitizedMerchantIdentity(tx.originalName || tx.payee),

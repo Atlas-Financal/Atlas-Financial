@@ -236,4 +236,29 @@ check('a known ungrouped category stays categorised, so merchant rules do not re
   assert.equal(old.groceries, PURCHASE);
 });
 
+check('an alias spelled like the no-group label cannot pull an ungrouped purchase into a row', () => {
+  // Terra blocker on #1933 (7314231334): the no-group label is chosen per
+  // plan, so no configured alias, however spelled, can read it as a row.
+  for (const alias of ['No budget group', 'no budget group ', 'No budget group (2)']) {
+    H.resetCaptures();
+    const w = world('none');
+    w.planPatch = plan => {
+      const row = plan.budget.categories.find(c => c && c.id === 'restaurants');
+      row.from = (row.from || []).concat([alias, 'No budget group (2)']);
+    };
+    const { data, packet, error } = H.dataOf(w);
+    assert.equal(error, null);
+    const row = (packet.transactions || []).find(tx => Number(tx.amount) === PURCHASE);
+    assert.notEqual(String(row.categoryLabel).trim().toLowerCase(), 'no budget group', alias + ': the plain literal is avoided');
+    assert.notEqual(row.categoryLabel, 'No budget group (2)', alias + ': a taken suffix is avoided');
+    const advice = F.recommend(data.plan, data.plan.opening.asOf, F.budgetRecommendInputs(data, {}));
+    const current = (advice.payPeriodViews || []).find(v => v.start === '2026-10-09');
+    const rows = current.householdBudget || [];
+    const spent = id => { const r = rows.find(x => x && x.id === id); return r ? Number(r.spent) : 0; };
+    const other = rows.find(x => x && x.otherSpending);
+    assert.equal(spent('restaurants'), 0, alias + ': not the row that lists the alias');
+    assert.equal(other ? Number(other.spent) : 0, PURCHASE, alias + ': Other spending');
+  }
+});
+
 console.log(`  ${passed} checks passed`);
