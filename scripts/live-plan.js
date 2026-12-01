@@ -2056,21 +2056,24 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
   // The observer proved the cohort's date but still needs semantic instants
   // to prove that the balances belong to the same reading.
   const incoherent = { day, instant: null };
+  // #1863: judge every timed instant on this day first. Two known instants more
+  // than the approved span apart prove a straddle whatever the other balances
+  // carry, so a date-only or missing sibling cannot mask it.
   let earliest = Infinity;
   let latest = -Infinity;
+  let untimed = false;
   for (const value of instants) {
-    if (typeof value !== 'string' || !value.includes('T') || Forecast.financialDate(value) !== day) return incoherent;
-    const at = Date.parse(value);
-    if (!Number.isFinite(at)) return incoherent;
+    const at = typeof value === 'string' && value.includes('T') && Forecast.financialDate(value) === day
+      ? Date.parse(value) : NaN;
+    if (!Number.isFinite(at)) { untimed = true; continue; }
     earliest = Math.min(earliest, at);
     latest = Math.max(latest, at);
   }
-  if (seen.size !== required.size) return incoherent;
-  // #1863: every required balance has a timed instant on this one day, and the
-  // reads are provably more than the approved span apart: not one reading.
-  // Distinguished from a cohort whose reading time is merely unproven (no
-  // instant), which only the page withholds (below).
+  // Provably more than the approved span apart: not one reading, for every
+  // caller. Distinguished from a cohort whose reading time is merely unproven
+  // (no instant), which only the page withholds (below).
   if (latest - earliest > REQUIRED_CASH_READ_SPAN_MS) return { day, instant: null, spanExceeded: true };
+  if (untimed || seen.size !== required.size) return incoherent;
   return { day, instant: new Date(latest).toISOString() };
 }
 

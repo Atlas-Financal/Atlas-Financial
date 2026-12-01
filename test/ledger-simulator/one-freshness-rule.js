@@ -91,24 +91,26 @@ async function proveOneFreshnessRule(seed = 73, day = 5) {
     // (08:00 and 18:00 household time) are not one reading for any caller, even
     // though each balance is dated day D. October household time is UTC-7.
     const { providerId } = require('./household');
-    const straddle = (payload, billsAt, weeklyAt) => {
+    // Each case is acquired after its last balance instant, so the #1718
+    // acquisition refusal cannot hide the span rule from the case.
+    const straddle = (payload, times) => {
       const next = structuredClone(payload);
-      const setAt = (role, iso) => {
+      for (const [role, iso] of Object.entries(times)) {
         const row = next.accounts.find(a => String(a.id) === String(providerId(role)));
         row.balance_last_update = iso; row.updated_at = iso;
-      };
-      setAt('bills', billsAt); setAt('pool', billsAt); setAt('weekly', weeklyAt);
+      }
+      next.fetchedAt = date(day + 1) + 'T03:00:00.000Z';
       return next;
     };
-    const apart = straddle(sameDay, date(day) + 'T15:00:00.000Z', date(day + 1) + 'T01:00:00.000Z');
+    const early = date(day) + 'T15:00:00.000Z', late = date(day + 1) + 'T01:00:00.000Z';
+    const apart = straddle(sameDay, { bills: early, pool: early, weekly: late });
     const heldSameDay = await all(apart);
     assert.deepEqual([heldSameDay.page.current, heldSameDay.observed.current, heldSameDay.settlement.current],
       [false, false, false], '#1863: a same-day reading ten hours apart is held by every caller');
     assert.equal(heldSameDay.observed.refused, 'stale-live-cash-evidence',
       '#1863: fromObservation keeps the stale refusal for the straddled same-day reading');
     // Within the approved 60-minute span the same balances are one reading for every caller.
-    const together = straddle(sameDay, date(day) + 'T15:00:00.000Z', date(day) + 'T15:30:00.000Z');
-    const within = await all(together);
+    const within = await all(straddle(sameDay, { bills: early, pool: early, weekly: date(day) + 'T15:30:00.000Z' }));
     assert.deepEqual([within.page.current, within.observed.current, within.settlement.current], [true, true, true],
       '#1863 control: balances read thirty minutes apart on day D are current for every caller');
     assert.deepEqual(within.observed.cash, stock, '#1863 control: the within-span reading keeps the projected stock');

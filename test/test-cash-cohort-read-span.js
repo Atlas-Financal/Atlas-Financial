@@ -247,6 +247,32 @@ async function proveCashExistedAtAcquisition() {
     assert.throws(() => direct({ ...futureSibling, accounts }), /stale-live-cash-evidence/,
       'a known future reading is rejected in either order alongside a date-only balance');
   }
+
+  // #1863 (review of the first repair): a date-only sibling cannot mask a straddle
+  // that the known instants already prove. Savings is the third required balance.
+  // Acquired after every instant so the acquisition refusal cannot stand in for the span rule.
+  const lateAt = pacific(TRANSFER_DAY, '23:00');
+  const acquired = pacific(TRANSFER_DAY, '23:30');
+  const withDateOnlySavings = base => {
+    const next = structuredClone(base);
+    next.accounts[2] = { ...next.accounts[2], balance_last_update: TRANSFER_DAY, updated_at: TRANSFER_DAY };
+    return next;
+  };
+  const masked = withDateOnlySavings(payload({ at: acquired, bills: 1215, billsAt: pacific(TRANSFER_DAY, '10:00'),
+    spending: 460, spendingAt: lateAt }));
+  for (const accounts of [masked.accounts, [...masked.accounts].reverse()]) {
+    assert.throws(() => direct({ ...masked, accounts }), /stale-live-cash-evidence/,
+      'a date-only third balance does not hide two known instants thirteen hours apart (direct observation)');
+  }
+  const maskedPage = await evaluate(masked);
+  eq([maskedPage.qualified, maskedPage.reason], [false, 'stale-live-cash-evidence'],
+    'a date-only third balance does not hide a proven straddle from the page either');
+  // Known instants that do not prove a straddle keep the incumbent split: the direct path
+  // accepts the merely unproven reading, the page still withholds it.
+  const unproven = withDateOnlySavings(payload({ at: acquired, bills: 600, billsAt: pacific(TRANSFER_DAY, '22:30'),
+    spending: 400, spendingAt: lateAt, transfer: false }));
+  eq(chequing(direct(unproven)), [600, 400], 'known instants within the span beside a date-only sibling keep the direct incumbent');
+  eq((await evaluate(unproven)).qualified, false, 'the page still withholds a merely unproven same-day reading');
 }
 
 module.exports = { proveServedCashReadSpan };
