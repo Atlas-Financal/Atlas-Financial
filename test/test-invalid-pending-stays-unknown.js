@@ -112,10 +112,14 @@ for (const [label, rows] of [
 
 // ── Budget consumer-debt tile. Since #951, Forecast publishes consumer debt
 // as unknown for any card whose pending is unknown, and the real Budget
-// renderer prints Unknown, never a dollar figure. For the same card state,
-// the tile from today's observation equals the tile for a dated canonical
-// card already marked pendingUnknown with no observation at all, and both
-// read Unknown. The assistant packet records the unknown card. ──
+// renderer prints Unknown, never a dollar figure. A dated canonical card
+// already marked pendingUnknown with no observation still reads Unknown.
+// OD-045 (#1727 item 1; lead ruling 7278152521): when today's observation
+// turns a pending the dated opening knew (50) unknown, and the posted balance
+// has not moved (400), the tile reads the last known reading, posted 400 +
+// pending 50 = $450, and names the card's pending date in plain words. If the
+// posted balance moved, nothing carries and the tile reads Unknown. The
+// assistant packet records the unknown card either way. ──
 {
   const fs = require('node:fs');
   const vm = require('node:vm');
@@ -144,6 +148,8 @@ for (const [label, rows] of [
     // after the snapshot tiles are written.
     try { vm.runInContext('renderPlan(served, null, null)', ctx); } catch (e) { /* DOM stub limit */ }
     const tiles = (els['snapshot-tiles'] || {}).innerHTML || '';
+    const tile = tiles.slice(tiles.indexOf('Consumer debt'));
+    page.note = (tile.match(/class="note">([^<]*)/) || [])[1] || null;
     return (tiles.match(/Consumer debt<\/div><div class="val">([^<]*)/) || [])[1] || null;
   };
   // Same card state with no observation: the dated canonical card is already
@@ -161,8 +167,10 @@ for (const [label, rows] of [
     const d = run(rows).live.data;
     const tile = page(d);
     if (unknown) {
-      eq(tile, mainTile, label + ': Budget tile matches the canonical pendingUnknown card');
-      eq(tile, 'Unknown', label + ': Budget tile reads Unknown, never posted + retained pending or $0');
+      eq(d.debts[0].pendingCarriedAsOf, DAY, label + ': the overlay dates the last known pending (OD-045)');
+      eq(tile, '$450', label + ': Budget tile reads the last known reading, posted 400 + pending 50 = $450');
+      yes(/pending as of /.test(page.note || '') && !/estimat|calculat|verif/i.test(page.note || ''),
+        label + ': the tile names the pending date in plain words, no trust word');
     } else {
       eq(tile, '$430', label + ': Budget tile prints posted 400 + pending 30 = $430');
     }
@@ -171,6 +179,17 @@ for (const [label, rows] of [
     if (unknown) {
       eq(pending.unknownFacilityCount > 0, true, label + ': packet records an unknown card');
     }
+  }
+  // Something current contradicts the last known pending: the posted balance
+  // moved since the opening (a pending may have posted), so nothing carries.
+  {
+    const x = world([pendingRow(7001, 'bad')]);
+    const account = x.payload.accounts.find(a => String(a.id) === '3004');
+    account.balance = String(Number(account.balance) + 20);
+    const d = Live.fromObservation(x).data;
+    eq([d.debts[0].pendingUnknown, d.debts[0].pendingCarriedAsOf], [true, undefined],
+      'posted moved: pending unknown, nothing carried');
+    eq(page(d), 'Unknown', 'posted moved: Budget tile reads Unknown');
   }
 }
 

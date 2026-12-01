@@ -490,17 +490,20 @@ const PHASE_BODY = {
 // shown: it is copy, not a comparison.
 // The HELOC risk's interest phrase. A row without a dated schedule keeps the
 // incumbent copy exactly. A scheduled row names its own cycle: an unknown
-// amount is never printed as a figure, and an estimated cycle says so.
+// amount is never printed as a figure, and the cycle date is named in words.
+// An estimated amount always carries a plain neutral qualifier — with or
+// without a published cycle — so it never reads as more certain (#1914).
 function helocInterestPhrase(r) {
   if (!Object.prototype.hasOwnProperty.call(r, 'monthlyInterestConfidence')) return `${money(r.monthlyInterest)}/month interest`;
   const cycle = r.monthlyInterestCycleDate ? ` for the cycle charged ${fmtDateLong(r.monthlyInterestCycleDate)}` : '';
   if (r.monthlyInterest == null || r.monthlyInterestConfidence === 'unknown') return `interest${cycle} (amount unknown)`;
-  return `${r.monthlyInterestConfidence === 'estimated' ? 'estimated ' : ''}${money(r.monthlyInterest)} interest${cycle}`;
+  const neutral = r.monthlyInterestConfidence === 'estimated' ? ' (not confirmed)' : '';
+  return `${money(r.monthlyInterest)} interest${cycle}${neutral}`;
 }
 const RISK_WHAT = {
   amandaRequired: r => `Amanda's Tennis BC salary — ${money(r.amount)}/month is owner-confirmed (15th and month-end)`,
   amandaOptional: r => `Amanda's Tennis BC salary — ${money(r.amount)}/month is owner-confirmed (15th and month-end)`,
-  estimatedCommitments: r => `${r.count} commitments totalling ${money(r.total)} are estimates`,
+  estimatedCommitments: r => `${r.count} commitments totalling ${money(r.total)} are not confirmed.`,
   helocDrawn: r => `The HELOC passes its own limit on ${fmtDateLong(r.date)}, and this plan draws ${money(r.drawn)} on it`,
   helocNoDraw: r => `The HELOC passes its own limit on ${fmtDateLong(r.date)} with no new borrowing`,
   facilityCrossing: r => `${r.label} goes over its limit ${r.onOrBefore ? 'by' : 'on'} ${fmtDateLong(r.date)}`,
@@ -855,15 +858,31 @@ function staleCardBalanceNote(staleBalances, debts) {
   const rows = (Array.isArray(staleBalances) ? staleBalances : []).filter(r => r && r.id);
   if (!rows.length) return '';
   const label = id => ((debts || []).find(x => x && x.id === id) || {}).label || id;
-  return 'estimate — ' + rows.map(r => `${label(r.id)} balance ${r.balanceAsOf
+  return 'Not confirmed — ' + rows.map(r => `${label(r.id)} balance ${r.balanceAsOf
     ? 'as of ' + fmtDateLong(r.balanceAsOf) : 'undated'}`).join('; ') + ', before this statement cycle';
 }
 function staleUtilisationRows(util) {
   return ((util && util.rows) || []).filter(r => r && r.balanceTrust === 'estimated')
     .map(r => ({ id: r.id, balanceAsOf: r.balanceAsOf || null }));
 }
+// OD-045 (#1727 item 1): the day-zero Consumer debt reading. The walk's own
+// total when known; otherwise the reading from a card's last known pending,
+// which Forecast publishes beside the mark (consumerLastKnown), never on it.
+function consumerReading(mark) {
+  if (!mark) return null;
+  if (mark.consumer != null) return mark.consumer;
+  return Number.isFinite(mark.consumerLastKnown) ? mark.consumerLastKnown : null;
+}
+// The card and date behind that reading, in plain words, no trust word.
+function carriedPendingNote(projection, mark, debts) {
+  if (!mark || mark.consumer != null || !Number.isFinite(mark.consumerLastKnown)) return '';
+  const rows = (projection && Array.isArray(projection.carriedPending) ? projection.carriedPending : [])
+    .filter(row => row && row.id && row.asOf);
+  const label = id => ((debts || []).find(x => x && x.id === id) || {}).label || id;
+  return rows.map(row => `${label(row.id)} pending as of ${fmtDateLong(row.asOf)}`).join('; ');
+}
 
-function currentOperatingConsumerDebtHeroTile(advice, liveOverlay, today, staleNote) {
+function currentOperatingConsumerDebtHeroTile(advice, liveOverlay, today, staleNote, carriedNote) {
   if (liveOperatingPlanUnavailable(advice, liveOverlay)) {
     return {
       lab: 'Consumer debt',
@@ -875,10 +894,10 @@ function currentOperatingConsumerDebtHeroTile(advice, liveOverlay, today, staleN
   const overToday = ((today && today.debts) || []).filter(x => x.overLimit);
   return {
     lab: 'Consumer debt',
-    val: today.consumer == null ? 'unavailable' : money(today.consumer),
+    val: consumerReading(today) == null ? 'unavailable' : money(consumerReading(today)),
     tone: overToday.length ? 'alert' : 'warn',
     note: `${money(today.headroom)} of credit left everywhere${overToday.length
-      ? ` — ${overToday.length} facility over its limit` : ''}${staleNote ? ` · ${staleNote}` : ''}`,
+      ? ` — ${overToday.length} facility over its limit` : ''}${staleNote ? ` · ${staleNote}` : ''}${carriedNote ? ` · ${carriedNote}` : ''}`,
   };
 }
 
@@ -1117,7 +1136,7 @@ function glanceUpdatedNote(asOf, liveOverlay) {
 function paydayObligationNote(item, asOf) {
   if (!item) return '';
   const when = item.date ? fmtDate(item.date) : '';
-  const dateTrust = item.dateConfidence === 'estimated' ? ' · estimated' : '';
+  const dateTrust = '';
   const reserved = item.allocated != null
     && Number(item.allocated) > 0
     && Math.abs(Number(item.allocated) - Number(item.amount)) <= 0.02;
@@ -1172,7 +1191,7 @@ function paydayCoverageNote(action) {
 
 function paydayBillStatusNote(item) {
   if (!item) return '';
-  const dateTrust = item.dateConfidence === 'estimated' ? ' · estimated' : '';
+  const dateTrust = '';
   if (item.settlement === 'represented') {
     return item.date ? `Paid ${fmtDate(item.date)}${dateTrust}.` : 'Paid.';
   }
@@ -1321,7 +1340,7 @@ function futurePlanCardHtml(row, payday, timingUnresolved) {
   return `<div class="future-gravity-row ${escapeHtml(state.cls)}" data-future-gravity-id="${escapeHtml(row.id)}">
       <div class="future-gravity-head">
         <b>${escapeHtml(row.label)}</b>
-        <span class="chip ${escapeHtml(state.chip)}"${row.verdictTrust === 'estimated' && row.estimateReason ? ` title="${escapeHtml(row.estimateReason)}"` : ''}>${row.verdict ? (row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(row.verdict)} (estimate)` : escapeHtml(row.verdict)) : 'VERDICT UNAVAILABLE'}</span>
+        <span class="chip ${escapeHtml(state.chip)}">${row.verdict ? (row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(row.verdict)} (not confirmed)` : escapeHtml(row.verdict)) : 'VERDICT UNAVAILABLE'}</span>
       </div>
       <div class="future-gravity-facts">
         <div><b>${escapeHtml(requirement.amount)}</b><small>${escapeHtml(requirement.label)}</small></div>
@@ -1330,7 +1349,7 @@ function futurePlanCardHtml(row, payday, timingUnresolved) {
       </div>
       <div class="future-gravity-meta">
         <span>${escapeHtml(futurePlanTiming(row))}</span>
-        <span class="chip ${confidenceClass}">${escapeHtml(confidence.toUpperCase())}</span>
+        <span class="chip ${confidenceClass}">${escapeHtml(confidence === 'estimated' ? 'Not confirmed' : confidence.toUpperCase())}</span>
         <span class="chip e">${escapeHtml(flexibility)}</span>
         ${timingUnresolved ? '<span class="chip w">EXACT DATE UNRESOLVED</span>' : ''}
       </div>
@@ -1372,7 +1391,7 @@ function futureGravityHtml(advice) {
         const requirement = futurePlanRequirement(item.row);
         const allocated = item.payday ? money2(item.payday.allocated) : (item.timingUnresolved ? 'Not assigned' : '—');
         return `<div class="operating-line" data-future-gravity-id="${escapeHtml(item.row.id)}" data-future-gravity-compact="attention">
-          <span><b>${escapeHtml(item.row.label)}</b> · ${item.row.verdict ? (item.row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(item.row.verdict)} (estimate)` : escapeHtml(item.row.verdict)) : 'VERDICT UNAVAILABLE'} · ${escapeHtml(futurePlanTiming(item.row))}</span>
+          <span><b>${escapeHtml(item.row.label)}</b> · ${item.row.verdict ? (item.row.verdictTrust === 'estimated' ? `\u2248 ${escapeHtml(item.row.verdict)} (not confirmed)` : escapeHtml(item.row.verdict)) : 'VERDICT UNAVAILABLE'} · ${escapeHtml(futurePlanTiming(item.row))}</span>
           <span>${escapeHtml(requirement.amount)} still required · ${allocated} this payday</span>
         </div>`;
       }).join('')}</div>`
@@ -1395,7 +1414,7 @@ function operatingDebtAnswerHtml(alloc) {
   const required = alloc.requiredDebtPayments || { items: [] };
   const extra = alloc.extraDebt || {};
   const requiredRows = (required.items || []).map(row => {
-    const confidence = (row.dateConfidence || row.confidence) === 'estimated' ? ' · estimated' : '';
+    const confidence = (row.dateConfidence || row.confidence) === 'estimated' ? ' · not confirmed' : '';
     const settlement = row.settlement === 'unverified'
       ? ' · unverified'
       : row.settlement === 'upcoming' ? ' · upcoming' : '';
@@ -1423,7 +1442,7 @@ function operatingDebtAnswerHtml(alloc) {
     ? `<span class="operating-amount">${money2(allocated)} extra principal allocated this payday</span>`
     : '';
   const targetAnswer = target
-    ? `<p><b>Debt target:</b> ${escapeHtml(target.label)}${target.confidence === 'estimated' ? ' · estimated' : ''}.</p>`
+    ? `<p><b>Debt target:</b> ${escapeHtml(target.label)}.</p>`
     : `<p><b>Debt target:</b> unavailable.</p>
        <p class="operating-note">${escapeHtml(extra.reason) || 'Forecast has no authorized target on this opening.'}</p>`;
   const consequence = extra.consequence && extra.consequence.kind === 'next-target'
@@ -1612,6 +1631,7 @@ function glanceMoney(row, kind) {
 
 function glanceLineLabel(row, tag) {
   let name = String(row && row.label || '').replace(/\s+/g, ' ').trim();
+  name = name.replace(/\s*\(\s*estimated timing\s*\)/ig, '').trim();
   name = name.replace(/\s*[—–-]\s*[^—–-]*posting unknown\s*$/i, '').trim();
   name = name.replace(/\s*posting unknown\s*/ig, '').trim();
   const bits = [name || (row && row.label) || ''];
@@ -2694,24 +2714,40 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
   // payday answer. The basis is Forecast's own published one; nothing is computed.
   const cardBillsBackingShort = Forecast.cardCoverageEstimateBasis(advice && advice.cardPurchaseCoverage)
     === Forecast.CARD_BILLS_SHORTFALL_ESTIMATE_BASIS;
-  const available = cardBillsBackingShort ? null : known(alloc.available);
+  const action = advice?.currentPeriodAction;
+  const scheduledOnly = action?.scheduledActionsOnly === true;
+  const cashDate = alloc.cashBasis?.asOf || alloc.asOf;
+  const datedCash = scheduledOnly && isValidIsoCalendarDate(cashDate);
+  const available = cardBillsBackingShort || (scheduledOnly && !datedCash) ? null : known(alloc.available);
   const availableTag = asOfFor('available');
   const availableBlock = block('Money available',
     available == null || availableTag == null ? unavailableNote('Money available')
-      : `<p class="instruction-amount">${money2(available)}${availableTag}</p>`);
+      : `<p class="instruction-amount">${money2(available)}${availableTag}${datedCash ? ' as of ' + fmtDateLong(cashDate) : ''}</p>`);
 
   const obligations = alloc.obligations || {};
   // The heading names the requirement. The amount allocated toward it can
   // legitimately be zero while this same Forecast bucket reports a shortfall.
-  const billsValue = obligations.wanted;
-  const billsShortfall = obligations.shortfall;
-  const billsTag = asOfFor('obligations');
+  // On a payday before the bank sync, Forecast advances the schedule while
+  // the allocation still describes yesterday. Use the active period's
+  // published remainder and trust, with no claim about today's funding.
+  const activePeriod = scheduledOnly && !action.unavailable && Array.isArray(advice.payPeriodViews)
+    ? advice.payPeriodViews.find(row => row?.timelineRole === 'current'
+      && row.start === action.periodStart && row.end === action.periodEnd)
+    : null;
+  const billsValue = scheduledOnly ? activePeriod?.remainingBills : obligations.wanted;
+  const billsShortfall = scheduledOnly ? null : obligations.shortfall;
+  let billsTag = asOfFor('obligations');
+  if (scheduledOnly) {
+    billsTag = ['estimated', 'calculated'].includes(activePeriod?.periodBillLoadTrust)
+      ? (activePeriod.periodBillLoadTrust === 'estimated' ? ' (not confirmed)' : '') : null;
+  }
   const billsKnown = billsTag != null && Number.isFinite(billsValue);
   const billsAttention = billsTag != null && Number.isFinite(billsShortfall) && billsShortfall > 0
     ? `<p class="operating-note">Shortfall of ${money2(billsShortfall)} — bills are not fully covered.</p>` : '';
   const billsBlock = block('Bills & required minimums',
     (billsKnown ? `<p class="instruction-amount">${money2(billsValue)}${billsTag}</p>`
       : unavailableNote('Bills & required minimums'))
+    + (scheduledOnly && billsKnown ? '<p class="operating-note">Scheduled for this pay period. Funding is unconfirmed.</p>' : '')
     + billsAttention, { attention: billsAttention, headline: '<span role="img" aria-label="not available">—</span>' });
   if (onlyMoneyAndBills) {
     return `<div class="payday-instruction-shell"><div class="instruction-blocks">${availableBlock}${billsBlock}</div></div>`;
@@ -6196,7 +6232,7 @@ function budgetBillDisplayLabel(row) {
     const cycle = new Date(row.date + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'long', timeZone: 'UTC' });
     return `Amazon Mastercard — ${cycle} minimum`;
   }
-  return String(row.label || '').replace(/\s*\(estimated timing\)/ig, '').trim() || 'Bill';
+  return String(row.label || '').replace(/\s*\(\s*estimated timing\s*\)/ig, '').trim() || 'Bill';
 }
 
 function budgetBillBrowseRowHtml(row, historical = false) {
@@ -7157,9 +7193,11 @@ function renderPlanSettlementUnavailable(d, reason) {
       extraFacilities: d.revolvingExtra,
     });
     if (opening && Array.isArray(opening.marks) && opening.marks[0]) {
-      consumer = opening.marks[0].consumer;
+      consumer = consumerReading(opening.marks[0]);
     }
     if (opening && opening.trust === 'estimated') consumerStaleNote = staleCardBalanceNote(opening.staleBalances, d.debts);
+    const carriedNote = opening && Array.isArray(opening.marks) ? carriedPendingNote(opening, opening.marks[0], d.debts) : '';
+    if (carriedNote) consumerStaleNote = [consumerStaleNote, carriedNote].filter(Boolean).join(' · ');
   } catch { consumer = null; }
   const helocTrend = snap.heloc ? HELOC_TREND[snap.heloc.id] : null;
   setHtml('snapshot-tiles', [
@@ -7491,7 +7529,7 @@ function renderPlan(d, periods, history) {
         ? unavailableNote
         : !cap ? capView.reason || 'The weekly cap split is unavailable.'
         : `groceries, fuel, phones and medical — ${money(cap.foodFuelPlannedWeekly)}/wk of it food and fuel` },
-    currentOperatingConsumerDebtHeroTile(advice, d.liveOverlay, today, debtStaleNote),
+    currentOperatingConsumerDebtHeroTile(advice, d.liveOverlay, today, debtStaleNote, carriedPendingNote(debtProj, today, d.debts)),
   ].filter(Boolean).map(t => `
     <div class="tile ${escapeHtml(t.tone)}">
       <div class="lab">${escapeHtml(t.lab)}</div>
@@ -7679,7 +7717,7 @@ function renderPlan(d, periods, history) {
   }).join('');
 
   $('score-note').innerHTML = verdictUnavailable ? escapeHtml(status.reason) :
-    (debtStaleNote ? `<b>${escapeHtml(debtStaleNote.replace(/^estimate — /, 'Estimate: '))}</b> — the debt lines are walked from it. ` : '') +
+    (debtStaleNote ? `<b>${escapeHtml(debtStaleNote.replace(/^Not confirmed — /, 'Not confirmed: '))}</b> — the debt lines are walked from it. ` : '') +
     (gap && fundingPlan ? `Assumes the opening gap is covered by ` +
       `<b>${fundingPlan.parts.map(p => `${money2(p.amount)} from ${escapeHtml(p.short)}`).join(' plus ')}</b>` +
       (fundingPlan.borrowed > 0
@@ -8011,7 +8049,8 @@ function renderPlan(d, periods, history) {
   // Secured debt, monthly interest and the HELOC month-on-month direction are
   // Forecast.compactSnapshot's — this page prints the tiles. Revolving
   // headroom already belongs to Forecast.utilisation.
-  const consumer = today.consumer;
+  const consumer = consumerReading(today);
+  const consumerCarriedNote = carriedPendingNote(debtProj, today, d.debts);
   const snap = Forecast.compactSnapshot(d.debts, d.helocHistory);
   // Pending charges have already spent the credit they are charged against,
   // so headroom is derived with them included rather than from posted
@@ -8021,7 +8060,7 @@ function renderPlan(d, periods, history) {
   const creditStaleNote = staleCardBalanceNote(staleUtilisationRows(util), d.debts);
   const helocTrend = snap.heloc ? HELOC_TREND[snap.heloc.id] : null;
   $('snapshot-tiles').innerHTML = [
-    { lab: 'Consumer debt', val: consumer == null ? 'Unknown' : money(consumer), note: (consumer == null ? 'a card\'s pending is unknown' : 'cards and revolving, excluding the house') + (debtStaleNote ? ` · ${debtStaleNote}` : '') },
+    { lab: 'Consumer debt', val: consumer == null ? 'Unknown' : money(consumer), note: (consumer == null ? 'a card\'s pending is unknown' : 'cards and revolving, excluding the house') + (debtStaleNote ? ` · ${debtStaleNote}` : '') + (consumerCarriedNote ? ` · ${consumerCarriedNote}` : '') },
     { lab: 'Mortgage + HELOC', val: snap.secured == null ? 'Unknown' : money(snap.secured), note: snap.secured == null ? 'a secured balance is unknown' : 'secured on the home' },
     { lab: 'Interest cost / month', val: snap.monthlyInterest == null ? 'Unknown' : money(snap.monthlyInterest), note: snap.monthlyInterest == null ? 'a debt interest figure is unknown' : 'across every debt, at current rates' },
     { lab: 'Credit left, everywhere', val: money(revolving), note: 'across all revolving facilities combined' + (creditStaleNote ? ` · ${creditStaleNote}` : '') },

@@ -48,19 +48,17 @@ const ok = (cond, label, detail = '') => {
 };
 
 const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
-const { readForecastSource } = require('./lib/engine-source');
-const SOURCE = readForecastSource(FILE);
+const { readForecastEngineSource, compileForecastEngineSource } = require('./lib/engine-source');
+// A3 step 6c: the weekly search and its probes live in the recommend module and forecast.js keeps the rest. The engine
+// text is the recommend module, a split marker, then forecast.js; a patch in either half applies.
+const SOURCE = readForecastEngineSource();
 const replaceOnce = (text, from, to, label) => {
   const parts = text.split(from);
   if (parts.length !== 2) throw new Error('anchor not found exactly once: ' + label);
   return parts.join(to);
 };
 function compile(text, name) {
-  const mod = new Module(FILE, module);
-  mod.filename = FILE;
-  mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(text, FILE.replace(/\.js$/, '-' + name + '.js'));
-  return mod.exports;
+  return compileForecastEngineSource(text, module, FILE.replace(/\.js$/, '-' + name + '.js'));
 }
 const P = 'globalThis.__atlasWeeklyProof';
 const PASS_HOLDER = 'weeklyVariable: w, seq, heldOtherIncomeReuse: weeklyHeldReuse,';

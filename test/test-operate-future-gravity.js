@@ -172,8 +172,9 @@ console.log('\n=== estimated, ranged, optional and unresolved trust stays intact
     'Nov 2026 remains approximate and acquires no invented day');
   ok(html.includes('Fall 2026') && html.includes('$700.00–$1,200.00') && !html.includes('$950.00'),
     'the ranged amount stays a range and acquires no midpoint');
-  ok((html.match(/ESTIMATED/g) || []).length === 3,
-    'estimated trust is visible on every estimated row');
+  ok((html.match(/Not confirmed/g) || []).length === 3,
+    'not-confirmed trust is visible on every estimated row');
+  ok(!/ESTIMATED/.test(html), 'no estimate wording prints on estimated rows');
   ok(html.includes('timing TBD') && html.includes('OPTIONAL'),
     'undated optional timing stays unresolved and is not promoted to required');
   ok((html.match(/EXACT DATE UNRESOLVED/g) || []).length === 2,
