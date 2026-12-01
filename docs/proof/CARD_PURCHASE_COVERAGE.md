@@ -77,8 +77,14 @@ transaction feed and no new purchases. Their required inflow is the minimum
 only. A posted household chequing debit that carries that card's existing
 payee identity (MBNA, CAN TIRE MC; the observer stamps it as
 `cardPaymentDestination`) pays the minimum first and then existing debt. A
-generic "TFR-TO C/C" names no card and stays unconfirmed. Any card-side row on
-such a card contradicts the owner fact and withholds. Their manual balances
+generic "TFR-TO C/C" names no card and stays unconfirmed. A payment onto such a
+card is counted when it shows up, expected or not (Dale, #821, 2026-12-01): a
+card-side credit there is a payment leg, never unexpected activity. It pairs
+with its household cash leg as any card payment does; when the household debit
+already pays the card by its payee identity, the receipt is that same payment
+and counts once; unpaired, it pays no card and is To confirm. Any other
+card-side row on such a card (new spending) contradicts the owner fact and
+withholds. Their manual balances
 keep their own dated as-of; the observer already refuses a stale one as
 current (`stale-not-current`), and a balance change is never read as a
 purchase.
