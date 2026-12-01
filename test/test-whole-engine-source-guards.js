@@ -27,6 +27,19 @@ const probes = [
   [prohibitions.historyReference, "const sample = 'snapshots/invented';"],
   [prohibitions.historyReference, "const sample = 'balance-history';"],
   [prohibitions.historyWriter, "require('./scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "require('../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, 'require("../scripts/snapshot-balances.js");'],
+  [prohibitions.historyWriter, "import('../../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "import writer from '../scripts/snapshot-balances.js';"],
+  [prohibitions.historyWriter, 'require(`../scripts/snapshot-balances`);'],
+  [prohibitions.historyWriter, "require(/* invented note */ '../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "require(// invented note\n'../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "require /* invented note */ ('../scripts/snapshot-balances');"],
+  [prohibitions.historyWriter, "require.resolve('../scripts/snapshot-balances.js');"],
+  [prohibitions.historyWriter, 'import(`../../scripts/snapshot-balances`);'],
+  [prohibitions.historyWriter, "import '../scripts/snapshot-balances.mjs';"],
+  [prohibitions.historyWriter, "import writer from /* invented note */ '../scripts/snapshot-balances';"],
+  [prohibitions.historyWriter, "export { writer } from '../scripts/snapshot-balances.cjs';"],
   [prohibitions.reserveWording, '// Emergency Reserve'],
   [prohibitions.balancingAdjustment, 'const balancingPlug = 0;'],
 ];
@@ -44,6 +57,12 @@ for (const [matcher, text] of probes) {
   expectOwners(matcher, new Map(), []);
   expectOwners(matcher, new Map([[facade, text]]), [facade]);
   expectOwners(matcher, new Map([[ledger, text]]), [ledger]);
+}
+// Other module references are left alone.
+for (const control of ["require('../scripts/periods');", "require('./snapshot-balances-invented');", "require('../scripts/not-snapshot-balances');",
+  // A path built at run time is out of scope: only literal specifiers are references.
+  "require(`../scripts/${invented}/snapshot-balances`);", "require(base + '/snapshot-balances');"]) {
+  expectOwners(prohibitions.historyWriter, new Map([[facade, control]]), []);
 }
 const first = '// The invented line crosses its limit.';
 const second = '// 12 March';

@@ -1264,6 +1264,9 @@ function currentBlock(data, asOf, advice, used, settlement) {
       label: row.label,
       pending: row.pendingUnknown ? null : money(row.pending),
       pendingUnknown: row.pendingUnknown === true,
+      // #1884: Forecast could not read this card's balance, so its used
+      // amount and room are unknown, never the whole limit.
+      ...(row.balanceUnknown === true ? { balanceUnknown: true } : {}),
       used: money(row.used),
       limit: money(row.limit),
       available: money(row.available),
@@ -1356,9 +1359,15 @@ function currentBlock(data, asOf, advice, used, settlement) {
         status: 'ok',
         source: 'Forecast.utilisation',
         totalAvailableCredit: money(used.totalAvailable),
+        ...(used.totalAvailable == null && Array.isArray(used.totalAvailableUnknownFrom)
+          ? { totalAvailableCreditUnknownFrom: used.totalAvailableUnknownFrom.slice() } : {}),
         ...(used.totalAvailableTrust === 'estimated'
           ? { totalAvailableCreditTrust: 'estimated', totalAvailableCreditEstimatedFrom: used.totalAvailableEstimatedFrom || [] } : {}),
         overLimitCount: used.overLimitCount,
+        // #1884: unknown when a card's balance could not be read; the count over the readable cards, and the cards
+        // that leave it unknown, are carried beside it.
+        ...(used.overLimitCount == null && Array.isArray(used.overLimitUnknownFrom)
+          ? { overLimitKnownCount: used.overLimitKnownCount, overLimitUnknownFrom: used.overLimitUnknownFrom.slice() } : {}),
         securedDebt: snapshot ? money(snapshot.secured) : null,
         monthlyInterest: snapshot ? money(snapshot.monthlyInterest) : null,
         helocDirection: snapshot && snapshot.heloc ? snapshot.heloc : null,
@@ -1913,6 +1922,14 @@ function uncertaintyBlock(data, periods, questionsMarkdown, advice) {
           id: row.id,
           label: row.label,
           kind: 'unknown-pending',
+        });
+      }
+      if (row.balanceUnknown) {
+        staleOrManual.push({
+          id: row.id,
+          label: row.label,
+          kind: 'unknown-balance',
+          note: 'The balance could not be read, so the credit used and the credit left on this card are unknown; the limit is not money available to spend.',
         });
       }
       if (row.balanceTrust === 'estimated') {

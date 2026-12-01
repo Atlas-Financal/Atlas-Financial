@@ -20,6 +20,7 @@
  */
 const H = require('./acceptance/harness.js');
 const Live = require('../scripts/live-plan');
+const O = require('../scripts/provider-observe');
 const F = require('../public/forecast.js');
 const ObservationMemory = require('../scripts/server-observation-memory.js');
 const { isDeepStrictEqual } = require('node:util');
@@ -39,9 +40,9 @@ const item = ({ granularity = 'month', quantity = 1, anchorDate = '2026-01-20', 
 const read = items => ({ status: 'read', read: { unexpectedPaginationEvidence: false,
   requestedWindow: { startDate: '2026-09-30', endDate: '2026-11-14' }, items } });
 
-function serve(recurringItems, { replay = false } = {}) {
+function serve(recurringItems, { replay = false, bill = BILL } = {}) {
   const w = H.baseWorld('2026-10-14');
-  w.bills = [{ ...BILL }];
+  w.bills = [{ ...bill }];
   w.identityRules = w.identityRules.concat([{ eventId: 'band', linkedFrom: '2026-01-01', lunchMoneyRecurringIds: [ID], atlasAccountId: 'chequing-a',
     direction: 'debit', requiredCurrency: 'cad', requiredPostingEvidence: 'posted',
     postingDateRule: 'covers-early-or-due-on-or-before-posting' }]);
@@ -58,9 +59,9 @@ function serve(recurringItems, { replay = false } = {}) {
   const r = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)),
     payload: { ...H.rawPayload(w), ...(recurringItems ? { recurringItems } : {}) },
     accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
-  const bill = r.data.plan.bills.find(b => b.id === 'band');
+  const servedBill = r.data.plan.bills.find(b => b.id === 'band');
   const walk = (from, to) => F.expandEvents(r.data.plan, from, to).filter(e => e.id === 'band').map(e => e.date);
-  return { applied: r.data.liveOverlay.applied, bill, walk, data: r.data };
+  return { applied: r.data.liveOverlay.applied, bill: servedBill, walk, data: r.data };
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const planStands = (s, why) => {
@@ -130,6 +131,34 @@ planStands(serve(read([item({ granularity: 'day', quantity: 10, anchorDate: '202
 planStands(serve(read([item({ granularity: 'week', quantity: 2, anchorDate: '2026-10-16', expected: ['2026-10-09'] })])),
   'expected dates off the mapped cadence');
 planStands(serve(read([{ ...item(), status: 'suggested' }])), 'a suggestion, not reviewed');
+
+// #1881: a previously confirmed plan date cannot confirm a new fallback.
+for (const [why, observation] of [
+  ['unmapped', read([item({ granularity: 'day', quantity: 10 })])],
+  ['missing read', undefined],
+  ['unavailable read', { status: 'unavailable', reason: 'recurring-read-failed' }],
+  ['empty read', read([])],
+]) {
+  const baseline = { ...BILL, dateConfidence: 'confirmed', confidence: 'confirmed' };
+  const s = serve(observation, { bill: baseline });
+  ok(s.bill.dateConfidence === 'estimated' && s.bill.day === 20 && s.bill.confidence === 'confirmed',
+    why + ': the fallback changes only date trust');
+  const recurring = s.data.liveOverlay.currentPeriodActuals.lunchMoneyRecurring;
+  if (why === 'unmapped') ok(recurring.refused.some(r => r.billId === baseline.id && r.reasonCode === 'cadence-unmapped'),
+    'the original cadence refusal remains available');
+  if (why === 'unavailable read') ok(recurring.reason === 'recurring-read-failed', 'the failed read keeps its original reason');
+}
+
+{
+  const link = { eventId: BILL.id, lunchMoneyRecurringIds: [ID], linkedFrom: '2026-10-01' };
+  const fallbacks = (rules, bills = [BILL], obligations = []) =>
+    O.recurringBillScheduleReview(null, rules, { bills, obligations }, '2026-10-14').fallbacks || [];
+  ok(fallbacks([{ ...link, linkedFrom: undefined }]).length === 0, 'no cutover is invented for an undated link');
+  ok(fallbacks([link, { ...link, linkedFrom: '2026-11-01' }]).length === 0, 'conflicting link dates cannot establish a cutover');
+  ok(fallbacks([link], [BILL, BILL]).length === 0 && fallbacks([link], [BILL], [{ id: BILL.id }]).length === 0,
+    'ambiguous row identity cannot change date trust');
+  ok(fallbacks([link], [{ ...BILL, frequency: 'once' }]).length === 0, 'one-time dates are outside recurring evidence');
+}
 
 console.log('5b. A cadence change leads only when the item expects the plan\'s amount each time (#1289 blocker 1)');
 {
