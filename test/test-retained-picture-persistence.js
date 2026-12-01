@@ -62,7 +62,9 @@ test('R1 restart after a good read, then a withheld read, serves the saved pictu
   // Restart: a new process, empty memory, same database.
   const second = process_(db);
   assert.equal(second.observations.readClearDisplay(CONTEXT), null, 'a cold process holds nothing');
-  await second.store.ready(ENV);
+  await second.store.ready(ENV, CONTEXT);
+  assert.equal(second.observations.readClearDisplay(CONTEXT), null, 'not served until a current read confirms the same household');
+  second.observations.observeBudget(7);
   const restored = second.observations.readClearDisplay(CONTEXT);
   assert.ok(restored, 'the saved picture is loaded at boot');
   assert.equal(restored.checkedAt, goodAt, 'with its own date');
@@ -81,7 +83,7 @@ test('R1 restart after a good read, then a withheld read, serves the saved pictu
 test('R2 a first-ever withheld read, with nothing saved, stays unavailable', async () => {
   const db = fakeDatabase();
   const p = process_(db);
-  await p.store.ready(ENV);
+  await p.store.ready(ENV, CONTEXT);
   assert.equal(db.reads, 1);
   assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'no saved picture: nothing to show');
   p.observations.publish('k', evidence, display(withheld()));
@@ -109,7 +111,7 @@ test('R3 a corrupt, foreign or unsafe row is ignored safely', async () => {
   for (const record of bad) {
     const db = fakeDatabase({ row: { checkedAt: goodAt, record } });
     const p = process_(db);
-    await assert.doesNotReject(p.store.ready(ENV));
+    await assert.doesNotReject(p.store.ready(ENV, CONTEXT));
     assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'an unreadable row restores nothing: ' + record.slice(0, 20));
     assert.ok(p.out.lines.every(line => !line.includes(CANARY)), 'nothing sensitive in the log');
   }
@@ -119,14 +121,14 @@ test('R4 a database that is down never crashes boot, blocks a read for long, or 
   const db = fakeDatabase({ down: true });
   let now = 1000;
   const p = process_(db, { clock: () => now });
-  await assert.doesNotReject(p.store.ready(ENV));
+  await assert.doesNotReject(p.store.ready(ENV, CONTEXT));
   assert.equal(p.observations.readClearDisplay(CONTEXT), null);
   const opens = db.opens;
-  assert.equal(p.store.ready(ENV), null, 'a failed load is not retried on every request');
+  assert.equal(p.store.ready(ENV, CONTEXT), null, 'a failed load is not retried on every request');
   assert.equal(db.opens, opens);
   now += 5 * 60 * 1000 + 1;
   db.down = false; db.row = null;
-  await p.store.ready(ENV);
+  await p.store.ready(ENV, CONTEXT);
   assert.ok(db.opens > opens, 'it retries after the pause');
   // Memory-only behaviour is untouched: a good read in this process is still a clear picture.
   p.observations.publish('k', evidence, display(complete()));
@@ -164,7 +166,8 @@ test('R6 a picture this process already holds is never replaced by the saved one
   const p = process_(db);
   const newerAt = '2026-08-21T11:00:00.000Z';
   p.observations.publish('k', laterEvidence(newerAt), display(complete(), newerAt));
-  await p.store.ready(ENV);
+  await p.store.ready(ENV, CONTEXT);
+  p.observations.observeBudget(7);
   assert.equal(p.observations.readClearDisplay(CONTEXT).checkedAt, newerAt, 'the newer in-memory picture stands');
   assert.ok(p.out.lines.some(line => line.includes('kept-memory')));
   assert.equal(p.observations.restoreClear(JSON.parse(record).picture), false);
@@ -179,14 +182,14 @@ test('R7 privacy boundary: only the store sees the picture; no file, no log cont
   try {
     p.observations.publish('k', evidence, display(complete()));
     p.store.offer(ENV); await settle();
-    const q = process_(db); await q.store.ready(ENV);
+    const q = process_(db); await q.store.ready(ENV, CONTEXT);
   } finally { for (const [name, fn] of originals) fs[name] = fn; }
   assert.deepEqual(writes, [], 'nothing is written to any file');
   assert.equal(db.writes.length, 1);
   const record = db.writes[0].record;
   for (const secret of [CANARY, SECRET, 'postgresql://']) assert.ok(!record.includes(secret), 'the saved picture holds no secret: ' + secret);
   const body = JSON.parse(record);
-  assert.deepEqual(Object.keys(body).sort(), ['picture', 'schema']);
+  assert.deepEqual(Object.keys(body).sort(), ['picture', 'schema', 'source']);
   assert.deepEqual(Object.keys(body.picture).sort(), Object.keys(p.observations.exportClear()).sort(), 'exactly what the retained picture already holds');
   for (const out of [p.out, ...[]]) for (const line of out.lines) {
     assert.match(line, /^\{"type":"retained-picture","outcome":"[a-z-]+"\}$/, 'log lines are fixed codes only');
@@ -251,4 +254,76 @@ test('R11 mutation check: a writer that ignores the withheld rule is caught by R
   assert.equal(Pictures.encode(held), null, 'a withheld picture cannot be encoded');
   const card = structuredClone(picture); card.data.refreshTrust = { coverageLimits: [{ id: 'card-purchase-coverage-unconfirmed', text: 'x' }] };
   assert.equal(Pictures.encode(card), null, 'a card-coverage hold cannot be encoded');
+});
+
+// ---- Identity: the saved picture is only ever served to the live household it came from (LEAD 15, Dot) ----
+const savedRow = () => { const p = process_(fakeDatabase()); p.observations.publish('k', evidence, display(complete()));
+  return { checkedAt: goodAt, record: Pictures.encode(p.observations.exportClear()) }; };
+
+test('I1 demo mode never loads or writes it, and demo never overwrites it', async () => {
+  const demoEnv = { ...ENV, ATLAS_DEMO: '1' };
+  const db = fakeDatabase({ row: savedRow() });
+  const before = db.row.record;
+  const p = process_(db, { env: demoEnv });
+  assert.equal(p.store.ready(demoEnv, CONTEXT), null, 'no load in demo mode');
+  p.observations.publish('k', evidence, display(complete(), goodAt));
+  p.store.offer(demoEnv); await settle();
+  assert.equal(db.opens, 0, 'no connection is opened in demo mode');
+  assert.equal(db.row.record, before, 'the saved picture is untouched');
+  // The demo server's own startup refuses an environment carrying the switch or the database URL.
+  const Demo = require('../scripts/demo-server');
+  const priorExit = process.exitCode, priorError = console.error;
+  console.error = () => {};
+  try {
+    for (const extra of [{ [FLAG]: 'on' }, { [URL_ENV]: ENV[URL_ENV] }]) {
+      process.exitCode = undefined;
+      Demo.start({ ATLAS_DEMO: '1', PORT: '0', ...extra });
+      assert.equal(process.exitCode, 1, 'demo refuses to start with a period-history key present');
+    }
+  } finally { console.error = priorError; process.exitCode = priorExit; }
+});
+
+test('I2 a picture computed under another live source or household is ignored after a restart', async () => {
+  const otherContext = { accountMap: { invented: 'other' }, categoryMapping: [] };
+  for (const live of [otherContext, null, undefined]) {
+    const db = fakeDatabase({ row: savedRow() });
+    const p = process_(db);
+    await p.store.ready(ENV, live);
+    p.observations.observeBudget(7);
+    assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'a different or unknown source context restores nothing');
+    assert.equal(p.observations.readClearDisplay(live || CONTEXT), null);
+    assert.ok(p.out.lines.some(line => line.includes('ignored-identity')));
+  }
+  // Same source, but the credential now belongs to another household account: dropped for good.
+  const db = fakeDatabase({ row: savedRow() });
+  const p = process_(db);
+  await p.store.ready(ENV, CONTEXT);
+  p.observations.observeBudget(8);
+  assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'a different household account never sees it');
+  p.observations.observeBudget(7);
+  assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'and it is not revived by a later match');
+  p.observations.publish('k', laterEvidence('2026-08-21T09:00:00.000Z'), display(withheld(), '2026-08-21T09:00:00.000Z'));
+  assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'a withheld read cannot resurrect it');
+  assert.equal(p.observations.exportClear(), null);
+});
+
+test('I3 identity unconfirmed at boot: nothing is served or saved (memory-only)', async () => {
+  const db = fakeDatabase({ row: savedRow() });
+  const p = process_(db);
+  await p.store.ready(ENV, CONTEXT);
+  // No current read has confirmed the household yet (for example the provider is unreachable).
+  assert.equal(p.observations.readClearDisplay(CONTEXT), null);
+  assert.equal(p.observations.readDisplay(CONTEXT), null);
+  assert.equal(p.observations.exportClear(), null, 'an unconfirmed picture is never exported for saving');
+  p.store.offer(ENV); await settle();
+  assert.equal(db.writes.length, 0);
+  // Confirmation by the same household serves it; a complete read afterwards replaces it normally.
+  p.observations.observeBudget(7);
+  assert.equal(p.observations.readClearDisplay(CONTEXT).checkedAt, goodAt);
+  // A rows that is not marked live is refused.
+  const parsed = JSON.parse(savedRow().record);
+  for (const mutate of [r => { delete r.source; }, r => { r.source = 'demo'; }]) {
+    const copy = structuredClone(parsed); mutate(copy);
+    assert.equal(Pictures.decode(JSON.stringify(copy)), null, 'a picture not marked live is refused');
+  }
 });

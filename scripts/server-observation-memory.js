@@ -359,8 +359,12 @@ function itemOpeningsForDisplay(state, current, checkedAt) {
 
 function create() {
   let slot = null;
+  // A picture restored at boot (restoreClear) has no history in this process: it is not served, and not exported, until a
+  // current read confirms the same household account (observeBudget). A different account drops it for good.
+  let pending = null;
+  const unconfirmed = entry => !!pending && !!entry && (entry === pending.display || entry === pending.clear);
   return Object.freeze({
-    clear() { slot = null; },
+    clear() { slot = null; pending = null; },
     clearCurrent() {
       if (slot) { slot.context = null; slot.evidence = null; slot.postedBills = null; }
     },
@@ -385,7 +389,7 @@ function create() {
       return slot?.postedBills?.context === context ? structuredClone(slot.postedBills) : null;
     },
     readDisplay(context) {
-      if (!slot?.display || !isDeepStrictEqual(slot.display.context, context)) {
+      if (!slot?.display || unconfirmed(slot.display) || !isDeepStrictEqual(slot.display.context, context)) {
         // Incompatible reads cannot see the cohort; failed attempts never
         // erase its financial packet. Only a later complete publish replaces
         // it, or clear() when a newer evidence-day view supersedes it (OD-2).
@@ -400,7 +404,7 @@ function create() {
     // served only as the retained picture (live-plan
     // withLatestCompleteRefresh). Retirement: ARCHITECTURE.md.
     readClearDisplay(context) {
-      if (!slot?.clearDisplay || !isDeepStrictEqual(slot.clearDisplay.context, context)) return null;
+      if (!slot?.clearDisplay || unconfirmed(slot.clearDisplay) || !isDeepStrictEqual(slot.clearDisplay.context, context)) return null;
       // Household attestation and the latest attempt are the current display's.
       const current = slot.display && isDeepStrictEqual(slot.display.context, context) ? slot.display : null;
       return structuredClone({ ...slot.clearDisplay,
@@ -412,15 +416,24 @@ function create() {
     // is also the newest display, as after a good read in a long-lived process. No evidence is restored, so nothing
     // replays and nothing is fresh: it is dated display only.
     exportClear() {
-      return slot?.clearDisplay ? structuredClone(slot.clearDisplay) : null;
+      return slot?.clearDisplay && !unconfirmed(slot.clearDisplay) ? structuredClone(slot.clearDisplay) : null;
     },
     restoreClear(saved) {
       if (slot?.display || slot?.clearDisplay || !saved || typeof saved !== 'object') return false;
       slot = { context: null, evidence: null, postedBills: null, sourceHouseholdAccountId: null,
         display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null, savingsItemOpenings: null };
+      pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
       return true;
     },
     observeBudget(accountId) {
+      if (pending) {
+        if (accountId === pending.accountId) pending = null;
+        else {
+          if (slot?.display === pending.display) slot.display = null;
+          if (slot?.clearDisplay === pending.clear) slot.clearDisplay = null;
+          pending = null;
+        }
+      }
       if (slot?.display) slot.display.lastBudgetAccountId = accountId;
       if (slot?.cardActivity && slot.cardActivity.householdAccountId !== accountId) slot.cardActivity = null;
       if (slot?.clearDisplay && slot.clearDisplay.householdAccountId !== accountId) delete slot.clearDisplay.savingsDisplay;

@@ -855,7 +855,9 @@ if (!isMainThread) {
     // Boot: load the saved last good picture before the first refresh decides what to serve when it is withheld. Bounded;
     // a slow or absent database changes nothing. Re-enters serve once, after the load has settled.
     if (options.retainedPictureReady !== true) {
-      const loading = retainedPictures.ready(env);
+      let liveContext = null;
+      try { liveContext = displayKey(canonical, env); } catch (_) { liveContext = null; }
+      const loading = retainedPictures.ready(env, liveContext);
       if (loading) return loading.then(() => serve(canonical, env, { ...options, retainedPictureReady: true }));
     }
     const signal = options.signal;

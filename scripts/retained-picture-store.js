@@ -12,12 +12,14 @@
 // picture); it never replaces a picture this process already holds; and every failure (switch off, no database,
 // missing table, corrupt or oversized row, busy session) leaves exactly the memory-only behaviour that existed before.
 // Nothing here logs picture content: log lines carry fixed codes only.
+const { isDeepStrictEqual } = require('node:util');
 const SessionGate = require('./period-history-session-gate');
 const ObservationMemory = require('./server-observation-memory');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
 const SCHEMA = 'atlas-retained-picture/v1';
+const SOURCE = 'live';
 const MAX_CHARS = 8 * 1024 * 1024;
 const RESTORE_WAIT_MS = 4000;
 const SESSION_WAIT_MS = 3000;
@@ -26,7 +28,9 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 function enabled(env) {
-  return !!env && env[FLAG] === 'on' && typeof env[URL_ENV] === 'string' && env[URL_ENV].length > 0;
+  // Never in demo mode (the made-up household): demo neither loads nor writes it. The demo server also refuses a
+  // startup environment carrying either key; this is the second, independent guard.
+  return !!env && env.ATLAS_DEMO !== '1' && env[FLAG] === 'on' && typeof env[URL_ENV] === 'string' && env[URL_ENV].length > 0;
 }
 
 // A complete, non-withheld, service-ENV retained picture: the only thing ever saved or restored.
@@ -41,7 +45,7 @@ function validPicture(p) {
 function encode(picture) {
   try {
     if (!validPicture(picture)) return null;
-    const text = JSON.stringify({ schema: SCHEMA, picture });
+    const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture });
     return text.length <= MAX_CHARS ? text : null;
   } catch (_) { return null; }
 }
@@ -50,7 +54,7 @@ function decode(text) {
   try {
     if (typeof text !== 'string' || text.length > MAX_CHARS) return null;
     const parsed = JSON.parse(text);
-    if (!isObject(parsed) || parsed.schema !== SCHEMA || Object.keys(parsed).length !== 2) return null;
+    if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || Object.keys(parsed).length !== 3) return null;
     return validPicture(parsed.picture) ? parsed.picture : null;
   } catch (_) { return null; }
 }
@@ -88,22 +92,25 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       release();
     }
   }
-  async function load() {
+  async function load(liveContext) {
     const result = await withStore(store => store.readPicture());
     if (result.status !== 'ok') { retryAt = clock() + RETRY_MS; return note(result.status === 'busy' ? 'busy' : result.code); }
     restored = true;
     if (result.value == null) return note('none-saved');
     const picture = decode(result.value);
     if (!picture) return note('ignored-unreadable');
+    // Bound to the live source it came from: the account map and category mapping it was computed under must equal
+    // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
+    if (!liveContext || !isDeepStrictEqual(picture.context, liveContext)) return note('ignored-identity');
     if (observations.restoreClear(picture)) { savedAt = picture.checkedAt; note('restored'); }
     else note('kept-memory');
   }
   // Starts the one boot load (idempotent until it succeeds). Resolves, never rejects, within restoreWaitMs: a slow or
   // absent database delays the first refresh by at most that long and then changes nothing.
-  function ready(callerEnv) {
+  function ready(callerEnv, liveContext) {
     env = callerEnv || baseEnv;
     if (!enabled(env) || !observations || restored || (!restoring && clock() < retryAt)) return null;
-    if (!restoring) restoring = load().catch(() => {}).finally(() => { restoring = null; });
+    if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => { restoring = null; });
     let timer;
     return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
       .finally(() => clearTimeout(timer));
