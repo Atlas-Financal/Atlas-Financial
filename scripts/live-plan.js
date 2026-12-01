@@ -2072,8 +2072,9 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
   // Provably more than the approved span apart: not one reading, for every
   // caller. Distinguished from a cohort whose reading time is merely unproven
   // (no instant), which only the page withholds (below).
-  if (latest - earliest > REQUIRED_CASH_READ_SPAN_MS) return { day, instant: null, spanExceeded: true };
-  if (untimed || seen.size !== required.size) return incoherent;
+  // Only the request day's cohort is the #1863 case; an earlier day keeps its incumbent dated-view answer.
+  if (latest - earliest > REQUIRED_CASH_READ_SPAN_MS && day === requestDay) return { day, instant: null, spanExceeded: true };
+  if (untimed || latest - earliest > REQUIRED_CASH_READ_SPAN_MS || seen.size !== required.size) return incoherent;
   return { day, instant: new Date(latest).toISOString() };
 }
 
@@ -2215,7 +2216,7 @@ function judgeReading(canonical, payload, accountMap, report,
   const refuse = (error, extra) => ({ report, cashEvidence, error,
     data: failedOverlay(canonical, error && error.message ? error.message : 'overlay-failed', { report, ...extra }) });
   // #1863: a same-day cohort whose required balances were provably read more than the approved
-  // span apart (spanExceeded: every balance timed, on this day, too far apart) is not one reading
+  // span apart (spanExceeded: two timed balances on the request day too far apart, whatever the siblings carry) is not one reading
   // for any caller — the page, the observation proof and settlement alike. A cohort whose reading
   // time is merely unproven (no timed instant) keeps the page-only withholding below: the other
   // callers' incumbent answer for it is unchanged.

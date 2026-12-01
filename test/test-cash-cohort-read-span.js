@@ -182,6 +182,8 @@ async function provePreviousDayReadSpan() {
   eq([apart.observed, apart.qualified], [true, false],
     '#1716: balances read thirteen hours apart on one day are not one reading: never a current check (it would show 1,675 for a true 1,375)');
   eq(apart.reason, 'stale-live-cash-evidence', '#1716: the cohort keeps the incumbent dated view');
+  // #1863 acts only on the request day: this previous-day cohort keeps the incumbent served observation (not withheld).
+  assert.notEqual(apart.observedCash, null, '#1863: a previous-day straddle keeps its incumbent observed cash');checks++;
 
   // 3. The same spread with nothing moving between the reads is held too: the rule cannot see what happened between
   //    them, so it does not guess. (The cost: such a cohort waits for the next sync.)
