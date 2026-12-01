@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const { PAGE_PUBLICATION_SCRIPT, FORECAST_BILLS_SCRIPT, FORECAST_SAVINGS_SCRIPT, FORECAST_LEDGER_READING_SCRIPT, FORECAST_PERIOD_WATERFALL_SCRIPT, FORECAST_RECOMMEND_SCRIPT, FORECAST_TRAJECTORY_SCRIPT, ENGINE_SPLIT } = require('./engine-scripts');
+const { sourceText } = require('../test-source-text');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FORECAST_SOURCE = path.join(ROOT, 'public', 'forecast.js');
@@ -18,10 +19,15 @@ const PROVIDER_OBSERVE_SOURCE = path.join(ROOT, 'scripts', 'provider-observe.js'
 const PROVIDER_OBSERVE_BILLS_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-bills.js');
 const PROVIDER_OBSERVE_INCOME_SOURCE = path.join(ROOT, 'scripts', 'provider-observe-income.js');
 
-// Read each time and return the raw UTF-8 text. Each test owns its newline
-// handling, source transformations, and any mutant module compilation.
+// Read each time and return the logical source text: the raw UTF-8 bytes with
+// checkout line endings normalized (B88, ../test-source-text.js). Every reader
+// below flows through here, so declaration anchors ('\n  function '), closing
+// anchors ('\n  }\n'), multiline factory anchors and the engine split marker all
+// see LF on LF and CRLF checkouts alike. The normalization changes no line
+// number. Each test still owns its source transformations and any mutant
+// module compilation.
 function readEngineSource(file) {
-  return fs.readFileSync(file, 'utf8');
+  return sourceText(fs.readFileSync(file, 'utf8'));
 }
 
 function readForecastSource(file = FORECAST_SOURCE) {
@@ -63,13 +69,25 @@ function readForecastLedgerReadingSource() {
   return readEngineSource(FORECAST_LEDGER_READING_SOURCE);
 }
 
-function readForecastLedgerReadingFunction(name) {
-  const source = readForecastLedgerReadingSource();
-  const start = source.indexOf('\n  function ' + name + '(');
-  if (start < 0) throw new Error('forecast-ledger-reading.js has no function ' + name);
+// Extract one top-level factory function by declaration and closing brace.
+// The text is LF-normalized by readEngineSource (or by sourceText for text fed
+// directly). An incomplete range (no closing brace) or an ambiguous name (two
+// declarations) throws instead of returning a truncated or wrong body: on a
+// CRLF checkout the old code read end === -1 as slice(start + 1, 3), an empty
+// body that read as a clean function (#1927).
+function extractFactoryFunction(source, name, ownerLabel) {
+  const open = '\n  function ' + name + '(';
+  const start = source.indexOf(open);
+  if (start < 0) throw new Error(ownerLabel + ' has no function ' + name);
+  if (source.indexOf(open, start + 1) >= 0) throw new Error(ownerLabel + ' has ambiguous function ' + name);
   // A top-level function of the factory closes on its own line at two-space indent.
   const end = source.indexOf('\n  }\n', start);
+  if (end < 0) throw new Error(ownerLabel + ' has incomplete function ' + name);
   return source.slice(start + 1, end + 4);
+}
+
+function readForecastLedgerReadingFunction(name) {
+  return extractFactoryFunction(readForecastLedgerReadingSource(), name, 'forecast-ledger-reading.js');
 }
 
 function readForecastWithLedgerReading() {
@@ -83,12 +101,7 @@ function readForecastTrajectorySource() {
 }
 
 function readForecastTrajectoryFunction(name) {
-  const source = readForecastTrajectorySource();
-  const start = source.indexOf('\n  function ' + name + '(');
-  if (start < 0) throw new Error('forecast-trajectory.js has no function ' + name);
-  // A top-level function of the factory closes on its own line at two-space indent.
-  const end = source.indexOf('\n  }\n', start);
-  return source.slice(start + 1, end + 4);
+  return extractFactoryFunction(readForecastTrajectorySource(), name, 'forecast-trajectory.js');
 }
 
 function readForecastWithTrajectory() {
@@ -182,6 +195,7 @@ function readProviderObserveSources() {
 }
 
 module.exports = {
+  extractFactoryFunction,
   readForecastTrajectorySource, readForecastTrajectoryFunction, readForecastWithTrajectory,
   readForecastSource, readForecastRecommendSource, readForecastPeriodWaterfallSource, readForecastEngineSource, readForecastPagePublicationSource, readForecastBillsSource, readForecastSavingsSource,
   readForecastLedgerReadingSource, readForecastLedgerReadingFunction, readForecastWithLedgerReading,

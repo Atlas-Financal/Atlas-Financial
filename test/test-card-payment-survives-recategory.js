@@ -87,7 +87,7 @@ function assertKeepsPayment(page) {
   assert.equal(s.credit.totals.target.amount, 117);
   assert.match(page.tile, /data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/);
   assert.equal(s.creditBreakdown.stillToPayBack.amount, 92);
-  assert.match(page.water, /data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount">\$92</);
+  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$25</);
   assert.equal(s.surplus.terms.credit, s.creditBreakdown.total);
 }
 
@@ -164,7 +164,7 @@ test('a reversal still removes the proved payment', async () => {
   assert.equal(page.view.stackSummary.credit.totals.paidBack.amount, null);
   assert.equal(page.view.stackSummary.creditBreakdown.stillToPayBack.amount, null);
   assert.match(page.tile, /data-stack-credit-total><span class="stack-credit-dash"/);
-  assert.match(page.water, /data-source="stackSummary\.creditBreakdown\.stillToPayBack\.amount" data-unpublished="true">/);
+  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.paidBack\.amount" data-unpublished="true">/);
 });
 
 test('restoring the category return ahead of the proved receipt drops Paid back', async () => {

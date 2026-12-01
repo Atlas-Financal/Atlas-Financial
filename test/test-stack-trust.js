@@ -85,7 +85,9 @@ const LINES = [
 ];
 function context(v, totalsTrust = 'calculated') {
   return {
-    data: { debts: [{ id: 'travelvisa', label: 'Blue Visa' }], meta: { asOf: '2031-03-10' }, liveOverlay: null }, plan: {},
+    data: { debts: [{ id: 'travelvisa', label: 'Blue Visa' }, { id: 'cashback', label: 'Green Card' },
+      { id: 'tdcc', label: 'Red Card' }, { id: 'gold', label: 'Gold Card' }, { id: 'heloc', label: 'Line of credit' }],
+      meta: { asOf: '2031-03-10' }, liveOverlay: null }, plan: {},
     selectedPeriodKey: v.start, recommendation: { payPeriodViews: [v], billHistory: {
       water: [{ date: '2031-03-05', amount: 64, amountBasis: 'schedule', trust: 'estimated', paidState: 'not-paid' }],
       power: [{ date: '2031-03-06', amount: 80, amountBasis: 'posted-actual', trust: 'calculated', paidState: 'paid', paidConfirmed: true }] } },
@@ -116,7 +118,7 @@ console.log('2. waterfall, an actual period with mixed trust');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('actual')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 10,
+  ok(estSources(html) === '' && allSources(html).split(',').length === 18,
     'Amanda, Total income, Budget and the Surplus (published estimated) draw like every other row', estSources(html));
 }
 
@@ -124,7 +126,7 @@ console.log('3. waterfall, a projected period');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('projected')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 10, 'no printed figure is drawn differently in a projected period', estSources(html));
+  ok(estSources(html) === '' && allSources(html).split(',').length === 18, 'no printed figure is drawn differently in a projected period', estSources(html));
 }
 
 console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimated fields draw plain');

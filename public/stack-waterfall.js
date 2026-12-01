@@ -19,12 +19,8 @@
  *   Bills          stackSummary.bills.other
  *   Budget         budgetHold (the Household budget hold the surplus deducts)
  *   Mortgage       stackSummary.bills.mortgage
- *   Credit         creditBreakdown.stillToPayBack / stackSummary.surplus.terms.credit (OD-057), opening in place to one
- *                  row per card: stackSummary.creditBreakdown.rows[i].amount (its
- *                  Still to pay back, OD-033; no "Already counted above" row, Dale, 7121410691) (desk ruling
- *                  (E)), on completed and saved periods too (their Credit term stays
- *                  the minimums); where Forecast publishes no breakdown (no card
- *                  lines), stackSummary.bills.cardMinimums[i].amount
+ *   Credit         stackSummary.credit.totals.paidBack / stackSummary.surplus.terms.credit.
+ *                  Each dropdown row reads its payment, target, minimum and remainder from the selected period.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, its own row only when Forecast published that
  *                  term and it is not zero (Surplus subtracts it, so the rows must show it); Surplus's own trust
  *   Surplus        stackSummary.surplus.amount
@@ -175,7 +171,11 @@
   // period has no row (owner, Dale, 2026-11-20).
   function creditRows(ctx, view) {
     const breakdown = view.stackSummary ? view.stackSummary.creditBreakdown : null;
-    if (breakdown && Array.isArray(breakdown.rows)) return targetRows(ctx, view, breakdown);
+    const lines = view.stackSummary?.credit?.lines;
+    if (Array.isArray(breakdown?.rows) || Array.isArray(lines)) {
+      const details = targetRows(ctx, view, breakdown?.rows || [], lines || []);
+      if (details) return details;
+    }
     const cards = view.stackSummary && view.stackSummary.bills ? view.stackSummary.bills.cardMinimums : null;
     if (!Array.isArray(cards)) return '';
     return cards.map((card, i) => {
@@ -189,46 +189,56 @@
     }).join('');
   }
 
-  // OD-033 (display only; desk ruling (1), Plan #6): under one plain caption, each card at its Still to pay back. The Credit
-  // line stays (E)'s deduction; the rows are what is still owed on each card and do not add up to it (lead, 2026-11-24: the
-  // caption says so in plain words). No "Already counted above" row (Dale, 2026-11-24, #1617 7121410691). Every figure is
-  // Forecast's. When charges are withheld, name the unknown remainder and label any minimum check separately.
-  const STILL_CAPTION = 'Still to pay back on each card';
-  function targetRows(ctx, view, breakdown) {
-    const cell = (amount, source, trustPath) => isAmount(amount)
-      ? `<span class="n${est(view, trustPath)}" data-source="${source}">${escape(money(amount))}</span>`
-      : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
-    const cards = breakdown.rows.map((row, i) => {
+  const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';
+  const cardCell = (view, amount, source, trust, prefix = '') => isAmount(amount)
+    ? `${prefix}<span class="n${est(view, trust)}" data-source="${source}">${escape(money(amount))}</span>`
+    : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
+
+  // Each figure can be known independently. A lower-bound target keeps its published amount with a ≥ sign.
+  const CREDIT_CAPTION = 'Paid back / Target';
+  function targetRows(ctx, view, breakdownRows, lines) {
+    const rows = [...breakdownRows];
+    for (const line of lines) {
+      if (line && (line.paidBack?.amount > 0 || line.minimum?.amount > 0 || line.target?.amount > 0)
+        && !rows.some(row => row?.debtId === line.id))
+        rows.push({ debtId: line.id });
+    }
+    const cards = rows.map((row, i) => {
       const due = row ? dueLabel(view, row.debtId) : '';
-      const line = creditLine(ctx, row && row.debtId);
-      const check = minimumCheck(view, line);
-      const source = `stackSummary.creditBreakdown.rows.${i}.amount`;
-      const chargesUnavailable = row?.amount === null && line?.stillToPayBack?.reasons?.includes('new-charges-unavailable');
-      const figure = chargesUnavailable
-        ? `<span class="n" data-source="${source}" data-unpublished="true"></span><small>Not yet known${check ? `<br>${check} <span aria-hidden="true">Minimum paid</span>` : ''}</small>`
-        : cell(row && row.amount, source, `stackSummary.creditBreakdown.rows.${i}.trust`) + check;
+      const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
+      const line = lines[lineIndex];
+      let figure;
+      if (line) {
+        const path = `stackSummary.credit.lines.${lineIndex}`;
+        const cell = (field, prefix) => cardCell(view, line[field]?.amount, `${path}.${field}.amount`, `${path}.${field}.trust`, prefix);
+        const incompleteTarget = line.target?.reasons?.some(reason => reason === 'new-charges-unavailable'
+          || reason === 'over-limit-unknown' || reason === 'over-limit-unavailable' || reason === 'over-limit-payments-unproven');
+        const minimum = isAmount(line.minimum?.amount) ? `<span>Minimum ${cell('minimum')}${minimumCheck(view, line)}</span>` : '';
+        const remainderPath = `stackSummary.creditBreakdown.rows.${i}`;
+        const bound = incompleteTarget ? '≥ ' : '';
+        const left = i < breakdownRows.length
+          ? cardCell(view, row.amount, `${remainderPath}.amount`, `${remainderPath}.trust`, bound) : cell('stillToPayBack', bound);
+        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target', bound)}</span>`
+          + `<small class="wf-card-detail">${minimum}<span>Left ${left}</span></small>`;
+      } else {
+        const path = `stackSummary.creditBreakdown.rows.${i}`;
+        figure = `<small>Left ${cardCell(view, row?.amount, `${path}.amount`, `${path}.trust`)}</small>`;
+      }
       return `<li class="wf-card" data-row="card" data-debt-id="${escape(row && row.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, row && row.debtId))}</b>${due ? `<span class="wf-due">${escape(due)}</span>` : ''}</span>`
-        + `<span class="wf-amt">${figure}</span></li>`;
+        + `<span class="wf-amt wf-card-figures">${figure}</span></li>`;
     }).join('');
-    const caption = cards ? `<li class="wf-card wf-caption" data-row="still-caption"><span class="wf-name">${escape(STILL_CAPTION)}</span></li>` : '';
+    const caption = cards ? `<li class="wf-card wf-caption" data-row="paid-caption"><span class="wf-name">${CREDIT_CAPTION}</span></li>` : '';
     return caption + cards;
   }
 
-  // The Credit line (OD-057, Dale, 2026-11-25: "Just give me the amount needing to pay payback/the total amount."): the
-  // total still to pay back over the Credit deduction, both Forecast's (creditBreakdown.stillToPayBack, the sum of the rows
-  // the dropdown lists, and surplus.terms.credit, the term the Surplus takes). The deduction keeps its own cell on the
-  // right, so the Surplus sum still reads. A withheld total is a dash; with no breakdown the line is the deduction alone.
-  const STILL_SOURCE = 'stackSummary.creditBreakdown.stillToPayBack.amount';
+  // The published repayment sits beside the Credit deduction that the surplus subtracts.
   function creditFigure(view) {
-    const breakdown = view.stackSummary ? view.stackSummary.creditBreakdown : null;
-    if (!breakdown || !breakdown.stillToPayBack || typeof breakdown.stillToPayBack !== 'object') return amountCell(view, 'credit');
-    const still = readPath(view, STILL_SOURCE);
-    const stillCell = isAmount(still)
-      ? `<span class="n${est(view, 'stackSummary.creditBreakdown.stillToPayBack.trust')}" data-source="${STILL_SOURCE}">${escape(money(still))}</span>`
-      : `<span class="n" data-source="${STILL_SOURCE}" data-unpublished="true"></span>${DASH}`;
+    const paid = readPath(view, PAID_SOURCE);
+    if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
+    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust');
     // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
     const deduction = isAmount(readPath(view, LINE_SOURCES.credit)) ? '' : DASH;
-    return `<span class="wf-of">${stillCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
+    return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
   }
 
   // The waterfall's Mortgage line opens the mortgage sheet (owner, Dale, 2026-11-20: no Mortgage card; the line stays

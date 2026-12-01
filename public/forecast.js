@@ -608,35 +608,31 @@
     && Math.abs(value * 100 - Math.round(value * 100)) < 1e-7 ? Math.round(value * 100) : null;
   const paymentRow = row => row && row.effect === 'payment' && row.debtId && !row.nonCash;
 
-  function statementRows(row, occurrences) {
-    const input = row && row.statementOccurrences;
-    if (input == null) return [];
-    if (!paymentRow(row) || !Array.isArray(input)) throw new Error('Invalid statement occurrence input.');
-    const used = new Set();
-    const records = input.map(record => {
-      if (!record || !date(record.scheduledDate) || !date(record.dueDate)
-          || record.currency !== 'cad' || record.confidence !== 'confirmed'
-          || (Object.prototype.hasOwnProperty.call(record, 'dateConfidence') && record.dateConfidence !== 'confirmed'
-            && record.dateConfidence !== 'estimated')
-          || cents(record.minimum) == null
-          || (Object.prototype.hasOwnProperty.call(record, 'paymentsReflectedThrough')
-            && (!date(record.paymentsReflectedThrough) || record.paymentsReflectedThrough > record.dueDate))
-          || occurrences(row, record.scheduledDate, record.scheduledDate).length !== 1
-          || used.has(record.scheduledDate)) throw new Error('Statement must replace one unique scheduled occurrence.');
-      used.add(record.scheduledDate);
-      return record;
-    });
-    const effective = new Set();
-    for (const record of records) {
-      // The original is already validated. Every other original in the
-      // inclusive interval is a cycle the statement would hit or cross.
-      const [start, end] = [record.scheduledDate, record.dueDate].sort();
-      if (effective.has(record.dueDate) || (start !== end && occurrences(row, start, end).length > 1)) {
-        throw new Error('Statement due date conflicts with another occurrence.');
-      }
-      effective.add(record.dueDate);
+  function statementRows(row, occurrences, out) {
+    const input = row && row.statementOccurrences, state = Object.assign(out || {}, { records: [], invalid: new Map(), rowInvalid: false, dateUnknown: false });
+    if (input == null) return state.records;
+    if (!paymentRow(row) || !Array.isArray(input)) { state.rowInvalid = state.dateUnknown = true; return state.records; }
+    const scheduledCounts = new Map(), dueCounts = new Map();
+    for (const record of input) {
+      if (!record || typeof record !== 'object' || !date(record.scheduledDate)
+          || occurrences(row, record.scheduledDate, record.scheduledDate).length !== 1) { state.rowInvalid = state.dateUnknown = true; continue; }
+      scheduledCounts.set(record.scheduledDate, (scheduledCounts.get(record.scheduledDate) || 0) + 1);
+      if (date(record.dueDate)) dueCounts.set(record.dueDate, (dueCounts.get(record.dueDate) || 0) + 1);
     }
-    return records;
+    if (state.rowInvalid) return state.records;
+    for (const record of input) {
+      const sd = record.scheduledDate, dueOk = date(record.dueDate), fwd = dueOk && sd < record.dueDate;
+      const start = fwd ? sd : record.dueDate, end = fwd ? record.dueDate : sd;
+      const dateBad = scheduledCounts.get(sd) > 1 || !dueOk || dueCounts.get(record.dueDate) > 1 || (start !== end && occurrences(row, start, end).length > 1)
+        || (Object.prototype.hasOwnProperty.call(record, 'dateConfidence') && record.dateConfidence !== 'confirmed' && record.dateConfidence !== 'estimated');
+      const fieldsOk = record.currency === 'cad' && record.confidence === 'confirmed' && cents(record.minimum) != null && (!Object.prototype.hasOwnProperty.call(record,
+        'paymentsReflectedThrough') || (date(record.paymentsReflectedThrough) && record.paymentsReflectedThrough <= record.dueDate));
+      if (!dateBad && fieldsOk) state.records.push(record);
+      else {
+        state.dateUnknown = state.dateUnknown || dateBad; state.invalid.set(sd, { scheduledDate: sd, dueDate: !dateBad ? record.dueDate : null, dateUnknown: !!(state.invalid.get(sd)?.dateUnknown || dateBad) });
+      }
+    }
+    return state.records;
   }
 
   // Owner rule (Dale, 2026-11-20, Triangle and Amazon): the planned minimum is one month's interest on a
@@ -673,15 +669,17 @@
       return { scheduledDate, date: scheduledDate, amount: plannedOccurrenceAmount(row, null, fixed, base),
         confidence: base.confidence, statement: false };
     });
-    const statements = statementRows(row, occurrences);
-    const byScheduled = new Map(statements.map(record => [record.scheduledDate, record]));
-    const candidates = new Set(outflowDates(row, start, end));
-    // Include a moved occurrence even when its original date lies outside the
-    // window. Replacement precedes filtering; no estimated twin is emitted.
+    const st = {}, statements = statementRows(row, occurrences, st), byScheduled = new Map(), candidates = new Set(outflowDates(row, start, end));
+    // Include a moved occurrence even when its original date lies outside the window. Replacement precedes filtering; no estimated twin is emitted.
+    let latest = null;
     for (const record of statements) {
-      if (record.dueDate <= end && (record.dueDate >= start || row.frequency === 'once')) {
-        candidates.add(record.scheduledDate);
-      }
+      byScheduled.set(record.scheduledDate, record);
+      if (record.dueDate <= end && (record.dueDate >= start || row.frequency === 'once')) candidates.add(record.scheduledDate);
+      if (!latest || record.scheduledDate > latest.scheduledDate) latest = record;
+    }
+    for (const item of st.invalid.values()) {
+      if (item.dueDate && item.dueDate <= end && (item.dueDate >= start || row.frequency === 'once')) candidates.add(item.scheduledDate);
+      if (!latest || item.scheduledDate > latest.scheduledDate) latest = { scheduledDate: item.scheduledDate, invalid: true };
     }
     // Future minimums carry the row's latest published minimum (owner, Dale, #821 7173859561, 2026-11-25: "make the
     // minimums for future pay periods what the minimums are for this pay period"): an occurrence of this row dated
@@ -689,8 +687,10 @@
     // never more certain (with a fixed interest minimum, the larger of the two). Within this row only: a dated
     // successor row keeps its own planned amount until it has a statement of its own, and a dated amount-schedule
     // term wins over the carry.
-    const latest = statements.reduce((best, record) => (!best || record.scheduledDate > best.scheduledDate ? record : best), null);
     return Array.from(candidates).map(scheduledDate => {
+      const invalidItem = st.invalid.get(scheduledDate);
+      if (st.rowInvalid || invalidItem) return { scheduledDate, date: invalidItem?.dueDate || scheduledDate, amount: null,
+        confidence: obligationScheduledBase(row, scheduledDate).confidence, statement: false, invalidStatement: true };
       const statement = byScheduled.get(scheduledDate);
       if (latest && !statement && scheduledDate > latest.scheduledDate) {
         const regular = obligationScheduledBase(row, scheduledDate);
@@ -698,8 +698,10 @@
         // zero or impossible plan input, or an unknown or malformed tag, keeps its own path (never made more certain).
         if (row.frequency === 'monthly' && !regular.term && !regular.invalid && typeof regular.amount === 'number'
           && cents(regular.amount) != null && regular.amount > 0 && (regular.confidence === 'estimated'
-            || regular.confidence === 'confirmed')) return { scheduledDate, date: scheduledDate, statement: false, carriedMinimum: true,
-          amount: fixed == null ? latest.minimum : Math.max(fixed, latest.minimum), confidence: 'estimated' };
+            || regular.confidence === 'confirmed')) return latest.invalid
+          ? { scheduledDate, date: scheduledDate, amount: null, confidence: regular.confidence, statement: false, invalidStatement: true }
+          : { scheduledDate, date: scheduledDate, statement: false, carriedMinimum: true,
+            amount: fixed == null ? latest.minimum : Math.max(fixed, latest.minimum), confidence: 'estimated' };
       }
       // Amount confirmation is statement.confidence. Date trust is separate:
       // omitted dateConfidence remains a fully confirmed statement-date override.
@@ -3339,6 +3341,8 @@
       // timing cutover is read date by date (ChatGPT 7098708528, 7099423097, 7100106374).
       const impossibleDates = impossibleYearlyDates(o, start, end);
       let impossibleDayReported = false;
+      const statementState = {}; CardMinimumContract.statementRows(o, occurrences, statementState);
+      if (statementState.dateUnknown) unknowns.push({ carrier: 'obligation', id: o.id || null, date: start, dateUnknown: true, reason: 'statement-occurrence-invalid' });
       for (const occurrence of obligationOccurrences(o, start, end, periodStart)) {
         if (occurrence.statement !== true && !impossibleDayReported
           && impossibleDates.has(occurrence.scheduledDate || occurrence.date)) {
@@ -3351,7 +3355,7 @@
           && represented.has(o.id + '@' + occurrence.date)) continue;
         unknowns.push({ carrier: 'obligation', id: o.id || null,
           date: occurrence.date, scheduledDate: occurrence.scheduledDate || null,
-          reason: 'scheduled-amount-unknown' });
+          reason: occurrence.invalidStatement ? 'statement-occurrence-invalid' : 'scheduled-amount-unknown' });
       }
       // A dated schedule's cash leg: a malformed schedule, an unresolvable
       // cycle or an unknown term cashPayment is unknown, never the regular.
@@ -3434,7 +3438,7 @@
       const to = addDays(start, -1);
       if (from && to && from <= to) {
         const seen = new Set(unknowns.map(u => u.carrier + '|' + u.id + '|' + u.date));
-        const pushLookback = (carrier, id, date, scheduledDate) => {
+        const pushLookback = (carrier, id, date, scheduledDate, reason) => {
           if (!(date >= from && date < start)) return;
           if (represented.has(id + '@' + date)) return;
           const key = carrier + '|' + id + '|' + date;
@@ -3443,7 +3447,7 @@
           if (carrier === 'obligation') {
             unknowns.push({ carrier, id: id || null, date,
               scheduledDate: scheduledDate || null,
-              reason: 'scheduled-amount-unknown' });
+              reason: reason || 'scheduled-amount-unknown' });
           } else {
             unknowns.push({ carrier, id: id || null, date,
               reason: 'scheduled-amount-unknown' });
@@ -3467,7 +3471,7 @@
           for (const occurrence of obligationOccurrences(o, from, to)) {
             if (scheduledAmountValue(occurrence.amount) != null) continue;
             pushLookback('obligation', o.id || null, occurrence.date,
-              occurrence.scheduledDate);
+              occurrence.scheduledDate, occurrence.invalidStatement ? 'statement-occurrence-invalid' : null);
           }
         }
       }
@@ -3545,8 +3549,8 @@
   // The one named state every public consumer reads (ATLAS-077 ruling:
   // the existing issue/unavailable publication pattern, carried through
   // the actual consumers — never a new throw, NaN event, or silent
-  // skip). Malformed statement-contract input keeps its incumbent
-  // throw, raised inside obligationOccurrences before this returns.
+  // skip). Malformed statement-contract entries are strictly refused per
+  // occurrence and surfaced here so unrelated cash and obligations advance.
   function scheduledAmountState(plan, start, end, opts) {
     const unknowns = scheduledAmountUnknowns(plan, start, end, opts);
     if (!unknowns.length) {
@@ -3571,6 +3575,8 @@
         ? 'An income or obligation has a frequency or amount Forecast cannot read, so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'plan-date-invalid')
         ? 'An income or obligation is scheduled on a day its month never has (such as April 31), so the totals and plan verdicts that depend on it are unknown.'
+        : unknowns.every(u => u.reason === 'statement-occurrence-invalid')
+        ? 'A card statement minimum override is invalid, so that minimum and the totals that depend on it are unknown.'
         : unknowns.every(u => u.dateUnknown)
         ? 'A scheduled bill or commitment has a missing or invalid date, so its dependent totals and spending claims are unknown.'
         : 'A scheduled amount or date is missing or invalid, so its dependent totals and spending claims are unknown.' };
@@ -4349,7 +4355,8 @@
     return obligationHasAmountSchedule(o) ? true : Number(o.amount) > 0;
   }
   function obligationOccurrencePositive(o, occ) {
-    return obligationHasAmountSchedule(o) ? !!occ && Number(occ.amount) > 0 : Number(o.amount) > 0;
+    if (!occ || occ.amount == null) return false;
+    return obligationHasAmountSchedule(o) ? Number(occ.amount) > 0 : Number(o.amount) > 0;
   }
   function capitalisingCashLegMayBePositive(o) {
     if (!obligationHasAmountSchedule(o)) return Number(o.cashPayment) > 0;
@@ -13218,6 +13225,8 @@
       }
       for (const obligation of plan.obligations || []) {
         if (obligation.nonCash) continue;
+        const st = {}; CardMinimumContract.statementRows(obligation, occurrences, st);
+        if (st.dateUnknown && billsCashScope(obligation)) issue('remaining-cash-unknown', 'A remaining obligation statement date is unknown.');
         for (const occurrence of obligationOccurrences(obligation, cycle.start, cycle.end, cycle.start)) {
           if (settled(obligation.id, occurrence.date) || occurrence.amount === 0) continue;
           if (!billsCashScope(obligation)) continue;
@@ -13956,8 +13965,12 @@
       const asOf = financialDate(opts && opts.asOf || coverage.asOf);
       if (o.frequency === 'once' && savingsDate(o.date) && o.date < asOf) continue;
       // lastDue bounds the original cadence, not an issuer's statement replacement.
-      if (o.frequency !== 'once' && asOf && savingsDate(o.lastDue) && o.lastDue < asOf
-        && !CardMinimumContract.statementRows(o, occurrences).some(record => record.dueDate >= asOf)) continue;
+      if (o.frequency !== 'once' && asOf && savingsDate(o.lastDue) && o.lastDue < asOf) {
+        const st = {};
+        const after = CardMinimumContract.statementRows(o, occurrences, st).some(record => record.dueDate >= asOf) || st.rowInvalid || st.dateUnknown
+          || [...st.invalid.values()].some(item => !item.dueDate || item.dueDate >= asOf);
+        if (!after) continue;
+      }
       return unknown('card-payment-overlap-unresolved');
     }
     // Atlas 6538656590 (1) on the consuming basis: a deducted held-card (or
@@ -16276,7 +16289,7 @@
       // Optional records on another cycle must not reclassify an older legacy
       // prepaid payment. expandEvents has validated statement records; state
       // supplies only accepted, posted minimum allocations for this as-of.
-      const contracted = (row?.statementOccurrences || []).some(record => record.scheduledDate === original)
+      const contracted = (row ? CardMinimumContract.statementRows(row, occurrences) : []).some(record => record.scheduledDate === original)
         || cardMinimumState(plan, start, opts).payments.some(payment => payment.id === event.id
           && payment.scheduledDate === original);
       if (contracted && [...(plan?.opening?.representedEvents || []), ...(opts?.representedEvents || [])]

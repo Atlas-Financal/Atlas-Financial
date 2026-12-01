@@ -93,7 +93,10 @@ const incomplete = clone(p); incomplete.opening.representedEvents = incomplete.o
 eq(F.cardMinimumState(incomplete, x.asOf, x.opts).status, 'unavailable', 'cash send alone cannot prove issuer satisfaction');
 for (const value of [null, 'unknown', false, 42]) {
   const plan = clone(p); plan.obligations[0].statementOccurrences[0].dateConfidence = value;
-  assert.throws(() => F.expandEvents(plan, x.asOf, '2038-06-30')); checks++;
+  const st = F.scheduledAmountState(plan, x.asOf, '2038-06-30');
+  const occ = F.obligationOccurrences(plan.obligations[0], x.asOf, '2038-06-30');
+  eq([st.status, st.issues.includes('statement-occurrence-invalid'), occ.length === 1 && occ[0].amount === null && occ[0].statement === false],
+    ['unavailable', true, true], 'invalid dateConfidence is strictly refused without substituting a minimum: ' + JSON.stringify(value));
 }
 eq(F.simulate(p, x.asOf, x.opts), sim, 'repeat reads preserve the whole financial result');
 // Real observation/overlay replay: a sender row and independently observed

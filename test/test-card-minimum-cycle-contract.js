@@ -77,13 +77,20 @@ for (const changes of [{ dueDate: '2026-02-30' }, { minimum: -1 }, { minimum: 1.
   { currency: 'usd' }, { confidence: 'estimated' }, { dateConfidence: 'verified' },
   { scheduledDate: '2026-10-06' }, { dueDate: '2026-11-07' }]) {
   const q = structuredClone(p); Object.assign(q.obligations[0].statementOccurrences[0], changes);
-  assert.throws(() => F.expandEvents(q, '2026-10-01', '2026-11-30')); checks++;
+  eq(F.expandEvents(q, '2026-10-01', '2026-11-30').filter(e => e.id === 'triangle'), [],
+    'malformed statement emits no occurrence or fallback minimum: ' + JSON.stringify(changes));
+  const st = F.scheduledAmountState(q, '2026-10-01', '2026-11-30');
+  eq([st.status, st.issues.includes('statement-occurrence-invalid')], ['unavailable', true],
+    'malformed statement marks scheduledAmountState unavailable: ' + JSON.stringify(changes));
 }
 for (const dateConfidence of [null, undefined, '', false, 0, [], {}]) {
   const q = structuredClone(p);
   q.obligations[0].statementOccurrences[0].dateConfidence = dateConfidence;
-  assert.throws(() => F.expandEvents(q, '2026-10-01', '2026-11-30'),
-    /Statement must replace/, 'explicit malformed date trust must not become confirmed'); checks++;
+  eq(F.expandEvents(q, '2026-10-01', '2026-11-30').filter(e => e.id === 'triangle'), [],
+    'explicit malformed date trust emits no occurrence');
+  const st = F.scheduledAmountState(q, '2026-10-01', '2026-11-30');
+  eq([st.status, st.issues.includes('statement-occurrence-invalid')], ['unavailable', true],
+    'explicit malformed date trust must not become confirmed');
 }
 eq(F.expandEvents(p, '2026-10-08', '2026-10-08')[0].dateConfidence, 'confirmed',
   'omitted legacy date confidence retains confirmed statement-date trust');
@@ -146,7 +153,11 @@ eq(F.expandEvents(p, '2026-10-08', '2026-10-08')[0].dateConfidence, 'confirmed',
 }
 const duplicate = structuredClone(p);
 duplicate.obligations[0].statementOccurrences.push({ ...duplicate.obligations[0].statementOccurrences[0] });
-assert.throws(() => F.expandEvents(duplicate, '2026-10-01', '2026-11-30')); checks++;
+eq(F.expandEvents(duplicate, '2026-10-01', '2026-11-30').filter(e => e.id === 'triangle'), [],
+  'duplicate statement emits no occurrence or fallback');
+eq([F.scheduledAmountState(duplicate, '2026-10-01', '2026-11-30').status,
+  F.scheduledAmountState(duplicate, '2026-10-01', '2026-11-30').issues.includes('statement-occurrence-invalid')],
+  ['unavailable', true], 'duplicate statement marks scheduledAmountState unavailable');
 const zero = structuredClone(p); zero.obligations[0].statementOccurrences[0].minimum = 0;
 eq(F.expandEvents(zero, '2026-10-01', '2026-10-31').filter(e => e.id === 'triangle').length, 0);
 
@@ -344,8 +355,11 @@ const grab = re => re.exec(appSrc)[0];
   for (const dueDate of ['2026-10-07', '2026-10-08']) {
     const unknownDate = structuredClone(p);
     Object.assign(unknownDate.obligations[0].statementOccurrences[0], { dueDate, dateConfidence: null });
-    assert.throws(() => F.expandEvents(unknownDate, dueDate, dueDate),
-      /Statement must replace/, 'unknown date remains unknown whether retained or moved'); checks++;
+    eq(F.expandEvents(unknownDate, dueDate, dueDate).filter(e => e.id === 'triangle'), [],
+      'unknown date trust emits no occurrence whether retained or moved');
+    const st = F.scheduledAmountState(unknownDate, dueDate, dueDate);
+    eq([st.status, st.issues.includes('statement-occurrence-invalid')], ['unavailable', true],
+      'unknown date remains unknown whether retained or moved');
   }
 const amountDebts = [{ id: 'triangle', label: 'Invented card', balance: 400,
   pending: 0, rate: 19.99, rateConvention: 'card', limit: 2000 }];

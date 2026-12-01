@@ -259,12 +259,15 @@ function statementPlan(windowEnd) {
     'a later occurrence falling back to the bad amount still blocks');
 }
 {
-  // Existing malformed statement-contract throws stay unchanged.
+  // #1890: malformed statement-contract input is refused per occurrence without
+  // throwing across unrelated cash/obligations or substituting a fallback minimum.
   const { plan } = statementPlan();
   plan.obligations[0].statementOccurrences[0].minimum = 'abc';
-  let threw = false;
-  try { F.expandEvents(plan, '2026-01-01', '2026-01-31', {}); } catch (e) { threw = true; }
-  ok(threw, 'malformed statement contract still throws (incumbent contract)');
+  const events = F.expandEvents(plan, '2026-01-01', '2026-01-31', {}).filter(e => e.id === 'probe');
+  const s = stateOf(plan, '2026-01-01', '2026-01-31');
+  ok(events.length === 0 && s && s.status === 'unavailable'
+    && s.issues.includes('statement-occurrence-invalid'),
+    'malformed statement contract is strictly refused in scheduledAmountState with no fallback event');
 }
 
 /* --- G. Mixed valid + invalid inputs ---------------------------------- */

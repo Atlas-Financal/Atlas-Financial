@@ -35,12 +35,19 @@ scaffolding. The rule numbers are kept so existing references (for example
 - **Dale (owner):** household facts and owner-reserved stops only. Standing
   rule: if the asker has a clear recommendation, do not ask Dale; act on it and
   tell him.
-- **T3 coordinator (lead):** from 2026-11-26 (Dale; OD-063 in
-  [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md)), the T3 coordinator
-  (a Claude Code session) is the lead. It owns the post-1.0 order, dispatch,
-  the Merge line, file reservations and the weekly owner report, and picks
-  models per task. Wherever this file says "the lead", it means the T3
-  coordinator.
+- **Lead (LEAD 15; T3 coordinator executes under it):** OD-063 (Dale,
+  2026-11-26; [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md)) made the
+  T3 coordinator (a Claude Code session) the lead. OD-078
+  ([#821 7250922549](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250922549)) gave the overall lead to
+  LEAD 13, and OD-079 ([#821 7251002477](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251002477), Dale
+  directly, 2026-11-29) superseded that: LEAD 15 is the overall lead, and the
+  T3 coordinator executes under it and reports on #1620. LEAD 13 has retired
+  ([#821 7284503544](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284503544), Dale, 2026-11-30); the
+  rule 15 live check went to a designated read-only live checker session
+  ([#821 7284612585](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284612585)). A replacement lead
+  needs Dale's direct appointment (OD-028). The lead owns the order,
+  dispatch, the Merge line, file reservations and the weekly owner report, and
+  picks models per task. Wherever this file says "the lead", it means LEAD 15.
 - **LEAD 14 (monitor):** Dale's monitor and game planner. It watches, plans
   and advises Dale, and posts a correction where it sees a rule or figure
   problem. It does not dispatch, review of record or merge unless the lead
@@ -50,12 +57,18 @@ scaffolding. The rule numbers are kept so existing references (for example
   reviewer, a default merger, a backup merger or a fallback merger means
   whoever is eligible here, and points here.
   [Dale's decision on #821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251141399).
-  1. *Reviewer of record.* The lead picks a reviewer whose model differs from
-     the builder's. A change that moves figures or touches money logic also
-     requires a reviewer whose provider differs from the builder's. For
-     low-risk changes such as tests and docs, a different exact model from
-     the same provider is sufficient. ChatGPT (Atlas) and Muse are the usual
-     picks (OD-027). The lead may pick another eligible model.
+  1. *Reviewer of record.* The lead picks a reviewer whose exact model
+     differs from the builder's. For every lane, money logic included, the
+     builder, the reviewer of record and the merger are three different exact
+     models, and each records its exact model. A different model from the same
+     provider is eligible, within the actor's existing role grant. This
+     replaces the earlier requirement that a figures-moved or money-logic
+     change be reviewed from a different provider (OD-080 point 2). Dale's own
+     post: [#1620 7294095837](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7294095837); the lead
+     activated it at [#1620 7296149062](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7296149062); it
+     was first relayed at [#821 7294050187](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7294050187).
+     ChatGPT (Atlas) and Muse are the usual picks (OD-027). The lead may pick
+     another eligible model.
   2. *Merger.* The lead picks a merger who neither built nor reviewed the PR
      and whose exact model differs from both the builder's and the reviewer's.
      In Dale's words, "A different model within the same provider counts as a
@@ -65,10 +78,18 @@ scaffolding. The rule numbers are kept so existing references (for example
   3. *Withheld models.* If the PR omits the builder's exact model, every model
      from the builder's provider is ineligible to review or merge it. If the
      review record omits the reviewer's exact model, the merger's provider
-     must differ from the reviewer's.
+     must differ from the reviewer's. In Dale's words, "A model that isn't
+     named counts as its whole provider" (#1620 7294095837).
      [LEAD 15 Orders 4](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7251147430).
   4. *Standing role limits.* Nobody reviews or merges their own build. Atlas
-     never merges. Astra never reviews of record or merges. A Muse session that
+     never merges. Astra TASK and BUILD sessions have no review or merge grant.
+     The separately appointed Astra reviewer session may review Claude-built
+     PRs only. Dale's 2026-11-30 grant was review-only (Dale, [#821 7288006090](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7288006090);
+     the session reaffirmed that limit at [#1620 7296166616](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7296166616)).
+     Any later merge grant to that session is its own: given by Dale directly
+     in that session, limited as he words it, subject to the full Merge gate,
+     and read from the current record on #1620 and #821 (this file does not
+     list it). A grant belongs to the session Dale gave it to, not to a model name. A Muse session that
      reviewed a PR cannot merge it. Codex remains paused for review-of-record
      and merge assignments. Dale's example
      (Claude builds, ChatGPT reviews, Grok merges)
@@ -103,7 +124,9 @@ scaffolding. The rule numbers are kept so existing references (for example
 - **Astra:** builder and read-only analyst (Dale, 2026-11-23;
   OD-035). It takes `TASK` (read-only) and `BUILD` items from the lead
   through its mailbox, issue #1611, one at a time, under every builder rule.
-  It never reviews of record or merges. Slack is the primary dispatch
+  Its TASK and BUILD sessions never review of record or merge (see
+  "Standing role limits" above for the separately appointed reviewer
+  session). Slack is the primary dispatch
   path (OD-046): the brief goes on #1611 first, then the lead asks Atlas
   in the Plan #6 thread to route it to Astra on a named setting. Atlas
   asks Dale once if that build and setting are not yet approved, reuses an
@@ -161,7 +184,14 @@ in these rules and the linked owner decisions.
     time.
 15. **Real page, privately.** A figure-moving change is not reported as done
     until its effect has been checked against the household's real data on
-    the private route, with nothing posted to GitHub. After each batch that
+    the private route. Inspect the real case privately and post publicly only
+    the issue, the checked revision and a status of confirmed, wrong or no
+    real case. Financial values, identifying details and any private
+    comparison are never posted to GitHub. A wrong or unobserved case stays
+    open with its next check. The live check is done by the designated
+    read-only live checker session, which posts no figures
+    ([#821 7284612585](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284612585);
+    [#1620 7282077549](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7282077549)). After each batch that
     moves figures lands, the lead asks Dale for one walk of the live Budget
     page against the bank.
 16. **Prior approval counts as the figures look** (owner decision, Dale,
@@ -181,6 +211,36 @@ in these rules and the linked owner decisions.
     and a non-builder records that result on the PR, naming that base and
     head. A head move re-runs the diff first. When any household field
     moves, his look is required.
+    **Public zero** (owner decision, Dale, 2026-11-30; recorded under OD-028 on
+    [#821 7279617313](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7279617313)): when the required
+    "Which published figures moved" report (the job of the "Published figures
+    review" workflow; Dale's wording calls it required, see the note at the end
+    of this rule) passes on the exact head with
+    `Comparison: unchanged` and `Coverage: complete`, that public record is the
+    zero comparison for rule 16 and B3, and the merger cites it. A private
+    comparison stays required when that check is changed, withheld or
+    incomplete, except under the interim below. Dale's figures look and
+    rule 15 are unchanged.
+    **Merge, then live check** (owner decision, Dale, 2026-11-30; recorded under
+    OD-028 on [#821 7284497262](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284497262)), until a
+    private-comparison session is running again: a PR whose figures check is
+    changed or withheld merges after its review of record and green required
+    checks, provided the public report shows household fields compared with
+    coverage complete. It is live-checked promptly after deploy. If a household
+    figure moved, the lead shows Dale the before and after privately for a yes
+    or no; on "no", or on an unexpected movement, a revert goes up at once.
+    Rule 15 is unchanged. The exception ends when a private-comparison session
+    is running again.
+    **Evidence versus status check.** Rule 16, B3 and the interim require the
+    figures *evidence*: the report's `Comparison`, `Coverage` and household
+    fields compared, read on the exact head. The GitHub status of the
+    "Published figures review" workflow and its "Which published figures moved"
+    job is a separate thing. It is not one of the six required contexts in the
+    main ruleset, so its red "acceptance withheld" status does not by itself
+    stop queue entry; the required contexts must still be green and the
+    evidence above must still meet the rule. This is the lead's verified
+    reading ([#1620 7287180359](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7287180359)),
+    not Dale's words.
 
 **Pace decision** (owner decision, Dale, direct, 2026-11-26; OD-064 in
 [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md), with his exact words;
@@ -213,11 +273,17 @@ Dale said, "Speed up landing by splitting the big files."
 - **A2, today, read-only.** List every clash from the previous night's merges
   and what caused it. Propose seams in the two large files so bills, cards,
   income, savings and page display changes can land independently.
-- **A3, held for Dale's separate go-ahead.** After A2, when the Merge line is
-  nearly empty, tell Dale before starting the first split and wait for his go.
-  Split one seam at a time using pure moves with no logic changes. Each split
-  must pass the simulator and show zero fields moved in the private comparison
-  on its exact base and head.
+- **A3 (historical for 6a to 6e; a new seam still needs its own go-ahead).**
+  Dale's go-ahead was given for each step and all five splits have landed:
+  registry, ledger reading, recommend, waterfall and trajectory (6a to 6e; go
+  for 6d and 6e at [#821 7289502049](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7289502049); landed per
+  [#1620 7300110585](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7300110585); the module map is in
+  [`docs/FORECAST_MODULES.md`](docs/FORECAST_MODULES.md)). The terms stay for
+  any further seam: tell Dale before starting it and wait for his go; split
+  one seam at a time using pure moves with no logic changes; each split must
+  pass the simulator and show zero fields moved in the private comparison on
+  its exact base and head. The public-zero decision (rule 16) names rule 16
+  and B3 only; no owner decision extends it to this A3 proof.
 
 B2 and B4 are in rules 13 and 11. B1 and B3 are in the **Merge gate** and
 require direct owner delivery to each acting merger. B5 is in **Owner-reserved
@@ -232,8 +298,10 @@ current and reads it at the start of every session and before going idle.
 - Give every open issue an owner, a next step, and a checkpoint time.
 - Update the linked issue within the same hour a pull request merges. Close
   the issue only after the fix is live and checked.
-- LEAD 13 files new items that come up in Dale's conversations and reads the
-  board twice a day.
+- OD-074 also had LEAD 13 file new items from Dale's conversations and read
+  the board twice a day. LEAD 13 has since retired
+  ([#821 7284503544](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284503544)); that record names no
+  successor for this duty, so it stays with the lead until Dale says otherwise.
 
 **Ledger rule** (owner decision, Dale, 2026-11-11; recorded on #821
 6804776747 and 6805059178).
@@ -303,7 +371,7 @@ a home:
 | Builder portability and repository-state handoff | [`docs/BUILDER_PORTABILITY.md`](docs/BUILDER_PORTABILITY.md) |
 | How the layers fit together, and the direction | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
 | What the CI gates check and why each exists | [`docs/RISK_LABELS.md`](docs/RISK_LABELS.md) |
-| Work that can be done | [`BACKLOG.md`](BACKLOG.md) |
+| Work that can be done | GitHub Issues (working list, OD-073/074); [`BACKLOG.md`](BACKLOG.md) preserves findings |
 | What only the household can answer | [`docs/01_OPEN_QUESTIONS.md`](docs/01_OPEN_QUESTIONS.md) |
 | What to build next, and in what order | [`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md) |
 | Task procedure (load on demand) | [`docs/skills/README.md`](docs/skills/README.md) |
@@ -347,7 +415,10 @@ Two separate things, and they should not be confused.
 1. **The decision desk** helps Dale resolve genuinely non-derivable product,
    scope and trust forks. It never answers a household fact — those are
    questions for the household and live in `docs/01_OPEN_QUESTIONS.md` — and it
-   never holds work items, which live in `BACKLOG.md`.
+   never holds work items. GitHub Issues is the working list under OD-073/074
+   ([#821 7250219126](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7250219126)); `BACKLOG.md`
+   preserves findings and feeds the build strategy. Use the issue for the
+   active owner, next action and checkpoint.
 2. **The Atlas Contract / Systems Review** — the reviewer of record (picked
    under Roles, "Review and merge eligibility"; never the PR's builder or a
    session on the builder's model) performs it.
@@ -410,9 +481,9 @@ status out of a bot's wording, its reactions, or its identity.
 ### Merger — any agent that is not the builder, except Atlas
 
 Only the agents named here make and record merge decisions, and never on a pull
-request they built. Atlas reviews only and never merges. Who is eligible is
+request they built. Atlas never merges. Who is eligible is
 decided once, in Roles, "Review and merge eligibility" (OD-063): a merger's
-model is neither the builder's nor the reviewer's. Muse (dispatcher) is the
+model is neither the builder's nor the reviewer's. Muse is the
 default merger when eligible, except on a pull request Muse reviewed
 (OD-027). Claude Code is the backup merger under Dale's standing approval,
 for pull requests it neither built nor reviewed and only when eligible under
@@ -790,8 +861,9 @@ workflow for the exact current head. There is no separate reviewer. A
 **B3 — catch-up after review.** The merger may rely on `NO BLOCKERS FOUND`
 findings for the previously reviewed head without re-review only for a B2
 catch-up that kept everything on `main`. The merger verifies that any hand
-edits were confined to generated or registration files and that the private
-figures comparison on the new exact base and head shows zero fields moved. The merger
+edits were confined to generated or registration files and that the figures
+comparison on the new exact base and head shows zero fields moved (a public
+`Comparison: unchanged` record with `Coverage: complete` on that head counts, per rule 16). The merger
 records both facts, the comparison base and head and the previously reviewed
 head on the PR. Missing comparison evidence, any moved field or any hand edit
 outside those files requires normal review on the new head. The current head
@@ -840,7 +912,10 @@ primary label is a projection of that row, not a second judgement.
   The owner sees the figures diff before the merge. That
   is a *look*, not a sign-off ritual: reconcile the bot's list against the card,
   and if they disagree, one of them is wrong.
-  Public counts do not satisfy that look. Changed or missing-baseline reports
+  Public counts do not satisfy that look, except that an unchanged report with
+  complete coverage on the exact head is the zero comparison (rule 16, "Public
+  zero"), and the interim "merge, then live check" applies while private
+  comparison is unavailable. Changed or missing-baseline reports
   withhold acceptance pending private exact-base/head figure-level reconciliation;
   [`docs/PRIVATE_FIGURES_REVIEW.md`](docs/PRIVATE_FIGURES_REVIEW.md) describes
   local evidence preparation without a public artifact or a new approval gate.
@@ -856,8 +931,8 @@ For B1, any merger eligible under Roles may merge after direct owner delivery
 and verification of the Merge gate. Apply the third-model rule to the
 automated pre-reviewer: the merger's exact model must differ from both the
 builder's and the automated reviewer's. Use the existing withheld-model rule
-when an exact model is unavailable. Changes to money logic still require a
-reviewer from a different provider and a third model to merge. Rule 11 governs
+when an exact model is unavailable. Changes to money logic follow the same
+rule: three different exact models (Roles, item 1). Rule 11 governs
 which individually eligible PRs may enter the queue together.
 
 The owner never has to click approve to make a green, in-scope pull request
@@ -875,6 +950,10 @@ place — no commit trailer, no model registry, no tracking sheet beside it.
   `None`;
 - **Architecture / dispatch authority** — who dispatched and architecturally
   owns the work, normally ChatGPT.
+
+The merge card is the one place builder attribution is recorded. The
+reviewer's claim and findings record, and the merger's decision, each record
+that actor's own exact model (Dale, #1620 7294095837).
 
 Record the model name the surface actually shows. **Never guess one.** If the
 surface withholds its model identity, say exactly that. Attribution is declared
@@ -1195,6 +1274,16 @@ himself on the pull request or in the Plan #6 thread. Dale gave the 2026-11-22
 reviewer change (OD-027) to ChatGPT directly in this way. The #821 record is
 then the coordination record, not the authorization. That guards against
 approval that only looks like his.
+
+**Which record takes effect, as practised** (OD-028). Within existing
+authority, the lead's #821 record of the question, Dale's exact answer, the
+time and the session governs until this file incorporates it. A change in
+role, access or a protected gate takes effect only on verified direct delivery
+from Dale to the beneficiary, or an authenticated post by Dale covering that
+actor and action; Dale has used #1620 for role and model rulings (for example
+#1620 7294095837 and #821 7288006090). A relay, a quote or a display name
+alone supplies no new authority, and a shared-account label authenticates
+nobody. B1 and B3 keep their per-merger direct delivery.
 
 ## Absolute data safety
 

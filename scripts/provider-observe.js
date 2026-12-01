@@ -3653,6 +3653,9 @@ function lmMatchedCardMinimumQualifies(plan, rule, tx, date, linked, txWindow) {
   const statement = statements[0];
   const minimum = Number(statement.minimum);
   if (statement.confidence !== 'confirmed' || !realIsoDay(statement.dueDate) || !(Number.isFinite(minimum) && minimum > 0)) return false;
+  const resolved = Forecast.obligationOccurrences(row, statement.dueDate, statement.dueDate)
+    .find(occ => occ && occ.statement === true && occ.scheduledDate === original);
+  if (!resolved || !(resolved.amount > 0)) return false;
   if (!(lunchMoneyDebitAmount(tx.amount) + IDENTITY_AMOUNT_EPSILON >= minimum)) return false;
   const previous = Forecast.occurrences(row, Forecast.addDays(original, -62), Forecast.addDays(original, -1)).pop() || Forecast.addDays(original, -31);
   if (!txWindow || txWindow.complete !== true || !realIsoDay(txWindow.startDate)
@@ -5503,8 +5506,11 @@ function observeCore(input, capture) {
     identityRules,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
   });
+  // A qualified previous-day view evaluates cash at the balance instant.
+  // Its complete pending list was acquired on the original provider request.
+  const pendingListAcquiredAt = input.pendingListAcquiredAt ?? normalized.fetchedAt;
   const absentPendingIds = new Set((input.payload.transactions || [])
-    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === normalized.fetchedAt)
+    .filter(tx => tx?.is_pending === true && tx.atlasPendingAbsentAt === pendingListAcquiredAt)
     .map(tx => String(tx.id)));
   const actualsPass = sanitizedCurrentPeriodActualsPass(assembled, {
     accountMap: mapDoc,

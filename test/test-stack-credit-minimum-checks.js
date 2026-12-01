@@ -2,8 +2,8 @@
 /* The waterfall's Credit dropdown (owner, Dale, 2026-11-20): "only showing what minimums are due that pay period. And once
  * that minimum is paid I want a check mark here as well."
  *
- *   - Its rows are exactly Forecast's stackSummary.bills.cardMinimums for the selected period: a card with no minimum due
- *     in the period has no row.
+ *   - Its rows are the selected period's published credit lines with a minimum, payment or target (falling back to
+ *     stackSummary.bills.cardMinimums when no lines are published): a card with nothing due, paid or targeted has no row.
  *   - A row carries a check exactly when the Credit block's one reading (StackCredit.line, Forecast.stackCreditLines)
  *     publishes that card's minimumCovered.value as true, joined by debt id. Soft when that coverage is estimated. None
  *     for false or 'unknown', none in a projected or future period, none without a published coverage.
@@ -40,13 +40,15 @@ function load(waterfallSource = read('public/stack-waterfall.js')) {
 }
 const fig = (amount, trust = 'calculated') => ({ amount, trust, reasons: [] });
 const covered = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
-const line = (id, cov) => ({ id, label: 'Forecast ' + id, paid: fig(1), spent: fig(1), net: fig(0), minimum: fig(10), toGo: fig(0),
+const line = (id, cov, minimumAmount = 10, paidAmount = 1) => ({ id, label: 'Forecast ' + id, paid: fig(paidAmount), spent: fig(1), net: fig(0), minimum: fig(minimumAmount), toGo: fig(0),
   state: 'x', status: 'paid-back', minimumCovered: cov, balance: fig(null), transactions: [] });
 
 // Invented period: three minimums due (cardA paid, cardB not yet, cardE paid on an estimated check), the HELOC's cash
 // minimum with no published coverage, and cardC whose minimum is not due this period although its coverage reads true.
-const LINES = [line('cardA', covered(true)), line('cardB', covered(false)), line('cardC', covered(true)),
-  line('cardD', covered('unknown')), line('cardE', covered(true, 'estimated')), line('heloc', covered('unknown'))];
+// Each line's minimum matches its cardMinimums amount below; cardC publishes nothing due, paid or targeted, so the
+// dropdown (which now reads the credit lines) gives it no row.
+const LINES = [line('cardA', covered(true), 25), line('cardB', covered(false), 30), line('cardC', covered(true), 0, 0),
+  line('cardD', covered('unknown'), 15), line('cardE', covered(true, 'estimated'), 12), line('heloc', covered('unknown'), 210)];
 function view(over = {}) {
   return Object.assign({ start: '2031-03-01', end: '2031-03-14', timelineRole: 'current',
     stackSummary: { bills: { mortgage: 0, other: 0, trust: 'calculated',
@@ -96,8 +98,15 @@ console.log('3. Never guessed');
   ok(!CHECK.test(render(view({ evidenceState: 'projected' })).html), 'a projected period: no check');
   ok(!CHECK.test(render(view(), { lines: null }).html), 'no Credit reading (no Forecast): no check, and the rows still show');
   ok(Object.keys(render(view(), { lines: null }).rows).length === 5, 'the due rows are unchanged without a reading');
+  // A line joins a row by debt id only: a line labelled like cardB but with another id never lends its check to cardB's
+  // row. It may draw its own row (rows now come from the published lines), and the check sits only on that row.
   const byName = [line('Forecast cardB', covered(true))];
-  ok(!CHECK.test(render(view(), { lines: byName }).html), 'a line whose id differs is never matched by its name');
+  const named = view();
+  named.stackSummary.creditBreakdown = { rows: [{ debtId: 'cardB', amount: 30, trust: 'calculated' }] };
+  const mismatch = render(named, { lines: byName });
+  ok(!CHECK.test(mismatch.rows.cardB), 'a line whose id differs is never matched by its name: the cardB row has no check', mismatch.rows.cardB);
+  ok(CHECK.test(mismatch.rows['Forecast cardB']) && (mismatch.html.match(/✓/g) || []).length === 1,
+    'the check appears once, only on the row that carries the line\'s own id');
 }
 
 console.log('3b. Only a coverage Forecast vouches for (REVIEWER 2, 7047727410)');
