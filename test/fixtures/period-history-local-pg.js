@@ -28,6 +28,13 @@ function setupSql() {
   if (!match) throw new Error('owner setup SQL block missing from docs/PRIVATE_PERIOD_HISTORY.md');
   return match[1];
 }
+// The saved-picture owner SQL (#821 7315017025), run exactly as documented, after the archive block.
+function pictureSetupSql() {
+  const doc = fs.readFileSync(DOC, 'utf8');
+  const match = doc.match(/<!-- retained-picture-setup-sql:start -->\n```sql\n([\s\S]*?)```\n<!-- retained-picture-setup-sql:end -->/);
+  if (!match) throw new Error('saved-picture setup SQL block missing from docs/PRIVATE_PERIOD_HISTORY.md');
+  return match[1];
+}
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
@@ -80,6 +87,7 @@ async function startLocalPg(env = process.env) {
   const sql = setupSql();
   if (!sql.includes(PLACEHOLDER)) throw new Error('setup SQL lost its password placeholder');
   await admin(sql.replace(PLACEHOLDER, password));
+  await admin(pictureSetupSql());
   class LocalClient extends pg.Client {
     constructor(config) { super({ ...config, host: '127.0.0.1', ssl: { ...config.ssl, ca } }); }
   }

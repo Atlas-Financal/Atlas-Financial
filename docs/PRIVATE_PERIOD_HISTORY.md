@@ -420,7 +420,7 @@ public output.
 
 - **Code**: `scripts/retained-picture-store.js` (save and load), the
   `readPicture` / `writePicture` statements in
-  `scripts/private-period-history-postgres.js`, exposed by the connection owner.
+  `scripts/private-period-history-postgres.js`, reached through its own handle (`openRetainedPicturePostgres`) from the same connection owner. The archive handle (`openPeriodHistoryPostgres`) is unchanged and stays append-only; it carries no picture operation.
 - **Writes**: only after a complete, non-withheld read, and only when that picture
   is newer than the one saved. The statement itself refuses to replace a newer
   saved picture. A withheld, incomplete or non-ENV-sourced picture is never saved.
@@ -437,7 +437,8 @@ public output.
   every five minutes. Log lines carry fixed codes only (`restored`,
   `none-saved`, `ignored-unreadable`, `kept-memory`, `busy`, `written`,
   `kept-newer` or a `history-*` code), never picture content.
-- **Size**: one row, capped at 8 MiB of text.
+- **Size**: one row, capped at 8 MiB of UTF-8 bytes.
+- **Usable**: a saved row is installed only if the page can build its dated retained display from it (dates, metadata and plan present); a row that is well-formed but incomplete is ignored at restore.
 
 **Owner setup (one time, only if the archive above is already running).** Paste the
 block below into Neon's SQL Editor and run it once. It reuses the existing writer
@@ -456,6 +457,8 @@ GRANT USAGE ON SCHEMA atlas_retained_picture TO atlas_period_history_writer;
 GRANT SELECT, INSERT, UPDATE ON atlas_retained_picture.picture TO atlas_period_history_writer;
 ```
 <!-- retained-picture-setup-sql:end -->
+
+The real-PostgreSQL proof (`test-private-period-history-postgres-local.js`, case L6, run in the postgres proofs workflow) runs this exact block, then checks the writer role's effective privileges (USAGE, SELECT, INSERT, UPDATE only; no DELETE, TRUNCATE, REFERENCES, TRIGGER or CREATE), that the guarded upsert refuses an older or equal picture, that the archive handle still has no picture operation, and that PostgreSQL still refuses archive rewrites.
 
 The connection owner's catalog preflight inspects only the `atlas_period_history`
 schema, so adding this schema leaves it unchanged. The writer role keeps no

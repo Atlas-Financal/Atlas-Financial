@@ -415,6 +415,9 @@ function create() {
     // picture this process already holds is newer than anything saved, so it is never replaced. The restored picture
     // is also the newest display, as after a good read in a long-lived process. No evidence is restored, so nothing
     // replays and nothing is fresh: it is dated display only.
+    // True when memory already holds a picture (restored or published): nothing saved can replace it, so a boot load
+    // that has not succeeded stops retrying.
+    holdsPicture() { return !!(slot?.display || slot?.clearDisplay); },
     exportClear() {
       return slot?.clearDisplay && !unconfirmed(slot.clearDisplay) ? structuredClone(slot.clearDisplay) : null;
     },

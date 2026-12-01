@@ -21,7 +21,7 @@ const ENV_NAME = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
 const DEFAULT_SCHEMA = 'atlas_period_history';
 const PROJECTION_SCHEMA = 'atlas-private-period-history-projection/v1';
 const PICTURE_SCHEMA = 'atlas_retained_picture';
-const PICTURE_MAX_CHARS = 8 * 1024 * 1024;
+const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
 // Transaction-scoped advisory lock: 'ATLS' / 'PH'. Released at COMMIT/ROLLBACK
 // and by PostgreSQL when the session ends, so no stale lock survives a crash.
 const LOCK = [1096043603, 20552];
@@ -430,7 +430,7 @@ function createPeriodHistoryPostgresStore({ client, schema = DEFAULT_SCHEMA, cla
     return typeof rows[0]?.record === 'string' ? rows[0].record : fail('history-io-failed');
   }
   async function writePicture({ checkedAt, record } = {}) {
-    if (typeof record !== 'string' || !record.length || record.length > PICTURE_MAX_CHARS
+    if (typeof record !== 'string' || !record.length || Buffer.byteLength(record, 'utf8') > PICTURE_MAX_BYTES
       || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || Number.isNaN(Date.parse(checkedAt))) fail('history-picture-invalid');
     let result;
     try {
@@ -470,7 +470,7 @@ function parseDatabaseUrl(value) {
   return { host, port, database, user, password, ssl: { rejectUnauthorized: true, servername: host } };
 }
 
-async function openPeriodHistoryPostgres({ env = process.env, Client, schema = DEFAULT_SCHEMA } = {}) {
+async function connectOwner({ env, Client, schema }) {
   const config = parseDatabaseUrl(env[ENV_NAME]);
   ident(schema);
   // Lazy: the shared connection owner imports this module for its adapter.
@@ -494,11 +494,24 @@ async function openPeriodHistoryPostgres({ env = process.env, Client, schema = D
       OWNED.add(e); throw e;
     }
   };
+  return { owner, wrap };
+}
+
+// The append-only archive handle. It exposes only the archive operations; the saved picture has its own handle below.
+async function openPeriodHistoryPostgres({ env = process.env, Client, schema = DEFAULT_SCHEMA } = {}) {
+  const { owner, wrap } = await connectOwner({ env, Client, schema });
   return Object.freeze({ append: wrap(owner.periodHistory.append), read: wrap(owner.periodHistory.read),
     claimWindow: wrap(owner.periodHistory.claimWindow),
-    readPicture: wrap(owner.periodHistory.readPicture), writePicture: wrap(owner.periodHistory.writePicture),
     retire: owner.retire, status: owner.status, onLoss: owner.onLoss });
 }
 
-module.exports = { ENV_NAME, DEFAULT_SCHEMA, PICTURE_SCHEMA, PICTURE_MAX_CHARS, PROJECTION_SCHEMA, project, createPeriodHistoryPostgresStore,
+// The saved last good picture's own handle (#821 7315017025): the same approved connection owner, role and secret, but a
+// separate interface, so the archive handle above stays append-only. It reaches one table in its own schema.
+async function openRetainedPicturePostgres({ env = process.env, Client, schema = DEFAULT_SCHEMA } = {}) {
+  const { owner, wrap } = await connectOwner({ env, Client, schema });
+  return Object.freeze({ readPicture: wrap(owner.retainedPicture.read), writePicture: wrap(owner.retainedPicture.write),
+    retire: owner.retire, status: owner.status, onLoss: owner.onLoss });
+}
+
+module.exports = { openRetainedPicturePostgres, ENV_NAME, DEFAULT_SCHEMA, PICTURE_SCHEMA, PICTURE_MAX_BYTES, PROJECTION_SCHEMA, project, createPeriodHistoryPostgresStore,
   parseDatabaseUrl, openPeriodHistoryPostgres, owns };

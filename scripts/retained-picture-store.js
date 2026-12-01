@@ -20,7 +20,7 @@ const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
 const SCHEMA = 'atlas-retained-picture/v1';
 const SOURCE = 'live';
-const MAX_CHARS = 8 * 1024 * 1024;
+const MAX_BYTES = 8 * 1024 * 1024;
 const RESTORE_WAIT_MS = 4000;
 const SESSION_WAIT_MS = 3000;
 const RETRY_MS = 5 * 60 * 1000;
@@ -39,20 +39,34 @@ function validPicture(p) {
     && p.householdAccountId != null && p.lastBudgetAccountId === p.householdAccountId
     && typeof p.checkedAt === 'string' && ISO.test(p.checkedAt) && Number.isFinite(Date.parse(p.checkedAt))
     && isObject(p.data) && p.data.liveOverlay?.applied === true
-    && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data);
+    && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data)
+    && projectable(p);
+}
+// The picture must be usable as the retained display, not only well-formed: the page builds its dated projection from
+// it, so a row missing what that needs (dates, metadata, plan) is refused at restore, before anything is installed.
+function projectable(p) {
+  try {
+    const Live = require('./live-plan');
+    const shown = Live.withLatestCompleteRefresh(p, { source: null, qualified: false, checkedAt: null, attemptedAt: null,
+      reason: 'current-plan-withheld' });
+    const retained = shown?.liveOverlay?.retainedRefresh;
+    return !!retained && retained.observedAt === p.checkedAt && typeof retained.asOf === 'string'
+      && /^\d{4}-\d{2}-\d{2}$/.test(retained.asOf) && isObject(shown.plan) && isObject(shown.meta)
+      && isObject(shown.liveOverlay) && isObject(shown.refreshTrust);
+  } catch (_) { return false; }
 }
 // The saved text for a picture, or null when it is not one this module may save.
 function encode(picture) {
   try {
     if (!validPicture(picture)) return null;
     const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture });
-    return text.length <= MAX_CHARS ? text : null;
+    return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
   } catch (_) { return null; }
 }
 // The picture in a saved text, or null for anything unreadable, oversized, foreign or not a clear picture.
 function decode(text) {
   try {
-    if (typeof text !== 'string' || text.length > MAX_CHARS) return null;
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) return null;
     const parsed = JSON.parse(text);
     if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || Object.keys(parsed).length !== 3) return null;
     return validPicture(parsed.picture) ? parsed.picture : null;
@@ -62,7 +76,7 @@ function decode(text) {
 function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
   restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS } = {}) {
   let env = baseEnv;
-  const openStore = open || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
+  const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
   let retryAt = 0;
   let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
@@ -109,7 +123,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   // absent database delays the first refresh by at most that long and then changes nothing.
   function ready(callerEnv, liveContext) {
     env = callerEnv || baseEnv;
-    if (!enabled(env) || !observations || restored || (!restoring && clock() < retryAt)) return null;
+    if (!enabled(env) || !observations || restored || observations.holdsPicture() || (!restoring && clock() < retryAt)) return null;
     if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => { restoring = null; });
     let timer;
     return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
@@ -136,4 +150,4 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   return Object.freeze({ ready, offer });
 }
 
-module.exports = { FLAG, URL_ENV, SCHEMA, MAX_CHARS, enabled, encode, decode, create };
+module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, enabled, encode, decode, create };

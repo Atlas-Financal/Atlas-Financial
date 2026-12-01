@@ -106,13 +106,21 @@ test('R3 a corrupt, foreign or unsafe row is ignored safely', async () => {
     JSON.stringify({ ...parsed, picture: { ...parsed.picture, data: { ...parsed.picture.data, liveOverlay: { ...parsed.picture.data.liveOverlay, operatingPlan: 'unavailable' } } } }),
     JSON.stringify({ ...parsed, picture: { ...parsed.picture, data: { ...parsed.picture.data, liveOverlay: { ...parsed.picture.data.liveOverlay,
       currentPeriodActuals: { ...parsed.picture.data.liveOverlay.currentPeriodActuals, transactionCoverage: 'incomplete' } } } } }),
-    'x'.repeat(Pictures.MAX_CHARS + 1),
+    'x'.repeat(Pictures.MAX_BYTES + 1),
+    // Well-formed envelope and coverage flags, but not usable as the retained display (Astra review, blocker 1).
+    ...[p => { delete p.data.meta; delete p.data.liveOverlay.effectiveAsOf; }, p => { delete p.data.meta; },
+      p => { p.data.meta = { asOf: 'not-a-date' }; delete p.data.liveOverlay.effectiveAsOf; }, p => { delete p.data.plan; },
+      p => { p.data = { ...p.data, liveOverlay: { ...p.data.liveOverlay, effectiveAsOf: 7 } }; delete p.data.meta; }]
+      .map(mutate => { const copy = structuredClone(parsed); mutate(copy.picture); return JSON.stringify(copy); }),
+    'é'.repeat(Math.floor(Pictures.MAX_BYTES / 2) + 1),
   ];
   for (const record of bad) {
     const db = fakeDatabase({ row: { checkedAt: goodAt, record } });
     const p = process_(db);
     await assert.doesNotReject(p.store.ready(ENV, CONTEXT));
-    assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'an unreadable row restores nothing: ' + record.slice(0, 20));
+    p.observations.observeBudget(7);
+    assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'an unreadable row restores nothing, even once the household is confirmed: ' + record.slice(0, 20));
+    assert.equal(p.observations.holdsPicture(), false, 'and nothing unusable is installed');
     assert.ok(p.out.lines.every(line => !line.includes(CANARY)), 'nothing sensitive in the log');
   }
 });
@@ -169,7 +177,7 @@ test('R6 a picture this process already holds is never replaced by the saved one
   await p.store.ready(ENV, CONTEXT);
   p.observations.observeBudget(7);
   assert.equal(p.observations.readClearDisplay(CONTEXT).checkedAt, newerAt, 'the newer in-memory picture stands');
-  assert.ok(p.out.lines.some(line => line.includes('kept-memory')));
+  assert.equal(db.reads, 0, 'with a picture already in memory nothing saved can replace it, so the database is not read (no retry cost either)');
   assert.equal(p.observations.restoreClear(JSON.parse(record).picture), false);
 });
 
@@ -233,7 +241,7 @@ test('R10 the SQL layer: fixed table, parameterised, guarded, sanitised', async 
   assert.deepEqual(insert.values, [goodAt, '{"x":1}'], 'values are parameters, never in the statement text');
   assert.ok(!/revisions|capture_window_claims/.test(calls.map(c => c.text).join(' ')), 'never touches the history tables');
   for (const bad of [{}, { checkedAt: goodAt }, { checkedAt: 'now', record: 'x' }, { checkedAt: goodAt, record: '' },
-    { checkedAt: goodAt, record: 'x'.repeat(Pg.PICTURE_MAX_CHARS + 1) }]) {
+    { checkedAt: goodAt, record: 'x'.repeat(Pg.PICTURE_MAX_BYTES + 1) }]) {
     await assert.rejects(store.writePicture(bad), e => e.code === 'history-picture-invalid');
   }
   const failing = Pg.createPeriodHistoryPostgresStore({ client: { query: async () => { throw new Error('boom ' + CANARY); } } });
@@ -326,4 +334,28 @@ test('I3 identity unconfirmed at boot: nothing is served or saved (memory-only)'
     const copy = structuredClone(parsed); mutate(copy);
     assert.equal(Pictures.decode(JSON.stringify(copy)), null, 'a picture not marked live is refused');
   }
+});
+
+test('I4 the archive handle stays append-only: the picture has its own separate interface', async t => {
+  const { pgWorld, URL_VALUE } = require('./fixtures/period-history-pg-double');
+  if (Object.keys(process.env).some(k => /^(?:PG.*|NODE_OPTIONS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_EXTRA_CA_CERTS|NODE_USE_SYSTEM_CA|SSL_CERT_FILE|SSL_CERT_DIR|OPENSSL_.*)$/i.test(k))) return t.skip('TLS-trust variables present');
+  const archive = await Pg.openPeriodHistoryPostgres({ env: { [Pg.ENV_NAME]: URL_VALUE }, Client: pgWorld().Client });
+  assert.deepEqual(Object.keys(archive).sort(), ['append', 'claimWindow', 'onLoss', 'read', 'retire', 'status'],
+    'no picture operation on the archive handle');
+  await archive.retire();
+  const picture = await Pg.openRetainedPicturePostgres({ env: { [Pg.ENV_NAME]: URL_VALUE }, Client: pgWorld().Client });
+  assert.deepEqual(Object.keys(picture).sort(), ['onLoss', 'readPicture', 'retire', 'status', 'writePicture'],
+    'the picture handle carries only the picture operations');
+  await picture.retire();
+});
+
+test('I5 a growth or unusable picture is never saved or restored (byte cap and projectable check)', () => {
+  const p = process_(fakeDatabase());
+  p.observations.publish('k', evidence, display(complete()));
+  const picture = p.observations.exportClear();
+  assert.ok(Pictures.encode(picture));
+  const broken = structuredClone(picture); delete broken.data.meta; delete broken.data.liveOverlay.effectiveAsOf;
+  assert.equal(Pictures.encode(broken), null, 'an unusable picture is not saved either');
+  const wide = structuredClone(picture); wide.data.invented = 'é'.repeat(Pictures.MAX_BYTES / 2 + 1);
+  assert.equal(Pictures.encode(wide), null, 'size is capped in bytes, not characters');
 });
