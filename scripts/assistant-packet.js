@@ -1364,6 +1364,10 @@ function currentBlock(data, asOf, advice, used, settlement) {
         ...(used.totalAvailableTrust === 'estimated'
           ? { totalAvailableCreditTrust: 'estimated', totalAvailableCreditEstimatedFrom: used.totalAvailableEstimatedFrom || [] } : {}),
         overLimitCount: used.overLimitCount,
+        // #1884: unknown when a card's balance could not be read; the count over the readable cards, and the cards
+        // that leave it unknown, are carried beside it.
+        ...(used.overLimitCount == null && Array.isArray(used.overLimitUnknownFrom)
+          ? { overLimitKnownCount: used.overLimitKnownCount, overLimitUnknownFrom: used.overLimitUnknownFrom.slice() } : {}),
         securedDebt: snapshot ? money(snapshot.secured) : null,
         monthlyInterest: snapshot ? money(snapshot.monthlyInterest) : null,
         helocDirection: snapshot && snapshot.heloc ? snapshot.heloc : null,

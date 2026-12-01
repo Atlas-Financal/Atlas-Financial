@@ -803,25 +803,38 @@
     const balanceUnknownIds = new Set((debts || [])
       .filter(x => x && !x.secured && knownAmount(x.balance) === null).map(x => x.id));
     if (balanceUnknownIds.size) {
+      // The interest it accrued and the payments it took were walked from that $0 too, so they and the interest total
+      // are unknown. Whether it is over its limit is unknown, so the over-limit count is unknown, never a count that
+      // leaves it out: the count over the readable cards is published beside it as overLimitKnownCount, qualified.
       pubMarks = pubMarks.map(mark => {
         const debts = (mark.debts || []).map(d => (d && balanceUnknownIds.has(d.id)
-          ? { ...d, balance: null, postedBalance: null, available: null, overLimit: null, overLimitBy: null, firstOver: null }
+          ? { ...d, balance: null, postedBalance: null, available: null, overLimit: null, overLimitBy: null, firstOver: null,
+            interest: null, paid: null }
           : d));
         const roomUnknownFrom = debts.filter(d => d && d.limit != null && d.available == null
           && (balanceUnknownIds.has(d.id) || d.pendingUnknown)).map(d => d.id);
+        const overLimitUnknownFrom = debts.filter(d => d && d.limit != null && balanceUnknownIds.has(d.id)).map(d => d.id);
         // A last known consumer reading (OD-045) was summed with this card at $0, so it is not carried either.
         const rest = { ...mark };
         delete rest.consumerLastKnown;
         delete rest.consumerLastKnownTrust;
-        return { ...rest, debts, consumer: null,
-          overLimitCount: mark.overLimitCount == null ? null
+        return { ...rest, debts, consumer: null, interestToDate: null,
+          overLimitCount: mark.overLimitCount == null || overLimitUnknownFrom.length ? null
             : debts.filter(d => d && d.overLimit === true).length,
+          ...(overLimitUnknownFrom.length ? { overLimitKnownCount: mark.overLimitCount == null ? null
+            : debts.filter(d => d && d.overLimit === true).length, overLimitUnknownFrom } : {}),
           ...(roomUnknownFrom.length ? { headroom: null, headroomUnknownFrom: roomUnknownFrom } : {}) };
       });
       for (const s of state) {
         if (balanceUnknownIds.has(s.id) && s.limit != null && !crossingsUnknownFrom.includes(s.id)) crossingsUnknownFrom.push(s.id);
       }
       crossings = crossings.filter(c => !balanceUnknownIds.has(c.id));
+      // The walk's ending state for the card (what plannedDebt and every byId reader take as its ending balance and
+      // limit verdict) is unknown the same way; a separate copy, so the walk's own state is untouched.
+      pubById = { ...pubById };
+      for (const id of balanceUnknownIds) {
+        if (pubById[id]) pubById[id] = { ...pubById[id], balance: null, postedBalance: null, paid: null, interest: null, firstOver: null };
+      }
     }
     return {
       marks: pubMarks, byId: pubById, end, unabsorbed: pubUnabsorbed,

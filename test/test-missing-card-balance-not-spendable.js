@@ -16,6 +16,18 @@
  * is published as unknown. Then two mutants: removing the unknown-balance rule from utilisation, and from the walk,
  * each brings back the full-limit room.
  *
+ * Re-review repairs (Astra findings on 3f7391c6):
+ *   1. planned borrowing: a permitted 100 draw on the card for a named invented commitment. Posted 0: capacity
+ *      1,000, one 100 draw, feasible. Posted 920: capacity 80. Posted missing: unavailable before any draw (capacity,
+ *      borrowed, ending balance and feasible all null), through Forecast.plannedDebt and Forecast.recommend; the
+ *      walk's ending state (byId) for the card is null too.
+ *   2. over-limit count: the other card posted 1,100 on a 1,000 limit (over). Budget card posted 0: count 1.
+ *      Budget card missing: count unknown (null), never 1 or 0; known count 1 published beside it, naming the card.
+ *      With the other card under its limit: count unknown, known count 0 (before the fix: 0, read as "none").
+ *      Through utilisation, every walk mark, the Plan scoreboard (desktop and stacked) and the assistant packet.
+ *   3. a whitespace-only posted balance is unknown, like a missing one; a numeric 0 stays a real zero.
+ *
+
  * Invented data only. `node test/test-missing-card-balance-not-spendable.js`
  */
 const assert = require('node:assert/strict');
@@ -51,7 +63,7 @@ const otherCard = () => ({ id: 'other-card', label: 'Invented other card', balan
   rateConvention: 'card', structure: 'Revolving — invented', secured: false, limit: 1000 });
 const debts = balance => [budgetCard(balance), otherCard()];
 const MISSING = [['null', null], ['undefined', undefined], ['empty string', ''], ['text', 'n/a'], ['NaN', NaN],
-  ['Infinity', Infinity]];
+  ['Infinity', Infinity], ['one space', ' '], ['whitespace only', ' \t\n '], ['true', true], ['empty list', []]];
 
 console.log('=== 1. Forecast.utilisation: the room authority ===');
 {
@@ -184,7 +196,146 @@ console.log('\n=== 4. the assistant packet ===');
   ok(!zero.uncertainty.some(u => u.kind === 'unknown-balance'), 'control: nothing is flagged for a real zero');
 }
 
-console.log('\n=== 5. mutants: removing the rule brings the full-limit room back ===');
+// ---------------------------------------------------------------------------------------------------------------
+// Re-review repairs. Hand-written expectations; invented figures only.
+const drawPlan = { ...plan, commitments: [{ id: 'gap-item', label: 'Invented commitment', date: '2026-07-01',
+  amount: 100, confidence: 'confirmed' }] };
+const drawOpts = balance => ({ allowPlannedDebt: true, plannedDebtFacility: 'budget-card',
+  plannedDebtPurposes: ['gap-item'], plannedDebtAmounts: { 'gap-item': 100 }, plannedDebtPayment: 50,
+  debts: debts(balance), weeklyVariable: 0 });
+const recommendOpts = balance => ({ ...drawOpts(balance), scenario: 'expected', targetBuffer: 0, extraDebtMonthly: 0,
+  incomeOverrides: {}, disabled: [] });
+const draw = pd => [pd.capacity, pd.borrowed, (pd.draws || []).map(d => d.amount), pd.feasible];
+
+console.log('\n=== 6. planned borrowing: capacity and the ending verdict (finding 1) ===');
+{
+  const zero = F.plannedDebt(drawPlan, START, drawOpts(0));
+  eq(draw(zero), [1000, 100, [100], true], 'control: a real zero — capacity 1,000, one 100 draw, feasible');
+  eq(zero.endingBalance, 0, 'control: a real zero — the card ends at 0 once the draw is repaid');
+  eq(draw(F.plannedDebt(drawPlan, START, drawOpts(920))), [80, 80, [80], false],
+    'control: posted 920 — capacity 80, the 100 draw capped at 80, and the walk crosses the limit so not feasible');
+  eq(draw(F.recommend(drawPlan, START, recommendOpts(0)).plannedDebt), [1000, 100, [100], true],
+    'control: Forecast.recommend embeds the same real-zero answer');
+  for (const [label, value] of MISSING) {
+    const pd = F.plannedDebt(drawPlan, START, drawOpts(value));
+    eq([pd.status, pd.reason, pd.facilityId, pd.permitted, pd.capacity, pd.borrowed, pd.draws, pd.endingBalance,
+      pd.interest, pd.feasible],
+    ['unavailable', 'facility-balance-unknown', 'budget-card', null, null, null, [], null, null, null],
+    `posted ${label}: plannedDebt is unavailable before any draw — no capacity, draw, ending balance or verdict (before: 1,000, 100, feasible)`);
+    const rec = F.recommend(drawPlan, START, recommendOpts(value)).plannedDebt;
+    eq([rec.status, rec.capacity, rec.borrowed, rec.feasible], ['unavailable', null, null, null],
+      `posted ${label}: Forecast.recommend publishes the same unavailable planned-debt answer`);
+  }
+  const walkZero = F.projectDebts(plan, debts(0), START, {});
+  const walkMissing = F.projectDebts(plan, debts(null), START, {});
+  eq(walkZero.byId['budget-card'].balance, 0, 'control: the walk ends the real-zero card at 0');
+  eq(['balance', 'postedBalance', 'paid', 'interest', 'firstOver'].map(k => walkMissing.byId['budget-card'][k]),
+    [null, null, null, null, null], 'the walk\'s ending state for the unreadable card is unknown, never $0 owed');
+  const ending = s => ['balance', 'postedBalance', 'paid', 'interest', 'firstOver'].map(k => s[k]);
+  eq(ending(walkMissing.byId['other-card']), ending(walkZero.byId['other-card']),
+    'the other card\'s ending state is unchanged');
+}
+
+const overCard = () => ({ ...otherCard(), balance: 1100 });
+const overDebts = balance => [budgetCard(balance), overCard()];
+console.log('\n=== 7. the over-limit count (finding 2) ===');
+{
+  const zero = F.utilisation(overDebts(0), [], plan);
+  eq([zero.overLimitCount, zero.overLimitKnownCount, zero.overLimitUnknownFrom], [1, undefined, undefined],
+    'control: the other card over its limit and the Budget card a real zero — count 1, nothing qualified');
+  eq(F.utilisation(debts(0), [], plan).overLimitCount, 0, 'control: neither card over — count 0');
+  for (const [label, value] of MISSING) {
+    const over = F.utilisation(overDebts(value), [], plan);
+    eq([over.overLimitCount, over.overLimitKnownCount, over.overLimitUnknownFrom], [null, 1, ['budget-card']],
+      `posted ${label}: with the other card over, the count is unknown (not 1), 1 known, the card named`);
+    const under = F.utilisation(debts(value), [], plan);
+    eq([under.overLimitCount, under.overLimitKnownCount, under.overLimitUnknownFrom], [null, 0, ['budget-card']],
+      `posted ${label}: with the other card under, the count is unknown (before: 0, "none"), 0 known`);
+  }
+  const wZero = F.projectDebts(plan, overDebts(0), START, {});
+  eq(wZero.marks[0].overLimitCount, 1, 'control: the walk counts the over-limit card on day zero');
+  const wMissing = F.projectDebts(plan, overDebts(null), START, {});
+  ok(wMissing.marks.every(m => m.overLimitCount === null && m.overLimitKnownCount === 1
+    && JSON.stringify(m.overLimitUnknownFrom) === '["budget-card"]'),
+  'every walk mark: count unknown, 1 known, the card named', JSON.stringify(wMissing.marks.map(m => m.overLimitCount)));
+  const wUnder = F.projectDebts(plan, debts(null), START, {});
+  ok(wUnder.marks.every(m => m.overLimitCount === null && m.overLimitKnownCount === 0),
+    'every walk mark with the other card under: count unknown (before: 0), 0 known');
+  ok(wMissing.marks.every(m => m.interestToDate === null) && wZero.marks.some(m => m.interestToDate > 0),
+    'interest to date is unknown on every mark: the card\'s interest was walked from $0 (control: known interest)');
+}
+
+console.log('\n=== 8. the Plan scoreboard, desktop and stacked (finding 2, the path the household reads) ===');
+function renderScoreboard(cards) {
+  const els = {};
+  const el = id => new Proxy({ id, innerHTML: '', style: {}, dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } },
+  { get(t, k) { return k in t ? t[k] : () => null; } });
+  const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
+    getComputedStyle() { return { getPropertyValue() { return ''; } }; },
+    requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
+    ResizeObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
+      getElementById(id) { return els[id] || (els[id] = el(id)); },
+      createElement() { return el('x'); }, createElementNS() { return el('x'); },
+      createTextNode() { return el('t'); }, documentElement: { dataset: {}, style: {} }, body: el('body') },
+    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
+    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), ctx);
+  vm.runInContext('App.boot = () => {};', ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'), ctx);
+  const pagePlan = { ...plan, defaults: { targetBuffer: 200, extraDebtMonthly: 0, scenario: 'expected' },
+    income: [{ id: 'payroll', label: 'Invented payroll', frequency: 'biweekly', anchor: '2026-06-12', amount: 2000,
+      confidence: 'estimated' }] };
+  ctx.served = { meta: { asOf: START }, plan: pagePlan, debts: cards, revolvingExtra: [] };
+  vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', ctx);
+  try { vm.runInContext('renderPlan(served, null, null)', ctx); } catch (e) { /* DOM stub limit after the scoreboard */ }
+  const table = (els['score-table'] || {}).innerHTML || '';
+  const row = (table.match(/<td>Facilities over limit<\/td>([\s\S]*?)<\/tr>/) || [])[1] || '';
+  const desktop = [...row.matchAll(/<td class="num[^"]*">([^<]*)<\/td>/g)].map(m => m[1]);
+  const stacked = [...((els['score-cards'] || {}).innerHTML || '')
+    .matchAll(/<span>Facilities over limit<\/span><span>([^<]*)<\/span>/g)].map(m => m[1]);
+  return { desktop, stacked };
+}
+{
+  const zeroUnder = renderScoreboard(debts(0));
+  eq([zeroUnder.desktop[0], zeroUnder.stacked[0]], ['—', 'none'], 'control: no card over — desktop "—", stacked "none"');
+  const zeroOver = renderScoreboard(overDebts(0));
+  eq([zeroOver.desktop[0], zeroOver.stacked[0]], ['1', '1'], 'control: the other card over — 1 on both');
+  for (const [label, cards] of [['other card under', debts(null)], ['other card over', overDebts(null)]]) {
+    const shown = renderScoreboard(cards);
+    ok(shown.desktop.length === 4 && shown.stacked.length === 4
+      && shown.desktop.every(v => v === 'unavailable') && shown.stacked.every(v => v === 'unavailable'),
+    `posted missing, ${label}: every column says unavailable, never "none", "—" or a count that leaves the card out`,
+    JSON.stringify(shown));
+  }
+}
+
+console.log('\n=== 9. the assistant packet\'s over-limit count (finding 2) ===');
+{
+  const fx = require('./fixtures/budget-surface-data.js');
+  const Assistant = require('../scripts/assistant-packet.js');
+  const build = balance => {
+    const data = fx.served();
+    const card = data.debts.find(d => d.limit != null && !d.secured);
+    Object.assign(card, { balance, pending: 0, limit: 1000 });
+    for (const d of data.debts) if (d !== card && d.limit != null) Object.assign(d, { balance: 0, pending: 0 });
+    return { id: card.id, debts: Assistant.buildPacket({ data, periods: null, questionsMarkdown: '',
+      now: '2026-08-20T18:00:00.000Z', env: {} }).current.debts };
+  };
+  const zero = build(0);
+  eq([zero.debts.overLimitCount, zero.debts.overLimitKnownCount], [0, undefined], 'control: a real zero — count 0');
+  const over = build(1100);
+  eq(over.debts.overLimitCount, 1, 'control: posted 1,100 on a 1,000 limit — count 1');
+  for (const [label, value] of MISSING) {
+    const missing = build(value);
+    eq([missing.debts.overLimitCount, missing.debts.overLimitKnownCount, missing.debts.overLimitUnknownFrom],
+      [null, 0, [missing.id]], `posted ${label}: the assistant gets an unknown count (not 0), 0 known, the card named`);
+  }
+}
+
+console.log('\n=== 10. mutants: removing the rule brings the full-limit room back ===');
 {
   const FROM = '      if (knownAmount(x.balance) === null) return {';
   const src = readForecastSource();
@@ -203,6 +354,60 @@ console.log('\n=== 5. mutants: removing the rule brings the full-limit room back
     { filename: 'forecast-trajectory-mutant.js' });
   const walk = walkBox.module.exports.projectDebts(plan, debts(null), START, {});
   eq(walk.marks[0].headroom, 1800, 'mutant walk publishes 1,800 of headroom again, so section 2 would fail');
+}
+
+console.log('\n=== 11. mutants for the re-review repairs: each brings its finding back ===');
+{
+  const forecastMutant = (pairs, name) => {
+    let src = readForecastSource();
+    for (const [from, to] of pairs) {
+      eq(src.split(from).length - 1, 1, `${name}: the mutated text appears once, so the mutant is aimed`);
+      src = src.replace(from, to);
+    }
+    const box = { module: { exports: {} } };
+    runForecastSource(src, box, { filename: 'forecast-mutant.js' });
+    return box.module.exports;
+  };
+  const trajectoryMutant = (from, to, name) => {
+    const src = readForecastTrajectorySource();
+    eq(src.split(from).length - 1, 1, `${name}: the mutated text appears once, so the mutant is aimed`);
+    const box = { module: { exports: {} } };
+    runForecastTrajectorySource(src.replace(from, to), box, { filename: 'forecast-trajectory-mutant.js' });
+    return box.module.exports;
+  };
+
+  const noDrawGuard = forecastMutant([
+    ['    if (facility && knownAmount(facility.balance) === null) return {', '    if (false) return {'],
+    ['    if (pendingUnknown(facility) || knownAmount(facility.balance) === null) return 0;',
+      '    if (pendingUnknown(facility)) return 0;'],
+  ], 'planned-borrowing guard');
+  const pd = noDrawGuard.plannedDebt(drawPlan, START, drawOpts(null));
+  eq([pd.capacity, pd.borrowed], [1000, 100],
+    'mutant without the planned-borrowing guard sizes a 100 draw from the whole 1,000 limit again, so section 6 would fail');
+
+  const noEndingNull = trajectoryMutant('        if (pubById[id]) pubById[id] = {', '        if (false) pubById[id] = {',
+    'ending-state rule');
+  eq(noEndingNull.projectDebts(plan, debts(null), START, {}).byId['budget-card'].balance, 0,
+    'mutant without the ending-state rule ends the unreadable card at $0 owed again, so section 6 would fail');
+
+  const countOnlyTrue = forecastMutant([['      overLimitCount: overLimitUnknownFrom.length ? null : overLimitKnownCount,',
+    '      overLimitCount: overLimitKnownCount,']], 'utilisation count');
+  eq(countOnlyTrue.utilisation(debts(null), [], plan).overLimitCount, 0,
+    'mutant utilisation counts only known over-limit cards and publishes 0 again, so section 7 would fail');
+
+  const walkCountOnlyTrue = trajectoryMutant(
+    '          overLimitCount: mark.overLimitCount == null || overLimitUnknownFrom.length ? null',
+    '          overLimitCount: mark.overLimitCount == null ? null', 'walk count');
+  eq(walkCountOnlyTrue.projectDebts(plan, debts(null), START, {}).marks[0].overLimitCount, 0,
+    'mutant walk counts only known over-limit cards and publishes 0 ("none") again, so sections 7 and 8 would fail');
+
+  const blankIsZero = forecastMutant([[
+    "    if (typeof value === 'string' ? value.trim() === '' : typeof value !== 'number') return null;",
+    "    if (value === null || value === undefined || value === '') return null;"]], 'blank balance');
+  const blank = blankIsZero.utilisation(debts(' '), [], plan);
+  eq([blank.rows[0].available, blank.totalAvailable], [1000, 1800],
+    'mutant shared qualification reads a whitespace-only balance as a real zero and publishes the whole limit again');
+  eq(blankIsZero.utilisation(debts(0), [], plan).totalAvailable, 1800, 'the numeric-zero control is the same either way');
 }
 
 console.log(`\n${checks} checks passed`);
