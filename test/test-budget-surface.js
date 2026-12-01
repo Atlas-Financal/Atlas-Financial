@@ -74,6 +74,7 @@ function page() {
       return els.get('operating-surface-body').innerHTML;
     },
     rerender(js) { return vm.runInContext(`${js}; budgetSurfaceHtml(__ctx)`, context); },
+    mountMarkup(ids) { return ids.map(id => els.get(id)?.innerHTML || '').join(''); },
   };
 }
 
@@ -1009,6 +1010,27 @@ console.log('\n=== outgoing e-transfer review section is gone from the face (dis
   ok(/data-budget-surface="unavailable"/.test(unHtml), 'plan unavailable: the unavailable surface still renders');
   absent(unHtml, 'plan unavailable: no e-transfer notice prints');
   absent(page().render(fx.served({ unavailablePlan: true })), 'failed-overlay served packet: no e-transfer notice prints');
+}
+
+console.log('\n=== human-readable copy on the whole Budget document, including hidden diagnostics ===');
+{
+  const trustWords = /\b(?:estimated|calculated)\b/i;
+  const mounts = ['priorities-ledger', 'hero-ledger', 'forecast-caption', 'wk-table', 'budget-out', 'income-inputs'];
+  const staticShell = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  const generated = html + p.mountMarkup(mounts);
+  const copy = markup => [
+    text(markup),
+    ...Array.from(markup.matchAll(/\b(?:title|aria-label|aria-description|aria-valuetext|alt|placeholder)=(?:"([^"]*)"|'([^']*)')/gi),
+      match => match[1] ?? match[2]),
+  ].join(' ');
+  const shellCopy = copy(staticShell);
+  const generatedCopy = copy(generated);
+  ok(!trustWords.test(shellCopy), 'the served shell has no estimated/calculated wording in hidden text or readable attributes');
+  ok(!trustWords.test(generatedCopy), 'the generated Budget has no estimated/calculated wording in hidden text or readable attributes',
+    generatedCopy.match(trustWords)?.[0]);
+  ok(/(?:Income — estimated|Income not confirmed)/i.test(generatedCopy)
+    && /confirmed in/i.test(generatedCopy), 'income evidence still distinguishes confirmed from unconfirmed');
+  ok(/data-bad-term-trust="(?:estimated|calculated)"/.test(html), 'machine-readable figure trust stays available to the renderer');
 }
 
 console.log('\n=== the layout module stays a layout module ===');

@@ -260,7 +260,8 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   const biweekly = x => { const o = x.data.plan.obligations[0]; delete o.date; o.frequency = 'biweekly'; o.anchor = '2026-09-25'; };
   const sharedId = compile("const id = row.obligationId + '#carried@' + row.carriedFrom;", 'const id = row.obligationId;', 'shared-id', BILLS_FILE);
   const m3 = withEngine(sharedId, () => run(world(pay(20, '2026-09-26'), { ...OPTS, asOf: '2026-10-09', edit: biweekly })));
-  ok(walked(m3) !== 5500, 'MUTANT (carry shares the obligation\'s identity): the same-day walk no longer counts 25.00 + 5.00, which section 5b rejects',
+  // Its 5.00 cap overwrites the 10-09 minimum's 25.00 cap. Both same-day rows then take 5.00; 10-23 still takes 25.00.
+  ok(walked(m3) === 3500, 'MUTANT (carry shares the obligation\'s identity): the walk takes 5.00 + 5.00 + 25.00, which section 5b rejects',
     J(walked(m3)));
   const ownOnly = compile('!minimums.some(m => !m.carriedFrom)', '!minimums.length', 'carry-blocks-early-met', MATCHER_FILE);
   const m5 = withEngine(ownOnly, () => payDownCarry());

@@ -309,6 +309,8 @@ a home:
 | Task procedure (load on demand) | [`docs/skills/README.md`](docs/skills/README.md) |
 | Durable technical lessons (non-authoritative; search, do not always-load) | [`docs/lessons/README.md`](docs/lessons/README.md) |
 | Agent context architecture | [`docs/AGENT_CONTEXT.md`](docs/AGENT_CONTEXT.md) |
+| Running the project as lead (practice, not authority) | [`docs/LEAD_RUNBOOK.md`](docs/LEAD_RUNBOOK.md) |
+| Which Forecast module owns which logic, and how to wire a change (practice, not authority) | [`docs/FORECAST_MODULES.md`](docs/FORECAST_MODULES.md) |
 
 One fact, one home. Where this file and one of those appear to disagree about a
 mechanism, that file is right about the mechanism and this one is right about

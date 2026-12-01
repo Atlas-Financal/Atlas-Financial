@@ -586,7 +586,7 @@ try {
     const rollover = (dates) => {
       const x = input('2025-02-15', 'closing', { start: '2025-02-01', incomeAnchor: '2025-02-01', fetchedAt: '2025-02-15T18:00:00Z', capturedAt: '2025-02-15T18:01:00Z' });
       delete x.kind; delete x.periodStart;
-      x.payload.accounts.forEach((row, i) => { row.balance_as_of = row.updated_at = dates[i] + 'T20:00:00Z'; });
+      x.payload.accounts.forEach((row, i) => { row.balance_as_of = row.updated_at = dates[i] + 'T17:59:00Z'; });
       return x;
     };
     const closeRollover = x => { const clean = clone(x), time = clean.capturedAt; delete clean.capturedAt;

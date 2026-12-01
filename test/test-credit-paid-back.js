@@ -244,6 +244,8 @@ const OVER = (() => {
   const Live = require('../scripts/live-plan');
   const w = world([['bills', 60, null, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }]], { card: 'mbna', payDownOnly: ['mbna', 'triangle'],
     edit: y => { y.payload.accounts[3].last_fetch = y.asOf + 'T17:00:00Z'; y.payload.accounts[3].plaid_last_successful_update = y.asOf + 'T17:00:00Z';
+      // Its balance carries no date, so the exact MATCH proves no balance date (#1849) and its new charges stay withheld.
+      y.payload.accounts[3].balance_last_update = null; y.payload.accounts[3].updated_at = null;
       const debt = y.data.debts.find(d => d.id === 'mbna'); debt.balance = (debt.limit || 1000) + 200; y.payload.accounts[3].balance = debt.balance; } });
   const o = Live.fromObservation(w); const ov = o.data.liveOverlay;
   const args = [o.data.plan, w.asOf, { debts: o.data.debts, currentPeriodActuals: ov.currentPeriodActuals,
@@ -380,7 +382,7 @@ console.log('3. Mutants: each must fail a check above');
   const HM = realm(file => (file === 'public/forecast-card-period.js' ? helocSide : read(file))).ForecastCardPeriod;
   const hm = helocLine([row('payment', -150)], undefined, HM);
   ok(cents(hm.paidBack.amount) === 15000, 'MUTANT (HELOC-side rule restored): the HELOC\'s own 150.00 credit counts again, which section 2c rejects');
-  const leak = cp2.replace('cards.map(({ paidPosted, chargesCounted, ...card }) => card)', 'cards.map(({ chargesCounted, ...card }) => card)');
+  const leak = cp2.replace('cards.map(({ paidPosted, chargesCounted, potFunded, ...card }) => card)', 'cards.map(({ chargesCounted, potFunded, ...card }) => card)');
   ok(leak !== cp2 && Object.keys(realm(file => (file === 'public/forecast-card-period.js' ? leak : read(file))).Forecast
     .stackCardSummary(pub([['a', []]]))[0]).includes('paidPosted'), 'MUTANT (internal amount not stripped): the summary leaks paidPosted, which section 2c rejects');
   const wsrc = read('public/stack-waterfall.js');
