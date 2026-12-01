@@ -65,10 +65,9 @@ function unconfirmedText(page, id) {
   return plain(section[1]);
 }
 
-// The sum of one published figure over the Credit lines with something to pay back (a target that is not a published $0),
-// in whole cents (the invented amounts are whole dollars); a $0 target adds nothing to the target sum either way.
-const sumOf = (credit, key) => credit.lines.filter(line => line.target.amount === null || line.target.amount > 0)
-  .reduce((sum, line) => sum + Math.round(line[key].amount * 100), 0) / 100;
+// Reconcile the displayed amounts in cents. Separate withholding checks cover unknown figures.
+const sumOf = (credit, key) => credit.lines.reduce((sum, line) =>
+  sum + Math.round((line[key].amount ?? 0) * 100), 0) / 100;
 
 function checkPayment(page, amount, trust, reason, cardId = 'travelvisa') {
   const { credit } = page;
@@ -230,6 +229,48 @@ test('removing the household exclusion lets the outgoing transfer count as unass
   }
 });
 
+test('a payment against an older card balance stays in the Credit head and bar (#1874)', async () => {
+  const rows = [
+    payment('card payment: TD Cash Back Visa', { amount: 19 }),
+    { ...issuer, atlasAccountId: 'cashback', amount: -19 },
+  ];
+  for (const [target, width] of [[25, 76], [0, 0]]) {
+    const page = await render(THIRD, rows, (_packet, plan) => {
+      const travel = plan.obligations.find(item => item.debtId === 'travelvisa');
+      if (target) travel.amount = target;
+      else plan.obligations = plan.obligations.filter(item => item !== travel);
+    });
+    const { lines, totals } = page.credit;
+    const quiet = lines.find(line => line.id === 'travelvisa');
+    const older = lines.find(line => line.id === 'cashback');
+    assert.deepEqual([quiet.paidBack.amount, quiet.target.amount, older.paidBack.amount, older.target.amount],
+      [0, target, 19, 0]);
+    assert.deepEqual([totals.paidBack.amount, totals.target.amount, totals.targetCovered.value],
+      [19, target, false], 'the payment counts once and cannot cover another card');
+    const head = page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
+    assert.equal(plain(head), '$19 / $' + target);
+    const barWidth = page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1];
+    assert.equal(Number(barWidth), width);
+  }
+});
+
+test('a named reversal on a zero-target card withholds the paid total (#1874)', async () => {
+  const note = 'card payment: TD Cash Back Visa';
+  const page = await render(THIRD, [
+    payment(note, { amount: 19 }),
+    payment(note, { id: 'returned-payment', date: THIRD, amount: -19 }),
+  ]);
+  const line = page.credit.lines.find(row => row.id === 'cashback');
+  assert.equal(line.target.amount, 0);
+  assert.equal(line.paidBack.amount, null);
+  assert.ok(line.paidBack.reasons.includes('payment-direction-unresolved'));
+  const { paidBack, target } = page.credit.totals;
+  assert.equal(paidBack.amount, null, 'the reversal makes the total paid amount unknown');
+  assert.ok(paidBack.reasons.includes('payment-direction-unresolved'));
+  assert.equal(target.amount, 20);
+  assert.equal(plain(page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1]), '— / $20');
+});
+
 test('a non-due card keeps its named payment when a separate debit has no destination', async () => {
   const page = await render(FIRST, [
     payment('card payment: TD Cash Back Visa'), payment(undefined, { id: 'unassigned', amount: 71 }),
@@ -281,9 +322,49 @@ test('the head retains the unidentified debit reason even when no card has a min
   assert.equal(page.credit.unconfirmedPayments.length, 1);
 });
 
-test('pending transfers, other accounts and unrelated purchases never pay a posted minimum', async () => {
+test('OD-056 counts a named pending Bills payment once until posted or withdrawn (#1872)', async () => {
+  const pending = payment(EXACT, { amount: 20, pending: true });
+  const posted = payment(EXACT, { amount: 20, id: 'posted' });
+  const first = await render(FIRST, [pending]);
+  checkPayment(first, 20, 'estimated');
+  assert.equal(first.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.trust, 'estimated');
+  checkPayment(await render(THIRD, [posted]), 20, 'calculated');
+  checkPayment(await render(THIRD, [
+    { ...pending, pendingPostedDuplicate: true }, { ...posted, pendingPostedDuplicate: true },
+  ]), 20, 'calculated');
+  checkPayment(await render(THIRD, []), 0, 'estimated');
+});
+
+test('the named pending debit itself proves the payer was observed without a cash sync', async () => {
+  const pending = payment(EXACT, { amount: 20, pending: true });
+  const page = await render(FIRST, [pending], packet => {
+    packet.syncEvidence = packet.syncEvidence.filter(account => !['household-cash', 'household-reserve'].includes(account.role));
+  });
+  checkPayment(page, 20, 'estimated');
+});
+
+test('a named pending reversal withholds progress on the same card', async () => {
+  const page = await render(FIRST, [
+    payment(EXACT, { amount: 20, pending: true }),
+    payment(EXACT, { id: 'pending-return', amount: -20, pending: true }),
+  ]);
+  checkWithheld(page, 'payment-direction-unresolved');
+  const line = page.credit.lines.find(item => item.id === 'travelvisa');
+  assert.equal(line.stillToPayBack.amount, null);
+  assert.equal(page.credit.totals.minimumsCoveredCount, 0);
+});
+
+test('an ambiguous pending payment cannot cover its card minimum', async () => {
+  const page = await render(FIRST, [payment(EXACT, { pending: true, amount: 20, pendingPostedAmbiguous: true })]);
+  const line = page.credit.lines.find(row => row.id === 'travelvisa');
+  assert.notEqual(line.minimumCovered.value, true);
+  assert.ok(line.paidBack.amount === null || line.paidBack.amount === 0);
+});
+
+test('unnoted pending payments, a pending payment from another account and unrelated purchases do not pay the minimum', async () => {
   const rows = [
-    payment(EXACT, { pending: true }),
+    payment(undefined, { pending: true, amount: 20 }),
+    payment(EXACT, { id: 'weekly-pending', pending: true, atlasAccountId: 'chequing-b', amount: 20 }),
     payment(EXACT, { id: 'external', atlasAccountId: 'outside', accountRole: 'household-external' }),
     payment(EXACT, { id: 'groceries', kindHint: 'purchase', categoryLabel: 'Groceries' }),
     payment(undefined, { id: 'ordinary-transfer', kindHint: 'transfer', categoryLabel: 'Transfer' }),
@@ -821,7 +902,7 @@ function withCardPeriodMutant(from, to, run) {
 }
 
 test('a mutant that drops the duplicate hold lets a shared-identity deposit publish', async () => {
-  await withCardPeriodMutant('if (keys.some(key => duplicates.has(key))) {', 'if (false) {', async () => {
+  await withCardPeriodMutant("if (keys.some(key => identities.get(key)[pending ? 'total' : 'posted'] > 1)) {", 'if (false) {', async () => {
     const page = await render(FIRST, GIFT_ROWS.concat([FLAGGED_DEPOSIT, CONFLICTING_COPY]));
     assert.throws(() => assertAmbiguousIdentityWithheld(page, 'duplicate-identity'), assert.AssertionError,
       'MUTANT: without the duplicate hold a shared-identity deposit publishes progress');

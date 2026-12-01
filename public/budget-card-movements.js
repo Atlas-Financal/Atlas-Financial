@@ -29,6 +29,7 @@
   };
   const kinds = { charge: 'Posted charge', payment: 'Posted payment · household purpose unconfirmed',
     refund: 'Posted refund', interest: 'Posted interest', 'credit-unconfirmed': 'Credit · type unconfirmed',
+    'rewards-redemption': 'Posted rewards redemption',
     'movement-unconfirmed': 'Movement · type unconfirmed' };
   // Face rule (Atlas UI task 2 second follow-on): the trigger's
   // right-hand slot prints the publication's own reported balance as the

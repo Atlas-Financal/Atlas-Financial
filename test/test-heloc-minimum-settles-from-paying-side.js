@@ -44,7 +44,7 @@ function world(rows) {
   packet.transactions = rows.map(raw => {
     const { notes, original_name, ...row } = raw;
     return { ...row, ...Forecast.classifyCurrentPeriodTransaction.derivedFlags(raw, plan),
-      coverageRef: 'invented-' + row.id, savingsPostingEvidence: 'posted' };
+      coverageRef: 'invented-' + row.id, savingsPostingEvidence: row.pending ? 'pending' : 'posted' };
   });
   overlay.overlays = overlay.overlays.map(item => ({ ...item, evidenceDate: AS_OF }));
   overlay.overlays.push({ locator: 'debts:heloc', field: 'balance', proposedValue: 42025.35, evidenceDate: AS_OF });
@@ -52,8 +52,10 @@ function world(rows) {
     liveOverlay: { ...overlay, operatingPlan: 'live', currentPeriodActuals: packet } };
 }
 
-async function read(rows, Engine) {
-  const page = await loadStackPage({ data: world(rows), ...(Engine ? { Forecast: Engine } : {}) });
+async function read(rows, Engine, pendingCoverage) {
+  const data = world(rows);
+  if (pendingCoverage) data.liveOverlay.currentPeriodActuals.pendingCoverage = pendingCoverage;
+  const page = await loadStackPage({ data, ...(Engine ? { Forecast: Engine } : {}) });
   assert.equal(page.status(), 'rendered');
   const rec = page.context().recommendation;
   const view = rec.payPeriodViews.find(v => v.timelineRole === 'current');
@@ -97,6 +99,27 @@ test('2. the same payment un-noted stays unverified on both sides, carried and o
   assert.equal(r.carried.length, 1, 'carried');
   assert.equal(r.nextOut.amount, 20 + 85 + 210);
   assert.equal(r.nextOut.overdueCount, 2);
+});
+
+test('OD-056 shows an in-flight HELOC payment on Credit while its cash settlement stays posted-only', async () => {
+  const pending = await read([billsDebit(210, { ...NOTE, pending: true })]);
+  assert.deepEqual([pending.line.paidBack.amount, pending.line.paidBack.trust, pending.line.minimumCovered.value],
+    [210, 'estimated', true]);
+  assert.equal(pending.row.settlement, 'unverified');
+  assert.equal(pending.row.remaining, 210);
+  assert.equal(pending.carried.length, 1);
+
+  const rows = [billsDebit(150, NOTE), billsDebit(60, { ...NOTE, id: 'awaiting-post', pending: true })];
+  const mixed = await read(rows);
+  assert.deepEqual([mixed.line.paidBack.amount, mixed.line.paidBack.trust, mixed.line.minimumCovered.value],
+    [210, 'estimated', true]);
+  assert.equal(mixed.row.actual, 150);
+  assert.equal(mixed.row.remaining, 60, 'the posted part alone settles the cash obligation');
+
+  const partial = await read(rows, undefined, 'partial');
+  assert.deepEqual([partial.line.paidBack.amount, partial.line.paidBack.trust, partial.line.minimumCovered.value],
+    [null, 'unavailable', 'unknown'], 'an incomplete pending ledger withholds repayment progress');
+  assert.deepEqual([partial.row.actual, partial.row.remaining], [150, 60], 'posted cash settlement remains visible');
 });
 
 test('3. a noted payment below the minimum is partly covered: the remainder stays due', async () => {

@@ -25,14 +25,15 @@ const { build, generate, habits } = require('./habits');
 const { faults } = require('./transport');
 const { inspect, checks, known } = require('./oracle');
 const { replay, digest } = require('./replay');
-const { evaluate, observationReader, retainedTopupControl } = require('./witness');
+const { evaluate, observationReader, retainedTopupControl, inspectReading } = require('./witness');
 const { unprovedTopupControl } = require('./unproved-topup');
 const { tokensFor, subset, shrink } = require('./shrink');
 const { workedControls } = require('./worked');
 const { inventory } = require('./inventory');
 const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
-const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup'].includes(cause));
+const { sharedShoppingControl } = require('./shared-shopping');
+const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup', 'shopping'].includes(cause));
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -120,7 +121,12 @@ async function run(opts) {
   const candidates = new Map(),
     counts = new Map(),
     missing = new Set();
+  const adviceDiagnostics = [];
   function collect(c, checksResult) {
+    if (checksResult.adviceDiagnostic) {
+      adviceDiagnostics.push({ seed: c.seed, day: date(c.day), panel: c.panel || 'timeline',
+        fault: c.fault || null, ...checksResult.adviceDiagnostic });
+    }
     for (const name of checksResult.exercised) increment(stats.exercised, name);
     for (const f of checksResult.failures) {
       const k = signature(f),
@@ -139,14 +145,16 @@ async function run(opts) {
     days: modes === 'known-six' ? 0 : days,
     rates: opts.rates,
     stats,
+    adviceDiagnostics,
   };
   result.controls = await workedControls();
   if (modes === 'controls') return result;
+  result.controls.sharedShopping = [];
   result.controls.linePayment = { historical: await historicalLinePayment(), current: [] };
   result.controls.unprovedTopups = [];
   if (modes === 'campaign')
-    result.inventory = await inventory(seeds[0], (c, view) => {
-      const output = inspect({ ...c, view });
+    result.inventory = await inventory(seeds[0], async (c, view) => {
+      const output = await inspectReading({ ...c, firstDay: c.day, view });
       collect({ ...c, firstDay: c.day, baselineDay: c.day }, output);
     });
   for (const seed of seeds) {
@@ -159,7 +167,9 @@ async function run(opts) {
       const day = name === 'equal-card' ? 5 : 3;
       const { context: c, view } = await fixedPanel(seed, name, day, (await base(day)).view);
       const out = inspect({ ...c, view });
-      if (name === 'line-payment') {
+      if (name === 'shopping') {
+        result.controls.sharedShopping.push(sharedShoppingControl(c, view));
+      } else if (name === 'line-payment') {
         result.controls.linePayment.current.push(linePaymentControl(c, view));
       } else if (cause === 'topup') {
         result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
@@ -216,7 +226,7 @@ async function run(opts) {
         stats.dailyReads++;
         if (clean.view.qualified) stats.qualifiedDays++;
         const c = { seed, day, events, firstDay: 0 };
-        collect(c, inspect({ ...c, view: clean.view, prior: yesterday.view }));
+        collect(c, await inspectReading({ ...c, view: clean.view, prior: yesterday.view }));
         for (const [name, f] of Object.entries(faults)) {
           const sampled = draw(seed, name, day, 'fault') / 2 ** 32 < (opts.rates[name] ?? f.rate);
           // Fixed coverage of each single fault on a separate clean timeline,
@@ -225,7 +235,7 @@ async function run(opts) {
           if (!sampled && (name !== rotation || opts.rates[name] === 0)) continue;
           const v = (await replay(seed, day, events, name, yesterday.raw)).view;
           const pair = { ...c, fault: name, panel: sampled ? 'timeline' : 'rotation' };
-          collect(pair, inspect({ ...pair, view: v, clean: clean.view, prior: yesterday.view }));
+          collect(pair, await inspectReading({ ...pair, view: v, clean: clean.view, prior: yesterday.view }));
           stats.pairedFaults++;
           increment(stats.faults, name);
           if (yesterday?.raw.qualified) stats.yesterdayControls++;
@@ -239,7 +249,7 @@ async function run(opts) {
         clean = await replay(seed, day, [], null, prior.raw);
       const v = (await replay(seed, day, [], name, prior.raw)).view;
       const c = { seed, day, firstDay: 4, events: [], fault: name, panel: 'qualified-fault' };
-      collect(c, inspect({ ...c, view: v, clean: clean.view, prior: prior.view }));
+      collect(c, await inspectReading({ ...c, view: v, clean: clean.view, prior: prior.view }));
       stats.pairedFaults++;
       stats.yesterdayControls++;
       increment(stats.faults, name);
@@ -397,6 +407,8 @@ async function replayReport(file) {
   assert.equal(saved.schema, 2, 'schema 2 history-bound report required');
   const { reportId, ...contents } = saved;
   assert.equal(reportId, digest(contents), 'report identity mismatch');
+  assert.ok(Array.isArray(saved.controls?.sharedShopping),
+    'Missing shared Shopping controls. Replay reports that predate this expectation at their original revision.');
   assert.ok(Array.isArray(saved.controls?.unprovedTopups),
     'Missing unproved transfer controls. Replay reports that predate these controls at their original revision.');
   const linePayment = saved.controls.linePayment;
@@ -411,8 +423,11 @@ async function replayReport(file) {
   assert.ok(Array.isArray(saved.seeds) && saved.seeds.length > 0, 'controls need a seed');
   assert.deepEqual(linePayment.current.map((c) => c.seed), saved.seeds, 'missing line-payment control');
   const unprovedTopups = [];
+  const shopping = [];
   for (const seed of saved.seeds) {
     const baseline = (await replay(seed, 3, [])).view;
+    const shop = await fixedPanel(seed, 'shopping', 3, baseline);
+    shopping.push(sharedShoppingControl(shop.context, shop.view));
     const payment = await fixedPanel(seed, 'line-payment', 3, baseline);
     assert.deepEqual(linePayment.current.find((c) => c.seed === seed),
       linePaymentControl(payment.context, payment.view), 'line-payment control mismatch');
@@ -425,6 +440,8 @@ async function replayReport(file) {
   }
   assert.deepEqual(saved.controls.unprovedTopups, unprovedTopups, 'unproved transfer control mismatch');
   verified += unprovedTopups.length;
+  assert.deepEqual(saved.controls.sharedShopping, shopping, 'shared Shopping control mismatch');
+  verified += shopping.length;
   for (const group of [...saved.consensus, ...saved.additional])
     for (const proof of group.witnesses) {
       const events = proof.operations.flatMap((op) =>
