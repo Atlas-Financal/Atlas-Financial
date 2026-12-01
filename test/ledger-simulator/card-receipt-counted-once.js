@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
 
-const GUARD = '          || receipted.has(cardId) && receipted.get(cardId) >= amount';
+const GUARD = '      for (const o of noteless) if (o.inferred) covered.set(';
 // Child mode (below): patch the module before anything loads it.
 if (process.argv[2] === '--mutated' && require.main === module) {
   const original = Module._extensions['.js'];
@@ -13,7 +13,7 @@ if (process.argv[2] === '--mutated' && require.main === module) {
     if (!filename.endsWith('forecast-card-period.js')) return original(module, filename);
     const source = fs.readFileSync(filename, 'utf8');
     if (!source.includes(GUARD)) { console.log('GUARD NOT FOUND'); process.exit(2); }
-    return module._compile(source.replace(GUARD, '          || false && receipted.get(cardId) >= amount'), filename);
+    return module._compile(source.replace(GUARD, '      for (const o of []) if (o.inferred) covered.set('), filename);
   };
 }
 

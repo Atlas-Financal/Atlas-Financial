@@ -414,6 +414,22 @@ test('7. a posted receipt that already accounts for a minimum is never used agai
   // Part of a minimum is not all of it: a receipted 9 leaves the minimum open, so a lone unnoted 20 still counts (estimated).
   const partial = await read([debit(9, { id: 'a' }), debit(20, { id: 'b' }), landing('travelvisa', 9)]);
   assert.equal(partial.travel.paidBack.amount, 29);
+  // Noted and receipted evidence are summed (#1862, review round 2): a noted 11 and a receipted 9 cover the 20 minimum.
+  const mixed = await read([debit(11, { id: 'a', notes: 'card payment: Travel Visa' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 9)]);
+  assert.equal(mixed.travel.paidBack.amount, 20);
+  assert.equal(mixed.unassigned, '[20.5]');
+  // A debit with both a note and a receipt, above the minimum.
+  const both = await read([debit(25, { id: 'a', notes: 'card payment: Travel Visa' }), debit(20.5, { id: 'b' }), landing('travelvisa', 25)]);
+  assert.equal(both.travel.paidBack.amount, 25);
+  assert.equal(both.unassigned, '[20.5]');
+  // Monotonicity: giving an already-attributed debit a note, a receipt or both never lets the unmatched 20.50 count.
+  const kinds = [{ note: false, receipt: true }, { note: true, receipt: true }, { note: true, receipt: false }];
+  for (const first of kinds) for (const second of kinds) {
+    const mk = (amount, id, kind) => [debit(amount, { id, ...(kind.note ? { notes: 'card payment: Travel Visa' } : {}) }), ...(kind.receipt ? [landing('travelvisa', amount)] : [])];
+    const r = await read([...mk(11, 'a', first), ...mk(9, 'c', second), debit(20.5, { id: 'b' })]);
+    assert.equal(r.travel.paidBack.amount, 20, 'note/receipt mix ' + JSON.stringify([first, second]) + ': the 20.50 never counts');
+    assert.equal(r.unassigned, '[20.5]');
+  }
   // Another line's minimum is untouched: the receipt-backed Travel debit does not take the HELOC minimum.
   const other = await read([debit(20, { id: 'a' }), debit(210, { id: 'h' }), landing('travelvisa', 20)]);
   assert.equal(other.travel.paidBack.amount, 20);
@@ -433,12 +449,12 @@ test('7b. the same on the HELOC: Credit and Bills each count the receipt-backed 
 test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counted, which test 7 rejects (#1862)', async () => {
   const FILE = path.join(__dirname, '..', 'public', 'forecast-card-period.js');
   const source = fs.readFileSync(FILE, 'utf8');
-  const from = '          || receipted.has(cardId) && receipted.get(cardId) >= amount';
+  const from = '      for (const o of noteless) if (o.inferred) covered.set(';
   assert.equal(source.split(from).length, 2, 'anchor found exactly once');
   const mod = new Module(FILE, module);
   mod.filename = FILE;
   mod.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mod._compile(source.replace(from, '          || false && receipted.get(cardId) >= amount'), FILE.replace(/\.js$/, '-reuse-receipt.js'));
+  mod._compile(source.replace(from, '      for (const o of []) if (o.inferred) covered.set('), FILE.replace(/\.js$/, '-reuse-receipt.js'));
   const resolved = require.resolve('../public/forecast-card-period.js');
   const real = require.cache[resolved].exports, keep = { ...real };
   Object.assign(real, mod.exports);
@@ -450,5 +466,17 @@ test('8. mutant: without the receipt-backed minimum being taken, 40.50 is counte
     assert.equal(over.travel.paidBack.amount, 45.5, 'MUTANT: the overpayment leaves the minimum open');
     const parts = await read([debit(11, { id: 'a' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 11), landing('travelvisa', 9)], Forecast);
     assert.equal(parts.travel.paidBack.amount, 40.5, 'MUTANT: the cumulative payments leave the minimum open');
+  } finally { Object.assign(real, keep); }
+  // Second mutant: the noted debits left out of the covered total.
+  const noted = '      for (const a of assigned) if (a.value > 0) covered.set(';
+  assert.equal(source.split(noted).length, 2, 'noted anchor found exactly once');
+  const mod2 = new Module(FILE, module);
+  mod2.filename = FILE;
+  mod2.paths = Module._nodeModulePaths(path.dirname(FILE));
+  mod2._compile(source.replace(noted, '      for (const a of []) if (a.value > 0) covered.set('), FILE.replace(/.js$/, '-no-noted.js'));
+  Object.assign(real, mod2.exports);
+  try {
+    const mixed = await read([debit(11, { id: 'a', notes: 'card payment: Travel Visa' }), debit(9, { id: 'c' }), debit(20.5, { id: 'b' }), landing('travelvisa', 9)], Forecast);
+    assert.equal(mixed.travel.paidBack.amount, 40.5, 'MUTANT: the noted 11 is not summed with the receipted 9');
   } finally { Object.assign(real, keep); }
 });
