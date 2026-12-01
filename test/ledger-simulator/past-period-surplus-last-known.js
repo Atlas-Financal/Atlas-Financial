@@ -91,6 +91,13 @@ async function provePastPeriodSurplusLastKnown() {
     'the waterfall prints the snapshot with the date it was recorded');
   assert.doesNotMatch(snap.chip + /data-row="surplus"[\s\S]*/.exec(snap.waterfall)[0], /\$200\b/, 'never today\'s scheduled pay as the surplus');
 
+  // Nothing else on a snapshot period is today's rebuild: every row above the total reads a dash, so nothing printed for
+  // the period adds up to something else. The as-of date stays with the total.
+  const rows = /^[\s\S]*?(?=<div class="wf-slab)/.exec(snap.waterfall)[0];
+  assert.doesNotMatch(rows, /\$\d/, 'no amount from today\'s plan beside the snapshot');
+  assert.equal((rows.match(/class="wf-dash"/g) || []).length, 8, 'Dale, Amanda, Other, Total, Bills, Budget, Mortgage and Credit each read a dash');
+  assert.equal((rows.match(/data-unpublished="true"/g) || []).length, (rows.match(/data-source=/g) || []).length, 'every row is unpublished');
+
   // A record without a usable figure is no snapshot.
   for (const record of [baseline('2030-01-18T18:00:00Z', 75, 'unknown'), baseline('2030-01-18T18:00:00Z', 75, 'unavailable'),
     baseline('2030-01-18T18:00:00Z', null, 'estimated')]) {
@@ -133,8 +140,7 @@ async function provePastPeriodSurplusLastKnown() {
     [baseline('2026-07-31T18:00:00Z', 321, 'estimated', 'original', '2026-07-31', '2026-08-13')]);
   const dated = await read(withSnapshot.loaded, '2026-07-31');
   assert.equal(dated.view.stackSummary.surplus.amount, 321, 'unsupported actuals show the recorded snapshot');
-  assert.match(dated.waterfall, /data-source="stackSummary\.surplus\.deductions\.credit">\$0<\/span>/,
-    'the independent deductions stay visible beside it');
+  assert.doesNotMatch(dated.waterfall, /stackSummary\.surplus\.deductions\.credit">\$/, 'a snapshot period prints no deduction beside it');
   for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428'], [171.75, 0, '$0']]) {
     const complete = structuredClone(withSnapshot.loaded);
     const actuals = complete.liveOverlay.currentPeriodActuals;

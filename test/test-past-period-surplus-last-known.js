@@ -84,13 +84,13 @@ console.log('4. every other period is unchanged');
 }
 
 console.log('5. mutants are caught');
-const FORECAST_SET = '        if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);\n';
+const FORECAST_SET = '    if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);\n';
 const mutants = [
   ['the snapshot is never recorded', 'forecast', FORECAST_SET, ''],
   ['an earlier record replaces a later one', 'forecast', 'String(record.capturedAt) > snapshot.capturedAt', 'String(record.capturedAt) < snapshot.capturedAt'],
   ['the trust is not capped at estimated', 'forecast', "snapshot = { amount, trust: 'estimated',", "snapshot = { amount, trust: kept ?? 'calculated',"],
-  ['any record kind counts', 'forecast', 'BASELINE_KINDS.includes(record.content.kind) && typeof amount', 'typeof amount'],
-  ['an unreadable archive still yields a snapshot', 'forecast', 'for (const record of unavailable ? [] : same)', 'for (const record of same)'],
+  ['any record kind counts', 'forecast', 'baselineKinds.includes(record.content.kind) && typeof amount', 'typeof amount'],
+  ['an unreadable archive still yields a snapshot', 'forecast', '{ markUnavailable(view); if (!unavailable) recordPeriodSnapshot', '{ markUnavailable(view); recordPeriodSnapshot'],
   ['an unknown tag counts', 'forecast', "(kept == null || kept === 'calculated' || kept === 'estimated')", 'true'],
   ['the publication ignores the snapshot', 'publication', 'const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;', 'const snapshot = undefined;'],
 ];

@@ -8,8 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
     BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
-    financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodRecordedSnapshotByPeriod,
-    periodWaterfallTotalTrust,
+    financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
@@ -519,6 +518,23 @@
       && (actual.trust === 'calculated' || actual.trust === 'estimated')
       && isStackFigure(actual.amount) && stackCents(actual.amount) === cents);
   }
+  // A completed period with no saved close: its latest recorded baseline snapshot (Dale 2026-12-01, OD-045). A baseline
+  // record of that exact period whose Balance After Deductions is a figure tagged calculated, estimated or untagged; the
+  // latest by capture time wins. Shown dated and no stronger than estimated; never today's rebuild. Kept beside the view
+  // (never saved into the archive).
+  const periodRecordedSnapshotByPeriod = new WeakMap();
+  function recordPeriodSnapshot(view, records, baselineKinds) {
+    let snapshot = null;
+    for (const record of records) {
+      const pub = record.content.publication, amount = pub.balanceAfterDeductions, kept = pub.balanceAfterDeductionsTrust;
+      if (baselineKinds.includes(record.content.kind) && typeof amount === 'number' && Number.isFinite(amount)
+        && (kept == null || kept === 'calculated' || kept === 'estimated')
+        && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
+        snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt, asOf: financialDate(record.capturedAt) };
+      }
+    }
+    if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
+  }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;
@@ -809,6 +825,6 @@
 
   return {
     billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
-    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });

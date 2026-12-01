@@ -199,7 +199,6 @@
     get pendingCoverageStatus() { return pendingCoverageStatus; },
     get pendingHoldReleaseLeg() { return pendingHoldReleaseLeg; },
     get periodBillLoadPartsByPeriod() { return periodBillLoadPartsByPeriod; },
-    get periodRecordedSnapshotByPeriod() { return periodRecordedSnapshotByPeriod; },
     get periodCardCredit() { return periodCardCredit; },
     get periodCardCreditByPeriod() { return periodCardCreditByPeriod; },
     get plannedWeeklyVariable() { return plannedWeeklyVariable; },
@@ -12606,8 +12605,6 @@
   // only. Keyed by the period object, so a period rebuilt as a copy finds
   // none and its split is withheld, never guessed.
   const periodBillLoadPartsByPeriod = new WeakMap();
-  // A past period with no saved close: its latest recorded baseline snapshot, for the Stack surplus (OD-045, #1704).
-  const periodRecordedSnapshotByPeriod = new WeakMap();
   // Desk ruling (E) (#1573): each current or upcoming view's card-target publication, read by publishStackSummary.
   const periodCardCreditByPeriod = new WeakMap();
   // Each view's Balance After Deductions trust with and without the card-target term's trust (#1573, lead 2026-11-23):
@@ -14713,22 +14710,7 @@
       const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
       const closing = same.filter(record => record.content.kind === 'closing')
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)))[0];
-      if (!closing) {
-        markUnavailable(view);
-        // Dale 2026-12-01 (OD-045): no close, so the period's latest recorded baseline snapshot stands, dated, at most
-        // estimated. Never today's rebuild. An unreadable archive (the marker) records nothing.
-        let snapshot = null;
-        for (const record of unavailable ? [] : same) {
-          const pub = record.content.publication, amount = pub.balanceAfterDeductions, kept = pub.balanceAfterDeductionsTrust;
-          if (BASELINE_KINDS.includes(record.content.kind) && typeof amount === 'number' && Number.isFinite(amount)
-            && (kept == null || kept === 'calculated' || kept === 'estimated')
-            && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
-            snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt, asOf: financialDate(record.capturedAt) };
-          }
-        }
-        if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
-        continue;
-      }
+      if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, BASELINE_KINDS); continue; }
       const earlier = same.filter(record => BASELINE_KINDS.includes(record.content.kind)
         && String(record.capturedAt) <= String(closing.capturedAt))
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt))).pop() || null;
@@ -18676,7 +18658,7 @@
     ? require('./forecast-bills') : root.ForecastBills);
 
   const {
-    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, recordPeriodSnapshot,
     publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);

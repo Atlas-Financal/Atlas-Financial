@@ -261,24 +261,29 @@
   }
 
   function html(ctx, state) {
-    const view = selectedView(ctx);
-    if (!view) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
-    const surplus = view.stackSummary && view.stackSummary.surplus;
+    const selected = selectedView(ctx);
+    if (!selected) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
+    const surplus = selected.stackSummary && selected.stackSummary.surplus;
     const amount = surplus && isAmount(surplus.amount) ? surplus.amount : null;
+    // A last recorded snapshot is the period's one figure. Today's rebuild never sits beside it: every row reads a dash, so
+    // nothing printed for that period adds up to something else (CLAUDE.md: a contradiction between two figures is a stop).
+    const snapshot = amount !== null && surplus.basis === 'last-recorded-snapshot';
+    const view = snapshot ? { start: selected.start, stackSummary: { surplus: { ...surplus, deductions: undefined } } } : selected;
+    const cell = (key, opts) => amountCell(view, key, opts) + (snapshot ? DASH : '');
     // A label chosen by the published sign; no figure is derived from it.
     const deficit = amount !== null && amount < 0;
     const word = deficit ? 'Deficit after deductions' : 'Surplus after deductions';
     const open = state.creditOpen === true;
-    const cards = creditRows(ctx, view);
+    const cards = snapshot ? '' : creditRows(ctx, view);
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
       <button type="button" class="wf-toggle" data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
-        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${creditFigure(view)}</button>
+        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${snapshot ? amountCell(view, 'credit') + DASH : creditFigure(view)}</button>
       <ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
     const sheetKey = mortgageSheetKey(view);
     const mortgage = sheetKey
       ? `<li class="wf-line wf-tap" data-row="mortgage"><button type="button" class="wf-toggle" data-stack-sheet="${escape(sheetKey)}">
-        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('mortgage')}Mortgage</span>${amountCell(view, 'mortgage')}</button></li>`
-      : line('−', 'Mortgage', amountCell(view, 'mortgage'), '', 'mortgage');
+        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('mortgage')}Mortgage</span>${cell('mortgage')}</button></li>`
+      : line('−', 'Mortgage', cell('mortgage'), '', 'mortgage');
     // A withheld surplus shows its name and a dash, no sentence (owner, 2026-11-20: no explanatory text on the page).
     const dash = amount === null ? DASH : '';
     // A last recorded snapshot says when it was recorded (Dale 2026-12-01); it is never presented as a close.
@@ -291,12 +296,12 @@
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
     return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>
   <ul class="wf-math">
-    ${line('', 'Dale’s income', amountCell(view, 'dale'), '', 'dale')}
-    ${line('+', 'Amanda’s income', amountCell(view, 'amanda'), '', 'amanda')}
-    ${line('+', 'Other income', amountCell(view, 'other'), '', 'other')}
-    ${line('=', 'Total income', amountCell(view, 'total'), 'tot', 'total')}
-    ${line('−', 'Bills', amountCell(view, 'bills'), '', 'bills')}
-    ${line('−', 'Budget', amountCell(view, 'budget'), '', 'budget')}
+    ${line('', 'Dale’s income', cell('dale'), '', 'dale')}
+    ${line('+', 'Amanda’s income', cell('amanda'), '', 'amanda')}
+    ${line('+', 'Other income', cell('other'), '', 'other')}
+    ${line('=', 'Total income', cell('total'), 'tot', 'total')}
+    ${line('−', 'Bills', cell('bills'), '', 'bills')}
+    ${line('−', 'Budget', cell('budget'), '', 'budget')}
     ${mortgage}
     ${credit}${savingsItem}
   </ul>
