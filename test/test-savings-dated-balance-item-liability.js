@@ -16,6 +16,7 @@
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
 const F = require('../public/forecast');
+const { refundWorld } = require('./ledger-simulator/savings-refund-posting');
 
 const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
@@ -91,6 +92,15 @@ expect('dated balance, later 700 purchase', world(1000, '2026-10-10', [{ date: '
 // A later linked refund offsets the later charge: net 0 left Savings, U = 600.
 expect('later charge fully refunded later', world(1000, '2026-10-10', [{ date: '2026-10-12', amount: 500, account: 'savings' },
   { date: '2026-10-13', amount: -500, account: 'savings' }]), { trip: [600, 600], gift: [400, 200], stock: 1000 });
+// The linked purchase has no savings target. Only a settled refund can free
+// its money for the separate gift, without changing the dated stock.
+for (const [state, saved, gap] of [['absent', 500, 100], ['pending', 500, 100],
+  ['unknown', 500, 100], ['posted', 600, 0]]) {
+  const { allocation, gift, stock } = engine(refundWorld(state));
+  assert.equal(allocation, 'ready', state + ' refund');
+  assert.deepEqual(gift, [saved, gap], state + ' refund: gift [saved, still to fund]');
+  assert.equal(stock, 1000, state + ' refund: dated stock');
+}
 // An unlinked Savings debit is not an item payment: no E term (owner policy:
 // the dated reported stock is used as reported).
 {

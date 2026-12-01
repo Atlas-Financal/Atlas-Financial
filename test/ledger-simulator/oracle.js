@@ -4,6 +4,7 @@
 // independently added detail rows, or the same household with just one fault removed.
 const { date, offset, terms, anchor, world } = require('./household');
 const { faults } = require('./transport');
+const { allocations } = require('./shared-shopping');
 const checks = [
   'purchase-once',
   'internal-neutral',
@@ -198,12 +199,10 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
         );
       }
     }
-    if (
-      n === 'shopping' &&
-      debit?.label === 'Shopping' &&
-      inOther(debit.id)?.reason === 'personal-unassigned'
-    ) {
-      finding('shopping', 'ownerless Shopping in Other', 0, inOther(debit.id).cents, n, 'figures');
+    if (n === 'shopping' && debit?.label === 'Shopping') {
+      const owners = allocations(v, debit.id);
+      if (owners.length !== 1 || owners[0][0] !== 'other-spending' || owners[0][1] !== amount)
+        finding('shopping', 'shared Shopping allocation', [['other-spending', amount]], owners, n, 'figures');
     }
     if (
       n === 'near-minimum' &&
