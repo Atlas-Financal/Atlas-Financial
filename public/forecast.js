@@ -546,7 +546,7 @@
       tdCardPaymentCredit: tx => isTdCardPaymentCredit(tx),
       // The one qualified TD rewards redemption (Grok Bot ruling, rule 17, 2026-11-17; #1839): a known non-payment credit,
       // read by the card publication for a posted card-side row only, exactly as card purchase coverage reads it.
-      tdRewardsRedemptionCredit: tx => isTdRewardsRedemptionCredit(tx),
+      tdRewardsRedemptionCredit: isTdRewardsRedemptionCredit,
       // Incoming deposits count as card reversals only with card identity.
       incomingCardReversal: incomingCardReversalIdentity,
       unnotedHouseholdMovement: tx => provenInternalMovementForTx(tx, opts) && !cardPaymentNoteEvidence(tx),
