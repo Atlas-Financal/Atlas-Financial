@@ -233,14 +233,14 @@ async function proveCashExistedAtAcquisition() {
   eq([mixed.qualified, mixed.observedCash, mixed.cashEvidenceAt], [false, null, undefined],
     'one spending account one millisecond after acquisition withholds the whole reading');
 
-  // The direct observation path also feeds period-close writers. #1863: it now
-  // shares the page's same-day rule, so date-only cash cannot prove a read span
-  // and is withheld, and a date-only sibling cannot hide a known future time.
+  // The direct observation path also feeds period-close writers. Its incumbent
+  // accepts date-only cash (a reading time that is merely unproven, not provably
+  // straddled — #1863 withholds only the provable straddle for every caller),
+  // but a date-only sibling cannot hide a known future time.
   const direct = p => Live.fromObservation({ data: canonical(), payload: p, accountMap: Fixture.map, identity }).data;
   const dateOnly = payload({ at: morning, bills: 600, billsAt: TRANSFER_DAY,
     spending: 400, spendingAt: TRANSFER_DAY, transfer: false });
-  assert.throws(() => direct(dateOnly), /stale-live-cash-evidence/,
-    '#1863: the direct observation withholds date-only same-day cash like the page');
+  eq(chequing(direct(dateOnly)), [600, 400], 'the direct observation keeps its date-only cash behavior');
   const futureSibling = structuredClone(dateOnly);
   futureSibling.accounts[1].balance_last_update = pacific(TRANSFER_DAY, '18:10');
   for (const accounts of [futureSibling.accounts, [...futureSibling.accounts].reverse()]) {
