@@ -75,15 +75,22 @@ const isReceipt = t => t.amount === -105;
 const charges = [purchase, interest];
 
 // What the household was shown before this repair, and what the same Credit line must read without any receipt.
-const withheldReading = v => {
+// On main (before #1723) the Credit deduction then fell back to the minimum as if nothing were counted (825.00). Since
+// #1723, the credit still stays unconfirmed and Spent withheld, but the known rows bound the deduction: the target is at
+// most 89.00 (80.00 + 9.00, the credit can only lower Spent) and 80.00 is counted, so 9.00, and Balance After Deductions
+// and Surplus read 1,000 - 25 - 150 - (9 - 25) = 841.00, estimated: the confirmed receipt's figures, with their caution.
+const withheldReading = (v, before = false) => {
   const l = lineOf(v);
+  const [deduction, counted, bad] = before ? [2500, null, 82500] : [900, 8000, 84100];
   ok(l.spent.amount === null && l.spent.reasons.includes('card-credit-purpose-unconfirmed')
     && kinds(l).includes('credit-unconfirmed') && !kinds(l).includes('payment')
     && cents(l.target.amount) === 2500 && l.target.reasons.includes('new-charges-unavailable')
-    && cents(l.deduction.amount) === 2500 && l.deduction.alreadyCounted === null
-    && cents(v.balanceAfterDeductions) === 82500 && v.balanceAfterDeductionsTrust === 'estimated'
-    && cents(v.stackSummary.surplus.amount) === 82500 && v.stackSummary.surplus.trust === 'estimated',
-  'withheld: Spent unavailable (credit unconfirmed), target the 25.00 minimum, deduction 25.00, Balance After Deductions and Surplus 825.00 estimated',
+    && cents(l.deduction.amount) === deduction && (counted === null ? l.deduction.alreadyCounted === null : cents(l.deduction.alreadyCounted) === counted)
+    && l.deduction.trust === 'estimated'
+    && cents(v.balanceAfterDeductions) === bad && v.balanceAfterDeductionsTrust === 'estimated'
+    && cents(v.stackSummary.surplus.amount) === bad && v.stackSummary.surplus.trust === 'estimated',
+  before ? 'main: Spent unavailable (credit unconfirmed), target the 25.00 minimum, deduction 25.00, Balance After Deductions and Surplus 825.00 estimated'
+    : 'withheld: Spent unavailable (credit unconfirmed), target the 25.00 minimum; the known rows bound the deduction at 9.00; Balance After Deductions and Surplus 841.00 estimated',
   JSON.stringify([l.spent, l.target, l.deduction, v.balanceAfterDeductions]));
 };
 
@@ -97,7 +104,7 @@ console.log('1. The repair: the posted receipt is a card-side payment, so the pe
   'the real observer stamps tdCardPaymentCredit on the receipt and publishes no description, kind hint or payer identity',
   JSON.stringify(observed));
 
-  withheldReading(active(advise([...charges, receipt()], OLD)));
+  withheldReading(active(advise([...charges, receipt()], OLD)), true);
 
   const v = active(advise([...charges, receipt()]));
   const l = lineOf(v);
@@ -193,7 +200,9 @@ const EDITS = [
 ];
 for (const [name, edit, staysOnTravel, extra] of EDITS) {
   const v = active(advise([...charges, receipt()], F, extra || {}, edit));
-  ok(rowKind(v) === 'credit-unconfirmed' && (!staysOnTravel || (lineOf(v).spent.amount === null && cents(v.balanceAfterDeductions) === 82500)),
+  // #1723: still withheld and unconfirmed. Where the unconfirmed credit is the only gap, the known rows bound the Credit
+  // deduction (841.00, estimated, as withheldReading); any other gap keeps the minimum fallback (825.00).
+  ok(rowKind(v) === 'credit-unconfirmed' && (!staysOnTravel || (lineOf(v).spent.amount === null && cents(v.balanceAfterDeductions) === (lineOf(v).spent.reasons.every(r => r === 'card-credit-purpose-unconfirmed') ? 84100 : 82500))),
     'stays withheld, not a payment: ' + name, JSON.stringify([rowKind(v), lineOf(v).spent, v.balanceAfterDeductions]));
 }
 

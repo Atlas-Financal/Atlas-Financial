@@ -70,16 +70,15 @@ async function proveSavingsRowsFundedNeeded() {
   assert.ok(Math.abs(width - Math.min(100, 100 * item.saved / item.needed)) < 1e-6, 'the bar follows funding');
   assert.ok(!withTag.loomRow.includes(whole(spend.amount) + '<'), 'the spent amount is not on the row');
 
-  // The opened item: Funded (Forecast's saved), then Spent (its tagged tally), then the tagged purchase. No
-  // Remaining in this change (lead ruling on #1808: a separate Forecast PR after #1804), and no Saved label.
+  // This single observation proves the tally only. A past opening allocation requires an earlier qualified reading.
   assert.ok(typeof withTag.sheet === 'string', 'loom opens');
   const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
   const cents = v => '$' + (Number.isInteger(Math.round(v * 100) / 100) ? v.toLocaleString('en-CA') : v.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  assert.deepEqual(terms, [['Funded', cents(item.saved)], ['Spent', cents(spend.amount)]],
-    'the opened item shows funded, then spent, from the published figures');
-  assert.ok(!/Remaining|Saved/.test(walk(withTag.sheet).text), 'no remaining figure and no Saved label');
+  assert.deepEqual(terms, [['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']],
+    'the opened item shows the known tally and withholds its unproven opening and remaining amounts');
+  assert.ok(!/Saved/.test(walk(withTag.sheet).text), 'no Saved label');
   assert.ok(withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')
-    && withTag.sheet.indexOf('>Spent<') < withTag.sheet.indexOf('<li'), 'funded, then spent, then the purchase list');
+    && withTag.sheet.indexOf('>Remaining<') < withTag.sheet.indexOf('<li'), 'the purchase list follows the three figures');
   assert.equal((withTag.sheet.match(/<li/g) || []).length, spend.recon.length, 'one list row per tagged purchase');
 
   // Control: with no tagged purchase the row is the same shape, from that run's own published funded and needed.
