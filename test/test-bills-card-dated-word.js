@@ -90,6 +90,26 @@ async function stackHead(data) {
     eq(await stackHead(r.data), head, label + ': the Bills account card reads "' + head + '"');
   }
 
+  console.log('1b. #1797: the word must agree with the page data time (the oldest relied-on sync)');
+  {
+    // Cash cohort read today (one coherent reading, qualified), but a relied-on card last synced
+    // yesterday, so the page's "Last updated" time is yesterday. The Bills reading is today's, yet
+    // "now" beside yesterday's page time would claim more than the page itself shows: the figure
+    // and its own reading date stand alone. No word is added.
+    const p = payload(at('2026-08-20'));
+    for (const a of p.accounts) a.plaid_last_successful_update = at('2026-08-20');
+    const card = p.accounts.find(a => a.id === 2001);
+    card.plaid_last_successful_update = at('2026-08-19');
+    let check = null;
+    const data = await quiet(() => Live.applyForServer(Fixture.canonical(), env, {
+      evidence: { schema: Memory.SCHEMA, payload: p }, onObservation: value => { check = value; } }));
+    eq(!!(check && check.qualified === true), true, '#1797: the cash cohort read today still qualifies');
+    eq(data.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt, at('2026-08-19'),
+      '#1797: the page data time is the oldest relied-on sync (the card, yesterday)');
+    eq(await stackHead(data), 'Bills account Bank reading Aug 20 $1,215',
+      '#1797: no "now" when the page data time is a different day than the Bills reading');
+  }
+
   console.log('2. A mutant that prints the word on every reading (main before #1712) is caught');
   {
     const src = realRead.call(fs, path.join(root, 'public', 'stack-cards.js'), 'utf8');

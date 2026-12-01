@@ -292,7 +292,15 @@
     // "now" says the reading is current: a bank sync dated today or the previous household day (OD-068). A dated or
     // retained view (liveOverlay.retainedRefresh, the same signal that turns the current-period chip from "Now" to
     // "As of", plan.js budgetSurfaceHtml) drops the word, and the bank-reading date beside the figure stands alone (#1712).
-    var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']);
+    // #1797: the word must also agree with the page's own data time. That time is the oldest relied-on sync
+    // (lastSuccessfulSyncAt, the instant the header prints as "Last updated"): when its household day is not the
+    // Bills reading's own day, the figure and its reading date stand alone, with no "now" beside the older time.
+    var syncAt = get(buildCtx, ['data', 'liveOverlay', 'currentPeriodActuals', 'lastSuccessfulSyncAt']);
+    var financialDate = buildCtx && buildCtx.Forecast && buildCtx.Forecast.financialDate
+      ? buildCtx.Forecast.financialDate : (typeof Forecast !== 'undefined' ? Forecast.financialDate : null);
+    var syncDay = typeof syncAt === 'string' && typeof financialDate === 'function' ? financialDate(syncAt) : null;
+    var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh'])
+      || !!(syncDay && ba.now.asOf && syncDay !== ba.now.asOf);
     return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true);
   }
 

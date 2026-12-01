@@ -51,6 +51,22 @@ async function proveDatedBillsReading() {
   assert.match(freshHead, new RegExp('^Bills account Bank reading ' + label + ' \\$[\\d,]+ now$'),
     'control: a current reading keeps "now" (OD-068)');
 
+  // #1797: a relied-on card last synced the day before the cash reading, so the page's own
+  // data time (the oldest relied-on sync, printed as "Last updated") is the earlier day.
+  // The Bills figure is today's, but "now" beside that older page time would disagree with
+  // it: the figure and its own bank-reading date stand alone, no word added.
+  const mixedInput = world(SEED, 1, []);
+  const { providerId } = require('./household');
+  for (const a of mixedInput.payload.plaid_accounts) a.plaid_last_successful_update = date(1) + 'T12:00:00Z';
+  const cardAccount = mixedInput.payload.plaid_accounts.find(a => a.id === providerId('card'));
+  cardAccount.plaid_last_successful_update = date(0) + 'T12:00:00Z';
+  const mixed = await observation(SEED, 1, [], null, mixedInput);
+  assert.ok(mixed.qualified, '#1797: the day-1 cash reading still qualifies with an older card sync');
+  const mixedHead = await billsHead(mixed.data);
+  const mixedAmount = freshHead.match(/\$[\d,]+/)[0];
+  assert.equal(mixedHead, 'Bills account Bank reading ' + label + ' ' + mixedAmount,
+    '#1797: no "now" when the page data time (oldest relied-on sync) is an earlier day than the Bills reading');
+
   // Day 3: every balance is still the day-1 stock (the bank missed a full day), so the refresh is refused.
   const input = world(SEED, 3, []);
   const stock = new Map(world(SEED, 1, []).payload.plaid_accounts.map(a => [a.id, a]));
