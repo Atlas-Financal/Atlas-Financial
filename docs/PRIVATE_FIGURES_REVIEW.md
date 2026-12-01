@@ -21,8 +21,11 @@ merge after its review of record and green required checks if household
 fields were compared with complete coverage, and is then live-checked
 promptly after deploy, with any movement shown privately to the owner and a
 revert at once on "no" or an unexpected movement (#821 7284497262). The
-"Published figures review" job is informational, not a required check: its
-red "acceptance withheld" status is evidence the merger reads. Neither
+"Published figures review" workflow and its "Which published figures moved"
+job are informational, not a required check (the lead's verified reading,
+#1620 7287180359, not Dale's words): the evidence the rules require is the
+report's content on the exact head, and a red "acceptance withheld" status is
+read as evidence, not as a block by itself. Neither
 decision changes the owner's figures look or rule 15.
 
 An unchanged public result says only that no captured field moved on the

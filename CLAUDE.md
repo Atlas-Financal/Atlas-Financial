@@ -84,9 +84,12 @@ scaffolding. The rule numbers are kept so existing references (for example
   4. *Standing role limits.* Nobody reviews or merges their own build. Atlas
      never merges. Astra TASK and BUILD sessions have no review or merge grant.
      The separately appointed Astra reviewer session may review Claude-built
-     PRs only and never merges (Dale, [#821 7288006090](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7288006090);
+     PRs only. Dale's 2026-11-30 grant was review-only (Dale, [#821 7288006090](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7288006090);
      the session reaffirmed that limit at [#1620 7296166616](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7296166616)).
-     A grant belongs to the session Dale gave it to, not to a model name. A Muse session that
+     Any later merge grant to that session is its own: given by Dale directly
+     in that session, limited as he words it, subject to the full Merge gate,
+     and read from the current record on #1620 and #821 (this file does not
+     list it). A grant belongs to the session Dale gave it to, not to a model name. A Muse session that
      reviewed a PR cannot merge it. Codex remains paused for review-of-record
      and merge assignments. Dale's example
      (Claude builds, ChatGPT reviews, Grok merges)
@@ -210,7 +213,9 @@ in these rules and the linked owner decisions.
     moves, his look is required.
     **Public zero** (owner decision, Dale, 2026-11-30; recorded under OD-028 on
     [#821 7279617313](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7279617313)): when the required
-    "Which published figures moved" check passes on the exact head with
+    "Which published figures moved" report (the job of the "Published figures
+    review" workflow; Dale's wording calls it required, see the note at the end
+    of this rule) passes on the exact head with
     `Comparison: unchanged` and `Coverage: complete`, that public record is the
     zero comparison for rule 16 and B3, and the merger cites it. A private
     comparison stays required when that check is changed, withheld or
@@ -225,10 +230,17 @@ in these rules and the linked owner decisions.
     figure moved, the lead shows Dale the before and after privately for a yes
     or no; on "no", or on an unexpected movement, a revert goes up at once.
     Rule 15 is unchanged. The exception ends when a private-comparison session
-    is running again. The "Published figures review" job is informational, not
-    one of the required checks, so its red "acceptance withheld" status is
-    evidence the merger reads, not a block by itself
-    ([#1620 7287180359](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7287180359)).
+    is running again.
+    **Evidence versus status check.** Rule 16, B3 and the interim require the
+    figures *evidence*: the report's `Comparison`, `Coverage` and household
+    fields compared, read on the exact head. The GitHub status of the
+    "Published figures review" workflow and its "Which published figures moved"
+    job is a separate thing. It is not one of the six required contexts in the
+    main ruleset, so its red "acceptance withheld" status does not by itself
+    stop queue entry; the required contexts must still be green and the
+    evidence above must still meet the rule. This is the lead's verified
+    reading ([#1620 7287180359](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7287180359)),
+    not Dale's words.
 
 **Pace decision** (owner decision, Dale, direct, 2026-11-26; OD-064 in
 [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md), with his exact words;
@@ -269,8 +281,9 @@ Dale said, "Speed up landing by splitting the big files."
   [`docs/FORECAST_MODULES.md`](docs/FORECAST_MODULES.md)). The terms stay for
   any further seam: tell Dale before starting it and wait for his go; split
   one seam at a time using pure moves with no logic changes; each split must
-  pass the simulator and show zero fields moved in the figures comparison on
-  its exact base and head.
+  pass the simulator and show zero fields moved in the private comparison on
+  its exact base and head. The public-zero decision (rule 16) names rule 16
+  and B3 only; no owner decision extends it to this A3 proof.
 
 B2 and B4 are in rules 13 and 11. B1 and B3 are in the **Merge gate** and
 require direct owner delivery to each acting merger. B5 is in **Owner-reserved
