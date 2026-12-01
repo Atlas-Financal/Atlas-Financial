@@ -771,8 +771,8 @@ console.log('\n=== unavailable operating plan nulls timeline operating-cash clai
 
 console.log('\n=== timeline source does not read Road Ahead ===');
 {
-  const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource();
+  const { readForecastWithTrajectory, readForecastTrajectoryFunction } = require('./lib/engine-source');
+  const src = readForecastWithTrajectory();
   function body(name, nextName) {
     const start = src.indexOf('function ' + name);
     const end = src.indexOf('function ' + nextName);
@@ -783,7 +783,7 @@ console.log('\n=== timeline source does not read Road Ahead ===');
   const compose = body('composePayPeriodTimeline', 'attachPaydayCarryover');
   const bound = body('payPeriodTimelineBound', 'payPeriodTimelineHorizonReason');
   const regime = body('timelineEstimatedDaleRegime', 'payPeriodTimelineBound');
-  const walk = body('prepareBaselineTrajectoryWalk', 'trajectoryWeakerStatus');
+  const walk = readForecastTrajectoryFunction('prepareBaselineTrajectoryWalk');
   const shared = body('projectedDalePayroll', 'normalSpendingCoverageUsable');
   ok(windows && compose && bound && regime && walk && shared, 'timeline helpers are present');
   const blob = windows + compose + bound + regime;

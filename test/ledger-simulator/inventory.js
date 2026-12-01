@@ -47,7 +47,7 @@ async function inventory(seed, record) {
       }
       if (record) {
         if (!controls.has(day)) controls.set(day, (await replay(seed, day, [])).view);
-        record({ seed, day, events: [e], panel: 'inventory/' + name, baseline: controls.get(day) }, view);
+        await record({ seed, day, events: [e], panel: 'inventory/' + name, baseline: controls.get(day) }, view);
       }
       result.reads++;
       if (view.qualified) result.qualified++;

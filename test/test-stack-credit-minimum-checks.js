@@ -64,7 +64,7 @@ function render(v, { lines = LINES, source } = {}) {
     .map(m => [m[1], m[2]]));
   return { html: el.innerHTML, rows };
 }
-const CHECK = /<span class="wf-check( stack-est)?" role="img" aria-label="Minimum paid(, estimated)?">✓<\/span>/;
+const CHECK = /<span class="wf-check( stack-est)?" role="img" aria-label="Minimum paid">✓<\/span>/;
 
 console.log('1. Only the minimums due this pay period');
 {

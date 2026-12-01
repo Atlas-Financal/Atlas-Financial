@@ -6,10 +6,10 @@
 // leads with "as of <bank data date>", followed by a small muted "≈ estimate"
 // mark (Dale chose option A: the word stays, no longer the headline). The
 // estimate tag and "≈ estimated" mark it replaces are gone. The trust contract is unchanged
-// underneath: the trust stays 'estimated', the element keeps
-// data-trust="estimated" and tells assistive technology "estimate: card
-// payment to confirm", and the To-confirm row stays. Any other estimate cause
-// keeps its wording; a confirmed world shows neither. Invented data only.
+// underneath: Forecast still publishes trust 'estimated', the element keeps
+// data-trust="estimated" as internal machine data (#1914 restores it —
+// machine attributes are not rendered text), and the To-confirm row stays. Any other estimate
+// cause keeps its wording; a confirmed world shows neither. Invented data only.
 //
 // The page renders only what Forecast publishes: Forecast adds
 // estimateCause 'card-coverage' (fromTodayFunding) and
