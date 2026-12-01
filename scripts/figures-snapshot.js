@@ -494,12 +494,15 @@ if (advice.operatingPlanUnavailable === true) {
 }
 
 /* ---- Planning trajectory: Forecast.baselineTrajectory — same opts as planning.js */
-const trajectory = F.baselineTrajectory(plan, data.debts, asOf, {
-  periods,
-  extraFacilities: data.revolvingExtra,
-  // Use the observed card ledger while preserving the historical walk inputs.
-  cardCoverageInputs: recommendationInputs,
-});
+// One fact, one home: the Budget page Month-lens options come from the shared
+// adapter (F.budgetTrajectoryInputs) at the recommended weekly figure, exactly as
+// the assistant packet reads them, so this records the published Road Ahead and
+// computes nothing of its own. Settlement evidence is not supplied (see
+// parityExclusions).
+const trajectory = F.baselineTrajectory(plan, data.debts, F.budgetAsOf(data),
+  F.budgetTrajectoryInputs(data, advice, {
+    periods, weekly: advice.weekly, weeklyOverride: null, settlementEvidence: null,
+  }));
 put('planning.trajectory.status', trajectory.status);
 if (trajectory.status === 'ready') {
   if (trajectory.asOf) put('planning.trajectory.asOf', trajectory.asOf);

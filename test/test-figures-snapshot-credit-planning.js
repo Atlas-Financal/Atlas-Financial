@@ -259,9 +259,12 @@ console.log('\n=== 2. Planning / majorPlans published figures have stable snapsh
 console.log('\n=== 2b. Planning trajectory published figures have stable snapshot keys ===');
 {
   const snap = buildFiguresSnapshot(live, periods);
-  const traj = F.baselineTrajectory(live.plan, live.debts, live.meta.asOf, {
-    periods, extraFacilities: live.revolvingExtra,
-  });
+  // The published Road Ahead: the Budget adapter at the recommended weekly figure (#1978).
+  const liveAdviceForRoad = snapshotRecommend(live);
+  const traj = F.baselineTrajectory(live.plan, live.debts, F.budgetAsOf(live),
+    F.budgetTrajectoryInputs(live, liveAdviceForRoad, {
+      periods, weekly: liveAdviceForRoad.weekly, weeklyOverride: null, settlementEvidence: null,
+    }));
   ok(traj.status === 'ready', 'live baselineTrajectory is ready for snapshot');
   ok(snap['planning.trajectory.status'] === 'ready',
     'planning.trajectory.status is Forecast.baselineTrajectory.status');
@@ -330,7 +333,7 @@ console.log('\n=== 3. Snapshot copies incumbent outputs; no second arithmetic ==
     'Planning block does not average a range');
   ok(!/plan\.commitments/.test(planningCode),
     'Planning block does not read plan.commitments');
-  ok(/F\.baselineTrajectory\(plan, data\.debts, asOf/.test(trajectoryCode),
+  ok(trajectoryCode.includes('F.baselineTrajectory(plan, data.debts, F.budgetAsOf(data)'),
     'trajectory keys come from Forecast.baselineTrajectory');
   ok(!/simulate\(|projectDebts\(|expandEvents\(/.test(trajectoryCode),
     'trajectory snapshot block does not re-walk Forecast');
