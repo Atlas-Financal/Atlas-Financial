@@ -16,6 +16,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { checkNoScheduleBills } = require('./lib/check-no-schedule-bills');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const O = require('../scripts/provider-observe.js');
@@ -437,6 +438,7 @@ console.log('\n=== 9. live as-of advance keeps qualifying Dale-gated prepaid nam
       && !(liveTdcc && liveTdcc.cardPaid),
     'live Budget does not invent cardPaid on these rows');
 
+  const billsBefore = JSON.parse(JSON.stringify(canonical.plan.bills || []));
   const rediscovered = overlay(identity, [nobleTx(), helocTx()]);
   const next = (rediscovered.data.plan.opening
     && rediscovered.data.plan.opening.representedEvents) || [];
@@ -460,9 +462,9 @@ console.log('\n=== 9. live as-of advance keeps qualifying Dale-gated prepaid nam
     'chequing TFR-TO C/C still does not identity-match tdcc');
   const liveNobleRow = (canonical.plan.bills || []).find(b => b.id === NOBLE_ID);
   const liveHelocRow = (canonical.plan.obligations || []).find(o => o.id === HELOC_ID);
-  ok(JSON.stringify(rediscovered.data.plan.bills.find(b => b.id === NOBLE_ID))
-      === JSON.stringify(liveNobleRow),
-    'live rediscovery does not rewrite the noble-garbage bill row');
+  checkNoScheduleBills(ok, billsBefore, canonical.plan.bills, rediscovered.data.plan.bills, rediscovered.report);
+  ok(JSON.stringify(billsBefore.find(b => b.id === NOBLE_ID)) === JSON.stringify(liveNobleRow),
+    'live rediscovery leaves the canonical noble-garbage bill row unchanged');
   ok(JSON.stringify(rediscovered.data.plan.obligations.find(o => o.id === HELOC_ID))
       === JSON.stringify(liveHelocRow),
     'live rediscovery does not rewrite the heloc obligation row');
