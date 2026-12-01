@@ -109,32 +109,44 @@
     const unconfirmedPayments = [];
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
     const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set() }]));
+    const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set() }]));
     const globalGaps = new Set();
     const query = packet?.transactionWindow;
     const syncRows = Array.isArray(packet?.syncEvidence) ? packet.syncEvidence : [];
     const payerSync = syncRows.filter(row => ['household-cash', 'household-reserve'].includes(row?.role));
-    // The walk over the period's posted paying-side rows: per card its cents, reasons and gaps (in `buckets`), gaps with no
+    const pendingObserved = typeof primitives.coverageComplete === 'function'
+      && primitives.coverageComplete(packet?.pendingCoverage);
+    // The walk over the period's paying-side rows: per card its cents, reasons and gaps (in `buckets`), gaps with no
     // card identity in `outside`; returns the assigned and unassigned rows and whether a debit was seen.
     const walk = (buckets, outside) => {
       let debitSeen = false;
       const candidates = [];
-      const seen = new Set(), duplicates = new Set();
+      const identities = new Map();
       for (const tx of packet.transactions) {
-        if (!tx || (tx.pending === true && tx.savingsPostingEvidence !== 'posted') || primitives.skipParent(tx, packet)) continue;
-        // Register every posted row before checking its role, category or period. Conflicting copies can disagree on all three.
+        if (!tx || primitives.skipParent(tx, packet)) continue;
+        const pending = tx.pending === true && tx.savingsPostingEvidence !== 'posted';
         const id = tx.id == null ? '' : String(tx.id).trim();
         const keys = id ? ['id:' + id] : [];
         if (typeof tx.coverageRef === 'string' && tx.coverageRef.trim()) keys.push('ref:' + tx.coverageRef.trim());
+        // Count identities before classification. A pending copy cannot invalidate posted cash evidence.
         for (const key of keys) {
-          if (seen.has(key)) duplicates.add(key);
-          seen.add(key);
+          const count = identities.get(key) || { total: 0, posted: 0 };
+          count.total++;
+          if (!pending) count.posted++;
+          identities.set(key, count);
         }
+        // OD-056 admits only a ledger-named Bills debit. OD-044 inference remains posted-only.
+        if (pending && (buckets !== byCard || tx.savingsPostingEvidence !== 'pending'
+          || tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== 'chequing-a'
+          || !primitives.cardPaymentNote?.(tx) || primitives.replacedPending?.(tx))) continue;
         const destination = primitives.payingSidePayment(tx);
-        if (destination) candidates.push({ tx, destination, id, keys });
+        if (destination && (!pending || buckets.has(destination.cardId))) {
+          candidates.push({ tx, destination, id, keys, pending });
+        }
       }
       const unassigned = [], assigned = [];
-      for (const { tx, destination, id, keys } of candidates) {
-        const bucket = buckets.get(destination.cardId);
+      for (const { tx, destination, id, keys, pending } of candidates) {
+        const bucket = (pending ? inFlight : buckets).get(destination.cardId);
         const gaps = bucket ? bucket.gaps : outside;
         if (!primitives.date(tx.date)) { gaps.add('transaction-date-unqualified'); continue; }
         if (tx.date < start || tx.date > through) continue;
@@ -143,7 +155,7 @@
         if (value === 0) continue;
         const aliases = [tx.atlasAccountId, tx.account, tx.accountId].filter(v => v != null).map(String);
         const settlementAmbiguous = tx.pendingPostedAmbiguous === true;
-        const evidenceConflict = !id || tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
+        const evidenceConflict = !id || (!pending && (tx.pending !== false || tx.savingsPostingEvidence !== 'posted'))
           || new Set(aliases).size > 1 || tx.isGroup === true || tx.contradictoryEvidence === true;
         // An incoming deposit with no card identity cannot withhold Credit through its own
         // settlement ambiguity. A card candidate, or a conflict that could hide a debit or
@@ -155,8 +167,14 @@
         }
         // Before any skip below: a copy with this identity can carry another classification and
         // never reach this loop, so only a row with a unique identity is passed over as a deposit.
-        if (keys.some(key => duplicates.has(key))) {
+        if (keys.some(key => identities.get(key)[pending ? 'total' : 'posted'] > 1)) {
           gaps.add('duplicate-identity');
+          continue;
+        }
+        if (pending) {
+          if (!pendingObserved) { gaps.add('pending-payment-coverage-incomplete'); continue; }
+          if (value < 0) gaps.add('payment-direction-unresolved');
+          else bucket.cents += value;
           continue;
         }
         debitSeen ||= value > 0;
@@ -231,14 +249,25 @@
         primitives.captureHelocPayerDebits(assigned.filter(row => row.cardId === 'heloc').map(row => row.tx));
       }
     }
-    const paid = id => {
-      const { cents, reasons, gaps } = byCard.get(id);
-      if (globalGaps.size || gaps.size) return { amount: null, trust: 'unavailable', reasons: [...new Set([...globalGaps, ...gaps])] };
-      // An empty interval proves no named debit was seen. It cannot establish payment from an unseen account.
-      if (!cents && !reasons.size) reasons.add('no-confirmed-paying-side-payments');
-      return { amount: cents / 100, trust: reasons.size ? 'estimated' : 'calculated', reasons: [...reasons] };
+    const paid = (id, pending = null) => {
+      const bucket = byCard.get(id);
+      const gaps = new Set([...globalGaps, ...bucket.gaps, ...(pending?.gaps || [])]);
+      // Like a posted debit, a qualified in-flight debit observes its payer even without a sync timestamp.
+      if (pending?.cents > 0) gaps.delete('paying-account-not-observed');
+      const total = bucket.cents + (pending?.cents || 0);
+      if (!Number.isSafeInteger(total)) gaps.add('transaction-amount-unqualified');
+      if (gaps.size) return { amount: null, trust: 'unavailable', reasons: [...gaps] };
+      const reasons = [...bucket.reasons];
+      if (pending?.cents) reasons.push('includes-pending');
+      if (!total && !reasons.length) reasons.push('no-confirmed-paying-side-payments');
+      return { amount: total / 100, trust: reasons.length ? 'estimated' : 'calculated', reasons };
     };
-    return { paid, unconfirmedPayments };
+    const figures = id => {
+      // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
+      const pending = inFlight.get(id);
+      return { payerPaid: paid(id), ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: paid(id, pending) } : {}) };
+    };
+    return { figures, unconfirmedPayments };
   }
   function publish(input, primitives) {
     const { date, cents, addDays, skipParent, classify } = primitives;
@@ -315,7 +344,7 @@
       const issues = [];
       const card = { id, label, status: role === 'future' ? 'not-observed' : 'unavailable',
         netChange: { amount: null, magnitude: null, direction: null, trust: 'unavailable', completeness: 'unavailable' },
-        payerPaid: payer.paid(id),
+        ...payer.figures(id),
         ...(id !== 'heloc' ? { postedMovement: { amount: null, magnitude: null, direction: null,
           trust: 'unavailable', completeness: 'unavailable', reasons: issues } } : {}),
         opening: null, closing: null, reportedBalance: null, posted: [], pending: [],
@@ -810,7 +839,7 @@
       // one, an estimated $0 in the current one.
       if (card.id === 'heloc' && !pubCard) return future ? countedZero(['future-not-observed'])
         : publication.role !== 'current' ? withheldPaid(['not-current-period']) : countedZero(['heloc-not-observed']);
-      const paid = pubCard?.payerPaid;
+      const paid = pubCard?.payerPaidIncludingPending || pubCard?.payerPaid;
       if (['current', 'past'].includes(publication.role) && paid && typeof paid.amount === 'number' && Number.isSafeInteger(Math.round(paid.amount * 100))
         && paid.amount >= 0 && ['estimated', 'calculated'].includes(paid.trust) && Array.isArray(paid.reasons)) return paid;
       const reasons = future ? ['future-not-observed']
@@ -976,7 +1005,7 @@
       const targetCovered = remainderUnavailable || chargesUnavailable || (overLimitUnknown && !(towardCents < targetCents))
         ? { value: 'unknown', trust: 'unavailable', reasons: coverageReasons.slice() }
         : { value: targetCents > 0 && towardCents >= targetCents, trust: weakest(target.trust, progress.trust), reasons: [] };
-      // Covered reads posted payments only: a pending payment never by itself makes a minimum covered (lead ruling, 2026-11-22).
+      // OD-056: a qualified pending Bills debit contributes at estimated strength until it posts or disappears.
       const paidForMinimum = progress;
       const covered = paidForMinimum.amount === null || minimum.amount === null
         || paidForMinimum.reasons.includes('paid-unavailable-counted-as-zero') ? 'unknown'
