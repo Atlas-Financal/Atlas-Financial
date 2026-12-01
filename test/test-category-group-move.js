@@ -249,8 +249,8 @@ check('an alias spelled like the no-group label cannot pull an ungrouped purchas
     const { data, packet, error } = H.dataOf(w);
     assert.equal(error, null);
     const row = (packet.transactions || []).find(tx => Number(tx.amount) === PURCHASE);
-    assert.notEqual(String(row.categoryLabel).trim().toLowerCase(), 'no budget group', alias + ': the plain literal is avoided');
-    assert.notEqual(row.categoryLabel, 'No budget group (2)', alias + ': a taken suffix is avoided');
+    const listed = [alias, 'No budget group (2)'].map(a => a.trim().toLowerCase());
+    assert.ok(!listed.includes(String(row.categoryLabel).trim().toLowerCase()), alias + ': the label avoids every configured alias');
     const advice = F.recommend(data.plan, data.plan.opening.asOf, F.budgetRecommendInputs(data, {}));
     const current = (advice.payPeriodViews || []).find(v => v.start === '2026-10-09');
     const rows = current.householdBudget || [];
