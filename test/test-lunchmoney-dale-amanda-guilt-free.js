@@ -271,9 +271,11 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
     id: 'tx-ctmc', amount: 271, categoryLabel: 'Dale',
     displayedPayee: 'CAN TIRE MC', originalMerchant: 'CAN TIRE MC',
   }), plan);
+  // Owner (Dale, #821, 2026-11-30; #1760): both facts count. The note never moves the row; it also counts the purchase
+  // toward Dale, listed apart so the household still counts it once (spentCountedElsewhere on the allowance row).
   ok(grocery.kind === 'spend' && grocery.categoryId === 'groceries'
-      && grocery.categoryId !== 'dale-guilt-free',
-    'Groceries stays Groceries even with a Dale note');
+      && grocery.categoryId !== 'dale-guilt-free' && grocery.alsoListedIn === 'dale-guilt-free',
+    'Groceries stays Groceries with a Dale note, and also counts toward Dale');
   ok(fuel.kind === 'spend' && fuel.categoryId === 'fuel',
     'Fuel category stays Fuel');
   ok(cursor.kind === 'spend' && cursor.categoryId === 'dale-guilt-free'
@@ -340,15 +342,18 @@ console.log('\n=== 5. existing unrelated classifications stay unchanged ===');
   ok(amanda && rowHas(amanda, 'tx-amazon-travel') && !rowHas(amanda, 'tx-lm-dale')
       && near(amanda.spent, AMAZON_TRAVEL_AMT),
     'Amanda spent is still Amazon+travelvisa, not the Dale-categorized tx');
-  ok(shoppingRow && rowHas(shoppingRow, 'tx-openai') && near(shoppingRow.spent, OPENAI_AMT)
+  ok(shoppingRow && rowHas(shoppingRow, 'tx-openai') && near(shoppingRow.hold, OPENAI_AMT)
       && (!other || !rowHas(other, 'tx-openai')),
-    'OpenAI is in the Shopping row, counted there once, and not in Other');
+    'OpenAI is in the Shopping row, which counts it itself (hold), and not in Other');
   ok(shoppingRow && !rowHas(shoppingRow, 'tx-cursor') && !rowHas(shoppingRow, 'tx-amazon-travel')
+      && near(shoppingRow.spent, roundCent(OPENAI_AMT + CURSOR_AMT + AMAZON_TRAVEL_AMT))
+      && near(shoppingRow.spentCountedElsewhere, roundCent(CURSOR_AMT + AMAZON_TRAVEL_AMT))
+      && near(shoppingRow.hold, OPENAI_AMT)
       && (shoppingRow.alsoCounted || []).length === 2
       && (shoppingRow.alsoCounted || []).some(r => r.id === 'tx-cursor' && /Dale/.test(r.countedInLabel))
       && (shoppingRow.alsoCounted || []).some(r => r.id === 'tx-amazon-travel' && /Amanda/.test(r.countedInLabel))
       && near(dale.spent, roundCent(DALE_AMT + CURSOR_AMT)) && near(amanda.spent, AMAZON_TRAVEL_AMT),
-    'Cursor and Amazon+travelvisa are listed in the Shopping row apart and counted once, in their person's allowance');
+    'Cursor and Amazon+travelvisa show in the Shopping row Spent, listed apart, and the household counts them once, in the person allowance');
   ok(!other || (!rowHas(other, 'tx-lm-dale') && !rowHas(other, 'tx-cursor') && !rowHas(other, 'tx-amazon-travel')),
     'classified Dale/Amanda/Cursor/Amazon are not in Other');
 }

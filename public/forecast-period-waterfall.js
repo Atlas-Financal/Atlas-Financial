@@ -119,10 +119,10 @@
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const reconById = new Map();
     const confirmationRecon = [];
-    // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. A purchase an owner
-    // tag also counts toward a person's allowance stays counted once, in that allowance; it is listed here, apart.
+    // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
+    // id, the purchases that row shows in its Spent while the household counts them once, in another row.
     const shoppingRecon = [];
-    const shoppingAlsoCounted = [];
+    const alsoById = new Map();
     const otherCardCharges = new Set();
     let confirmationSpent = 0;
     // N3: where coverage is lost, the posted rows the packet DOES hold are still known spending.
@@ -152,9 +152,14 @@
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
             ? cardCoverageAnnotation(tx, cardCoverage) : null });
-        if (cls.alsoListedIn === SHOPPING_ROW_ID) {
-          shoppingAlsoCounted.push(Object.assign({}, row, { countedIn: catId,
+        // Both facts count (Dale, 2026-11-30; #1760): the category decides the row, and an owner tag also counts the
+        // purchase toward that person's allowance. The household counts it once (in the row that carries the plan,
+        // else the allowance); the other row shows it in its Spent, listed apart and published as spentCountedElsewhere.
+        if (cls.alsoListedIn) {
+          if (!alsoById.has(cls.alsoListedIn)) alsoById.set(cls.alsoListedIn, []);
+          alsoById.get(cls.alsoListedIn).push(Object.assign({}, row, { countedIn: catId,
             countedInLabel: DEFAULT_VIEW_BUDGET_LABELS[catId] || catId }));
+          if (isDuplicate && row.pending === true) possibleDuplicateCategories.add(cls.alsoListedIn);
         }
         if (catId === SHOPPING_ROW_ID) {
           shoppingRecon.push(row);
@@ -236,6 +241,15 @@
     for (const cat of (plan && plan.budget && plan.budget.categories) || []) {
       if (cat && cat.id) byId.set(cat.id, cat);
     }
+    // A row's Spent shows every purchase it counts (both facts, #1760). spentCountedElsewhere is the part of that Spent
+    // the household counts once in another row: every household total reads Spent less this, and the row's own hold,
+    // remaining and overspend are worked from what it counts itself (the `spent` passed in).
+    const alsoSpentFields = (ownSpent, also, ready) => {
+      if (!ready || !also.length) return {};
+      const alsoSpent = spentFromRecon(also);
+      return { ...(ownSpent != null ? { spent: roundCent(ownSpent + alsoSpent), spentCountedElsewhere: alsoSpent } : {}),
+        alsoCounted: also };
+    };
     const items = [];
     let carriedBudgetRows = false;
     // A declared target that is not a real amount (text, blank, negative) has
@@ -273,6 +287,7 @@
       if (budgetCarried) carriedBudgetRows = true;
       const weekly = cat.plannedWeekly != null ? roundCent(Number(cat.plannedWeekly)) : null;
       const recon = reconById.get(id) || [];
+      const also = alsoById.get(id) || [];
       // C1: a withheld category's spent is Unknown; its listed rows are a
       // lower bound only, and seed the hold as in the coverage-lost path.
       const withheld = withheldCategories.has(id);
@@ -319,11 +334,13 @@
           ? { trust: 'estimated', plannedTrust: 'estimated', spentTrust: 'estimated', estimateReason: LUNCH_MONEY_BUDGET_CARRIED }
           : budgetCarried ? { trust: 'estimated', estimateReason: LUNCH_MONEY_BUDGET_CARRIED }
           : spent != null && possibleDuplicateCategories.has(id) ? possibleDuplicateTrust : {}),
+        ...alsoSpentFields(spent, also, actualsReady),
         recon: actualsReady ? recon : [],
         pendingRecon,
       });
     }
-    if (shoppingRecon.length || shoppingAlsoCounted.length) {
+    if (shoppingRecon.length || alsoById.has(SHOPPING_ROW_ID)) {
+      const also = alsoById.get(SHOPPING_ROW_ID) || [];
       const withheld = withheldCategories.has(SHOPPING_ROW_ID);
       const spent = actualsReady && !withheld ? spentFromRecon(shoppingRecon) : null;
       const knownSpent = coverageLost || withheld ? spentFromRecon(shoppingRecon) : null;
@@ -341,7 +358,7 @@
         ...(spent != null && possibleDuplicateCategories.has(SHOPPING_ROW_ID) ? possibleDuplicateTrust : {}),
         recon: actualsReady ? shoppingRecon : [],
         pendingRecon: actualsReady ? shoppingRecon.filter(r => r.pending === true) : [],
-        ...(actualsReady && shoppingAlsoCounted.length ? { alsoCounted: shoppingAlsoCounted } : {}),
+        ...alsoSpentFields(spent, also, actualsReady),
       });
     }
     // Incumbent needsConfirmation / unclassified residual, plus an
@@ -1430,7 +1447,7 @@
               : cardHeld ? cardMatchPeriodRemaining(plan, cardCoverage,
                 { householdBudget: budget.items, bills: assignedBillRows, spendingCycle: budget.spendingCycle }, asOf, opts)
               : budget.items.reduce((sum, row) =>
-                sum + Math.max(0, savingsCents(row.hold) - savingsCents(row.spent, true)), 0);
+                sum + Math.max(0, savingsCents(row.hold) - savingsCents(row.spent - (Number(row.spentCountedElsewhere) || 0), true)), 0);
             // One D: when Savings planning qualified the same card-corrected
             // allowance, the seed must agree with it to the cent.
             const cardRemainingAgrees = !cardHeld || !Object.hasOwn(opts, 's1CardRemainingHouseholdCents')
@@ -2251,7 +2268,7 @@
         if (spendingFailures(p, false).length) {
           return unavailable('Current-period spending evidence is incomplete; future funding is unavailable.');
         }
-        allowance = roundCent(items.reduce((s, r) => s + Math.max(0, r.hold - r.spent), 0));
+        allowance = roundCent(items.reduce((s, r) => s + Math.max(0, r.hold - (r.spent - (Number(r.spentCountedElsewhere) || 0))), 0));
       }
       const from = p.start < asOf ? asOf : p.start;
       // Monotonic pennies preserve the exact period allowance, including

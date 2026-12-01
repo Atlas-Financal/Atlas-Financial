@@ -681,7 +681,8 @@
       if (typeof amount !== 'number' || !Number.isFinite(amount)) return false;
       cents += Math.round(amount * 100);
     }
-    return cents === Math.round(row.spent * 100);
+    // spentCountedElsewhere: the part of Spent listed under alsoCounted (#1760), not in recon.
+    return cents === Math.round((row.spent - (Number(row.spentCountedElsewhere) || 0)) * 100);
   }
   function publishReconMatchesSpent(result) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {

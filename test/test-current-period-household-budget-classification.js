@@ -139,7 +139,8 @@ function reconSum(row) {
 }
 function householdSpent(p) {
   return roundCent(((p && p.householdBudget) || []).reduce((s, row) => {
-    return s + (Number(row && row.spent) || 0);
+    // A row's Spent shows both facts (#1760); the household counts each purchase once: less what another row counts.
+    return s + (Number(row && row.spent) || 0) - (Number(row && row.spentCountedElsewhere) || 0);
   }, 0));
 }
 
@@ -1195,7 +1196,9 @@ console.log('\n=== 10. Unmatched fees stay visible; Amazon + travelvisa is Amand
       && otherAmazonIds.includes('tx-other')
       && near(amazonOther.spent, OTHER_AMT)
       && amazonShopping && (amazonShopping.recon || []).some(row => row && row.id === 'tx-amazon-mbna')
-      && near(amazonShopping.spent, OTHER_AMAZON_MBNA)
+      && near(amazonShopping.hold, OTHER_AMAZON_MBNA)
+      && near(amazonShopping.spent, roundCent(OTHER_AMAZON_MBNA + AMANDA_TRAVEL_AMAZON))
+      && near(amazonShopping.spentCountedElsewhere, AMANDA_TRAVEL_AMAZON)
       && near(reconSum(amazonShopping), OTHER_AMAZON_MBNA),
     'MBNA Amazon without owner evidence is in the Shopping row (its ledger category); the $7.50 residual stays in Other; Travel Visa Amazon is in neither');
   ok(amazonIds.includes('tx-amazon') && amazonIds.includes('tx-amazon-prime')

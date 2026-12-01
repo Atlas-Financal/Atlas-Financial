@@ -7619,6 +7619,21 @@
     }
     const cls = withMortgageDueNote(tx, plan, opts,
       merchantLabelUnbudgetedResult(tx, classifyCurrentPeriodTransactionCore(tx, plan, opts)));
+    // Owner (Dale, 2026-11-30; #1760): the ledger's category decides the row, and an owner tag on the purchase also
+    // counts it toward that person's allowance. A tag never moves the purchase; it adds a second, listed fact.
+    if (cls && cls.kind === 'spend' && cls.householdSpending === true && cls.needsConfirmation !== true && !cls.alsoListedIn) {
+      // The ledger's own owner evidence: a tag or note naming exactly one of Dale and Amanda (the served packet carries
+      // it as ownerTag, the raw tags and notes being stripped). Unlike personalSpendOwner it reads no merchant rule and no account name.
+      const blob = tx && [tx.notes, tx.note, tx.tags, tx.tag].map(evidenceBlob).join(' ');
+      const dale = /\bdale\b/i.test(blob), amanda = /\bamanda\b/i.test(blob);
+      const row = cls.atlasRow || cls.categoryId;
+      const tag = tx && (tx.ownerTag === 'dale' || tx.ownerTag === 'amanda' ? tx.ownerTag
+        : dale && !amanda ? 'dale' : amanda && !dale ? 'amanda' : null);
+      if (tag && row && row !== SHOPPING_ROW_ID && CALENDAR_PERIOD_BUDGET_IDS.indexOf(row) >= 0
+          && row !== 'dale-guilt-free' && row !== 'amanda-guilt-free') {
+        return { ...cls, alsoListedIn: tag === 'dale' ? 'dale-guilt-free' : 'amanda-guilt-free' };
+      }
+    }
     if (cls && cls.householdSpending === true && tx && tx.accountRole === 'household-reserve'
         && Number(tx.amount) > 0) {
       // Atlas finding on 89fbdff: keep the core's warnings (cancelled-service
@@ -13984,7 +13999,7 @@
     }
     let remaining = 0;
     for (const row of budget.items) {
-      const hold = savingsCents(row && row.hold), spent = savingsCents(row && row.spent, true);
+      const hold = savingsCents(row && row.hold), spent = savingsCents(row && row.spent - (Number(row.spentCountedElsewhere) || 0), true);
       if (hold == null || spent == null) return unknown('household-budget-unavailable');
       // F is posted cash spending plus qualified settlement allocations.
       // Pending cash has not left Bills, so it stays inside the requirement.
@@ -14063,7 +14078,7 @@
   // it cannot raise the remainder past the hold. A row whose hold is itself negative (the Other row takes
   // its net refund as its hold when it has no target) holds nothing: its remainder is 0, never negative.
   function heldRemainder(row) {
-    return Math.max(0, Math.min(row.hold, Math.max(0, row.hold - row.spent)));
+    return Math.max(0, Math.min(row.hold, Math.max(0, row.hold - (row.spent - (Number(row.spentCountedElsewhere) || 0)))));
   }
   // What a household category row prints as Remaining: the same held remainder the from-today allowance sums,
   // so a net refund that takes spent below zero reads the hold, not planned - spent past it. A row over its
@@ -15242,7 +15257,7 @@
         if (typeof row.label === 'string' && record.content.period.start > entry.labelFrom) {
           entry.label = row.label; entry.labelFrom = record.content.period.start;
         }
-        const overCents = Math.max(0, cents(row.spent) - cents(row.planned));
+        const overCents = Math.max(0, cents(row.spent - (Number(row.spentCountedElsewhere) || 0)) - cents(row.planned));
         entry.periodsCounted += 1;
         if (overCents > 0) { entry.periodsOver += 1; entry.overCents += overCents; }
         rows.set(row.id, entry);

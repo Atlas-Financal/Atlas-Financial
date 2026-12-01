@@ -1026,12 +1026,13 @@ console.log('\n=== 13b. Dale/Amanda guilt-free actuals need explicit evidence in
     'Health and sport are Other spending, deducted at actual: 50 + 22 = 72',
     confirm && String(confirm.spent));
   // Owner (Dale, #821, 2026-11-30; #1760): what the ledger files under Shopping is in the Shopping row, not Other.
-  // The unlabeled 12 and the WEEKLY SPENDING 33 are counted there; the tagged 40 and the noted 25 stay counted in the
-  // person's allowance and are listed in the Shopping row apart, counted once.
+  // The unlabeled 12 and the WEEKLY SPENDING 33 are counted there; the tagged 40 and the noted 25 are in its Spent too
+  // (both facts count), listed apart, while the household counts them once, in the person allowance.
   const shoppingRow = budgetRow(p1, 'shopping');
-  ok(shoppingRow && near(shoppingRow.planned, 0) && near(shoppingRow.spent, 12 + 33) && near(shoppingRow.hold, 12 + 33)
-      && near(reconSum(shoppingRow), 12 + 33) && shoppingRow.reconMatchesSpent !== false,
-    'Shopping row spent is the 12 + 33 the ledger files under Shopping with no owner evidence', shoppingRow && String(shoppingRow.spent));
+  ok(shoppingRow && near(shoppingRow.planned, 0) && near(shoppingRow.spent, 12 + 33 + 40 + 25) && near(shoppingRow.hold, 12 + 33)
+      && near(shoppingRow.spentCountedElsewhere, 40 + 25)
+      && near(reconSum(shoppingRow), 12 + 33) && shoppingRow.reconMatchesSpent === true,
+    'Shopping row spent is all four purchases the ledger files under Shopping (12 + 33 + 40 + 25); the 40 and 25 are counted in the allowances', shoppingRow && String(shoppingRow.spent));
   ok(shoppingRow && (shoppingRow.alsoCounted || []).length === 2
       && near(shoppingRow.alsoCounted.reduce((sum, r) => sum + r.amount, 0), 40 + 25)
       && shoppingRow.alsoCounted.every(r => /guilt-free/.test(r.countedInLabel)),

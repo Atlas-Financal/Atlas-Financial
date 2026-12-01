@@ -18,30 +18,48 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const LEDGER_READING = path.join(__dirname, '..', 'public', 'forecast-ledger-reading.js');
+const PUBLIC = path.join(__dirname, '..', 'public');
+// Each mutant puts one source line back as it was (or drops it) in one module, and the case must then fail.
+// Anchors are written with LF line endings and matched against the module text normalised to LF, so the same
+// mutant runs on an LF and a CRLF checkout.
 const MUTANTS = {
   // The purchase with no owner evidence goes back to Other spending (the incumbent personal-unassigned answer).
-  'no owner evidence goes back to Other spending': [
+  'no owner evidence goes back to Other spending': ['forecast-ledger-reading.js',
     "return spendResult(PERSONAL_SHOPPING_ID, 'category:shopping');",
-    "return confirmationResult('personal-unassigned', 'personal-unassigned');",
-  ],
-  // The owner evidence stops listing the purchase in the Shopping row (the incumbent: it vanishes from Shopping).
-  'owner evidence no longer lists the purchase in the Shopping row': [
+    "return confirmationResult('personal-unassigned', 'personal-unassigned');"],
+  // A tagged Shopping purchase stops being listed in the Shopping row (the incumbent: it vanishes from Shopping).
+  'a tagged Shopping purchase is no longer listed in the Shopping row': ['forecast-ledger-reading.js',
     "{ alsoListedIn: PERSONAL_SHOPPING_ID });\n      }\n      if (owner === 'amanda')",
-    "{});\n      }\n      if (owner === 'amanda')",
-  ],
+    "{});\n      }\n      if (owner === 'amanda')"],
+  // An owner tag on a Groceries purchase stops counting toward the person (the incumbent: Groceries only).
+  'a tag on a Groceries purchase does not count toward the allowance': ['forecast.js',
+    "return { ...cls, alsoListedIn: tag === 'dale' ? 'dale-guilt-free' : 'amanda-guilt-free' };",
+    'return cls;'],
+  // A row's Spent stops including what another row counts (the Shopping row reads zero, as Terra found).
+  'the row Spent leaves out the purchases another row counts': ['forecast-period-waterfall.js',
+    'spent: roundCent(ownSpent + alsoSpent), spentCountedElsewhere: alsoSpent',
+    'spent: ownSpent, spentCountedElsewhere: alsoSpent'],
+  // The household sum stops excluding what another row counts: a tagged purchase is counted twice.
+  'the household actual no longer excludes what another row counts': ['forecast-recommend.js',
+    'amount = roundCent(amount + row.spent - (Number(row.spentCountedElsewhere) || 0));',
+    'amount = roundCent(amount + row.spent);'],
+  // The row's Left is worked from its shown Spent instead of what it counts itself (a row would read the purchase as spent twice).
+  'the row Left counts the purchases another row counts': ['forecast-period-waterfall.js',
+    ': (spent != null ? budgetRowRemaining({ planned, spent, hold }) : planned);',
+    ': (spent != null ? budgetRowRemaining({ planned, spent: spent + spentFromRecon(also), hold }) : planned);'],
 };
 
 if (process.env.SHOPPING_ROW_MUTANT) {
-  // Child mode: load the ledger-reading module from a copy with one line changed, then run the case.
-  const [from, to] = MUTANTS[process.env.SHOPPING_ROW_MUTANT];
+  // Child mode: load one module from a copy with one line changed, then run the case.
+  const [file, from, to] = MUTANTS[process.env.SHOPPING_ROW_MUTANT];
+  const target = path.join(PUBLIC, file);
   const Module = require('node:module');
   const original = Module._extensions['.js'];
   Module._extensions['.js'] = function (module, filename) {
-    if (path.resolve(filename) === LEDGER_READING) {
-      const source = fs.readFileSync(filename, 'utf8');
+    if (path.resolve(filename) === target) {
+      const source = fs.readFileSync(filename, 'utf8').replace(/\r\n/g, '\n');
       if (!source.includes(from)) throw new Error('mutation anchor not found');
-      return module._compile(source.replace(from, to), filename);
+      return module._compile(source.replace(from, () => to), filename);
     }
     return original(module, filename);
   };
@@ -91,14 +109,20 @@ async function main() {
     assert.equal(amanda.categoryId, 'amanda-guilt-free');
     assert.equal(amanda.alsoListedIn, 'shopping');
   });
-  await check('classifier: two names name no one; a tag never moves a Groceries purchase', () => {
+  await check('classifier: two names name no one; a tag keeps a Household purchase in Household and also counts it toward the person', () => {
     const both = classify(tx({ note: 'Dale and Amanda' }));
     assert.equal(both.categoryId, 'shopping', 'two names name no one: the category stands');
-    const groceryPlan = { budget: { categories: [{ id: 'groceries', label: 'Groceries', from: ['Groceries'] },
+    const groceryPlan = { budget: { categories: [{ id: 'household', label: 'Household', from: ['Household'] },
       ...plan.budget.categories], excluded: [] } };
-    const groceryTag = F.classifyCurrentPeriodTransaction(tx({ categoryLabel: 'Groceries', tags: [{ name: 'Dale' }] }), groceryPlan);
-    assert.equal(groceryTag.categoryId, 'groceries', 'a tag never moves a purchase the ledger files under Groceries');
-    assert.equal(groceryTag.alsoListedIn, undefined);
+    const grocery = extra => F.classifyCurrentPeriodTransaction(tx(Object.assign({ categoryLabel: 'Household' }, extra)), groceryPlan);
+    const groceryTag = grocery({ tags: [{ name: 'Dale' }] });
+    assert.equal(groceryTag.categoryId, 'household', 'a tag never moves a purchase the ledger files under Household');
+    assert.equal(groceryTag.alsoListedIn, 'dale-guilt-free', 'the tag also counts it toward Dale');
+    assert.equal(grocery({ note: 'Amanda' }).alsoListedIn, 'amanda-guilt-free');
+    assert.equal(grocery({ ownerTag: 'amanda' }).alsoListedIn, 'amanda-guilt-free', 'the served packet carries the tag as ownerTag');
+    assert.equal(grocery({ note: 'Dale and Amanda' }).alsoListedIn, undefined, 'two names name no one');
+    assert.equal(grocery().alsoListedIn, undefined, 'no tag, no second fact');
+    assert.equal(grocery({ personalOwner: 'dale' }).alsoListedIn, undefined, 'a merchant or account rule is not an owner tag');
   });
   await check('classifier: a Shopping category the plan excludes as Business stays out of every row', () => {
     const excludedPlan = { budget: { ...plan.budget, excluded: [{ from: 'Shopping' }] } };

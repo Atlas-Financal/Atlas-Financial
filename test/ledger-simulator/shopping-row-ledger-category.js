@@ -61,34 +61,55 @@ async function proveShoppingRowLedgerCategory() {
   assert.ok(current, 'the current pay period is published');
   const rows = current.householdBudget || [];
   const row = id => rows.find(r => r && r.id === id);
-  const ids = list => (list || []).map(r => Number(r.amount)).sort((a, b) => a - b);
 
-  // The Shopping row: what the ledger files under Shopping with no owner evidence is counted here once.
-  const shopping = row('shopping');
+  // Both facts count in the row-level figures (Dale, 2026-11-30, #1760: "both"). Hand-reasoned from the purchases:
+  //   Shopping row    = 31 + 29 + 11 = 71 (the ledger files all three under Shopping)
+  //   Dale allowance  = 29 (tagged Shopping) + 17 (tagged Groceries) = 46
+  //   Amanda          = 11 (noted Shopping)
+  //   Groceries row   = 17 (the ledger files it under Groceries)
+  const shopping = row('shopping'), dale = row('dale-guilt-free'), amanda = row('amanda-guilt-free'), groceries = row('groceries');
   assert.ok(shopping, 'the Shopping row is published (old behaviour: no row, the purchase sat in Other spending)');
-  assert.equal(shopping.spent, SHOPPING, 'Shopping spent is the one untagged Shopping purchase');
-  assert.equal(shopping.hold, SHOPPING, 'with no target, what is spent is what is held');
-  assert.deepEqual(ids(shopping.recon), [SHOPPING], 'the Shopping list is exactly what Shopping counts');
-  assert.equal(shopping.reconMatchesSpent, true, 'the list reconciles to the published Spent');
+  assert.equal(shopping.spent, SHOPPING + DALE_TAGGED + AMANDA_NOTED, 'the Shopping row counts every purchase the ledger files under Shopping');
+  assert.equal(dale.spent, DALE_TAGGED + GROCERY_TAGGED, 'the Dale tag counts the Shopping 29 and the Groceries 17 toward Dale');
+  assert.equal(amanda.spent, AMANDA_NOTED, 'the Amanda note counts the 11 toward Amanda');
+  assert.equal(groceries.spent, GROCERY_TAGGED, 'the Groceries row counts the tagged Groceries purchase');
   const other = rows.find(r => r && r.otherSpending);
-  assert.equal(other ? Number(other.spent) : 0, 0, 'nothing the ledger files under Shopping is in Other spending');
+  assert.equal(other ? Number(other.spent) : 0, 0, 'nothing the ledger files under Shopping or Groceries is in Other spending');
 
-  // Both facts count: the owner evidence also counts the purchase toward the person's allowance.
-  assert.equal(row('dale-guilt-free').spent, DALE_TAGGED, 'the Dale tag counts the 29 toward Dale (not the Groceries 17)');
-  assert.equal(row('amanda-guilt-free').spent, AMANDA_NOTED, 'the Amanda note counts the 11 toward Amanda');
-  assert.equal(row('groceries').spent, GROCERY_TAGGED, 'a Groceries purchase stays Groceries, whatever tag it carries');
+  // ...and the household counts each purchase once: the part of a row's Spent that another row counts is published.
+  assert.equal(shopping.spentCountedElsewhere, DALE_TAGGED + AMANDA_NOTED, 'Shopping: the tagged 29 and 11 are counted in the allowances');
+  assert.equal(dale.spentCountedElsewhere, GROCERY_TAGGED, 'Dale: the tagged Groceries 17 is counted in Groceries');
+  assert.equal(groceries.spentCountedElsewhere, undefined, 'Groceries counts its own purchase');
+  assert.equal(amanda.spentCountedElsewhere, undefined);
+  const householdSpent = r => (Number(r.spent) || 0) - (Number(r.spentCountedElsewhere) || 0);
+  const naive = rows.reduce((total, r) => total + (Number(r.spent) || 0), 0);
+  assert.ok(naive > COUNTED_ONCE, 'summing the Spent of every row would count the tagged purchases twice (' + naive + ')');
+  const once = rows.reduce((total, r) => total + householdSpent(r), 0);
+  assert.equal(Math.round(once * 100), COUNTED_ONCE * 100, 'less what another row counts, every purchase is counted once across the rows');
+  assert.equal(current.budgetProgress.household.actual.amount, COUNTED_ONCE,
+    'the published household actual counts the four purchases once, not ' + naive);
 
-  // ...and the purchases are listed in the Shopping row, apart, naming the allowance that counts them.
-  assert.deepEqual(ids(shopping.alsoCounted), [AMANDA_NOTED, DALE_TAGGED].sort((a, b) => a - b),
-    'the tagged and noted Shopping purchases are listed in the Shopping row');
+  // The row's own list and hold: what it counts itself. The hold feeds Balance After Deductions, so it counts once too.
+  const ids = list => (list || []).map(r => Number(r.amount)).sort((a, b) => a - b);
+  assert.deepEqual(ids(shopping.recon), [SHOPPING], 'Shopping lists, as its own, the purchase no one else counts');
+  assert.equal(shopping.hold, SHOPPING, 'Shopping holds only what it counts itself');
+  assert.equal(shopping.reconMatchesSpent, true, 'the list plus the also-counted list reconcile to Spent');
+  assert.deepEqual(ids(shopping.alsoCounted), [AMANDA_NOTED, DALE_TAGGED].sort((a, b) => a - b));
   assert.deepEqual((shopping.alsoCounted || []).map(r => [Number(r.amount), r.countedInLabel]).sort((a, b) => a[0] - b[0]),
     [[AMANDA_NOTED, 'Amanda guilt-free spending'], [DALE_TAGGED, 'Dale guilt-free spending']]);
-
-  // Counted once: the rows add to the four purchases, and the household figure the budget publishes agrees.
-  const sum = rows.reduce((total, r) => total + (Number(r.spent) || 0), 0);
-  assert.equal(Math.round(sum * 100), COUNTED_ONCE * 100, 'every purchase is counted once across the rows');
-  assert.equal(current.budgetProgress.household.actual.amount, COUNTED_ONCE,
-    'the published household actual counts the four purchases once');
+  assert.deepEqual(ids(dale.recon), [DALE_TAGGED], 'Dale counts the tagged Shopping purchase as its own');
+  assert.deepEqual((dale.alsoCounted || []).map(r => [Number(r.amount), r.countedInLabel]), [[GROCERY_TAGGED, 'Groceries']]);
+  assert.equal(dale.reconMatchesSpent, true);
+  assert.equal(dale.hold, 150, 'the tagged Groceries 17 is not held again by the allowance');
+  assert.equal(groceries.hold, 90);
+  const holds = rows.reduce((total, r) => total + (Number(r.hold) || 0), 0);
+  assert.equal(holds, SHOPPING + 150 + 150 + 90, 'the household hold counts each purchase once: Shopping 31 + allowances + Groceries');
+  assert.equal(current.budgetHold, holds, 'the published household hold is the sum of the row holds');
+  // What each row still holds, from the purchases it counts itself (hold less its own count): the printed Left, and
+  // what the from-today allowance sums. 121, 139, 73, and Shopping 31 over a plan of nothing.
+  assert.deepEqual(['dale-guilt-free', 'amanda-guilt-free', 'groceries', 'shopping'].map(id => row(id).remaining),
+    [150 - DALE_TAGGED, 150 - AMANDA_NOTED, 90 - GROCERY_TAGGED, -SHOPPING],
+    'what each row has left counts each purchase once');
 
   // The page a household reads: the Budget card lists the Shopping row, and its sheet lists the purchases.
   const page = await loadStackPage({ data });
@@ -110,6 +131,9 @@ async function proveShoppingRowLedgerCategory() {
   const daleSheet = page.sandbox.StackSheet.html(ctx, 'budget:dale-guilt-free');
   assert.ok(daleSheet.includes('Invented shop two') && !daleSheet.includes('Invented shop one'),
     'the Dale sheet lists its own counted purchase, not the untagged Shopping one');
+  assert.ok(daleSheet.indexOf('Also counted in Groceries') > daleSheet.indexOf('Invented shop two')
+    && daleSheet.indexOf('Invented grocer') > daleSheet.indexOf('Also counted in Groceries'),
+    'the Dale sheet lists the tagged Groceries purchase apart, under the row that counts it');
   return { counted: COUNTED_ONCE };
 }
 
