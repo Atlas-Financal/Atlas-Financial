@@ -162,7 +162,21 @@
       + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${esc(money(item.spent))}</span>`
       + `${num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       + '<dl>' + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
-      + budgetTransactionsHtml(item, v);
+      + budgetTransactionsHtml(item, v) + budgetAlsoCountedHtml(item, v);
+  }
+
+  // Purchases the ledger files under this category that Forecast counts toward a person's allowance instead (an owner
+  // tag; owner decision, Dale, 2026-11-30, #1760): listed apart, under that allowance's name, never in this row's Spent.
+  function budgetAlsoCountedHtml(item, v) {
+    if (!v || v.capturedClose || item.withheldReason || item.projected === true || !Array.isArray(item.alsoCounted)) return '';
+    const labels = [];
+    for (const r of item.alsoCounted) if (r && typeof r.countedInLabel === 'string' && !labels.includes(r.countedInLabel)) labels.push(r.countedInLabel);
+    return labels.map(label => {
+      const list = transactionList(item.alsoCounted.filter(r => r && r.countedInLabel === label),
+        tx => (window.DisplayName ? window.DisplayName.displayName(tx, tx.displayedPayee || tx.originalMerchant || '')
+          : (tx.displayedPayee || tx.originalMerchant || '')));
+      return list ? '<h3 class="stack-sheet-txh">' + esc('Also counted in ' + label) + '</h3>' + list : '';
+    }).join('');
   }
 
   // The transactions Forecast counted into a category's Spent: the row's recon[], less the pending copy of a posted

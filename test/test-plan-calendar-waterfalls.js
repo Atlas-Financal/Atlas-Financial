@@ -1018,17 +1018,30 @@ console.log('\n=== 13b. Dale/Amanda guilt-free actuals need explicit evidence in
       && confirm.label === 'Other spending'
       && confirm.note === 'Not yet assigned to a budget category'
       && confirm.planned == null && confirm.remaining == null
-      && near(confirm.spent, 12 + 33 + 50 + 22) && near(confirm.hold, 12 + 33 + 50 + 22),
+      && near(confirm.spent, 50 + 22) && near(confirm.hold, 50 + 22),
     // Owner (Dale, 2026-11-11; ARCHITECTURE.md Household Budget amendment):
     // what fits no budget category lands in Other and counts as spend, so
-    // the classified Health 50 and Sport 22 join the unlabeled 12 and 33.
-    'unlabeled personal, WEEKLY SPENDING, Health and sport are Other spending, deducted at actual: 12 + 33 + 50 + 22 = 117',
+    // the classified Health 50 and Sport 22 are Other spending. The ledger's
+    // Shopping purchases are not: Dale, 2026-11-30 (#1760), they are Shopping.
+    'Health and sport are Other spending, deducted at actual: 50 + 22 = 72',
     confirm && String(confirm.spent));
+  // Owner (Dale, #821, 2026-11-30; #1760): what the ledger files under Shopping is in the Shopping row, not Other.
+  // The unlabeled 12 and the WEEKLY SPENDING 33 are counted there; the tagged 40 and the noted 25 are in its Spent too
+  // (both facts count), listed apart, while the household counts them once, in the person allowance.
+  const shoppingRow = budgetRow(p1, 'shopping');
+  ok(shoppingRow && near(shoppingRow.planned, 0) && near(shoppingRow.spent, 12 + 33 + 40 + 25) && near(shoppingRow.hold, 12 + 33)
+      && near(shoppingRow.spentCountedElsewhere, 40 + 25)
+      && near(reconSum(shoppingRow), 12 + 33) && shoppingRow.reconMatchesSpent === true,
+    'Shopping row spent is all four purchases the ledger files under Shopping (12 + 33 + 40 + 25); the 40 and 25 are counted in the allowances', shoppingRow && String(shoppingRow.spent));
+  ok(shoppingRow && (shoppingRow.alsoCounted || []).length === 2
+      && near(shoppingRow.alsoCounted.reduce((sum, r) => sum + r.amount, 0), 40 + 25)
+      && shoppingRow.alsoCounted.every(r => /guilt-free/.test(r.countedInLabel)),
+    'the tagged 40 and the noted 25 are listed in the Shopping row, apart, naming the allowance that counts them');
   ok(!near(amanda.spent, 18) && !near(dale.spent, 18),
     'TENNIS INCOME is not Dale or Amanda guilt-free spending');
   ok(!budgetRow(p1, 'health') && !budgetRow(p1, 'sport'),
     'Health and sport txs are not Household Budget rows');
-  ok(confirm && near(reconSum(confirm), 12 + 33 + 50 + 22),
+  ok(confirm && near(reconSum(confirm), 50 + 22),
     'classified Health and sport spends are listed once in Other spending, no row of their own');
   const nextDale = budgetRow(p2, 'dale-guilt-free');
   ok(!nextDale || near(nextDale.spent, 0),

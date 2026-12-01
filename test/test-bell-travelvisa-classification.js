@@ -103,7 +103,7 @@ function payload(asOf, extraTxs) {
       },
     ],
     categories: [
-      { id: 11, name: 'Shopping', is_income: false, exclude_from_totals: false },
+      { id: 11, name: 'Miscellaneous', is_income: false, exclude_from_totals: false },
     ],
     transactions: extraTxs || [],
   };
