@@ -3,9 +3,9 @@
 // carries the qualifier "(estimated timing)" must print without it — in the
 // glance bill line and in the bill detail evidence heading — while the figure
 // keeps its date and the dash. Hidden rendered attributes and assistive
-// labels must not carry "estimated" either. Machine trust attributes the
-// renderer reads (data-bad-term-trust etc.) are internal data the page never
-// renders as text and stay out of scope. Invented data only.
+// labels must not carry "estimated" either. Internal machine trust attributes
+// (data-trust="estimated") are data the page never renders as text; they are
+// out of #1914 scope and must stay. Invented data only.
 // `node test/test-bill-estimated-timing.js`
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
@@ -64,7 +64,6 @@ console.log('2. The bill detail evidence heading drops it too');
   check(!/estimated timing/i.test(html), 'the detail carries no "estimated timing"');
   check(html.includes('Invented rehearsal space'), 'the bill name still prints');
   noEstimated(html, 'the bill detail carries no "estimated" in text or readable attributes');
-  check(!/data-trust="estimated"/.test(html), 'the detail carries no rendered estimate tag');
   const bare = Detail.html(row, {}, {});
   check(!/estimated timing/i.test(bare) && bare.includes('Invented rehearsal space'), 'without a supplied summary the heading still drops the qualifier');
 }
@@ -75,12 +74,12 @@ console.log('3. Hidden rendered estimate tags are gone');
     date: '2026-09-20', amount: 105, fromAccount: 'chequing-a' }] };
   const html = Detail.visaPaymentsHtml([], coverage);
   check(html.includes('data-card-payment-to-confirm'), 'the To-confirm block still prints');
-  check(!/data-trust="estimated"/.test(html), 'no data-trust="estimated" on the rendered block');
+  check(/data-card-payment-to-confirm data-trust="estimated"/.test(html), 'the block retains its internal machine trust');
   noEstimated(html, 'the To-confirm block carries no "estimated"');
   const tag = page('cardEstimateAsOfHtml')({ applied: true, operatingPlan: 'live', observedAsOf: '2026-09-20',
     observedCash: { accounts: [{ evidenceDate: '2026-09-20', observedAsOf: '2026-09-20' }] } });
   check(tag && tag.includes('as of September 20'), 'the dated observation still prints: ' + tag);
-  check(tag && !/data-trust="estimated"/.test(tag), 'the as-of tag carries no rendered estimate tag');
+  check(tag && /data-trust="estimated"/.test(tag), 'the as-of tag retains its internal machine trust');
   noEstimated(tag, 'the as-of tag carries no "estimated"');
 }
 
@@ -92,7 +91,7 @@ console.log('4. Future-plan rows print no estimate wording');
   const html = page('futurePlanCardHtml')(row, null, false);
   check(html.includes('Invented roof'), 'the row still prints');
   noEstimated(html, 'the future-plan card carries no "estimated" in text or readable attributes');
-  check(!html.includes('(estimate)') && !html.includes('title='), 'no "(estimate)" and no estimate-reason title');
+  check(!html.includes('(estimate)') && !html.includes('title=') && html.includes('(not confirmed)'), 'no "(estimate)" and no estimate-reason title; verdict stays qualified');
   check(html.includes('Not confirmed'), 'the confidence chip prints neutrally');
 }
 

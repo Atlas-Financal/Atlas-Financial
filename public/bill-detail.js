@@ -384,7 +384,7 @@
         + ' listed under To confirm. Until confirmed, it counts toward no card, so card purchases stay set aside.</p>'
       : '';
     const toConfirm = (pendingRows.length
-      ? '<div class="visa-payment-to-confirm" data-card-payment-to-confirm><h4>To confirm</h4>'
+      ? '<div class="visa-payment-to-confirm" data-card-payment-to-confirm data-trust="estimated"><h4>To confirm</h4>'
         + pendingRows.map(row => '<div class="operating-line" data-card-payment-to-confirm-row><span>'
           + escape(text(row.question) || 'To confirm: which card did this pay?') + '</span><span>'
           + escape(date(row.date) ? row.date : 'Date unavailable') + ' · ' + escape(money(row.amount))

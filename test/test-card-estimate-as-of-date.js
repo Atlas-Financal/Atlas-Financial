@@ -6,8 +6,9 @@
 // leads with "as of <bank data date>", followed by a small muted "≈ estimate"
 // mark (Dale chose option A: the word stays, no longer the headline). The
 // estimate tag and "≈ estimated" mark it replaces are gone. The trust contract is unchanged
-// underneath: Forecast still publishes trust 'estimated', the element carries no
-// rendered estimate tag (#1914), and the To-confirm row stays. Any other estimate
+// underneath: Forecast still publishes trust 'estimated', the element keeps
+// data-trust="estimated" as internal machine data (#1914 restores it —
+// machine attributes are not rendered text), and the To-confirm row stays. Any other estimate
 // cause keeps its wording; a confirmed world shows neither. Invented data only.
 //
 // The page renders only what Forecast publishes: Forecast adds
@@ -105,13 +106,13 @@ for (const [why, s] of [['payment To confirm', degraded], ['credit To confirm', 
     const b = block(r.shell, title);
     check(dateOnly.test(b), why + ': ' + title + ' preserves the dated observation');
     check(neutral(b), why + ': ' + title + ' has no visible or accessible estimate marker');
-    check(!/data-trust="estimated"/.test(b), why + ': ' + title + ' carries no rendered estimate tag (#1914)');
+    check(/data-trust="estimated"/.test(b), why + ': ' + title + ' keeps internal trust');
   }
   const cell = stillPlanned(r.spending);
   check(dateOnly.test(cell) && neutral(cell),
     `${why}: Still planned shows the observation date without a trust mark (${cell.replace(/<[^>]+>/g, '')})`);
   check(cell.indexOf('$70.00') < cell.indexOf(AS_OF), `${why}: Still planned: the amount, then the date`);
-  check(!/data-trust="estimated"/.test(cell), `${why}: Still planned carries no rendered estimate tag (#1914)`);
+  check(/data-trust="estimated"/.test(cell), `${why}: Still planned keeps data-trust="estimated"`);
 }
 
 console.log('3. A confirmed world shows no card-payment date tag');
@@ -287,7 +288,7 @@ console.log('6. Hostile text never reaches the page raw');
   const r = render(degraded, overlay);
   check(!/<img|<script/.test(r.html) && count(r.html, /data-card-estimate-as-of/g) === 0, 'a hostile date is not a date: no tag, nothing raw');
   const tag = page('cardEstimateAsOfHtml')({ applied: true, operatingPlan: 'live', observedAsOf: '2026-09-20', observedCash: { accounts: [] } });
-  check(tag && !/data-trust="estimated"/.test(tag) && dateOnly.test(tag) && neutral(tag),
+  check(tag && /data-trust="estimated"/.test(tag) && dateOnly.test(tag) && neutral(tag),
     'a valid date renders the tag: only the observation date');
   check(page('cardEstimateAsOfHtml')(null) === null && page('cardEstimateAsOfHtml')({}) === null, 'no overlay: null');
 }
