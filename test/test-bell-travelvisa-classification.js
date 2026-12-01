@@ -11,7 +11,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const O = require('./fixtures/native-cad-observation')(require('../scripts/provider-observe.js'));
 
@@ -461,9 +460,8 @@ console.log('\n=== 10. pages render; no Plan merchant special case ===');
   const hits = pageScriptsMatching(/if\s*\(.*Bell Mobility/, /merchant\s*===\s*['\"]Bell Mobility['\"]/, /displayedPayee\s*===\s*['\"]Bell Mobility['\"]/);
   ok(hits.length === 0,
     'no page script (classic or Stack) special-cases the Bell Mobility payee', hits.join(', ') || 'none');
-  const { readForecastSource } = require('./lib/engine-source');
-  const forecastSrc = sourceText(readForecastSource());
-  ok(!/function isBellMobility|BELL MOBILITY \| FORTIS/.test(forecastSrc),
+  const { checkEngineSources } = require('./lib/engine-source-guard');
+  checkEngineSources(ok, /function isBellMobility|BELL MOBILITY \| FORTIS/,
     'Forecast does not grow a second Bell Mobility merchant engine');
 }
 
