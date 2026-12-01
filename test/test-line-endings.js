@@ -104,27 +104,56 @@ ok(JSON.stringify(liveIds) === JSON.stringify(liveCrlfIds),
 ok(!MISSION_BOUNDARY.exec(liveCrlf),
   'un-normalized live CRLF still misses the old LF-only boundary');
 
-console.log('\n=== ledger and trajectory extractors, both encodings (#1927) ===');
-// The shared extractor normalizes once at the reading authority, so the
-// declaration and closing-brace anchors see LF on either checkout. Feed the
-// same live module text as LF and as CRLF and prove identical bodies.
-const LEDGER_CASES = [
-  ['pendingPostedDuplicateIdSet', readForecastLedgerReadingSource, readForecastLedgerReadingFunction],
-  ['classifyCurrentPeriodTransactionCore', readForecastLedgerReadingSource, readForecastLedgerReadingFunction],
-  ['baselineTrajectory', readForecastTrajectorySource, readForecastTrajectoryFunction],
-];
-for (const [name, readModule, readFunction] of LEDGER_CASES) {
-  const lfBody = readFunction(name);
-  const crlfModule = sourceText(readModule()).replace(/\n/g, '\r\n');
-  const crlfBody = extractFactoryFunction(sourceText(crlfModule), name,
-    name.startsWith('baseline') ? 'forecast-trajectory.js' : 'forecast-ledger-reading.js');
-  ok(typeof lfBody === 'string' && lfBody.length > 0 && lfBody.startsWith('  function ' + name + '('),
-    `LF checkout extracts a non-empty ${name} body`, String(lfBody.length));
-  ok(crlfBody === lfBody,
-    `the same module as CRLF extracts the identical ${name} body`, String(crlfBody.length));
+console.log('\n=== real reading authority, forced LF and forced CRLF files (#1927) ===');
+// These cases drive the shipped readers (readEngineSource and everything that
+// flows through it) with the file bytes forced to each line ending, so the
+// result does not depend on how this checkout was written. Removing the
+// normalization in readEngineSource makes every CRLF case below throw or
+// differ, on LF and CRLF checkouts alike.
+const fs = require('node:fs');
+const path = require('node:path');
+const { FORECAST_LEDGER_READING_SCRIPT, FORECAST_TRAJECTORY_SCRIPT } = require('./lib/engine-scripts');
+const realRead = fs.readFileSync;
+const PUBLIC = path.join(__dirname, '..', 'public');
+const SCRIPTS = path.join(__dirname, '..', 'scripts');
+const isProductSource = file => {
+  const full = path.resolve(String(file));
+  return full.startsWith(PUBLIC + path.sep) || full.startsWith(SCRIPTS + path.sep);
+};
+function withLineEndings(eol, fn) {
+  fs.readFileSync = function patched(file, ...rest) {
+    const text = realRead.call(this, file, ...rest);
+    return typeof text === 'string' && isProductSource(file) ? text.replace(/\r\n?|\n/g, eol) : text;
+  };
+  try { return fn(); } finally { fs.readFileSync = realRead; }
 }
-ok(/pendingByKey/.test(readForecastLedgerReadingFunction('pendingPostedDuplicateIdSet')),
-  'ledger duplicate-guard body carries its pairing logic for the merchant-name control');
+const diskText = name => sourceText(realRead(path.join(PUBLIC, name), 'utf8'));
+const ENCODINGS = [['LF', '\n'], ['CRLF', '\r\n']];
+const FUNCTIONS = [
+  ['pendingPostedDuplicateIdSet', FORECAST_LEDGER_READING_SCRIPT, readForecastLedgerReadingFunction, 'forecast-ledger-reading.js'],
+  ['classifyCurrentPeriodTransactionCore', FORECAST_LEDGER_READING_SCRIPT, readForecastLedgerReadingFunction, 'forecast-ledger-reading.js'],
+  ['baselineTrajectory', FORECAST_TRAJECTORY_SCRIPT, readForecastTrajectoryFunction, 'forecast-trajectory.js'],
+];
+for (const [label, eol] of ENCODINGS) {
+  for (const [name, script, readFunction, owner] of FUNCTIONS) {
+    // The expectation comes from the checked-out text normalized independently here.
+    const expected = extractFactoryFunction(diskText(script), name, owner);
+    const body = withLineEndings(eol, () => readFunction(name));
+    ok(expected.length > 1000 && body === expected,
+      `${label} files: the real reader extracts the full ${name} body`, `${body.length}/${expected.length}`);
+  }
+  const wholeModule = withLineEndings(eol, () => readForecastLedgerReadingSource());
+  ok(wholeModule === diskText(FORECAST_LEDGER_READING_SCRIPT) && !wholeModule.includes('\r'),
+    `${label} files: the real reader returns LF-only module text`);
+}
+
+console.log('\n=== factory-exposure anchors through the real reader, both encodings ===');
+{
+  const lfExposed = withLineEndings('\n', () => exposeForecastPageProbe(readForecastPageProbe(), 'probe'));
+  const crlfExposed = withLineEndings('\r\n', () => exposeForecastPageProbe(readForecastPageProbe(), 'probe'));
+  ok(JSON.stringify(lfExposed) === JSON.stringify(crlfExposed) && lfExposed.forecast.includes('probe, billPaidState'),
+    'CRLF files expose the same factory text as LF files through the real reader');
+}
 
 console.log('\n=== pre-fix extraction lost the body on CRLF (#1927 mutation) ===');
 // The old extractor accepted the declaration start on CRLF but searched a
@@ -164,43 +193,19 @@ console.log('\n=== incomplete and ambiguous ranges are rejected ===');
     'an unknown name still throws');
 }
 
-console.log('\n=== factory-exposure anchors, both encodings ===');
-// The stack probes expose a private publication through multiline factory
-// anchors. On CRLF those anchors threw before the probe executed; normalized
-// once at the reading authority they match, identically on both encodings.
+console.log('\n=== seeded content mutation on the real body, both encodings ===');
+// The control inspects real body content (the pairing key map the ledger
+// duplicate guard relies on), not the declaration string used to extract it.
+// One seeded removal of that content must fail the control on both encodings.
 {
-  const live = readForecastPageProbe();
-  const crlfSources = {
-    forecast: live.forecast.replace(/\n/g, '\r\n'),
-    publication: live.publication.replace(/\n/g, '\r\n'),
-  };
-  let threw = null;
-  try { exposeForecastPageProbe(crlfSources, 'probe'); } catch (e) { threw = e; }
-  ok(threw && /anchor not found/.test(threw.message),
-    'the pre-fix multiline anchors throw on raw CRLF sources');
-  const lfExposed = exposeForecastPageProbe(live, 'probe');
-  const crlfExposed = exposeForecastPageProbe(
-    { forecast: sourceText(crlfSources.forecast), publication: sourceText(crlfSources.publication) }, 'probe');
-  ok(JSON.stringify(crlfExposed) === JSON.stringify(lfExposed),
-    'normalized CRLF sources expose the same factory text as LF');
-}
-
-console.log('\n=== same controls and seeded mutation on both line endings ===');
-// The extracted bodies must carry the same assertion power either way: the
-// passing control holds on both, and one seeded removal inside the body fails
-// on both.
-{
-  const marker = 'pendingPostedDuplicateIdSet';
-  const lfBody = readForecastLedgerReadingFunction(marker);
-  const crlfBody = extractFactoryFunction(sourceText(readForecastLedgerReadingSource().replace(/\n/g, '\r\n')),
-    marker, 'forecast-ledger-reading.js');
-  const control = body => body.includes('  function ' + marker + '(') && body.length > 1000;
-  ok(control(lfBody) && control(crlfBody),
-    'the body control passes on LF and on CRLF');
-  const mutantLf = lfBody.replace('  function ' + marker + '(', '  function removed(');
-  const mutantCrlf = crlfBody.replace('  function ' + marker + '(', '  function removed(');
-  ok(!control(mutantLf) && !control(mutantCrlf),
-    'the seeded mutation inside the body fails on LF and on CRLF');
+  const name = 'pendingPostedDuplicateIdSet';
+  const control = body => body.startsWith('  function ' + name + '(') && body.length > 1000 && /pendingByKey/.test(body);
+  for (const [label, eol] of ENCODINGS) {
+    const body = withLineEndings(eol, () => readForecastLedgerReadingFunction(name));
+    const mutant = body.split('pendingByKey').join('removedByKey');
+    ok(control(body), `${label} files: the content control passes on the real body`);
+    ok(mutant !== body && !control(mutant), `${label} files: the seeded content removal fails the control`);
+  }
 }
 
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
