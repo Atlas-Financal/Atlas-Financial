@@ -456,6 +456,35 @@
     return { ...canonical, status: 'linked', reason: null, occurrenceKey: id + '@' + occurrenceDate,
       anchorConfirmedAt: anchor.confirmedAt };
   }
+  // The opened item's funding is the share observed before its first tagged
+  // purchase. Today's allocation can already reflect both the purchase and
+  // a later withdrawal. Only the card continues to use that allocation.
+  savingsLinkTarget.itemFunding = function (row, spend, allocation, asOf, opts) {
+    const unknown = { amount: null, trust: 'unknown' };
+    const openings = opts?.savingsItemOpenings;
+    const links = currentPeriodActualsPacket(opts)?.savingsLinks;
+    const members = [...row.members].sort();
+    const candidates = Array.isArray(openings?.rows) && openings.asOf === asOf && links && openings.version === links.version
+      && openings.anchorRevision === links.anchorRevision && links.asOf === asOf
+      ? openings.rows.filter(entry => entry?.key === row.key && savingsDate(entry.asOf) && entry.asOf < asOf
+        && Array.isArray(entry.members) && entry.members.length === members.length
+        && entry.members.every((member, i) => member === members[i])) : [];
+    const opening = candidates.length === 1 ? candidates[0] : null;
+    const cents = savingsCents(opening?.amount);
+    const spent = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
+    if (cents == null || !['calculated', 'estimated'].includes(opening.trust) || spent == null
+        || savingsCents(allocation?.saved) == null) {
+      // Before any tagged activity the current share is still the ordinary
+      // Funded reading. It cannot establish Remaining on a cold start.
+      const unspent = spent === 0 && !spend.recon?.length && !spend.hasPurchases;
+      return { funded: unspent && savingsCents(allocation?.saved) != null
+        ? { amount: allocation.saved, trust: allocation.trust } : unknown, remaining: unknown };
+    }
+    const trust = opening.trust === 'estimated' || spend.pendingAmount > 0 || spend.pendingRefundAmount > 0
+      ? 'estimated' : 'calculated';
+    return { funded: { amount: cents / 100, trust: opening.trust, asOf: opening.asOf },
+      remaining: { amount: (cents - spent) / 100, trust } };
+  };
   // A4a: the single resolution of one transaction's matched links. Every
   // matched link must be linked. A unique tag decides, provided any category
   // candidates include it; otherwise one category occurrence decides. Two
@@ -633,6 +662,114 @@
     return { links, evidence };
   }
   savingsLinkTarget.taggedEvidence = savingsTaggedEvidence;
+
+  // The detail sheet's opening is the actual nearest-first share from a clear
+  // observation before this occurrence was spent. Keep the inputs that could
+  // change its priority. A later withdrawal cannot change that earlier share.
+  savingsLinkTarget.fundingProof = function (data, current, funding, row, scope) {
+    const overlay = data.liveOverlay, packet = overlay?.currentPeriodActuals;
+    const stock = funding.stock?.reportedStock, day = packet?.observationAsOf;
+    const spend = row.commitmentCost.taggedSpend;
+    const stack = current.stackSummary?.savings;
+    const item = stack?.items.find(entry => entry.id === row.key);
+    const detail = stack?.details?.find(entry => entry.key === row.key);
+    const fundedCents = savingsCents(item?.saved);
+    const members = new Set(row.members);
+    if (!detail || detail.ownerPaid || detail.members.length !== members.size || detail.members.some(key => !members.has(key))
+        || fundedCents == null || !['calculated', 'estimated'].includes(item.trust)
+        || spend.status !== 'known' || overlay.applied !== true || overlay.retainedRefresh
+        || stock?.status !== 'ready' || stock.freshness !== 'current' || stock.pendingState !== 'clear'
+        || stock.checkedAsOf !== day || !savingsDate(day) || !Array.isArray(packet.transactions)
+        || packet.transactionCoverage !== 'complete' || packet.pendingCoverage !== 'complete'
+        || packet.savingsFetchCoverage?.complete !== true || packet.savingsFetchCoverage.endDate !== day
+        || !Array.isArray(packet.savingsMovementUnconfirmed) || packet.savingsMovementUnconfirmed.some(flag =>
+          !flag?.accountId || stock.accountIds.includes(flag.accountId))) return null;
+    const from = scope.map(link => link.effectiveFrom).sort()[0];
+    if (!savingsDate(from) || from > day || !savingsDate(packet.savingsFetchCoverage.startDate)
+        || packet.savingsFetchCoverage.startDate > from) return null;
+
+    // Bind every need in the pour through the last member. The target's own
+    // current need legitimately falls with its spending; bind its original cost.
+    const ordered = [...(funding.backing?.items || []), ...(funding.unresolved || [])]
+      .filter(part => part.paymentStatus !== 'paid' && (!part.date || part.date >= current.start))
+      .sort((a, b) => (a.date || '\uffff').localeCompare(b.date || '\uffff'));
+    const last = ordered.findLastIndex(part => members.has(part.key));
+    const prefix = ordered.slice(0, last + 1);
+    if (prefix.filter(part => members.has(part.key)).length !== members.size) return null;
+    const basis = prefix.map(part => {
+      const own = members.has(part.key), cost = part.commitmentCost;
+      const need = own ? cost?.originalCost?.amount : part.needed;
+      return [part.key, part.date, savingsCents(need), part.trust, cost?.ownerConfirmation || null];
+    });
+    if (basis.some(part => part[2] == null)) return null;
+    // A charge against an earlier goal can free up cash for this item, then a
+    // refund can restore the old need before the next refresh. Retain the
+    // dated activity as well as the two endpoint needs.
+    const priorKeys = new Set(prefix.filter(part => !members.has(part.key)).map(part => part.key));
+    const links = row.savingsLinks || savingsLinkPublication(data.plan, day, packet);
+    if (links?.status !== 'available') return null;
+    const tagLinks = savingsTaggedTalliesFor(data.plan, day, packet)?.tagged?.links || [];
+    const priorLinks = [...links.links, ...tagLinks].filter(link => priorKeys.has(link.occurrenceKey));
+    if (priorLinks.some(link => link.history !== 'complete')) return null;
+    const priorRefs = new Set(priorLinks.map(link => link.ref));
+    const priorityActivity = links.evidence.filter(event => event.linkRefs.some(ref => priorRefs.has(ref)))
+      .map(event => {
+        const tx = packet.transactions.find(candidate => candidate.id === event.transactionRef);
+        return [event.date, event.linkRefs.filter(ref => priorRefs.has(ref)).sort().join(','), savingsCents(tx?.amount, true), event.state];
+      }).sort();
+    const accounts = data.plan.savingsPoolObservation?.accounts || [];
+    const balances = stock.accountIds.map(id => ({ id, cents: savingsCents(accounts.find(a => a.accountId === id)?.value) }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (balances.some(a => a.cents == null)) return null;
+    const reserveRows = packet.transactions.filter(tx => tx?.accountRole === 'household-reserve'
+      || stock.accountIds.includes(householdCashLocationId(tx)));
+    const tagged = new Set((spend.recon || []).map(tx => tx.id));
+    const movements = [];
+    const seen = new Set();
+    for (const tx of reserveRows) {
+      const cents = savingsCents(tx.amount, true), account = householdCashLocationId(tx);
+      if (!savingsDate(tx.date) || !stock.accountIds.includes(account) || tx.accountRole !== 'household-reserve'
+          || cents == null || !tx.id || seen.has(tx.id)) return null;
+      seen.add(tx.id);
+      if (tx.date < from || cents === 0) continue;
+      if (tx.date > day || tx.savingsPostingEvidence !== 'posted' || tx.pending !== false
+          || tx.currency?.toUpperCase() !== 'CAD' || tx.coverageCurrencyConflict || tx.pendingPostedAmbiguous
+          || tx.pendingPostedDuplicate || tx.isGroup || tx.parentId) return null;
+      // A posted payment explicitly naming its destination establishes where
+      // that later withdrawal went. It need not allocate money to this purchase.
+      const payment = cents > 0 ? payingSidePayment(tx) : null;
+      const namedCardPayment = payment?.trust === 'calculated' && payment.cardId === tx.cardPaymentNoteDestination
+        && tx.cardPaymentNoteByAmount === false;
+      movements.push({ date: tx.date, account, cents, tagged: tagged.has(tx.id), namedCardPayment });
+    }
+    const anchorEligible = spend.amount === 0 && !spend.recon?.length && movements.every(tx => tx.cents < 0);
+    return { asOf: day, trust: item.trust, fundedCents, anchorEligible, basis, balances, movements, priorityActivity };
+  };
+
+  savingsLinkTarget.openingFunding = function (opening, now, firstPurchase) {
+    if (!opening?.anchorEligible || !now || opening.asOf >= now.asOf || opening.balances.length !== now.balances.length
+        || JSON.stringify(opening.basis) !== JSON.stringify(now.basis)) return null;
+    if (firstPurchase === null) {
+      return now.anchorEligible && now.fundedCents === opening.fundedCents
+        && JSON.stringify(opening.balances) === JSON.stringify(now.balances)
+        && JSON.stringify(opening.movements) === JSON.stringify(now.movements)
+        && JSON.stringify(opening.priorityActivity) === JSON.stringify(now.priorityActivity) ? opening.fundedCents : null;
+    }
+    if (!savingsDate(firstPurchase) || opening.asOf >= firstPurchase || firstPurchase > now.asOf) return null;
+    const priorActivity = now.priorityActivity.filter(([date]) => date <= firstPurchase);
+    if (JSON.stringify(priorActivity) !== JSON.stringify(opening.priorityActivity)) return null;
+    // A provider date has no time of day. A contribution, or a withdrawal
+    // without an item allocation, cannot establish the pre-purchase share.
+    const since = now.movements.filter(tx => tx.date > opening.asOf);
+    if (now.movements.some(tx => tx.date <= opening.asOf && tx.cents > 0)
+        || since.some(tx => tx.date < firstPurchase || tx.date === firstPurchase && !tx.tagged
+          || tx.cents > 0 && !tx.tagged && !tx.namedCardPayment)) return null;
+    for (const account of opening.balances) {
+      const net = since.filter(tx => tx.account === account.id).reduce((sum, tx) => sum + tx.cents, 0);
+      if (!Number.isSafeInteger(net) || account.cents - net !== now.balances.find(a => a.id === account.id)?.cents) return null;
+    }
+    return opening.fundedCents;
+  };
 
   const savingsTaggedTallyCache = new WeakMap();
   function savingsTaggedTalliesFor(plan, asOf, packet, publication) {
