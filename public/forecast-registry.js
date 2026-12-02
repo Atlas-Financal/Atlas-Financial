@@ -73,8 +73,10 @@
   }
 
   function admitPublicDebtInputs(exports, knownAmount) {
-    for (const [name, fn] of Object.entries(exports)) {
-      if (typeof fn === 'function') exports[name] = withAdmittedDebtInputs(name, fn, knownAmount);
+    for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(exports))) {
+      if (descriptor.writable && typeof descriptor.value === 'function') {
+        exports[name] = withAdmittedDebtInputs(name, descriptor.value, knownAmount);
+      }
     }
   }
 
