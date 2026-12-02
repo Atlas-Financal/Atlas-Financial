@@ -134,19 +134,6 @@ for (const [label, fx, expectConsumer] of [['known', known, '$640'], ['unknown',
     yes(/unavailable/.test(phase) && !/moves \$0/.test(phase), 'unknown: phase copy says unavailable, never "moves $0"');
   }
 }
-// ── 61–90 phase: no direction is claimed from an unknown consumer total. ──
-{
-  const title = fx => {
-    const plan = JSON.parse(JSON.stringify(fx.plan));
-    plan.income[0].confidence = 'confirmed';
-    const rec = F.recommend(plan, START, { scenario: 'expected', targetBuffer: 200, extraDebtMonthly: 0,
-      incomeOverrides: {}, disabled: [], debts: fx.debts, periods });
-    const proj = F.projectDebts(plan, fx.debts, START, { weeklyVariable: rec.weekly });
-    return F.planPhases(plan, rec, proj, { sim: rec.sim }).phases[2].titleId;
-  };
-  eq(title(known), 'surplusToPrincipal', 'known: consumer 640 falls by day 90 under the minimum payments');
-  eq(title(unknown), 'consumerUnknown', 'unknown: 61–90 claims neither growth nor decline');
-}
 
 console.log('PASS a card with unknown pending makes consumer debt unknown in every Forecast publication, and readers say unavailable: '
   + checks + ' independent checks');

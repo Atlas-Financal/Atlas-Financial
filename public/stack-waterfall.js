@@ -200,11 +200,14 @@
   }
 
   const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';
-  const cardCell = (view, amount, source, trust, prefix = '') => isAmount(amount)
-    ? `${prefix}<span class="n${est(view, trust)}" data-source="${source}">${escape(money(amount))}</span>`
+  const cardCell = (view, amount, source, trust) => isAmount(amount)
+    ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(money(amount))}</span>`
     : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
+  // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
+  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
+    && target.reasons.includes('new-charges-unavailable');
 
-  // Each figure can be known independently. A lower-bound target keeps its published amount with a ≥ sign.
+  // Each figure can be known independently, read directly from the Credit stack's published values.
   const CREDIT_CAPTION = 'Paid back / Target';
   function targetRows(ctx, view, breakdownRows, lines) {
     const rows = [...breakdownRows];
@@ -220,15 +223,14 @@
       let figure;
       if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
-        const cell = (field, prefix) => cardCell(view, line[field]?.amount, `${path}.${field}.amount`, `${path}.${field}.trust`, prefix);
-        const incompleteTarget = line.target?.reasons?.some(reason => reason === 'new-charges-unavailable'
-          || reason === 'over-limit-unknown' || reason === 'over-limit-unavailable' || reason === 'over-limit-payments-unproven');
+        const cell = field => cardCell(view,
+          field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
+          `${path}.${field}.amount`, `${path}.${field}.trust`);
         const minimum = isAmount(line.minimum?.amount) ? `<span>Minimum ${cell('minimum')}${minimumCheck(view, line)}</span>` : '';
         const remainderPath = `stackSummary.creditBreakdown.rows.${i}`;
-        const bound = incompleteTarget ? '≥ ' : '';
         const left = i < breakdownRows.length
-          ? cardCell(view, row.amount, `${remainderPath}.amount`, `${remainderPath}.trust`, bound) : cell('stillToPayBack', bound);
-        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target', bound)}</span>`
+          ? cardCell(view, row.amount, `${remainderPath}.amount`, `${remainderPath}.trust`) : cell('stillToPayBack');
+        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`
           + `<small class="wf-card-detail">${minimum}<span>Left ${left}</span></small>`;
       } else {
         const path = `stackSummary.creditBreakdown.rows.${i}`;

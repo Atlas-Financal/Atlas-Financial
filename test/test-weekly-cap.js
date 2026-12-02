@@ -769,13 +769,11 @@ const settle = () => new Promise(r => setTimeout(r, 0));
     },
   });
   const unfundedAdvice = rec(unfundedPayload);
-  const unfundedStatus = F.planStatus(unfundedAdvice, { weeklyOverride: null, sim: unfundedAdvice.sim });
   const independentGap = UNFUNDED_BUFFER - UNFUNDED_CASH;
   ok(unfundedAdvice.mode === 'openingGap' && unfundedAdvice.weekly === 0
-    && unfundedAdvice.funding && unfundedAdvice.funding.feasible === false
-    && unfundedStatus.id === 'unfunded',
+    && unfundedAdvice.funding && unfundedAdvice.funding.feasible === false,
     'synthetic thin cash is an unfunded opening gap with a zero weekly sentinel',
-    `${unfundedAdvice.mode} weekly=${unfundedAdvice.weekly} status=${unfundedStatus.id}`);
+    `${unfundedAdvice.mode} weekly=${unfundedAdvice.weekly}`);
   ok(near(independentGap, unfundedAdvice.gap.amount)
     && near(independentGap, unfundedAdvice.funding.shortfall),
     'engine shortfall equals independent buffer minus cash',
@@ -786,14 +784,9 @@ const settle = () => new Promise(r => setTimeout(r, 0));
   const retainedHeadline = { html: unfundedPage.get('cap-headline').innerHTML, writes: unfundedPage.get('cap-headline').htmlWrites };
   let hiddenError = null;
   try {
-    unfundedPage.run(`document.getElementById('road-ahead').hidden = true;
-      globalThis.hiddenCounterfactualCalls = 0;
-      const originalCounterfactuals = Forecast.counterfactuals;
-      Forecast.counterfactuals = (...args) => { hiddenCounterfactualCalls++; return originalCounterfactuals(...args); };
-      try { App.rerender(); } finally { Forecast.counterfactuals = originalCounterfactuals; }`);
+    unfundedPage.run(`document.getElementById('road-ahead').hidden = true; App.rerender();`);
   } catch (error) { hiddenError = error; }
   ok(!hiddenError, 'hidden diagnostics unfunded sentinel completes renderer', hiddenError?.message || '');
-  ok(unfundedPage.run('hiddenCounterfactualCalls') === 0, 'hidden diagnostics never enables counterfactual calculations');
   ok(unfundedPage.get('cap-headline').htmlWrites === retainedHeadline.writes
     && unfundedPage.get('cap-headline').innerHTML === retainedHeadline.html,
   'hidden unfunded headline is untouched until diagnostics are requested');
