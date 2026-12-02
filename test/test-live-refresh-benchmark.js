@@ -75,9 +75,12 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
+    // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
+    // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
+    // digest exactly; lookback views and the data publication are unchanged.
     // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
     // data is unchanged.
-    forecast: '561b2e0b9a5ce48a7256f60ce07198ef0d8fcaba3d2a4f6cd451072c854802a0',
+    forecast: 'c6c140061607db27a6cd2e22666e10acbb60cad65672aedc603829753df7d7bd',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -102,9 +105,12 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
+    // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
+    // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
+    // digest exactly; lookback views and the data publication are unchanged.
     // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
     // data is unchanged.
-    forecast: '3a487b802691b73205f60135ad79fb16e9d5ef56faf55ea789009d8766d8bb2f',
+    forecast: '15ec7a74a7dd2dd2cc7773ff67601caef61f2d5f336e5201df0b306b82e717b7',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

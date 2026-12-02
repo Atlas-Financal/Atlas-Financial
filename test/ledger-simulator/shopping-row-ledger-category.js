@@ -57,10 +57,22 @@ function world() {
   return w;
 }
 
-async function proveShoppingRowLedgerCategory() {
+function shoppingData() {
   H.resetCaptures();
-  const { data, error } = H.dataOf(world());
+  const input = world();
+  const tagged = input.transactions.find(tx => tx.id === 700002);
+  tagged.original_name = 'SHOP TWO POS';
+  tagged.notes = 'item: Blue ribbon';
+  const noPayee = input.transactions.find(tx => tx.id === 700003);
+  delete noPayee.payee;
+  noPayee.notes = 'item: Green ribbon\n' + noPayee.notes;
+  const { data, error } = H.dataOf(input);
   assert.equal(error, null, 'the live overlay is applied');
+  return data;
+}
+
+async function proveShoppingRowLedgerCategory() {
+  const data = shoppingData();
   const advice = Forecast.recommend(data.plan, data.plan.opening.asOf, Forecast.budgetRecommendInputs(data, {}));
   const current = (advice.payPeriodViews || []).find(v => v.start === '2026-10-09');
   assert.ok(current, 'the current pay period is published');
@@ -148,7 +160,7 @@ async function proveShoppingRowLedgerCategory() {
   return { counted: COUNTED_ONCE };
 }
 
-module.exports = { proveShoppingRowLedgerCategory };
+module.exports = { proveShoppingRowLedgerCategory, shoppingData };
 
 if (require.main === module)
   proveShoppingRowLedgerCategory().then(
