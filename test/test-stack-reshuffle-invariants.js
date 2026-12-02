@@ -781,8 +781,9 @@ async function compact(p) {
     assert.equal(cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'), 5, name + ': completed dropdown shows the remainder');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
-    assert.equal(cell(html, 'stackSummary.surplus.terms.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
-    assert.equal(historical.stackSummary.surplus.terms.credit, 25, name + ': completed Surplus still takes the minimum');
+    assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
+    assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
+    assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }
   surfaces(observe({ ...p, bill: 16.5 }, 'mapped'), ['travelvisa'], 1);
 }

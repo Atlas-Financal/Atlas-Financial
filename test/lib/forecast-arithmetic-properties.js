@@ -114,13 +114,22 @@ function stack(x, F) {
       assert.deepEqual([surplus.amount, surplus.terms, bills.other, bills.mortgage, bills.cardMinimums],
         [null, null, null, null, null], 'an unknown cost withholds the split and surplus');
     } else {
-      assert.deepEqual(surplus.terms, {
-        income: money(x.pay), bills: money(e.other), household: money(e.hold),
-        mortgage: money(e.mortgage), credit: money(e.credit),
-      }, 'each Stack term has the input-derived amount');
-      assert.equal(surplus.amount, money(e.surplus), 'Stack surplus in exact cents');
+      // The generator supplies a schedule and opening, with no past actuals.
+      if (v.timelineRole === 'past') {
+        assert.equal(surplus.amount, null, 'scheduled past terms cannot publish a closing surplus');
+        assert.equal(surplus.terms, null, 'unproved historical surplus has no formula');
+        assert.equal(surplus.trust, 'unavailable', 'the unobserved close is unavailable');
+        assert.deepEqual(surplus.deductions, { credit: money(e.credit) }, 'the independent historical Credit amount stays available');
+        assert.deepEqual([bills.other, bills.mortgage], [money(e.other), money(e.mortgage)], 'the independent bill split stays available');
+      } else {
+        assert.deepEqual(surplus.terms, {
+          income: money(x.pay), bills: money(e.other), household: money(e.hold),
+          mortgage: money(e.mortgage), credit: money(e.credit),
+        }, 'each Stack term has the input-derived amount');
+        assert.equal(surplus.amount, money(e.surplus), 'Stack surplus in exact cents');
+      }
     }
-    assert.equal(surplus.amount, v.balanceAfterDeductions, 'same-period household remainder');
+    if (v.timelineRole !== 'past') assert.equal(surplus.amount, v.balanceAfterDeductions, 'same-period household remainder');
   });
 }
 
@@ -165,8 +174,12 @@ function trust(x, F) {
     if (estimates.length || x.incomeConfidence === 'estimated') {
       assertEstimated(v.afterBillsTrust, 'balance after bills');
       assertEstimated(v.balanceAfterDeductionsTrust, 'balance after deductions');
-      assertEstimated(v.stackSummary.surplus.trust, 'Stack surplus');
-      if (v.timelineRole !== 'past') cashDependsOnEstimate = true;
+      if (v.timelineRole === 'past') {
+        assert.equal(v.stackSummary.surplus.trust, 'unavailable', 'past actuals are missing');
+      } else {
+        assertEstimated(v.stackSummary.surplus.trust, 'Stack surplus');
+        cashDependsOnEstimate = true;
+      }
     }
     // Once a cash flow is estimated, later period-end balances in this chain
     // inherit that uncertainty, even in a period with only confirmed bills.
