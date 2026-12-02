@@ -421,7 +421,7 @@ Not run by `npm test` (`test.js` lists the `browser-` prefix as not a node suite
 | `browser-refined-budget-face.js` | `RETIRE-AT-S7 (manual)` |
 | `browser-river-geometry-proof.js` | `RETIRE-AT-S7 (manual)` |
 | `browser-river-hidden-theme.js` | `RETIRE-AT-S7 (manual)` |
-| `browser-saved-close-plan-labels.js` | `RETIRE-AT-S7 (manual)` |
+| `browser-saved-close-plan-labels.js` | **OPEN**. Keep the classic browser test. For a saved close, `test-saved-close-plan-labels.js` L2–L4 checks each category's saved spend and original target on Stack. Adding one cent to the published target fails that test even when the printed dollars stay the same. With no saved close, the Stack Budget card withholds the target, but opening the category sheet shows today's target. Reproduced at 390px and 1440px. Classic still protects that case and the missing-comparison disclosures for Budget, Income and Bills. |
 | `browser-saved-history-unavailable.js` | `RETIRE-AT-S7 (manual)` |
 | `browser-savings-card-recipient.js` | `RETIRE-AT-S7 (manual)` |
 | `browser-savings-daily-consumer.js` | `RETIRE-AT-S7 (manual)` |
