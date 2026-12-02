@@ -1005,13 +1005,12 @@
         if (!adj || adj.omit || adj.amount == null) return false;
         return !(typeof adj.amount === 'number' && Number.isFinite(adj.amount) && adj.amount >= 0);
       };
+      const invalidIncomeReasons = planUnavailable ? [] : (plan.income || [])
+        .filter(stream => stream && !(opts.disabled || []).includes(stream.id))
+        .map(stream => planIncomeInvalidReason(stream, window.start, window.end, opts))
+        .filter(Boolean);
       const incomeLoadUnknown = !planUnavailable && (
-        // #821 finding 17 (slice 2): an income stream with a frequency the
-        // engine cannot expand, or an amount that is not a real amount,
-        // makes this period's income unknown, never the other streams' sum.
-        (plan.income || []).some(stream => stream
-          && !(opts.disabled || []).includes(stream.id)
-          && planIncomeInvalidReason(stream, window.start, window.end, opts) != null)
+        invalidIncomeReasons.length > 0
         // #823: a refused one-off replacement is unknown even when its id@date
         // collides with a known modelled row (an owner row named like it).
         || (plan.income || []).some(stream => stream
@@ -1129,7 +1128,7 @@
           : !(row.planned != null && Number.isFinite(Number(row.planned)))
             && !(row.amount != null && Number.isFinite(Number(row.amount)))));
       const windowLoadUnknowns = scheduledLoadUnknowns.filter(u => u.dateUnknown
-        ? !u.from || u.from <= window.end
+        ? (!u.from || u.from <= window.end) && (!u.through || u.through >= window.start)
         : u.date >= window.start && u.date <= window.end);
       // A completed period reads the same dated scheduled unknowns its total
       // and unconfirmedBills already withhold on (scheduledBillAmountUnknown
@@ -1188,7 +1187,9 @@
       // Null whenever period income is published. Consumers read the trust
       // fields for qualification; this string is the explanation, and no
       // renderer change is required (or claimed) for it.
-      const incomeUnavailableReason = incomeLoadUnknown
+      const incomeUnavailableReason = invalidIncomeReasons.includes('income-anchor-invalid')
+        ? 'A biweekly income has no valid anchor date (income-unavailable), so period income is not published.'
+        : incomeLoadUnknown
         ? 'A scheduled receipt in this period has an unknown amount (income-unavailable), so period income is not published.'
         : null;
       const periodBillLoadTrust = periodWaterfallTotalTrust(

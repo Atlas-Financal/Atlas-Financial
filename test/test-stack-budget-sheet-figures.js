@@ -74,6 +74,9 @@ function problems(sheetSource) {
   // Forecast's published Left is not always budget minus spent (held amounts, carried funds): the sheet prints the published figure.
   check('published Left differs from budget minus spent', row({ spent: 100, planned: 500, remaining: 250 }));
   check('over budget', row({ spent: 1100, planned: 900, remaining: 0, overspend: 200 }));
+  // A category with no planned allowance must still show the published
+  // spending and overage; zero is a real plan, not a missing denominator.
+  check('zero-plan overspend', row({ spent: 25, planned: 0, remaining: 0, overspend: 25 }));
   check('published zero spent', row({ spent: 0, planned: 900, remaining: 900, recon: [] }));
   check('spent withheld (null)', row({ spent: null, planned: 900, remaining: 900, withheldReason: 'coverage lost' }));
   check('no plan published', row({ planned: null, remaining: null }));
@@ -94,6 +97,11 @@ console.log('1. Published rows print as published');
   ok(p.spent === '$76' && p.budget === '$500' && JSON.stringify(p.rows) === '[["Left","$424"]]', 'Spent, budget and Left print as published, to the whole dollar', JSON.stringify(p));
   const over = printed(sheet(view([row({ spent: 1100, planned: 900, remaining: 0, overspend: 200 })]), 'groceries'));
   ok(JSON.stringify(over.rows) === '[["Over","$200"]]', 'an overspent category prints Over with the published overspend and no Left row', JSON.stringify(over));
+  const zeroPlanHtml = sheet(view([row({ spent: 25, planned: 0, remaining: 0, overspend: 25 })]), 'groceries');
+  const zeroPlan = printed(zeroPlanHtml);
+  ok(zeroPlan.spent === '$25' && zeroPlan.budget === '$0'
+    && JSON.stringify(zeroPlan.rows) === '[["Over","$25"]]' && !/NaN|Infinity/.test(zeroPlanHtml),
+  'zero plan: the published Spent and Over survive without invalid arithmetic', JSON.stringify(zeroPlan));
 }
 
 console.log('2. An unpublished figure prints nothing');
@@ -152,6 +160,8 @@ console.log('4. The proof can fail');
     ['an unpublished Spent printed as $0', 'esc(money(item.spent))', 'esc(money(item.spent || 0))'],
     ['Over and Left swapped', "(over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest))",
       "(over ? row('Left', money(item.remaining), rest) : row('Over', money(item.overspend), rest))"],
+    ['Over suppressed when the plan is zero', 'const over = num(item.overspend) && item.overspend > 0;',
+      'const over = num(item.overspend) && item.overspend > 0 && item.planned !== 0;'],
   ];
   for (const [what, from, to] of mutants) {
     assert.ok(sheetSource.split(from).length === 2, 'the mutation target appears once: ' + what);

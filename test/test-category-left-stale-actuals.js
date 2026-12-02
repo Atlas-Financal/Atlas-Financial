@@ -57,7 +57,7 @@ const rows = view => new Map((view.householdBudget || []).map(r => [r.id, r]));
 
 function sheet(rec, x, key) {
   const ctx = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener() {}, getElementById: () => null } };
+    document: { addEventListener() {}, getElementById: () => null } };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('public/stack-shell.js'), ctx);

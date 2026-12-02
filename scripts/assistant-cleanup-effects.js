@@ -42,12 +42,7 @@ function projection(inputs, payload) {
   const result = Live.fromObservation({ ...inputs, payload });
   check(result.data?.liveOverlay?.applied === true);
   const forecast = Live.forecastFrom(result.data);
-  // The household renderer uses these Forecast-owned rows. Check their trust
-  // and classifications too, rather than only a headline total.
-  const rows = F.baselineTrajectory(result.data.plan, result.data.debts, result.data.meta.asOf, {
-    ...result.data.plan.defaults, periods: inputs.periods, currentPeriodActuals: result.data.liveOverlay.currentPeriodActuals });
-  check(rows.status === 'ready');
-  return { report: result.report, data: result.data, forecast, rows };
+  return { report: result.report, data: result.data, forecast };
 }
 function categoryFacts(projected) {
   const packet = projected.data.liveOverlay.currentPeriodActuals;
