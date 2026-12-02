@@ -1723,12 +1723,12 @@ function actualsBlock(data, periods, advice, settlement) {
         ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
       }))
       : unavailable('current-period-categories-unavailable'),
-    ...(window && { exclusionsCoverageConfidence: {
-      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
+    exclusionsCoverageConfidence: {
+      uncategorisedTotal: uncategorised ? money(uncategorised.total) : (window ? 0 : null),
       remainingClaim: action ? action.remainingClaim : null,
       categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
       unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
-    } }),
+    },
   };
 }
 
