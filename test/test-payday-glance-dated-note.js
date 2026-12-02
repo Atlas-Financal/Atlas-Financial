@@ -5,10 +5,8 @@
 // whenever a Last updated line can print, and keeps the note when it cannot.
 // Invented household only (test/fixtures/budget-surface-data.js), loaded
 // through the existing Budget page VM harness (real app.js and plan.js).
+const { createClassicBudgetPage } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 const vm = require('node:vm');
 const Fixture = require('./fixtures/budget-surface-data');
 const Live = require('../scripts/live-plan');
@@ -17,14 +15,8 @@ let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
 const yes = (actual, label) => { assert.ok(actual, label); checks++; };
 
-const rendererFile = path.join(__dirname, 'test-atlas-077-malformed-amounts.js');
-const marker = 'const budgetPage = createBudgetPage();';
-const harness = fs.readFileSync(rendererFile, 'utf8');
-yes(harness.includes(marker), 'Budget VM harness marker present');
-const renderer = new Module(rendererFile, module); renderer.filename = rendererFile;
-renderer.paths = Module._nodeModulePaths(__dirname);
-renderer._compile(harness.split(marker)[0] + '\nmodule.exports = { createBudgetPage, strip };', rendererFile);
-const page = renderer.exports.createBudgetPage();
+const page = createClassicBudgetPage();
+eq(page.context.location.search, '?view=classic', 'exercise the Classic view that owns this disclosure');
 const quiet = fn => { const e = console.error; console.error = () => {}; try { return fn(); } finally { console.error = e; } };
 
 const SYNC = '2026-08-20T17:30:00.000Z';

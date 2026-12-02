@@ -128,6 +128,18 @@ const strips = page => page.evaluate(() => {
   });
 });
 
+// Collection order follows the DOM query, not necessarily the displayed order.
+// Compare measured vertical positions without changing the separate visibility and hit-target checks.
+const overlappingStrips = items => {
+  const ordered = [...items].sort((a, b) => a.top - b.top);
+  let bottom = -Infinity;
+  return ordered.filter(item => {
+    const overlaps = item.top < bottom - 0.5;
+    bottom = Math.max(bottom, item.bottom);
+    return overlaps;
+  });
+};
+
 
 // The slab's printed surplus, set to an invented estimated value, measured as drawn: its ink blended at its own
 // opacity over the slab's fill, as a contrast ratio. Reports whether it carries the retired estimate class (stack-est).
@@ -157,6 +169,16 @@ const slabInk = (page, amount) => page.evaluate(value => {
 }, amount);
 
 (async () => {
+  // Control the order independently of the page: the DOM collection can be shuffled without overlap.
+  const reordered = [{ name: 'last', top: 100, bottom: 140 }, { name: 'first', top: 0, bottom: 40 },
+    { name: 'middle', top: 50, bottom: 90 }];
+  assert.deepEqual(overlappingStrips(reordered), [], 'shuffled, separate strips do not overlap');
+  const legacyOrder = reordered.slice(1).filter((item, i) => item.top < reordered[i].bottom - 0.5);
+  assert.notDeepEqual(legacyOrder, [], 'the old DOM-order comparison falsely flags this non-overlap control');
+  const covered = [{ name: 'outer', top: 0, bottom: 100 }, { name: 'inner', top: 10, bottom: 20 },
+    { name: 'later', top: 30, bottom: 50 }];
+  assert.deepEqual(overlappingStrips(covered).map(x => x.name), ['inner', 'later'],
+    'a long earlier strip covers both later strips, including one after a short nested strip');
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
   try {
     for (const width of [320, 390, 1440]) {
@@ -176,7 +198,7 @@ const slabInk = (page, amount) => page.evaluate(value => {
         ok(names === 'bills,budget,billsacct,credit', `${state}: the Bills, Budget, Bills account and Credit strips are found`, names);
         const hidden = s.filter(x => x.covered > 0 || x.height < 40 || x.left < 0 || x.right > x.viewport);
         ok(hidden.length === 0, `${state}: every strip is wholly visible and is what a tap on it reaches`, JSON.stringify(hidden));
-        const overlaps = s.slice(1).filter((x, i) => x.top < s[i].bottom - 0.5);
+        const overlaps = overlappingStrips(s);
         ok(overlaps.length === 0, `${state}: no strip overlaps the one above it`, JSON.stringify(overlaps.map(x => x.name)));
       }
       ok(errors.length === 0, 'no page errors', errors.join('; '));
