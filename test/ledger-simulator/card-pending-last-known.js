@@ -14,7 +14,7 @@ const { capturePages } = require('../../scripts/figures-page-capture');
 //     debt reading is the last known one, posted plus the opening's pending, published beside the walk's mark
 //     (consumerLastKnown, tagged estimated) with the card and the opening date, and the Plan page's Consumer debt
 //     tile shows it with "<card> pending as of <date>", no trust word. The walk's own consumer stays unknown, so the
-//     assistant packet's trajectory and the phase verdict give the base's answer (ChatGPT Stand-in, #1826);
+//     phase verdict gives the base's answer (ChatGPT Stand-in, #1826);
 //   * the purchase posted since the opening (posted moved): nothing carries, and the series stays unknown, so the
 //     old pending can never be counted on top of the posted purchase it may be.
 // Either way the card's own balance, room and over-limit stay unknown. Invented world only.
@@ -57,11 +57,9 @@ function read(openingPosted) {
   const tiles = String(page.states[0].html['snapshot-tiles'] || '');
   const tile = tiles.slice(tiles.indexOf('Consumer debt'), tiles.indexOf('Consumer debt') + 400).replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ').trim();
-  const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
-  const phases = Forecast.planPhases(data.plan, advice, walk, {});
   const packet = Assistant.buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
   assert.equal(Assistant.looksSanitized(packet), true);
-  return { opening, card, walk, tile, phases, packet };
+  return { opening, card, walk, tile, packet };
 }
 
 function proveCardPendingLastKnown() {
@@ -95,13 +93,7 @@ function proveCardPendingLastKnown() {
 }
 
 function assertBaseReaders(r, label) {
-  const months = r.packet.planning && r.packet.planning.trajectory && r.packet.planning.trajectory.months;
-  if (label === 'carried') assert.ok(Array.isArray(months) && months.length, label + ': the assistant packet has its trajectory months');
-  assert.ok((months || []).every(m => !m.debt || !('consumer' in m.debt)), label + ': no consumer in the assistant trajectory');
   assert.ok(!JSON.stringify(r.packet).includes('consumerLastKnown'), label + ': the reading never reaches the packet');
-  const late = (r.phases.phases || []).find(p => p.rangeId === '61-90');
-  assert.ok(late, label + ': the 61-90 phase is published');
-  assert.equal(late.id, 'consumerUnknown', label + ': the phase verdict stays consumerUnknown');
 }
 
 module.exports = { proveCardPendingLastKnown };

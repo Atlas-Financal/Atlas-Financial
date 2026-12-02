@@ -131,7 +131,6 @@ const CEILING = {
   'forecast.recommendation': 'calculated',
   'forecast.predictedEndingBalance': 'calculated',
   'current.debts.facilities[]': 'calculated',
-  'planning.trajectory.normalSpending': 'calculated',
 };
 function packetTags(packet) {
   const out = [];
@@ -192,6 +191,25 @@ function invented(extra) {
       const facility = packet.current.debts.facilities.find(row => row.id === id);
       ok(facility && facility.overLimit === expected, 'card limit verdict — ' + id);
     }
+  }
+
+  {
+    const repayments = name => {
+      const { data } = require('./fixtures/figures-inputs/' + name + '.json');
+      const packet = require('../scripts/assistant-packet').buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+      return packet.current.creditRepayments.lines;
+    };
+    const released = repayments('card-hold-release');
+    const card = released.find(line => line.id === 'travelvisa');
+    ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
+      'the packet copies the current Credit payment and published nonzero target');
+    const unknown = released.find(line => line.id === 'cashback');
+    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
+      'a known zero payment survives beside an unavailable Credit target');
+    const heloc = released.find(line => line.id === 'heloc');
+    ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
+    const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
+    ok(held?.paidBack === null && held.target === null, 'withheld Credit figures stay unavailable');
   }
 
   const cases = [
@@ -316,6 +334,25 @@ function invented(extra) {
     const cash = pkt.packet.current && pkt.packet.current.spendableHouseholdCash;
     ok(cash && cash.status !== 'ok' && cash.current !== true,
       'the packet does not publish the committed opening as current, status ok', cash ? String(cash.status) : 'none');
+  }
+
+  {
+    const { data } = require('./fixtures/figures-inputs/savings-live-ready.json');
+    const build = (served, history) => require('../scripts/assistant-packet').buildPacket({
+      data: served, periods: history, env: {}, questionsMarkdown: '',
+    });
+    for (const [history, reason] of [[null, 'periods-unavailable'], [{ periods: {} }, 'actuals-window-unavailable']]) {
+      const actuals = build(data, history).actuals;
+      ok(actuals.status === 'unavailable' && actuals.reason === reason && !('spendingTotal' in actuals),
+        'historical totals stay unavailable — ' + reason);
+      const row = actuals.currentPeriodCategories.find(item => item.id === 'groceries');
+      ok(row?.planned === 80 && row.remaining === 60, 'current budget survives missing history — ' + reason);
+      const held = build({ ...data, settlementEvidenceStatus: {
+        status: 'unavailable', reason: 'invalid-configuration',
+      } }, history).actuals.currentPeriodCategories;
+      ok(held.status === 'unavailable' && held.reason === 'invalid-configuration',
+        'settlement withholding survives missing history — ' + reason);
+    }
   }
 
   console.log('\n=== a withheld settlement outcome publishes no plan on the Stack page and none in the packet (ATLAS-080) ===');
