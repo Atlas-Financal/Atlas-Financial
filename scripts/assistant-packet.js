@@ -1682,22 +1682,17 @@ function actualsBlock(data, periods, advice, settlement) {
   const settlementWithheld = settlement && settlement.kind === 'unavailable'
     ? { status: 'unavailable', reason: settlement.reason }
     : null;
-  if (!periods || !periods.periods) {
-    return unavailable('periods-unavailable');
-  }
-  const budget = data.plan && periods
+  const budget = data.plan && periods?.periods
     ? Forecast.budgetBreakdown(data.plan, periods,
       Forecast.budgetBreakdownInputs(data, advice, { weekly: advice && advice.weekly, asOf: Forecast.budgetAsOf(data) }))
     : null;
   const basis = (budget && budget.basis)
     || (data.plan && data.plan.budget && data.plan.budget.basis)
     || 'ytd';
-  const window = periods.periods[basis] || periods.periods.all || null;
-  if (!window) return unavailable('actuals-window-unavailable');
-  const uncategorised = (window.spending || []).find(row =>
-    row && /uncategor/i.test(row.label));
+  const window = periods?.periods?.[basis] || periods?.periods?.all;
   const action = advice && advice.currentPeriodAction;
-  return {
+  const uncategorised = window?.spending?.find(row => row && /uncategor/i.test(row.label));
+  const history = window ? {
     status: 'ok',
     source: 'public/periods.json / Forecast.budgetBreakdown / Forecast.currentPeriodAction',
     window: {
@@ -1732,6 +1727,9 @@ function actualsBlock(data, periods, advice, settlement) {
         ...(row.targetTrust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.targetEstimateReason || null } : {}),
       }))
       : unavailable('budget-breakdown-unavailable'),
+  } : unavailable(periods?.periods ? 'actuals-window-unavailable' : 'periods-unavailable');
+  const actuals = {
+    ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
       : action && Array.isArray(action.categories)
@@ -1747,12 +1745,18 @@ function actualsBlock(data, periods, advice, settlement) {
       }))
       : unavailable('current-period-categories-unavailable'),
     exclusionsCoverageConfidence: {
-      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
+      uncategorisedTotal: uncategorised ? money(uncategorised.total) : (window ? 0 : null),
       remainingClaim: action ? action.remainingClaim : null,
       categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
       unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
     },
   };
+  if (window) return actuals;
+  // Only the current budget and remaining amounts are independent of this historical report.
+  const categories = actuals.currentPeriodCategories;
+  return { ...history, currentPeriodCategories: Array.isArray(categories)
+    ? categories.map(({ posted, pending, ...budget }) => budget)
+    : categories };
 }
 
 // Held current-period transactions: the to-do list behind

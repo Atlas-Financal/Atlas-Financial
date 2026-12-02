@@ -337,6 +337,25 @@ function invented(extra) {
       'the packet does not publish the committed opening as current, status ok', cash ? String(cash.status) : 'none');
   }
 
+  {
+    const { data } = require('./fixtures/figures-inputs/savings-live-ready.json');
+    const build = (served, history) => require('../scripts/assistant-packet').buildPacket({
+      data: served, periods: history, env: {}, questionsMarkdown: '',
+    });
+    for (const [history, reason] of [[null, 'periods-unavailable'], [{ periods: {} }, 'actuals-window-unavailable']]) {
+      const actuals = build(data, history).actuals;
+      ok(actuals.status === 'unavailable' && actuals.reason === reason && !('spendingTotal' in actuals),
+        'historical totals stay unavailable — ' + reason);
+      const row = actuals.currentPeriodCategories.find(item => item.id === 'groceries');
+      ok(row?.planned === 80 && row.remaining === 60, 'current budget survives missing history — ' + reason);
+      const held = build({ ...data, settlementEvidenceStatus: {
+        status: 'unavailable', reason: 'invalid-configuration',
+      } }, history).actuals.currentPeriodCategories;
+      ok(held.status === 'unavailable' && held.reason === 'invalid-configuration',
+        'settlement withholding survives missing history — ' + reason);
+    }
+  }
+
   console.log('\n=== a withheld settlement outcome publishes no plan on the Stack page and none in the packet (ATLAS-080) ===');
   {
     const d = invented();
