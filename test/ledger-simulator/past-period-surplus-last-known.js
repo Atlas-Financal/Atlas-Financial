@@ -142,7 +142,7 @@ async function provePastPeriodSurplusLastKnown() {
   const dated = await read(withSnapshot.loaded, '2026-07-31');
   assert.equal(dated.view.stackSummary.surplus.amount, 321, 'unsupported actuals show the recorded snapshot');
   assert.doesNotMatch(dated.waterfall, /stackSummary\.surplus\.deductions\.credit">\$/, 'a snapshot period prints no deduction beside it');
-  for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428'], [171.75, 0, '$0']]) {
+  for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428.25'], [171.75, 0, '$0']]) {
     const complete = structuredClone(withSnapshot.loaded);
     const actuals = complete.liveOverlay.currentPeriodActuals;
     actuals.representedActuals.push({ id: 'payroll', date: '2026-07-31', actual: -received, postedOn: '2026-07-31', transactionId: 'history-payroll' });
