@@ -65,7 +65,9 @@ const householdAmounts = result => result.period.householdBudget.flatMap(row => 
 const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip').commitmentCost;
 
 {
-  const bill = H.lm({ date: '2026-10-12', amount: 40, account: 'chequing-a', payee: 'Invented utility', ...tag });
+  // The bill carries no Savings tag here. A bill payment that DOES carry an ordinary Savings tag is an unflagged
+  // overlap and is held back on both sides (#1798, Grok Bot 2026-12-02 13:55 MST); the block after this one proves it.
+  const bill = H.lm({ date: '2026-10-12', amount: 40, account: 'chequing-a', payee: 'Invented utility' });
   const txs = [
     purchase({ ...tag, pending: true, raw: { plaid_metadata: { transaction_id: 'invented-authorization' } } }),
     purchase({ ...tag, raw: { plaid_metadata: { transaction_id: 'invented-posting', pending_transaction_id: 'invented-authorization' } } }),
@@ -76,13 +78,11 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
     bill,
   ];
   const attributed = read(cashWorld(txs), [100, -30, 55]);
-  const { tag_ids, ...untaggedBill } = bill;
-  const control = read(cashWorld([...txs.slice(0, -1), untaggedBill]), [100, -30, 55]);
   const unlinked = read(cashWorld(txs, { links: null }), []);
   assert.equal(attributed.packet.transactions.filter(tx => tx.amount === 100).length, 1,
     'provider-confirmed pending replacement leaves one posting');
   for (const amount of [100, -30, 55]) assert.equal(attributed.classOf(amount).kind, 'savings-item');
-  assert.equal(attributed.classOf(40).kind, 'bill', 'a tagged bill retains its existing settlement identity');
+  assert.equal(attributed.classOf(40).kind, 'bill', 'an ordinary untagged bill payment still settles as a bill');
   assert.deepEqual([budgetRow(attributed, 'groceries').spent, budgetRow(attributed, 'other-spending').spent], [15, 20]);
   assert.deepEqual([budgetRow(unlinked, 'groceries').spent, budgetRow(unlinked, 'other-spending').spent], [70, 120]);
   assert.deepEqual(householdAmounts(attributed).sort((a, b) => a - b), [15, 20], 'the similar untagged purchases still appear');
@@ -96,8 +96,24 @@ const cost = result => result.pub.rows.find(row => row.key === 'commitment:trip'
   assert.equal(attributed.advice.savingsFunding.stock.reportedStock.amount, 1000);
   assert.equal(cost(attributed).confirmedLinkedPaid.amount, null, 'tag evidence supplies no proof of Paid');
   assert.equal(cost(attributed).taggedSpend.amount, 125);
-  assert.deepEqual(attributed.period, control.period, 'the bill tag changes no cash close or Budget row');
-  assert.deepEqual(cost(attributed).taggedSpend, cost(control).taggedSpend);
+}
+
+{
+  // Unflagged overlap (#1798, Grok Bot 2026-12-02 13:55 MST): the 40.00 payment carries the ordinary Savings tag AND
+  // matches the recurring Bills occurrence. It settles neither side: the Bills row is not paid, and the Savings item's
+  // tagged total shows "to confirm" (withheld) rather than counting it. The control is the same payment without the tag.
+  const bill = H.lm({ date: '2026-10-12', amount: 40, account: 'chequing-a', payee: 'Invented utility', ...tag });
+  const { tag_ids, tagIds, ...untaggedBill } = bill;
+  const txs = [purchase(tag), purchase({ ...tag, amount: -30, date: '2026-10-12', payee: 'Invented refund' })];
+  const overlap = read(cashWorld([...txs, bill]), [100, -30]);
+  const control = read(cashWorld([...txs, untaggedBill]), [100, -30]);
+  assert.equal(overlap.classOf(40).kind, 'unclassified', 'the overlap does not settle the Bills occurrence');
+  assert.equal(control.classOf(40).kind, 'bill', 'the same payment without the tag settles the Bill');
+  assert.equal(cost(overlap).taggedSpend.status, 'withheld', 'any total that includes the overlap shows to confirm');
+  assert.equal(cost(overlap).taggedSpend.amount, null);
+  assert.equal(cost(control).taggedSpend.amount, 70, 'control: 100 - 30 counts, the untagged bill adds nothing');
+  assert.equal(householdAmounts(overlap).filter(amount => amount === 40).length, 1, 'the outflow is counted once, never on both sides');
+  assert.equal(householdAmounts(control).includes(40), false, 'control: the settled bill is not household spending');
 }
 
 {

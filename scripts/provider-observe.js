@@ -4332,6 +4332,10 @@ function representedEventHitGroups(input) {
   }
   diagnostic?.resolve();
   const retainedBillOverlaps = [];
+  // #1798: an ordinary Savings-tag payment that would settle a Bills occurrence settles nothing, on the retained HELOC-payer overlap route as well; its provider id is
+  // handed on so the Savings item row stays unresolved and the Bills-side readers never see it.
+  const overlapIds = new Set((input.transactions || []).filter(tx => savingsTagOverlapCandidate(tx, mapDoc))
+    .map(tx => String(tx.providerTransactionId)));
   if (retainedBillHits.size) {
     const claimCounts = new Map();
     for (const candidates of retainedBillHits.values()) {
@@ -4340,7 +4344,7 @@ function representedEventHitGroups(input) {
     const ordinarilyClaimed = new Set([...eventHits.values()].flatMap(hits =>
       hits.flatMap(candidateTransactionIds).map(String)));
     for (const [providerId, candidates] of retainedBillHits) {
-      if (candidates.size !== 1 || ordinarilyClaimed.has(providerId)) continue;
+      if (candidates.size !== 1 || ordinarilyClaimed.has(providerId) || overlapIds.has(providerId)) continue;
       const [[key, { id, date, unambiguous }]] = candidates;
       if (unambiguous && claimCounts.get(key) === 1 && !eventHits.has(key)
         && !removedAboveRangeClaims.has(key) && !counterpartAmbiguous.has(key)) {
@@ -4348,10 +4352,6 @@ function representedEventHitGroups(input) {
       }
     }
   }
-  // #1798: an ordinary Savings-tag payment that would settle a Bills occurrence settles nothing; its provider id is
-  // handed on so the Savings item row stays unresolved and the Bills-side readers never see it.
-  const overlapIds = new Set((input.transactions || []).filter(tx => savingsTagOverlapCandidate(tx, mapDoc))
-    .map(tx => String(tx.providerTransactionId)));
   const savingsOverlapHeld = new Set();
   const settledOnce = overlapIds.size ? uniqueOnce.filter(hit => {
     const held = candidateTransactionIds(hit).map(String).filter(id => overlapIds.has(id));

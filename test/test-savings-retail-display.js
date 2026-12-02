@@ -206,7 +206,18 @@ async function browser({ first, reloaded }, paid, grouped, complete, partial) {
   const recurringData = observed(recurring);
   assert(recurringData.liveOverlay.currentPeriodActuals.transactions.some(row => row.representedBill === true),
     'a matched bill enters through the same observer path');
-  assert.equal(tally(recurringData).amount, 35, 'an accidental tag on a represented bill does not withhold a retail purchase');
+  // #1798 (Grok Bot, 2026-12-02 13:55 MST): an unflagged Savings tag on a payment that matches a recurring Bills
+  // occurrence is an overlap nobody can decide. It holds back both sides, so the item's tagged total shows "to confirm"
+  // (withheld, no amount) instead of the retail 35 alone. The same payment without the tag leaves 35.
+  assert.equal(tally(recurringData).status, 'withheld', 'a tagged payment that matches a Bills occurrence withholds the total');
+  assert.equal(tally(recurringData).amount, null);
+  const untaggedBill = world();
+  untaggedBill.bills = recurring.bills;
+  untaggedBill.transactions.push(purchase({ amount: 45, category: 'Utilities', account: 'chequing-a', payee: 'Invented utility', tags: [] }));
+  const untaggedData = observed(untaggedBill);
+  assert(untaggedData.liveOverlay.currentPeriodActuals.transactions.some(row => row.representedBill === true),
+    'the control bill still matches and settles');
+  assert.equal(tally(untaggedData).amount, 35, 'control: without the tag the retail purchase is the whole total');
 
   const group = world();
   group.groups = [{ id: 'bundle', label: 'Invented bundle' }];

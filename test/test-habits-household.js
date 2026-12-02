@@ -444,8 +444,9 @@ try {
     const payer = packet.transactions.find(row => row.atlasAccountId === 'chequing-a' && row.amount === 164);
     assert.equal(payer.coverageRef, firstLinkedPayer.coverageRef);
     assert.equal(payer.provedPayerReceipt?.coverageRef, result === taggedBefore ? undefined : payer.coverageRef);
-    assert.deepEqual(payer.helocRecurringBillOverlap,
-      result === taggedAfter ? { id: ordinaryBillId, date: '2026-09-20' } : undefined);
+    // #1798 (Grok Bot, 2026-12-02 13:55 MST): this debit carries an ordinary Savings tag, so its overlap with the
+    // recurring lamp bill settles neither side, before or after a refresh that carries the payer proof forward.
+    assert.deepEqual(payer.helocRecurringBillOverlap, undefined);
     const receipt = packet.transactions.find(row => row.accountRole === 'heloc');
     assert.equal(receipt.internalTransferIdentity, true);
     const retail = Forecast.savingsLinkTarget.taggedEvidence(observed.plan, mixedInput.asOf, packet);
@@ -460,8 +461,10 @@ try {
   assert.deepEqual(taggedCosts[1], taggedCosts[0]);
   assert.deepEqual(taggedCosts[2], taggedCosts[0]);
   const mixedCash = { ...sameDebit, nextOpening: null };
-  assertHelocCash(taggedBefore, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
-  assertHelocCash(taggedAfter, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
+  // With the overlap held back, the 164 debit covers the 70 HELOC minimum and the 94 above it is held to confirm,
+  // not absorbed by the lamp bill: the same result as the unlinked debit. 500 + 1000 - 25 - 150 - 164 - 164 = 997.
+  assertHelocCash(taggedBefore, { ...mixedCash, close: 500 + 1000 - 25 - 150 - 164 - 164 });
+  assertHelocCash(taggedAfter, { ...mixedCash, close: 500 + 1000 - 25 - 150 - 164 - 164 });
   assertHelocCash(taggedNoLink, { ...mixedCash, close: 500 + 1000 - 25 - 150 - 164 - 164 });
 
   // A dated negative Bills balance preserves independent card coverage.
