@@ -1643,11 +1643,14 @@ function overlayLiveState(input) {
   assertOwnerPolicyUntouched(data, next, scheduledBills, scheduledObligations);
   // A refused or missing review supplies no date. Keep the canonical timing and its pre-link history;
   // after the recorded link date Forecast can publish only estimated timing for this occurrence.
+  // Rebuild this observation's fallback provenance even when the previous served plan is reused.
+  for (const bill of bills) if (bill) delete bill.dateFallbackFrom;
   for (const fallback of Array.isArray(report.recurringBillDateFallbacks) ? report.recurringBillDateFallbacks : []) {
     if (!fallback?.fallbackFrom) continue;
     const i = bills.findIndex(row => row && row.id === fallback.billId);
     if (i >= 0 && !scheduledBills.has(fallback.billId)) {
-      bills[i] = O.applyRecurringSchedule(bills[i], fallback);
+      const timed = O.applyRecurringSchedule(bills[i], fallback);
+      if (timed !== bills[i]) bills[i] = { ...timed, dateFallbackFrom: fallback.fallbackFrom };
     }
   }
   // Amounts from Lunch Money (owner, Dale 2026-11-21): a scheduled bill takes its reviewed item's amount, applied

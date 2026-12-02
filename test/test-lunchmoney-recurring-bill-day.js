@@ -80,11 +80,16 @@ const planDay = (s, why, day = 20) => {
 };
 
 console.log('1. No recurring read: the plan\'s day, estimated');
-planDay(serve(world(), undefined), 'no read');
+const noRead = serve(world(), undefined);
+planDay(noRead, 'no read');
+const [unpaid] = noRead.current;
+ok(unpaid.status === 'to confirm' && unpaid.actual === null && unpaid.remaining === 80,
+  'a fallback without a payment keeps the full hold and the actual unknown');
 
 console.log('2. A reviewed item anchored on the plan\'s day (20th) confirms it; only the date tag changes');
 {
-  const s = serve(world(), read([readItem(ID)]));
+  const s = serve(world({ bill: { dateFallbackFrom: '2026-01-01' } }), read([readItem(ID)]));
+  ok(!Object.hasOwn(s.bill, 'dateFallbackFrom'), 'a fresh accepted review drops the old fallback provenance');
   ok(s.bill.day === 20 && s.scheduled.length === 1 && s.noWithheldKey, 'served day is the agreed anchor day',
     String(s.bill.day));
   ok(s.bill.dateConfidence === 'confirmed', 'the date tag is confirmed (reviewed confirms the schedule)');
