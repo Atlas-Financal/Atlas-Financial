@@ -98,7 +98,7 @@ function page(file, data) {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
   vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), ctx);
   vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8') + (file === 'public/plan.js' ? '\n' + require('./lib/plan-source').bootSource() : ''), ctx);
   return { ctx, els };
 }
 const served = fx => ({ meta: { asOf: START }, plan: fx.plan, debts: fx.debts, revolvingExtra: [] });
