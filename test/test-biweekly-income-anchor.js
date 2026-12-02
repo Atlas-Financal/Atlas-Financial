@@ -39,3 +39,11 @@ delete primary.income[0].anchor;
 primary.income.push(valid);
 const plan = H.planOf(primary);
 assert.deepEqual(F.expandEvents(plan, start, end, {}).filter(e => e.kind === 'income').map(e => [e.id, e.date]), [['side', start]]);
+
+// The shared cadence also serves bill terms. An unreadable prior anchor has a bounded window of uncertainty.
+const bw = H.baseWorld('2026-10-27');
+bw.bills = [{ id: 'studio', label: 'Invented studio', frequency: 'monthly', day: 28, amount: 300,
+  timingBefore: { frequency: 'biweekly', from: '2026-11-06' } }];
+const billed = H.planOf(bw);
+assert.equal(F.scheduledAmountState(billed, start, end, {}).status, 'unavailable');
+assert.equal(F.scheduledAmountState(billed, '2026-11-06', '2026-11-19', {}).status, 'ready');

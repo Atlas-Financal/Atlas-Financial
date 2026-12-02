@@ -1127,7 +1127,7 @@
           : !(row.planned != null && Number.isFinite(Number(row.planned)))
             && !(row.amount != null && Number.isFinite(Number(row.amount)))));
       const windowLoadUnknowns = scheduledLoadUnknowns.filter(u => u.dateUnknown
-        ? !u.from || u.from <= window.end
+        ? (!u.from || u.from <= window.end) && (!u.through || u.through >= window.start)
         : u.date >= window.start && u.date <= window.end);
       // A completed period reads the same dated scheduled unknowns its total
       // and unconfirmedBills already withhold on (scheduledBillAmountUnknown

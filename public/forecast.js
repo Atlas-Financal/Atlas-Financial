@@ -3284,17 +3284,17 @@
     const disabled = new Set(opts.disabled || []);
     const represented = representedKeySet(plan, opts, start);
     const periodStart = spendingCycle(plan, start)?.start;
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       if (!b || !billIsHouseholdObligation(b)) continue;
       if (billNeedsDate(b)) {
         // A6 (#726): an undated bill could fall on any day from its
         // earliest possible date, so every walk reaching that day cannot
         // quantify it. The lower bound stays metadata, never a guessed due day.
         const from = billUndatedEarliest(b);
-        if (!from || from <= end) {
-          unknowns.push({ carrier: 'bill', id: b.id || null,
-            date: null,
-            dateUnknown: true, from, reason: 'bill-date-unknown' });
+        const through = b.frequency === 'biweekly' && b.timingBefore && isoDay(b.lastDue) ? b.lastDue : null;
+        if ((!from || from <= end) && (!through || through >= start)) {
+          unknowns.push({ carrier: 'bill', id: b.id || null, date: null,
+            dateUnknown: true, from, ...(through ? { through } : {}), reason: 'bill-date-unknown' });
         }
         continue;
       }
@@ -4672,7 +4672,7 @@
         });
       }
     }
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       // Paying account never erases household-obligation status. Only an
       // explicit householdObligation: false drops the bill from the schedule.
       // A bill that still needs a date is printed by calendarBillSections;
@@ -18479,7 +18479,7 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 
