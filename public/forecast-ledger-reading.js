@@ -267,7 +267,7 @@
       const description = descriptionOf(tx);
       // The same money qualification as a pending leg, the card publication's own.
       const cents = cardMoneyCents(tx);
-      if (!account || cents === null || cents <= 0 || !isFinite(at) || !description || fuel(tx)) continue;
+      if (!account || cents === null || cents <= 0 || !isFinite(at) || fuel(tx)) continue;
       posted.push({ id: String(tx.id), account: String(account), cents, at, date: tx.date, description });
     }
     // Every candidate on both sides, before any pairing: a hold or a posted charge with more than one candidate is in
@@ -276,11 +276,15 @@
     for (const hold of charges) {
       if (legs.has(hold.id) || fuel(hold.tx)) continue;
       const description = descriptionOf(hold.tx);
-      if (!description) continue;
+      // The observer's own resolved pair (supersededByPostedId), carried because it redacts the held row's bank
+      // description. It is that same rule's result, re-checked here only on what the packet shows (that posted row,
+      // the same account, the exactly equal amount, the window), never found by another match.
+      const carried = typeof hold.tx.supersededByPostedId === 'string' ? hold.tx.supersededByPostedId : '';
+      if (!description && !carried) continue;
       for (const post of posted) {
         const days = post.at - hold.at;
-        if (post.account !== hold.account || post.description !== description || post.cents !== hold.cents
-          || days < 0 || days > HOLD_CHARGE_WINDOW_DAYS) continue;
+        if (post.account !== hold.account || post.cents !== hold.cents || days < 0 || days > HOLD_CHARGE_WINDOW_DAYS) continue;
+        if (!(description && post.description === description) && !(carried && post.id === carried)) continue;
         candidates.push({ hold, post });
       }
     }
