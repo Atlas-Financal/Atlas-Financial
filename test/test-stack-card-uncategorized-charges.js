@@ -105,6 +105,18 @@ function assertZeroRemainderWithPaidMinimum({ summary, line, waterfall }) {
   assert.match(waterfall, /Left <span[^>]*>\$0<\/span>/);
 }
 
+// One published stillToPayBack feeds the stack's sheet and the dropdown: an unknown amount is a dash in both, never $0.
+function assertUnknownStillOwing({ line, sheet, summary, waterfall }) {
+  assert.equal(line.stillToPayBack.amount, null);
+  assert.match(sheet, /Repayment coverage<\/dt><dd[^>]*>Not yet known/, 'the stack sheet says the amount still owing is not known');
+  const row = summary.creditBreakdown.rows.find(r => r.debtId === cardId);
+  if (row) assert.equal(row.amount, null, 'the dropdown row reads the same unknown amount');
+  if (waterfall) {
+    assert.match(waterfall, /Left .*aria-label="not available"/, 'the dropdown shows a dash');
+    assert.doesNotMatch(waterfall, /Left <span[^>]*>\$0/,'the dropdown never shows $0');
+  }
+}
+
 function assertCharge({ summary, line, sheet, tile }, inOther = true, held = false) {
   assert.match(sheet, /<dt>New charges<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the card sheet shows both charges');
   assert.match(tile, /class="stack-credit-of"> \/ \$117<\/i>/, 'the card row shows the full target');
@@ -133,14 +145,14 @@ function assertCharge({ summary, line, sheet, tile }, inOther = true, held = fal
   } else assert.equal(summary.surplus.amount, 813, 'invented income $1,000 less the $150 grocery hold and one $37 charge');
 }
 
-function withOldChargeWithhold() {
+function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', 'if (false) {']) {
   const read = file => fs.readFileSync(path.join(__dirname, '..', 'public', file), 'utf8');
   const context = vm.createContext({ console });
   context.window = context;
   vm.runInContext(read('display-name.js'), context);
   const source = read('forecast-card-period.js');
-  const mutant = source.replace('if (row.chargeCategoryUnconfirmed) {', 'if (false) {');
-  assert.notEqual(mutant, source, 'the mutant removes estimated charges from Spent');
+  const mutant = source.replace(swap[0], swap[1]);
+  assert.notEqual(mutant, source, 'the mutant changes the card publication');
   vm.runInContext(mutant, context);
   runForecastSource(read('forecast.js'), context);
   return context.Forecast;
@@ -238,6 +250,7 @@ function withOldChargeWithhold() {
   assertUnknownRepayment(nearlyCovered);
   assertPaidMinimum(nearlyCovered, 117, 117);
   assertUnknownRemainderWithPaidMinimum(nearlyCovered);
+  assertUnknownStillOwing(nearlyCovered);
 
   const belowMinimum = await render([candidate('Transfer')], { paymentAmount: 12 });
   assertPublishedRemainder(belowMinimum, 13, 13);
@@ -263,7 +276,10 @@ function withOldChargeWithhold() {
   assert.equal(noFutureMinimum.line.target.amount, 0);
   assert.ok(noFutureMinimum.line.minimum.reasons.includes('no-minimum-due-in-period'));
   assertChargesWithheld(noFutureMinimum);
-  assert.equal(noFutureMinimum.line.stillToPayBack.amount, 0);
+  // The target is only a lower bound of $0 (the stack prints a dash), so the amount still owing is unknown: no $0, no trust tag.
+  assert.equal(noFutureMinimum.line.stillToPayBack.amount, null);
+  assert.equal(noFutureMinimum.line.stillToPayBack.trust, 'unavailable');
+  assertUnknownStillOwing(noFutureMinimum);
   assert.equal(noFutureMinimum.waterfall, undefined, 'the dropdown omits cards with no scheduled amount');
   assert.doesNotMatch(noFutureMinimum.tile, /stack-credit-tick is-on/);
 
@@ -276,6 +292,19 @@ function withOldChargeWithhold() {
   assertPublishedRemainder(futureMinimum, 32, 32);
   assert.doesNotMatch(futureMinimum.waterfall, /Minimum paid/);
   assert.doesNotMatch(futureMinimum.tile, /stack-credit-tick is-on/);
+
+  // Mutant: publish a $0 estimated remainder for the unknown-amount card. The dash assertions must fail.
+  const falseZero = await render([], { periodStart, Forecast: withOldChargeWithhold(['const unknownZeroTarget = chargesUnavailable && targetCents === 0;', 'const unknownZeroTarget = false;']) });
+  assert.equal(falseZero.line.stillToPayBack.amount, 0, 'the mutant publishes the false $0');
+  assert.throws(() => assertUnknownStillOwing(falseZero));
+  const falseZeroDropdown = await render([candidate('Transfer')], { paymentAmount: 116.60, editObservation: useOverLimitCard,
+    Forecast: withOldChargeWithhold([
+      `? { amount: null, trust: 'unavailable', reasons: coverageReasons }
+        : { amount: remainderCents`,
+      `? { amount: 0, trust: 'estimated', reasons: [] }
+        : { amount: remainderCents`]) });
+  assert.equal(falseZeroDropdown.line.stillToPayBack.amount, 0);
+  assert.throws(() => assertUnknownStillOwing(falseZeroDropdown));
 
   const mutant = await render([candidate(null)], { Forecast: withOldChargeWithhold() });
   assert.throws(() => assertCharge(mutant), /the card sheet shows both charges/);

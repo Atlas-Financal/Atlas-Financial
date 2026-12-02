@@ -48,9 +48,7 @@ const snapshots = {
     // Re-pinned for #1837: a whole-document diff against main 08daba2d shows only six coverage reasons lists (stillToPayBack and
     // targetCovered on over-limit cards with unproven payments) gaining over-limit-payments-unproven; no amount, value or trust moved.
     // Removing that one reason from those lists reproduces the previous digest exactly. The data publication is unchanged.
-    // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
-    // data is unchanged.
-    forecast: '28b31810909d8310b08c681a0b9e07260263d530e3f1e1bf18cf3d0e5eb87f13',
+    forecast: '8c68edd817a3da22de54b639871cf3f55d68ac3f52e2b6499d7e721582b14449',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -78,9 +76,7 @@ const snapshots = {
     // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
     // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
     // digest exactly; lookback views and the data publication are unchanged.
-    // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
-    // data is unchanged.
-    forecast: 'c6c140061607db27a6cd2e22666e10acbb60cad65672aedc603829753df7d7bd',
+    forecast: '3637482240bdd1e334ec5c9763f977fc31c13ca1db9852e44661842560609ec4',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -108,9 +104,7 @@ const snapshots = {
     // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
     // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
     // digest exactly; lookback views and the data publication are unchanged.
-    // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
-    // data is unchanged.
-    forecast: '15ec7a74a7dd2dd2cc7773ff67601caef61f2d5f336e5201df0b306b82e717b7',
+    forecast: '54fff86619f8c3a277ba73cc3000a63da0945beaac3bf9bb2e7465778bc82450',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

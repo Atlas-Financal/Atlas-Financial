@@ -1103,7 +1103,10 @@
       // discharge a statement minimum a second time. Both requirements are on one card.
       const remainderCents = targetCents === null || towardCents === null || issuerUnknown ? null
         : Math.max(0, targetCents - towardCents, cents(issuerRemaining) || 0);
-      const remainderUnavailable = remainderCents === null || ((chargesUnavailable || overLimitUnknown) && remainderCents > 0 && remainderCents < 50);
+      // A $0 target published only because new charges are unknown (the Credit stack prints a dash for it) has no knowable
+      // remainder: it is withheld, never a $0 tagged estimated. Dropdown and stack read this one figure.
+      const unknownZeroTarget = chargesUnavailable && targetCents === 0;
+      const remainderUnavailable = remainderCents === null || unknownZeroTarget || ((chargesUnavailable || overLimitUnknown) && remainderCents > 0 && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
         .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitReasons))];
       const stillToPayBack = remainderUnavailable
