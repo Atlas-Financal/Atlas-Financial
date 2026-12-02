@@ -286,48 +286,21 @@ console.log('10. The Mortgage line opens the mortgage sheet (owner, Dale, 2026-1
   JSON.stringify({ published: view && view.stackSummary.bills.mortgage, row: mort && [mort.id, mort.date, mort.amount] }));
 }
 
-console.log('9. The minimum\'s due date beside each Credit card name (Dale, 2026-11-21)');
+console.log('9. No date beside any Credit card name (owner, Dale, 2026-12-02; supersedes the 2026-11-21 minimum due date)');
 {
-  // Forecast's own marks on the view's bill rows, invented: one dated occurrence for mbna, two for triangle, an undated
-  // one for a third card, a malformed date for a fourth, and a row not marked a card minimum.
+  // Forecast's own marks on the view's bill rows, invented: dated occurrences exist for the cards, and none of them prints.
   const mark = (id, debt, date) => ({ id, date, label: id, amount: 10, stackBillPart: 'cardMinimum', stackBillDebtId: debt });
   const view = fullView({
     bills: [mark('a', 'mbna', '2026-10-12'), mark('t1', 'triangle', '2026-10-03'), mark('t2', 'triangle', '2026-10-17'),
       mark('u', 'undated', null), mark('m', 'bad', '10/05/2026'), { ...mark('o', 'other', '2026-10-09'), stackBillPart: 'other' }],
   });
-  view.stackSummary.bills.cardMinimums = [{ debtId: 'mbna', amount: 25 }, { debtId: 'triangle', amount: 10 }, { debtId: 'undated', amount: 5 }, { debtId: 'bad', amount: 5 }, { debtId: 'other', amount: 5 }];
-  const dues = src => {
-    const html = W.html(ctxOf([src]), { creditOpen: true });
-    return [...html.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => (/class="wf-due">([^<]*)</.exec(m[1]) || [])[1] || null);
-  };
-  ok(JSON.stringify(dues(view)) === JSON.stringify(['Oct 12', null, null, null, null]),
-    'a date prints only on the card with exactly one dated occurrence; two occurrences, an undated row, a malformed date and an unmarked row print none', JSON.stringify(dues(view)));
-  ok(/<b>Invented card A<\/b><span class="wf-due">Oct 12<\/span>/.test(W.html(ctxOf([view]), { creditOpen: true })), 'the date sits right beside the card name');
-  // A shape-valid date that is not a calendar day (month 13, Feb 30, day 00) shows nothing and never breaks the render.
-  for (const bad of ['2026-13-05', '2026-02-30', '2026-10-00', '2026-04-31', '2026-00-10']) {
-    const badView = fullView({ bills: [mark('a', 'mbna', bad)] });
-    badView.stackSummary.bills.cardMinimums = [{ debtId: 'mbna', amount: 25 }];
-    let out = null, threw = null;
-    try { out = dues(badView); } catch (e) { threw = e.message; }
-    ok(threw === null && out.length === 1 && out[0] === null, `a calendar-invalid date (${bad}) prints no date and does not throw`, threw || JSON.stringify(out));
-  }
-  const leap = fullView({ bills: [mark('a', 'mbna', '2028-02-29')] });
-  leap.stackSummary.bills.cardMinimums = [{ debtId: 'mbna', amount: 25 }];
-  ok(dues(leap)[0] === 'Feb 29', 'a real leap day still prints', String(dues(leap)[0]));
-  ok(dues({ ...view, bills: undefined }).every(d => d === null), 'no bill rows (the split withheld): no date, never a guess');
-  ok(/\.wf-card \.wf-due \{[^}]*color: var\(--stack-on2\)/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-waterfall.css'), 'utf8')), 'the date is the muted ink, small');
-  // Mutant: reading the first row whatever the count prints a guessed date for the two-occurrence card.
-  const src = fs.readFileSync(FILE, 'utf8');
-  const mutated = src.replace('rows.length === 1 ?', 'rows.length >= 1 ?');
-  ok(mutated !== src, 'the mutation applies');
-  const Module = require('node:module');
-  const mm = new Module(FILE);
-  mm.filename = FILE;
-  mm.paths = Module._nodeModulePaths(path.dirname(FILE));
-  mm._compile(mutated, FILE);
-  const mutantDues = [...mm.exports.html(ctxOf([view]), { creditOpen: true }).matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)]
-    .map(x => (/class="wf-due">([^<]*)</.exec(x[1]) || [])[1] || null);
-  ok(mutantDues[1] === 'Oct 3', 'mutant: dropping the exactly-one rule prints a guessed date for the two-occurrence card and is caught', JSON.stringify(mutantDues));
+  view.stackSummary.bills.cardMinimums = [{ debtId: 'mbna', amount: 25 }, { debtId: 'triangle', amount: 10 }, { debtId: 'undated', amount: 5 }];
+  const html = W.html(ctxOf([view]), { creditOpen: true });
+  const cardRows = [...html.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+  ok(cardRows.length === 3 && !cardRows.some(row => /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d/.test(row)) && !/wf-due/.test(html),
+    'a card with exactly one dated minimum prints no date; neither does any other card row', cardRows.join('|'));
+  ok(!/\.wf-due|wf-caption|wf-check|wf-card-detail/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-waterfall.css'), 'utf8')),
+    'the date, caption, check and detail styles are gone');
 }
 
 console.log('11. A real Forecast recommendation whose operating plan is unavailable (C1 S4 B2)');

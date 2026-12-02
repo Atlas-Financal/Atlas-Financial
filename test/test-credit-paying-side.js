@@ -87,7 +87,8 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa') {
   assert.equal(credit.totals.minimumsCoveredCount, Number(covered));
   const row = page.card.split('<li>').find(item => item.includes('data-stack-sheet="card:' + cardId + '"'))?.split('</li>')[0];
   assert.ok(row, 'the selected card appears on the rendered Credit page');
-  assert.equal(row.includes('aria-label="Minimum covered'), covered);
+  // The row prints no check (owner, Dale, 2026-12-02); the published coverage was asserted on the line above.
+  assert.equal(/Minimum covered|stack-credit-tick/.test(row), false);
   const paid = row.match(/<span class="stack-credit-x[^"]*"[^>]*>([^<]+)<\/span>/)?.[1];
   assert.ok(paid === '$' + amount || paid === '+$' + amount, 'the row prints its own Paid back');
   const head = page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)?.[1];
@@ -203,14 +204,19 @@ function waterfallCardRow(html, id) {
   return row;
 }
 
+// A dropdown row is the card's name and "paid / total" only (owner, Dale, 2026-12-02): the text after the name.
+function cardFigure(html, id) {
+  return plain(waterfallCardRow(html, id).split('</b></span>')[1] || '');
+}
+
 function assertTransferRepayment(page) {
   checkPayment(page, 43, 'calculated');
   assert.equal(page.credit.unconfirmedPayments.length, 0);
   const due = page.credit.lines.find(line => line.minimum.amount === 20);
   assert.equal(due.stillToPayBack.amount, 0);
   const html = page.openWaterfall();
-  assert.match(html, /Paid back \/ Target/);
-  assert.match(waterfallCardRow(html, due.id), /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$0<\/span>/);
+  assert.doesNotMatch(html, /Paid back \/ Target|Left|Minimum/);
+  assert.equal(cardFigure(html, due.id), '$43 / $20');
 }
 
 test('the Credit dropdown keeps the amount paid and the minimum when charges are unavailable (#1873)', async () => {
@@ -222,17 +228,15 @@ test('the Credit dropdown keeps the amount paid and the minimum when charges are
   assert.ok(line.target.reasons.includes('new-charges-unavailable'));
   const row = waterfallCardRow(page.openWaterfall(), line.id);
   assert.match(plain(row), /\$20\s*\/\s*\$20/);
-  assert.match(plain(row), /Minimum\s+\$20/);
-  assert.match(plain(row), /Left\s+\$0/);
-  assert.doesNotMatch(plain(row), /≥/);
-  assert.match(row, /aria-label="Minimum paid"/);
+  assert.doesNotMatch(plain(row), /Minimum|Left|≥/);
+  assert.doesNotMatch(row, /aria-label="Minimum paid"|wf-check/);
   assert.doesNotMatch(row, /Not yet known/);
   const partial = await render(FIRST, [payment(EXACT, { amount: 5 })], packet => {
     packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   });
   const partialRow = plain(waterfallCardRow(partial.openWaterfall(), line.id));
   assert.match(partialRow, /\$5 \/ \$20/);
-  assert.match(partialRow, /Left \$15/);
+  assert.doesNotMatch(partialRow, /Left|Minimum/);
   assert.doesNotMatch(partialRow, /≥/);
 });
 
@@ -249,8 +253,7 @@ test('a household transfer pair leaves the Credit head and waterfall at the note
   };
   const page = await render(FIRST, [payment(EXACT), internalDebit, internalCredit, purchase]);
   assertTransferRepayment(page);
-  assert.match(waterfallCardRow(page.openWaterfall(), purchase.atlasAccountId),
-    /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$71<\/span>/);
+  assert.equal(cardFigure(page.openWaterfall(), purchase.atlasAccountId), '$0 / $71');
 });
 
 test('an unpaired transfer and an unnoted card transfer stay unassigned', async () => {
@@ -582,9 +585,8 @@ test('an unidentified reversal withholds the due card checks, coverage bar and r
   assert.match(plain(sheet), /Minimum \$20\b/);
   assert.doesNotMatch(sheet, /✓|stack-credit-x is-good/);
   const remaining = page.waterfall.match(/<li[^>]*data-debt-id="travelvisa"[^>]*>[\s\S]*?<\/li>/)[0];
-  assert.match(remaining, /data-unpublished="true"/);
-  assert.match(remaining, /aria-label="not available"/);
-  assert.doesNotMatch(remaining, /aria-label="Minimum paid/);
+  // The withheld remainder is no longer printed at all; the row is the name and paid / total only.
+  assert.doesNotMatch(remaining, /Left|Minimum|aria-label="Minimum paid|wf-check/);
 });
 
 test('a differently sized unidentified return withholds progress only where the spend card has a positive target', async () => {
@@ -816,11 +818,9 @@ function assertHandDerivedProgress(page) {
   assert.equal(cashback.targetCovered.value, false);
   // OD-052: the head is Σ Paid back (43 + 0) over Σ target (20 + 71), by hand.
   assert.equal(plain(page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1]), '$43 / $91');
-  assert.match(creditLineHtml(page, 'travelvisa'), /stack-credit-tick is-on/);
-  assert.match(waterfallCardRow(page.openWaterfall(), 'travelvisa'),
-    /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$0<\/span>/);
-  assert.match(waterfallCardRow(page.openWaterfall(), 'cashback'),
-    /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$71<\/span>/);
+  assert.equal(travel.minimumCovered.value, true);
+  assert.equal(cardFigure(page.openWaterfall(), 'travelvisa'), '$43 / $20');
+  assert.equal(cardFigure(page.openWaterfall(), 'cashback'), '$0 / $71');
   const breakdown = JSON.parse(JSON.stringify(publishedCredit(page).breakdown));
   // The two cards with a known remainder, then each other card whose target the stack prints as a dash: a dash row, no $0.
   assert.deepEqual(breakdown.filter(row => row.amount !== null), [
@@ -850,8 +850,7 @@ function assertReversalWithheld(page) {
   assert.doesNotMatch(creditLineHtml(page, 'cashback'), /stack-credit-tick is-on/);
   for (const id of ['travelvisa', 'cashback']) {
     const row = waterfallCardRow(page.openWaterfall(), id);
-    assert.match(row, /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount" data-unpublished="true"><\/span>/);
-    assert.match(row, /—/);
+    assert.doesNotMatch(row, /Left|Minimum|wf-check/);
   }
   const breakdown = publishedCredit(page).breakdown;
   assert.equal(breakdown.find(row => row.debtId === 'travelvisa').amount, null);
@@ -1018,7 +1017,7 @@ test('a mutant that ignores card identity no longer withholds a flagged card rev
       'MUTANT: ignoring card identity lets a flagged card reversal publish progress');
     assert.equal(page.credit.totals.minimumsPaid.amount, 43);
     assert.equal(page.credit.lines.find(line => line.id === 'travelvisa').stillToPayBack.amount, 0);
-    assert.match(creditLineHtml(page, 'travelvisa'), /stack-credit-tick is-on/);
+    assert.equal(page.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.value, true);
   } finally {
     fs.readFileSync = read;
   }

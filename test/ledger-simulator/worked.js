@@ -45,8 +45,8 @@ async function creditReadingDateControl() {
   assert.doesNotMatch(current.row('travelvisa'), /data-stack-credit-as-of/);
   assert.equal(stale.line.balance.asOf, '2026-10-11');
   assert.equal(stale.line.balance.trust, 'estimated');
-  const oct11 = /<time datetime="2026-10-11" data-stack-credit-as-of>as of Oct\.? 11<\/time>/;
-  assert.match(stale.row('travelvisa'), oct11);
+  // The Credit row prints no reading date (owner, Dale, 2026-12-02); the stale stock is still published, with its date, by Forecast.
+  assert.doesNotMatch(stale.row('travelvisa'), /data-stack-credit-as-of|\bas of\b/i);
   assert.doesNotMatch(stale.row('cashback'), /data-stack-credit-as-of/, 'the current sibling has no stale date');
   for (const figure of ['paidBack', 'spent', 'target', 'deduction']) {
     assert.equal(stale.line[figure].amount, current.line[figure].amount, figure);
@@ -73,7 +73,8 @@ async function creditReadingDateControl() {
   assert.equal(held.line.activityObservedAt, checkedAt);
   assert.equal(held.line.balance.asOf, '2026-10-10');
   assert.equal(held.line.spent.trust, 'estimated');
-  assert.match(held.row('travelvisa'), oct11);
+  // The row prints no reading date (owner, Dale, 2026-12-02); the retained activity instant above is still published.
+  assert.doesNotMatch(held.row('travelvisa'), /data-stack-credit-as-of|as of/i);
 }
 
 function bankDescribedTopup(seed, name, day) {

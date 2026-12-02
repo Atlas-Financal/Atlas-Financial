@@ -131,8 +131,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       ok(!(await page.$('.stack-credit-x.is-bad')), 'no red net on any row: a card behind reads its paid back, plain');
       const green = await page.$eval('.stack-credit-x.is-good', el => getComputedStyle(el).color);
       ok(green === 'rgb(15, 122, 67)', 'a card paid back to its target is green', green);
-      const tick = await page.$eval('.stack-credit-tick.is-on', el => ({ bg: getComputedStyle(el).backgroundColor, w: el.getBoundingClientRect().width }));
-      ok(tick.w === 24 && tick.bg !== 'rgba(0, 0, 0, 0)', 'the covered ✓ is a filled 24px circle', JSON.stringify(tick));
+      ok(!(await page.$('.stack-credit-tick')) && !(await page.$('.stack-credit-name small')), 'a row prints no check mark, balance snapshot or second line (owner, Dale, 2026-12-02)');
     } else ok(rows.length === 6, 'six lines', String(rows.length));
     // Row layout (the shell's bare button reset must not zero a row's divider or padding), and the text keeps its lines at the
     // design's card width (a 414px viewport gives the 358px card the mock uses; the page gutter itself is DISPLAY's).
@@ -177,10 +176,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
         'no red; a card paid back to its target is green');
       const plain = await fp.$$eval('.stack-credit-fig', els => els.map(el => { const x = el.querySelector('.stack-credit-x'); return (x.classList.contains('is-good') ? 'is-good' : x.classList.contains('is-bad') ? 'is-bad' : 'plain'); }));
       ok(JSON.stringify(plain) === JSON.stringify(['is-good', 'plain', 'plain', 'plain', 'plain']), 'only the card paid back to its target is coloured', plain.join());
-      const ticks = await fp.$$eval('.stack-credit-tick', els => els.map(el => el.classList.contains('is-on')));
-      ok(JSON.stringify(ticks) === JSON.stringify([true, false, false, false, false]), 'only the covered card has the filled ✓', ticks.join());
-      const tick = await fp.$eval('.stack-credit-tick.is-on', el => ({ bg: getComputedStyle(el).backgroundColor, w: el.getBoundingClientRect().width }));
-      ok(tick.w === 24 && tick.bg !== 'rgba(0, 0, 0, 0)', 'the covered ✓ is a filled 24px circle', JSON.stringify(tick));
+      ok(!(await fp.$('.stack-credit-tick')) && !(await fp.$('.stack-credit-name small')), 'no row prints a check mark, balance snapshot or second line (owner, Dale, 2026-12-02)');
       const mutedOf = await fp.$eval('.stack-credit-of', el => getComputedStyle(el).fontWeight);
       ok(mutedOf === '500', 'the "/ min" is the lighter weight');
       await fp.click('[data-stack-sheet="card:travelvisa"]');

@@ -138,45 +138,8 @@
   // An unpublished amount the row still names: a dash, never $0, read by a screen reader as "not available".
   const DASH = '<span class="wf-dash" role="img" aria-label="not available">\u2014</span>';
 
-  // A paid minimum's check (owner, Dale, 2026-11-20: "once that minimum is paid I want a check mark"). Read only
-  // from Forecast's published coverage for that card, the Credit block's one reading (StackCredit.line, joined by
-  // debt id, never by name): a check exactly when minimumCovered.value is true, drawn soft when its trust is
-  // estimated. None for false or 'unknown', none in a projected or future period, none when no coverage is published
-  // (the HELOC's cash minimum included), never guessed.
-  const CHECK_TRUST = new Set(['calculated', 'verified', 'estimated']);
-  function creditLine(ctx, debtId) {
-    const credit = typeof globalThis !== 'undefined' ? globalThis.StackCredit : null;
-    return credit && typeof credit.line === 'function' && debtId != null ? credit.line(ctx, debtId) : null;
-  }
-  function minimumCheck(view, line) {
-    const blocks = typeof globalThis !== 'undefined' ? globalThis.StackBlocks : null;
-    // A projected period is read through the shell's one rule (isEstimated with no trust word: projected only).
-    const projected = !blocks || typeof blocks.isEstimated !== 'function' || blocks.isEstimated(null, view);
-    if (!view || view.timelineRole === 'future' || projected) return '';
-    const covered = line && line.minimumCovered;
-    // Only a coverage Forecast vouches for (lead ruling, 2026-11-20, on REVIEWER 2's 7047727410): calculated or verified
-    // draws a plain check, estimated a soft one; an unavailable, unknown or missing trust draws none.
-    if (!covered || covered.value !== true || !CHECK_TRUST.has(covered.trust)) return '';
-    const soft = typeof blocks.estClass === 'function' ? blocks.estClass(covered.trust, view) : '';
-    // Named the same whichever its trust: no trust or estimate wording on the page (#1914).
-    return `<span class="wf-check${soft}" role="img" aria-label="Minimum paid">\u2713</span>`;
-  }
-
-  // A card's minimum due date (Dale, 2026-11-21): the date of the one minimum occurrence Forecast counted for that card in this
-  // period, read from the rows it marked (stackBillPart 'cardMinimum', stackBillDebtId). A carry uses its original
-  // scheduled date; its walk date stays unchanged. Exactly one dated row, else nothing:
-  // a card with several occurrences, or an undated or malformed one, shows no date rather than a guess.
+  // The short month-and-day format the surplus rows use for their dates (the card rows print no date).
   const dueFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-  function dueLabel(view, debtId) {
-    const rows = (Array.isArray(view.bills) ? view.bills : []).filter(r => r && r.stackBillPart === 'cardMinimum' && String(r.stackBillDebtId) === String(debtId));
-    const iso = rows.length === 1 ? (rows[0].carriedRemainder ? rows[0].carriedRemainder.scheduledDate : rows[0].date) : null;
-    if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
-    // A real calendar day only: month 13 or Feb 30 shows nothing (never a throw that would blank the waterfall, never a
-    // rolled-over date). The round trip catches what a shape check cannot.
-    const when = new Date(iso + 'T12:00:00Z');
-    if (Number.isNaN(when.getTime()) || when.toISOString().slice(0, 10) !== iso) return '';
-    try { return dueFormat.format(when); } catch (error) { return ''; }
-  }
 
   // The minimums due in the selected pay period, exactly Forecast's cardMinimums: a card with no minimum due in the
   // period has no row (owner, Dale, 2026-11-20).
@@ -194,9 +157,8 @@
       const cell = card && isAmount(card.amount)
         ? `<span class="n${est(view, 'stackSummary.bills.trust')}" data-source="${source}">${escape(repaymentMoney(card.amount))}</span>`
         : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
-      const due = card ? dueLabel(view, card.debtId) : '';
-      return `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b>${due ? `<span class="wf-due">${escape(due)}</span>` : ''}</span>`
-        + `<span class="wf-amt">${cell}${minimumCheck(view, creditLine(ctx, card && card.debtId))}</span></li>`;
+      return `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b></span>`
+        + `<span class="wf-amt">${cell}</span></li>`;
     }).join('');
   }
 
@@ -209,7 +171,6 @@
     && target.reasons.includes('new-charges-unavailable');
 
   // Each figure can be known independently, read directly from the Credit stack's published values.
-  const CREDIT_CAPTION = 'Paid back / Target';
   function targetRows(ctx, view, breakdownRows, lines) {
     const rows = [...breakdownRows];
     for (const line of lines) {
@@ -217,8 +178,9 @@
         && !rows.some(row => row?.debtId === line.id))
         rows.push({ debtId: line.id });
     }
-    const cards = rows.map((row, i) => {
-      const due = row ? dueLabel(view, row.debtId) : '';
+    // Each row is the card's name and "paid / total" and nothing else (owner, Dale, 2026-12-02: no descriptors, no header
+    // label, no Minimum, no Left, no check, no date). A card with no published line has no paid or total to print: two dashes.
+    return rows.map(row => {
       const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
       const line = lines[lineIndex];
       let figure;
@@ -227,21 +189,13 @@
         const cell = field => cardCell(view,
           field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
           `${path}.${field}.amount`, `${path}.${field}.trust`, field === 'paidBack' ? money : repaymentMoney);
-        const minimum = isAmount(line.minimum?.amount) ? `<span>Minimum ${cell('minimum')}${minimumCheck(view, line)}</span>` : '';
-        const remainderPath = `stackSummary.creditBreakdown.rows.${i}`;
-        const left = i < breakdownRows.length
-          ? cardCell(view, row.amount, `${remainderPath}.amount`, `${remainderPath}.trust`) : cell('stillToPayBack');
-        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`
-          + `<small class="wf-card-detail">${minimum}<span>Left ${left}</span></small>`;
+        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
       } else {
-        const path = `stackSummary.creditBreakdown.rows.${i}`;
-        figure = `<small>Left ${cardCell(view, row?.amount, `${path}.amount`, `${path}.trust`)}</small>`;
+        figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
       }
-      return `<li class="wf-card" data-row="card" data-debt-id="${escape(row && row.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, row && row.debtId))}</b>${due ? `<span class="wf-due">${escape(due)}</span>` : ''}</span>`
+      return `<li class="wf-card" data-row="card" data-debt-id="${escape(row && row.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`
         + `<span class="wf-amt wf-card-figures">${figure}</span></li>`;
     }).join('');
-    const caption = cards ? `<li class="wf-card wf-caption" data-row="paid-caption"><span class="wf-name">${CREDIT_CAPTION}</span></li>` : '';
-    return caption + cards;
   }
 
   // The published repayment sits beside the Credit deduction that the surplus subtracts.

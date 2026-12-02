@@ -118,7 +118,7 @@ console.log('2. waterfall, an actual period with mixed trust');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('actual')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 18,
+  ok(estSources(html) === '' && allSources(html).split(',').length === 14,
     'Amanda, Total income, Budget and the Surplus (published estimated) draw like every other row', estSources(html));
 }
 
@@ -126,7 +126,7 @@ console.log('3. waterfall, a projected period');
 {
   const { fns } = load();
   const html = waterfall(fns, context(view('projected')));
-  ok(estSources(html) === '' && allSources(html).split(',').length === 18, 'no printed figure is drawn differently in a projected period', estSources(html));
+  ok(estSources(html) === '' && allSources(html).split(',').length === 14, 'no printed figure is drawn differently in a projected period', estSources(html));
 }
 
 console.log('4. credit card and its sheet (the design\'s "X / minimum"): estimated fields draw plain');
@@ -171,19 +171,19 @@ console.log('4b. the covered ✓ always shows when covered, drawn plain whatever
     return { row: el.innerHTML.split('<li>')[1], sheet: win.StackSheet.html(ctx, 'card:travelvisa') };
   };
   const firm = render(view('actual'), line('calculated', 'calculated'));
-  ok(/stack-credit-tick is-on" role="img" aria-label="Minimum covered"/.test(firm.row) && /<dd class="stack-n"><span class="">\$25<\/span> <span class="">✓<\/span><\/dd>/.test(firm.sheet),
-    'calculated paid and spent: the row tick is filled and the sheet\'s Minimum row has its ✓, plain');
+  ok(!/stack-credit-tick|Minimum covered/.test(firm.row) && /<dd class="stack-n"><span class="">\$25<\/span> <span class="">✓<\/span><\/dd>/.test(firm.sheet),
+    'calculated paid and spent: the row prints no tick and the sheet\'s Minimum row has its ✓, plain');
   for (const [label, r] of [['estimated paid', render(view('actual'), line('estimated', 'calculated'))],
     ['a projected period', render(view('projected'), line('calculated', 'calculated'))]]) {
-    ok(/stack-credit-tick is-on" role="img" aria-label="Minimum covered"/.test(r.row)
+    ok(!/stack-credit-tick|Minimum covered/.test(r.row)
       && /<span class="">✓<\/span>/.test(r.sheet) && /stack-credit-x is-good"[^>]*>\+\$400</.test(r.row),
-      `${label}: the tick and the ✓ still show (covered), plain, read as "Minimum covered"`);
+      `${label}: the row prints no tick, the sheet's ✓ still shows (covered), plain`);
     ok(!/estimated/i.test(r.row.replace(/<[^>]*>/g, ' ') + r.sheet.replace(/<[^>]*>/g, ' ')), `${label}: no word "estimated" is added`);
   }
   // An estimated spent: the figure X and the ✓ both draw plain.
   const spentSoft = render(view('actual'), line('calculated', 'estimated'));
-  ok(/stack-credit-tick is-on" role="img" aria-label="Minimum covered"/.test(spentSoft.row) && /stack-credit-x is-good"[^>]*>\+\$400</.test(spentSoft.row)
-    && /<span class="">✓<\/span>/.test(spentSoft.sheet), 'estimated spent: the figure and the ✓ draw plain');
+  ok(!/stack-credit-tick|Minimum covered/.test(spentSoft.row) && /stack-credit-x is-good"[^>]*>\+\$400</.test(spentSoft.row)
+    && /<span class="">✓<\/span>/.test(spentSoft.sheet), 'estimated spent: the figure and the sheet\'s ✓ draw plain');
 }
 
 console.log('4c. the sheet\'s minimum amount and its ✓ draw plain whatever their trust (Codex on #1475)');

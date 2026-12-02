@@ -43,12 +43,14 @@ async function proveIssuerCutoffCredit() {
     const control = cardButton(creditHtml, 'cashback');
     assert.match(card, /aria-label="Paid back [^"]*\$33"/);
     assert.match(control, /aria-label="Paid back [^"]*\$9"/);
-    assert.doesNotMatch(control, /aria-label="Minimum covered/);
+    assert.doesNotMatch(card + control, /aria-label="Minimum covered|stack-credit-tick/, 'the Credit rows print no check');
     const sheet = page.sandbox.StackSheet.html(ctx, 'card:travelvisa');
+    const covered = html => /<dt>Minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(html);
+    assert.equal(covered(page.sandbox.StackSheet.html(ctx, 'card:cashback')), false, 'the control card\'s sheet shows no check');
     assert.match(sheet, /<dt>Paid back<\/dt>.*?\$33/s);
-    marks.push(card.includes('aria-label="Minimum covered'));
+    marks.push(covered(sheet));
   }
-  assert.deepEqual(marks, [true, false, false], 'Credit checkmark follows the issuer cutoff');
+  assert.deepEqual(marks, [true, false, false], 'the card sheet\'s minimum check follows the issuer cutoff');
 }
 
 module.exports = { proveIssuerCutoffCredit };
