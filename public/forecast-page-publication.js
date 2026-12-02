@@ -6,10 +6,10 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
-    BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
+    addDays, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
     financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
+    householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -114,7 +114,16 @@
         && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
         && row.depositStatus === 'to-confirm' && row.actual == null);
       const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
-      const surplus = stackSurplus(view, bills);
+      const actual = paydayTransferSurplus(view, plan, asOf, opts);
+      if (actual) {
+        // A close is saved from these same published fields. Its projected formula
+        // cannot explain a posted transfer, even when the amounts happen to agree.
+        view.balanceAfterDeductions = view.afterHouseholdBudget = actual.amount;
+        view.balanceAfterDeductionsTrust = actual.trust;
+        view.paydayTransferDate = actual.asOf;
+        view.predictedEndingBalanceTerms = null;
+      }
+      const surplus = actual || stackSurplus(view, bills);
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
@@ -547,6 +556,26 @@
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
   }
   const STACK_SURPLUS_CARD_HOLD = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
+  function paydayTransferSurplus(view, plan, asOf, opts) {
+    if (!(view.timelineRole === 'past' || view.lookback === true)) return null;
+    const day = addDays(view.end, 1);
+    if (!day || day < '2026-09-01' || day > asOf) return null;
+    const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
+      terms: null, trust: 'calculated' });
+    const saved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
+      ? published(view.balanceAfterDeductions) : null;
+    if (saved && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(view.paydayTransferReadAt))) return saved;
+    const window = opts?.currentPeriodActuals?.transactionWindow;
+    if (!window || window.complete !== true || window.hasMore || window.truncated
+        || !(window.startDate <= day && day <= window.endDate)) return saved;
+    // Use the ledger's posted movement once. Its pairing already resolves card
+    // notes, directions, duplicate identities and conflicting counterparties.
+    const transfers = householdInternalMovements(plan, opts).filter(row => row.date === day
+      && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
+    if (!transfers.length) return saved;
+    const cents = transfers.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
+    return Number.isSafeInteger(cents) ? published(cents / 100) : null;
+  }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;

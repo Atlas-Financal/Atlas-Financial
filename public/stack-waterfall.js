@@ -273,6 +273,12 @@
     // A label chosen by the published sign; no figure is derived from it.
     const deficit = amount !== null && amount < 0;
     const word = deficit ? 'Deficit after deductions' : 'Surplus after deductions';
+    if (amount !== null && surplus.basis === 'posted-payday-transfer') {
+      const date = dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z'));
+      return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start)}">
+  <div class="wf-slab" data-row="surplus"><div class="sl">${word}</div>${amountCell(view, 'surplus', { sign: true })}
+  <span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred ${escape(date)}</span></div></section>`;
+    }
     const open = state.creditOpen === true;
     const cards = snapshot ? '' : creditRows(ctx, view);
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
