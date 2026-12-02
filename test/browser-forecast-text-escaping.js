@@ -35,7 +35,7 @@ const POLICY = { policy: 'true-surplus-highest-interest', provenance: 'owner-sta
 const worlds = {
   'debt policy': {
     data: () => { const d = H.hostile(); d.debts[0].structure = 'Revolving'; d.plan.nextDollar = POLICY; return d; },
-    reach: ['[data-payday-breakdown="Extra on focus debt"]', '#phases'],
+    reach: ['[data-payday-breakdown="Extra on focus debt"]'],
   },
   'plan unavailable': {
     data: () => { const d = H.hostile(); d.debts[0].structure = 'Revolving'; d.plan.nextDollar = POLICY;

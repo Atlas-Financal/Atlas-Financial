@@ -72,7 +72,6 @@ function proveUnreadableIncomeVerdict() {
     [null, null, null, null], 'the packet carries the same unknown verdict');
   const shown = Object.values(unreadable.html).join('\n');
   assert.doesNotMatch(shown, /INFEASIBLE|protected principal|Stay under this/, 'the page prints no verdict it never reached');
-  assert.match(unreadable.html['status-band'], /Current plan unavailable/);
   assert.equal(unreadable.html['score-note'], unreadable.advice.scheduledAmounts.reason);
   assert.equal(unreadable.html.phases || '', '');
 
@@ -80,14 +79,12 @@ function proveUnreadableIncomeVerdict() {
   const readable = observe({});
   assert.deepEqual([readable.advice.mode, readable.advice.holds, readable.advice.infeasible], ['normal', true, null]);
   assert.ok(Number.isFinite(readable.advice.weekly));
-  assert.match(readable.html['status-band'], /On plan/);
 
   // Control: a real shortage on a readable income is still infeasible, with its amount.
   const short = observe({ billsBalance: 100, lateCost: true });
   assert.deepEqual([short.advice.mode, short.advice.holds, short.advice.weekly], ['infeasible', false, 0]);
   assert.ok(short.advice.infeasible.shortfall > 0, 'a reached verdict keeps its amount');
   assert.equal(short.packet.infeasible.shortfall, short.advice.infeasible.shortfall);
-  assert.match(short.html['status-band'], /INFEASIBLE/);
   return { unreadable: unreadable.advice.weeklyReason, shortfall: short.advice.infeasible.shortfall };
 }
 

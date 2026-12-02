@@ -27,7 +27,7 @@ async function check(view, data) {
       await page.locator('[data-stack-credit-toggle]').click();
       await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
       receipt = await page.locator('.stack-sheet .is-pay:visible').filter({ hasText: '+$100' }).innerText();
-      assert.equal(receipt, 'Aug 18\nPayment - thank you\nCard-side receipt · Excluded from Paid back\n+$100');
+      assert.equal(receipt, 'Aug 18\nPayment - thank you\nCard-side receipt\n+$100');
     }
     assert.deepEqual(errors, []);
     return rows.filter(row => row.endsWith('$212.40') || row.endsWith('$96.15')).sort();

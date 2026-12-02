@@ -126,6 +126,26 @@ function unreceivedOverdueStackPayroll(view) {
     && row.depositStatus === 'to-confirm' && row.businessDaysLate >= 2 && row.actual == null);
 }
 
+function exactHistoricalStackActuals(view, totals) {
+  const proof = view.budgetProgress;
+  return proof?.source === 'Forecast.budgetPeriodProgress' && proof.start === view.start && proof.end === view.end
+    && Object.entries(totals).every(([part, expected]) => {
+      const actual = proof[part]?.actual;
+      return actual?.completeness === 'complete' && ['calculated', 'estimated'].includes(actual.trust)
+        && finite(actual.amount) && cents(actual.amount) === expected;
+    });
+}
+
+function historicalStackSurplusExpected(view, prior) {
+  if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || !prior?.terms) return prior;
+  const { income, bills, mortgage, credit, household, savingsItemSpending } = prior.terms;
+  if (exactHistoricalStackActuals(view, { income: cents(income), bills: cents(bills) + cents(mortgage) + cents(credit),
+    household: cents(household) })) return prior;
+  return { amount: null, terms: null, trust: 'unavailable', projected: prior.projected,
+    reason: 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.',
+    deductions: { credit, ...(savingsItemSpending > 0 ? { savingsItemSpending, savingsItemSpendingTrust: prior.trust } : {}) } };
+}
+
 // The basis a kept term needs (the publication's own known-terms test, restated): a finite period income, Household hold, bills
 // split and Balance After Deductions, a published terms record, a usable plan, and a nonnegative held-cash subtotal. A term
 // whose source is unavailable is never kept, so null cannot pass as a fabricated 0 (cents(null) equals cents(0)).
@@ -140,6 +160,27 @@ function cardHoldTermsSupported(view, bills) {
 function proveStackSurplus(view, surplus, bills) {
   assert.ok(surplus && typeof surplus === 'object', 'authorized addition: stackSummary.surplus is published');
   assert.equal(typeof surplus.projected, 'boolean', 'authorized addition: surplus.projected is a flag');
+  if (Object.hasOwn(surplus, 'deductions')) {
+    assert.ok((view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
+      && (surplus.amount === null || surplus.basis === 'last-recorded-snapshot') && surplus.terms === null,
+      'authorized addition: display deductions belong to an unproved historical surplus only');
+    const credit = view.stackSummary.creditBreakdown?.total
+      ?? bills.cardMinimums.reduce((sum, row) => sum + cents(row.amount), 0) / 100;
+    const item = view.predictedEndingBalanceTerms?.savingsItemSpending;
+    assert.deepEqual(surplus.deductions, { credit, ...(finite(item) && item > 0
+      ? { savingsItemSpending: item, savingsItemSpendingTrust: view.balanceAfterDeductionsTrust || 'calculated' } : {}) },
+    'authorized addition: only independently published Credit and Savings item deductions are carried');
+    assert.ok(!exactHistoricalStackActuals(view, { income: cents(view.incomeTotal),
+      bills: cents(bills.other) + cents(bills.mortgage) + cents(credit), household: cents(view.budgetHold) }),
+    'authorized addition: matching completed actuals keep their historical surplus');
+  }
+  if (surplus.basis === 'last-recorded-snapshot') {
+    assert.ok((view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose && finite(surplus.amount)
+      && surplus.terms === null && surplus.trust === 'estimated' && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf)
+      && typeof surplus.capturedAt === 'string',
+    'authorized addition: a recorded snapshot is a dated, estimated, formula-free surplus of an uncaptured completed period only');
+    return;
+  }
   if (surplus.amount === null) {
     if (surplus.terms && unreceivedOverdueStackPayroll(view)) {
       const deductions = surplus.terms;
@@ -211,13 +252,17 @@ function proveStackCredit(view, credit, breakdown, surplus) {
       const t = line.target.amount, w = line.paidBack.amount;
       assert.ok(line.stillToPayBack && line.targetCovered, 'authorized addition: each Credit line carries stillToPayBack and targetCovered');
       const chargesWithheld = line.id !== 'heloc' && t !== null && line.spent.amount === null;
+      const overLimitUnknown = line.target.reasons.includes('over-limit-unknown');
       const remainder = t === null || w === null ? null : Math.max(0, cents(t) - cents(w));
-      const displaysZero = chargesWithheld && remainder !== null && Math.round(remainder / 100) === 0;
-      if (remainder === null || displaysZero) {
-        assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side or a zero-displaying lower bound leaves Still to pay back unknown');
-        if (chargesWithheld) {
+      const subDollarLowerBound = (chargesWithheld || overLimitUnknown) && remainder !== null && remainder > 0 && remainder < 50;
+      // A $0 target published only because new charges are unknown is a lower bound of zero, not a known zero: nothing is knowably
+      // still owing, so Still to pay back is withheld (a dash), never a $0 (Dale, 2026-12-01: never a false zero).
+      const unknownZeroTarget = t === 0 && line.target.reasons.includes('new-charges-unavailable');
+      if (remainder === null || subDollarLowerBound || unknownZeroTarget) {
+        assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side, a lower-bound zero target or a positive sub-dollar lower-bound remainder leaves Still to pay back unknown');
+        if (subDollarLowerBound || unknownZeroTarget) {
           assert.equal(line.stillToPayBack.trust, 'unavailable', 'authorized addition: an unknown remainder has unavailable trust');
-          assert.ok(line.stillToPayBack.reasons.includes('new-charges-unavailable'), 'authorized addition: a withheld remainder names the missing charges');
+          assert.ok(line.stillToPayBack.reasons.includes(chargesWithheld || unknownZeroTarget ? 'new-charges-unavailable' : 'over-limit-unknown'), 'authorized addition: a withheld remainder names the missing charges');
         }
       } else {
         assert.equal(line.stillToPayBack.amount, remainder / 100, 'authorized addition: Still to pay back is target − paid back, floored at 0');
@@ -264,9 +309,15 @@ function proveStackCredit(view, credit, breakdown, surplus) {
   assert.deepEqual(Object.keys(breakdown).sort(), ['basis', 'rows', 'stillToPayBack', 'total', 'trust'], 'authorized addition: the Credit breakdown carries only its basis, card rows, their sum, total and trust');
   assert.ok(['targets', 'minimums'].includes(breakdown.basis), 'authorized addition: the Credit term is the targets\' deduction or the minimums');
   // OD-057: the Credit line's first figure is the sum of the rows the dropdown lists, withheld when any row is.
-  if (breakdown.rows.some(row => row.amount === null)) assert.ok(breakdown.stillToPayBack.amount === null && breakdown.stillToPayBack.trust === 'unavailable',
+  // A card the stack prints a dash for (a $0 target only because new charges are unknown) keeps a dash row, and is no part of the
+  // left figure (the head's cards are the open ones): its row is unpublished, never $0.
+  const dashCards = new Set((credit ? credit.lines : []).filter(line => line.target.amount === 0
+    && line.target.reasons.includes('new-charges-unavailable') && !line.target.reasons.includes('over-limit-unknown') && !line.target.reasons.includes('over-limit-payments-unproven')).map(line => line.id));
+  for (const row of breakdown.rows) if (dashCards.has(row.debtId)) assert.equal(row.amount, null, 'authorized addition: an unknown-target card\'s dropdown row is a dash, never $0');
+  const counted = breakdown.rows.filter(row => !dashCards.has(row.debtId));
+  if (counted.some(row => row.amount === null)) assert.ok(breakdown.stillToPayBack.amount === null && breakdown.stillToPayBack.trust === 'unavailable',
     'authorized addition: a withheld row withholds the Credit line\'s still to pay back');
-  else assert.equal(cents(breakdown.stillToPayBack.amount), breakdown.rows.reduce((sum, row) => sum + cents(row.amount), 0),
+  else assert.equal(cents(breakdown.stillToPayBack.amount), counted.reduce((sum, row) => sum + cents(row.amount), 0),
     'authorized addition: the Credit line\'s still to pay back is Σ the dropdown rows');
   // Display only (OD-033; desk ruling (1)): every row is checked against the per-line figures, never against the total, so
   // a catch-all offset (the targets minus the Credit term) fails here.
@@ -558,4 +609,5 @@ function authorizedTagKey(key, value) {
   return true;
 }
 
-module.exports = { withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll };
+module.exports = { withoutAuthorizedAdditions, withoutStackSummary, authorizedTagKey, unreceivedOverdueStackPayroll,
+  historicalStackSurplusExpected };

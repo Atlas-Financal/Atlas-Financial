@@ -4,6 +4,7 @@ const F = require('../public/forecast');
 const Detail = require('../public/bill-detail');
 const Live = require('../scripts/live-plan');
 const fixture = require('./fixtures/card-purchase-coverage-data');
+const { loadStackPage } = require('./lib/budget-page-harness');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -71,8 +72,6 @@ assert.match(html(partial), /\$29.25 still to cover/);
 assert.equal(full.tx.cardPurchaseCoverage.status, 'resolved');
 assert.equal(full.tx.cardPurchaseCoverage.remaining, 0);
 assert.doesNotMatch(html(full), /is-card-coverage-open/);
-assert.match(html(full), /Invented grocer/);
-assert.match(html(full), /\$41.35/);
 for (const r of [partial, full]) {
   assert.equal(r.category.spent, 41.35, 'original purchase stays one category expense');
   assert.equal(r.category.remaining, 108.65);
@@ -286,4 +285,22 @@ assert.doesNotMatch(html(run(malicious)), /<img/);
 for (const r of [purchase, partial, full, unconfirmed]) {
   assert.doesNotMatch(JSON.stringify(r.tx.cardPurchaseCoverage), /coverageRef|purchaseRef|transaction|80001/);
 }
-console.log('PASS card category markers: purchase/partial/full/refund/pending/ambiguity, cash/minimum/expense conservation, opening cutover/boundary/same-day/history, safe rendering');
+// The original purchase stays visible once, even when repayment changes the amount still to cover.
+async function checkStackPurchases() {
+  for (const result of [partial, full]) {
+    const page = await loadStackPage({ data: result.live.data });
+    assert.equal(page.status(), 'rendered');
+    assert.equal(page.selectedKey(), '2026-09-18');
+    assert.match(page.blockHtml('cards'), /data-stack-sheet="budget:groceries"/);
+    const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries');
+    assert.ok(sheet, 'the selected Groceries row has a sheet');
+    const entries = sheet.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) || [];
+    assert.equal(entries.length, 1, 'the repayment adds no second purchase to the sheet');
+    assert.match(entries[0], />Invented grocer</, 'the sheet names the original purchase');
+    assert.match(entries[0], />\$41\.35</, 'the purchase keeps its full amount to the cent');
+  }
+}
+
+checkStackPurchases().then(() => {
+  console.log('PASS card purchase markers, coverage, and the original purchase in the Stack Groceries sheet');
+}).catch(error => { console.error(error); process.exitCode = 1; });

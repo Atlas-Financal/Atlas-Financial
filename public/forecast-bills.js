@@ -6,7 +6,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastBills = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastBills({
-    billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
+    addDays, billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
     billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
     capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
     cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
@@ -18,6 +18,31 @@
     scheduledAmountUnknowns, scheduledInputState, settlementOpeningDate, spendingCycle,
     trustWeakenedConfidence, windowContainingDate,
 }) {
+  // An unreadable biweekly term must reach the undated-bill gate only on its own side of a cutover.
+  function* qualifiedBillTerms(bills, start, end, disabled) {
+    for (const bill of bills || []) {
+      const prior = bill?.timingBefore;
+      const badPrior = prior?.frequency === 'biweekly' && billNeedsDate(prior);
+      const badCurrent = bill?.frequency === 'biweekly' && billNeedsDate(bill);
+      if ((!badPrior && !badCurrent) || !savingsDate(prior?.from)
+          || scheduledInputState(bill, 'bill').wholeBillDateUnknown) {
+        yield bill;
+        continue;
+      }
+      if (disabled.has(bill.id)) continue;
+      const last = savingsDate(bill.lastDue) ? bill.lastDue : null;
+      if ((last && (last < start || last < bill.firstDue)) || (bill.firstDue && bill.firstDue > end)) continue;
+      if (start < prior.from && (!bill.firstDue || bill.firstDue < prior.from)) {
+        const lastDue = last && last < prior.from ? last : addDays(prior.from, -1);
+        yield { ...bill, frequency: prior.frequency, day: prior.day, month: prior.month, anchor: prior.anchor, lastDue };
+      }
+      if (end >= prior.from && (!last || last >= prior.from)) {
+        // A valid current term keeps its original cadence origin. Its own timingBefore already bounds expansion.
+        yield badCurrent ? { ...bill, firstDue: bill.firstDue > prior.from ? bill.firstDue : prior.from } : bill;
+      }
+    }
+  }
+
   // Bill occurrences whose only linked payment is still pending ("Payment pending"): the packet's marked rows. They are
   // linked evidence for classification and never settle an occurrence; the row builder shows them as pending, never Paid.
   function pendingBillKeys(opts) {
@@ -773,7 +798,8 @@
       // Its absence from the dated rows does not establish a zero total.
       const amountUnknown = billRowsAmountUnknown(rows) || window.role !== 'lookback'
         && unknownInputs.some(u => {
-          if (u.carrier !== 'bill' || !u.dateUnknown || u.from && u.from > window.end) return false;
+          if (u.carrier !== 'bill' || !u.dateUnknown) return false;
+          if (u.from && u.from > window.end || u.through && u.through < window.start) return false;
           const bill = (plan.bills || []).find(b => b && b.id === u.id);
           return bill && !disabledBills.has(bill.id) && !billOffPaydayWaterfall(bill, plan)
             && !isSavingsFundedPaydayBill(bill, plan);
@@ -844,6 +870,6 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   };
 });

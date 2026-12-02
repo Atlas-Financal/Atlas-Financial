@@ -309,7 +309,7 @@ const scenarios = [
       await H.withBudget(w, async p => {
         const bill = await stackBillVerdict(p, 'hydro', '2026-10-12', 90, '$90', 'none', false);
         assert.equal(bill.settlement, 'unverified', 'incomplete coverage leaves the overdue occurrence unresolved');
-        await stackBillTotals(p, null, 150, 150, '—');
+        await stackBillTotals(p, null, 150, 150, '— / $150');
         const card = await openStackCard(p, 'bills');
         assert.doesNotMatch(await card.innerText(), /not paid|missed|overdue/i);
       }, { view: 'stack' });

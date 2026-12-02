@@ -125,7 +125,7 @@ function recommend(plan, txs, extraOpts) {
 function checkStack(plan, transactions, amounts, estimatedRows) {
   return assertStackIncome({ payday: PAYDAY, plan, debts, actuals: actualsPacket(transactions) }, amounts, estimatedRows);
 }
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 
 console.log('=== 1. A genuine irregular deposit is included once ===');
 {

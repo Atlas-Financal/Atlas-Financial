@@ -152,7 +152,7 @@ check('A5: incumbent allocation/reconciliation identity is intact', () => {
 // ---------------------------------------------------------------- Part B ---
 // Page reprint behaviour. Deterministic fixture figures (not live numbers).
 
-const planSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'));
+const planSource = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8')));
 const context = vm.createContext({ escapeHtml: require('./app-escape-html'),
   Forecast: require('../public/forecast.js'), // the PA-5 verdict is Forecast's (finish-line audit finding 12)
   fmtDate: value => value,
@@ -250,8 +250,9 @@ check('scheduled-only payday uses the qualified active period and dates earlier 
   assert.match(html, /\$5,000\.00 as of 2026-09-24/);
   assert.doesNotMatch(html, /Shortfall/);
   const estimatedHtml = render({ ...qualified, periodBillLoadTrust: 'estimated' });
-  assert.match(estimatedHtml, /\$90\.00 \(not confirmed\)/);
-  assert.doesNotMatch(estimatedHtml, /estimated/i);
+  assert.match(estimatedHtml, /\$90\.00/);
+  assert.doesNotMatch(estimatedHtml, /\(not confirmed\)|estimated/i);
+  assert.match(estimatedHtml, /Funding is unconfirmed/i);
   for (const override of [{ remainingBills: null }, { periodBillLoadTrust: 'unavailable' },
     { start: '2026-09-11' }, { timelineRole: 'next' }]) {
     const withheld = render({ ...qualified, ...override });

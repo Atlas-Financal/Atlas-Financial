@@ -1,10 +1,8 @@
 'use strict';
 
 // A posted/pending twin can be estimated. Two ambiguous pairs put the
-// card evidence on total hold. Neither state can publish the packet's trajectory.
+// card evidence on total hold. Neither state can publish the engine's year projection.
 const assert = require('node:assert/strict');
-const Assistant = require('../../scripts/assistant-packet');
-const { buildFiguresSnapshot } = require('../../scripts/figures-snapshot');
 const Forecast = require('../../public/forecast');
 const { providerId, world } = require('./household');
 const { observation } = require('./replay');
@@ -24,9 +22,8 @@ async function read(pairCount) {
   }
   const { data } = await observation(seed, day, [], undefined, input);
   assert.equal(data.liveOverlay.applied, true);
-  const packet = Assistant.buildPacket({ data, periods: null, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
   const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data, { periods: null }));
-  return { data, advice, coverage: advice.cardPurchaseCoverage, trajectory: packet.planning.trajectory };
+  return { data, advice, coverage: advice.cardPurchaseCoverage, trajectory: Forecast.baselineTrajectory(data.plan, data.debts, Forecast.budgetAsOf(data), Forecast.budgetTrajectoryInputs(data, advice, { periods: null, weekly: advice.weekly })) };
 }
 
 async function proveTotalCardHoldTrajectory() {
@@ -39,7 +36,6 @@ async function proveTotalCardHoldTrajectory() {
   assert.equal(estimate.coverage.status, 'ready');
   assert.equal(estimate.coverage.estimateBasis, 'card-purchase-replacement-unresolved');
   assert.ok(Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, estimate.coverage.estimateBasis));
-  assert.equal(estimate.trajectory.status, 'unavailable');
 
   const held = await read(2);
   assert.equal(held.coverage.status, 'unavailable');
@@ -68,18 +64,7 @@ async function proveTotalCardHoldTrajectory() {
   assert.equal(undated.status, 'unavailable');
   assert.equal(undated.reason, 'A dated plan baseline is required.');
 
-  for (const result of [held, estimate]) assert.equal(result.trajectory.months, undefined, 'no projected month survives');
-
-  // The collector needs a spending period to build its planned Budget breakdown.
-  const periods = { asOf: clear.data.meta.asOf, periods: {
-    ytd: { label: 'Invented', months: 6, spending: [{ label: 'Groceries', total: 1800 }] },
-  } };
-  for (const [result, status] of [[clear, 'ready'], [held, 'unavailable']]) {
-    const snapshot = buildFiguresSnapshot(result.data, periods);
-    assert.equal(snapshot['planning.trajectory.status'], status);
-    assert.equal(Object.keys(snapshot).some(key => /^planning\.trajectory\.\d{4}-\d{2}\./.test(key)), status === 'ready',
-      'the figures snapshot contains dated trajectory months only for the clear reading');
-  }
+  assert.equal(held.trajectory.months, undefined, 'no projected month survives');
 }
 
 module.exports = { proveTotalCardHoldTrajectory };

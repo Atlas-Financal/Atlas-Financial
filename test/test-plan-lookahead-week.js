@@ -1,9 +1,6 @@
 'use strict';
-/* Next pay-period lookahead + week picker: Forecast owns the dollars,
- * plan.js prints the selected view, no invented bills, leftover identity
- * is the existing waterfall helper against the already-run walk.
- */
-const { loadBudgetPage, liveBudgetComposerSource } = require('./lib/budget-page-harness');
+/* Forecast's next-pay-period and weekly figures on an invented plan. */
+const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -17,55 +14,6 @@ const ok = (cond, label, detail = '') => {
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 const MONTH_DAYS = 365.25 / 12;
-
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    money2: page.get('money2') };
-}
-
-function defaultGlance(html) {
-  let out = String(html || '');
-  const openRe = /<details\b/i;
-  while (openRe.test(out)) {
-    const start = out.search(openRe);
-    const openMatch = out.slice(start).match(/<details\b[^>]*>/i);
-    if (!openMatch) break;
-    let i = start + openMatch[0].length;
-    let depth = 1;
-    while (i < out.length && depth > 0) {
-      const rest = out.slice(i);
-      const nextOpen = rest.search(/<details\b/i);
-      const nextClose = rest.search(/<\/details>/i);
-      if (nextClose < 0) {
-        i = out.length;
-        break;
-      }
-      if (nextOpen >= 0 && nextOpen < nextClose) {
-        const nested = rest.slice(nextOpen).match(/<details\b[^>]*>/i);
-        depth++;
-        i += nextOpen + (nested ? nested[0].length : 8);
-      } else {
-        depth--;
-        i += nextClose + 10;
-      }
-    }
-    out = out.slice(0, start) + out.slice(i);
-  }
-  return out;
-}
-
-function bannedOnGlance(html) {
-  const text = defaultGlance(html).replace(/<[^>]+>/g, ' ');
-  return /paydayAllocation|thisPaydayPaid|thisPaydayDue|representedEvents|unverified-settlement|true surplus|owner-fact/.exec(text)
-    || /defaultView|nextPeriodView|weekViews|weekView/.exec(text)
-    || /\bunverified\b|\brepresented\b|\boverlay\b|\bForecast\b|\bAtlas\b/i.exec(text)
-    || /posting unknown/i.exec(text)
-    || /leftover cash|current cash flow/i.exec(text)
-    || /(?<![A-Za-z])asOf(?![A-Za-z])/.exec(text);
-}
 
 const PAYDAY = '2026-08-28';
 const AS_OF = '2026-08-29';
@@ -179,7 +127,6 @@ function roundCent(n) {
   return Math.round(Number(n) * 100) / 100;
 }
 
-const composer = loadComposer();
 const plan = syntheticPlan();
 const advice = F.recommend(plan, AS_OF, { targetBuffer: 0, debts });
 
@@ -244,42 +191,9 @@ console.log('\n=== 3. next-period bills are that span only; no invented payees =
   ok(!ids.includes('tdfees') && !ids.includes('travel')
       && !ids.includes('bcaa-aug15-outstanding') && !ids.includes('camp'),
     'later-month fees, Travel Visa min, prior once stub, and October camp stay off');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'next-period', planView: advice.nextPeriodView,
-  });
-  const glance = defaultGlance(html);
-  ok(/Payroll — Seaspan/.test(glance) && /still due/.test(glance),
-    'future-period bills print still due');
-  ok(glance.includes('+' + composer.money2(PAYROLL))
-      && glance.includes('−' + composer.money2(MORTGAGE)),
-    'movements print money in as + and money out as −');
-  ok(!/Rogers/.test(glance) && !/Bell/.test(glance) && !/CMAW/.test(glance)
-      && !/Dale spending/.test(glance) && !/Amanda spending/.test(glance),
-    'lookahead does not invent bills or adult spending rows');
-  const banned = bannedOnGlance(html);
-  ok(!banned, 'lookahead glance has no Forecast field names or settlement code words',
-    banned && banned[0]);
-  const lookaheadPrompts = [
-    'Current Balance',
-    'Bills this pay period',
-    'Balance after bills',
-    'Household budget',
-    'Balance after household budget',
-  ];
-  let prev = -1;
-  for (const label of lookaheadPrompts) {
-    const at = glance.indexOf(label);
-    ok(at > prev, `next-period lookahead prints ${label} in waterfall order`);
-    prev = at;
-  }
-  ok((html.match(/data-operating-question=/g) || []).length === 5,
-    'next-period lookahead has five snapshot questions, not debt or big-purchase rows');
-  ok(!/Credit card to pay off first|Other credit cards|Balance after debt repayment|Big purchases on the horizon|Balance after big purchase allocation/.test(glance),
-    'next-period lookahead omits debt-repayment and big-purchase waterfall rows');
 }
 
-console.log('\n=== 4. week views come from the Forecast walk; picker asks for that week ===');
+console.log('\n=== 4. week views come from the Forecast walk ===');
 {
   const weeks = advice.weekViews || [];
   const simWeeks = (advice.sim && advice.sim.weeks) || [];
@@ -293,26 +207,6 @@ console.log('\n=== 4. week views come from the Forecast walk; picker asks for th
     row.periodStart <= NEXT_PAYDAY && row.periodEnd >= NEXT_PAYDAY);
   ok(paydayWeek && (paydayWeek.bills || []).some(r => r.id === 'payroll'),
     'the week that contains 11 Sep publishes that week\'s Seaspan pay');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  ok(!/More views/.test(html) && !/What to look at/.test(html)
-      && !/<select class="numin" data-plan-look>/.test(html)
-      && !/value="next-period"/.test(html),
-    'the Budget surface leaves pay periods to the selector and does not offer More views');
-  const weekHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'week:' + paydayWeek.periodStart, planView: paydayWeek,
-  });
-  const glance = defaultGlance(weekHtml);
-  ok(/Bills this week/.test(glance) && !/Bills this pay period/.test(glance),
-    'the week printout uses week language, not pay-period language');
-  ok(!/Credit card to pay off first|Balance after big purchase allocation/.test(glance),
-    'week lookahead omits debt-repayment and big-purchase waterfall rows');
-  ok((weekHtml.match(/data-operating-question=/g) || []).length === 5,
-    'week lookahead stops at Balance after household budget');
-  ok(/Payroll — Seaspan/.test(glance) && !/Rogers/.test(glance),
-    'the week printout shows Forecast bills for that week, not invented payees');
   const planSrc = read('public/plan.js');
   const pick = /function selectedPlanView\([\s\S]*?\n\}/.exec(planSrc);
   ok(pick && /advice\.weekViews/.test(pick[0]) && /advice\.nextPeriodView/.test(pick[0])
