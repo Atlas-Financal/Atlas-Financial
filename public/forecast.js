@@ -8364,6 +8364,7 @@
     // Bills rows use (coveredCardMinimum), so this list never asks to pay a covered minimum.
     const coverageRead = { ...(opts || {}), cardCoverageReuse: cardCoverageHolderFor(plan, asOf, opts || {}) };
     const coverageKnown = probeCardCoverage(plan, asOf, coverageRead);
+    events.push(...carriedCardRemainderEvents(plan, asOf, coverageKnown, origin, periodLast));
     const items = [];
     const seen = new Set();
     for (const e of events) {
@@ -18651,7 +18652,7 @@
 
   const {
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
-    calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
+    calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
     billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
