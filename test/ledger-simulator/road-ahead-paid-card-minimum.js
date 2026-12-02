@@ -97,11 +97,9 @@ function proveCarriedMinimumClose(world) {
     assert.equal(first.cash.amount, close);
     assert.equal(next.stage1.obligations.amount, 0);
     assert.equal(next.cash.amount, close);
-    const packet = Assistant.buildPacket({ data, periods: PERIODS, questionsMarkdown: '', env: {} });
-    for (const month of [trajectory.months[0], packet.planning.trajectory.months[0]]) {
-      assert.equal(month.cash.asOf, '2026-10-31');
-      assert.equal(month.cash.amount, close);
-    }
+    // The assistant packet no longer reprints the trajectory; the engine's month is the only reading.
+    assert.equal(trajectory.months[0].cash.asOf, '2026-10-31');
+    assert.equal(trajectory.months[0].cash.amount, close);
   }
 }
 
