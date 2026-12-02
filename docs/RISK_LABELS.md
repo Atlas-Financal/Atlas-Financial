@@ -481,6 +481,16 @@ current `main`; if `main` has moved since, use "Update branch" once so the
 comment and the owner's look are against current `main`, then queue. Other
 pull requests do not need to be up to date before queueing.
 
+**Demo digest warning before queueing (#2087).** The advisory workflow checks
+the exact PR head and its clean merge with a snapshot of current `main`.
+If `main` has moved since the PR's last run, run **Demo digest preflight**
+from `main` in Actions with the PR number and its expected full head SHA before
+queueing a demo asset change. Check both SHAs in the log. A conflict needs a
+source catch-up. A valid head with stale combined approvals needs the normal
+FINISH regeneration and review. The required merge-group check still judges
+what lands. Retire this advisory when an enforced up-to-date check covers
+the same strict digest validation before queue admission.
+
 **The Savings consumer manifest.** `test/fixtures/savings-consumer-manifest.json`
 is a reviewed record, not a build output: the contract test fails until a
 change to a pinned function is reviewed and re-pinned
