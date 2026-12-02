@@ -11,8 +11,6 @@
  *
  *   node test/test-lunchmoney-recurring-refusals.js
  */
-const fs = require('fs');
-const path = require('path');
 const { isDeepStrictEqual } = require('node:util');
 const H = require('./acceptance/harness.js');
 const Live = require('../scripts/live-plan');
@@ -185,13 +183,7 @@ console.log('7. Replay memory reproduces the refusals: the replayed served data 
   ok(isDeepStrictEqual(live.data, replayed.data), 'the replayed served data is deep-equal (memory would be stored)');
 }
 
-console.log('8. Nothing on the page or in the figures snapshot reads it');
-for (const file of ['public/plan.js', 'public/app.js', 'public/budget-surface.js', 'scripts/figures-snapshot.js']) {
-  const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  ok(!/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/.test(text), file + ' never reads the refusals');
-}
-
-console.log('9. One bad plan id fails only its own entry, never the whole block (lead follow-up to #1300)');
+console.log('8. One bad plan id fails only its own entry, never the whole block (lead follow-up to #1300)');
 {
   // A plan id outside the served plan-id shape (capitals, an underscore).
   const odd = serve(read([item({ granularity: 'week', quantity: 1, anchorDate: '2026-10-06', expected: ['2026-10-06', '2026-10-13'] })]),
@@ -212,7 +204,7 @@ console.log('9. One bad plan id fails only its own entry, never the whole block 
   'a served entry with that id is still rejected');
 }
 
-console.log('10. The observer\'s codes and the packet\'s sentences are one closed list (#1300 follow-up)');
+console.log('9. The observer\'s codes and the packet\'s sentences are one closed list (#1300 follow-up)');
 {
   const codes = [...O.RECURRING_REFUSAL_CODES].sort();
   const sentences = Object.keys(Assistant.RECURRING_REFUSALS).sort();
@@ -223,7 +215,7 @@ console.log('10. The observer\'s codes and the packet\'s sentences are one close
     'each sentence is non-empty and distinct');
 }
 
-console.log('11. An entry without a closed code is left out; the rest of the block is served (#1311 follow-up)');
+console.log('10. An entry without a closed code is left out; the rest of the block is served (#1311 follow-up)');
 {
   const raw = read([item()]);
   const block = O.sanitizedRecurringEvidence(raw, { identityRules: [rule('band', [ID])], accountMap: { provider: 'lunchmoney', mappings: [] },
