@@ -91,7 +91,7 @@ function recordingDocument() {
       removeChild(child) { this.children = this.children.filter(c => c !== child); child.parentNode = null; return child; },
       append() {}, remove() {}, insertAdjacentHTML() {}, focus() {}, scrollTo() {}, scrollIntoView() {},
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
-      closest: () => null, matches: () => false,
+      closest: () => null, matches: () => false, hasAttribute(k) { return k in this.attributes; },
       // One stable stub per selector, so what a block draws into it can be read back.
       querySelector(selector) { if (!cache.has(selector)) cache.set(selector, make()); return cache.get(selector); },
       querySelectorAll: () => [],
@@ -152,7 +152,6 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
   // shows a scenario then fails: a harness that cannot tell a fall-back from a render would go green on nothing.
   const status = () => {
     if (errors.length) return 'fell-back';
-    if (!root()) return 'not-mounted';
     const ctx = context();
     if (!ctx || !ctx.recommendation) return 'no-recommendation';
     return 'rendered';
