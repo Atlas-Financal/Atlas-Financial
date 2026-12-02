@@ -436,8 +436,8 @@ This review is required governance when a high-risk trigger in `CLAUDE.md`
 fires, and it is not required otherwise. A reviewer of record — ChatGPT
 (Atlas) or Muse, whichever did not build the PR (OD-027) — performs it on the current exact PR head and records
 factual findings: `BLOCKERS FOUND`, `NO BLOCKERS FOUND`, or `INCOMPLETE`. The
-findings are not merge authorization; a non-builder merger other than Atlas
-decides. The active builder cannot satisfy it.
+findings are not merge authorization; a merger other than Atlas
+decides (the builder only under OD-083). The active builder cannot satisfy it.
 
 It is **not** a GitHub status check. `merge-card-check` does not parse or
 enforce reviewer identity, the outcome value, or review-SHA equality.

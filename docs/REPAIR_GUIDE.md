@@ -73,7 +73,7 @@ current period works":
 
 ## 4. Review and merge with your lineup
 
-A different model reviews, every time (the merger may share the builder's model, OD-082):
+A different model reviews, every time (a merger may share the builder's model, and a builder may merge its own work, OD-082, OD-083):
 
 1. **Builder** — the model you started above.
 2. **Reviewer** — a different model reads the pull request at its exact
@@ -81,10 +81,11 @@ A different model reviews, every time (the merger may share the builder's model,
    (Muse Code or Meta Muse) is the usual pick. Ask it: "Review Atlas pull
    request #[number] at head [the long code shown on the pull request] under
    CLAUDE.md's review contract."
-3. **Merger** — not the reviewer's model; it may be the builder's model
-   (OD-082), but never the builder session itself. Muse cannot
+3. **Merger** — not the reviewer, and not the reviewer's model; it may be
+   the builder's model or the builder itself (OD-082, OD-083) once the
+   different-model review of the exact head found no blockers. Muse cannot
    merge a pull request it reviewed. Atlas never merges. A Grok coding model
-   can be the merger when it neither built nor reviewed (the lead assigned
+   can be the merger when it did not review (the lead assigned
    one on #1686). You may always merge yourself.
 
 Grok Bot, the ledger app, is never a reviewer or a merger. Grok Build and

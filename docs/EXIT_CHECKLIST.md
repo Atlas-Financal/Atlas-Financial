@@ -105,8 +105,8 @@ These boxes are how it gets checked.
       repairs. Until then the current rules apply, and they expect a lead.
 - [ ] Your lineup gives each repair a builder, a reviewer on a different
       model, and a merger whose model differs from the reviewer's (it may
-      match the builder's, OD-082). For
-      example: Muse reviews; you, or a model that neither built nor reviewed
+      match the builder's, or be the builder, OD-082, OD-083). For
+      example: Muse reviews; you, or a model that did not review
       (such as a Grok coding model), merges. Grok Bot, the ledger app, is not
       in this lineup.
 - [ ] Drill: using [`docs/REPAIR_GUIDE.md`](REPAIR_GUIDE.md) and only your normal
