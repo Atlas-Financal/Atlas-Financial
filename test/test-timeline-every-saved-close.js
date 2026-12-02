@@ -204,7 +204,7 @@ function hasBrowser() {
   if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
     console.log('  SKIP  T6 page case: Playwright Chromium is not available here');
   } else {
-    // T6: the real Budget page.
+    // T6: the real Budget page (the Stack page, whose timeline chips are keyed by each period's start).
     H.resetCaptures();
     const w = H.baseWorld();
     w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
@@ -212,13 +212,10 @@ function hasBrowser() {
     data.periodHistory = [...(data.periodHistory || []), oldClose];
     const p = await H.openBudget([data], { width: 1280 });
     try {
-      const beads = await p.page.evaluate(() => [...document.querySelectorAll('[data-bad-timeline] li')]
-        .map(li => li.getAttribute('data-bad-timeline-period')));
-      ok(beads[0] === 'past:2026-06-05', 'the page timeline starts at the saved period: ' + beads.slice(0, 2).join(' '));
-      await p.page.evaluate(() => sessionStorage.setItem('atlas.planSelection.v1',
-        JSON.stringify({ look: null, periodId: 'past:2026-06-05' })));
-      await p.reload();
-      ok(/Jun 5–Jun 18/.test(await p.text('body')), 'selecting it shows its range');
+      const keys = await p.periods();
+      ok(keys[0] === '2026-06-05', 'the page timeline starts at the saved period: ' + keys.slice(0, 2).join(' '));
+      await p.selectPeriod('2026-06-05');
+      ok(/Jun 5s*[–-]s*18/.test(await p.stackText()), 'selecting it shows its range');
       ok(await p.page.evaluate(() => !!document.querySelector('[data-budget-captured-close]')), 'and reads as a saved close');
     } finally { await p.close(); await H.closeBrowser(); H.resetCaptures(); }
   }
