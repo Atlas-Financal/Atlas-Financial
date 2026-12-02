@@ -17,6 +17,8 @@ const controls = [
   [{ ...unknownPrior, firstDue: '2026-11-06' }, 0],
   [{ ...unknownPrior, lastDue: '2026-10-22' }, 0],
   [{ ...unknownPrior, householdObligation: false }, 0],
+  [{ ...unknownCurrent, needsDate: true }, null],
+  [{ ...unknownCurrent, firstDue: '2026-02-30' }, null],
   [unknownCurrent, 300], [{ ...unknownCurrent, timingBefore: { ...unknownCurrent.timingBefore, from: start } }, null],
 ];
 
@@ -42,6 +44,15 @@ function proveBiweeklyBillAnchor() {
     assert.equal(current.periodBillLoad, amount);
     assert.equal(current.stackSummary.surplus.amount, amount === null ? null : 1000 - amount);
     assert.equal(current.income.find(r => r.id === 'payroll').settlement, 'represented');
+  }
+  // Whole-bill input errors carry no synthetic cutover bounds, even when the other term is valid.
+  for (const override of [{ needsDate: true }, { firstDue: '2026-02-30' }, { firstDue: 0 }]) {
+    const { data, opts } = observed({ ...unknownCurrent, ...override });
+    const state = F.scheduledAmountState(data.plan, prior.from, '2026-11-19', opts);
+    const unknown = state.unknowns.find(u => u.id === bill.id && u.reason === 'bill-date-unknown');
+    assert.ok(unknown);
+    assert.equal(unknown.from, null);
+    assert.equal(unknown.through, undefined);
   }
   const { data, opts, views } = observed(unknownPrior);
   const later = views.find(v => v.start === prior.from);

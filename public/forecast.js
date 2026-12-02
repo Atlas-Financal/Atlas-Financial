@@ -3208,6 +3208,9 @@
     const isoDay = value => typeof value === 'string' && realCalendarDate(value);
     const dayOk = value => (typeof value === 'number' || typeof value === 'string')
       && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
+    // These declarations withhold the whole bill, regardless of which cadence term is active.
+    const authoredUndated = carrier !== 'commitment' && !!row.needsDate;
+    const invalidBillStart = carrier !== 'commitment' && row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue);
     let date = null;
     let dateKnown = false;
     if (carrier === 'commitment') {
@@ -3215,7 +3218,7 @@
         ? (isoDay(row.date) ? row.date : null)
         : commitmentMonthDay15FromWhen(row.when);
       dateKnown = date != null;
-    } else if (!row.needsDate) {
+    } else if (!authoredUndated) {
       switch (row.frequency) {
         case 'once': dateKnown = isoDay(row.date); date = dateKnown ? row.date : null; break;
         case 'monthly': dateKnown = dayOk(row.day); break;
@@ -3225,11 +3228,9 @@
         case 'biweekly': dateKnown = isoDay(row.anchor); break;
         default: dateKnown = false;
       }
-      // A malformed authored lower bound cannot silently discard every
-      // occurrence or let lexical comparisons manufacture a schedule.
-      if (row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue)) dateKnown = false;
     }
-    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown,
+    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown || invalidBillStart,
+      wholeBillDateUnknown: authoredUndated || invalidBillStart,
       from: carrier === 'bill' && isoDay(row.firstDue) ? row.firstDue : null };
   }
 

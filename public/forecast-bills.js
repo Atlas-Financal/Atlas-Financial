@@ -22,10 +22,10 @@
   function* qualifiedBillTerms(bills, start, end, disabled) {
     for (const bill of bills || []) {
       const prior = bill?.timingBefore;
-      const badPrior = prior?.frequency === 'biweekly' && !savingsDate(prior.anchor);
-      const badCurrent = bill?.frequency === 'biweekly' && !savingsDate(bill.anchor);
-      if ((!badPrior && !badCurrent) || !savingsDate(prior?.from) || bill.needsDate
-          || (bill.firstDue && !savingsDate(bill.firstDue))) {
+      const badPrior = prior?.frequency === 'biweekly' && billNeedsDate(prior);
+      const badCurrent = bill?.frequency === 'biweekly' && billNeedsDate(bill);
+      if ((!badPrior && !badCurrent) || !savingsDate(prior?.from)
+          || scheduledInputState(bill, 'bill').wholeBillDateUnknown) {
         yield bill;
         continue;
       }
