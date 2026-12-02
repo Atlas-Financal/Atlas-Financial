@@ -372,11 +372,11 @@ function cell(html, source) {
   assert.match(plain(span), /^[+\u2212-]?\$[\d,]+(?:\.\d{2})?$/);
   return Number(plain(span).replace('\u2212', '-').replace(/[$,]/g, ''));
 }
-function waterfall(view, html, roundingDifference = 0) {
+function waterfall(view, html) {
   const s = view.stackSummary,
     t = s.surplus.terms;
   const surplus = cell(html, 'stackSummary.surplus.amount');
-  assert.equal(surplus, s.surplus.amount === null ? null : Math.round(s.surplus.amount));
+  assert.equal(surplus, s.surplus.amount);
   if (!t) {
     assert.equal(s.surplus.amount, null);
     return;
@@ -389,19 +389,18 @@ function waterfall(view, html, roundingDifference = 0) {
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
+  if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
   const printed = terms.map(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
     const value = cell(html, key);
-    assert.equal(value, Math.round(raw), key);
-    return value;
+    assert.equal(cents(value), cents(raw), key);
+    return cents(value);
   });
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
   assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
-  const delta = surplus - subtract(printed);
-  if (roundingDifference) defect(12, 'independent half-dollar rounding', delta, roundingDifference);
-  else assert.equal(delta, 0, 'printed dollars add up');
+  assert.equal(cents(surplus), subtract(printed), 'printed amounts add up to the cent');
 }
 function cardTile(html, line) {
   const card = capture(
@@ -420,11 +419,11 @@ function cardTile(html, line) {
   assert.equal(card.includes('aria-label="Minimum covered'), line.minimumCovered.value === true, 'tile tick');
   assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
 }
-function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
+function surfaces(r, ids = ['travelvisa']) {
   const box = { innerHTML: '', addEventListener() {} };
   renderers.credit(box, r.ctx);
   const html = renderer.StackWaterfall.html(r.ctx, { creditOpen: true });
-  waterfall(r.view, html, roundingDifference);
+  waterfall(r.view, html);
   const breakdown = r.s.creditBreakdown;
   const cards = { innerHTML: '' };
   renderers.cards(cards, r.ctx);
@@ -784,7 +783,7 @@ async function compact(p) {
     assert.equal(cell(html, 'stackSummary.surplus.terms.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
     assert.equal(historical.stackSummary.surplus.terms.credit, 25, name + ': completed Surplus still takes the minimum');
   }
-  surfaces(observe({ ...p, bill: 16.5 }, 'mapped'), ['travelvisa'], 1);
+  surfaces(observe({ ...p, bill: 16.5 }, 'mapped'));
 }
 function retention(p) {
   for (const next of ['manual', 'stale', 'duplicateExact']) {
@@ -887,7 +886,7 @@ async function main() {
   assert.deepEqual(
     [...ids].sort((a, b) => a - b),
     // 9 (completed-period minimum in the dropdown) is fixed by BUILD 7 and is a hard assertion in compact().
-    [2, 4, 5, 6, 7, 10, 11, 12]
+    [2, 4, 5, 6, 7, 10, 11]
   );
   for (const label of defects) console.log('KNOWN-DEFECT ' + label);
   console.log(

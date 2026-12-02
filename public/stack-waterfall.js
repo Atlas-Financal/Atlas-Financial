@@ -4,7 +4,7 @@
  * The selected pay period's waterfall, copied from Forecast's publication:
  *
  *     Dale's income + Amanda's income + Other income = Total income
- *     − Bills − Budget − Mortgage − Credit
+ *     − Bills − Budget − Mortgage − Credit − Savings items − Unassigned cash debits
  *     = Surplus after deductions (or Deficit after deductions)
  *
  * Every amount is read from one named published value and printed as is
@@ -21,8 +21,8 @@
  *   Mortgage       stackSummary.bills.mortgage
  *   Credit         stackSummary.credit.totals.paidBack / stackSummary.surplus.terms.credit.
  *                  Each dropdown row reads its payment, target, minimum and remainder from the selected period.
- *   Savings items  stackSummary.surplus.terms.savingsItemSpending, its own row only when Forecast published that
- *                  term and it is not zero (Surplus subtracts it, so the rows must show it); Surplus's own trust
+ *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
+ *   Unassigned cash debits  stackSummary.surplus.terms.unexplainedPostedCash, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
  *
  * Registered with the Stack shell as StackBlocks.register('waterfall', render),
@@ -39,9 +39,8 @@
   const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isAmount = v => typeof v === 'number' && Number.isFinite(v);
-  // Display only: the page's one money format (StackBlocks.money, whole dollars). Formatting, not arithmetic.
+  // Credit details keep the shared money format.
   const money = v => globalThis.StackBlocks.money(v);
-  const signed = v => globalThis.StackBlocks.money(v, { signed: true });
 
   // The one place each printed row names its published source.
   const LINE_SOURCES = Object.freeze({
@@ -54,6 +53,7 @@
     mortgage: 'stackSummary.bills.mortgage',
     credit: 'stackSummary.surplus.terms.credit',
     savingsItem: 'stackSummary.surplus.terms.savingsItemSpending',
+    unassignedCash: 'stackSummary.surplus.terms.unexplainedPostedCash',
     surplus: 'stackSummary.surplus.amount',
   });
   // B5: the published trust of each row's figure, for the shell's one trust treatment (StackBlocks.estClass).
@@ -67,6 +67,7 @@
     mortgage: 'stackSummary.bills.trust',
     credit: 'stackSummary.bills.trust',
     savingsItem: 'stackSummary.surplus.trust',
+    unassignedCash: 'stackSummary.surplus.trust',
     surplus: 'stackSummary.surplus.trust',
   });
   const est = (view, path) => {
@@ -100,13 +101,13 @@
   // The Credit line's trust is its breakdown's where Forecast publishes one (the targets), else the bills split's.
   const trustSource = (view, key) => key === 'credit' && view.stackSummary && view.stackSummary.creditBreakdown
     ? 'stackSummary.creditBreakdown.trust' : TRUST_SOURCES[key];
-  // One amount cell: the published value, or nothing (F8).
+  // Print each term to the cent so the visible equation preserves the publication, or leave the cell blank (F8).
   function amountCell(view, key, { sign = false } = {}) {
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
     const source = LINE_SOURCES[key];
     const value = readPath(view, source);
     return isAmount(value)
-      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(sign ? signed(value) : money(value))}</span>`
+      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(globalThis.StackBlocks.money(value, { signed: sign, cents: true }))}</span>`
       : `<span class="n" data-source="${source}" data-unpublished="true"></span>`;
   }
   // The design's marks before a label: a letter tile for each income line, a colour swatch for each deduction that
@@ -277,6 +278,9 @@
     const itemTerm = readPath(view, LINE_SOURCES.savingsItem);
     const savingsItem = isAmount(itemTerm) && itemTerm !== 0
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
+    const unassignedTerm = readPath(view, LINE_SOURCES.unassignedCash);
+    const unassignedCash = isAmount(unassignedTerm) && unassignedTerm !== 0
+      ? `\n    ${line('−', 'Unassigned cash debits', amountCell(view, 'unassignedCash'), '', 'unassigned-cash')}` : '';
     return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>
   <ul class="wf-math">
     ${line('', 'Dale’s income', amountCell(view, 'dale'), '', 'dale')}
@@ -286,7 +290,7 @@
     ${line('−', 'Bills', amountCell(view, 'bills'), '', 'bills')}
     ${line('−', 'Budget', amountCell(view, 'budget'), '', 'budget')}
     ${mortgage}
-    ${credit}${savingsItem}
+    ${credit}${savingsItem}${unassignedCash}
   </ul>
   <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { sign: true })}${dash}</div>
 </section>`;
