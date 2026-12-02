@@ -3618,6 +3618,7 @@ const {
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
   salaryReceiptTransferHits,
+  salarySourceReceipts,
 } = require('./provider-observe-income.js')({
   EXTERNAL_LIVE_ROLE,
   Forecast,
@@ -5755,6 +5756,16 @@ function currentPeriodActualsLooksSanitized(packet) {
   const blob = JSON.stringify(packet);
   if (RAW_TX_METADATA_KEY_RE.test(blob)) return false;
   if (/Bearer\s+\S+/.test(blob)) return false;
+  if (Object.hasOwn(packet, 'salarySourceReceipts')) {
+    const receipts = packet.salarySourceReceipts;
+    if (!receipts || typeof receipts !== 'object' || Array.isArray(receipts)) return false;
+    for (const [key, receipt] of Object.entries(receipts)) {
+      const parts = /^([a-zA-Z][a-zA-Z0-9_-]*)@(\d{4}-\d{2}-\d{2})$/.exec(key);
+      if (!parts || dateOnly(parts[2]) !== parts[2] || !receipt || Object.keys(receipt).length !== 2
+        || !Number.isFinite(receipt.actual) || receipt.actual >= 0 || typeof receipt.postedOn !== 'string'
+        || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.postedOn) || dateOnly(receipt.postedOn) !== receipt.postedOn) return false;
+    }
+  }
   const txs = packet.transactions;
   if (Array.isArray(txs) && txs.some(tx => tx && !transactionLooksSanitized(tx))) {
     return false;
@@ -7641,6 +7652,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   if (lunchMoneyBudgets && !budgetEvidenceLooksSanitized(lunchMoneyBudgets)) {
     lunchMoneyBudgets = { source: 'provider-observe:lunchmoney', status: 'unavailable', reason: 'budget-read-failed' };
   }
+  const sourceReceipts = salarySourceReceipts({ transactions: sourceTransactions, transactionWindow: window,
+    accountMap: mapDoc, plan: opts.planForIdentity || opts.plan, asOf }, opts.identityRules);
   const packet = {
     schema: 'atlas-current-period-actuals/v1',
     observationAsOf: asOf,
@@ -7677,6 +7690,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       pendingCoverage,
       accountMap: mapDoc,
     }),
+    ...(Object.keys(sourceReceipts).length ? { salarySourceReceipts: sourceReceipts } : {}),
     representedActuals,
     transactions: txs,
     cardMinimumOwnership: minimumOwnership.status,
@@ -7701,6 +7715,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         'transaction-evidence-sanitization-failed');
     }
     packet.transactions = [];
+    delete packet.salarySourceReceipts;
     packet.representedActuals = representedActuals.map(row => ({
       id: row.id,
       date: row.date,

@@ -10332,6 +10332,19 @@
     const incomeClass = incomeClassForEvent(plan, event);
     const paid = !!(event.id && (represented.has(key)
       || postedIdentityIncomeReceipt(plan, event, asOf, opts)));
+    const receipt = currentPeriodActualsPacket(opts)?.salarySourceReceipts?.[key];
+    if (receipt && savingsDate(receipt.postedOn) && receipt.postedOn <= asOf
+      && Number.isFinite(receipt.actual) && receipt.actual < 0) {
+      // Household income is proven at source. Only the destination receipt puts it in Bills cash.
+      const amount = householdIncomeAmount(receipt.actual);
+      return applyIncomeClass(plan, {
+        id: event.id, label: event.label, kind: 'income', date: event.date,
+        planned: roundCent(amt), amount, actual: receipt.actual, remaining: paid ? 0 : amount,
+        settlement: paid ? 'represented' : 'received-at-source', status: 'received',
+        glanceKind: 'in', movement: householdMovement(amount, 'in'),
+        confidence: suppliedConfidence(event.confidence), alreadyInCash: paid,
+      }, event);
+    }
     const inside = recurringInsideOpening(plan, event, cashAsOf);
     const stream = ((plan && plan.income) || []).find(s => s && s.id === event.id);
     const otherOnce = incomeClass === 'other'
@@ -15019,6 +15032,7 @@
   function sealHistoricalIncomeRow(row) {
     if (!row) return row;
     applyHistoricalObservedAmount(row, 'in');
+    if (row.settlement === 'received-at-source') return row;
     if (row.notReliedUpon === true || row.settlement === 'not-relied-upon'
         || row.status === 'unresolved') {
       return row;
