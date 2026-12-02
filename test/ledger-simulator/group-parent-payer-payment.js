@@ -28,7 +28,10 @@ async function read(kind) {
   const result = publish(await observation(73, 3, events, undefined, world(73, 3, events)));
   assert.ok(result.view.qualified && !result.view.retained, 'invented observation qualifies');
   const data = result.raw.data;
-  const page = await loadStackPage({ data });
+  // The harness normally loads the browser engine scripts in a VM. In the mutant
+  // child, inject the mutated CommonJS engine too, so both page and packet use it.
+  const Forecast = process.argv[2] === '--mutant' ? require('../../public/forecast') : null;
+  const page = await loadStackPage({ data, Forecast });
   assert.equal(page.status(), 'rendered');
   assert.deepEqual(page.errors, []);
   const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
@@ -57,7 +60,8 @@ async function run() {
   await proveGroupParentPayerPayment();
   const child = spawnSync(process.execPath, [__filename, '--mutant'], { encoding: 'utf8', timeout: 120000 });
   assert.equal(child.status, 0, 'the old shortcut must be caught: ' + child.stdout + child.stderr);
-  assert.match(child.stdout, /MUTANT CAUGHT/);
+  assert.match(child.stdout, /MUTANT CAUGHT: a group parent is not an independent payment/,
+    'the mutant must fail the specific grouped-parent figure assertion');
 }
 if (require.main === module) {
   (process.argv[2] === '--mutant' ? proveGroupParentPayerPayment().then(
