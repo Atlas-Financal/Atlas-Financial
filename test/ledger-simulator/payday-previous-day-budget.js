@@ -142,6 +142,22 @@ async function provePaydayPreviousDayBudget() {
     const morningView = await render(morning.data);
     assert.deepEqual([morningView.page.selectedKey(), morningView.current.start, morningView.current.end],
       [PAYDAY, PAYDAY, END], '#1717: This pay period begins on payday even with yesterday’s bank reading');
+    // #2076: the Stack cash-details panel prints the same plain Bills figure
+    // for either published trust, while keeping the separate funding-state explanation.
+    const estimatedData = structuredClone(morning.data);
+    for (const bill of estimatedData.plan.bills) {
+      bill.confidence = bill.amountConfidence = bill.dateConfidence = 'estimated';
+    }
+    const estimatedView = await render(estimatedData);
+    assert.equal(estimatedView.current.periodBillLoadTrust, 'estimated');
+    const estimatedPanel = estimatedView.page.document.__root.querySelector('#stack-budget-today-evidence').innerHTML;
+    assert.match(estimatedPanel, /\$90\.00/);
+    assert.doesNotMatch(estimatedPanel, /\(not confirmed\)/i, '#2076: no estimate-derived label beside the figure');
+    assert.match(estimatedPanel, /Funding is unconfirmed\./);
+    const calculatedPanel = morningView.page.document.__root.querySelector('#stack-budget-today-evidence').innerHTML;
+    assert.equal(morningView.current.periodBillLoadTrust, 'calculated');
+    assert.match(calculatedPanel, /\$90\.00/);
+    assert.doesNotMatch(calculatedPanel, /\(not confirmed\)/i);
     const header = morningView.page.document.__root.querySelector('[data-stack-period-head]').innerHTML;
     assert.match(header, /This pay period/, 'the active Stack heading keeps its established wording');
     assert.deepEqual(Array.from(morningView.action.todayActions, row => [row.id, row.date, row.amount]),
