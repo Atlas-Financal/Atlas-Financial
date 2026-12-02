@@ -1,5 +1,5 @@
 'use strict';
-/* The Stack page boots in a test the way the classic page does (C1 S4: the harness the later batches ride on).
+/* The Stack page boots in a test (C1 S4: the harness the later batches ride on).
  * `node test/test-stack-page-harness.js`
  *
  * test/lib/budget-page-harness.js loadStackPage() runs the real stack-shell.js and its four blocks against a
@@ -8,7 +8,6 @@
  *   - a page that renders is reported 'rendered', and a document the shell cannot use is not;
  *   - the blocks draw, the selected pay period is one of the offered ones, and pressing another chip redraws;
  *   - what is drawn follows Forecast: a Forecast that publishes no pay periods leaves nothing to select or draw;
- *   - the classic boot is still there beside it (it stays until C1 S7).
  * status() has three lines that each say "not usable"; every one has its own scenario below, and the mutation section
  * removes each line from a copy of the harness and shows a scenario then fails. After a fall-back on a later draw
  * nothing stale is returned (blockHtml, context, selectPeriod and the keys all say nothing).
@@ -17,7 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadStackPage, loadBudgetPage, STACK_SCRIPTS } = require('./lib/budget-page-harness');
+const { loadStackPage, STACK_SCRIPTS } = require('./lib/budget-page-harness');
 const { pageScripts } = require('./lib/page-scripts');
 const fixture = require('./fixtures/savings-daily-consumer-data');
 
@@ -25,8 +24,8 @@ let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â€” ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 
 (async () => {
-  ok(STACK_SCRIPTS.filter(f => /^stack-(?!boot)/.test(f)).length === 5 && STACK_SCRIPTS.includes('stack-boot.js'),
-    'the harness loads the shell, its four blocks, and stack-boot.js (the settlement gate and boot; plan.js stays loaded until C1 S7)');
+  ok(STACK_SCRIPTS.filter(f => /^stack-(?!boot)/.test(f)).length === 6 && STACK_SCRIPTS.includes('stack-boot.js'),
+    'the harness loads the shell, its four blocks, the saved-close drawing, and stack-boot.js (the settlement gate and boot)');
   const pageFiles = pageScripts().map(s => s.file.replace('public/', ''));
   ok(pageFiles.filter(f => /^stack-/.test(f)).every(f => STACK_SCRIPTS.includes(f)),
     'every Stack script the page loads is one the harness loads');
@@ -175,10 +174,6 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
       ok(!statusSame || !staleOk || !pressedGone || !errorRecorded, 'removing ' + what + ' makes a scenario fail', JSON.stringify(seen) + ' stale-ok=' + staleOk + ' press-gated=' + pressedGone);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
-
-  // The classic boot is still beside it.
-  const classic = loadBudgetPage();
-  ok(typeof classic.get('budgetSurfaceParts') === 'function', 'the classic page still boots in the same harness (until C1 S7)');
 
   console.log(`test-stack-page-harness: ${checks} checks passed`);
 })().catch(error => { console.error(error); process.exit(1); });
