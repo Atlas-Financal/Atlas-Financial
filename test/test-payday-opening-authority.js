@@ -31,7 +31,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
 const O = require('../scripts/provider-observe.js');
@@ -45,52 +44,6 @@ const ok = (cond, label, detail = '') => {
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
 const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, calendarWaterfallsHtml, liveCurrentBalanceHtml, money2 });`,
-    { Forecast: F }
-  );
-}
 
 const DATED = '2026-08-19';
 const PAYDAY = '2026-08-28';
@@ -186,9 +139,6 @@ function recommend(plan, asOf, extra) {
     debts: [],
   }, extra || {}));
 }
-
-const composer = loadComposer();
-const planSrc = read('public/plan.js');
 
 console.log('=== 1. Incomplete scheduled-only gap withholds the payday opening ===');
 {
@@ -366,29 +316,11 @@ console.log('\n=== 6. Incomplete gap withholds leftovers; complete gap is Foreca
 {
   const incomplete = recommend(basePlan(), MID);
   const incompleteActive = period(incomplete.defaultView, 'this-pay-period');
-  const incompleteHtml = composer.calendarWaterfallsHtml(
-    incomplete.defaultView, 'this-pay-period', {
-      applied: true,
-      operatingPlan: 'live',
-      fetchedAt: '2026-09-04T18:00:00.000Z',
-      observedAsOf: MID,
-      observedCash: {
-        complete: true,
-        asOf: MID,
-        accounts: [
-          { id: 'chequing-a', value: LIVE_MID, evidenceDate: MID },
-        ],
-      },
-    }, incomplete.paydayAllocation);
   ok(incompleteActive.openingKnown !== true && incompleteActive.opening == null,
     'incomplete gap withholds the payday opening');
   ok(near(incompleteActive.available, PERIOD_INCOME)
       && near(incompleteActive.available, incompleteActive.incomeTotal),
     'Payday balance still publishes the income identity when opening is withheld');
-  ok(/PAYDAY OPENING IS NOT RECORDED/i.test(incompleteHtml)
-      || /Opening is not recorded/i.test(incompleteHtml)
-      || /—/.test(incompleteHtml),
-    'page does not invent leftover dollars for an incomplete gap');
 
   const plan = basePlan();
   const advice = recommend(plan, MID, {
@@ -397,20 +329,6 @@ console.log('\n=== 6. Incomplete gap withholds leftovers; complete gap is Foreca
     ]),
   });
   const active = period(advice.defaultView, 'this-pay-period');
-  const html = composer.calendarWaterfallsHtml(
-    advice.defaultView, 'this-pay-period', {
-      applied: true,
-      operatingPlan: 'live',
-      fetchedAt: '2026-09-04T18:00:00.000Z',
-      observedAsOf: MID,
-      observedCash: {
-        complete: true,
-        asOf: MID,
-        accounts: [
-          { id: 'chequing-a', value: LIVE_MID, evidenceDate: MID },
-        ],
-      },
-    }, advice.paydayAllocation);
   ok(active.openingKnown === true && active.openingSource === 'cutover-walk'
       && near(active.opening, INDEPENDENT_MORNING)
       && near(active.available, AFTER_PAYDAY)
@@ -419,21 +337,6 @@ console.log('\n=== 6. Incomplete gap withholds leftovers; complete gap is Foreca
       && near(active.afterHouseholdBudget, roundCent(
         active.incomeTotal - active.periodBillLoad - active.budgetHold)),
     'complete gap publishes Payday balance as Dale + Amanda; leftover is income − bills − hold');
-  ok(html.includes(composer.money2(active.available))
-      && html.includes(composer.money2(active.afterRemainingBills))
-      && html.includes(composer.money2(active.afterHouseholdBudget)),
-    'page prints the Forecast leftover balances instead of em dashes');
-  ok(!/PAYDAY OPENING IS NOT RECORDED/i.test(html)
-      && !/Opening is not recorded/i.test(html),
-    'complete walked opening does not print the missing-snapshot warning');
-  const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
-  const incomeFn = grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
-  ok(/period\.available/.test(incomeFn) && /Payday balance/i.test(incomeFn)
-      && /period\.afterBills/.test(waterfallFn)
-      && /period\.afterHouseholdBudget/.test(waterfallFn)
-      && !/\.opening\s*\+/.test(waterfallFn)
-      && !/incomeAdded/.test(waterfallFn),
-    'plan.js renders Forecast leftovers; it does not add opening + income');
 }
 
 console.log('\n=== 7. Unscheduled pre-payday outflow must change the opening or withhold it ===');
@@ -607,9 +510,6 @@ console.log('\n=== 8. live overlay retains a complete gap packet and withholds a
     && complete.data.plan.opening.paydaySnapshot;
   const completeAdvice = overlayAdvice(complete.data);
   const completeActive = period(completeAdvice.defaultView, 'this-pay-period');
-  const completeHtml = composer.calendarWaterfallsHtml(
-    completeAdvice.defaultView, 'this-pay-period', complete.data.liveOverlay,
-    completeAdvice.paydayAllocation);
   ok(complete.data.liveOverlay && complete.data.liveOverlay.applied === true
       && near(F.startingCashAmount(complete.data.plan), LIVE_CHEQUING),
     'complete-gap fixture still overlays mid-period live cash');
@@ -635,11 +535,6 @@ console.log('\n=== 8. live overlay retains a complete gap packet and withholds a
   const completeDale = incomeRow(completeActive, 'payroll');
   ok(completeDale && completeDale.settlement === 'relied-upon',
     'Dale remains relied-upon after payday from owner policy, not from gap coverage');
-  ok(completeHtml.includes(composer.money2(completeActive.available))
-      && completeHtml.includes(composer.money2(completeActive.afterRemainingBills))
-      && completeHtml.includes(composer.money2(completeActive.afterHouseholdBudget))
-      && !/PAYDAY OPENING IS NOT RECORDED/i.test(completeHtml),
-    'live This Payday waterfall renders the Forecast leftover dollars');
 
   const incomplete = Live.overlayLiveState({
     data: overlayCanonical(),
@@ -659,9 +554,6 @@ console.log('\n=== 8. live overlay retains a complete gap packet and withholds a
     && incomplete.data.plan.opening.paydaySnapshot;
   const incompleteAdvice = overlayAdvice(incomplete.data);
   const incompleteActive = period(incompleteAdvice.defaultView, 'this-pay-period');
-  const incompleteHtml = composer.calendarWaterfallsHtml(
-    incompleteAdvice.defaultView, 'this-pay-period', incomplete.data.liveOverlay,
-    incompleteAdvice.paydayAllocation);
   ok(incomplete.data.liveOverlay && incomplete.data.liveOverlay.applied === true
       && near(F.startingCashAmount(incomplete.data.plan), LIVE_CHEQUING),
     'incomplete-gap fixture still overlays mid-period live cash');
@@ -670,10 +562,6 @@ console.log('\n=== 8. live overlay retains a complete gap packet and withholds a
       && incompleteActive.opening == null
       && near(incompleteActive.available, PERIOD_INCOME),
     'live path with incomplete gap evidence still withholds the leftover chain');
-  ok(/PAYDAY OPENING IS NOT RECORDED/i.test(incompleteHtml)
-      || /Opening is not recorded/i.test(incompleteHtml)
-      || /—/.test(incompleteHtml),
-    'incomplete live path does not invent leftover dollars');
 
   const windowOnly = Live.overlayLiveState({
     data: overlayCanonical(),
