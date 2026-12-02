@@ -11794,26 +11794,10 @@
     return 'future';
   }
 
-  // Lunch Money budgets as plan targets (owner decision #821, 2026-11-18:
-  // budget amounts come from Lunch Money; lead rulings C2-C5). The observer
-  // publishes, per Atlas row, one `budgeted` per Lunch Money budget period
-  // (liveOverlay.currentPeriodActuals.lunchMoneyBudgets.byRow). Forecast turns
-  // those periods into dated targets, and every existing reader picks them up
-  // through ownerTargetCategoryAt; Forecast still calculates every published
-  // figure. The provider number is a plan input, never published as is.
-  //   - C3: a date uses the Lunch Money period that contains it (the same
-  //     rule as a dated restatement: applied from its date, not prorated).
-  //   - C2: a payday row holds monthly * 14 / CALENDAR_MONTH_DAYS (the exact
-  //     inverse of ownerTargetMonthly), so its monthly equivalent is the Lunch
-  //     Money budget; a first-seaspan-of-month or every-other-seaspan row
-  //     holds the full monthly budget on its ON payday; any other row's target
-  //     is the monthly budget (C5: also a row with no plan target today).
-  //   - Q2/C4: a period with no budget set carries the last set budget
-  //     forward, tagged estimated with a reason; so do dates after the last
-  //     period read. Before the first set budget, and for a row Lunch Money
-  //     does not resolve, the plan's own target stays in use, tagged as now.
-  //   - Only monthly Lunch Money periods convert; any other period setting
-  //     leaves every row on its plan target.
+  // OD-018 / #1879: a missing group or a group with no set budget has an unknown target.
+  // A prior set monthly budget carries as estimated. The containing ledger period supplies
+  // the dated target. Ordinary payday rows convert monthly to a 14-day share, while
+  // first- or alternate-payday rows apply the full amount on their scheduled payday.
   const LUNCH_MONEY_BUDGET_CARRIED = 'lunch-money-budget-carried-forward';
   function lunchMoneyTargetFields(cat, budgeted) {
     const amount = roundCent(Number(budgeted));
