@@ -1630,23 +1630,48 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
 // (window and HELOC) complete and reports malformed rows (the Lunch Money
 // basis), false when the source is otherwise incomplete, and null (unknown)
 // for a basis that reports neither.
-function historicalActuals(data, periods, advice, settlementWithheld) {
-  if (!periods || !periods.periods) {
-    return unavailable('periods-unavailable');
+function historyWindowClaim(source, window) {
+  const malformed = Number(window.malformedTransactions) || 0;
+  if (window.complete === false || malformed > 0) {
+    return { complete: false, categoryClaim: 'incomplete', malformedTransactions: malformed };
   }
-  const budget = data.plan && periods
+  const reportsMalformed = !!(source && source.malformedByMonth && typeof source.malformedByMonth === 'object');
+  // A source that reports malformed rows also reports its coverage alone;
+  // its own complete:false may come only from malformed rows elsewhere.
+  // The fetch must also span this window (periods.js periodCoverage).
+  const coverage = reportsMalformed && typeof source.coverageComplete === 'boolean'
+    ? (source.coverageComplete && window.coverageComplete === true ? true
+      : source.coverageComplete === false || window.coverageComplete === false ? false : null)
+    : null;
+  const complete = coverage === false ? false
+    : source && source.complete === false && coverage !== true ? false
+    : coverage === true ? true
+    : null;
+  let categoryClaim = source && typeof source.categoryClaim === 'string' ? source.categoryClaim : null;
+  // The source's 'incomplete' may come only from malformed rows outside this
+  // window; uncategorised rows are not attributed by window, so they keep it.
+  if (categoryClaim === 'incomplete' && reportsMalformed
+      && !(Number(source.uncategorisedTransactions) > 0)) {
+    categoryClaim = 'precise';
+  }
+  return { complete, categoryClaim, malformedTransactions: reportsMalformed ? 0 : null };
+}
+
+function actualsBlock(data, periods, advice, settlement) {
+  const settlementWithheld = settlement && settlement.kind === 'unavailable'
+    ? { status: 'unavailable', reason: settlement.reason }
+    : null;
+  const budget = data.plan && periods?.periods
     ? Forecast.budgetBreakdown(data.plan, periods,
       Forecast.budgetBreakdownInputs(data, advice, { weekly: advice && advice.weekly, asOf: Forecast.budgetAsOf(data) }))
     : null;
   const basis = (budget && budget.basis)
     || (data.plan && data.plan.budget && data.plan.budget.basis)
     || 'ytd';
-  const window = periods.periods[basis] || periods.periods.all || null;
-  if (!window) return unavailable('actuals-window-unavailable');
-  const uncategorised = (window.spending || []).find(row =>
-    row && /uncategor/i.test(row.label));
+  const window = periods?.periods?.[basis] || periods?.periods?.all;
   const action = advice && advice.currentPeriodAction;
-  return {
+  const uncategorised = window?.spending?.find(row => row && /uncategor/i.test(row.label));
+  const history = window ? {
     status: 'ok',
     source: 'public/periods.json / Forecast.budgetBreakdown / Forecast.currentPeriodAction',
     window: {
@@ -1681,49 +1706,9 @@ function historicalActuals(data, periods, advice, settlementWithheld) {
         ...(row.targetTrust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.targetEstimateReason || null } : {}),
       }))
       : unavailable('budget-breakdown-unavailable'),
-    exclusionsCoverageConfidence: {
-      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
-      remainingClaim: action ? action.remainingClaim : null,
-      categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
-      unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
-    },
-  };
-}
-
-function historyWindowClaim(source, window) {
-  const malformed = Number(window.malformedTransactions) || 0;
-  if (window.complete === false || malformed > 0) {
-    return { complete: false, categoryClaim: 'incomplete', malformedTransactions: malformed };
-  }
-  const reportsMalformed = !!(source && source.malformedByMonth && typeof source.malformedByMonth === 'object');
-  // A source that reports malformed rows also reports its coverage alone;
-  // its own complete:false may come only from malformed rows elsewhere.
-  // The fetch must also span this window (periods.js periodCoverage).
-  const coverage = reportsMalformed && typeof source.coverageComplete === 'boolean'
-    ? (source.coverageComplete && window.coverageComplete === true ? true
-      : source.coverageComplete === false || window.coverageComplete === false ? false : null)
-    : null;
-  const complete = coverage === false ? false
-    : source && source.complete === false && coverage !== true ? false
-    : coverage === true ? true
-    : null;
-  let categoryClaim = source && typeof source.categoryClaim === 'string' ? source.categoryClaim : null;
-  // The source's 'incomplete' may come only from malformed rows outside this
-  // window; uncategorised rows are not attributed by window, so they keep it.
-  if (categoryClaim === 'incomplete' && reportsMalformed
-      && !(Number(source.uncategorisedTransactions) > 0)) {
-    categoryClaim = 'precise';
-  }
-  return { complete, categoryClaim, malformedTransactions: reportsMalformed ? 0 : null };
-}
-
-function actualsBlock(data, periods, advice, settlement) {
-  const settlementWithheld = settlement && settlement.kind === 'unavailable'
-    ? { status: 'unavailable', reason: settlement.reason }
-    : null;
-  const action = advice && advice.currentPeriodAction;
+  } : unavailable(periods?.periods ? 'actuals-window-unavailable' : 'periods-unavailable');
   return {
-    ...historicalActuals(data, periods, advice, settlementWithheld),
+    ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
       : action && Array.isArray(action.categories)
@@ -1738,6 +1723,12 @@ function actualsBlock(data, periods, advice, settlement) {
         ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
       }))
       : unavailable('current-period-categories-unavailable'),
+    ...(window && { exclusionsCoverageConfidence: {
+      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
+      remainingClaim: action ? action.remainingClaim : null,
+      categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
+      unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
+    } }),
   };
 }
 
