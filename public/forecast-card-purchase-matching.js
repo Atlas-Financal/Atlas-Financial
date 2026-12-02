@@ -194,6 +194,16 @@
     // groups pair through their non-group child rows via cardPaymentGroup above.
     const paymentLike = tx => tx.isGroup !== true
       && (recordedPaymentLike(tx) || tdPaymentCreditOnly(tx) || cardPaymentGroup(tx));
+    // #2001: the one evidence rule for a standalone payer-side group parent,
+    // stated once and applied before either payment figure is published: the
+    // row is an aggregate with no leg evidence of its own, so it is not a
+    // payment. paymentLike applies it to the pairing walk and
+    // ForecastCardPeriod's paying-side walk applies it as an evidence
+    // conflict; the payee-identified pay-down shortcut below applies it too,
+    // so Balance After Deductions never counts a payment Credit declines.
+    // A group parent with child rows in the packet is skipped by the pool
+    // filter instead; its children are the evidence.
+    const standaloneGroupParent = tx => tx.isGroup === true && !skipSplitParent(tx, packet);
     for (const tx of input) {
       if (tx && (cardLike(tx) || paymentLike(tx)) && !savingsDate(tx.date)) issue('coverage-date-unconfirmed');
       // Under the aggregate rule every card row before the opening is
@@ -332,7 +342,8 @@
         // A payee destination its note contradicts pays no card (obs 4 b): it
         // falls through as an ordinary cash leg, pairs with nothing (matches),
         // and is listed To confirm with the conflict named.
-        if (!card && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
+        if (!card && payDownOnly.has(tx.cardPaymentDestination) && !standaloneGroupParent(tx)
+          && !cardPaymentDestinationConflict(tx)) {
           const cents = money(tx), cashLoc = householdCashLocationId(tx);
           if (!counted) continue;
           if (typeof tx.pending !== 'boolean') { issue('coverage-pending-status-unconfirmed', tx.coverageRef); continue; }
