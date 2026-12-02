@@ -75,7 +75,16 @@ scaffolding. The rule numbers are kept so existing references (for example
      own PR, when a different exact model did the review of record on the exact
      head and found no blockers, and every other Merge gate item passes.
      Nobody merges a PR they reviewed. Source: Dale's own Slack posts in
-     #atlas-coordination, 2026-12-02 11:53 UTC (OD-082) and 12:03 UTC (OD-083).
+     #atlas-coordination. OD-082, 2026-12-02 11:53 UTC: "Owner decision
+     (Dale): a merger may run the same model as the PR's builder, as long as a
+     different model did the review on the exact head. The builder itself
+     still never merges its own build, and nobody merges a PR they reviewed."
+     That builder-session clause is superseded by OD-083, 2026-12-02 12:03
+     UTC: "Owner decision (Dale): a builder may merge its own PR when a
+     different model reviewed that exact head and found no blockers, and
+     every other merge gate check passes. Nobody merges a PR they reviewed."
+     GitHub records that quote and verified them:
+     [OD-082](https://github.com/Atlas-Financal/Atlas-Financial/issues/1965#issuecomment-7344562926), [OD-083](https://github.com/Atlas-Financal/Atlas-Financial/issues/1965#issuecomment-7344838895).
      The default, backup and 10-minute fallback
      mergers each follow this rule and the full Merge gate. With no eligible
      merger, the PR waits.
@@ -494,7 +503,7 @@ model differs from the reviewer of record's and may match the builder's
 (OD-082). Muse is the
 default merger when eligible, except on a pull request Muse reviewed
 (OD-027). Claude Code is the backup merger under Dale's standing approval,
-for pull requests it neither built nor reviewed and only when eligible under
+for pull requests it did not review (one it built only under OD-083) and only when eligible under
 Roles: when Muse reviewed the pull request, when Muse asks, or through the
 10-minute **Merge fallback** below. If no eligible merger is available, the
 pull request waits. The merger decides under
@@ -1274,7 +1283,9 @@ already exists: the order and pace of work, which builder takes
 which item, and household facts (stop 1). It never grants or expands any
 agent's authority (who may review, merge or build, or new access). It never
 loosens the two absolutes, **Absolute data safety**, the review's
-independence (nobody reviews their own build), or owner-reserved
+independence (nobody reviews their own build) (the builder-merge part was
+changed by Dale's own posted words, OD-083; a relay still cannot loosen review
+independence or merge eligibility), or owner-reserved
 stops 2–6, and it never overrides a platform's own requirement for direct
 or action-time approval. For any of those, the acting agent needs Dale's own
 words: given directly to that agent in its own session, or posted by Dale

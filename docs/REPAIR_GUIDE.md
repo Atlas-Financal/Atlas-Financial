@@ -86,7 +86,8 @@ A different model reviews, every time (a merger may share the builder's model, a
    different-model review of the exact head found no blockers. Muse cannot
    merge a pull request it reviewed. Atlas never merges. A Grok coding model
    can be the merger when it did not review (the lead assigned
-   one on #1686). You may always merge yourself.
+   one on #1686). You, the owner, may always merge. For any other session, nobody merges a
+   pull request they reviewed.
 
 Grok Bot, the ledger app, is never a reviewer or a merger. Grok Build and
 other Grok coding models are separate from it and may build like any other
