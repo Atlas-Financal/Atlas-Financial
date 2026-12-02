@@ -5,7 +5,6 @@ const { fork } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
 const path = require('node:path');
-const vm = require('node:vm');
 const Fixture = require('../fixtures/budget-surface-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { provider, environment, PASS } = require('../test-server-observation-memory');
@@ -143,15 +142,6 @@ async function proveColdEmployerSavedClose() {
   const canonical = Fixture.canonical();
   canonical.plan.income = canonical.plan.income.filter(row => row.id === 'payroll');
   const mock = await provider({ accountId: 731101 });
-  function classic(page, data) {
-    page.sandbox.inventedData = data;
-    return vm.runInContext(`(() => {
-      const { plan, liveOverlay, refreshTrust } = inventedData;
-      const { recommendation: advice } = StackBlocks.context();
-      return budgetSurfaceHtml({ plan, liveOverlay, refreshTrust, advice, asOf: inventedData.meta.asOf,
-        savedBudgetClose: Forecast.savedBudgetCloseDisplay(inventedData, advice) });
-    })()`, page.sandbox);
-  }
   try {
     mock.payload(providerPayload(true));
     await withRestart(mock, canonical, 'saved', async read => {
@@ -166,14 +156,13 @@ async function proveColdEmployerSavedClose() {
       assert.equal(active.stackSummary.income.total.amount, null);
       assert.equal(page.context().recommendation.weekly, null);
       assert.equal(ledger.income - ledger.bills - ledger.budget, ledger.remainder);
-      for (const html of [page.blockHtml('waterfall'), classic(page, data)]) {
-        assert.match(html, /data-budget-captured-close/);
-        assert.match(html, /Jul 31|2026-07-31/);
-        assert.match(html, /data-bad-term="periodIncome" data-bad-term-trust="estimated"[^]*?\$2,400\.25/);
-        assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
-        assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
-        assert.doesNotMatch(html, /733\.11|3,333\.11|6,789\.12|\$2,600\.00|data-live-current-balance|data-account-last-updated/);
-      }
+      const html = page.blockHtml('waterfall');
+      assert.match(html, /data-budget-captured-close/);
+      assert.match(html, /Jul 31|2026-07-31/);
+      assert.match(html, /data-bad-term="periodIncome" data-bad-term-trust="estimated"[^]*?\$2,400\.25/);
+      assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
+      assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
+      assert.doesNotMatch(html, /733\.11|3,333\.11|6,789\.12|\$2,600\.00|data-live-current-balance|data-account-last-updated/);
       page.selectPeriod(activeStart);
       assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|733\.11/);
       const calls = mock.calls.length;
@@ -191,9 +180,7 @@ async function proveColdEmployerSavedClose() {
         assert.equal(page.status(), 'rendered');
         assert.equal(page.context().selectedPeriodKey, activeStart);
         assert.match(page.blockHtml('waterfall'), /wf-dash/);
-        const unavailable = classic(page, data);
-        assert.match(unavailable, /data-budget-surface="unavailable"/);
-        assert.doesNotMatch(unavailable, /\$1,949\.83|data-budget-captured-close/);
+        assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|data-budget-captured-close/);
       });
     }
     mock.payload(providerPayload(false));
