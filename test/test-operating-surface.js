@@ -237,7 +237,7 @@ console.log('\n=== Q4 follows the incumbent extra-debt allocation ===');
 
 console.log('\n=== page remains a renderer, not a financial authority ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = liveBudgetComposerSource(planSrc);
   ok(!!fn, 'the operating-surface formatter is a bounded readable function');
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),

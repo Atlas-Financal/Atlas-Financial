@@ -11,7 +11,7 @@ const context=vm.createContext({Forecast:F,console,setTimeout,clearTimeout,addEv
 context.window=context;context.matchMedia=()=>({matches:false,addEventListener(){}});
 const script=name=>fs.readFileSync(path.join(__dirname,'../public/'+name+'.js'),'utf8');
 vm.runInContext(script('app'),context);vm.runInContext('App.boot=()=>{};',context);
-for(const name of ['bill-detail','savings-inventory','budget-surface','plan'])vm.runInContext(script(name),context);
+for(const name of ['bill-detail','savings-inventory','budget-surface','plan', 'stack-boot'])vm.runInContext(script(name),context);
 // Run the actual Forecast publication and the incumbent Budget renderer.
 // No money or trust field in the publication may change during rendering.
 const build = (...args) => {

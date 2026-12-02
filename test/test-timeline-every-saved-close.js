@@ -157,7 +157,7 @@ ok(controlPast.length === 6 && controlPast[0].start === '2030-03-15',
   context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
   const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
   vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
+  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
   context.a = advice; context.p = advice.payPeriodViews[0]; context.plan = today.data.plan;
   const timeline = vm.runInContext('badTimelineHtml(a)', context);
   ok(timeline.includes('data-bad-timeline-period="past:' + START + '"')
