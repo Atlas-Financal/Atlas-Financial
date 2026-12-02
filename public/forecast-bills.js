@@ -310,7 +310,7 @@
     // its baseline schedule or changing the HELOC paying-side read.
     const actuals = opts[TRAJECTORY_MINIMUM_ACTUALS];
     const paymentCoverage = actuals ? probeCardCoverage(plan, asOf, { ...opts, currentPeriodActuals: actuals }) : coverage;
-    const carried = window ? carriedCardRemainderEvents(plan, asOf, coverage, window.start, window.end, opts.obligationAbsorbed) : [];
+    const carried = window ? carriedCardRemainderEvents(plan, asOf, paymentCoverage, window.start, window.end, opts.obligationAbsorbed) : [];
     const walked = carried.length
       ? events.concat(carried).map((e, i) => [e, i]).sort((a, b) => String(a[0] && a[0].date).localeCompare(String(b[0] && b[0].date)) || a[1] - b[1]).map(p => p[0])
       : events;
