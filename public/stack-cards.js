@@ -201,17 +201,20 @@
     });
     // Forecast withholds the original plan (household.planned.amount null) for a completed period
     // without a dated snapshot: then no category denominator and no progress geometry is shown.
-    var planPublished = isNum(planned);
+    var planPublished = isNum(planned) || (view.role === 'active' && cats.some(function (c) {
+      return c.withheldReason === 'ledger-budget-unavailable';
+    }));
     var hhEst = isEst(get(hh, ['actual', 'trust']), get(hh, ['planned', 'trust']));
     var body = '<ul class="sc-list">' + cats.map(function (c) {
       var s = money(c.spent), p = planPublished ? money(c.planned) : null;
+      var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p;
       var est = budgetEst(c);
       var tgt = c.id != null ? 'budget:' + c.id : null;
       // The mini bar is always drawn under the name; with no published plan it is an empty track, never a guessed fill.
       return '<li class="sc-row' + (tgt ? ' sc-go-row' : '') + '"' + sheetAttrs(tgt) + '><span><b class="sc-n">' + esc(c.label) + '</b>' +
         '<span class="sc-mini' + estCls(est.spent || est.planned) + '"><i style="width:' + (p == null ? 0 : fill(c.spent, c.planned)) + '%"></i></span></span>' +
-        (s == null && p == null ? '' : '<span class="sc-a">' + (s == null ? '' : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
-          + (p == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(p) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
+        (s == null && targetText == null ? '' : '<span class="sc-a">' + (s == null ? '' : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
+          + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
@@ -233,7 +236,7 @@
     var saved = money(t.saved), needed = money(t.needed);
     var known = saved != null && needed != null;
     var headEst = known && isEst(t.trust);
-    var row = function (label, f, n, trust, width, target) {
+    var row = function (label, f, n, trust, width, target, isPaid) {
       var est = estCls(isEst(trust));
       var right = f == null ? '<span class="sc-a">' + DASH + '</span>'
         : '<span class="sc-a' + est + '">' + esc(f) + (n == null ? '' : '<i> / ' + esc(n) + '</i>') + '</span>';
@@ -241,11 +244,11 @@
       var open = target ? ' sc-go-row' : '';
       var name = bar ? '<span class="sc-n">' + esc(label) + '</span>' : '<span><b class="sc-n">' + esc(label) + '</b></span>';
       var control = sheetAttrs(target) + '>' + name + right + (target ? RCV : '');
-      return '<li class="sc-row' + open + (bar ? ' sc-own' : '') + '"' + control + bar + '</li>';
+      return '<li class="sc-row' + open + (bar ? ' sc-own' : '') + (isPaid ? ' sc-paid' : '') + '"' + control + bar + '</li>';
     };
     var paidRows = paid.map(function (i) {
       var amount = money(i.commitmentCost.paid?.amount);
-      return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key);
+      return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key, true);
     }).join('');
     if (!items.length && !paidRows) {
       if (!t.balanceHeadTrust) return ''; // no goals in this period's pour

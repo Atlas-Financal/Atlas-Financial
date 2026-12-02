@@ -1,18 +1,5 @@
 'use strict';
-/* Chronological Payday carryover trend (L-002 / L-006).
- *
- * Independent of the trend assembler as the specification:
- * Seaspan is +14 calendar days from the 2026-08-14 ACCOUNT_FACTS anchor.
- * Each plotted amount must equal the incumbent pastPeriodViews carryover
- * for that completed period. Unknown stays unknown; genuine $0 stays $0;
- * a known negative stays negative and prints as a deficit, not leftover.
- * Synthetic leftover / salary / bills, not live household cents.
- *
- * `node test/test-payday-carryover-trend.js`
- */
-const { loadBudgetPage, liveBudgetComposerSource } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
+/* Reconcile Forecast carryover with the recorded opening and an independent payday calendar. */
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
 
@@ -39,17 +26,6 @@ function independentCycle(asOf) {
   const start = seaspanOnOrBefore(asOf);
   const next = addCalendarDays(start, 14);
   return { start, end: addCalendarDays(next, -1), nextPayday: next };
-}
-function roundCent(n) {
-  return Math.round((Number(n) || 0) * 100) / 100;
-}
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    selectedPlanView: page.get('selectedPlanView'), paydayCarryoverTrendHtml: page.get('paydayCarryoverTrendHtml'), money2: page.get('money2') };
 }
 
 const ANCHOR = '2026-08-14';
@@ -116,24 +92,6 @@ function trendByPayday(advice, payday) {
     .find(p => p && p.payday === payday) || null;
 }
 
-function rowHtml(html, payday) {
-  const re = new RegExp(
-    `<li class="carryover-row"[^>]*data-carryover-payday="${payday}"[\\s\\S]*?</li>`
-  );
-  const m = re.exec(html);
-  return m ? m[0] : '';
-}
-
-function paydayOrder(html) {
-  const found = [];
-  const re = /data-carryover-payday="(\d{4}-\d{2}-\d{2})"/g;
-  let m;
-  while ((m = re.exec(html))) found.push(m[1]);
-  return found;
-}
-
-const composer = loadComposer();
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const { readForecastSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 
@@ -216,69 +174,14 @@ console.log('\n=== 2. genuine $0 is distinguishable from unknown ===');
     dates.join(' → '));
 }
 
-console.log('\n=== 3. Plan prints Forecast trend values; page does not compute them ===');
+console.log('Forecast copies completed-period carryover');
 {
-  const payday = PAYDAY_AS_OF;
-  const previous = independentCycle(addCalendarDays(payday, -1));
-  const earlier = independentCycle(addCalendarDays(previous.start, -1));
-  const snap = snapshotAt(previous.start, ZERO_CARRY);
-  const plan = trendPlan(payday, snap, MORNING_CASH);
-  const advice = recommendAt(plan, payday, snap);
-  const defaultHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'this-period', planView: advice.defaultView,
-  });
-  ok(!/More views/.test(defaultHtml) && !/value="payday-carryover"/.test(defaultHtml),
-    'the Budget operating surface does not offer More views or Payday carryover');
-  ok(!/data-payday-carryover-trend/.test(defaultHtml),
-    'current-period UI does not print the carryover trend');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'payday-carryover',
-    planView: composer.selectedPlanView(advice, 'payday-carryover'),
-  });
-  ok(/data-payday-carryover-trend/.test(html),
-    'Payday carryover look renders the Forecast trend sheet');
-  const order = paydayOrder(html);
-  const expected = ((advice.paydayCarryoverTrend && advice.paydayCarryoverTrend.points) || [])
-    .map(p => p.payday);
-  ok(JSON.stringify(order) === JSON.stringify(expected),
-    'printed payday order matches Forecast.paydayCarryoverTrend');
-  ok(order.indexOf(earlier.start) < order.indexOf(previous.start)
-      && order.indexOf(previous.start) < order.indexOf(payday),
-    'printed order follows the independent Seaspan grid');
-  const unknownRow = rowHtml(html, earlier.start);
-  const zeroRow = rowHtml(html, previous.start);
-  const morningRow = rowHtml(html, payday);
-  ok(/data-carryover-known="false"/.test(unknownRow) && /Unknown/.test(unknownRow),
-    'unknown period prints Unknown');
-  ok(!unknownRow.includes(composer.money2(0)) && !unknownRow.includes(composer.money2(ZERO_CARRY)),
-    'unknown period does not print $0.00');
-  ok(/data-carryover-known="true"/.test(zeroRow) && /data-carryover-zero="true"/.test(zeroRow),
-    'genuine $0 is marked known zero');
-  ok(zeroRow.includes(composer.money2(0)),
-    'genuine $0 prints the dollar amount $0.00');
-  ok(morningRow.includes(composer.money2(MORNING_CASH)),
-    'payday-morning leftover prints the incumbent dollar amount');
-  ok(/Not savings, not income/.test(html),
-    'trend copy does not classify carryover as savings or income');
-  ok(!/grade|score|discipline|good|bad/i.test(html),
-    'trend does not grade or score the household');
-  const pick = /function selectedPlanView\([\s\S]*?\n\}/.exec(planSrc);
-  ok(pick && /payday-carryover/.test(pick[0]) && !/Forecast\./.test(pick[0]),
-    'the picker does not compute a carryover series');
-  const surface = liveBudgetComposerSource(planSrc);
-  ok(surface && !/\bForecast\.[A-Za-z]+\s*\(/.test(surface[0]),
-    'the live Budget composer still calls no Forecast function');
-  const htmlFn = /function paydayCarryoverTrendHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(htmlFn && !/paydayBoundaryCash|establishPaydaySnapshot|recommend\(/.test(htmlFn[0]),
-    'the trend printer copies Forecast fields and does not recalculate carryover');
   const assembler = /function planPaydayCarryoverTrend\([\s\S]*?\n  \}/.exec(forecastSrc);
   ok(assembler && !/paydayBoundaryCash|establishPaydaySnapshot/.test(assembler[0]),
     'the trend assembler copies pastPeriodViews carryover and does not re-walk payday cash');
 }
 
-console.log('\n=== 4. presenting the trend does not mutate Forecast outputs ===');
+console.log('Repeated recommendations preserve the plan and its results');
 {
   const snap = snapshotAt(independentCycle(AS_OF).start, CARRY);
   const plan = trendPlan(AS_OF, snap, 2300);
@@ -288,35 +191,22 @@ console.log('\n=== 4. presenting the trend does not mutate Forecast outputs ==='
   const firstTrend = JSON.stringify(first.paydayCarryoverTrend);
   const firstCal = JSON.stringify(first.defaultView && first.defaultView.calendarPeriods);
   const firstWeekly = first.weekly;
-  composer.operatingSurfaceHtml({
-    advice: first, weekly: first.weekly, recommended: first.weekly,
-    planLook: 'payday-carryover',
-    planView: composer.selectedPlanView(first, 'payday-carryover'),
-  });
-  composer.operatingSurfaceHtml({
-    advice: first, weekly: first.weekly, recommended: first.weekly,
-    planLook: 'this-period', planView: first.defaultView,
-  });
   const second = recommendAt(plan, AS_OF, snap);
   ok(before === JSON.stringify(plan),
-    'selecting the trend then current view does not mutate the plan');
+    'repeat recommendations do not mutate the plan');
   ok(firstPast === JSON.stringify(second.pastPeriodViews),
     'a second recommend reprints the same completed-period carryover');
   ok(firstTrend === JSON.stringify(second.paydayCarryoverTrend),
     'a second recommend reprints the same carryover trend');
   ok(firstCal === JSON.stringify(second.defaultView.calendarPeriods),
-    'trend presentation does not rewrite current calendar periods');
+    'repeat recommendations preserve calendar periods');
   ok(firstWeekly === second.weekly,
-    'trend presentation does not change the weekly cap');
-  ok(firstPast === JSON.stringify(first.pastPeriodViews)
-      && firstTrend === JSON.stringify(first.paydayCarryoverTrend),
-    'rendering the trend does not mutate the first Forecast result in place');
+    'repeat recommendations preserve the weekly cap');
 }
 
 console.log('\n=== 5. known negative carryover is a deficit, not leftover ===');
 {
   const DEFICIT = -250;
-  const LEFTOVER = 400;
   const current = independentCycle(AS_OF);
   const previous = independentCycle(addCalendarDays(current.start, -1));
   const earlier = independentCycle(addCalendarDays(previous.start, -1));
@@ -338,74 +228,6 @@ console.log('\n=== 5. known negative carryover is a deficit, not leftover ===');
   ok(unknownPoint && unknownPoint.known !== true && unknownPoint.amount == null,
     'unknown earlier payday stays unknown beside the deficit');
 
-  const forecastHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'payday-carryover',
-    planView: composer.selectedPlanView(advice, 'payday-carryover'),
-  });
-  const forecastDeficitRow = rowHtml(forecastHtml, previous.nextPayday);
-  ok(/data-carryover-sign="negative"/.test(forecastDeficitRow),
-    'Forecast-published deficit row is marked negative');
-  ok(/carryover-bar-negative/.test(forecastDeficitRow)
-      && !/carryover-bar-positive/.test(forecastDeficitRow),
-    'Forecast-published deficit uses the deficit bar, not the leftover-direction bar');
-  ok(forecastDeficitRow.includes(composer.money2(DEFICIT)),
-    'Forecast-published deficit prints the signed dollar amount');
-
-  const unknownPayday = ANCHOR;
-  const zeroPayday = addCalendarDays(ANCHOR, 14);
-  const deficitPayday = addCalendarDays(ANCHOR, 28);
-  const leftoverPayday = addCalendarDays(ANCHOR, 42);
-  ok(unknownPayday === '2026-08-14' && zeroPayday === '2026-08-28'
-      && deficitPayday === '2026-09-11' && leftoverPayday === '2026-09-25',
-    'independent +14 grid supplies unknown / $0 / deficit / leftover paydays');
-  const fourWay = {
-    points: [
-      { payday: unknownPayday, known: false, amount: null },
-      { payday: zeroPayday, known: true, amount: 0 },
-      { payday: deficitPayday, known: true, amount: DEFICIT },
-      { payday: leftoverPayday, known: true, amount: LEFTOVER },
-    ],
-  };
-  const html = composer.paydayCarryoverTrendHtml(fourWay);
-  const unknownRow = rowHtml(html, unknownPayday);
-  const zeroRow = rowHtml(html, zeroPayday);
-  const deficitRow = rowHtml(html, deficitPayday);
-  const leftoverRow = rowHtml(html, leftoverPayday);
-  ok(/data-carryover-known="false"/.test(unknownRow) && /Unknown/.test(unknownRow),
-    'four-way unknown period still prints Unknown');
-  ok(!unknownRow.includes(composer.money2(0)) && !/carryover-bar/.test(unknownRow),
-    'unknown period has no dollar bar and does not print $0.00');
-  ok(/data-carryover-sign="zero"/.test(zeroRow) && /data-carryover-zero="true"/.test(zeroRow),
-    'genuine $0 is marked known zero');
-  ok(zeroRow.includes(composer.money2(0)) && !/carryover-bar-/.test(zeroRow),
-    'genuine $0 prints $0.00 and has no leftover or deficit bar');
-  ok(/data-carryover-sign="negative"/.test(deficitRow)
-      && /carryover-bar-negative/.test(deficitRow)
-      && !/carryover-bar-positive/.test(deficitRow),
-    'known deficit is a negative-direction bar');
-  ok(deficitRow.includes(composer.money2(DEFICIT)),
-    'deficit row prints the signed amount');
-  ok(/data-payday-carryover-amount>−\$/.test(deficitRow)
-      && !/data-payday-carryover-amount>\$250/.test(deficitRow),
-    'deficit amount is signed; it is not printed as leftover dollars');
-  ok(/data-carryover-sign="positive"/.test(leftoverRow)
-      && /carryover-bar-positive/.test(leftoverRow)
-      && !/carryover-bar-negative/.test(leftoverRow),
-    'known leftover is a positive-direction bar');
-  ok(leftoverRow.includes(composer.money2(LEFTOVER)),
-    'leftover row prints the independent leftover dollars');
-  const maxAbs = Math.max(Math.abs(DEFICIT), Math.abs(LEFTOVER), Math.abs(0));
-  const expectedDeficitWidth = ((Math.abs(DEFICIT) / maxAbs) * 50).toFixed(1);
-  const expectedLeftoverWidth = ((Math.abs(LEFTOVER) / maxAbs) * 50).toFixed(1);
-  ok(deficitRow.includes(`width:${expectedDeficitWidth}%`),
-    'deficit bar length is half-track scale from independent max-abs',
-    expectedDeficitWidth + '%');
-  ok(leftoverRow.includes(`width:${expectedLeftoverWidth}%`),
-    'leftover bar length is half-track scale from independent max-abs',
-    expectedLeftoverWidth + '%');
-  ok(Number(expectedDeficitWidth) < Number(expectedLeftoverWidth),
-    'a smaller deficit does not out-scale a larger leftover in the leftover direction');
 }
 
 if (failures) {

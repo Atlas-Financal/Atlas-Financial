@@ -141,10 +141,10 @@ confidence rules below.
   in it becomes a verified household fact or shared target merely because an
   agent can read it; promotion still needs the owner decision described in
   `ARCHITECTURE.md`.
-- **The near-term product is the operating picture.** The current build should
-  get to one trustworthy 13-week story, a week-by-week safe-to-spend view, one
-  financial calendar, and the cash/debt consequence of known large commitments
-  or owner-supplied planned purchases **before ingestion infrastructure becomes
+- **The near-term product is the operating picture.** Build on Stack Budget
+  and Forecast for safe-to-spend, the financial calendar, and the cash/debt
+  consequences of known large commitments or owner-supplied planned purchases
+  **before ingestion infrastructure becomes
   the centre of the work**.
 - **Raw-source completeness is verification, not a standing gate.** `raw/`
   remains the immutable source and privacy boundary. A targeted local source
@@ -626,7 +626,7 @@ financial answer.
 
 The existing product must be able to show, from the same authorities:
 
-- **one 13-week story** — current cash position, expected income, obligations,
+- **the operating outlook** — current cash position, expected income, obligations,
   known commitments, the lowest projected point and the major pressure dates;
 - **one week-by-week operating budget** — the `Forecast.recommend` safe-to-spend
   figure, what each week has to absorb, and whether a week is below the buffer;
@@ -825,10 +825,9 @@ Owner instruction 2026-08-16 established the product contract in
 already given the known major future costs one Plan home.
 
 - **Outcome** — Forecast, in place, is the one master household forecast with
-  a knowledge horizon of at least twelve months. Week, payday, month, 13
-  weeks, 6 months, 1 year, and a custom date range are views of that same
-  projection. Changing the visible range does not change what the plan
-  knows. Known major costs outside the visible span still constrain today's
+  a knowledge horizon of at least twelve months. The former 13-week (91-day)
+  Plan display and separate year projection are **Retired (old Atlas, Dec 2; #822)**.
+  Known major costs outside the selected pay period still constrain today's
   `Forecast.recommend` safe-to-spend. Forecast sequences funding among
   future commitments by timing, certainty, owner-stated priority, and
   flexibility, and reallocates capacity a commitment releases rather than
@@ -1245,12 +1244,12 @@ resurrect it.
 | Refresh-safe tests | **ACTIVE** | `AF-TEST-01` / `B92`. **Complete.** | Already sequenced. Unpin behaviour tests from live household numbers. |
 | Derive/delete duplicate live facts | **ACTIVE** | `AF-DEDUP-01` / `B93`. **Complete.** After `B92`, before `B91`. | Already sequenced. Derive or delete proven copies; do not add a sync layer. |
 | Balance history / snapshots | **ACTIVE** | Phase 2 `AF-HIST-01` / `B20`. **Complete 2026-08-17.** Dated openings for 2026-08-09 and 2026-08-16. T2 met on the stored HELOC pair. | Already sequenced. Do not start `B21` in order to manufacture more history from PDFs. |
-| One master forecast / longer operating horizon | **ACTIVE** | `AF-PLAN-01` / `B94`. **Complete 2026-08-16.** Live display remains 91-day `windowDays`; `Forecast.recommend` searches the ≥12-month knowledge horizon. `B95` already absorbed the known major costs. | Already sequenced. Evolve Forecast. Never a second recurrence, payday, goals, or forecast engine. |
+| One master forecast / longer operating horizon | **ACTIVE** | `AF-PLAN-01` / `B94`. **Complete 2026-08-16.** `Forecast.recommend` searches the ≥12-month knowledge horizon. `B95` already absorbed the known major costs. | Already sequenced. Evolve Forecast. Never a second recurrence, payday, goals, or forecast engine. |
 | End-to-end payday proof | **ACTIVE** | `AF-PLAN-02` / `B96`, after `B94`. **Complete 2026-08-16.** Household payday answer is composed from incumbent Forecast results on the 2026-08-16 opening. | Already sequenced. Prove fresh evidence → canonical state → Forecast → household answer. Not a second payday engine. |
 | Prove the normal Lunch Money refresh path | **ACTIVE** | Phase 2 `AF-INTAKE-01` / `B21`. **Complete 2026-08-17.** Later live observation through existing observe → reconcile. Proof: `docs/connectivity/LUNCH_MONEY_REFRESH_PROOF_2026-08-17.md`. | Already sequenced. Do not reopen to apply the unused $10 Chequing B change or to invent a pending→posted case. |
 | Improved ingestion | **ACTIVE** | Phase 3 `AF-INGEST-01` / `B78`, to T3. **Complete 2026-08-17.** Identity-stable idempotent Lunch Money observation/import on real household data; existing provider IDs; no new identity system; no store. Proof: `docs/connectivity/LUNCH_MONEY_IDENTITY_PROOF_B78.md`. | Already sequenced. T3 met. `AF-STORE-01` / `B79` is complete; store gate stays closed. |
 | Automated financial-data connectivity / trusted canonical refresh | **ACTIVE** (`B81`) | `ARCHITECTURE.md` connectivity gate. Live **read** observation (`AF-LIVE-01` / `B80` + GET) is **complete**. T4 **passed 2026-08-17**. `AF-LIVE-02` / `B81` is **complete** as the earned capability: posted, pending, opening-cutover, and same-date artifact-recovery writers in `scripts/canonical-refresh.js`; the published 2026-08-19 canonical opening; and the read-only in-memory live overlay (`scripts/live-plan.js`) consumed by `/data.json` and disclosed in the UI. An approved opening is one coherent canonical + positions + snapshot transition. Live `main` publishes the 2026-08-19 opening. The 2026-08-16 opening remains dated evidence. | Unattended production writes and a newer live substitute opening remain reserved. A production GET-only token is authorized 2026-08-23. The 2026-09-04 `category_id` grants live in `ARCHITECTURE.md` and the production pass: the exhausted one-transaction write, and the later reusable Other Spending class. Obtain no credential value in git. Do not apply the unused $10 or choose a Triangle winner. Do not treat those reservations as a missing B81 implementation slice. |
-| Richer payroll / bonus / pension-contribution modelling | **PARKED** | The 91-day plan consumes estimated net pay. A statutory payroll engine (`EMP-006`) is excluded. Optional pension cash is already inside that net. No bonus cash event is on the live plan. | A named consumer that current net cannot serve — a window that includes a CPP/EI reset, or an owner-supplied bonus or pension cash event, or an owner-supplied horizon that needs statutory seasonality. Do not build a payroll engine in order to absorb a net `Forecast` already consumes. |
+| Richer payroll / bonus / pension-contribution modelling | **PARKED** | Forecast consumes estimated net pay. A statutory payroll engine (`EMP-006`) is excluded. Optional pension cash is already inside that net. No bonus cash event is on the live plan. | A named consumer that current net cannot serve — a window that includes a CPP/EI reset, or an owner-supplied bonus or pension cash event, or an owner-supplied horizon that needs statutory seasonality. Do not build a payroll engine in order to absorb a net `Forecast` already consumes. |
 | Retirement planning | **PARKED** | `ARCHITECTURE.md` destination names pension and investments. Live published net worth excludes pensions. There is no `Forecast` retirement function. The advisory copilot "retirement engine" is not adopted. | An owner decision to include pensions in a published window, or to earn a retirement span on the one plan. Not a second planner. |
 | Goals and sinking funds | **PARKED** | `ARCHITECTURE.md` destination names sinking funds. Known major future costs already live on `plan.commitments` (`B95`); property tax stays the existing reserve. That is one Plan home, not a goals engine and not a second planner. ON TRACK / AT RISK / FUNDING GAP is `Forecast.majorPlans` and applies only to those major plans. | Owner-promoted shared targets, or a product-exit gap that the existing plan/commitment path cannot answer. Do not stand up a goals engine beside `Forecast`. Do not create one ticket per purchase. |
 | ChatGPT / copilot interface | **ACTIVE** (OAuth MCP connection slice) | `ARCHITECTURE.md` names ChatGPT as a conversational consumer, not an authority. Owner instruction 2026-08-24 earned `GET /assistant/current` via `scripts/assistant-packet.js` and dedicated Bearer `ATLAS_ASSISTANT_TOKEN`. Owner decision 2026-08-29 authorises only the OAuth infrastructure required for ChatGPT. The current slice exposes that same packet as `POST /assistant/mcp` / `get_atlas_current`, protected by an external OAuth authorization server and exact-resource/read-scope validation. Atlas remains only the resource server. Not a ChatGPT financial planner. Google Sheet tracks execution the same way. | Never a second financial answer, advisory copilot stack, Sheet authority, Atlas user platform, provider/canonical write, or financial action. Configure the external authorization server and install the connector as owner-operated deployment of this boundary, not as another financial capability. |

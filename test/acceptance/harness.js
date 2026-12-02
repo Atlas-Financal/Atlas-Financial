@@ -331,19 +331,16 @@ function contentType(file) {
 // Serve one data document (or a sequence: a reload serves the next one) to
 // the real page, intercepting every request. Nothing leaves the process.
 //
-// opts.view picks the page. 'classic' (the default until C1 S7 removes it) is the Budget page every scenario here
-// was written against, opened at /?view=classic: since B7 the default route is the Stack page, and a scenario that
-// waits for the classic surface on it waits for an element the Stack page hides. 'stack' opens the default route and
-// waits for the Stack page's waterfall; read it with stackText / stackRows, move through its pay periods with
-// periods / selectPeriod.
-const VIEW_ROUTE = { classic: '/?view=classic', stack: '/' };
-const READY = { classic: '[data-budget-surface]', stack: '#stack-root [data-stack-block="waterfall"] > *' };
-// The classic page waits for its surface to be visible, as before (the strictness every scenario was written against);
-// the Stack page waits for its waterfall to be attached (its blocks draw into containers the shell has laid out).
-const READY_STATE = { classic: 'visible', stack: 'attached' };
+// The Budget page is the Stack page: the default route / opens it and waits for its waterfall. Read it with stackText /
+// stackRows, move through its pay periods with periods / selectPeriod. The classic page and its ?view=classic route
+// are gone (C1 S6); asking for view 'classic' is an error, never a silent fall-through to the Stack page.
+const VIEW_ROUTE = { stack: '/' };
+const READY = { stack: '#stack-root [data-stack-block="waterfall"] > *' };
+// The Stack page waits for its waterfall to be attached (its blocks draw into containers the shell has laid out).
+const READY_STATE = { stack: 'attached' };
 async function openBudget(dataDocs, opts = {}) {
-  const view = opts.view || 'classic';
-  if (!VIEW_ROUTE[view]) throw new Error('openBudget: unknown view ' + view);
+  const view = opts.view || 'stack';
+  if (!VIEW_ROUTE[view]) throw new Error('openBudget: unknown view ' + view + ' (the classic page was removed in C1 S6)');
   const docs = Array.isArray(dataDocs) ? dataDocs : [dataDocs];
   let served = 0;
   const b = await browser();

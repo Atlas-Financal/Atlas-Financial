@@ -21,9 +21,6 @@
  *
  * `node test/test-bill-partial-remainder.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const F = require('../public/forecast.js');
@@ -60,24 +57,6 @@ function world(paid, { confidence = 'confirmed', pool = false, day = 12, fixed =
     section: rec.defaultView.billSections[0], dv: rec.defaultView };
 }
 
-// the real Bills row printer, lifted by name from public/ (as test-bills-partly-paid.js does)
-const src = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
-const lift = (text, name) => {
-  const m = new RegExp(`^(?:const ${name} = |function ${name}\\()`, 'm').exec(text);
-  if (!m) throw new Error(`printer ${name} not found`);
-  const end = text.indexOf('\n\n', m.index);
-  const next = text.slice(m.index).search(/\n(?:function |const |\/\/)/);
-  return text.slice(m.index, m.index + Math.min(next > 0 ? next : Infinity, end > 0 ? end - m.index : Infinity));
-};
-const app = src('app.js'), planJs = require('./lib/plan-source').withBoot(src('plan.js'));
-const ctx = { console, Intl, Number, Math, String, Object, Array, JSON, Date, RegExp };
-vm.createContext(ctx);
-vm.runInContext([lift(app, 'escapeHtml'), lift(app, 'money2'), lift(app, 'fmtDateLong'), lift(planJs, 'isValidIsoCalendarDate'),
-  lift(planJs, 'budgetBrowseKnown'), lift(planJs, 'budgetBrowseEscape'), lift(planJs, 'budgetBrowseMoney'),
-  lift(planJs, 'budgetBillPresentation'), lift(planJs, 'budgetBillDisplayLabel'), lift(planJs, 'budgetBillBrowseRowHtml'),
-  'this.rowHtml = budgetBillBrowseRowHtml;'].join('\n'), ctx);
-const text = html => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-
 const full = world(90), part = world(40), none = world(0);
 
 test('Stack reserves only the unpaid part of a fixed bill and counts the full bill once', async () => {
@@ -111,9 +90,6 @@ console.log('1. A fixed bill paid $40 of $90 stays still due for $50');
   const r = part.row;
   ok(r && r.status === 'still due' && r.status !== 'PAID', 'the row is still due, not PAID', r && r.status);
   ok(r && r.actual === 40 && r.remaining === 50 && r.planned === 90, 'paid 40, remaining 50, planned 90', r && `${r.actual} ${r.remaining} ${r.planned}`);
-  const line = text(ctx.rowHtml(r));
-  ok(/Partly paid/.test(line) && /\$50\.00 still to pay/.test(line),
-    'the Bills row still reads "Partly paid" with $50.00 still to pay (wording unchanged)', line);
   ok(part.period.paidBills === 40 && part.period.remainingBills === 50,
     'this period: paid bills 40, bills still to pay 50', `${part.period.paidBills} ${part.period.remainingBills}`);
   ok(full.period.remainingBills === 0 && none.period.remainingBills === 90, 'controls: paid in full 0 still to pay, unpaid 90',

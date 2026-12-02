@@ -66,6 +66,8 @@ node test/ledger-simulator/test-gate.js
 
 The runner reports financial findings and still exits 0. The gate turns the fixed CI sample (seed 73, seven days, about half a minute) into a pass or a fail against `known-failures.json`. Each entry there names the invariant, the cause, the affected figure, the habit, the effect, its root cause in plain words, the smallest reproducing seed, day, panel and fault, and the issue, pull request or backlog item expected to clear it. All of it is invented.
 
+Every exception records an accountable owner, approval date, expiry date and one-line reason. Dates are UTC calendar dates; expiry is effective at 00:00 UTC on the stated date and must be within 14 days of approval. The gate fails closed for missing, invalid or expired approval. LEAD 15 assigned the four existing exceptions and their expiry in [the 2 December dispatch](https://github.com/Atlas-Financal/Atlas-Financial/issues/1965#issuecomment-7347927334).
+
 - A failure that matches an entry is printed as `expected` and does not fail the run.
 - A failure that matches no entry prints `NEW` and exits 1.
 - An entry that no longer reproduces prints `STALE` and exits 1. Remove that entry in the pull request that fixed it. For a repaired consensus case, also keep the positive control and its historical witness.

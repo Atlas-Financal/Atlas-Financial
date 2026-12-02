@@ -705,4 +705,22 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
 
 }
 
+// A small published target stays visible on the heading, its card and the detail sheet.
+{
+  const { fns, win } = load();
+  for (const [amount, shown] of [[0.01, '$0.01'], [0.37, '$0.37'], [0.49, '$0.49'], [0.50, '$1']]) {
+    const totals = { ...TOTALS.complete, paidBack: fig(0), target: fig(amount) };
+    const ctx = context(totals);
+    const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), minimum: fig(amount), target: fig(amount),
+      minimumCovered: { value: false, trust: 'calculated', reasons: [] } };
+    ctx.Forecast.stackCreditLines = () => ({ lines: [line], totals });
+    const el = container();
+    fns.credit(el, ctx);
+    const card = text(el.innerHTML);
+    assert.ok(card.includes(`$0 / ${shown} Invented card $0 / ${shown}`), card);
+    const sheet = text(win.StackSheet.html(ctx, 'card:travelvisa'));
+    assert.ok(sheet.includes('Minimum ' + shown + ' Paid back $0 Target ' + shown + ' Transactions'), sheet);
+  }
+}
+
 console.log(`\nPASS Stack credit card and sheet (${checks})`);

@@ -81,7 +81,9 @@ async function opened(data) {
   const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
   const savings = view.stackSummary.savings;
   const item = savings.items.find(row => row.id === ITEM);
-  return { card: [item.saved, item.needed], terms: amounts(page.sandbox.StackSheet.html(page.context(), 'savings:' + ITEM)) };
+  const html = page.sandbox.StackSheet.html(page.context(), 'savings:' + ITEM);
+  const funding = savings.details.find(row => row.key === ITEM).itemFunding;
+  return { card: [item.saved, item.needed], terms: amounts(html), funding, text: walk(html).text };
 }
 
 const expectWithheld = result => assert.equal(result.terms.get('Remaining'), '—',
@@ -118,6 +120,28 @@ async function proveEarlierItemActivity() {
   assert.equal(refunded.card[0], 38.15, 'the earlier refund restores its share of the pot');
   assert.equal(refunded.terms.get('Spent'), '$28.99');
   expectWithheld(refunded);
+}
+
+async function proveOverspentItemRemaining() {
+  for (const [opening, funded, over, notice] of [
+    [26000, '$8.15', 20.84, '$20.84 over the funded amount'],
+    [28084, '$28.99', null, null],
+  ]) {
+    const memory = Memory.create();
+    const event = cardPurchase();
+    await update(memory, event, 0, opening);
+
+    // The same tagged purchase remains spent when its funding move posts.
+    for (const day of [1, 3]) {
+      const result = await opened(await update(memory, event, day, opening));
+      assert.deepEqual(['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label)),
+        [funded, '$28.99', '$0']);
+      assert.equal(result.funding.remaining.amount, 0);
+      assert.equal(result.funding.overspend?.amount ?? null, over);
+      assert.equal(result.text.includes('over the funded amount'), notice !== null);
+      if (notice) assert.ok(result.text.includes(notice), 'the sheet discloses spending beyond funding');
+    }
+  }
 }
 
 async function proveSavingsItemRemaining({ served = false } = {}) {
@@ -181,6 +205,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   }
 
   await proveEarlierItemActivity();
+  await proveOverspentItemRemaining();
   if (served) {
     for (const data of [charged, moved]) {
       const browser = await H.openBudget(data, { view: 'stack' });
