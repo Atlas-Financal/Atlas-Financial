@@ -3766,13 +3766,32 @@
 
   /* ---- retired plan advice (old Atlas page) ----
      planStatus, mission, planPhases and nextMove (and the helpers only they used) were removed with the old Plan page.
-     public/plan.js still calls them until it is deleted; these stand-ins return the "unavailable" shape that page already
-     renders, and carry no figure. Delete with public/plan.js. */
+     public/plan.js still calls them until it is deleted. The stand-ins say why a plan is withheld (unreadable income,
+     withheld cash walk) exactly as before, and otherwise return the same unavailable shape with a plain retired note;
+     they carry no figure. Delete with public/plan.js. */
   const RETIRED_PLAN_ADVICE = 'Plan advice is retired with the old Plan page.';
-  function planStatus() { return { id: 'unavailable', reason: RETIRED_PLAN_ADVICE }; }
-  function mission() { return { status: 'unavailable', reason: RETIRED_PLAN_ADVICE, parts: [] }; }
-  function planPhases() { return { phases: [], risks: [] }; }
-  function nextMove() { return { id: 'unavailable', reason: RETIRED_PLAN_ADVICE }; }
+  function retiredPlanReason(plan, advice, opts) {
+    const income = [advice?.incomeReconciliation, advice?.sim?.incomeReconciliation, opts?.sim?.incomeReconciliation]
+      .find(row => row?.status === 'unavailable')
+      || (plan ? incomeReconciliationState(plan, advice?.asOf || advice?.sim?.start || plan?.opening?.asOf) : null);
+    if (income && income.status === 'unavailable') return income.reason;
+    const sim = opts?.sim || advice?.sim;
+    if (sim?.status === 'unavailable') return sim.reason;
+    if (advice?.mode === null && advice.weeklyReason) return advice.weeklyReason;
+    return RETIRED_PLAN_ADVICE;
+  }
+  function planStatus(advice, opts) {
+    return { id: 'unavailable', status: 'unavailable', reason: retiredPlanReason(null, advice, opts) };
+  }
+  function mission(advice, debtProj, opts) {
+    return { status: 'unavailable', reason: retiredPlanReason(null, advice, opts), parts: [] };
+  }
+  function planPhases(plan, advice, debtProj, opts) {
+    return { status: 'unavailable', reason: retiredPlanReason(plan, advice, opts), phases: [], risks: [] };
+  }
+  function nextMove(plan, advice, opts) {
+    return { id: 'unavailable', status: 'unavailable', reason: retiredPlanReason(plan, advice, opts) };
+  }
 
   return {
     currentPeriodAction, paydayExtraDebtAbsorbable, PAYDAY_PROBE_ID, paydayMasterOpts,
