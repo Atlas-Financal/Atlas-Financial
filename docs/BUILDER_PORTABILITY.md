@@ -28,7 +28,8 @@ authority on every owner-approved surface.
 - declare builder surface and model without guessing;
 - obtain the Atlas Contract / Systems Review when a high-risk trigger fires;
 - address real in-scope findings without widening the outcome; and
-- hand the reviewed head to an eligible independent merger under the Merge gate.
+- hand the reviewed head to an eligible merger under the Merge gate (the builder
+  itself only under OD-083, never a PR it reviewed).
 
 Surface identity and model identity never change financial correctness,
 security, privacy, raw-data, schema, production-write, destructive-operation,

@@ -235,14 +235,18 @@
     }
     charges.sort(order);
     credits.sort(order);
+    const fuel = tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx);
+    const assignedCharges = new Set();
     const legs = new Set(), pairs = [];
     for (const credit of credits) {
-      if (legs.has(credit.id)) continue;
       const uncategorized = lunchMoneyLeftUncategorised(credit.category);
-      const charge = charges.find(c => !legs.has(c.id) && c.account === credit.account && c.cents === -credit.cents
+      const charge = charges.find(c => !assignedCharges.has(c.id) && c.account === credit.account && c.cents === -credit.cents
         && Math.abs(c.at - credit.at) <= HOLD_RELEASE_WINDOW_DAYS
         && (uncategorized || c.category === credit.category));
       if (!charge) continue;
+      // Keep the existing choice even when fuel vetoes it. Reassigning either row could hide another purchase.
+      assignedCharges.add(charge.id);
+      if (fuel(charge.tx) || fuel(credit.tx)) continue;
       legs.add(charge.id);
       legs.add(credit.id);
       pairs.push(Object.freeze({ chargeId: charge.id, creditId: credit.id, account: credit.account,
@@ -252,7 +256,6 @@
     // Grok Bot's rank-3 boundary): the bank's own original description, identical on both rows; no fuel row.
     const descriptionOf = tx => tx.originalDescriptionKnown === true && typeof tx.originalMerchant === 'string'
       ? tx.originalMerchant.trim() : '';
-    const fuel = tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx);
     const posted = [];
     for (const tx of txs) {
       // The replacement must be posted by the ledger itself, with native posted evidence (pending false and posting
@@ -272,10 +275,10 @@
         supersedes: typeof tx.supersedesPendingId === 'string' ? tx.supersedesPendingId : '' });
     }
     // Every candidate on both sides, before any pairing: a hold or a posted charge with more than one candidate is in
-    // doubt, so neither is paired and both count. A hold already consumed by (A) is never a candidate.
+    // doubt, so neither is paired and both count. A charge already selected by (A) is never a candidate.
     const candidates = [];
     for (const hold of charges) {
-      if (legs.has(hold.id) || fuel(hold.tx)) continue;
+      if (assignedCharges.has(hold.id) || fuel(hold.tx)) continue;
       const description = descriptionOf(hold.tx);
       // The observer's own resolved pair, carried because it redacts the held row's bank description: the held row
       // names its posted row (supersededByPostedId) and that posted row names the held row back (supersedesPendingId).
@@ -1049,12 +1052,61 @@
     return pairedSources.has(String(tx.id));
   }
 
+  // Rule 17 (#2048): a posted child may count while its group is still open.
+  // Only the ledger's own parent ID and posting evidence decide membership.
+  function budgetGroupPosting(packet) {
+    const groups = new Map(), byRow = new Map(), unposted = new Set();
+    const rows = Array.isArray(packet?.transactions) ? packet.transactions : [];
+    const lacksPosting = row => row.pending === true
+      || (Object.hasOwn(row, 'savingsPostingEvidence') && row.savingsPostingEvidence !== 'posted');
+    for (const parent of rows) {
+      if (parent?.isLedgerGroup !== true || parent.isGroup !== true || parent.id == null) continue;
+      const group = { parent, hasChildRows: false, toConfirm: parent.groupMembersIncomplete === true };
+      groups.set(String(parent.id), group);
+      byRow.set(parent, group);
+    }
+    if (!groups.size) return { byRow, unposted };
+    for (const row of rows) {
+      if (row?.parentId == null) continue;
+      const group = groups.get(String(row.parentId));
+      if (!group || group.parent === row) continue;
+      group.hasChildRows = true;
+      byRow.set(row, group);
+      if (lacksPosting(row)) {
+        group.toConfirm = true;
+        unposted.add(row);
+      }
+    }
+    for (const group of groups.values()) {
+      if (!group.hasChildRows && lacksPosting(group.parent)) {
+        group.toConfirm = true;
+        unposted.add(group.parent);
+      }
+    }
+    return { byRow, unposted };
+  }
+
+  function budgetSupportingRowSink(packet, opts, rows) {
+    const { byRow, unposted } = budgetGroupPosting(packet);
+    function addSupportingRow(tx, cls, amount) {
+      const group = byRow.get(tx);
+      if (group?.toConfirm) opts?.recordBudgetGroupToConfirm?.(group.parent, cls, tx, unposted.has(tx));
+      // The Bills stock projection also reads independent pending cash
+      // encumbrance. Those rows stay out of Budget Spent.
+      const pendingCash = opts?.includePendingGroupCash === true && tx.pending === true
+        && tx.accountRole === 'household-cash' && amount > 0;
+      if (!unposted.has(tx) || pendingCash) rows.push({ tx, cls, amount });
+    }
+    return { unposted, add: addSupportingRow };
+  }
+
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
     const out = emptyCategoryActuals();
     const packet = currentPeriodActualsPacket(opts);
     if (!packet || !Array.isArray(packet.transactions)) return out;
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
+    const { unposted: unpostedGroupRows } = budgetGroupPosting(packet);
     const etransferItems = [];
     const heldOf = heldOutflowReader(plan, packet, opts, asOf);
     const datedOtherTarget = otherSpendPayPeriodTarget(plan, periodStart);
@@ -1141,6 +1193,13 @@
         if (cls.reason === 'near-due-bill-unconfirmed' && tx.nearDueBillCandidate
           && (tx.nearDueBillCandidate.pendingOnlyOccurrence === true
             || tx.nearDueBillCandidate.pendingDebit === true)) { out.unclassified.count += 1; recordHeld(tx, cls); }
+        continue;
+      }
+      if (unpostedGroupRows.has(tx) && ['spend', 'unclassified', 'refund'].includes(cls.kind)) {
+        // Pending cash can still encumber the account independently of Budget spending.
+        if (tx.pending === true && tx.accountRole === 'household-cash' && amt > 0) {
+          out.pendingCash = roundCent(out.pendingCash + amt);
+        }
         continue;
       }
       if (cls.kind === 'refund') {
@@ -1429,6 +1488,6 @@
 
   return {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   };
 });

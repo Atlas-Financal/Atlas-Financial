@@ -189,15 +189,16 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // 6a. Owner rule (Dale, via the lead): money onto the card counts whatever
 // household account it comes from. A Savings→card payment is a coverage
 // inflow. Conservation: Savings is down 105, card debt is down 105, Bills cash
-// is untouched, and the Bills protection is released once. Bills period end
-// = 500 - 0 (the minimum row consumes minimumCoverage[]: covered, Astra A4)
-// - (150 - 80 funded from Savings) = 430; 430 - 105 paid from Savings = 325.
-// Was 405 on main (the interim double deduction); +25 is the A4 outcome.
+// is untouched, and the Bills protection for the purchases is released once.
+// #1916 (Grok Bot, rule 17): only the debit's own account shows who paid, so the
+// Savings payment never meets the Bills minimum: it covers the 80 purchase and the
+// other 25 is prior debt. Bills period end = 500 - 25 (the minimum stays due from
+// Bills) - (150 - 80 funded from Savings) = 405; 405 - 105 paid from Savings = 300.
 {
   const s = run(world([['card', 80, null, 'purchase'], ['savings', 105, null, 'cash'], ['card', -105, null, 'credit']],
     { savingsOpening: 1000 }));
-  ready(s, 0, 'Savings-funded payment covers the minimum and the period purchases');
-  assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [25, 80, 0]);
+  ready(s, 0, 'Savings-funded payment covers the period purchases and pays prior debt, not the Bills minimum');
+  assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [0, 80, 25]);
   assert.equal(s.period.liveCurrentBalance, 500, 'Bills cash is untouched');
   assert.equal(s.observed.data.debts[0].balance, 375, 'card debt is down 105');
   const savings = s.observed.data.plan.startingCash.breakdown.find(row => row.id === 'savings');
@@ -205,29 +206,32 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const bills = s.period.billsAccountPeriodBalance;
   assert.equal(bills.status, 'ready', JSON.stringify(bills.issues));
   assert.equal(bills.household.remaining, 70, 'the 80 purchase no longer needs Bills cash');
-  assert.equal(bills.amount, 430);
-  assert.equal(bills.amount - 105, 325, 'conserved: released once');
-  // A4: the from-today walk no longer deducts the covered minimum (was 405).
-  available(s, 500 - 0 - 70 - 0, 'one published available figure');
-  // Short: 50 from Savings covers the 25 minimum and 25 of purchases.
+  assert.equal(bills.amount, 405);
+  assert.equal(bills.amount - 105, 300, 'the 25 minimum is still Bills cash, so it leaves once more than a Bills-funded payment');
+  // The from-today walk still deducts the uncovered minimum.
+  available(s, 500 - 25 - 70 - 0, 'one published available figure');
+  // Short: 50 from Savings covers 50 of the 80 purchase (never the Bills minimum), so 30 stays reserved.
   ready(run(world([['card', 80, null, 'purchase'], ['savings', 50, null, 'cash'], ['card', -50, null, 'credit']],
-    { savingsOpening: 1000 })), 55, 'Savings-funded shortfall stays protected');
+    { savingsOpening: 1000 })), 30, 'Savings-funded shortfall stays protected');
 }
 // 6b. Codex P1 on #849: a card payment from Weekly after a Bills-to-Weekly
 // transfer must not release household protection already counted as Weekly
 // funding. Lead dispatch U3 (census 11) reconciles it: the payment covers the
-// card once, and its non-household share (25 minimum + 100 debt = 125) comes
-// off the 205 Weekly funding. Hand-derived: available now = Bills 295 +
-// Weekly 0 - 0 minimum - 70 groceries left = 225; Bills period end = 295 -
-// (150 - (205 - 125)) = 225. The two views agree.
+// card once. #1916 (Grok Bot, rule 17): only a debit from Bills meets the Bills
+// minimum, so the Weekly payment covers the 80 purchase and the other 125 is prior
+// debt; its non-household share (125) comes off the 205 Weekly funding. Hand-derived:
+// available now = Bills 295 + Weekly 0 - 25 minimum (still due from Bills) - 70
+// groceries left = 200; Bills period end = 295 - 25 - (150 - (205 - 125)) = 200.
+// The two views agree.
 {
   const s = run(world([['card', 80, null, 'purchase'],
     ['bills', 205, null, 'cash', { payee: 'AB123 TFR-TO 0000', original_name: 'AB123 TFR-TO 0000', category_name: 'Transfer' }],
     ['weekly', -205, null, 'cash', { payee: 'AB123 TFR-FR 0000', original_name: 'AB123 TFR-FR 0000', category_name: 'Transfer' }],
     ['weekly', 205, null, 'cash'], ['card', -205, null, 'credit']]));
   ready(s, 0, 'a Weekly-funded card payment covers the card once');
-  available(s, 225, 'Weekly-funded: available now');
-  assert.equal(s.period.billsAccountPeriodBalance.amount, 225, 'Weekly-funded: Bills period end agrees');
+  assert.deepEqual([s.coverage.payments[0].minimumPayment, s.coverage.payments[0].backfill, s.coverage.payments[0].cardPayment], [0, 80, 125]);
+  available(s, 200, 'Weekly-funded: available now');
+  assert.equal(s.period.billsAccountPeriodBalance.amount, 200, 'Weekly-funded: Bills period end agrees');
 }
 // 7. A foreign-currency row withholds.
 {
@@ -518,7 +522,8 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // 15. Atlas executable review on #849 (2015b0b): with the production Savings
 // shape (a configured purpose-reserve pool mapped household-reserve), an
 // identified Savings payment to a pay-down-only card must keep its card
-// identity and pay the minimum, exactly like a Bills payment.
+// identity. A Bills payment pays the minimum; a Savings payment does not
+// (#1916, Grok Bot, rule 17: only the debit's own account shows who paid).
 {
   const reserve = { reserveSavings: true, savingsOpening: 1000, payDownOnly: ['mbna', 'triangle'] };
   for (const [card, payee] of [['mbna', 'MBNA PAYMENT'], ['triangle', 'CAN TIRE MC']]) {
@@ -527,8 +532,9 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
       const leg = s.packet.transactions.find(tx => tx.amount === 25);
       assert.equal(leg.cardPaymentDestination, card, `${card} from ${account}: the observer keeps the card identity`);
       ready(s, 0, `${card} pay-down payment from ${account}`);
-      assert.deepEqual(s.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
-        `${card} from ${account}: the minimum is covered`);
+      assert.deepEqual(s.coverage.minimumCoverage.map(m => [m.covered, m.status]),
+        account === 'bills' ? [[25, 'covered-by-payment']] : [[0, 'to-confirm']],
+        `${card} from ${account}: the minimum is ${account === 'bills' ? 'covered' : 'not met by a Savings payment'}`);
     }
   }
   // Guards stay: a generic C/C from Savings names no card; an unpaired Savings
@@ -547,7 +553,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const paired = run(world([['card', 80, null, 'purchase'], ['savings', 105, null, 'cash'], ['card', -105, null, 'credit']], feed));
   assert.equal(paired.coverage.status, 'ready', JSON.stringify(paired.coverage.issues));
   assert.equal(paired.coverage.reservedCash, 0);
-  assert.equal(paired.period.billsAccountPeriodBalance.amount, 430, 'Bills protection released once; covered minimum not deducted (A4; was 405)');
+  assert.equal(paired.period.billsAccountPeriodBalance.amount, 405, 'Bills protection for the purchases released once; the minimum a Savings payment never meets is still deducted (#1916)');
 }
 // 16. The history horizon (placed in this suite by the lead, #1620
 // 7234317440). Card coverage stops qualifying 121 days after its confirmed

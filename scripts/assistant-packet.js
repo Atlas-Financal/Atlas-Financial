@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const Forecast = require('../public/forecast.js');
+const { stackBillRows, billPaymentMark } = require('../public/stack-cards.js');
 const SalaryDiagnostic = require('./salary-match-diagnostic.js');
 const { transactionCoverageCauses } = require('./transaction-coverage-causes.js');
 
@@ -490,6 +491,25 @@ function selectCurrentPeriodBills(action, advice) {
     if (!item || typeof item !== 'object' || typeof item.date !== 'string') return false;
     if (item.date > end) return false;
     return item.date >= start || listed.has(billOccurrenceKey(item));
+  });
+}
+
+// The Stack Bills card has a different membership from the action's obligations.
+function projectStackBills(advice) {
+  const view = advice.payPeriodViews?.find(period => period?.timelineRole === 'current');
+  if (!Array.isArray(view?.bills)) return null;
+  return stackBillRows(view).map(row => {
+    const mark = billPaymentMark(row);
+    return {
+      id: clipPacketText(row.id, 80),
+      label: clipPacketText(row.label || row.name, 120),
+      date: clipPacketText(row.date, 40),
+      amount: Number.isFinite(row.stackBillAmount) ? row.stackBillAmount : null,
+      amountTrust: row.stackBillAmountTrust ?? null,
+      stackBillPaid: typeof row.stackBillPaid === 'boolean' ? row.stackBillPaid : null,
+      stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+      paidCheck: mark === null ? null : mark === 'paid',
+    };
   });
 }
 
@@ -1497,6 +1517,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
         noMovementToday: action.noMovementToday ?? null,
         currentShortfall: action.currentShortfall ?? null,
         ...currentPeriodBillsSection(action, advice),
+        stackBills: projectStackBills(advice),
       }
       : unavailable('current-period-action-unavailable'),
     paydayAllocation: projectPaydayAllocation(advice),
