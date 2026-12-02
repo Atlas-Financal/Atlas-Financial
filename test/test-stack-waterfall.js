@@ -366,9 +366,9 @@ console.log('11. A real Forecast recommendation whose operating plan is unavaila
   ok(periods === unavailable.payPeriodViews.length, 'every period of the unavailable recommendation prints only its published values (' + periods + ' periods)');
   // Mutation: print an unpublished amount as 0; the unavailable current period then shows money and the test above fails.
   const src = fs.readFileSync(FILE, 'utf8');
-  const from = ["return isAmount(value)\n      ?", "sign ? signed(value) : money(value)"];
+  const from = ["return isAmount(value)\n      ?", "escape(money(value, options))"];
   ok(from.every(f => src.split(f).length === 2), 'the mutation targets appear once');
-  const mutated = src.replace(from[0], 'return true\n      ?').replace(from[1], 'sign ? signed(value || 0) : money(value || 0)');
+  const mutated = src.replace(from[0], 'return true\n      ?').replace(from[1], 'escape(money(value || 0, options))');
   const Module = require('node:module');
   const mm = new Module(FILE);
   mm.filename = FILE;
