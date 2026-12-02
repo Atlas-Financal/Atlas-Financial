@@ -11831,14 +11831,16 @@
       .slice().sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
     const series = [];
     let lastSet = null;
+    let allUnset = periods.length > 0 && periods.length === entry.periods.length;
     for (const p of periods) {
       const set = typeof p.budgeted === 'number' && Number.isFinite(p.budgeted) && p.budgeted >= 0;
+      if (p.budgeted !== null) allUnset = false;
       if (set) lastSet = p.budgeted;
       if (lastSet == null) continue;
       series.push(Object.assign({ from: p.start, through: p.end, carried: !set },
         lunchMoneyTargetFields(cat, lastSet)));
     }
-    if (!series.length) return null;
+    if (!series.length) return allUnset ? [] : null;
     const last = series[series.length - 1];
     series.push(Object.assign({ from: addDays(last.through, 1), through: null, carried: true },
       lunchMoneyTargetFields(cat, lastSet)));
@@ -11862,7 +11864,13 @@
     const categories = plan.budget.categories.map(cat => {
       if (!cat || typeof cat.id !== 'string' || !Object.hasOwn(block.byRow, cat.id)) return cat;
       if (planCategoryTargetInvalid(cat)) return cat;
-      const series = lunchMoneyTargetSeries(cat, block.byRow[cat.id]);
+      const entry = block.byRow[cat.id];
+      const series = lunchMoneyTargetSeries(cat, entry);
+      if (entry?.reason === 'group-id-missing' || series?.length === 0) {
+        changed = true;
+        return { ...cat, plannedMonthly: null, plannedWeekly: null, plannedPayday: null,
+          ledgerTargetUnavailable: true };
+      }
       if (!series) return cat;
       changed = true;
       const planTarget = Object.assign({}, cat);
@@ -12316,7 +12324,7 @@
       .filter(cat => cat && cat.id).map(cat => [cat.id, cat]));
     const visibleCategories = new Set(Array.from(categories.values()).filter(cat =>
       CALENDAR_PERIOD_BUDGET_IDS.indexOf(cat.id) >= 0
-      && paydayCyclePlanned(cat, windowStart, plan) != null).map(cat => cat.id));
+      && (cat.ledgerTargetUnavailable || paydayCyclePlanned(cat, windowStart, plan) != null)).map(cat => cat.id));
     // Owner (Dale, 2026-11-11): what fits no budget category lands in Other
     // spending and counts as spend. A calendar category with no target this
     // pay period (OFF cycle, explicit $0 monthly, target not yet in effect,
