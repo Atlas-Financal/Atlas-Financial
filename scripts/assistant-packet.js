@@ -1657,6 +1657,31 @@ function historyWindowClaim(source, window) {
   return { complete, categoryClaim, malformedTransactions: reportsMalformed ? 0 : null };
 }
 
+function actualsBlock(data, periods, advice, settlement) {
+  const settlementWithheld = settlement && settlement.kind === 'unavailable'
+    ? { status: 'unavailable', reason: settlement.reason }
+    : null;
+  const action = advice && advice.currentPeriodAction;
+  const history = historicalActuals(data, periods, advice, settlementWithheld);
+  return {
+    ...history,
+    currentPeriodCategories: settlementWithheld
+      ? settlementWithheld
+      : action && Array.isArray(action.categories)
+      ? action.categories.map(row => ({
+        id: row.id,
+        label: row.label,
+        class: row.class || null,
+        planned: money(row.planned),
+        posted: money(row.posted),
+        pending: money(row.pending),
+        remaining: money(row.remaining),
+        ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
+      }))
+      : unavailable('current-period-categories-unavailable'),
+  };
+}
+
 function historicalActuals(data, periods, advice, settlementWithheld) {
   if (!periods || !periods.periods) {
     return unavailable('periods-unavailable');
@@ -1714,30 +1739,6 @@ function historicalActuals(data, periods, advice, settlementWithheld) {
       categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
       unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
     },
-  };
-}
-
-function actualsBlock(data, periods, advice, settlement) {
-  const settlementWithheld = settlement && settlement.kind === 'unavailable'
-    ? { status: 'unavailable', reason: settlement.reason }
-    : null;
-  const action = advice && advice.currentPeriodAction;
-  return {
-    ...historicalActuals(data, periods, advice, settlementWithheld),
-    currentPeriodCategories: settlementWithheld
-      ? settlementWithheld
-      : action && Array.isArray(action.categories)
-      ? action.categories.map(row => ({
-        id: row.id,
-        label: row.label,
-        class: row.class || null,
-        planned: money(row.planned),
-        posted: money(row.posted),
-        pending: money(row.pending),
-        remaining: money(row.remaining),
-        ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
-      }))
-      : unavailable('current-period-categories-unavailable'),
   };
 }
 
