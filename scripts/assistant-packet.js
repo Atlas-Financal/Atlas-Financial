@@ -1707,7 +1707,7 @@ function actualsBlock(data, periods, advice, settlement) {
       }))
       : unavailable('budget-breakdown-unavailable'),
   } : unavailable(periods?.periods ? 'actuals-window-unavailable' : 'periods-unavailable');
-  return {
+  const actuals = {
     ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
@@ -1730,6 +1730,12 @@ function actualsBlock(data, periods, advice, settlement) {
       unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
     },
   };
+  if (window) return actuals;
+  // Only the current budget and remaining amounts are independent of this historical report.
+  const categories = actuals.currentPeriodCategories;
+  return { ...history, currentPeriodCategories: Array.isArray(categories)
+    ? categories.map(({ posted, pending, ...budget }) => budget)
+    : categories };
 }
 
 // Held current-period transactions: the to-do list behind
