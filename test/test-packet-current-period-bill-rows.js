@@ -163,6 +163,19 @@ check('an earlier obligation stays when the named period explicitly carries it',
   assert.deepEqual(r.talk.stackBills.map(key), CURRENT);
 });
 
+check('Stack preserves published order and distinguishes missing evidence from a known zero and no check', () => {
+  const rows = [
+    { id: 'z-last', stackBillPart: 'other', stackBillAmount: null },
+    { id: 'a-first', stackBillPart: 'other', stackBillAmount: 0, stackBillPaid: false, stackBillPaymentEvidence: 'none' },
+  ];
+  const r = run(undefined, advice => ({ ...advice, payPeriodViews: advice.payPeriodViews.map(view =>
+    view.timelineRole === 'current' ? { ...view, bills: rows } : view) }));
+  assert.deepEqual(r.talk.stackBills.map(row => [row.id, row.amount, row.stackBillPaid, row.stackBillPaymentEvidence, row.paidCheck]), [
+    ['z-last', null, null, null, null],
+    ['a-first', 0, false, 'none', false],
+  ]);
+});
+
 check('the cap applies to the named period, and the flag says so', () => {
   // 34 more invented bills, all due Oct 15, on top of the ten.
   const extra = Array.from({ length: 34 }, (_, i) => ({ id: 'x' + i, label: 'Invented extra ' + i, amount: 5,

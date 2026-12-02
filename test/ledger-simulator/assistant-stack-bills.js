@@ -48,6 +48,14 @@ async function compare(data, expected, served) {
     /role="img" aria-label="([^"]+)"/.exec(body)?.[1] ?? null,
   ]);
   assert.deepEqual(rows, expected.map(([key, label, amount, , , mark]) => [key, label, '$' + amount.toLocaleString('en-CA'), mark]));
+  const pageChecks = rows.map(([, , , mark]) => mark === 'Paid');
+  const checkPacket = list => assert.deepEqual(list.map(row => row.paidCheck === true), pageChecks);
+  checkPacket(action.stackBills);
+  if (action.stackBills.some(row => row.stackBillPaymentEvidence === 'pending-tied')) {
+    // Mutant: treating every counted payment as a visible paid check disagrees with the pending icon.
+    assert.throws(() => checkPacket(action.stackBills.map(row => ({ ...row, paidCheck: row.stackBillPaid }))),
+      { code: 'ERR_ASSERTION' });
+  }
   return action;
 }
 

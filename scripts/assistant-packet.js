@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const Forecast = require('../public/forecast.js');
+const { stackBillRows, billPaymentMark } = require('../public/stack-cards.js');
 const SalaryDiagnostic = require('./salary-match-diagnostic.js');
 const { transactionCoverageCauses } = require('./transaction-coverage-causes.js');
 
@@ -498,17 +499,19 @@ function selectCurrentPeriodBills(action, advice) {
 function projectStackBills(advice) {
   const view = advice.payPeriodViews?.find(period => period?.timelineRole === 'current');
   if (!Array.isArray(view?.bills)) return null;
-  return view.bills.filter(row => row?.stackBillPart === 'other').map(row => ({
-    id: clipPacketText(row.id, 80),
-    label: clipPacketText(row.label || row.name, 120),
-    date: clipPacketText(row.date, 40),
-    amount: row.stackBillAmount ?? null,
-    amountTrust: row.stackBillAmountTrust ?? null,
-    stackBillPaid: row.stackBillPaid ?? null,
-    stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
-    paidCheck: typeof row.stackBillPaid === 'boolean'
-      ? row.stackBillPaid && row.stackBillPaymentEvidence !== 'pending-tied' : null,
-  }));
+  return stackBillRows(view).map(row => {
+    const mark = billPaymentMark(row);
+    return {
+      id: clipPacketText(row.id, 80),
+      label: clipPacketText(row.label || row.name, 120),
+      date: clipPacketText(row.date, 40),
+      amount: Number.isFinite(row.stackBillAmount) ? row.stackBillAmount : null,
+      amountTrust: row.stackBillAmountTrust ?? null,
+      stackBillPaid: typeof row.stackBillPaid === 'boolean' ? row.stackBillPaid : null,
+      stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+      paidCheck: mark === null ? null : mark === 'paid',
+    };
+  });
 }
 
 function projectCurrentPeriodBills(items) {
