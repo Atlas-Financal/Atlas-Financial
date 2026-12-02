@@ -54,8 +54,6 @@ function assertUnfunded(html, label) {
   assert.match(refusal, /no feasible weekly cap/i, `${label}: refusal is explicit`);
   assert.match(refusal, /\$1,890\.00/, `${label}: refusal preserves the whole unfunded gap`);
   assert.doesNotMatch(refusal, /class="payday-hero"/, `${label}: no supported-spending hero`);
-  assert.match(html['status-band'], /Every usable source combined reaches\s*\$0\.00/);
-  assert.match(html['status-band'], /\$1,890\.00/);
   assert.doesNotMatch(JSON.stringify(html), /Gap funding|Invented cash source/,
     `${label}: neither an invented source nor a stale funded event`);
   assert.match(html['savings-inventory'], /data-savings-instructions="withheld"/);

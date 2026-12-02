@@ -139,8 +139,6 @@ try {
 
   const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // A chip's surplus, signed, in the page's one money format.
-  const money = (n, cents) => StackBlocks.money(n, { signed: true, cents });
   const shortDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const dayLabel = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? shortDate.format(new Date(iso + 'T12:00:00Z')) : '');
@@ -209,7 +207,7 @@ try {
       // same type as every other figure (owner decision, Dale, 2026-11-23: no estimate styling).
       const value = amount == null
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(money(amount, surplus?.basis === 'last-recorded-snapshot'))}</span>`;
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: surplus.basis === 'posted-payday-transfer' || surplus.basis === 'last-recorded-snapshot' }))}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`

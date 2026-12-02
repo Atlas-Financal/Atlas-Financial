@@ -52,7 +52,7 @@ function samePeriod(row, period) { return row.period.start === period.start && r
 
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function captureOnce({ input, store, now = () => new Date() }) {
+async function captureOnce({ input, store, transferPeriods = [], now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null;
@@ -74,7 +74,20 @@ async function captureOnce({ input, store, now = () => new Date() }) {
   }
   try {
     const candidate = History.captureClosing(input, { now });
-    result.closing = await append(candidate, period => rows.some(row => row.kind === 'closing' && samePeriod(row, period)));
+    const closed = rows.filter(row => row.kind === 'closing');
+    result.closing = await append(candidate, period => closed.some(row => samePeriod(row, period)));
+    // The ordinary qualified refresh already holds the payload. Reproduce each
+    // observed surplus through capture; a wake-up hint alone never enters history.
+    const starts = new Set(transferPeriods.map(period => period.start));
+    if (History.paydayTransferAmount(candidate.content) !== null) starts.add(candidate.content.period.start);
+    for (const start of starts) {
+      if (!closed.some(row => row.period.start === start)) continue;
+      const correction = History.capture({ ...input, kind: 'actual-correction', periodStart: start,
+        reason: History.PAYDAY_TRANSFER_CORRECTION }, { now });
+      if (!History.paydayCorrection(correction.content)) continue;
+      const write = await store.append({ enabled: true, candidate: correction });
+      if (write.status === 'appended') result.closing = 'appended';
+    }
   } catch (error) {
     const c = code(error, 'history-capture-failed');
     result.closing = ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c;
@@ -114,7 +127,7 @@ function inputFor(canonical, payload, env, options = {}) {
 // The worker's whole job, as a function so it can be exercised in-process.
 // Resolves to the one message the worker posts: fixed codes, plus the
 // connection owner's sanitized diagnostic when the store refused. Never throws.
-async function runWorker({ canonical, payload, priorPostedBillReceipts, env, open, buildInput = inputFor, now } = {}) {
+async function runWorker({ canonical, payload, priorPostedBillReceipts, transferPeriods, env, open, buildInput = inputFor, now } = {}) {
   let store = null;
   try {
     let input;
@@ -126,7 +139,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, env, ope
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    return await captureOnce(now ? { input, store, now } : { input, store });
+    return await captureOnce({ input, store, transferPeriods, now });
   } catch (_) {
     return { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   } finally {
@@ -136,7 +149,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, env, ope
 
 if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
   runWorker({ canonical: workerData.canonical, payload: workerData.payload,
-    priorPostedBillReceipts: workerData.priorPostedBillReceipts, env: process.env })
+    priorPostedBillReceipts: workerData.priorPostedBillReceipts, transferPeriods: workerData.transferPeriods, env: process.env })
     .then(message => parentPort.postMessage(message));
 }
 
@@ -144,22 +157,39 @@ if (!isMainThread && workerData && workerData.periodHistoryCapture === true) {
 // opening both reached a terminal state is not re-attempted; a failed day is
 // retried no sooner than RETRY_MS. Results are logged as fixed codes only.
 function create({ log = line => console.log(line), clock = () => Date.now(), spawn, gate = SessionGate.shared } = {}) {
-  let running = false, doneDay = null, lastAttempt = -Infinity;
+  let running = false, doneDay = null, doneTransfers = null, lastAttempt = -Infinity, lastTransfers = null;
+  let deferred = null;
   const start = spawn || ((data, env) => new Worker(__filename, { workerData: data, env }));
-  function offer({ canonical, evidence, env, day } = {}) {
+  // A qualified transfer can arrive during the first close or an archive read.
+  // Keep the newest such offer for the session release; it already has its payload.
+  function busy(request) {
+    const held = gate.currentRelease?.();
+    if (held && request.transferPeriods?.length) {
+      if (!deferred) held.then(() => {
+        const next = deferred;
+        deferred = null;
+        if (next) offer(next);
+      });
+      deferred = request;
+    }
+    return 'busy';
+  }
+  function offer(request = {}) {
+    const { canonical, evidence, env, day, transferPeriods = [] } = request;
     let release = null;
     try {
       if (!env || env[FLAG] !== 'on') return 'disabled';
-      if (running) return 'busy';
-      if (day && day === doneDay) return 'done';
-      if (clock() - lastAttempt < RETRY_MS) return 'throttled';
+      if (running) return busy(request);
+      const transfers = JSON.stringify(transferPeriods);
+      if (day && day === doneDay && transfers === doneTransfers) return 'done';
+      if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)) return 'throttled';
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
       // The archive role allows one session: a read in flight owns it. Skip
       // this offer without spending the retry window; the next refresh offers
       // again.
       release = gate.tryAcquire();
-      if (!release) return 'busy';
-      running = true; lastAttempt = clock();
+      if (!release) return busy(request);
+      running = true; lastAttempt = clock(); lastTransfers = transfers;
       // Deferred: no capture work, clone or worker start runs inside the
       // caller's publication turn.
       setImmediate(() => {
@@ -168,7 +198,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           if (settled) return;
           settled = true; running = false; clearTimeout(timer); release();
           const ok = outcome && TERMINAL.has(outcome.closing) && TERMINAL.has(outcome.opening);
-          if (ok && day) doneDay = day;
+          if (ok && day) { doneDay = day; doneTransfers = transfers; }
           const diagnostic = outcome ? cleanDiagnostic(outcome.diagnostic) : null;
           log(JSON.stringify({ type: 'period-history-capture',
             closing: outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed',
@@ -179,7 +209,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           if (outcome && outcome.closing === 'history-capture-timeout' && worker) worker.terminate().catch(() => {});
         };
         try {
-          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload,
+          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods,
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
           timer = setTimeout(() => finish({ closing: 'history-capture-timeout', opening: 'history-capture-timeout' }), WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();

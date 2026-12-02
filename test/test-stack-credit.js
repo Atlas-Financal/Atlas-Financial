@@ -402,7 +402,7 @@ console.log('5. the sheet');
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
   ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$400 / $25 New charges $400 Minimum $25 ✓ Paid back $400 Target $25'
-    + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt · Excluded from Paid back +$400'
+    + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt +$400'
     + ' Mar 10 Pending Cafe $12.50', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
   ok(/class="is-pay"><span class="stack-sheet-txd">Mar 9/.test(tx) && /class=" is-pending"/.test(tx), 'a payment row is marked bold and a pending row dimmed');
@@ -419,9 +419,9 @@ console.log('5. the sheet');
   issuerOnly.Forecast.stackCreditLines = () => ({ lines: withTargets([issuerLine]), totals: TOTALS.complete });
   const issuerSheet = win.StackSheet.html(issuerOnly, 'card:travelvisa');
   ok(text(issuerSheet).includes('Paid back $0') && rowsOf(issuerSheet).map(text).join('\n') === [
-    'Mar 9 PAYMENT – THANK YOU Card-side receipt · Excluded from Paid back +$43',
-    'Mar 9 Debit adjustment Card-side entry · Excluded from Paid back $11',
-    'Mar 9 Processing Card-side entry · Excluded from Paid back +$43',
+    'Mar 9 PAYMENT – THANK YOU Card-side receipt +$43',
+    'Mar 9 Debit adjustment Card-side entry $11',
+    'Mar 9 Processing Card-side entry +$43',
     'Mar 9 Shop return −$43',
   ].join('\n'), 'the card-side receipt is identified beside zero Paid back; a debit, pending payment and refund keep their own meanings');
   const pendingRows = rows => rows.filter(r => /^<li class="[^"]*is-pending/.test(r));

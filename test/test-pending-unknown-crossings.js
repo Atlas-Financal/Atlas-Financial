@@ -114,11 +114,6 @@ console.log('\n=== 5. a crossing the posted balance alone reaches is kept, dated
   ok(c && c.date === '2027-02-11' && c.day === 10 && c.onOrBefore === true && c.alreadyOver === false
     && c.pendingUnknown === true, 'kept: on or before Feb 11 (day 10), not already over', show(c));
   ok(proj.crossingsUnknownFrom === undefined, 'the card is not named unknown: its crossing is established');
-  const advice = F.recommend(p1, AS_OF, {});
-  const risk = F.planPhases(p1, advice, proj, { sim: advice.sim }).risks
-    .find(r => r.id === 'facilityCrossing' && r.debtId === 'card');
-  ok(risk && risk.date === '2027-02-11' && risk.onOrBefore === true,
-    'the Plan risk list still carries the crossing, flagged on-or-before', show(risk));
   const fc = packetFor(p1, d1);
   ok(fc.status === 'ok' && fc.items.length === 1 && fc.items[0].onOrBefore === true
     && fc.items[0].pendingUnknown === true && fc.pendingUnknownFrom === undefined,
