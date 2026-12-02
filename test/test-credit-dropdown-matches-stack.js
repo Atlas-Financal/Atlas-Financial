@@ -227,20 +227,11 @@ async function run() {
 
   // Mutant C: restore "≥ " prefix in stack-waterfall.js.
   const wfSrc = readPublic('stack-waterfall.js');
-  const mutantCSrc = wfSrc.replace(
-    "cell('target')",
-    "cardCell(view, line.target?.amount, path + '.target.amount', path + '.target.trust', '≥ ')"
-  ).replace(
-    'const cardCell = (view, amount, source, trust) => isAmount(amount)',
-    "const cardCell = (view, amount, source, trust, prefix = '') => isAmount(amount)"
-  ).replace(
-    '`<span class="n${est(view, trust)}',
-    '`${prefix}<span class="n${est(view, trust)}'
-  );
+  const mutantCSrc = wfSrc.replace("${cell('target')}", "≥ ${cell('target')}");
   assert.notEqual(mutantCSrc, wfSrc, 'mutant C modifies stack-waterfall.js');
   vm.runInContext(mutantCSrc, page2.sandbox);
   const mutantCWf = page2.sandbox.StackWaterfall.html(ctx2, { creditOpen: true });
-  ok(/≥/.test(mutantCWf), 'MUTANT C caught: restoring ≥ mark is detected');
+  ok(/\/ ≥ \$25/.test(readWaterfallDropdown(mutantCWf).get('travelvisa').text), 'MUTANT C caught: restoring ≥ mark is detected');
 
   // Mutant D: remove isUnknownZero guard in stack-waterfall.js.
   const mutantDSrc = wfSrc.replace(

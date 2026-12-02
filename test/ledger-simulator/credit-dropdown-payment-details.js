@@ -54,6 +54,11 @@ async function render(data, start) {
 }
 
 async function proveCreditDropdownPaymentDetails() {
+  // A confirmed minimum of 25 with a posted 24.63 payment still has 37 cents left.
+  const partial = await render(await read(5, 24.63), date(0));
+  assert.match(partial.row, /Minimum \$25 Left \$0\.37$/);
+  assert.equal(partial.paidGreen, false);
+
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
   assert.match(complete.head, /Credit \$20 \/ \$25/);
