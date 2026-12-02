@@ -47,10 +47,10 @@ fs.mkdirSync(output, { recursive: true });
         qualified: response.headers()['x-atlas-observation-qualified'],
         checkedAt: response.headers()['x-atlas-observation-checked-at'] };
     });
-    const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !document.querySelector('[data-boot-notice]'));
+    const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !document.querySelector('[data-boot-notice]') && !!document.querySelector('[data-stack-refresh]'));
     for (const phase of ['first', 'warm']) {
       const before = mock.calls.length;
-      await page.goto(app.base + '/?view=classic', { waitUntil: 'domcontentloaded' }); await ready();
+      await page.goto(app.base + '/', { waitUntil: 'domcontentloaded' }); await ready();
       const timing = await page.evaluate(() => window.__syntheticRenderCycles.at(-1));
       assert.equal(mock.calls.length - before, phase === 'first' ? 11 : 0);
       assert.ok(Number.isFinite(timing.responseMs) && Number.isFinite(timing.renderAfterResponseMs));
@@ -62,11 +62,11 @@ fs.mkdirSync(output, { recursive: true });
         renderAfterResponseMs: Math.round(timing.renderAfterResponseMs * 100) / 100 });
     }
     const forceCount = mock.calls.length;
-    await Promise.all([page.waitForEvent('domcontentloaded'), page.locator('[data-manual-refresh]').click()]);
+    await Promise.all([page.waitForEvent('domcontentloaded'), page.locator('[data-stack-refresh]').click()]);
     await ready();
     assert.equal(mock.calls.length - forceCount, 11);
     assert.equal(sourceCheck.source, 'memory');
-    mock.mode('failure'); await page.locator('[data-manual-refresh]').click();
+    mock.mode('failure'); await page.locator('[data-stack-refresh]').click();
     const notice = page.locator('[data-boot-notice]');
     await notice.getByText('Provider refresh failed.', { exact: false }).waitFor();
     assert.ok(await page.locator('.site-head').evaluate(element => element.inert));
@@ -76,7 +76,7 @@ fs.mkdirSync(output, { recursive: true });
     await ready(); assert.equal(mock.calls.length - retryCount, 11);
     assert.ok(!await page.locator('.site-head').evaluate(element => element.inert));
     mock.hold(); const cancelCount = mock.calls.length;
-    await page.locator('[data-manual-refresh]').click();
+    await page.locator('[data-stack-refresh]').click();
     const providerStartDeadline = Date.now() + 5000;
     while (mock.calls.length === cancelCount && Date.now() < providerStartDeadline) await page.waitForTimeout(25);
     assert.ok(mock.calls.length > cancelCount, 'a real held provider GET starts before the cancellation proof');
@@ -101,7 +101,7 @@ fs.mkdirSync(output, { recursive: true });
       const providerBefore = mock.calls.length, requestsBefore = dataRequests;
       const originalCheck = { ...sourceCheck };
       assert.deepEqual(originalCheck, { source: 'memory', qualified: 'true', checkedAt: CLOCK });
-      assert.ok(await page.locator('[data-manual-refresh]').isVisible());
+      assert.ok(await page.locator('[data-stack-refresh]').isVisible());
       assert.equal(await page.locator('[data-transaction-review-open], [data-transaction-review], [data-observation-check]').count(), 0,
         'the review pop-up and its status line are gone');
       assert.equal(mock.calls.length, providerBefore, 'rendering makes no provider request');
@@ -111,7 +111,7 @@ fs.mkdirSync(output, { recursive: true });
       await page.screenshot({ path: path.join(output, viewport.name + '.png'), fullPage: false });
       pageChrome.push({ viewport, sourceCheck: originalCheck, providerGETs: 0, dataRequests: 0, financialDataUnchanged: true });
     }
-    await context.clearCookies(); await page.locator('[data-manual-refresh]').click();
+    await context.clearCookies(); await page.locator('[data-stack-refresh]').click();
     await page.waitForURL(app.base + '/login');
     assert.deepEqual(errors, []);
     const receipt = { proof: 'synthetic authenticated server and actual browser boot; external assets blocked',

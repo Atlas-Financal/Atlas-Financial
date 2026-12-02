@@ -43,7 +43,7 @@ const dollars = s => (s == null || s === '' ? null : Number(String(s).replace(/[
 // The real Stack page blocks, reading the selected view Forecast published.
 function page(rec, data, start) {
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('public/stack-shell.js'), c);
