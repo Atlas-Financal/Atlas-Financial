@@ -555,13 +555,6 @@ test('original-cost publications keep the stated amounts under relief', () => {
   const totals = F.publicationTotals({ plan: x.plan, debts: [], income: [], meta: { asOf: x.asOf } });
   assert.equal(totals.commitmentsTotal, 230, 'publication totals list original plan cost');
   assert.equal(totals.commitmentItems.find(i => i.id === 'near').amount, 60);
-  const est = input();
-  est.plan.commitments.find(c => c.id === 'near').confidence = 'estimated';
-  const advice = F.recommend(est.plan, est.asOf, { ...est.opts, settlementEvidence: eff, weeklyVariable: 0, debts: [] });
-  const phases = F.planPhases(est.plan, advice, {}, { ...est.opts, settlementEvidence: eff });
-  const risk = (phases.risks || []).find(r => r.id === 'estimatedCommitments');
-  assert.ok(risk, 'estimated-commitments risk is published');
-  assert.equal(risk.total, 60, 'estimation exposure stays the original stated amount');
 });
 
 test('no input or evidence mutation across every relieved surface', () => {

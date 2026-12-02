@@ -1,0 +1,260 @@
+'use strict';
+/* #2004: Credit header paid-back and target cover the exact same set of cards,
+ * exact minimum/target payment shows "Left $0" (never "Left —"), zero "≥" marks
+ * appear anywhere in the Credit dropdown, and each dropdown card's paid, target,
+ * and left match the Credit stack card by card with no second calculation.
+ * All fixtures and figures are invented.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// Replace periods.json with an empty one before Live loads so no household history is read.
+const periodsPath = path.resolve(__dirname, '../public/periods.json');
+const readFileOriginal = fs.readFileSync;
+let Live;
+fs.readFileSync = (file, ...args) => (file === periodsPath ? JSON.stringify({ monthly: [] }) : readFileOriginal(file, ...args));
+try {
+  Live = require('../scripts/live-plan');
+} finally {
+  fs.readFileSync = readFileOriginal;
+}
+const agg = require('./fixtures/card-coverage-aggregate-world');
+const { loadStackPage } = require('./lib/budget-page-harness');
+const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+
+const ROOT = path.join(__dirname, '..');
+const readPublic = file => fs.readFileSync(path.join(ROOT, 'public', file), 'utf8');
+const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const dollars = s => (s == null || s === '' || s === '—' ? null : Number(String(s).replace(/[^\d.-]/g, '')));
+
+function compileEngine(overrides = {}) {
+  const c = { console };
+  c.window = c;
+  vm.createContext(c);
+  for (const file of ['display-name.js', ...CORE_ENGINE_PATHS.map(p => p.replace(/^public\//, ''))]) {
+    const src = Object.hasOwn(overrides, file) ? overrides[file] : readPublic(file);
+    vm.runInContext(src, c);
+  }
+  return c.Forecast;
+}
+
+function readWaterfallDropdown(wfHtml) {
+  const rows = new Map();
+  for (const m of wfHtml.matchAll(/<li class="wf-card" data-row="card" data-debt-id="([^"]+)">([\s\S]*?)<\/li>/g)) {
+    const body = m[2];
+    const paid = (/data-source="stackSummary\.credit\.lines\.\d+\.paidBack\.amount">([^<]*)</.exec(body) || [])[1];
+    const target = (/data-source="stackSummary\.credit\.lines\.\d+\.target\.amount">([^<]*)</.exec(body) || [])[1];
+    const left = (/data-source="stackSummary\.(?:creditBreakdown\.rows|credit\.lines\.\d+\.stillToPayBack)\.(?:\d+\.)?amount">([^<]*)</.exec(body) || [])[1];
+    rows.set(m[1], {
+      text: text(body),
+      paid: paid == null ? null : dollars(paid),
+      target: target == null ? null : dollars(target),
+      left: left == null ? null : dollars(left),
+    });
+  }
+  return rows;
+}
+
+function readCreditHead(cardHtml) {
+  const headHtml = (/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(cardHtml) || [])[1] || '';
+  const [paid, target] = text(headHtml).split(' / ');
+  return { raw: text(headHtml), paid: dollars(paid), target: dollars(target) };
+}
+
+async function run() {
+  let checks = 0;
+  const ok = (cond, msg) => { assert.ok(cond, msg); checks++; console.log('  PASS  ' + msg); };
+
+  // 1. Overpaid business card (target 0, paidBack 200) + partly paid household card (target 120, paidBack 40).
+  console.log('1. Header paid-back & target cover the exact same set of cards (business card excluded from both)');
+  const bizWorld = agg.world([
+    ['bills', 200, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
+    ['card', -200, null, 'credit', {}],
+    ['card2', 120, null, 'purchase', { category_name: 'Groceries' }],
+    ['bills', 40, null, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS' }],
+    ['card2', -40, null, 'credit', {}],
+  ], {
+    twoCards: true,
+    edit: y => {
+      y.data.debts.find(d => d.id === 'travelvisa').limit = 5000;
+      y.data.plan.budget.excluded = [{ from: 'Invented business' }];
+      y.data.plan.obligations = [
+        { id: 'mbna-min', label: 'Second minimum', debtId: 'mbna', effect: 'payment', frequency: 'once',
+          date: y.asOf, amount: 120, payingAccount: 'chequing-a', confidence: 'confirmed' },
+      ];
+      for (const idx of [3, 4]) {
+        y.payload.accounts[idx].last_fetch = y.asOf + 'T17:00:00Z';
+        y.payload.accounts[idx].plaid_last_successful_update = y.asOf + 'T17:00:00Z';
+      }
+    },
+  });
+  const bizData = Live.fromObservation(bizWorld).data;
+  bizData.liveOverlay.currentPeriodActuals.transactions.find(t => t.atlasAccountId === 'travelvisa' && t.amount === -200).kindHint = 'payment';
+
+  const page1 = await loadStackPage({ data: bizData });
+  assert.equal(page1.status(), 'rendered');
+  const ctx1 = page1.context();
+  const view1 = ctx1.recommendation.payPeriodViews.find(v => v.role === 'active');
+  const credit1 = view1.stackSummary.credit;
+  const openLines1 = credit1.lines.filter(l => l.target.amount === null || l.target.amount > 0);
+  const expectedPaid1 = openLines1.reduce((s, l) => s + Math.round(l.paidBack.amount * 100), 0) / 100;
+  const expectedTarget1 = openLines1.reduce((s, l) => s + Math.round(l.target.amount * 100), 0) / 100;
+
+  ok(credit1.lines.find(l => l.id === 'travelvisa').paidBack.amount === 200
+    && credit1.lines.find(l => l.id === 'travelvisa').target.amount === 0,
+    'business Travel card has $200 paid back and $0 household target');
+  ok(credit1.totals.paidBack.amount === expectedPaid1 && expectedPaid1 === 40,
+    'header paidBack sums only included open-target cards ($40, not $240)');
+  ok(credit1.totals.target.amount === expectedTarget1 && expectedTarget1 === 120,
+    'header target sums the same included open-target cards ($120)');
+
+  const head1 = readCreditHead(page1.blockHtml('credit'));
+  ok(head1.paid === 40 && head1.target === 120, 'Credit card header prints $40 / $120');
+
+  const wf1 = page1.sandbox.StackWaterfall.html(ctx1, { creditOpen: true });
+  ok(!/≥/.test(wf1), 'zero ≥ marks in the Credit dropdown (scenario 1)');
+  const drop1 = readWaterfallDropdown(wf1);
+  for (const line of credit1.lines) {
+    // A card whose target the stack shows as a dash is never dropped from the dropdown.
+    if (line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable')) assert.ok(drop1.has(line.id), `the dropdown keeps ${line.id}, whose target is a dash in the stack`);
+    if (!drop1.has(line.id)) continue;
+    const row = drop1.get(line.id);
+    // A published null is a dash (null), never rounded to 0; a $0 target that only means new charges are unknown is a dash too.
+    const shown = amount => (amount == null ? null : Math.round(amount));
+    const unknownZero = line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable');
+    ok(row.paid === shown(line.paidBack.amount)
+      && row.target === (unknownZero ? null : shown(line.target.amount))
+      && row.left === shown(line.stillToPayBack.amount),
+      `dropdown matches Credit stack card by card for ${line.id} (${row.paid}/${row.target}, Left ${row.left})`);
+  }
+
+  // 2. Exact minimum paid with unavailable new charges -> "Left $0", not "Left —", and zero "≥".
+  console.log('2. Exact minimum paid shows "Left $0", not "Left —", with zero "≥" marks');
+  const exactWorld = agg.world([
+    ['bills', 25, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
+  ]);
+  const exactData = Live.fromObservation(exactWorld).data;
+  exactData.liveOverlay.currentPeriodActuals.syncEvidence.find(r => r.id === 'travelvisa').syncEvidence = 'failed';
+
+  const page2 = await loadStackPage({ data: exactData });
+  assert.equal(page2.status(), 'rendered');
+  const ctx2 = page2.context();
+  const wf2 = page2.sandbox.StackWaterfall.html(ctx2, { creditOpen: true });
+  ok(!/≥/.test(wf2), 'zero ≥ marks in the Credit dropdown when charges are unavailable');
+  const drop2 = readWaterfallDropdown(wf2);
+  const tv2 = drop2.get('travelvisa');
+  ok(tv2 && /Left \$0/.test(tv2.text) && !/Left —/.test(tv2.text) && tv2.left === 0,
+    'exact minimum paid ($25 / $25) shows "Left $0", not "Left —"');
+
+  // 3. Over-limit card with unproven payments -> zero "≥" marks (no "Left ≥ $0").
+  console.log('3. Overpaid over-limit card with unproven payments shows "Left $0" with zero "≥" marks');
+  const overWorld = agg.world([
+    ['bills', 250, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
+    ['card', -250, null, 'credit', {}],
+  ], {
+    edit: y => {
+      y.payload.accounts[3].last_fetch = y.asOf + 'T17:00:00Z';
+      y.payload.accounts[3].plaid_last_successful_update = y.asOf + 'T17:00:00Z';
+      const debt = y.data.debts.find(d => d.id === 'travelvisa');
+      debt.balance = (debt.limit || 1000) + 100;
+      y.payload.accounts[3].balance = debt.balance;
+    },
+  });
+  const overData = Live.fromObservation(overWorld).data;
+  const page3 = await loadStackPage({ data: overData });
+  assert.equal(page3.status(), 'rendered');
+  const wf3 = page3.sandbox.StackWaterfall.html(page3.context(), { creditOpen: true });
+  ok(!/≥/.test(wf3), 'zero ≥ marks on over-limit card with unproven payments');
+  const tv3 = readWaterfallDropdown(wf3).get('travelvisa');
+  ok(tv3 && /Left \$0/.test(tv3.text), 'overpaid over-limit card shows plain "Left $0"');
+
+  // 4. Card with no minimum, unavailable new charges, and a named $20 posted payment:
+  // both the Credit stack and Credit dropdown display "—" for Target, never "$0".
+  console.log('4. Unknown zero target (no minimum, new-charges-unavailable, $20 paid) shows "—" in both Credit stack and dropdown');
+  const unknownTargetWorld = agg.world([
+    ['bills', 20, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa' }],
+  ], {
+    edit: y => { y.data.plan.obligations = []; },
+  });
+  const unknownTargetData = Live.fromObservation(unknownTargetWorld).data;
+  unknownTargetData.liveOverlay.currentPeriodActuals.syncEvidence.find(r => r.id === 'travelvisa').syncEvidence = 'failed';
+  const page4 = await loadStackPage({ data: unknownTargetData });
+  assert.equal(page4.status(), 'rendered');
+  const ctx4 = page4.context();
+  const tvLine4 = ctx4.recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  ok(tvLine4 && tvLine4.paidBack.amount === 20 && tvLine4.target.amount === 0
+    && Array.isArray(tvLine4.target.reasons) && tvLine4.target.reasons.includes('new-charges-unavailable'),
+    'Forecast publishes $20 paidBack and $0 target with new-charges-unavailable');
+  const creditHtml4 = page4.blockHtml('credit');
+  const tvStackRow4 = (/data-stack-sheet="card:travelvisa"[\s\S]*?<\/button>/.exec(creditHtml4) || [])[0] || '';
+  ok(/\+\$20 \/ —/.test(text(tvStackRow4)) && !/\/ \$0\b/.test(text(tvStackRow4)),
+    'Credit stack displays "—", not "$0", for Target when new-charges-unavailable');
+  const wf4 = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
+  const tvDrop4 = readWaterfallDropdown(wf4).get('travelvisa');
+  ok(tvDrop4 && /\$20 \/ —/.test(tvDrop4.text) && !/\/ \$0\b/.test(tvDrop4.text) && tvDrop4.target === null,
+    'Credit dropdown displays "$20 / —", not "$20 / $0", matching Credit stack');
+
+  // 5. Mutation checks: each must fail a check above.
+  console.log('5. Mutation checks');
+  const cpSrc = readPublic('forecast-card-period.js');
+
+  // Mutant A: restore paidLines including zero-target business card payments.
+  const mutantASrc = cpSrc.replace(
+    'const unseenPaid = coverageLines.filter(line => line.paidBack.amount === null);',
+    'const paidLines = lines.filter(line => cents(line.target.amount) !== 0 || cents(line.paidBack.amount) > 0); const unseenPaid = paidLines.filter(line => line.paidBack.amount === null);'
+  ).replace(
+    'coverageLines.reduce((sum, line) => sum + cents(line.paidBack.amount), 0)',
+    'paidLines.reduce((sum, line) => sum + cents(line.paidBack.amount), 0)'
+  );
+  assert.notEqual(mutantASrc, cpSrc, 'mutant A modifies forecast-card-period.js');
+  const mutantAForecast = compileEngine({ 'forecast-card-period.js': mutantASrc });
+  const mutantAPage = await loadStackPage({ data: bizData, Forecast: mutantAForecast });
+  const mutantACredit = mutantAPage.context().recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit;
+  ok(mutantACredit.totals.paidBack.amount === 240, 'MUTANT A caught: old paidLines includes $200 business card payment ($240 != $40)');
+
+  // Mutant B: restore remainderCents < 50 withholding exact minimum.
+  const mutantBSrc = cpSrc.replace(
+    'remainderCents > 0 && remainderCents < 50',
+    'remainderCents < 50'
+  );
+  assert.notEqual(mutantBSrc, cpSrc, 'mutant B modifies remainderUnavailable');
+  const mutantBForecast = compileEngine({ 'forecast-card-period.js': mutantBSrc });
+  const mutantBPage = await loadStackPage({ data: exactData, Forecast: mutantBForecast });
+  const mutantBWf = mutantBPage.sandbox.StackWaterfall.html(mutantBPage.context(), { creditOpen: true });
+  ok(/Left —/.test(text(mutantBWf)), 'MUTANT B caught: old remainderCents < 50 shows "Left —" instead of "Left $0"');
+
+  // Mutant C: restore "≥ " prefix in stack-waterfall.js.
+  const wfSrc = readPublic('stack-waterfall.js');
+  const mutantCSrc = wfSrc.replace(
+    "cell('target')",
+    "cardCell(view, line.target?.amount, path + '.target.amount', path + '.target.trust', '≥ ')"
+  ).replace(
+    'const cardCell = (view, amount, source, trust) => isAmount(amount)',
+    "const cardCell = (view, amount, source, trust, prefix = '') => isAmount(amount)"
+  ).replace(
+    '`<span class="n${est(view, trust)}',
+    '`${prefix}<span class="n${est(view, trust)}'
+  );
+  assert.notEqual(mutantCSrc, wfSrc, 'mutant C modifies stack-waterfall.js');
+  vm.runInContext(mutantCSrc, page2.sandbox);
+  const mutantCWf = page2.sandbox.StackWaterfall.html(ctx2, { creditOpen: true });
+  ok(/≥/.test(mutantCWf), 'MUTANT C caught: restoring ≥ mark is detected');
+
+  // Mutant D: remove isUnknownZero guard in stack-waterfall.js.
+  const mutantDSrc = wfSrc.replace(
+    "field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount",
+    'line[field]?.amount'
+  );
+  assert.notEqual(mutantDSrc, wfSrc, 'mutant D modifies stack-waterfall.js');
+  vm.runInContext(mutantDSrc, page4.sandbox);
+  const mutantDWf = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
+  const mutantDTv = readWaterfallDropdown(mutantDWf).get('travelvisa');
+  ok(mutantDTv && /\$20 \/ \$0\b/.test(mutantDTv.text),
+    'MUTANT D caught: removing isUnknownZero guard prints "$20 / $0" instead of "$20 / —"');
+
+  console.log(`\nPASS Credit dropdown matches Credit stack (${checks})`);
+}
+
+run().catch(err => { console.error(err); process.exit(1); });

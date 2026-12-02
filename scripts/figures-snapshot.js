@@ -493,61 +493,6 @@ if (advice.operatingPlanUnavailable === true) {
   }
 }
 
-/* ---- Planning trajectory: Forecast.baselineTrajectory — same opts as planning.js */
-const trajectory = F.baselineTrajectory(plan, data.debts, asOf, {
-  periods,
-  extraFacilities: data.revolvingExtra,
-  // Use the observed card ledger while preserving the historical walk inputs.
-  cardCoverageInputs: recommendationInputs,
-});
-put('planning.trajectory.status', trajectory.status);
-if (trajectory.status === 'ready') {
-  if (trajectory.asOf) put('planning.trajectory.asOf', trajectory.asOf);
-  if (trajectory.horizon && trajectory.horizon.end) {
-    put('planning.trajectory.horizonEnd', trajectory.horizon.end);
-  }
-  if (trajectory.weeklyVariable && trajectory.weeklyVariable.amount != null) {
-    put('planning.trajectory.weeklyVariable', trajectory.weeklyVariable.amount);
-  }
-  if (trajectory.weeklyVariable && trajectory.weeklyVariable.source) {
-    put('planning.trajectory.weeklyVariable.source', trajectory.weeklyVariable.source);
-  }
-  if (trajectory.normalSpending && trajectory.normalSpending.status) {
-    put('planning.trajectory.normalSpending.status', trajectory.normalSpending.status);
-  }
-  const roadIdentity = trajectory.roadAheadSurplusDeficit || {};
-  if (roadIdentity.identity) {
-    put('planning.trajectory.roadAheadSurplusDeficit.identity', roadIdentity.identity);
-  }
-  if (roadIdentity.priorPeriodSurplus) {
-    put('planning.trajectory.roadAheadSurplusDeficit.priorPeriodSurplus', roadIdentity.priorPeriodSurplus);
-  }
-  for (const month of trajectory.months || []) {
-    if (!month || !month.month) continue;
-    const p = `planning.trajectory.${month.month}`;
-    const income = month.income || {};
-    const cash = month.cash || {};
-    const debt = month.debt || {};
-    put(`${p}.income.status`, income.status);
-    if (income.amount != null) put(`${p}.income.amount`, income.amount);
-    if (income.reason) put(`${p}.income.reason`, income.reason);
-    if (month.start) put(`${p}.periodStart`, month.start);
-    if (month.end) put(`${p}.periodEnd`, month.end);
-    put(`${p}.cash.status`, cash.status);
-    if (cash.amount != null) put(`${p}.cash.amount`, cash.amount);
-    if (cash.asOf) put(`${p}.cash.asOf`, cash.asOf);
-    if (cash.reason) put(`${p}.cash.reason`, cash.reason);
-    put(`${p}.debt.status`, debt.status);
-    if (debt.consumer != null) put(`${p}.debt.consumer`, debt.consumer);
-    if (debt.secured != null) put(`${p}.debt.secured`, debt.secured);
-    if (debt.heloc != null) put(`${p}.debt.heloc`, debt.heloc);
-    if (debt.asOf) put(`${p}.debt.asOf`, debt.asOf);
-    if (debt.reason) put(`${p}.debt.reason`, debt.reason);
-  }
-} else if (trajectory.reason) {
-  put('planning.trajectory.reason', trajectory.reason);
-}
-
 putPayPeriods(put, putField, advice);
 putStackCards(put, putField, advice, data, plan, asOf);
 putBillHistory(put, putField, advice);
@@ -700,11 +645,12 @@ function putPayPeriods(put, putField, advice) {
     }
     // Its bills split: the mortgage and the other bills, with the split's
     // trust, and the Credit line as Forecast publishes it
-    // (stackSummary.surplus.terms.credit), never summed here.
+    // (stackSummary.surplus.terms.credit, or the independent deduction a completed period without a closing formula
+    // publishes beside it), never summed here.
     const split = view.stackSummary && view.stackSummary.bills;
     if (split) {
-      const terms = surplus && surplus.terms;
-      const record = { mortgage: split.mortgage, credit: terms ? terms.credit : null, other: split.other, trust: split.trust,
+      const credit = surplus?.terms?.credit ?? surplus?.deductions?.credit ?? null;
+      const record = { mortgage: split.mortgage, credit, other: split.other, trust: split.trust,
         paid: split.paid, paidTrust: split.paidTrust };
       // The Bills paid figure (stackSummary.bills.paid, Dale 2026-11-20), copied as published.
       for (const [field, key] of [['mortgage', 'stackMortgage'], ['credit', 'stackCredit'], ['other', 'stackOtherBills'], ['trust', 'stackBillsTrust'],

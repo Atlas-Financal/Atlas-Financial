@@ -46,6 +46,10 @@ html.stack-view .stack-waterfall .wf-card {
   padding: 7px 0; font-size: 16px; color: var(--stack-on2); border-top: 1.5px solid var(--stack-on-line);
 }
 html.stack-view .stack-waterfall .wf-card .wf-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+/* Keep the card name/date and the published figures in separate flex rows when a phone is too narrow for both. */
+html.stack-view .stack-waterfall .wf-credit .wf-card { flex-wrap: wrap; }
+html.stack-view .stack-waterfall .wf-credit .wf-card .wf-name { flex: 1 0 auto; flex-wrap: wrap; max-width: 100%; }
+html.stack-view .stack-waterfall .wf-credit .wf-card .wf-card-figures { margin-left: auto; }
 /* The minimum's due date (Dale, 2026-11-21): small grey text beside the card name. */
 html.stack-view .stack-waterfall .wf-card .wf-due { font-size: 13px; font-weight: 500; color: var(--stack-on2); white-space: nowrap; }
 html.stack-view .stack-waterfall .wf-card.wf-caption .wf-name { font-size: 13px; font-weight: 500; color: var(--stack-on2); }
@@ -73,6 +77,7 @@ html.stack-view .stack-waterfall .wf-slab .wf-dash { display: block; font-weight
 /* The surplus scales with the slab's own width, so a long value such as −$12,345.67 fits inside it at any phone
  * width (never clipped or spilling past the edge); 66px is the ceiling on a wide slab. */
 html.stack-view .stack-waterfall .wf-slab .n, html.stack-view .stack-waterfall .wf-slab .wf-dash { font-size: min(66px, 16cqi); white-space: nowrap; }
+html.stack-view .stack-waterfall .wf-slab .wf-asof { display: block; font-size: 13px; font-weight: 600; opacity: .7; }
 @media (prefers-reduced-motion: reduce) { html.stack-view .stack-waterfall .wf-toggle .lab::after { transition: none; } }
 /* A narrow phone (320px wide): the rows tighten so every label stays on one line and keeps a gap from its amount
  * ("Total income" touched its figure). Wider screens are untouched. */
