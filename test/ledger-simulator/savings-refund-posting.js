@@ -1,7 +1,10 @@
 'use strict';
-// The savings refund world (invented). The goal figures it publishes are asserted by test/test-savings-dated-balance-item-liability.js;
-// the old Budget page's printed Saved row, which this file used to check directly, was deleted with that page (C1 S7).
-
+// The savings refund world (invented) and the gate case that proves it.
+// The old Budget page's printed Saved row, which this case used to read directly, was deleted with that page (C1 S7);
+// the same figures are now read where they are published: Forecast's savings funding publication.
+// test/test-savings-dated-balance-item-liability.js asserts the same worlds with the same expected figures.
+const assert = require('node:assert/strict');
+const F = require('../../public/forecast');
 const H = require('../acceptance/harness');
 
 function refundWorld(state) {
@@ -29,4 +32,21 @@ function refundWorld(state) {
   return w;
 }
 
-module.exports = { refundWorld };
+function proveSavingsRefundPosting() {
+  // A dated 1,000 less a later 500 purchase leaves 500. After the 200 refund
+  // settles, 700 is available, limited to the separate goal's 600 target.
+  for (const [state, saved] of [['absent', 500], ['pending', 500], ['posted', 600]]) {
+    const { data, error } = H.dataOf(refundWorld(state));
+    assert.equal(error, null);
+    const asOf = F.budgetAsOf(data);
+    const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
+    const publication = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice });
+    const gift = publication.rows.find(row => row.key === 'commitment:gift');
+    assert.ok(gift, state + ': Forecast publishes the separate goal');
+    assert.equal(gift.saved, saved, state + ': Saved, as published');
+  }
+}
+
+module.exports = { refundWorld, proveSavingsRefundPosting };
+
+if (require.main === module) proveSavingsRefundPosting();
