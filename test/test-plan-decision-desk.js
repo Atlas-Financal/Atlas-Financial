@@ -256,7 +256,7 @@ console.log('\n=== 6. mobile-responsive section headings stack above content ===
 console.log('\n=== 6b. mobile waterfall rows wrap instead of clipping ===');
 {
   const css = raw('public/styles.css');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const lineRule = /\.operating-line \{[\s\S]*?\n\}/.exec(css);
   const lastChildRule = /\.operating-line span:last-child \{[\s\S]*?\n\}/.exec(css);
   const mobile = /@media \(max-width:700px\) \{[\s\S]*?\n\}/.exec(css);
@@ -295,7 +295,7 @@ console.log('\n=== 6b. mobile waterfall rows wrap instead of clipping ===');
 
 console.log('\n=== 7. authority boundaries remain intact ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const helpers = [
     'function cashGlanceHtml',
     'function mustLeaveHtml',

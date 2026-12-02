@@ -22,7 +22,7 @@ function renderSurfaces(served) {
       Forecast: { ...F, recommend(plan, date, opts) { advice = F.recommend(plan, date, opts); return advice; } } });
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
     vm.runInContext('App.boot = () => {};', context);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', script), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', script), 'utf8') + (script === 'plan.js' ? '\n' + require('./lib/plan-source').bootSource() : ''), context);
     context.served = served;
     vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', context);
     // Focused mount only; a separate real browser run covers the full DOM.

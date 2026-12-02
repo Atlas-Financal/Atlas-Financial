@@ -115,7 +115,7 @@ const TOO_LATE = '2026-08-20';  // eight days after it
  * engine cases assert what the household actually reads, not only what the
  * engine returns: an outcome that stops claiming something has to be read in
  * the sentence, not in a field name. */
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const appSrc = read('public/app.js');
 // This repository records what moved in a comment naming the thing it removed,
 // and a bare regex cannot tell that record apart from the code it replaced.
@@ -924,7 +924,7 @@ function bootPage(knobs) {
   sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   // The page no longer restores knobs from storage (finish-line audit

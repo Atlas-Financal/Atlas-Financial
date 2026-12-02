@@ -313,7 +313,7 @@ console.log('\n=== 4. week views come from the Forecast walk; picker asks for th
     'week lookahead stops at Balance after household budget');
   ok(/Payroll — Seaspan/.test(glance) && !/Rogers/.test(glance),
     'the week printout shows Forecast bills for that week, not invented payees');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const pick = /function selectedPlanView\([\s\S]*?\n\}/.exec(planSrc);
   ok(pick && /advice\.weekViews/.test(pick[0]) && /advice\.nextPeriodView/.test(pick[0])
       && !/Forecast\./.test(pick[0]),
@@ -322,7 +322,7 @@ console.log('\n=== 4. week views come from the Forecast walk; picker asks for th
 
 console.log('\n=== 5. page still does not subtract leftover ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = liveBudgetComposerSource(planSrc);
   const content = /function budgetPayPeriodContentHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),

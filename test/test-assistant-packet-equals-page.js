@@ -86,7 +86,7 @@ function bootPage(data) {
       return r;
     };
   }
-  for (const f of ['public/budget-surface.js', 'public/plan.js', 'public/stack-shell.js']) vm.runInContext(read(f), sb, { filename: f });
+  for (const f of ['public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js', 'public/stack-shell.js']) vm.runInContext(read(f), sb, { filename: f });
   return new Promise(resolve => setTimeout(() => resolve({ calls, sb, errors }), 60));
 }
 

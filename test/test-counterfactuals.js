@@ -663,7 +663,7 @@ console.log('\n=== 13. the page consumes the result rather than rebuilding it ==
  * from the real DOM ids, then the engine result is changed underneath it and
  * the rendered words have to follow. A page that recomputed the answer itself
  * would ignore the change. */
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const planCode = planSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 {
   // The "never" assertions read every page script; the call counts below are the classic page's own and stay on
@@ -745,7 +745,7 @@ function bootPage(knobs) {
   sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   // The page no longer restores knobs from storage (finish-line audit

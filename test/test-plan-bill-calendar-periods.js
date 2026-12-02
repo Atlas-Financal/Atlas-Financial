@@ -183,7 +183,7 @@ console.log('\n=== 2. Forecast preserves the payer and the bill window ===');
     'Travel Visa day 26 is Sep 26, which begins after Next (Sep 11–24) from as-of Sep 10');
   const cashback = (advice.defaultView.bills || []).find(r => r.id === 'cashback');
   ok(!cashback, 'Cash Back min firstDue 2026-10-01 is omitted from September');
-  const fn = /function periodBillsHtml\([\s\S]*?\n\}/.exec(read('public/plan.js'));
+  const fn = /function periodBillsHtml\([\s\S]*?\n\}/.exec(require('./lib/plan-source').withBoot(read('public/plan.js')));
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0])
       && !/reduce\s*\(/.test(fn[0]),
     'periodBillsHtml does not calculate or call Forecast');
@@ -268,7 +268,7 @@ console.log('\n=== 6. Bell has no invented date; historical LM txs are not rewri
     .filter(e => e.id === 'bell');
   ok(bellEvents.length === 0, 'expandEvents does not invent a Bell date');
   const live = require('../data.json');
-  const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'live-plan.js'), 'utf8');
+  const liveSrc = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'live-plan.js'), 'utf8'));
   ok(!/fs\.writeFileSync/.test(liveSrc),
     'live-plan.js does not write data.json');
   ok((live.plan.bills || []).some(b => b.id === 'bell' && b.day === 15

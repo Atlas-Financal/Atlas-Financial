@@ -41,7 +41,7 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -414,7 +414,7 @@ console.log('\n=== 7. Plan integration: Forecast leftover, truthful label, no pa
   ok(!near(active.afterBills, WRONG_REMAINING_ONLY)
       && html.includes(composer.money2(AFTER_BILLS)),
     'page publishes Forecast afterBills, not remaining-only leftover');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
   const billsFn = grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml');
   ok(/period\.afterBills/.test(waterfallFn)

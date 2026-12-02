@@ -44,7 +44,7 @@ function grab(src, re, label) {
 }
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -314,9 +314,9 @@ console.log('\n=== 6. Active household print hides Opening; it does not add left
     'salary prints in the income block from Forecast');
   ok(/Payday balance/.test(html) && html.includes(composer.money2(active.available)),
     'Payday balance remains Forecast period.available');
-  const incomeFn = grab(read('public/plan.js'),
+  const incomeFn = grab(require('./lib/plan-source').withBoot(read('public/plan.js')),
     /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
-  const waterfallFn = grab(read('public/plan.js'),
+  const waterfallFn = grab(require('./lib/plan-source').withBoot(read('public/plan.js')),
     /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
   ok(/period\.available/.test(incomeFn) && !/\.opening\s*\+/.test(incomeFn)
       && !/\.opening\s*\+/.test(waterfallFn),

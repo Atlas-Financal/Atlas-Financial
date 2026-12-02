@@ -37,7 +37,7 @@ function context(script, mounts = {}) {
   });
   vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), ctx);
   vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(fs.readFileSync(require.resolve('../public/' + script), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(require.resolve('../public/' + script), 'utf8') + (script === 'plan.js' ? '\n' + require('./lib/plan-source').bootSource() : ''), ctx);
   return ctx;
 }
 function proveServed(served) {

@@ -468,7 +468,7 @@ console.log('\n=== 6. operating-answer copies Forecast; page does not recalculat
   ok(packet.extraDebtAllocation.allocated === advice.paydayAllocation.extraDebt.allocated,
     'operating-answer extra debt copies Forecast.paydayAllocation.extraDebt');
 
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = liveBudgetComposerSource(planSrc);
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
     'the live Budget composer calls no Forecast function');

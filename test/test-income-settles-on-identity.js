@@ -32,7 +32,7 @@ function loadIncomeHtml() {
   const { sourceText } = require('./test-source-text');
   const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
   const grab = (src, re, label) => { const m = re.exec(src); if (!m) throw new Error('missing ' + label); return m[0]; };
-  const appSrc = read('public/app.js'), planSrc = read('public/plan.js');
+  const appSrc = read('public/app.js'), planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = name => grab(planSrc, new RegExp('^function ' + name + '\\([\\s\\S]*?\\n\\}$', 'm'), name);
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'), grab(appSrc, /^const money2 = .*$/m, 'money2'),

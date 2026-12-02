@@ -324,7 +324,7 @@ console.log('\n=== 5. page prints spent $X of $Y; does not subtract; no invented
   const ids = (advice.defaultView.budgetDigest.rows || []).map(r => r.id).sort();
   ok(JSON.stringify(ids) === JSON.stringify(['fuel', 'groceries', 'pets', 'restaurants']),
     'only existing owner-target categories; current-regime telecom is omitted');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const digestFn = /function budgetDigestHtml\([\s\S]*?\n\}/.exec(planSrc);
   const sheetFn = liveBudgetComposerSource(planSrc);
   ok(digestFn && !/planned\s*-|spent\s*-|\.leftover/.test(digestFn[0]),

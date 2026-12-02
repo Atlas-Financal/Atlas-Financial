@@ -409,7 +409,7 @@ for (const x of data.debts) {
 
 console.log('\n=== the page does not contradict itself ===');
 // Three ways it did, all found by exact-head review of a84b7e9.
-const planJs2 = read('public/plan.js');
+const planJs2 = require('./lib/plan-source').withBoot(read('public/plan.js'));
 // The same source with comments removed, for the assertions that prove an
 // expression is GONE. A comment naming the defect it describes is the normal
 // way this repository records what moved and why — and a bare regex cannot tell
@@ -1456,7 +1456,7 @@ ok(advice.sim.daily[0] !== undefined
   'the forecast opens from the cash register, not a typed-in number',
   money(F.startingCashAmount(plan)));
 // The page must not be able to show a different weekly figure from the engine.
-const planJs = read('public/plan.js');
+const planJs = require('./lib/plan-source').withBoot(read('public/plan.js'));
 ok(/Forecast\.recommend\(/.test(planJs),
   'the Plan page calls the single recommendation authority');
 ok(neverRaw(/recommendWeekly\(/).length === 0,

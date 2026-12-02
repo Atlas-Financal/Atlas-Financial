@@ -133,7 +133,7 @@ console.log('\n=== a figure without an estimated trust word is never printed unt
 
 console.log('\n=== the page only prints Forecast fields ===');
 {
-  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'plan.js'), 'utf8');
+  const src = require('./lib/plan-source').withBoot(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'plan.js'), 'utf8'));
   const fn = /function budgetEstimatedLaterPeriodsHtml\([\s\S]*?\n\}/.exec(src);
   ok(!!fn && /currentCashUnconfirmed/.test(fn[0]) && !/Forecast\.|reduce\(|\+ Number|- Number/.test(fn[0]),
     'the renderer selects released periods by Forecast\'s marker and does no arithmetic');

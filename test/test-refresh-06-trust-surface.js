@@ -578,7 +578,7 @@ console.log('\n=== I. projector and page do not invent settlement or leak provid
     'refresh-trust.js does not reimplement Forecast remaining-claim arithmetic');
   ok(!/displayState = 'current'/.test(src.replace(/DISPLAY_CURRENT = 'current'/, '')),
     'current is not hard-coded as a default household claim');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = /function refreshTrustHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
     'refreshTrustHtml calls no Forecast function');

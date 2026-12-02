@@ -51,7 +51,7 @@ function renderer() {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {};', context);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'), context);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), context);
   return served => {
     let advice;
     const stop = new Error('actual Budget recommend complete');

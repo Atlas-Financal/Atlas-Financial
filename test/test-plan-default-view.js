@@ -383,7 +383,7 @@ console.log('\n=== 6. big purchases print Forecast cost and $0 saved; page does 
   const camp = (advice.defaultView.bigPurchases || []).find(r => r.id === 'camp');
   ok(camp && near(camp.cost, 500) && near(camp.savedSoFar, 0),
     'big purchase cost is Forecast need; saved so far is $0 when Forecast has no savings plan');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = liveBudgetComposerSource(planSrc);
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
     'the live Budget composer calls no Forecast function');
@@ -452,7 +452,7 @@ function diagnosticPage(hidden) {
   const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
   vm.runInContext(script('app'), context);
   vm.runInContext('App.boot=()=>{}; App.once=()=>{}; App.register=()=>{};', context);
-  for (const name of ['forecast-chequing', 'balance-history', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan'])
+  for (const name of ['forecast-chequing', 'balance-history', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot'])
     vm.runInContext(script(name), context);
   vm.runInContext('forecastChart=()=>{}; renderCalendar=()=>{};', context);
   return { metrics, writes, elements,
