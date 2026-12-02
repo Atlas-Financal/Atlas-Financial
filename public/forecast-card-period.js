@@ -1091,10 +1091,12 @@
         ? { amount: null, trust: 'unavailable', reasons: [...new Set(paidBack.reasons.concat('payment-direction-unresolved'))] }
         : paidBack;
       const towardCents = cents(progress.amount);
-      // A lower-bound target cannot establish full repayment. With unknown charges, withhold a remainder
-      // below half a dollar because the Stack displays whole dollars and would print it as $0.
+      // A lower-bound target cannot establish full repayment. Withhold a remainder that
+      // Stack would round to zero while the full target is unknown.
       const chargesUnavailable = target.reasons.includes('new-charges-unavailable');
-      const overLimitUnknown = target.reasons.includes('over-limit-unknown');
+      const overLimitReasons = target.reasons.filter(reason =>
+        reason === 'over-limit-unknown' || reason === 'over-limit-payments-unproven');
+      const overLimitUnknown = overLimitReasons.length > 0;
       const issuerRemaining = published(card.id)?.issuerMinimumRemaining;
       const issuerUnknown = issuerRemaining === null && towardCents > 0;
       // Gross cash sent still reduces the charge/over-limit target. It cannot
@@ -1103,7 +1105,7 @@
         : Math.max(0, targetCents - towardCents, cents(issuerRemaining) || 0);
       const remainderUnavailable = remainderCents === null || ((chargesUnavailable || overLimitUnknown) && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
-        .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitUnknown ? ['over-limit-unknown'] : []))];
+        .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitReasons))];
       const stillToPayBack = remainderUnavailable
         ? { amount: null, trust: 'unavailable', reasons: coverageReasons }
         : { amount: remainderCents / 100, trust: weakest(target.trust, progress.trust), reasons: [] };
@@ -1214,8 +1216,10 @@
   }
   function hasOpenCreditTarget(line) {
     const target = cents(line.target.amount);
-    return target === null || target > 0
-      || (target === 0 && line.target.reasons?.includes('over-limit-unknown'));
+    if (target !== 0) return target === null || target > 0;
+    // Only a known zero payment rules out a payment hiding the period overage.
+    return line.target.reasons?.includes('over-limit-unknown') === true
+      || (line.paidBack?.amount !== 0 && line.target.reasons?.includes('over-limit-payments-unproven') === true);
   }
 
   function creditHeadTotals(lines, unconfirmedPayments) {
