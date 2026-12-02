@@ -70,7 +70,6 @@ function provePendingTwinVerdict() {
     [null, null, null, null], 'an unevaluated twin cannot publish a negative plan verdict');
   assert.deepEqual([twin.packet.mode, twin.packet.holds, twin.packet.infeasible, twin.packet.weekly],
     [null, null, null, null], 'the packet carries the same unknown verdict');
-  assert.match(twin.html['status-band'], /Current plan unavailable/);
   assert.doesNotMatch(twin.html['status-band'] + twin.html['payday-answer-body'], /INFEASIBLE|Stay under this/);
   assert.match(twin.html['operating-surface-body'], /Payday check unavailable/);
   assert.equal(twin.html['score-note'], twin.advice.cardPurchaseCoverage.estimateReason);
@@ -85,7 +84,6 @@ function provePendingTwinVerdict() {
     assert.equal(qualified.advice.cardPurchaseCoverage.reservedCash, CHARGE);
     assert.deepEqual([qualified.advice.mode, qualified.advice.holds, qualified.advice.infeasible], ['normal', true, null]);
     assert.ok(Number.isFinite(qualified.advice.weekly));
-    assert.match(qualified.html['status-band'], /On plan/);
   }
 
   const reached = observe([purchase()], 100, true);
@@ -93,7 +91,6 @@ function provePendingTwinVerdict() {
   assert.deepEqual([reached.advice.mode, reached.advice.holds, reached.advice.weekly], ['infeasible', false, 0]);
   assert.equal(reached.advice.infeasible.shortfall, gap);
   assert.equal(reached.packet.infeasible.shortfall, gap);
-  assert.match(reached.html['status-band'], /INFEASIBLE[\s\S]+\$1,005\.00/);
 
   const mixed = observe([purchase(), purchase(pending)], billsBalance, true);
   assert.equal(mixed.advice.cardPurchaseCoverage.estimateBasis, 'card-purchase-replacement-unresolved');

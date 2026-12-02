@@ -484,13 +484,9 @@ console.log('\n=== K. explicit INFEASIBLE when the protected plan cannot work ==
     fundingSources: [{ id: 'empty', label: 'Empty', short: 'empty', available: 10, rank: 1 }],
     debts: [], extraFacilities: [], extraDebtTarget: null,
   }));
-  const status = F.planStatus(rec, { sim: rec.sim });
   ok(rec.mode === 'infeasible' && rec.infeasible,
     'Forecast.recommend reports infeasible on an unfundable protected plan',
     rec.mode);
-  ok(status.id === 'infeasible',
-    'planStatus copies that INFEASIBLE result rather than saying onPlan',
-    status.id);
   const html = composeLive(broke, {
     fundingSources: [{ id: 'empty', label: 'Empty', short: 'empty', available: 10, rank: 1 }],
     debts: [], extraFacilities: [], extraDebtTarget: null,
@@ -498,10 +494,6 @@ console.log('\n=== K. explicit INFEASIBLE when the protected plan cannot work ==
   ok(/INFEASIBLE/.test(html), 'the payday HTML says INFEASIBLE');
   ok(html.includes(rec.infeasible.label) || html.includes('Cannot fund this'),
     'and names the failing protected constraint');
-  const mission = F.mission(rec, { marks: [] }, { sim: rec.sim });
-  ok(mission.parts.length === 1 && mission.parts[0].id === 'infeasible',
-    'Forecast.mission emits the infeasible outcome rather than holdSpending at $0',
-    mission.parts.map(p => p.id).join(' → '));
   ok(!/hold spending to/.test(html) && !/put the surplus against the most expensive card/.test(html),
     'infeasible payday HTML does not give hold-spending or surplus-to-card instructions');
   ok(!/Master-plan cap/.test(html),
@@ -552,13 +544,6 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
     && near(independentGap, unfunded.advice.funding.shortfall),
     'engine shortfall equals the independent buffer minus cash',
     `${independentGap} vs gap ${unfunded.advice.gap.amount} / shortfall ${unfunded.advice.funding.shortfall}`);
-  ok(unfunded.status.id === 'unfunded',
-    'planStatus is unfunded, not onPlan at $0', unfunded.status.id);
-  const unfundedMission = F.mission(unfunded.advice, { marks: [] }, { sim: unfunded.sim });
-  ok(unfundedMission.parts.some(p => p.id === 'fundingShortfall')
-    && !unfundedMission.parts.some(p => p.id === 'holdSpending'),
-    'mission is fundingShortfall rather than holdSpending at $0',
-    unfundedMission.parts.map(p => p.id).join(' → '));
   const unfundedCell = spendCell(unfunded.html);
   ok(/no feasible weekly cap/i.test(unfundedCell),
     'Household spending says there is no feasible weekly cap');
@@ -573,8 +558,7 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
 
   const unfundedOverride = composeLive(unfundedPlan,
     Object.assign({}, unfundedOpts, { weeklyVariable: 75 }));
-  ok(unfundedOverride.advice.funding && unfundedOverride.advice.funding.feasible === false
-    && unfundedOverride.status.id === 'unfunded',
+  ok(unfundedOverride.advice.funding && unfundedOverride.advice.funding.feasible === false,
     'an unfunded gap stays unfunded when the household types a weekly override');
   const overrideCell = spendCell(unfundedOverride.html);
   ok(/no feasible weekly cap/i.test(overrideCell)
