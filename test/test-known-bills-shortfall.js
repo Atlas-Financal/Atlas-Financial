@@ -146,7 +146,7 @@ try {
     assert.equal(cardSpent(active), reserve > 0 ? reserve : cardSpent(noCharges.active));
     assert.equal(active.householdBudget.find(row => row.id === 'groceries').spent, reserve);
     assert.equal(stack.surplus.amount, 1000 - 150 - (25 - reserve));
-    const page = { URLSearchParams, location: { search: '?view=classic' },
+    const page = { URLSearchParams,
       document: { addEventListener() {}, getElementById() { return null; } } };
     page.window = page;
     vm.createContext(page);
