@@ -54,7 +54,8 @@ behavior, or a second planner. Exact-head review procedure stays in
 **The review lanes are not interchangeable.** ChatGPT is the decision desk.
 It may review a high-risk change, but that review is not a SHA-matching merge
 lock. Reviews publish factual findings, never a PASS or merge permission; a
-merger that is not the builder (Muse by default, never Atlas) decides.
+merger (Muse by default, never Atlas, never an agent that reviewed the PR; the
+builder only under OD-083) decides.
 Builders obtain one independent pre-review before handback; beyond that,
 independent agent review is an optional improvement audit. Confidence
 that a PR is not junk is `npm test`, the secret hook, and the figures
@@ -109,9 +110,12 @@ This is the one launcher. Do not write a second one.
 > namespace is allowed exactly as `docs/BUILDER_PORTABILITY.md` defines. One
 > independently provable outcome, merge card filled, findings dispositioned.
 > Stop only for an owner-reserved item. Obtain an independent pre-review, then
-> hand back; nobody reviews or merges their own build. The merger — never the
-> builder, never Atlas — merges on green tests and a complete card when no
-> high-risk trigger fired. When a high-risk trigger has fired, merge also waits
+> hand back; nobody reviews their own build, and nobody merges a PR they
+> reviewed. The merger — never Atlas, never the reviewer; the builder itself
+> only under OD-083, when a different exact model reviewed that exact head with
+> no blockers and every other Merge gate item passes — merges on green tests
+> and a complete card when no high-risk trigger fired. When a high-risk
+> trigger has fired, merge also waits
 > for Atlas Contract / Systems Review findings of `NO BLOCKERS FOUND` on the
 > current exact head.
 

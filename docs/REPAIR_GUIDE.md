@@ -67,8 +67,11 @@ current period works":
 > current rules. Forecast stays the only calculator. Keep rule 17, the
 > verified/estimated tags, history and every existing check. Add no new labels
 > or explanatory words to Atlas pages. No money movement, no production
-> writes, no setting changes, no weakened tests, and never merge your own
-> work. Tell me the passing checks, what I should check privately, and the
+> writes, no setting changes, no weakened tests, and never merge a pull
+> request you reviewed (you may merge your own work only when a different model
+> reviewed that exact head with no blockers and every other Merge gate check
+> passes, OD-083). Tell me the passing checks, what I should check privately,
+> and the
 > rollback point. Keep all household information out of GitHub.
 
 ## 4. Review and merge with your lineup
