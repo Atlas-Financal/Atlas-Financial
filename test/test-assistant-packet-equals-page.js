@@ -180,6 +180,25 @@ function invented(extra) {
     }
   }
 
+  {
+    const repayments = name => {
+      const { data } = require('./fixtures/figures-inputs/' + name + '.json');
+      const packet = require('../scripts/assistant-packet').buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+      return packet.current.creditRepayments.lines;
+    };
+    const released = repayments('card-hold-release');
+    const card = released.find(line => line.id === 'travelvisa');
+    ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
+      'the packet copies the current Credit payment and published nonzero target');
+    const unknown = released.find(line => line.id === 'cashback');
+    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
+      'a known zero payment survives beside an unavailable Credit target');
+    const heloc = released.find(line => line.id === 'heloc');
+    ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
+    const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
+    ok(held?.paidBack === null && held.target === null, 'withheld Credit figures stay unavailable');
+  }
+
   const cases = [
     ['invented household with overdraft facilities, PayPal and an applied overlay', invented()],
     ['the committed served document (data.json)', JSON.parse(read('data.json'))],
