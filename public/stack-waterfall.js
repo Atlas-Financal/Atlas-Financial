@@ -39,9 +39,8 @@
   const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isAmount = v => typeof v === 'number' && Number.isFinite(v);
-  // Display only: the page's one money format (StackBlocks.money, whole dollars). Formatting, not arithmetic.
-  const money = v => globalThis.StackBlocks.money(v);
-  const signed = v => globalThis.StackBlocks.money(v, { signed: true });
+  const money = (value, options) => globalThis.StackBlocks.money(value, options);
+  const repaymentMoney = v => money(v, { cents: v > 0 && v < 0.5 });
 
   // The one place each printed row names its published source.
   const LINE_SOURCES = Object.freeze({
@@ -110,12 +109,12 @@
     return TRUST_SOURCES[key];
   }
   // One amount cell: the published value, or nothing (F8).
-  function amountCell(view, key, { sign = false } = {}) {
+  function amountCell(view, key, options) {
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
     const source = lineSource(view, key);
     const value = readPath(view, source);
     return isAmount(value)
-      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(sign ? signed(value) : money(value))}</span>`
+      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(money(value, options))}</span>`
       : `<span class="n" data-source="${source}" data-unpublished="true"></span>`;
   }
   // The design's marks before a label: a letter tile for each income line, a colour swatch for each deduction that
@@ -162,12 +161,13 @@
   }
 
   // A card's minimum due date (Dale, 2026-11-21): the date of the one minimum occurrence Forecast counted for that card in this
-  // period, read from the rows it marked (stackBillPart 'cardMinimum', stackBillDebtId). Exactly one dated row, else nothing:
+  // period, read from the rows it marked (stackBillPart 'cardMinimum', stackBillDebtId). A carry uses its original
+  // scheduled date; its walk date stays unchanged. Exactly one dated row, else nothing:
   // a card with several occurrences, or an undated or malformed one, shows no date rather than a guess.
   const dueFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   function dueLabel(view, debtId) {
     const rows = (Array.isArray(view.bills) ? view.bills : []).filter(r => r && r.stackBillPart === 'cardMinimum' && String(r.stackBillDebtId) === String(debtId));
-    const iso = rows.length === 1 ? rows[0].date : null;
+    const iso = rows.length === 1 ? (rows[0].carriedRemainder ? rows[0].carriedRemainder.scheduledDate : rows[0].date) : null;
     if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
     // A real calendar day only: month 13 or Feb 30 shows nothing (never a throw that would blank the waterfall, never a
     // rolled-over date). The round trip catches what a shape check cannot.
@@ -190,7 +190,7 @@
     return cards.map((card, i) => {
       const source = `stackSummary.bills.cardMinimums.${i}.amount`;
       const cell = card && isAmount(card.amount)
-        ? `<span class="n${est(view, 'stackSummary.bills.trust')}" data-source="${source}">${escape(money(card.amount))}</span>`
+        ? `<span class="n${est(view, 'stackSummary.bills.trust')}" data-source="${source}">${escape(repaymentMoney(card.amount))}</span>`
         : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
       const due = card ? dueLabel(view, card.debtId) : '';
       return `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b>${due ? `<span class="wf-due">${escape(due)}</span>` : ''}</span>`
@@ -199,11 +199,14 @@
   }
 
   const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';
-  const cardCell = (view, amount, source, trust, prefix = '') => isAmount(amount)
-    ? `${prefix}<span class="n${est(view, trust)}" data-source="${source}">${escape(money(amount))}</span>`
+  const cardCell = (view, amount, source, trust, format = repaymentMoney) => isAmount(amount)
+    ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(format(amount))}</span>`
     : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
+  // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
+  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
+    && target.reasons.includes('new-charges-unavailable');
 
-  // Each figure can be known independently. A lower-bound target keeps its published amount with a ≥ sign.
+  // Each figure can be known independently, read directly from the Credit stack's published values.
   const CREDIT_CAPTION = 'Paid back / Target';
   function targetRows(ctx, view, breakdownRows, lines) {
     const rows = [...breakdownRows];
@@ -219,15 +222,14 @@
       let figure;
       if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
-        const cell = (field, prefix) => cardCell(view, line[field]?.amount, `${path}.${field}.amount`, `${path}.${field}.trust`, prefix);
-        const incompleteTarget = line.target?.reasons?.some(reason => reason === 'new-charges-unavailable'
-          || reason === 'over-limit-unknown' || reason === 'over-limit-unavailable' || reason === 'over-limit-payments-unproven');
+        const cell = field => cardCell(view,
+          field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
+          `${path}.${field}.amount`, `${path}.${field}.trust`, field === 'paidBack' ? money : repaymentMoney);
         const minimum = isAmount(line.minimum?.amount) ? `<span>Minimum ${cell('minimum')}${minimumCheck(view, line)}</span>` : '';
         const remainderPath = `stackSummary.creditBreakdown.rows.${i}`;
-        const bound = incompleteTarget ? '≥ ' : '';
         const left = i < breakdownRows.length
-          ? cardCell(view, row.amount, `${remainderPath}.amount`, `${remainderPath}.trust`, bound) : cell('stillToPayBack', bound);
-        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target', bound)}</span>`
+          ? cardCell(view, row.amount, `${remainderPath}.amount`, `${remainderPath}.trust`) : cell('stillToPayBack');
+        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`
           + `<small class="wf-card-detail">${minimum}<span>Left ${left}</span></small>`;
       } else {
         const path = `stackSummary.creditBreakdown.rows.${i}`;
@@ -244,7 +246,7 @@
   function creditFigure(view) {
     const paid = readPath(view, PAID_SOURCE);
     if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
-    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust');
+    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
     // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
     const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
     return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
@@ -273,6 +275,12 @@
     // A label chosen by the published sign; no figure is derived from it.
     const deficit = amount !== null && amount < 0;
     const word = deficit ? 'Deficit after deductions' : 'Surplus after deductions';
+    if (amount !== null && surplus.basis === 'posted-payday-transfer') {
+      const date = dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z'));
+      return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start)}">
+  <div class="wf-slab" data-row="surplus"><div class="sl">${word}</div>${amountCell(view, 'surplus', { signed: true, cents: true })}
+  <span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred ${escape(date)}</span></div></section>`;
+    }
     const open = state.creditOpen === true;
     const cards = snapshot ? '' : creditRows(ctx, view);
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
@@ -305,7 +313,7 @@
     ${mortgage}
     ${credit}${savingsItem}
   </ul>
-  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { sign: true })}${dash}${asOf}</div>
+  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}</div>
 </section>`;
   }
 

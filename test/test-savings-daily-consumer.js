@@ -5,7 +5,7 @@ const F = require('../public/forecast'), fixture = require('./fixtures/savings-d
 const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
 const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {}, document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } }, localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
+for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }

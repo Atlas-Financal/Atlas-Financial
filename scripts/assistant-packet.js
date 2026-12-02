@@ -329,7 +329,6 @@ function applyCardEstimate(packet, advice) {
     }
     packet.forecast = { ...forecast, trust: 'estimated', cardCoverageEstimate: estimate };
   }
-  if (packet.planning) packet.planning.trajectory = withheldForCardEstimate('Forecast.baselineTrajectory', estimate, projectionReason);
   return packet;
 }
 
@@ -783,131 +782,6 @@ function projectPaydayAllocation(advice) {
   };
 }
 
-
-function projectBaselineTrajectoryIncome(income) {
-  if (!income || typeof income !== 'object' || Array.isArray(income)) {
-    return { status: 'unavailable', reason: 'Forecast unavailable.' };
-  }
-  const row = { status: income.status || 'unavailable' };
-  if (income.amount != null) row.amount = money(income.amount);
-  const reason = clipPacketText(income.reason, 500);
-  if (reason) row.reason = reason;
-  return row;
-}
-
-function projectBaselineTrajectoryCash(cash) {
-  if (!cash || typeof cash !== 'object' || Array.isArray(cash)) {
-    return { status: 'unavailable', reason: 'Forecast unavailable.' };
-  }
-  const row = { status: cash.status || 'unavailable' };
-  if (cash.amount != null) row.amount = money(cash.amount);
-  if (cash.asOf) row.asOf = clipPacketText(cash.asOf, 40);
-  if (cash.identity) row.identity = clipPacketText(cash.identity, 80);
-  if (cash.roadAheadFunding === false) row.roadAheadFunding = false;
-  const reason = clipPacketText(cash.reason, 500);
-  if (reason) row.reason = reason;
-  return row;
-}
-
-function projectBaselineTrajectoryDebt(debt) {
-  if (!debt || typeof debt !== 'object' || Array.isArray(debt)) {
-    return { status: 'unavailable', reason: 'Forecast unavailable.' };
-  }
-  const row = { status: debt.status || 'unavailable' };
-  if (debt.consumer != null) row.consumer = money(debt.consumer);
-  if (debt.secured != null) row.secured = money(debt.secured);
-  if (debt.heloc != null) row.heloc = money(debt.heloc);
-  if (debt.asOf) row.asOf = clipPacketText(debt.asOf, 40);
-  const reason = clipPacketText(debt.reason, 500);
-  if (reason) row.reason = reason;
-  return row;
-}
-
-function projectBaselineTrajectoryMonth(month) {
-  if (!month || typeof month !== 'object' || Array.isArray(month)) return null;
-  const monthKey = clipPacketText(month.month, 16);
-  if (!monthKey) return null;
-  const row = {
-    month: monthKey,
-    periodStart: clipPacketText(month.start, 40),
-    periodEnd: clipPacketText(month.end, 40),
-    income: projectBaselineTrajectoryIncome(month.income),
-    cash: projectBaselineTrajectoryCash(month.cash),
-    debt: projectBaselineTrajectoryDebt(month.debt),
-  };
-  return row;
-}
-
-// The Forecast.baselineTrajectory call and reprint surface the deleted public/planning.js used (deleted 2026-11-16).
-// Not gated on liveOverlay.operatingPlan — Planning still prints trajectory when
-// current operating verdicts are withheld.
-function projectBaselineTrajectory(data, periods, settlementEvidence, advice) {
-  const plan = data && data.plan;
-  const asOf = Forecast.budgetAsOf(data);
-  if (!plan || !asOf) {
-    return unavailable('baseline-trajectory-unavailable');
-  }
-  // The Budget page's Month-lens inputs (finish-line audit finding 12): the
-  // same knobs and debt facts as recommend, at the recommended weekly figure.
-  const trajectory = Forecast.baselineTrajectory(plan, data.debts, asOf,
-    Forecast.budgetTrajectoryInputs(data, advice, {
-      periods, weekly: advice ? advice.weekly : undefined, weeklyOverride: null, settlementEvidence,
-    }));
-  if (!trajectory || trajectory.status !== 'ready') {
-    const reason = clipPacketText(trajectory && trajectory.reason, 500)
-      || 'Baseline trajectory unavailable.';
-    return {
-      status: (trajectory && trajectory.status) || 'unavailable',
-      source: 'Forecast.baselineTrajectory',
-      reason,
-    };
-  }
-  const months = [];
-  for (const month of trajectory.months || []) {
-    const row = projectBaselineTrajectoryMonth(month);
-    if (row) months.push(row);
-  }
-  const regimes = Array.isArray(trajectory.incomeRegimes)
-    ? trajectory.incomeRegimes.map(regime => ({
-      id: clipPacketText(regime && regime.id, 80),
-      status: clipPacketText(regime && regime.status, 40),
-      through: clipPacketText(regime && regime.through, 40),
-      from: clipPacketText(regime && regime.from, 40),
-      note: clipPacketText(regime && regime.note, 500),
-      reason: clipPacketText(regime && regime.reason, 500),
-    })).filter(row => row.id)
-    : [];
-  return {
-    status: 'ready',
-    source: 'Forecast.baselineTrajectory',
-    asOf: trajectory.asOf || asOf,
-    horizonEnd: trajectory.horizon && trajectory.horizon.end
-      ? trajectory.horizon.end
-      : null,
-    weeklyVariable: trajectory.weeklyVariable && trajectory.weeklyVariable.amount != null
-      ? money(trajectory.weeklyVariable.amount)
-      : null,
-    normalSpending: trajectory.normalSpending && trajectory.normalSpending.status
-      ? {
-        status: clipPacketText(trajectory.normalSpending.status, 40),
-        phrase: clipPacketText(trajectory.normalSpending.phrase, 240),
-        reason: clipPacketText(trajectory.normalSpending.reason, 500),
-        trust: clipPacketText(trajectory.normalSpending.trust, 40),
-        fallback: clipPacketText(trajectory.normalSpending.fallback, 80),
-      }
-      : null,
-    roadAheadSurplusDeficit: trajectory.roadAheadSurplusDeficit
-      ? {
-        identity: clipPacketText(trajectory.roadAheadSurplusDeficit.identity, 80),
-        priorPeriodSurplus: clipPacketText(trajectory.roadAheadSurplusDeficit.priorPeriodSurplus, 40),
-        source: clipPacketText(trajectory.roadAheadSurplusDeficit.source, 40),
-        cumulativeCash: clipPacketText(trajectory.roadAheadSurplusDeficit.cumulativeCash, 40),
-      }
-      : null,
-    incomeRegimes: regimes.length ? regimes : null,
-    months,
-  };
-}
 
 // Finish-line audit finding 12 (lead ruling (a), repair after #1081
 // 6798337483): the packet carries Forecast's own trust tag only where
@@ -1682,22 +1556,17 @@ function actualsBlock(data, periods, advice, settlement) {
   const settlementWithheld = settlement && settlement.kind === 'unavailable'
     ? { status: 'unavailable', reason: settlement.reason }
     : null;
-  if (!periods || !periods.periods) {
-    return unavailable('periods-unavailable');
-  }
-  const budget = data.plan && periods
+  const budget = data.plan && periods?.periods
     ? Forecast.budgetBreakdown(data.plan, periods,
       Forecast.budgetBreakdownInputs(data, advice, { weekly: advice && advice.weekly, asOf: Forecast.budgetAsOf(data) }))
     : null;
   const basis = (budget && budget.basis)
     || (data.plan && data.plan.budget && data.plan.budget.basis)
     || 'ytd';
-  const window = periods.periods[basis] || periods.periods.all || null;
-  if (!window) return unavailable('actuals-window-unavailable');
-  const uncategorised = (window.spending || []).find(row =>
-    row && /uncategor/i.test(row.label));
+  const window = periods?.periods?.[basis] || periods?.periods?.all;
   const action = advice && advice.currentPeriodAction;
-  return {
+  const uncategorised = window?.spending?.find(row => row && /uncategor/i.test(row.label));
+  const history = window ? {
     status: 'ok',
     source: 'public/periods.json / Forecast.budgetBreakdown / Forecast.currentPeriodAction',
     window: {
@@ -1732,6 +1601,9 @@ function actualsBlock(data, periods, advice, settlement) {
         ...(row.targetTrust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.targetEstimateReason || null } : {}),
       }))
       : unavailable('budget-breakdown-unavailable'),
+  } : unavailable(periods?.periods ? 'actuals-window-unavailable' : 'periods-unavailable');
+  const actuals = {
+    ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
       : action && Array.isArray(action.categories)
@@ -1747,12 +1619,18 @@ function actualsBlock(data, periods, advice, settlement) {
       }))
       : unavailable('current-period-categories-unavailable'),
     exclusionsCoverageConfidence: {
-      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
+      uncategorisedTotal: uncategorised ? money(uncategorised.total) : (window ? 0 : null),
       remainingClaim: action ? action.remainingClaim : null,
       categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
       unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
     },
   };
+  if (window) return actuals;
+  // Only the current budget and remaining amounts are independent of this historical report.
+  const categories = actuals.currentPeriodCategories;
+  return { ...history, currentPeriodCategories: Array.isArray(categories)
+    ? categories.map(({ posted, pending, ...budget }) => budget)
+    : categories };
 }
 
 // Held current-period transactions: the to-do list behind
@@ -2101,11 +1979,6 @@ function buildPacket(opts) {
     }, advice, settlement),
     current: currentBlock(data, asOf, advice, used, settlement),
     forecast: forecastBlock(data, asOf, advice, debtProj, periods, settlement),
-    planning: {
-      trajectory: settlement.kind === 'unavailable'
-        ? { status: 'unavailable', source: 'settlement-evidence', reason: settlement.reason }
-        : projectBaselineTrajectory(data, periods, qualifiedEvidence, advice),
-    },
     actuals: actualsBlock(data, periods, advice, settlement),
     uncertainty: uncertaintyBlock(data, periods, questionsMarkdown, advice),
   };
@@ -2140,7 +2013,6 @@ module.exports = {
   projectDecisionPosture,
   heldCurrentPeriodProjection,
   HELD_REASONS,
-  projectBaselineTrajectory,
   loadPeriods,
   tokenConfigured,
   clone,

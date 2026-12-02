@@ -22,6 +22,8 @@ html.stack-view .sc-f{grid-area:f;font-size:24px;font-weight:800;letter-spacing:
 html.stack-view .sc-f i{font-style:normal;font-size:.6em;font-weight:600;opacity:.68}
 html.stack-view .sc-card[open] .sc-f{font-size:52px;line-height:1.05;margin-top:6px}
 html.stack-view .sc-card[open] .sc-f i{font-size:.5em}
+/* Keep both Savings totals inside the available grid column on narrow screens. */
+html.stack-view .sc-savings[open] .sc-f{min-width:0;white-space:normal;overflow-wrap:anywhere}
 html.stack-view .sc-card[open] .sc-s{margin-top:2px}
 html.stack-view .sc-go{grid-area:g;width:42px;height:42px;border-radius:50%;background:var(--sc-ink);color:var(--sc-k);display:grid;place-items:center}
 html.stack-view .sc-chev{flex:none;width:14px;height:14px;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
