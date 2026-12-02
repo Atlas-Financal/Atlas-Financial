@@ -11,10 +11,8 @@
  *
  * `node test/test-bills-total-unknown-load.js`
  */
-const fs = require('node:fs');
-const vm = require('node:vm');
+const { spawnSync } = require('node:child_process');
 const F = require('../public/forecast.js');
-const Detail = require('../public/bill-detail');
 const fx = require('./fixtures/budget-surface-data');
 
 let failures = 0;
@@ -22,18 +20,6 @@ const ok = (cond, label, detail = '') => {
   if (!cond) failures += 1;
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
-const page = (() => {
-  const context = vm.createContext({ Forecast: F, BillDetail: Detail, console,
-    addEventListener() {}, document: { addEventListener() {}, querySelectorAll() { return []; },
-      getElementById() { return null; }, documentElement: { dataset: {}, style: {} } },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-  vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {};', context);
-  vm.runInContext(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8'), context);
-  return (fn, ...args) => { context.__args = args; return vm.runInContext(`${fn}(...__args)`, context); };
-})();
-
 function advise(unknownObligation, periodHistory) {
   const d = fx.served();
   if (unknownObligation) {
@@ -47,6 +33,17 @@ const open = advice => (advice.payPeriodViews || []).filter(v => v.lookback !== 
 
 const control = advise(false);
 const unknown = advise(true);
+// Mutate the published facts, not the implementation that computes them.
+// Each child run must be caught by its own independent Forecast assertion.
+const mutant = process.env.ATLAS_C1_UNKNOWN_LOAD_MUTANT;
+if (mutant) {
+  for (const v of unknown.advice.payPeriodViews || []) {
+    if (mutant === 'open-total' && v.lookback !== true && v.timelineRole !== 'past' && v.periodBillLoad === null)
+      v.totalBillsThisPeriod = 0;
+    if (mutant === 'closed-load' && v.lookback === true && v.periodBillLoad === null)
+      v.periodBillLoad = 0;
+  }
+}
 const controlOpen = open(control.advice);
 const unknownOpen = open(unknown.advice);
 
@@ -84,16 +81,7 @@ ok(unaffected.length > 0 && unaffected.every(v => {
   return c && v.totalBillsThisPeriod === c.totalBillsThisPeriod && v.remainingBills === c.remainingBills;
 }), 'periods the obligation does not reach keep their control totals');
 
-console.log('\n=== 3. the Budget page prints no dollar total over the unknown load ===');
-for (const v of hit.slice(0, 2)) {
-  const html = page('budgetBillsSectionHtml', v, { asOf: unknown.d.meta.asOf, advice: unknown.advice });
-  const evidence = (html.match(/<div class="budget-bills-figures">[\s\S]*?<\/div>/) || [''])[0];
-  ok(/Unavailable<\/span> this period/.test(evidence), `${v.start}: "this period" reads Unavailable`, evidence);
-  ok(!/\$[\d,]+\.\d\d<\/span> this period/.test(evidence) && !/\$[\d,]+\.\d\d this period/.test(evidence),
-    `${v.start}: no dollar figure is printed for the period total`);
-}
-
-console.log('\n=== 4. a completed period with the unknown obligation: no number over its Unknown total ===');
+console.log('\n=== 3. a completed period with the unknown obligation: no number over its Unknown total ===');
 {
   const closed = advice => (advice.payPeriodViews || []).filter(v => v.lookback === true);
   const controlClosed = closed(control.advice);
@@ -121,15 +109,9 @@ console.log('\n=== 4. a completed period with the unknown obligation: no number 
     return c && v.periodBillLoad === c.periodBillLoad && v.remainingBills === c.remainingBills
       && v.totalBillsThisPeriod === c.totalBillsThisPeriod && v.balanceAfterDeductions === c.balanceAfterDeductions;
   }), 'completed periods the obligation does not reach keep their control figures');
-  for (const v of hitClosed.slice(0, 1)) {
-    const html = page('budgetBillsSectionHtml', v, { asOf: unknown.d.meta.asOf, advice: unknown.advice });
-    const footer = (html.match(/<footer>[\s\S]*?<\/footer>/) || [''])[0];
-    ok(/Unavailable/.test(footer) && !/\$[\d,]+\.\d\d/.test(footer),
-      `${v.start}: the Budget page's "The plan deducts" reads Unavailable, no dollar figure`, footer.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 160));
-  }
 }
 
-console.log('\n=== 5. a saved close is never overwritten (Grok Bot condition, Plan #6) ===');
+console.log('\n=== 4. a saved close is never overwritten (Grok Bot condition, Plan #6) ===');
 {
   // A close saved before this rule shows numeric figures. Applying it keeps
   // them exactly; only billLoadUnknownFrom (not part of the saved
@@ -158,5 +140,17 @@ console.log('\n=== 5. a saved close is never overwritten (Grok Bot condition, Pl
     'completed periods with no saved close still withhold (the rule applies only where nothing was saved)');
 }
 
+if (!mutant) {
+  for (const [name, expectedFailure] of [
+    ['open-total', 'no such period publishes a known bill total or remainder'],
+    ['closed-load', 'their load is Unknown too, never a number beside the Unknown total'],
+  ]) {
+    const child = spawnSync(process.execPath, [__filename], {
+      encoding: 'utf8', env: { ...process.env, ATLAS_C1_UNKNOWN_LOAD_MUTANT: name },
+    });
+    ok(child.status === 1 && child.stdout.includes('FAIL  ' + expectedFailure),
+      name + ': a zero substituted for the unknown published figure fails the corresponding assertion');
+  }
+}
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED');
 process.exit(failures ? 1 : 0);

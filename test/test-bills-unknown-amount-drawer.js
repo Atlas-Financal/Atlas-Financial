@@ -53,7 +53,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
 // The Budget waterfall (the real page path, with the step wrapper) for one period.
 const waterfall = (period, plan) => { context.p = period; context.pl = plan || null;
   return vm.runInContext('calendarWaterfallHtml(p,null,null,pl)', context); };

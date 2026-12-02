@@ -100,6 +100,7 @@ function bootPage(stored) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   vm.runInContext(fs.readFileSync(planFile, 'utf8'), sandbox, { filename: 'public/plan.js' });
+  vm.runInContext(require('./lib/plan-source').bootSource(), sandbox, { filename: 'public/stack-boot.js' });
   return { els, store, writes };
 }
 
@@ -169,7 +170,7 @@ const RAW = [
   }
 
   console.log('\n=== source contract ===');
-  const src = fs.readFileSync(process.env.PLAN_JS ? path.resolve(process.env.PLAN_JS) : path.join(ROOT, 'public/plan.js'), 'utf8');
+  const src = require('./lib/plan-source').withBoot(fs.readFileSync(process.env.PLAN_JS ? path.resolve(process.env.PLAN_JS) : path.join(ROOT, 'public/plan.js'), 'utf8'));
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   ok(!/localStorage\.getItem\(\s*KNOB_KEY/.test(code) && !/localStorage\.setItem\(\s*KNOB_KEY/.test(code),
     'plan.js neither reads nor writes the knob key');

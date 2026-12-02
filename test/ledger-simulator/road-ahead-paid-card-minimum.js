@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
-const Assistant = require('../../scripts/assistant-packet');
 
 const DAY = '2026-09-20';
 const MONTH_END = '2026-09-30';
@@ -65,12 +64,55 @@ function readTrajectory(world, rows, postedPayment) {
   });
   const due = advice.payPeriodViews.find(view => view.role === 'active').bills.find(row => row.id === 'travel');
   const trajectory = Forecast.baselineTrajectory(data.plan, data.debts, DAY, opts);
-  const packet = Assistant.projectBaselineTrajectory(data, PERIODS, null, { ...advice, weekly: WEEKLY_SPEND, holds: true });
-  return { due, coverage: advice.cardPurchaseCoverage, trajectory, packet };
+  return { due, coverage: advice.cardPurchaseCoverage, trajectory };
+}
+
+function proveCarriedMinimumClose(world) {
+  const posted = (amount, date) => [
+    ['bills', amount, date, 'cash', { notes: 'card payment: Travel Visa' }],
+    ['card', -amount, date, 'credit'],
+  ];
+  // Prior payment, current payment, observation day, Bills remainders, cash close.
+  for (const [prior, current, asOf, remainders, close] of [
+    [20, 0, '2026-10-05', [5], 475],
+    [25, 0, '2026-10-05', [], 475],
+    [20, 2, '2026-10-05', [3], 475],
+    [20, 5, '2026-10-05', [0], 475],
+    [20, 0, '2026-10-20', [], 480],
+  ]) {
+    const rows = posted(prior, '2026-09-26');
+    if (current) rows.push(...posted(current, '2026-10-03'));
+    const input = world(rows, { asOf, minimumDate: '2026-09-25', identity: IDENTITY });
+    const plan = input.data.plan;
+    plan.income[0].amount = 0;
+    plan.budget.categories[0].plannedWeekly = 0;
+    plan.budget.categories[0].plannedPayday = 0;
+    plan.defaults.targetBuffer = 500;
+    for (const account of input.payload.accounts) account.last_fetch = asOf + 'T17:00:00Z';
+
+    const { data } = Live.fromObservation(input);
+    assert.equal(data.liveOverlay.applied, true);
+    const advice = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data, { periods: PERIODS }));
+    const active = advice.payPeriodViews.find(view => view.role === 'active');
+    assert.deepEqual(active.bills.filter(row => row.carriedRemainder).map(row => row.remaining), remainders);
+    const opts = Forecast.budgetTrajectoryInputs(data, advice, { periods: PERIODS, weekly: 0, weeklyOverride: 0 });
+    const trajectory = Forecast.baselineTrajectory(data.plan, data.debts, asOf, opts);
+    const [first, next] = trajectory.payPeriods;
+    const due = remainders[0] || 0;
+    assert.equal(first.stage1.obligations.amount, due);
+    assert.equal(first.stage1.result.amount, due ? -due : 0);
+    assert.equal(first.cash.amount, close);
+    assert.equal(next.stage1.obligations.amount, 0);
+    assert.equal(next.cash.amount, close);
+    // The assistant packet no longer reprints the trajectory; the engine's month is the only reading.
+    assert.equal(trajectory.months[0].cash.asOf, '2026-10-31');
+    assert.equal(trajectory.months[0].cash.amount, close);
+  }
 }
 
 function proveRoadAheadPaidCardMinimum() {
   const world = inventedWorld();
+  proveCarriedMinimumClose(world);
   const normal = readTrajectory(world, [], 0);
   const proved = readTrajectory(world, payment(PAYMENT), PAYMENT);
   const partial = readTrajectory(world, payment(PARTIAL_PAYMENT), PARTIAL_PAYMENT);
@@ -84,7 +126,7 @@ function proveRoadAheadPaidCardMinimum() {
   assert.equal(pending.due.remaining, MINIMUM);
   assert.equal(unproved.due.remaining, MINIMUM);
   assert.equal(pending.coverage.status, 'unavailable', 'the pending payment leaves card coverage on full hold');
-  for (const projection of [pending.trajectory, pending.packet]) {
+  for (const projection of [pending.trajectory]) {
     assert.equal(projection.status, 'unavailable', 'a full card hold withholds the monthly trajectory');
     assert.equal(projection.months?.length || 0, 0);
   }
@@ -101,11 +143,9 @@ function proveRoadAheadPaidCardMinimum() {
     ['unproved posted credit', unproved, unprovedClose, PAYMENT, MINIMUM],
   ]) {
     assert.equal(result.trajectory.status, 'ready');
-    const month = result.trajectory.months[0], packetMonth = result.packet.months[0];
+    const month = result.trajectory.months[0];
     assert.equal(month.cash.asOf, MONTH_END);
-    assert.equal(packetMonth.cash.asOf, MONTH_END);
     assert.equal(month.cash.amount, expected, name + ': Forecast cash closes to the hand walk');
-    assert.equal(packetMonth.cash.amount, expected, name + ': Road Ahead packet reprints the walk');
     assert.equal(result.trajectory.payPeriods[0].stage1.obligations.amount, remaining, name + ': period costs use the same remaining obligation');
     assert.equal(month.debt.debts.find(debt => debt.id === 'travelvisa').balance,
       CARD_BEFORE_PURCHASES + PURCHASES - cardCredit - remaining, name + ': debt applies only the remaining minimum');

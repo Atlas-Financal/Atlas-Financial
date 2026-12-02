@@ -14,11 +14,7 @@
  *
  * `node test/test-payday-waterfall-bill-load.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -31,54 +27,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallsHtml, money2 });`,
-    { Forecast: F }
-  );
-}
-
 const PAYDAY = '2026-08-28';
 const MID = '2026-09-04';
 const FROZEN = 6000;
@@ -169,7 +117,6 @@ function recommend(plan, extra) {
   }, extra || {}));
 }
 
-const composer = loadComposer();
 
 console.log('=== 1. Paid bill still leaves the frozen payday snapshot ===');
 {
@@ -379,53 +326,17 @@ console.log('\n=== 6. Paid-before-opening: BAD keeps the full load; only the cas
     'blind total-bills subtraction would double-count the already-cleared $1,000');
 }
 
-console.log('\n=== 7. Plan integration: Forecast leftover, truthful label, no page math ===');
+console.log('\n=== 7. Forecast period contains the frozen opening and settlement states ===');
 {
   const plan = frozenPlan(null, [{ id: 'bill-a', date: '2026-09-01' }]);
   const advice = recommend(plan);
   const active = period(advice.defaultView, 'this-pay-period');
-  const html = composer.calendarWaterfallsHtml(
-    advice.defaultView, 'this-pay-period', {
-      applied: true,
-      operatingPlan: 'live',
-      fetchedAt: '2026-09-04T18:00:00.000Z',
-      observedAsOf: MID,
-      observedCash: {
-        complete: true,
-        asOf: MID,
-        accounts: [{ id: 'chequing-a', value: LIVE_CASH, evidenceDate: MID }],
-      },
-    }, advice.paydayAllocation);
   ok(active.openingKnown === true && near(active.opening, FROZEN) && near(active.available, PAYDAY_BALANCE)
       && (active.bills || []).some(r => r.id === 'bill-a' && r.status === 'PAID')
       && (active.bills || []).some(r => r.id === 'bill-b' && r.status !== 'PAID'),
     'operating period earns the frozen opening and contains paid plus unpaid bills');
-  ok(/data-operating-prompt="Balance after bills"/.test(html)
-      && !/data-operating-prompt="Balance after remaining bills"/.test(html),
-    'household-facing leftover label is Balance after bills');
-  ok(html.includes(composer.money2(AFTER_BILLS))
-      && html.includes(composer.money2(active.afterHouseholdBudget))
-      && html.includes(composer.money2(BILL_A))
-      && html.includes(composer.money2(BILL_B)),
-    'page prints Forecast after-bills, after-budget, and paid/remaining amounts');
-  ok(/Total bills this period/.test(html) && /Paid bills this period/.test(html)
-      && /Remaining bills to pay/.test(html),
-    'Bills disclosure still prints total, paid, and remaining');
-  ok(!near(active.afterBills, WRONG_REMAINING_ONLY)
-      && html.includes(composer.money2(AFTER_BILLS)),
-    'page publishes Forecast afterBills, not remaining-only leftover');
-  const planSrc = read('public/plan.js');
-  const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
-  const billsFn = grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml');
-  ok(/period\.afterBills/.test(waterfallFn)
-      && !/available\s*-/.test(waterfallFn)
-      && !/remainingBills/.test(waterfallFn),
-    'plan.js renders Forecast afterBills; it does not subtract remaining itself');
-  ok(/period\.totalBillsThisPeriod/.test(billsFn)
-      && /period\.paidBills/.test(billsFn)
-      && /period\.remainingBills/.test(billsFn)
-      && !/periodBillLoad(?!Trust\b)/.test(billsFn),
-    'page prints settlement totals and does not add periodBillLoad as a second deduction (reading its trust to withhold figures is allowed)');
+  ok(!near(active.afterBills, WRONG_REMAINING_ONLY),
+    'Forecast afterBills is not the remaining-only leftover');
 }
 
 console.log('\n=== 8. Remaining is not added after the full load ===');

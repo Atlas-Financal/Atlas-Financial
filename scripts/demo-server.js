@@ -30,7 +30,7 @@ const ASSETS = [
   'forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
   'budget-surface.js', 'budget-card-movements.js', 'budget-sheet-motion.js', 'plan.js',
   'household-view.js', 'budget-polish.js', 'aurora.js', 'budget-river.js', 'budget-blend.js',
-  'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
+  'stack-boot.js', 'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
   'fonts.css', 'styles.css', 'household-view.css', 'nav-glass.css', 'budget-polish.css',
   'bill-detail.css', 'savings-inventory.css', 'running-build.css', 'budget-surface.css',
   'budget-blend.css', 'budget-gface.css', 'budget-sheet-motion.css', 'atlas-toolbar.css',

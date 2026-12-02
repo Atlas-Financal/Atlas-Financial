@@ -11,10 +11,8 @@
 // invented inputs (planned bills 1400 + 120 + 60 + 85; the paid amount), or
 // a comparison with the run where hydro is still unpaid, a path that never
 // reads an observed actual. No figure is checked against itself.
+const { createClassicBudgetPage, stripMarkup } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 const Fixture = require('./fixtures/budget-surface-data');
 const Live = require('../scripts/live-plan');
 const F = require('../public/forecast');
@@ -24,14 +22,8 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 const quiet = fn => { const e = console.error; console.error = () => {}; try { return fn(); } finally { console.error = e; } };
 const cents = n => Math.round(n * 100);
 
-const rendererFile = path.join(__dirname, 'test-atlas-077-malformed-amounts.js');
-const marker = 'const budgetPage = createBudgetPage();';
-const harness = fs.readFileSync(rendererFile, 'utf8');
-eq(harness.includes(marker), true, 'Budget VM harness marker present');
-const renderer = new Module(rendererFile, module); renderer.filename = rendererFile;
-renderer.paths = Module._nodeModulePaths(__dirname);
-renderer._compile(harness.split(marker)[0] + '\nmodule.exports = { createBudgetPage, strip };', rendererFile);
-const page = renderer.exports.createBudgetPage();
+const page = createClassicBudgetPage();
+eq(page.context.location.search, '?view=classic', 'exercise the Classic view that owns this disclosure');
 
 const PLANNED = { mortgage: 1400, hydro: 120, 'card-minimum': 60, internet: 85 };
 function run({ paid = null, hydroAmount, pending = false } = {}) {
@@ -47,7 +39,7 @@ function run({ paid = null, hydroAmount, pending = false } = {}) {
     currentPeriodActuals: data.liveOverlay.currentPeriodActuals, operatingPlan: data.liveOverlay.operatingPlan }).defaultView;
   const period = view.calendarPeriods[0];
   const hydro = period.bills.find(b => b.id === 'hydro');
-  const text = quiet(() => renderer.exports.strip(page.render(data)));
+  const text = quiet(() => stripMarkup(page.render(data)));
   return { data, view, period, hydro, text };
 }
 

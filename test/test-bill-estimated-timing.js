@@ -30,7 +30,7 @@ const sb = {
 };
 sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout, clearTimeout });
 vm.createContext(sb);
-for (const f of ['public/app.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js'])
+for (const f of ['public/app.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js'])
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sb, { filename: f });
 const page = name => vm.runInContext(name, sb);
 const Detail = require('../public/bill-detail');
