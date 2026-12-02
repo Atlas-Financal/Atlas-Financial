@@ -34,7 +34,7 @@ function grab(src, re, label) {
 }
 
 const appSrc = read('public/app.js');
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 
 const chip = vm.runInNewContext(
   [
@@ -319,7 +319,7 @@ console.log('\n=== 7. shared seam — boot reprints the helper; pages do not for
   ok(pageHits.length === 0,
     'page scripts do not patch freshness copy',
     pageHits.join(', ') || 'none');
-  ok(/App\.boot\(\{ periods: true/.test(read('public/plan.js')),
+  ok(/App\.boot\(\{ periods: true/.test(require('./lib/plan-source').withBoot(read('public/plan.js'))),
     'Budget still loads periods into the shared chip');
 }
 

@@ -432,7 +432,7 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   const paidBills = plain(capture(summary, /<span class="sc-f[^"]*">([\s\S]*?)<\/span>/, 'Bills head'));
   assert.equal(
     paidBills,
-    r.s.bills.paid === null ? shown(null) : shown(r.s.bills.paid) + ' / ' + shown(r.s.bills.other)
+    shown(r.s.bills.paid) + (r.s.bills.other === null ? '' : ' / ' + shown(r.s.bills.other))
   );
   // OD-052 (BUILD 7): the head is Σ Paid back / Σ target over the displayed lines with something to pay back, worked
   // here from those lines (a withheld figure withholds its side; a reversal is read from Forecast's published side).

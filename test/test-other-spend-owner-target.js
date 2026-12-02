@@ -420,7 +420,7 @@ function bootPlanPage(payload, periodsOverride) {
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   return { get };
@@ -434,7 +434,7 @@ const catRow = (html, label) => {
 
 console.log('\n=== 9. Budget breakdown shows the target-only Other spend row ===');
 (async () => {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const filterIdx = planSrc.indexOf('const cats = budget.categories.filter');
   const filterSrc = planSrc.slice(filterIdx, filterIdx + 220);
   ok(/c\.target\s*!=\s*null/.test(filterSrc) && /c\.planned\s*>\s*0/.test(filterSrc),
