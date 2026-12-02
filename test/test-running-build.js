@@ -30,18 +30,6 @@ async function browserProof(base, expected, suffix) {
       await context.request.post(base + '/login', { form: { password: PASSWORD } });
       const page = await context.newPage();
       page.on('pageerror', error => errors.push(error.message));
-      // The previous page (kept at ?view=classic until C1): the label sits centred below Current Balance.
-      await page.goto(base + '/?view=classic');
-      await page.locator('.budget-step-summary').first().waitFor();
-      const label = page.locator('.running-build');
-      assert.equal(await label.innerText(), expected);
-      const box = await label.boundingBox();
-      const balance = await page.locator('[data-live-current-balance]').boundingBox();
-      const align = await label.evaluate(el => getComputedStyle(el).textAlign);
-      assert.ok(box && balance && box.height > 0 && box.height < 40 && box.y >= balance.y + balance.height - 1, JSON.stringify({ box, balance }));
-      assert.equal(align, 'center');
-      assert.equal(await label.evaluate(el => getComputedStyle(el).fontSize), '12px');
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       // B7: the default Budget page is the Stack page; the label stays visible, centred, below it.
       await page.goto(base);
       await page.locator('#stack-root [data-stack-period]').first().waitFor();
@@ -63,7 +51,7 @@ async function browserProof(base, expected, suffix) {
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(external, [], 'no external requests or GitHub dependency');
-    console.log(`PASS full routed Budget build label ${suffix}: desktop 1440 / phone 390 / narrow 320, App.boot, synthetic financial JSON, centred below Current Balance (?view=classic) and below the Stack page (default), no overflow/errors/external requests`);
+    console.log(`PASS full routed Budget build label ${suffix}: desktop 1440 / phone 390 / narrow 320, App.boot, synthetic financial JSON, centred below the Stack page (default), no overflow/errors/external requests`);
   } finally { await browser.close(); }
 }
 

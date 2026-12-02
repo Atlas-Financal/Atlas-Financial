@@ -8,7 +8,7 @@
 // Failure it detects: no beacon, or more than one, per load (including after
 // a reload and after later re-renders); a beacon on a forced refresh's
 // reload counted twice; a body beyond the closed schema; the wrong page
-// enum for the Stack page (/) or the classic Budget page (?view=classic);
+// enum for the Stack page (/);
 // the wrong device class for a desktop or a phone context; a page error from
 // the timing code; the beacon going anywhere but the same origin.
 // Release decision: any failure blocks.
@@ -95,20 +95,6 @@ const until = async (predicate, label, ms = 20000) => {
       assert.equal(lines().length, before + 2);
       assert.deepEqual(s.errors, []);
       assert.deepEqual(s.external, []);
-      await s.context.close();
-    });
-
-    await check('the classic Budget page (?view=classic): one beacon, page budget', async () => {
-      const s = await open({ viewport: { width: 1440, height: 900 } });
-      await s.page.goto(base + '/?view=classic');
-      await s.page.locator('.budget-step-summary').first().waitFor();
-      await until(() => s.beacons.length >= 1, 'beacon');
-      await settle();
-      assert.equal(s.beacons.length, 1);
-      closedBody(s.beacons[0].body);
-      assert.equal(s.beacons[0].body.page, 'budget');
-      assert.ok(s.beacons[0].body.ms.compute > 0, 'Forecast compute was measured');
-      assert.deepEqual(s.errors, []);
       await s.context.close();
     });
 
