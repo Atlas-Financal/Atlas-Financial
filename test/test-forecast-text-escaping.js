@@ -20,9 +20,10 @@
 // page's discriminators clean.
 //
 // RETIRE OLD ATLAS step 1: the classic-page (?view=classic) renderPlan worlds and the two
-// classic helper checks this file used to drive were retired with the old page. The Stack
-// page is the live Budget page, and the static guard (test/test-page-renderer-escape-static.js)
-// still scans every live script until S7 deletes the classic files.
+// classic helper checks this file used to drive were retired early under Dale's direct order
+// (the classic code still ships until S6/S7). The Stack page is the live Budget page, and the
+// static guard (test/test-page-renderer-escape-static.js) still scans every live script until
+// S7 deletes the classic files.
 //
 // Invented data only.
 //

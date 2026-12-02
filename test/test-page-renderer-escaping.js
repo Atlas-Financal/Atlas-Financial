@@ -8,8 +8,9 @@
 // This suite used to drive invented hostile strings through the real renderBills,
 // renderSubscriptions and renderCredit page renderers; those pages were deleted on
 // 2026-11-16 (Dale's direction), so that behavioural half went with them. RETIRE OLD
-// ATLAS step 1 retired the classic `budgetWindowHeaderHtml` bounds check with the old
-// page. What guards the live renderers now: the static template guard
+// ATLAS step 1 retired the classic `budgetWindowHeaderHtml` bounds check early under
+// Dale's direct order (the classic code still ships until S6/S7). What guards the live
+// renderers now: the static template guard
 // (test/test-page-renderer-escape-static.js, over every script index.html loads), the
 // Stack behavioural proof (test/test-forecast-text-escaping.js), the browser twin
 // (test/browser-page-renderer-escaping.js, which pushes the hostile fixture through the
