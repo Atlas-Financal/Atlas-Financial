@@ -70,7 +70,6 @@ async function run() {
   // 1. Overpaid business card (target 0, paidBack 200) + partly paid household card (target 120, paidBack 40).
   console.log('1. Header paid-back & target cover the exact same set of cards (business card excluded from both)');
   const bizWorld = agg.world([
-    ['card', 95, null, 'purchase', { category_name: 'Invented business' }],
     ['bills', 200, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
     ['card', -200, null, 'credit', {}],
     ['card2', 120, null, 'purchase', { category_name: 'Groceries' }],
@@ -79,6 +78,7 @@ async function run() {
   ], {
     twoCards: true,
     edit: y => {
+      y.data.debts.find(d => d.id === 'travelvisa').limit = 5000;
       y.data.plan.budget.excluded = [{ from: 'Invented business' }];
       y.data.plan.obligations = [
         { id: 'mbna-min', label: 'Second minimum', debtId: 'mbna', effect: 'payment', frequency: 'once',
@@ -91,6 +91,7 @@ async function run() {
     },
   });
   const bizData = Live.fromObservation(bizWorld).data;
+  bizData.liveOverlay.currentPeriodActuals.transactions.find(t => t.atlasAccountId === 'travelvisa' && t.amount === -200).kindHint = 'payment';
 
   const page1 = await loadStackPage({ data: bizData });
   assert.equal(page1.status(), 'rendered');

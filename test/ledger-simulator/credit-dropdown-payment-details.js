@@ -8,15 +8,15 @@ const { date } = require('./household');
 const { observation } = require('./replay');
 
 // #1873. The invented ledger has one named card payment and its issuer receipt.
-async function read(day, payment) {
+async function read(day, payment, openingBalance = 400, minimum = 25) {
   const w = H.baseWorld(date(day));
   w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit',
-    collection: 'debts', label: 'Invented card', value: 400 - payment });
+    collection: 'debts', label: 'Invented card', value: openingBalance - payment });
   w.accounts.find(account => account.id === 'chequing-a').value -= payment;
   w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving',
-    balance: 400, pending: 0, secured: false, rate: 0, limit: 1000, statementCloseDay: 9 }];
+    balance: openingBalance, pending: 0, secured: false, rate: 0, limit: 1000, statementCloseDay: 9 }];
   w.obligations = [{ id: 'travel-minimum', label: 'Invented minimum', debtId: 'travelvisa',
-    effect: 'payment', frequency: 'once', date: date(4), amount: 25,
+    effect: 'payment', frequency: 'once', date: date(4), amount: minimum,
     payingAccount: 'chequing-a', confidence: 'confirmed' }];
   w.planPatch = plan => { plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', ...opening(date(0)) }; };
   for (let payday = 0; payday <= day; payday += 14) {
@@ -47,7 +47,10 @@ async function render(data, start) {
   const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const head = html.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/)[0];
   const row = html.match(/data-debt-id="travelvisa"[\s\S]*?<\/li>/)[0];
-  return { head: text(head), row: text(row) };
+  const card = page.blockHtml('credit').match(/data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/)[0];
+  const selected = page.context().recommendation.payPeriodViews.find(view => view.start === start);
+  return { head: text(head), row: text(row), paidGreen: card.includes('stack-credit-x is-good'),
+    coverage: selected.stackSummary.credit.totals.targetCovered.value };
 }
 
 async function proveCreditDropdownPaymentDetails() {
@@ -67,6 +70,55 @@ async function proveCreditDropdownPaymentDetails() {
   assert.match(uncertain.row, /Minimum \$25/);
   assert.match(uncertain.row, /Left \$0/);
   assert.doesNotMatch(uncertain.row, /≥/);
+
+  // #1837: one posted 80 debit and its receipt, zero charges, no linked
+  // balance endpoint. The 40 minimum is covered in both observations.
+  const over = await render(await read(5, 80, 1105, 40), date(0)); // 1025 on a 1000 limit
+  assert.match(over.row, /\$80 \/ \$40 Minimum \$40 ✓ Left \$0/);
+  assert.doesNotMatch(over.row, /≥/);
+  assert.deepEqual([over.paidGreen, over.coverage], [false, 'unknown']);
+  const under = await render(await read(5, 80, 980, 40), date(0)); // 900 on the same limit
+  assert.match(under.row, /\$80 \/ \$40 Minimum \$40 ✓ Left \$0/);
+  assert.deepEqual([under.paidGreen, under.coverage], [true, true]);
+
+  // At the limit, a zero floor after the same posted payment is still open.
+  const atLimit = await render(await read(5, 80, 1080, 0), date(0));
+  assert.match(atLimit.row, /Left \$0/);
+  assert.equal(atLimit.coverage, 'unknown');
+  await proveZeroFloorWithCoveredSibling();
+}
+
+async function proveZeroFloorWithCoveredSibling() {
+  const data = await read(5, 80, 980, 40);
+  data.debts.push({ id: 'cashback', label: 'Invented second card', structure: 'Revolving',
+    balance: 1000, limit: 1000, pending: 0, rate: 0 });
+  // No issuer activity is available for the second card. Compare a quiet payer
+  // ledger with the same ledger plus a named debit whose posting is unconfirmed.
+  for (const quiet of [true, false]) {
+    if (!quiet) data.liveOverlay.currentPeriodActuals.transactions.push({
+      id: 'second-debit', coverageRef: 'invented-second-debit', date: data.meta.asOf, amount: 7, currency: 'cad',
+      accountRole: 'household-cash', atlasAccountId: 'chequing-a', pending: false, savingsPostingEvidence: 'unknown',
+      cardPaymentIdentity: true, cardPaymentNoteDestination: 'cashback'
+    });
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const view = page.context().recommendation.payPeriodViews.find(period => period.role === 'active');
+    const { lines, totals } = view.stackSummary.credit;
+    const second = lines.find(line => line.id === 'cashback');
+    const first = lines.find(line => line.id === 'travelvisa');
+    assert.deepEqual([first.paidBack.amount, first.minimum.amount, first.minimumCovered.value, first.targetCovered.value],
+      [80, 40, true, true]);
+    assert.equal(second.target.amount, 0);
+    assert.ok(second.target.reasons.includes('over-limit-payments-unproven'));
+    assert.equal(second.paidBack.amount, quiet ? 0 : null);
+    assert.equal(totals.paidBack.amount, quiet ? 80 : null);
+    assert.equal(totals.targetCovered.value, quiet ? true : 'unknown');
+    const head = page.blockHtml('credit').match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
+    assert.equal(head.includes('stack-credit-x is-good'), quiet);
+    const secondRow = view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'cashback');
+    if (quiet) assert.equal(secondRow, undefined);
+    else assert.equal(secondRow.amount, null);
+  }
 }
 
 module.exports = { proveCreditDropdownPaymentDetails };

@@ -281,7 +281,9 @@ test('a payment against a zero-target card is excluded from both sides of the Cr
     assert.deepEqual([totals.paidBack.amount, totals.target.amount, totals.targetCovered.value],
       [0, target, false], 'the zero-target payment stays on its own row and out of the header');
     const head = page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
-    assert.equal(plain(head), '$0 / $' + target);
+    // A target Forecast cannot establish (new charges unavailable) and publishes as 0 is no known target: a dash, never "$0" (#1979).
+    // Header totals use the same open-target card set as the target (#2004/#2006), so the zero-target card's $19 stays out of the header.
+    assert.equal(plain(head), '$0 / ' + (target ? '$' + target : '—'));
     const barWidth = page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1];
     assert.equal(Number(barWidth), 0);
   }
