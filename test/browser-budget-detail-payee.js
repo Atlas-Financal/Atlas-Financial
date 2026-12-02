@@ -2,7 +2,7 @@
 
 // #1853: click through both Budget views and their Credit receipts on the same invented packet.
 const assert = require('node:assert/strict');
-const { openBudget, closeBrowser } = require('./acceptance/harness');
+const { openBudget, closeBrowser, baseWorld, lm, dataOf } = require('./acceptance/harness');
 const fixture = require('./fixtures/figures-inputs/stack-card-summary.json');
 
 async function check(view, data) {
@@ -54,6 +54,35 @@ async function checkShoppingDetail() {
   }
 }
 
+async function checkRefundDetail() {
+  const world = baseWorld();
+  const row = (date, amount, fields) => lm({ date, amount, category: 'Restaurants', ...fields });
+  world.transactions = [
+    lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+    row('2026-10-10', 60, { payee: 'Paper Kite Diner', notes: 'item: Blue ribbon' }),
+    row('2026-10-11', -25, { raw: { is_group_parent: true, payee: '', original_name: 'BANK REFUND' } }),
+    row('2026-10-12', -5, { raw: { is_group_parent: true, payee: '', original_name: '' } }),
+    row('2026-10-13', -8, { payee: 'Standalone refund' }),
+  ];
+  const { data, error } = dataOf(world);
+  assert.equal(error, null);
+  const { page, errors, close } = await openBudget(data, { view: 'stack' });
+  try {
+    await page.locator('[data-stack-card="budget"] > summary').click();
+    await page.locator('[data-stack-sheet="budget:restaurants"]:visible').click();
+    const sheet = page.locator('.stack-sheet');
+    assert.equal(await sheet.locator('.stack-sheet-big > span').innerText(), '$30');
+    const rows = sheet.locator('.stack-sheet-tx li:visible');
+    assert.deepEqual(await rows.evaluateAll(items => items.map(item =>
+      Array.from(item.children, cell => cell.textContent))), [
+      ['Oct 12', '', '−$5'], ['Oct 11', '', '−$25'], ['Oct 10', 'Paper Kite Diner', '$60'],
+    ]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+}
+
 async function main() {
   assert.equal(fixture.invented, true);
   const data = structuredClone(fixture.data);
@@ -69,6 +98,7 @@ async function main() {
   const stack = await check('stack', data);
   assert.deepEqual({ classic, stack }, { classic: expected, stack: expected });
   await checkShoppingDetail();
+  await checkRefundDetail();
   console.log('PASS Budget names, dates, amounts and Credit receipts in Classic and Stack');
 }
 

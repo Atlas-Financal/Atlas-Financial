@@ -191,9 +191,10 @@
 
   function budgetPayee(tx) {
     const payee = typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
+    // A linked refund shows its signed amount and only its published payee.
+    if (tx.amount < 0) return payee;
     const original = typeof tx.originalMerchant === 'string' ? tx.originalMerchant.trim() : '';
-    const description = typeof tx.bankDescription === 'string' ? tx.bankDescription.trim() : '';
-    return payee || original || (description ? 'Bank description: ' + description : '—');
+    return payee || original || '—';
   }
 
   function transactionList(recon, name) {

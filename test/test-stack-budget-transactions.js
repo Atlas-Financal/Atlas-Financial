@@ -88,7 +88,8 @@ console.log('1b. A Budget purchase uses its ledger payee or original bank text')
   const fallback = (fields) => rowsOf(sheet(one([{ date: '2031-03-05', amount: 18.75,
     displayedNote: 'Invented Item', ...fields }]), 'other-spending'))[0].name;
   ok(fallback({ displayedPayee: '  ', originalMerchant: '  ORIGINAL SHOP  ' }) === 'ORIGINAL SHOP', 'blank payee falls back to trimmed bank text');
-  ok(fallback({ amount: -18.75, bankDescription: 'BANK REFUND' }) === 'Bank description: BANK REFUND', 'a published refund description is labelled');
+  ok(fallback({ amount: -18.75, originalMerchant: 'BANK RAW', bankDescription: 'BANK REFUND' }) === '', 'a refund with no payee leaves the name empty');
+  ok(fallback({ amount: -18.75, displayedPayee: 'Invented Market', bankDescription: 'BANK REFUND' }) === 'Invented Market', 'a refund can show its published payee');
   ok(fallback({}) === '—', 'only a note: the purchase name is unknown');
 }
 
