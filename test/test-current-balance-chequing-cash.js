@@ -35,7 +35,7 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -151,8 +151,8 @@ function publishedCurrentBalance(plan, asOf) {
 }
 
 const composer = loadComposer();
-const livePlanSrc = read('scripts/live-plan.js');
-const planSrc = read('public/plan.js');
+const livePlanSrc = require('./lib/plan-source').withBoot(read('scripts/live-plan.js'));
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const { readForecastEngineSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastEngineSource());
 

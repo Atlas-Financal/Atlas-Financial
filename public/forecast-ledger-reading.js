@@ -267,8 +267,9 @@
       const description = descriptionOf(tx);
       // The same money qualification as a pending leg, the card publication's own.
       const cents = cardMoneyCents(tx);
-      if (!account || cents === null || cents <= 0 || !isFinite(at) || !description || fuel(tx)) continue;
-      posted.push({ id: String(tx.id), account: String(account), cents, at, date: tx.date, description });
+      if (!account || cents === null || cents <= 0 || !isFinite(at) || fuel(tx)) continue;
+      posted.push({ id: String(tx.id), account: String(account), cents, at, date: tx.date, description,
+        supersedes: typeof tx.supersedesPendingId === 'string' ? tx.supersedesPendingId : '' });
     }
     // Every candidate on both sides, before any pairing: a hold or a posted charge with more than one candidate is in
     // doubt, so neither is paired and both count. A hold already consumed by (A) is never a candidate.
@@ -276,13 +277,29 @@
     for (const hold of charges) {
       if (legs.has(hold.id) || fuel(hold.tx)) continue;
       const description = descriptionOf(hold.tx);
-      if (!description) continue;
+      // The observer's own resolved pair, carried because it redacts the held row's bank description: the held row
+      // names its posted row (supersededByPostedId) and that posted row names the held row back (supersedesPendingId).
+      // The packet carries no held description to compare, so the pair is honoured only when both pointers agree, one
+      // to one, and then only on the same account, the exactly equal amount and the window. Anything else (a pointer
+      // with no matching back pointer, a posted row claimed by two holds, a non-string pointer) pairs nothing, so
+      // the held row stays counted. When the held row does keep its description, that description decides alone.
+      const carried = !description && typeof hold.tx.supersededByPostedId === 'string' ? hold.tx.supersededByPostedId : '';
+      if (!description && !carried) continue;
       for (const post of posted) {
         const days = post.at - hold.at;
-        if (post.account !== hold.account || post.description !== description || post.cents !== hold.cents
-          || days < 0 || days > HOLD_CHARGE_WINDOW_DAYS) continue;
+        if (post.account !== hold.account || post.cents !== hold.cents || days < 0 || days > HOLD_CHARGE_WINDOW_DAYS) continue;
+        if (description ? post.description !== description : post.id !== carried || post.supersedes !== hold.id) continue;
         candidates.push({ hold, post });
       }
+    }
+    // A posted row named by more than one held row is in doubt: none of those holds pairs with it.
+    const claims = new Map();
+    for (const hold of charges) {
+      const named = hold.tx.supersededByPostedId;
+      if (typeof named === 'string' && named) claims.set(named, (claims.get(named) || 0) + 1);
+    }
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      if (!descriptionOf(candidates[i].hold.tx) && claims.get(candidates[i].post.id) > 1) candidates.splice(i, 1);
     }
     const holdCount = new Map(), postCount = new Map();
     for (const { hold, post } of candidates) {

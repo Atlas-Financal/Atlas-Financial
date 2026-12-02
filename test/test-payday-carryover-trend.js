@@ -133,7 +133,7 @@ function paydayOrder(html) {
 }
 
 const composer = loadComposer();
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const { readForecastSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 

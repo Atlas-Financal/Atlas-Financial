@@ -208,7 +208,7 @@ function budgetRow(period, id) {
 }
 
 const composer = loadComposer();
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 
 console.log('=== 1. two completed periods use the independent Seaspan grid ===');
 {
@@ -356,7 +356,7 @@ console.log('\n=== 5. timeline replaces legacy past picker; historical rows stay
   });
   ok(!/Previous pay period/.test(defaultHtml) && !/value="past:/.test(defaultHtml),
     'More views no longer duplicates completed-period navigation');
-  ok(/payPeriodTimelineHtml\([\s\S]*?advice/.test(read('public/plan.js')),
+  ok(/payPeriodTimelineHtml\([\s\S]*?advice/.test(require('./lib/plan-source').withBoot(read('public/plan.js'))),
     'the household surface routes Forecast payPeriodViews through the timeline');
   ok(!/data-payday-carryover/.test(defaultHtml),
     'current-period UI does not print payday carryover');
