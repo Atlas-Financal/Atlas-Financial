@@ -494,18 +494,22 @@ if (advice.operatingPlanUnavailable === true) {
 }
 
 /* ---- Planning trajectory: Forecast.baselineTrajectory — same opts as planning.js */
-// One fact, one home: the Budget page Month-lens options come from the shared
-// adapter (F.budgetTrajectoryInputs) at the recommended weekly figure, exactly as
-// the assistant packet reads them, so this records the published Road Ahead and
-// computes nothing of its own. Settlement evidence is not supplied (see
-// parityExclusions).
+// One fact, one home: Road Ahead is what the served page and the assistant publish.
+// Both build their recommendation from the shared adapter
+// (F.budgetRecommendInputs, which also applies the live operating-plan
+// withholding), then feed Month-lens options from F.budgetTrajectoryInputs at
+// that recommendation's weekly figure. The collector's own page-options subset
+// above is not that recommendation (it passes the overlay's operating plan
+// raw), so Road Ahead reads its weekly figure from the page's own advice, not
+// from `advice`. Settlement evidence is not supplied (see parityExclusions).
+const roadAdvice = F.recommend(plan, F.budgetAsOf(data), F.budgetRecommendInputs(data, { periods }));
 const trajectory = F.baselineTrajectory(plan, data.debts, F.budgetAsOf(data),
-  F.budgetTrajectoryInputs(data, advice, {
-    periods, weekly: advice.weekly, weeklyOverride: null, settlementEvidence: null,
+  F.budgetTrajectoryInputs(data, roadAdvice, {
+    periods, weekly: roadAdvice.weekly, weeklyOverride: null, settlementEvidence: null,
   }));
 // The assistant packet withholds Road Ahead while a card payment's source is
 // unconfirmed (applyCardEstimate); the published trajectory is then unavailable.
-const roadAheadWithheld = !!F.cardCoverageEstimateBasis(advice.cardPurchaseCoverage);
+const roadAheadWithheld = !!F.cardCoverageEstimateBasis(roadAdvice.cardPurchaseCoverage);
 put('planning.trajectory.status', roadAheadWithheld ? 'unavailable' : trajectory.status);
 if (!roadAheadWithheld && trajectory.status === 'ready') {
   if (trajectory.asOf) put('planning.trajectory.asOf', trajectory.asOf);
