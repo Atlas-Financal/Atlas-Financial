@@ -115,6 +115,17 @@
         && row.depositStatus === 'to-confirm' && row.actual == null);
       const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
       const surplus = stackSurplus(view, bills);
+      // #1980: a card purchase Forecast cannot match holds the whole operating
+      // answer. The page reaches this view only when no earlier reliable picture
+      // replaced it, so the surplus is withheld, never a figure that a pay-down
+      // card's new purchase could push above what the last good read supports.
+      // A lookback period is already closed: today's unmatched purchase cannot move it, so it keeps its figure.
+      if (result && result.cardCoverageUnavailable === true && view.role !== 'lookback') {
+        // The terms stay: the waterfall reads its independent deductions (Credit, bills) from them.
+        surplus.amount = null;
+        surplus.trust = 'unavailable';
+        surplus.reason = STACK_SURPLUS_CARD_HOLD;
+      }
       if (overduePayroll && surplus.terms) {
         // The waterfall also reads its independent deductions here. Keep
         // those terms, withhold the income term and the result.
@@ -535,6 +546,7 @@
     }
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
   }
+  const STACK_SURPLUS_CARD_HOLD = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;

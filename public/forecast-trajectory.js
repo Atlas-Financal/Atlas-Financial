@@ -1197,6 +1197,7 @@
       householdBudgetStatus: spendPublication.status,
     };
     const months = calendarMonthsIntersecting(horizon.start, horizon.end);
+    const monthEndAmount = value => value == null ? null : roundCent(value);
     const series = months.map(span => {
       const close = byDate.get(span.end) || null;
       const picture = baselineTrajectorySpanPicture(Object.assign({}, spanPictureInput, {
@@ -1224,19 +1225,17 @@
             debtPicture = {
               status: debtPictureStatus, ...staleCardBalanceNote,
               asOf: mark.date,
-              // Unknown is never $0: a null consumer total stays null, and
-              // trajectoryMonthHasPublishedDebt then excludes the month.
-              consumer: mark.consumer == null ? null : roundCent(mark.consumer),
-              secured: roundCent(mark.secured),
-              heloc: roundCent(mark.heloc),
-              headroom: mark.headroom == null ? null : roundCent(mark.headroom),
-              interestToDate: roundCent(mark.interestToDate),
+              consumer: monthEndAmount(mark.consumer),
+              secured: monthEndAmount(mark.secured),
+              heloc: monthEndAmount(mark.heloc),
+              headroom: monthEndAmount(mark.headroom),
+              interestToDate: monthEndAmount(mark.interestToDate),
               debts: (mark.debts || []).map(d => ({
                 id: d.id,
                 label: d.label,
-                balance: d.balance == null ? null : roundCent(d.balance),
-                paid: roundCent(d.paid),
-                interest: roundCent(d.interest),
+                balance: monthEndAmount(d.balance),
+                paid: monthEndAmount(d.paid),
+                interest: monthEndAmount(d.interest),
               })),
             };
           }

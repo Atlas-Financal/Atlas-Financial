@@ -310,7 +310,8 @@ function audit(F) {
   const r = { periods: 0, known: 0, withheld: 0, identity: 0, identityFail: 0, nullRule: 0, trustFail: 0, projectedFail: 0, heldOrBeyond: 0,
     split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
   for (const args of corpus) {
-    for (const v of F.recommend(...args(F)).payPeriodViews || []) {
+    const rec = F.recommend(...args(F));
+    for (const v of rec.payPeriodViews || []) {
       r.periods++;
       const s = surplusOf(v), b = billsOf(v);
       if (!b || (b.other === null) === finite(v.periodBillLoad)) r.splitNullRule++;
@@ -322,7 +323,8 @@ function audit(F) {
         if (sum !== cents(v.periodBillLoad) || b.trust !== (v.periodBillLoadTrust || 'calculated')
           || b.cardMinimums.some(c => !(c.amount > 0) || typeof c.debtId !== 'string')) r.splitFail++;
       }
-      const termsKnown = !unreceivedOverdueStackPayroll(v)
+      // #1980: an unmatched card purchase holds every non-lookback view, so no surplus is published beside it.
+      const termsKnown = !unreceivedOverdueStackPayroll(v) && (rec.cardCoverageUnavailable !== true || v.role === 'lookback')
         && finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
       const progress = v.budgetProgress;
       const needsCloseEvidence = v.timelineRole === 'past' && !v.capturedClose;

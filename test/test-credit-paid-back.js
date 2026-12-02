@@ -171,6 +171,11 @@ const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodView
     expected = { amount: null, terms: deductions, trust: 'unavailable', projected: prior.projected,
       reason: 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.' };
   }
+  // #1980: a card coverage hold publishes no surplus amount (its terms stay), whatever main published.
+  if (rec.cardCoverageUnavailable === true && prior && v.role !== 'lookback') {
+    if (!unreceivedOverdueStackPayroll(v)) expected = { ...prior, amount: null, trust: 'unavailable',
+      reason: 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.' };
+  }
   return JSON.stringify([v.balanceAfterDeductions, v.balanceAfterDeductionsTrust, v.predictedEndingBalanceTerms, v.stackSummary && v.stackSummary.surplus])
     === JSON.stringify([o.balanceAfterDeductions, o.balanceAfterDeductionsTrust, o.predictedEndingBalanceTerms, expected])
     && JSON.stringify(v.stackSummary && v.stackSummary.credit && v.stackSummary.credit.totals.deduction)

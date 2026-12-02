@@ -395,6 +395,8 @@ function waterfall(view, html, roundingDifference = 0) {
     assert.equal(value, Math.round(raw), key);
     return value;
   });
+  // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
+  if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
   assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
   const delta = surplus - subtract(printed);
@@ -524,6 +526,7 @@ function knownSubtotal(line, known) {
 function unreadFeed(line) {
   assert.deepEqual([line.spent.amount, line.spent.trust], [null, 'unavailable'], 'unread card spend stays unavailable');
 }
+const HELD_RESHUFFLE = new Set(['asTransfer', 'asPayment']);
 function generated(p) {
   // Independent economic events, in cents. The two card purchases remain two
   // events whether a provider sends a split parent, two children or a new ID.
@@ -549,7 +552,8 @@ function generated(p) {
     );
     assert.deepEqual(
       [cents(r.s.bills.paid), cents(r.view.budgetHold), cents(r.s.surplus.amount)],
-      [bill, hold, surplus],
+      // #1980: the unlinked twins hold the card coverage (they may be two purchases), so no surplus amount is published.
+      [bill, hold, name === 'twins' ? null : surplus],
       name
     );
     if (name === 'twins') {
@@ -560,7 +564,7 @@ function generated(p) {
         [l.spent.trust, l.paidBack.trust, l.target.trust, [...l.target.reasons], l.target.overLimitBy,
           l.stillToPayBack.trust, l.deduction.trust, l.targetCovered.trust, r.s.surplus.trust],
         ['calculated', 'calculated', 'estimated', ['over-limit-unknown'], null,
-          'estimated', 'estimated', 'estimated', 'estimated'],
+          'estimated', 'estimated', 'estimated', 'unavailable'],
         name + ' trust'
       );
     } else {
@@ -610,14 +614,16 @@ function generated(p) {
     assert.equal(cents(r.s.bills.paid), bill);
     assert.deepEqual(
       [l.spent.trust, l.target.trust, l.deduction.trust, r.s.surplus.trust],
-      ['unavailable', 'estimated', 'estimated', 'estimated']
+      // #1980: a debit that may be a card payment holds the card coverage: no surplus amount is published.
+      ['unavailable', 'estimated', 'estimated', HELD_RESHUFFLE.has(name) ? 'unavailable' : 'estimated']
     );
     assert.equal(l.stillToPayBack.trust, unpaidMinimum === null ? 'unavailable' : 'estimated', name + ' remainder trust');
     assert.equal(cents(r.view.budgetHold), hold);
     // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row, so the
     // Credit deduction is bounded by it under desk ruling (E): max(0, minimum - known charges), not the whole minimum.
     // A reshuffle that loses the counted charges themselves (as a transfer or payment) still deducts the minimum.
-    assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - purchases[0]) : 2500), name + ' surplus');
+    if (HELD_RESHUFFLE.has(name)) assert.equal(r.s.surplus.amount, null, name + ' surplus withheld');
+    else assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - purchases[0]) : 2500), name + ' surplus');
     surfaces(r);
   }
   for (const name of ['payerRecategorized', 'plainRecategorized']) {

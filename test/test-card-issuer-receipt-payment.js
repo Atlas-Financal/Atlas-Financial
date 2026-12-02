@@ -79,7 +79,7 @@ const charges = [purchase, interest];
 // #1723, the credit still stays unconfirmed and Spent withheld, but the known rows bound the deduction: the target is at
 // most 89.00 (80.00 + 9.00, the credit can only lower Spent) and 80.00 is counted, so 9.00, and Balance After Deductions
 // and Surplus read 1,000 - 25 - 150 - (9 - 25) = 841.00, estimated: the confirmed receipt's figures, with their caution.
-const withheldReading = (v, before = false) => {
+const withheldReading = (v, before = false, held = false) => {
   const l = lineOf(v);
   const [deduction, counted, bad] = before ? [2500, null, 82500] : [900, 8000, 84100];
   ok(l.spent.amount === null && l.spent.reasons.includes('card-credit-purpose-unconfirmed')
@@ -88,9 +88,11 @@ const withheldReading = (v, before = false) => {
     && cents(l.deduction.amount) === deduction && (counted === null ? l.deduction.alreadyCounted === null : cents(l.deduction.alreadyCounted) === counted)
     && l.deduction.trust === 'estimated'
     && cents(v.balanceAfterDeductions) === bad && v.balanceAfterDeductionsTrust === 'estimated'
-    && cents(v.stackSummary.surplus.amount) === bad && v.stackSummary.surplus.trust === 'estimated',
+    // #1980: a pending receipt holds the card coverage, so no Surplus is published beside Balance After Deductions.
+    && (!held ? cents(v.stackSummary.surplus.amount) === bad && v.stackSummary.surplus.trust === 'estimated'
+      : v.stackSummary.surplus.amount === null && v.stackSummary.surplus.trust === 'unavailable'),
   before ? 'main: Spent unavailable (credit unconfirmed), target the 25.00 minimum, deduction 25.00, Balance After Deductions and Surplus 825.00 estimated'
-    : 'withheld: Spent unavailable (credit unconfirmed), target the 25.00 minimum; the known rows bound the deduction at 9.00; Balance After Deductions and Surplus 841.00 estimated',
+    : 'withheld: Spent unavailable (credit unconfirmed), target the 25.00 minimum; the known rows bound the deduction at 9.00; Balance After Deductions and Surplus 841.00 estimated (Surplus unavailable when the card coverage is held)',
   JSON.stringify([l.spent, l.target, l.deduction, v.balanceAfterDeductions]));
 };
 
@@ -163,7 +165,7 @@ console.log('2. Payer-side control: the debit that funded the receipt and the re
 console.log('3. Pending and unknown stay withheld, exactly as before');
 {
   const pending = active(advise([...charges, receipt(105, { is_pending: true })]));
-  withheldReading(pending);
+  withheldReading(pending, false, true);
   const wrongText = active(advise([...charges, receipt(105, { original_name: 'PAYMENT THANK YOU' })]));
   withheldReading(wrongText);
   // A credit with the bank's other wording, whatever its sign, amount or category, is never inferred a payment.
