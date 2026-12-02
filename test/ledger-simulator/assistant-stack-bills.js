@@ -1,0 +1,71 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const Assistant = require('../../scripts/assistant-packet');
+const H = require('../acceptance/harness');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+function powerBill(pending) {
+  const world = H.baseWorld();
+  world.bills = [{ id: 'power', label: 'Invented power', amount: 90, frequency: 'monthly', day: 12,
+    confidence: 'confirmed', payee: 'Invented power',
+    rule: { lunchMoneyRecurringIds: ['777'], lunchMoneyItemNames: ['Invented power'] } }];
+  const pay = (date, amount, extra) => H.lm({ date, amount, category: 'Utilities',
+    account: 'chequing-a', payee: 'Invented power', ...extra });
+  world.transactions = [pay('2026-09-12', 90), pay('2026-10-12', 84, { pending, notes: 'bill paid: Invented power' })];
+  const { data, error } = H.dataOf(world);
+  assert.equal(error, null);
+  return data;
+}
+
+async function compare(data, expected, served) {
+  const action = Assistant.buildPacket({ data, periods: null, questionsMarkdown: '' }).forecast.currentPeriodAction;
+  // Neither expectation is selected from Forecast's bill partition.
+  assert.ok(Array.isArray(action.stackBills), 'the packet publishes a separate Stack Bills list');
+  assert.deepEqual(action.stackBills.map(row => [row.id + '@' + row.date, row.label, row.amount, row.stackBillPaid,
+    row.stackBillPaymentEvidence, row.paidCheck]), expected.map(([key, label, amount, paid, evidence, mark]) =>
+    [key, label, amount, paid, evidence, mark === 'Paid']));
+
+  let html;
+  if (served) {
+    const browser = await H.openBudget(data, { view: 'stack' });
+    try {
+      const card = browser.page.locator('[data-stack-card="bills"]');
+      await card.locator('summary').click();
+      assert.equal(await card.locator('ul').isVisible(), true);
+      html = await card.innerHTML();
+      assert.deepEqual(browser.errors, []);
+    } finally { await browser.close(); }
+  } else {
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    html = /data-stack-card="bills"[^>]*>([\s\S]*?)<\/details>/.exec(page.blockHtml('cards'))[1];
+  }
+  const rows = [...html.matchAll(/<li\b([^>]*)>([\s\S]*?)<\/li>/g)].map(([, attrs, body]) => [
+    /data-stack-sheet="bill:([^"]+)"/.exec(attrs)?.[1],
+    /class="sc-n">([^<]+)</.exec(body)?.[1],
+    /class="sc-a[^"]*"[^>]*>([^<]+)</.exec(body)?.[1],
+    /role="img" aria-label="([^"]+)"/.exec(body)?.[1] ?? null,
+  ]);
+  assert.deepEqual(rows, expected.map(([key, label, amount, , , mark]) => [key, label, '$' + amount.toLocaleString('en-CA'), mark]));
+  return action;
+}
+
+async function proveAssistantStackBills({ served = false } = {}) {
+  const { data } = require('../fixtures/figures-inputs/stack-card-summary.json');
+  const action = await compare(data, [
+    ['invented-2@2026-08-15', 'invented-3', 1400, false, 'pending', null],
+    ['hydro@2026-08-18', 'Hydro', 120, false, 'none', null],
+    ['internet@2026-08-24', 'Internet', 85, false, 'none', null],
+  ], served);
+  assert.equal(action.bills.find(row => row.id === 'invented-2').settlement, 'represented');
+  assert.ok(action.bills.some(row => row.id === 'card-minimum' && row.date === '2026-08-22'));
+  await compare(powerBill(false), [['power@2026-10-12', 'Invented power', 84, true, 'posted-verified', 'Paid']], served);
+  await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, true, 'pending-tied', 'Payment pending']], served);
+}
+
+module.exports = { proveAssistantStackBills };
+if (require.main === module) {
+  proveAssistantStackBills({ served: process.argv.includes('--served') }).finally(() => H.closeBrowser())
+    .catch(error => { console.error(error); process.exitCode = 1; });
+}

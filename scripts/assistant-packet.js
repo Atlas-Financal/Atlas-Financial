@@ -441,10 +441,6 @@ function projectCurrentPeriodBill(item) {
     planned: money(item.planned),
     remaining: money(item.remaining),
     actual: item.actual == null ? null : money(item.actual),
-    stackBillPaid: item.stackBillPaid ?? null,
-    stackBillPaymentEvidence: item.stackBillPaymentEvidence ?? null,
-    paidCheck: typeof item.stackBillPaid === 'boolean'
-      ? item.stackBillPaid && item.stackBillPaymentEvidence !== 'pending-tied' : null,
     settlement: closedPeriodBillSettlement(item.settlement),
     confidence: closedPeriodBillConfidence(item.confidence),
   };
@@ -454,18 +450,64 @@ function projectCurrentPeriodBill(item) {
   return row;
 }
 
-// The Bills card selects Forecast's "other" partition. Card minimums belong to Credit.
+// The packet carries at most CURRENT_PERIOD_BILLS_MAX rows of the pay period
+// it names (periodStart..periodEnd). Forecast's currentPeriodAction.bills is
+// expanded from the cash lookback origin, which can reach back across several
+// pay periods, so the rows are selected first and capped second: a long
+// lookback must not crowd the named period's own rows out of the list.
+// Selection is a projection of choices Forecast already made, not a rule of
+// the packet's own: a row dated inside the period is kept, whatever its kind;
+// a row dated before it is kept only when Forecast's current pay-period view
+// itself lists that occurrence (id@date) on this period (its carry of an
+// unproven earlier bill). Every other earlier row is lookback history the
+// page does not name on this period either. billsTotal counts the selected
+// rows and billsTruncated says the carried list is not all of them (capped,
+// or a row could not be projected), so Talk never reads a short list as the
+// whole pay period.
 const CURRENT_PERIOD_BILLS_MAX = 32;
+
 const billOccurrenceKey = item => (item.id || item.label || '') + '@' + item.date;
 
+function currentViewBillKeys(advice) {
+  const views = advice && Array.isArray(advice.payPeriodViews) ? advice.payPeriodViews : [];
+  const current = views.find(view => view && view.timelineRole === 'current');
+  const keys = new Set();
+  for (const row of (current && Array.isArray(current.bills) ? current.bills : [])) {
+    if (row && typeof row === 'object' && typeof row.date === 'string') keys.add(billOccurrenceKey(row));
+  }
+  return keys;
+}
+
 function selectCurrentPeriodBills(action, advice) {
-  const view = advice.payPeriodViews?.find(period => period.timelineRole === 'current');
-  if (!Array.isArray(view?.bills) || !Array.isArray(action.bills)) return null;
-  const details = new Map(action.bills.filter(Boolean).map(row => [billOccurrenceKey(row), row]));
+  const items = action.bills;
+  if (!Array.isArray(items)) return null;
+  const start = typeof action.periodStart === 'string' ? action.periodStart : null;
+  const end = typeof action.periodEnd === 'string' ? action.periodEnd : null;
+  // Without both bounds there is no named period to select; the list is
+  // published as Forecast gives it (capped), as before.
+  if (!start || !end) return items;
+  const listed = currentViewBillKeys(advice);
+  return items.filter(item => {
+    if (!item || typeof item !== 'object' || typeof item.date !== 'string') return false;
+    if (item.date > end) return false;
+    return item.date >= start || listed.has(billOccurrenceKey(item));
+  });
+}
+
+// The Stack Bills card has a different membership from the action's obligations.
+function projectStackBills(advice) {
+  const view = advice.payPeriodViews?.find(period => period?.timelineRole === 'current');
+  if (!Array.isArray(view?.bills)) return null;
   return view.bills.filter(row => row?.stackBillPart === 'other').map(row => ({
-    ...(details.get(billOccurrenceKey(row)) || row),
-    stackBillPaid: row.stackBillPaid,
-    stackBillPaymentEvidence: row.stackBillPaymentEvidence,
+    id: clipPacketText(row.id, 80),
+    label: clipPacketText(row.label || row.name, 120),
+    date: clipPacketText(row.date, 40),
+    amount: row.stackBillAmount ?? null,
+    amountTrust: row.stackBillAmountTrust ?? null,
+    stackBillPaid: row.stackBillPaid ?? null,
+    stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+    paidCheck: typeof row.stackBillPaid === 'boolean'
+      ? row.stackBillPaid && row.stackBillPaymentEvidence !== 'pending-tied' : null,
   }));
 }
 
@@ -1577,6 +1619,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
         noMovementToday: action.noMovementToday ?? null,
         currentShortfall: action.currentShortfall ?? null,
         ...currentPeriodBillsSection(action, advice),
+        stackBills: projectStackBills(advice),
       }
       : unavailable('current-period-action-unavailable'),
     paydayAllocation: projectPaydayAllocation(advice),
