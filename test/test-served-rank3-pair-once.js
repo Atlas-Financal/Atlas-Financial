@@ -98,6 +98,44 @@ const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001,
       card(95042, '2026-08-19', 41.10, false, { original_name: 'SYNTH OTHER 9', payee: 'Synthetic other shop' })]);
     check(other.cardRows.every(tx => tx.supersededByPostedId === undefined) && other.spent === base + 8220,
       'an equal posting under another bank description is a distinct purchase: both count');
+
+    console.log('5. A carried pointer is honoured only when the packet agrees with it (fail closed: the held row stays counted)');
+    const render = (source, mutate) => {
+      const data = structuredClone(source);
+      const rows = data.liveOverlay.currentPeriodActuals.transactions;
+      const cards = rows.filter(tx => tx.accountRole === 'revolving-credit');
+      const h = cards.find(tx => tx.pending), q = cards.find(tx => !tx.pending);
+      const extra = mutate(h, q, rows) || 0;
+      return groceriesSpent(pageText(data)) - base - extra;
+    };
+    // The reported repro: two different purchases (different bank descriptions); only the held row's pointer is set.
+    check(render(other.data, (h, q) => { h.supersededByPostedId = q.id; }) === 8220,
+      '5a. A pointer to an equal posting under another description (no back pointer) drops nothing: both count (+82.20)');
+    check(render(other.data, (h, q) => { h.supersededByPostedId = q.id; q.supersedesPendingId = 'tx-elsewhere'; }) === 8220,
+      '5b. A back pointer to a different held row does not agree: both count');
+    check(render(pair.data, (h, q) => { delete q.supersedesPendingId; }) === 8220,
+      '5c. The pointer without its back pointer pairs nothing');
+    check(render(pair.data, (h, q) => { delete h.supersededByPostedId; }) === 8220,
+      '5d. The back pointer without the pointer pairs nothing');
+    check(render(pair.data, (h, q) => { h.supersededByPostedId = [q.id, 'tx-other']; }) === 8220,
+      '5e. One held row naming two candidates (not one id) pairs nothing');
+    check(render(pair.data, (h, q) => { q.account = q.atlasAccountId = 'othercard'; }) === 8220,
+      '5f. Same description evidence but another account: both count');
+    check(render(pair.data, (h, q) => { q.amount = 41.2; }) === 8230,
+      '5g. An unequal amount: both count (41.10 + 41.20)');
+    check(render(pair.data, (h, q) => { h.date = '2026-08-14'; }) === 8220,
+      '5h. An equal amount posted more than 3 days after the hold: both count');
+    check(render(pair.data, (h, q) => { q.pending = true; q.savingsPostingEvidence = 'pending'; }) === 8220,
+      '5i. A pointer to a row that is itself still pending pairs nothing');
+    check(render(pair.data, (h, q) => { h.supersededByPostedId = 'tx-does-not-exist'; }) === 8220,
+      '5j. A pointer to a row that is not in the packet pairs nothing');
+    // One posted row may supersede only one held row: a second hold naming the same posted row puts both in doubt.
+    check(render(pair.data, (h, q, rows) => { rows.push({ ...structuredClone(h), id: 'tx-second-hold', coverageRef: 'pc-second' }); }) === 12330,
+      '5k. Two held rows naming one posted row: neither pairs, all three count (+123.30)');
+    check(render(other.data, (h, q) => { h.supersededByPostedId = q.id; q.supersedesPendingId = h.id; }) === 8220,
+      '5m. Both pointers set on two purchases whose held row still shows its own, different description: that description decides, both count');
+    check(render(pair.data, () => 0) === 4110, '5l. Control: the untouched pair still counts once');
+
     const empty = await serve([]);
     check(!empty.cardRows.some(tx => Object.hasOwn(tx, 'supersededByPostedId')), 'a day with no card rows serves no new field');
   } finally {

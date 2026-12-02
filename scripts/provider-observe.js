@@ -7494,10 +7494,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // The one hold/posted-final pairing Forecast already resolves (pendingHoldReleases, rank 3: the bank's identical
   // description, an exactly equal amount, one candidate each side) needs both bank descriptions, and the loop below
   // redacts the held row's. So the resolved pair crosses the boundary as the posted row's local id on the held row
-  // (supersededByPostedId): no description, no new matching. The page reader counts the pair once from it.
+  // (supersededByPostedId), with the held row's id back on the posted row (supersedesPendingId): no description, no new
+  // matching. The page reader counts the pair once only when both pointers agree.
   for (const pair of Forecast.pendingHoldReleases(classifyPacket).superseded) {
     const held = txs.find(tx => tx && tx.id === pair.pendingId);
-    if (held) held.supersededByPostedId = pair.postedId;
+    const posted = txs.find(tx => tx && tx.id === pair.postedId);
+    if (held && posted) { held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId; }
   }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
