@@ -57,7 +57,8 @@ const fmtExact = (v, signed = false) => {
   return sign + '$' + group(whole) + (cents === '00' ? '' : '.' + cents);
 };
 const equationSources = new Set(Object.values(W.LINE_SOURCES));
-const fmtCell = (source, v) => equationSources.has(source) ? fmtExact(v, source === W.LINE_SOURCES.surplus) : fmt(v);
+const fmtCell = (source, v) => equationSources.has(source) || source.startsWith('stackSummary.surplus.deductions.')
+  ? fmtExact(v, source === W.LINE_SOURCES.surplus) : fmt(v);
 const readPath = (obj, p) => p.split('.').reduce((n, k) => (n && typeof n === 'object' ? n[k] : undefined), obj);
 const unescape = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const cells = html => [...html.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?>([^<]*)<\/span>/g)]
@@ -369,9 +370,9 @@ console.log('11. A real Forecast recommendation whose operating plan is unavaila
   ok(periods === unavailable.payPeriodViews.length, 'every period of the unavailable recommendation prints only its published values (' + periods + ' periods)');
   // Mutation: print an unpublished amount as 0; the unavailable current period then shows money and the test above fails.
   const src = fs.readFileSync(FILE, 'utf8');
-  const from = ["return isAmount(value)\n      ?", "StackBlocks.money(value, { signed: sign, cents: true })"];
+  const from = ["return isAmount(value)\n      ?", "StackBlocks.money(value, { signed: sign, cents })"];
   ok(from.every(f => src.split(f).length === 2), 'the mutation targets appear once');
-  const mutated = src.replace(from[0], 'return true\n      ?').replace(from[1], 'StackBlocks.money(value || 0, { signed: sign, cents: true })');
+  const mutated = src.replace(from[0], 'return true\n      ?').replace(from[1], 'StackBlocks.money(value || 0, { signed: sign, cents })');
   const Module = require('node:module');
   const mm = new Module(FILE);
   mm.filename = FILE;
@@ -464,6 +465,20 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   const withheld = withItem();
   withheld.stackSummary.surplus = { amount: null, terms: null, trust: 'unavailable', projected: false, reason: 'withheld' };
   ok(!/savings-item/.test(W.html(ctxOf([withheld]), {})), 'a withheld Surplus (terms null) prints no savings-item row');
+  withheld.stackSummary.surplus.deductions = { credit: 0, savingsItemSpending: 200, savingsItemSpendingTrust: 'calculated' };
+  const independent = W.html(ctxOf([withheld]), {});
+  ok(/data-source="stackSummary\.surplus\.deductions\.savingsItemSpending">\$200</.test(independent)
+    && /data-source="stackSummary\.surplus\.deductions\.credit">\$0</.test(independent)
+    && sumsOnScreen(independent).surplus === null,
+  'an unavailable close keeps the independently published Savings item and Credit zero without a surplus');
+  // A last recorded snapshot prints no Savings items line even when a savings item is published beside it: the snapshot
+  // carries no formula and no term, and today's deduction never sits beside it.
+  const snapItem = withItem();
+  snapItem.stackSummary.surplus = { amount: 60, terms: null, trust: 'estimated', projected: false, basis: 'last-recorded-snapshot',
+    asOf: '2030-01-25', deductions: { credit: 0, savingsItemSpending: 200, savingsItemSpendingTrust: 'calculated' } };
+  const snapOut = W.html(ctxOf([snapItem]), {});
+  ok(!/savings-item|Savings items/.test(snapOut) && !/\$200/.test(snapOut) && /As of Jan 25/.test(snapOut),
+    'a snapshot period prints no Savings items line and no deduction amount, whatever deductions are published');
 
   // A real Forecast recommendation (invented harness world: $1,400 payroll, $400 Budget hold, a linked $200 savings item).
   {
@@ -484,15 +499,20 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === 200 && cur.stackSummary.surplus.amount === 800
       && s.total === 1400 && s.surplus === 800 && s.minus.includes(200) && reconciles(s),
     'on the real Forecast publication: the printed rows add up to the published +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
-    let checked = 0;
+    let checked = 0, withheld = 0;
     const broke = [];
     for (const v of rec.payPeriodViews) {
       const t = sumsOnScreen(render(v));
-      if (t.total === null || t.surplus === null) continue;
+      if (v.stackSummary.surplus.amount === null) {
+        withheld++;
+        if (t.surplus !== null) broke.push([v.start, t]);
+        continue;
+      }
       checked++;
       if (!reconciles(t)) broke.push([v.start, t]);
     }
-    ok(checked > 0 && broke.length === 0, `every period with a published total and surplus reconciles on screen (${checked} checked)`, JSON.stringify(broke));
+    ok(checked > 0 && withheld > 0 && broke.length === 0,
+      `published results reconcile (${checked}) and withheld results stay blank (${withheld})`, JSON.stringify(broke));
   }
 
   // Mutants: dropping the row fails the reconciliation; printing a zero term changes the zero-term markup; a wrong source fails.
