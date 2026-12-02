@@ -6,10 +6,10 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
-    BILLS_ACCOUNT_ID, CardPeriodMovement, billScheduleDisplayTrust, billsAccountReadingByPublication,
+    addDays, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
     financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
-    householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
+    householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
@@ -114,7 +114,16 @@
         && row.incomeRecognition === 'owner-policy-2026-09-11-seaspan-payday'
         && row.depositStatus === 'to-confirm' && row.actual == null);
       const stackIncomeView = overduePayroll ? { ...view, incomeTotal: null } : view;
-      const surplus = stackSurplus(view, bills);
+      const actual = paydayTransferSurplus(view, plan, asOf, opts);
+      if (actual) {
+        // A close is saved from these same published fields. Its projected formula
+        // cannot explain a posted transfer, even when the amounts happen to agree.
+        view.balanceAfterDeductions = view.afterHouseholdBudget = actual.amount;
+        view.balanceAfterDeductionsTrust = actual.trust;
+        view.paydayTransferDate = actual.asOf;
+        view.predictedEndingBalanceTerms = null;
+      }
+      const surplus = actual || stackSurplus(view, bills);
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
@@ -493,10 +502,17 @@
     const lines = displayCredit.lines;
     const lineIds = new Set(lines.map(line => String(line.id)));
     const rows = [];
+    // Rows shown only because the stack prints a dash for the card (see below): they sit outside the Credit term's cohort.
+    const dashOnly = new Set();
     for (const line of lines) {
       const still = line.stillToPayBack || { amount: null, trust: 'unavailable' };
       // Open targets with an unpublished remainder get a dash in the dropdown.
+      // A $0 target published only because new charges are unknown is a dash in the stack: its card keeps its row here, with
+      // the same unpublished remainder, never dropped as a quiet zero.
+      const unknownZeroTarget = line.target && line.target.amount === 0 && Array.isArray(line.target.reasons)
+        && line.target.reasons.includes('new-charges-unavailable');
       if (CardPeriodMovement.hasOpenCreditTarget(line)) rows.push({ debtId: line.id, amount: still.amount, trust: still.trust });
+      else if (unknownZeroTarget) { rows.push({ debtId: line.id, amount: still.amount, trust: still.trust }); dashOnly.add(String(line.id)); }
     }
     for (const card of (minimums || [])) if (!lineIds.has(String(card.debtId)) && stackCents(card.amount) > 0) {
       rows.push({ debtId: card.debtId, amount: card.amount, trust: bills.trust || 'calculated' });
@@ -506,17 +522,72 @@
     const worst = words => words.map(t => (Object.hasOwn(RANK, t) ? t : 'unavailable'))
       .reduce((w, t) => (RANK[t] > RANK[w] ? t : w), 'calculated');
     const trust = worst([(bills && bills.trust) || 'calculated', basis === 'targets' ? entry.trust || 'calculated' : 'calculated']);
-    const heldRow = rows.some(row => !isStackFigure(row.amount));
+    // The left figure covers the same cards as the Credit head (open targets): a dash-only row carries its own unknown amount.
+    const counted = rows.filter(row => !dashOnly.has(String(row.debtId)));
+    const heldRow = counted.some(row => !isStackFigure(row.amount));
     // Its trust follows the evidence: no more certain than its rows, the Credit term's own, or any shown line's target (a line
     // left out at a $0 target contributes that zero, so an estimated zero from unobserved charges stays estimated, on a
     // completed or saved view as on a current one).
-    const evidence = rows.map(row => row.trust).concat(trust, lines.map(line => (line.target && line.target.trust) || 'unavailable'));
+    const evidence = counted.map(row => row.trust).concat(trust, lines.map(line => (line.target && line.target.trust) || 'unavailable'));
     const stillToPayBack = heldRow ? { amount: null, trust: 'unavailable' }
-      : { amount: rows.reduce((sum, row) => sum + stackCents(row.amount), 0) / 100, trust: worst(evidence) };
+      : { amount: counted.reduce((sum, row) => sum + stackCents(row.amount), 0) / 100, trust: worst(evidence) };
     return { basis, rows, stillToPayBack, total: totalCents / 100, trust };
   }
   const STACK_SURPLUS_UNAVAILABLE = 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.';
+  // A completed period with no saved close publishes a closing surplus only when its own dates' actuals are complete and
+  // reconcile to the terms in cents; a scheduled amount or an unobserved zero cannot close it (#1704).
+  function historicalStackSurplusKnown(view, billCents) {
+    const progress = view.budgetProgress;
+    if (progress?.source !== 'Forecast.budgetPeriodProgress' || progress.start !== view.start || progress.end !== view.end) return false;
+    return [
+      [progress.income?.actual, stackCents(view.incomeTotal)],
+      [progress.bills?.actual, billCents],
+      [progress.household?.actual, stackCents(view.budgetHold)],
+    ].every(([actual, cents]) => actual?.completeness === 'complete'
+      && (actual.trust === 'calculated' || actual.trust === 'estimated')
+      && isStackFigure(actual.amount) && stackCents(actual.amount) === cents);
+  }
+  // A completed period with no saved close: its latest recorded baseline snapshot (Dale 2026-12-01, OD-045). A baseline
+  // record of that exact period whose Balance After Deductions is a figure tagged calculated, estimated or untagged; the
+  // latest by capture time wins. Shown dated and no stronger than estimated; never today's rebuild. Kept beside the view
+  // (never saved into the archive).
+  const periodRecordedSnapshotByPeriod = new WeakMap();
+  function recordPeriodSnapshot(view, records, baselineKinds) {
+    let snapshot = null;
+    for (const record of records) {
+      const pub = record.content.publication, amount = pub.balanceAfterDeductions, kept = pub.balanceAfterDeductionsTrust;
+      if (baselineKinds.includes(record.content.kind) && typeof amount === 'number' && Number.isFinite(amount)
+        && (kept == null || kept === 'calculated' || kept === 'estimated')
+        && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
+        snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt, asOf: financialDate(record.capturedAt) };
+      }
+    }
+    if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
+  }
   const STACK_SURPLUS_CARD_HOLD = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
+  function paydayTransferSurplus(view, plan, asOf, opts) {
+    if (!(view.timelineRole === 'past' || view.lookback === true)) return null;
+    const day = addDays(view.end, 1);
+    if (!day || day < '2026-09-01' || day > asOf) return null;
+    const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
+      terms: null, trust: 'calculated' });
+    const saved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
+      ? published(view.balanceAfterDeductions) : null;
+    // Only a later qualified observation can replace a sealed result, even if the
+    // original had no transfer. An older served record may have only its capture time.
+    const sealedAt = view.paydayTransferReadAt ?? (saved ? null : view.capturedClose?.capturedAt);
+    if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
+    const window = opts?.currentPeriodActuals?.transactionWindow;
+    if (!window || window.complete !== true || window.hasMore || window.truncated
+        || !(window.startDate <= day && day <= window.endDate)) return saved;
+    // Use the ledger's posted movement once. Its pairing already resolves card
+    // notes, directions, duplicate identities and conflicting counterparties.
+    const transfers = householdInternalMovements(plan, opts).filter(row => row.date === day
+      && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
+    if (!transfers.length) return saved;
+    const cents = transfers.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
+    return Number.isSafeInteger(cents) ? published(cents / 100) : null;
+  }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;
@@ -527,16 +598,31 @@
       && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
       && isStackFigure(view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
       && !!terms && view.operatingPlanUnavailable !== true;
+    const historical = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose;
+    const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;
+    // A completed period's latest recorded snapshot: dated, at most estimated, no formula (Dale 2026-12-01, OD-045).
+    const recorded = extra => ({ amount: snapshot ? snapshot.amount : null, terms: null,
+      trust: snapshot ? snapshot.trust : 'unavailable', projected,
+      ...(snapshot ? { basis: 'last-recorded-snapshot', asOf: snapshot.asOf, capturedAt: snapshot.capturedAt }
+        : { reason: STACK_SURPLUS_UNAVAILABLE }), ...extra });
     if (!known) {
-      return { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
+      return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
     }
     // Credit uses the same deduction as Balance After Deductions when the
     // period uses card targets (desk ruling (E)). Other periods use minimums.
     const own = periodCardCreditByPeriod.get(view);
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
-    const cents = stackCents(view.incomeTotal) - stackCents(other) - stackCents(view.budgetHold)
-      - stackCents(mortgage) - creditCents - stackCents(item);
+    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
+    if (historical && !historicalStackSurplusKnown(view, billCents)) {
+      // Unsupported rebuild: never today's plan as history (#1704), never blank when something was recorded. The
+      // separately supported deductions stay published for the waterfall's Credit and Savings lines.
+      return recorded({ deductions: {
+        credit: creditCents / 100,
+        ...(item > 0 ? { savingsItemSpending: roundCent(item), savingsItemSpendingTrust: view.balanceAfterDeductionsTrust || 'calculated' } : {}),
+      } });
+    }
+    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
       amount: (cents - stackCents(unexplained)) / 100,
       terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
@@ -793,6 +879,6 @@
 
   return {
     billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
-    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });

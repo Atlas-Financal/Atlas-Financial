@@ -144,3 +144,8 @@ test('Paid is unchanged by Decision 2', () => {
     assert.notEqual(r.commitmentCost.confirmedLinkedPaid?.status, 'estimated', 'Paid is never estimated by this change');
   }
 });
+
+test('the legacy schedule join is retired across all page scripts', () => {
+  const { neverRaw } = require('./lib/page-scripts');
+  assert.deepEqual(neverRaw(/budgetGoalScheduleStillToFund/), []);
+});

@@ -11,6 +11,7 @@
 // Only the fields Forecast reprints leave the archive.
 const SessionGate = require('./period-history-session-gate');
 const Forecast = require('../public/forecast');
+const { paydayCorrection } = require('./private-period-history');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const REFRESH_MS = 10 * 60 * 1000;
@@ -52,10 +53,30 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
       store = await open();
       const list = await store.read();
       const out = [];
+      const closes = new Map();
       for (const meta of list) {
+        if (meta?.kind === 'actual-correction') {
+          const correction = (await store.read({ revisionId: meta.revisionId }))?.content;
+          const close = correction && closes.get(correction.period.start);
+          if (close && close.content.period.end === correction.period.end && paydayCorrection(correction)) {
+            const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
+            close.content.publication = { ...close.content.publication, balanceAfterDeductions,
+              afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
+              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt };
+          }
+          continue;
+        }
         if (!meta || !['closing', 'original', 'first-observed', 'reconstructed', 'plan-amendment'].includes(meta.kind)) continue;
-        const row = served(await store.read({ revisionId: meta.revisionId }));
-        if (row) out.push(row);
+        const record = await store.read({ revisionId: meta.revisionId });
+        const row = served(record);
+        if (row) {
+          out.push(row);
+          if (row.content.kind === 'closing') {
+            closes.set(row.content.period.start, row);
+            if (record.content.provenance?.fetchedAt) row.content.publication = {
+              ...row.content.publication, paydayTransferReadAt: record.content.provenance.fetchedAt };
+          }
+        }
       }
       records = out; lastFailure = null;
       log(JSON.stringify({ type: 'period-history-read', outcome: 'read', records: out.length }));

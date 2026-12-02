@@ -1,1 +1,1 @@
-["Browser timing beacon in real Chromium (skips without Playwright): exactly one beacon per page load after the first render, for the Stack page and ?view=classic, desktop and phone device classes, one server line each, Forecast left unchanged",688]
+["Browser timing beacon in real Chromium (skips without Playwright): exactly one beacon per page load after the first render, for the Stack page, desktop and phone device classes, one server line each, Forecast left unchanged",688]
