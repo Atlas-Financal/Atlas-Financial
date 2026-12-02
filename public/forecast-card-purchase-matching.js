@@ -753,7 +753,12 @@
             let amount = effective.get(pair), toMinimum = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
-            for (const minimum of minimums) {
+            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, so a payment the
+            // reserve funded never meets a minimum assigned to the Bills account. The Credit line reads its own payer
+            // evidence; this ledger's coverage is what releases the Bills row, so such a payment stays out of it.
+            const reserveFunded = householdCashLocationId(pair.cash.tx) === DESIGNATED_RESERVE_ID
+              || pair.cash.tx.accountRole === 'household-reserve';
+            for (const minimum of reserveFunded ? [] : minimums) {
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
               if (minimum.carriedFrom && !confirmedNote) continue;
