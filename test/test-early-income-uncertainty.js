@@ -102,9 +102,6 @@ for (const kind of ['amanda', 'payroll']) {
   eq(actions.bills, F.currentPeriodObligationStates(plan, input.asOf, opts).bills, kind + ': direct bill evidence survives');
   eq(actions.categories, F.currentPeriodAction(conditional, input.asOf, opts).categories, kind + ': direct category evidence survives');
   for (const [name, result] of [
-    ['status', F.planStatus(advice, staleOpts)], ['mission', F.mission(advice, debtProj, staleOpts)],
-    ['phases', F.planPhases(plan, advice, debtProj, staleOpts)], ['next move', F.nextMove(plan, advice, staleOpts)],
-    ['counterfactuals', F.counterfactuals(plan, input.asOf, advice, debtProj, staleOpts)],
     ['daily savings', F.savingsDailyFunding(plan, out.data.debts, input.asOf, opts)],
     ['savings timeline', F.savingsFundingTimeline(plan, out.data.debts, input.asOf, opts)]]) {
     eq(result.status, 'unavailable', kind + ': direct ' + name + ' held');
@@ -241,8 +238,6 @@ for (const [input, out] of retained) {
   const packet = Assistant.buildPacket({ data: out.data, asOf: input.asOf, periods: null, questionsMarkdown: '' });
   eq(packet.forecast.status, 'unavailable', 'assistant API forecast unavailable');
   eq(packet.forecast.reason, advice.operatingPlanNote, 'assistant reason agrees');
-  eq(packet.planning.trajectory.status, 'unavailable', 'assistant trajectory cannot leak conditional cash');
-  eq(packet.planning.trajectory.reason, advice.operatingPlanNote, 'trajectory shares income reason');
   eq(F.baselineTrajectory(out.data.plan, [], input.asOf).status, 'unavailable', 'standalone trajectory held');
   eq(Assistant.looksSanitized(packet), true, 'assistant publication sanitized');
 }

@@ -1,0 +1,129 @@
+'use strict';
+
+// #2048: a purchase and refund the ledger already groups must count once,
+// consistently, however the provider returns the group. Lunch Money's group
+// parent row carries the net amount; when the provider ALSO returns the
+// child rows, the parent is suppressed (skipSplitParent) and the children
+// carry the group — so a grouped refund child must net against its category
+// exactly as the group-parent row does. Before the fix the refund child was
+// treated as unlinked (linkedCategoryRefund admitted only a refund row that
+// is itself a group parent), so the same group showed spent 40 with the
+// children present and 15 without them.
+//
+// The fix only READS the ledger's own grouping: the child's parentId names
+// a group parent present in the packet (the observer reads parentId from
+// Lunch Money's v1 parent_id / v2 group_parent_id). Atlas never pairs a
+// purchase and a refund itself: the controls below prove a standalone
+// refund, and a grouped refund whose parent row is absent from the packet,
+// still never net (rule 17).
+//
+// Real path throughout: acceptance harness world -> provider observation ->
+// live plan -> Forecast -> the rendered Stack category sheet. Invented
+// figures only.
+//
+//   node test/test-group-refund-counts-once.js
+const assert = require('node:assert/strict');
+const H = require('./acceptance/harness');
+const Live = require('../scripts/live-plan');
+const F = require('../public/forecast');
+const { loadStackPage } = require('./lib/budget-page-harness');
+
+let checks = 0;
+const eq = (actual, expected, why) => { assert.deepEqual(actual, expected, why); checks++; };
+
+async function run(parentAmount, kids, { includeChildren, includeParent = true }) {
+  const w = H.baseWorld('2026-10-14');
+  w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
+  H.productionOpening(w);
+  const row = (id, amount) => ({ ...H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }), group_parent_id: 7001 });
+  const childRows = kids.map(([id, amt]) => row(id, amt));
+  const parent = { ...H.lm({ id: 7001, date: '2026-10-11', amount: parentAmount, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }),
+    is_group_parent: true, plaid_account_id: null, manual_account_id: null,
+    children: childRows.map(k => ({ id: k.id, plaid_account_id: childRows[0].plaid_account_id, manual_account_id: null, group_parent_id: 7001 })) };
+  const payload = H.rawPayload(w);
+  if (includeParent) payload.transactions.push(parent);
+  if (includeChildren) payload.transactions.push(...childRows);
+  const out = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload, accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
+  if (out.error) throw out.error;
+  const advice = F.recommend(out.data.plan, F.budgetAsOf(out.data), F.budgetRecommendInputs(out.data, {}));
+  const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
+  const rowOut = view.householdBudget.find(r => r.id === 'groceries');
+  const page = await loadStackPage({ data: out.data });
+  const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries');
+  return {
+    coverage: out.data.liveOverlay.currentPeriodActuals.transactionCoverage,
+    spent: rowOut.spent,
+    purchases: rowOut.recon.map(r => r.amount),
+    matches: rowOut.reconMatchesSpent,
+    sheet: (sheet.match(/stack-sheet-big[\s\S]*?<span[^>]*>([^<]*)/) || [])[1],
+    unlinkedTotal: view.unlinkedRefunds ? view.unlinkedRefunds.total : null,
+  };
+}
+
+async function plainRun(rows) {
+  const w = H.baseWorld('2026-10-14');
+  w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
+  H.productionOpening(w);
+  const payload = H.rawPayload(w);
+  payload.transactions.push(...rows);
+  const out = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload, accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
+  if (out.error) throw out.error;
+  const advice = F.recommend(out.data.plan, F.budgetAsOf(out.data), F.budgetRecommendInputs(out.data, {}));
+  const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
+  const rowOut = view.householdBudget.find(r => r.id === 'groceries');
+  return { spent: rowOut.spent, purchases: rowOut.recon.map(r => r.amount),
+    unlinkedTotal: view.unlinkedRefunds ? view.unlinkedRefunds.total : null };
+}
+
+(async () => {
+  // 1. The group returned as its parent alone: net 15.
+  const parentOnly = await run(15, [[7002, 40], [7003, -25]], { includeChildren: false });
+  eq(parentOnly.coverage, 'complete', 'parent-only coverage complete');
+  eq(parentOnly.spent, 15, 'parent-only spent is the group net 15');
+  eq(parentOnly.purchases, [15], 'parent-only list is the parent row');
+  eq(parentOnly.sheet, '$15', 'parent-only sheet headline is $15');
+
+  // 2. The same group with its child rows also returned: identical figures.
+  const withChildren = await run(15, [[7002, 40], [7003, -25]], { includeChildren: true });
+  eq(withChildren.coverage, 'complete', 'with-children coverage complete');
+  eq(withChildren.spent, 15, 'with-children spent is still the group net 15, not 40');
+  eq(withChildren.purchases, [40, -25], 'the purchase list shows the purchase and the grouped refund');
+  eq(withChildren.matches, true, 'the list reconciles to the total it prints');
+  eq(withChildren.sheet, '$15', 'with-children sheet headline agrees: $15');
+  eq(withChildren.unlinkedTotal, null, 'the grouped refund is not also listed as unlinked');
+
+  // 3. Child amounts edited inside the group (50 / -25, parent net 25):
+  //    the total follows the children, matching the updated parent shape.
+  const edited = await run(25, [[7002, 50], [7003, -25]], { includeChildren: true });
+  eq(edited.spent, 25, 'edited children: spent 25');
+  eq(edited.purchases, [50, -25], 'edited children: list 50 and -25');
+  eq(edited.sheet, '$25', 'edited children: sheet $25');
+
+  // 4. A child added to the group (40 + 10 / -25, parent net 25).
+  const extra = await run(25, [[7002, 40], [7003, -25], [7004, 10]], { includeChildren: true });
+  eq(extra.spent, 25, 'extra child: spent 25');
+  eq(extra.purchases, [40, -25, 10], 'extra child: all three children listed');
+  eq(extra.sheet, '$25', 'extra child: sheet $25');
+
+  // 5. A net-negative group (40 / -50, parent net -10) nets signed.
+  const negative = await run(-10, [[7002, 40], [7003, -50]], { includeChildren: true });
+  eq(negative.spent, -10, 'net-negative group: spent -10');
+  eq(negative.purchases, [40, -50], 'net-negative group: list 40 and -50');
+
+  // 6. Control (rule 17): a standalone purchase and refund the ledger did
+  //    NOT group never net; the refund is listed as unlinked.
+  const plain = (id, amount) => H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' });
+  const standalone = await plainRun([plain(7002, 40), plain(7003, -25)]);
+  eq(standalone.spent, 40, 'standalone refund does not net: spent stays 40');
+  eq(standalone.purchases, [40], 'standalone refund stays out of the category list');
+  eq(standalone.unlinkedTotal, 25, 'standalone refund is listed under Refunds not linked');
+
+  // 7. Control: grouped children whose group parent row is absent from the
+  //    packet stay unlinked — the fix follows only a link the packet proves.
+  const kid = (id, amount) => ({ ...plain(id, amount), group_parent_id: 7001 });
+  const dangling = await run(15, [[7002, 40], [7003, -25]], { includeChildren: true, includeParent: false });
+  eq(dangling.spent, 40, 'parent absent: refund does not net');
+  eq(dangling.unlinkedTotal, 25, 'parent absent: refund listed as unlinked');
+
+  console.log(`test-group-refund-counts-once: ${checks} checks passed`);
+})().catch(e => { console.error(e.stack); process.exitCode = 1; });

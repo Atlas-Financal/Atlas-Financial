@@ -49,7 +49,7 @@ sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTime
 vm.createContext(sb);
 // The page's own script order (public/index.html), up to plan.js.
 for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
-  'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js'])
+  'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js', 'stack-boot.js'])
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
 const page = name => vm.runInContext(name, sb);
 const F = sb.Forecast;

@@ -105,7 +105,7 @@ function createBudgetPage() {
   vm.runInContext(read('public/app.js'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
   for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js']) {
+    'budget-surface.js', 'plan.js', 'stack-boot.js']) {
     vm.runInContext(read(path.join('public', f)), context);
   }
   vm.runInContext('forecastChart = () => {}; renderCalendar = () => {};', context);

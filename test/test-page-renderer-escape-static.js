@@ -25,7 +25,7 @@ const path = require('node:path');
 const root = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
 
 // The renderers index.html loads (the legacy pages that shared the helper were deleted 2026-11-16).
-const COVERED = ['app', 'plan', 'balance-history', 'bill-detail', 'budget-blend', 'budget-card-movements',
+const COVERED = ['app', 'plan', 'stack-boot', 'balance-history', 'bill-detail', 'budget-blend', 'budget-card-movements',
   'budget-polish', 'budget-river', 'budget-sheet-motion', 'budget-surface', 'forecast-card-period',
   'forecast-chequing', 'household-view', 'savings-inventory', 'aurora',
   // The Stack page (the default Budget page since B7): the shell, its four blocks. Every stack-*.js index.html loads must be
@@ -41,10 +41,11 @@ const DELIBERATE_MARKUP = {
     'state.label': 3, // fulfillment evidence, category status and goal state
     'entry.amount': 1, // budgetDailyNeededHtml
     'item.label': 1, // pay-period wheel items: escaped where each label is built
-    'stillToFund.html': 1, 'summary?.appendix': 1, 'options.attrs': 1,
+    'stillToFund.html': 1, 'summary?.appendix': 1,
     'MAJOR_VERDICT[p.verdict](p)': 1, // fixed verdict wording; it escapes p.label itself
     'verdict.text(s, needed)': 1, // FUND_VERDICT: fixed wording around money() output
   },
+  'stack-boot': { 'options.attrs': 1 }, // the payday panel's disclosure block, moved unchanged from plan.js
   'savings-inventory': { 'members.html': 1 },
   // The sheet's open(): item.html is built by find() in this file from its own escaping builders (billHtml, budgetHtml,
   // cardHtml; the Credit line's sheetHtml in stack-credit.js escapes through the sheet's esc); proven end to end by the

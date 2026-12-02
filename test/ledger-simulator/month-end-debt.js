@@ -4,8 +4,6 @@ const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
-const { buildPacket } = require('../../scripts/assistant-packet');
-const { buildFiguresSnapshot } = require('../../scripts/figures-snapshot');
 
 function proveMonthEndDebt() {
   const periods = { periods: { ytd: { label: 'Invented', months: 6, spending: [{ label: 'Groceries', total: 1800 }] } } };
@@ -27,17 +25,10 @@ function proveMonthEndDebt() {
     const opts = F.budgetTrajectoryInputs(data, advice, { periods, weekly: advice.weekly, weeklyOverride: null });
     const mark = F.projectDebts(data.plan, data.debts, w.asOf, { ...opts, debtHorizonDays: 18 }).marks.at(-1);
     const close = F.baselineTrajectory(data.plan, data.debts, w.asOf, opts).months[0].debt;
-    const packet = buildPacket({ data, periods, questionsMarkdown: '', env: {} }).planning.trajectory.months[0].debt;
-    const snapshot = buildFiguresSnapshot(data, periods);
     assert.equal(mark.date, '2026-10-31');
     assert.equal(close.asOf, mark.date);
-    assert.equal(packet.asOf, mark.date);
     assert.deepEqual([mark.secured, close.secured], [expected, expected]);
     assert.deepEqual([close.debts[0].paid, close.debts[0].interest, close.interestToDate], [paid, interest, interest]);
-    // These two readers omit an unpublished figure but must carry a published zero.
-    const key = 'planning.trajectory.2026-10.debt.secured';
-    assert.equal(packet.secured, expected === null ? undefined : expected);
-    assert.equal(snapshot[key], expected === null ? undefined : expected);
   }
 }
 

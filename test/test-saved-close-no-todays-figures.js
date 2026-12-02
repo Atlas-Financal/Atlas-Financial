@@ -95,7 +95,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
 const render = period => { context.p = period; return vm.runInContext('historicalPeriodHtml(p)', context); };
 const savedHtml = render(past), plainHtml = render(plain);
 ok(/data-historical-period/.test(savedHtml) && !/Not confirmed paid/.test(savedHtml) && !/data-unconfirmed-bills/.test(savedHtml),

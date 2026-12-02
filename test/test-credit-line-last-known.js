@@ -112,8 +112,12 @@ function membersAgree(r, label) {
     const row = b.rows.find(x => x.debtId === l.id);
     ok(row && row.amount === l.stillToPayBack.amount && row.trust === l.stillToPayBack.trust, `${label}: ${l.id}'s row is its shown Still to pay back`);
   }
-  const held = b.rows.some(x => x.amount === null);
-  ok(held ? b.stillToPayBack.amount === null : cents(b.stillToPayBack.amount) === b.rows.reduce((s, x) => s + cents(x.amount), 0),
+  // A card the stack prints a dash for (a $0 target only because charges are unknown) keeps a dash row beside the open rows; the
+  // left figure covers the open cards, as the head does.
+  const counted = b.rows.filter(x => open.some(l => l.id === x.debtId));
+  for (const x of b.rows) if (!counted.includes(x)) ok(x.amount === null, `${label}: ${x.debtId}'s dash row is unpublished, never $0`);
+  const held = counted.some(x => x.amount === null);
+  ok(held ? b.stillToPayBack.amount === null : cents(b.stillToPayBack.amount) === counted.reduce((s, x) => s + cents(x.amount), 0),
     `${label}: the Credit line's left figure is the sum of the rows shown`, JSON.stringify([b.stillToPayBack, b.rows]));
   const sum = (ls, key) => (ls.some(l => l[key].amount === null) ? null : ls.reduce((s, l) => s + cents(l[key].amount), 0) / 100);
   ok(r.s.credit.totals.target.amount === sum(r.s.credit.lines, 'target')
@@ -153,9 +157,11 @@ function membersAgree(r, label) {
     && /data-debt-id="travelvisa"[\s\S]*?stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$92</.test(wf),
     'the page\'s Credit line shows $25 paid and the Travel row shows $92 left');
 
-  console.log('2. Cold: never known, so withheld');
-  ok(cold.line.stillToPayBack.amount === null && cold.s.creditBreakdown.stillToPayBack.amount === null
-    && cold.s.creditBreakdown.stillToPayBack.trust === 'unavailable', 'the row and the Credit line are withheld, never $0');
+  console.log('2. Cold: never known, so new charges and coverage are withheld');
+  ok(cold.line.spent.amount === null && cold.line.target.newCharges === null
+    && cold.line.targetCovered.value === 'unknown' && cold.line.targetCovered.trust === 'unavailable'
+    && cold.line.stillToPayBack.amount === 0 && cold.s.creditBreakdown.stillToPayBack.amount === 0,
+    'with an exact minimum payment and no warm reading, new charges and coverage stay withheld while the exact remainder is $0');
   membersAgree(cold, 'cold');
 
   console.log('3. Genuinely newer evidence wins');
@@ -256,8 +262,8 @@ function membersAgree(r, label) {
   const ownLines = fsrc.replace('    const lines = displayCredit.lines;\n', '    const lines = entry.credit.lines;\n');
   const F2 = engine(file => (file === publicationPath ? ownLines : read2(file)));
   const m = read(thinCase.data, F2);
-  ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === null,
-    'MUTANT: the Credit line goes to a dash while the Travel line still shows 92, which section 1 rejects');
+  ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === 0,
+    'MUTANT: the Credit line drops to $0 while the Travel line still shows 92, which section 1 rejects');
 
   console.log('8. Mutants: each restores the payer-gap dash');
   const noSwap = fsrc.replace('    if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);', '    if (line.spent.amount !== null) return false;');
@@ -351,9 +357,9 @@ function membersAgree(r, label) {
   const qRec = engine(read2).recommend(qd.plan, quiet.asOf, { debts: qd.debts, currentPeriodActuals: qd.liveOverlay.currentPeriodActuals });
   const qv = qRec.payPeriodViews.find(v => v.start === '2026-09-18');
   const qb = qv.stackSummary.creditBreakdown;
-  ok(qv.role === 'lookback' && qb.basis === 'minimums' && qb.rows.length === 0
+  ok(qv.role === 'lookback' && qb.basis === 'minimums' && qb.rows.every(r => r.amount === null)
     && qv.stackSummary.credit.lines.some(l => l.target.amount === 0 && l.target.trust === 'estimated'),
-    'control: a completed view with no row and estimated zero targets', JSON.stringify(qv.stackSummary.credit.lines.map(l => [l.id, l.target.amount, l.target.trust])));
+    'control: a completed view with no known remainder (a dash row per unknown-target card) and estimated zero targets', JSON.stringify(qv.stackSummary.credit.lines.map(l => [l.id, l.target.amount, l.target.trust])));
   ok(qb.stillToPayBack.amount === 0 && qb.stillToPayBack.trust === 'estimated', 'its Credit line zero is estimated, never calculated', JSON.stringify(qb.stillToPayBack));
 
   console.log('10. Mutants for the review blockers');
@@ -382,8 +388,8 @@ function membersAgree(r, label) {
   ok(noContradiction !== fsNow && !revReal.line.activityObservedAt && revMut.line.activityObservedAt
     && revMut.s.credit.totals.paidBack.amount === null && revMut.line.paidBack.amount === 25,
     'MUTANT: without the contradiction check a thin feed with an unassigned reversal shows the held 25 under a withheld head (the reviewed defect)');
-  const noTrust = fsNow.replace("rows.map(row => row.trust).concat(trust, lines.map(line => (line.target && line.target.trust) || 'unavailable'))",
-    'rows.map(row => row.trust).concat(trust)');
+  const noTrust = fsNow.replace("counted.map(row => row.trust).concat(trust, lines.map(line => (line.target && line.target.trust) || 'unavailable'))",
+    'counted.map(row => row.trust).concat(trust)');
   const qMut = engine(file => (file === publicationPath ? noTrust : read2(file))).recommend(qd.plan, quiet.asOf,
     { debts: qd.debts, currentPeriodActuals: qd.liveOverlay.currentPeriodActuals }).payPeriodViews.find(v => v.start === '2026-09-18');
   ok(noTrust !== fsNow && qMut.stackSummary.creditBreakdown.stillToPayBack.trust === 'calculated',
