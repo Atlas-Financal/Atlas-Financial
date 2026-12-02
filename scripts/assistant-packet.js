@@ -1665,7 +1665,8 @@ function currentStackBudgetCategories(advice, action) {
     const detail = details.get(row.id);
     return {
       id: row.id, label: row.label, class: detail?.class || null,
-      planned: money(row.planned), posted: money(detail?.posted), pending: money(detail?.pending),
+      planned: money(row.planned), spent: money(row.spent),
+      posted: money(detail?.posted), pending: money(detail?.pending),
       remaining: money(row.remaining),
       ...(row.plannedTrust === 'estimated' || (!row.plannedTrust && row.trust === 'estimated')
         ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
