@@ -34,6 +34,7 @@ html.stack-view .sc-card[open] .sc-bar{height:12px;margin-top:14px}
 html.stack-view .sc-list{list-style:none;margin:14px 0 0;padding:0}
 html.stack-view .sc-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;min-height:54px;
 padding:8px 0;border-top:1.5px solid var(--sc-line)}
+html.stack-view .sc-savings .sc-paid{color:#075d35}
 html.stack-view .sc-n{font-size:17px;font-weight:600;display:block}
 html.stack-view .sc-a{font-size:18px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 html.stack-view .sc-a i{font-style:normal;font-weight:500;opacity:.68}

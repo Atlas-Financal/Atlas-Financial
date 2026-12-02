@@ -215,8 +215,16 @@ function hasBrowser() {
       const keys = await p.periods();
       ok(keys[0] === '2026-06-05', 'the page timeline starts at the saved period: ' + keys.slice(0, 2).join(' '));
       await p.selectPeriod('2026-06-05');
-      ok(/Jun 5s*[–-]s*18/.test(await p.stackText()), 'selecting it shows its range');
-      ok(await p.page.evaluate(() => !!document.querySelector('[data-budget-captured-close]')), 'and reads as a saved close');
+      ok(/Jun\s+5\s*[–-]\s*18/.test(await p.stackText()), 'selecting it shows its range');
+      const saved = await p.page.evaluate(() => {
+        const ctx = window.StackBlocks.context();
+        const view = ctx.recommendation.payPeriodViews.find(item => item.start === ctx.selectedPeriodKey);
+        return { start: view?.start, savedOnly: view?.capturedClose?.savedOnly };
+      });
+      ok(saved.start === '2026-06-05' && saved.savedOnly === true, 'the selected Stack period is the saved close');
+      ok(oldClose.content.publication.incomeTotal === 200, 'the invented close independently stores its income');
+      const income = p.page.locator('#stack-root [data-source="stackSummary.income.total.amount"]');
+      ok(await income.innerText() === '$200', 'the Stack waterfall prints the saved close income, not the current period');
     } finally { await p.close(); await H.closeBrowser(); H.resetCaptures(); }
   }
   console.log(`All ${checks} saved-close timeline checks passed`);
