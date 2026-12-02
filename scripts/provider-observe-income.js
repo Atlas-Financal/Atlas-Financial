@@ -47,9 +47,9 @@ function businessDaysApart(left, right) {
 // incumbent classifier then leaves two credits for one occurrence unresolved,
 // and representedEventHitGroups leaves every occurrence a shared credit
 // qualifies for To confirm, before any occurrence is classified.
-function nearPaydaySalaryHits(input, rules) {
+function nearPaydaySalaryHits(input, rules, sourceOnly = false) {
   const hits = [];
-  for (const { tx, amount, rule, mapping } of nearPaydaySalaryCandidates(input, rules)) {
+  for (const { tx, amount, rule, mapping } of nearPaydaySalaryCandidates(input, rules, sourceOnly)) {
     // Each calendar day within reach of postingBusinessDays business days (a weekend adds at most
     // two days per five), read from the income's own schedule.
     const reach = rule.postingBusinessDays + 2 * Math.ceil((rule.postingBusinessDays + 1) / 5) + 2;
@@ -71,7 +71,7 @@ function nearPaydaySalaryHits(input, rules) {
         identity: 'near-scheduled-amount-and-payday',
         amountNotUsed: false,
         observedAmount: amount,
-        atlasAccountId: mapping.canonical.id,
+        atlasAccountId: mapping.canonical?.id,
         settlesWhen: SETTLES_WHEN_NEAR_AMOUNT_AND_PAYDAY,
       });
     }
@@ -84,7 +84,7 @@ function nearPaydaySalaryHits(input, rules) {
 // reimbursement, coaching or business mark; no non-salary income category; no other credit rule's identity; no
 // internal household move; a transfer only from the rule's salary source). One home for those exclusions: the
 // matcher adds the owner's window, and the early plain-credit hold (futureIncomeUncertainty) reads the same pairs.
-function nearPaydaySalaryCandidates(input, rules) {
+function nearPaydaySalaryCandidates(input, rules, sourceOnly = false) {
   const window = input && input.transactionWindow;
   if (!window || window.complete !== true || !parseIsoDate(window.startDate) || !parseIsoDate(window.endDate)) return [];
   const near = (rules || []).filter(nearPaydayRule);
@@ -125,12 +125,19 @@ function nearPaydaySalaryCandidates(input, rules) {
     const amount = lunchMoneyDebitAmount(tx.amount);
     if (!(amount < 0)) continue;
     const mapping = mappingFor(mapDoc, tx.providerAccountId);
-    if (!mapping || !mapping.canonical || mapping.atlasRole !== 'household-cash') continue;
+    if (sourceOnly) {
+      if (mapping?.atlasRole !== EXTERNAL_LIVE_ROLE || !mappingExternalId(mapping) || tx.isIncome !== true
+        || tx.excludeFromTotals === true || /transfer|refund|reversal|reimburs/i.test(tx.kind || '')
+        || tx.isGroup || tx.parentId != null || tx.splitIdentity || tx.coverageCurrencyConflict
+        || tx.date < window.startDate || tx.date > window.endDate || tx.date > input.asOf) continue;
+    } else if (!mapping || !mapping.canonical || mapping.atlasRole !== 'household-cash') continue;
     if (textFields(tx).some(text => NEAR_PAYDAY_EXCLUDED_WORDS.some(word => word.test(text)))) continue;
     if (notSalaryIncomeCategory(tx)) continue;
     if (others.some(rule => ruleMatchesTransactionIdentity(tx, rule))) continue;
     for (const rule of near) {
-      if (mapping.canonical.id !== rule.atlasAccountId) continue;
+      if (sourceOnly) {
+        if (ruleCounterpartExternalId(rule) !== mappingExternalId(mapping)) continue;
+      } else if (mapping.canonical.id !== rule.atlasAccountId) continue;
       if (internalMove(tx, amount, rule.postingBusinessDays)) continue;
       if (transactionIsTransfer(tx) && !transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule)) continue;
       if (rulePayeeExcludePatterns(rule).some(pattern => anyIdentityFieldMatches(identityPayeeFields(tx), pattern)
@@ -138,14 +145,31 @@ function nearPaydaySalaryCandidates(input, rules) {
       // Positive sign of salary, beyond passing the exclusions (#1334 review, lead rulings): a TENNIS INCOME transfer
       // leg, or a payee matching the rule's salary aliases. A category is never enough: the household files non-pay
       // credits under a generic income category.
-      const salaryEvidence = transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule)
+      const salaryEvidence = (!sourceOnly && transferFromSalarySource(tx, amount, rule.postingBusinessDays, rule))
         || (Array.isArray(rule.salaryReceiptPayeePatterns) && rule.salaryReceiptPayeePatterns.length > 0
           && payeeMatchesRule(tx, { payeePatterns: rule.salaryReceiptPayeePatterns, payeeMatchMode: 'exact',
             payeeExcludePatterns: ['REFUND', 'REVERSAL', 'REIMBURSEMENT'] }));
-      candidates.push({ tx, amount, rule, mapping, salaryEvidence });
+      if (!sourceOnly || salaryEvidence) candidates.push({ tx, amount, rule, mapping, salaryEvidence });
     }
   }
   return candidates;
+}
+
+// These receipts prove income only. Represented events continue to require a deposit into the destination.
+function salarySourceReceipts(input, rules) {
+  const window = input.transactionWindow;
+  if (!input.accountMap || !parseIsoDate(input.asOf) || window?.hasMore || window?.truncated) return {};
+  const hits = nearPaydaySalaryHits(input, rules, true);
+  const receipts = {};
+  for (const hit of hits) {
+    const id = String(hit.providerTransactionId);
+    const sameReceipt = hits.filter(other => String(other.providerTransactionId) === id);
+    const sameOccurrence = hits.filter(other => other.id === hit.id && other.date === hit.date);
+    const rawRows = input.transactions.filter(tx => tx?.providerTransactionId != null && String(tx.providerTransactionId) === id);
+    if (sameReceipt.length !== 1 || sameOccurrence.length !== 1 || rawRows.length !== 1) continue;
+    receipts[hit.id + '@' + hit.date] = { actual: hit.observedAmount, postedOn: hit.postingDate };
+  }
+  return receipts;
 }
 
 // A salary receipt and its uniquely paired transfer prove more than a generic
@@ -303,5 +327,6 @@ return {
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
   salaryReceiptTransferHits,
+  salarySourceReceipts,
 };
 };
