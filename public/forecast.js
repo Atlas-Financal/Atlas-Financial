@@ -990,6 +990,7 @@
     return out;
   }
   function biweeklyDates(anchor, start, end) {
+    if (!isoDay(anchor)) return [];
     const out = [];
     // Walk back so an anchor after `start` still yields any earlier occurrences.
     let t = anchor;
@@ -3244,6 +3245,19 @@
   // scenario monthly figure takes precedence over it.
   function planIncomeInvalidReason(stream, start, end, opts) {
     if (!PLAN_FREQUENCIES.has(stream.frequency)) return 'plan-frequency-invalid';
+    // Only an active biweekly term needs an anchor. A cutover can leave the
+    // prior term valid even when the replacement has no usable date.
+    if (stream.frequency === 'biweekly' || stream.timingBefore?.frequency === 'biweekly') {
+      const first = isoDay(stream.firstDue) && stream.firstDue > start ? stream.firstDue : start;
+      const last = isoDay(stream.lastDue) && stream.lastDue < end ? stream.lastDue : end;
+      const prior = stream.timingBefore;
+      const cutover = typeof prior?.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prior.from) ? prior.from : null;
+      if (first <= last) {
+        const currentActive = !cutover || last >= cutover;
+        if (currentActive && stream.frequency === 'biweekly' && !isoDay(stream.anchor)) return 'income-anchor-invalid';
+        if (cutover && first < cutover && prior.frequency === 'biweekly' && !isoDay(prior.anchor)) return 'income-anchor-invalid';
+      }
+    }
     // H2-12: a yearly income stream on a day its month never has is unknown, not silently dropped.
     if (impossibleYearlyDates(stream, start, end).size > 0) return 'plan-date-invalid';
     const override = incomeOverrideState(opts || {}, stream.id);
@@ -3557,9 +3571,9 @@
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
         unknowns: [], issues: [], reason: null };
     }
+    const issues = Array.from(new Set(unknowns.map(u => u.reason)));
     return { status: 'unavailable', start, end, source: 'Forecast.scheduledAmountState',
-      unknowns,
-      issues: Array.from(new Set(unknowns.map(u => u.reason))),
+      unknowns, issues,
       // The published reason names the actual cause: a settlement-
       // remaining unknown is neither missing nor unparseable — its
       // original amount is finite and its remaining is uncertain.
@@ -3573,6 +3587,8 @@
         ? 'The Other spending target has no valid effective date, so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'plan-frequency-invalid' || u.reason === 'plan-amount-invalid')
         ? 'An income or obligation has a frequency or amount Forecast cannot read, so the totals and plan verdicts that depend on it are unknown.'
+        : issues.length === 1 && issues[0] === 'income-anchor-invalid'
+        ? 'A biweekly income has no valid anchor date, so totals that depend on its schedule are unknown.'
         : unknowns.every(u => u.reason === 'plan-date-invalid')
         ? 'An income or obligation is scheduled on a day its month never has (such as April 31), so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'statement-occurrence-invalid')
