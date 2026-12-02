@@ -1,7 +1,7 @@
 'use strict';
 
 // Read the current pay period from an invented ledger, through the real
-// observer, Stack boot, Classic panel, and assistant projection. Reconcile
+// observer, Stack boot, and assistant projection. Reconcile
 // each fact against hand arithmetic, not against the first renderer.
 // BAD/Stack deficit are comparable only in this world: the Credit deduction is
 // one card's, with no manual excess or other distinct terms. Two readings of it:
@@ -16,7 +16,7 @@ const path = require('node:path');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
-const { loadBudgetPage, loadStackPage } = require('../lib/budget-page-harness');
+const { loadStackPage } = require('../lib/budget-page-harness');
 
 const DAY = '2026-09-20';
 const PERIOD = ['2026-09-18', '2026-10-01'];
@@ -93,15 +93,12 @@ async function observe(world, paid, held = 0) {
   assert.ok(!live.error && live.data?.liveOverlay?.applied === true, 'invented provider observation is applied');
   const { data } = live;
   const stack = await loadStackPage({ data, periods: null, Forecast });
-  assert.equal(stack.status(), 'rendered', 'real Stack boot, not Classic fallback');
+  assert.equal(stack.status(), 'rendered', 'real Stack boot, not the retry state');
   assert.deepEqual(stack.errors, [], 'no page boot errors');
   const ctx = stack.context();
   const advice = ctx.recommendation;
   const view = advice.payPeriodViews.find(period => period.role === 'active');
   assert.ok(view, 'Stack selected an active pay-period publication');
-  const old = loadBudgetPage({ Forecast });
-  const classic = old.get('calendarWaterfallHtml')(view, null, null, data.plan, false);
-  const billsPanel = old.get('billsAccountPeriodBalanceHtml')({ advice });
   const waterfall = stack.blockHtml('waterfall');
   const creditHtml = stack.blockHtml('credit');
   const cardButton = /<button\b[^>]*data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/.exec(creditHtml)?.[0];
@@ -138,7 +135,6 @@ async function observe(world, paid, held = 0) {
     },
     deficit: {
       page: readAmount(waterfall, /data-source="stackSummary\.surplus\.amount">([^<]+)</, 'Stack deficit'),
-      panel: readAmount(classic, /data-bad-term="balanceAfterDeductions"[^>]*>.*?<span data-bad-term-amount>([^<]+)</s, 'Classic deficit'),
       published: dollarsToCents(view.stackSummary.surplus.amount, 'published Stack deficit'),
       assistant: dollarsToCents(ending.amount, 'assistant active deficit'),
       assistantStack: dollarsToCents(totals.stackSurplus.amount, 'assistant Stack deficit'),
@@ -170,8 +166,6 @@ async function observe(world, paid, held = 0) {
       assistantClose: dollarsToCents(totals.billsEndingBalance.terms.remainingBills, 'assistant Bills-close remaining term'),
     },
     billsClose: {
-      state: /data-bills-closing-state="([^"]+)"/.exec(billsPanel)?.[1],
-      panel: readAmount(billsPanel, /data-bills-closing-amount>([^<]+)</, 'Bills closing panel'),
       published: dollarsToCents(balance.amount, 'published Bills close'),
       assistant: dollarsToCents(totals.billsEndingBalance.amount, 'assistant Bills close'),
       observedCash: dollarsToCents(balance.observedCash, 'observed Bills cash'),
@@ -203,7 +197,7 @@ function agree(record, e) {
   const all = (scope, expected, row, fields) => {
     for (const key of fields) assert.equal(row[key], expected, scope + '.' + key);
   };
-  all('deficit', e.deficit, deficit, ['page', 'panel', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
+  all('deficit', e.deficit, deficit, ['page', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
   // The row is named a deficit only while the figure is below zero; at 0 it reads as a surplus.
   assert.equal(deficit.namedDeficit, e.deficit < 0, 'deficit.namedDeficit');
   all('deficit', e.held, deficit, ['heldByStack', 'heldByPanel']);
@@ -213,11 +207,10 @@ function agree(record, e) {
   // Paid back and actual applied to minimum therefore coincide here only.
   all('paidBack', e.paid, paidBack, ['row', 'sheet', 'credit', 'minimumApplied', 'assistantMinimumApplied']);
   all('remaining', e.remaining, remaining, ['bills', 'billsClose', 'walk', 'assistant', 'assistantClose']);
-  all('billsClose', e.billsClose, billsClose, ['panel', 'published', 'assistant']);
+  all('billsClose', e.billsClose, billsClose, ['published', 'assistant']);
   assert.equal(billsClose.observedCash, e.billsNow, 'billsClose.observedCash');
   assert.equal(billsClose.householdRemaining, PURCHASE, 'billsClose.householdRemaining');
   all('billsClose', 0, billsClose, ['futureIncome', 'otherOutflows', 'additionalCardCash']);
-  assert.equal(billsClose.state, 'estimated', 'billsClose.state');
   all('trust', 'estimated', trust,
     ['publishedDeficit', 'publishedStack', 'assistantDeficit', 'assistantStack', 'assistantBillsClose', 'publishedBillsClose']);
   assert.equal(trust.stackFacePlain, true, 'trust.stackFacePlain');
@@ -242,7 +235,6 @@ async function proveCrossSurfaceConsistency() {
   for (const [scope, key, wrong] of [
     ['period', 'assistant', ['2026-10-02', '2026-10-15']],
     ['deficit', 'page', 2500],
-    ['deficit', 'panel', -25],
     ['deficit', 'published', -2500], // the fallback figure where the bound applies
     ['minimum', 'displayedCovered', true],
     ['paidBack', 'sheet', 3000],

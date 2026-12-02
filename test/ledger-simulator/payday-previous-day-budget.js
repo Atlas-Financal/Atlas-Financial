@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Fixture = require('../fixtures/budget-surface-data');
-const { loadBudgetPage, loadStackPage } = require('../lib/budget-page-harness');
+const { loadStackPage } = require('../lib/budget-page-harness');
 const { assertBillPeriod } = require('../lib/stack-bill-payment');
 const { provider } = require('../test-server-observation-memory');
 const Live = require('../../scripts/live-plan');
@@ -78,15 +78,6 @@ async function render(data) {
   return { page, current, action: recommendation.currentPeriodAction, recommendation };
 }
 
-function periodDateFacts(html) {
-  const progress = html.match(/<div class="budget-window-progress"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/)?.[0] || '';
-  return {
-    day: progress.match(/data-as-of="([^"]+)"/)?.[1],
-    dayCount: progress.match(/<b>(Day \d+)<\/b> of (\d+)/)?.slice(1),
-    today: Array.from(progress.matchAll(/<span class="([^"]*)"><\/span>/g), match => match[1]).indexOf('is-today'),
-    nextPayday: progress.match(/Next payday <b>([^<]+)<\/b>[^<]* in (\d+) days/)?.slice(1),
-  };
-}
 
 function historicalBillFacts(ended) {
   const bill = ended.bills.find(row => row.id === OLD_UTILITY.id);
@@ -164,13 +155,6 @@ async function provePaydayPreviousDayBudget() {
       [['invented-today', PAYDAY, 90]], '#1717: the payday action names the $90 bill and leaves the $70 bill on its own day');
     assert.deepEqual(Array.from(morningView.action.thisPaydayDue, row => [row.id, row.planned, row.remaining, row.actual, row.allocated]),
       [['invented-today', 90, 90, null, null]], 'the review list shows scheduled dues at their own amounts without a cash allocation');
-    const classic = loadBudgetPage();
-    const classicContext = { plan: morning.data.plan, asOf: morning.data.meta.asOf,
-      advice: morningView.recommendation, liveOverlay: morning.data.liveOverlay };
-    const classicHtml = classic.get('paydayAnswerHtml')(classicContext);
-    assert.match(classicHtml, /Invented New Utility/, 'the served Classic action list names today’s bill');
-    assert.doesNotMatch(classicHtml, /Invented Old Utility|Bills currently reserved:/,
-      'the served Classic action list omits yesterday’s action and dated allocation');
     const newPay = morningView.current.income.find(row => row.id === 'payroll' && row.date === PAYDAY);
     assert.deepEqual([newPay.amount, newPay.actual, newPay.alreadyInCash, newPay.status, newPay.confidence],
       [2600, null, false, 'arriving', 'estimated'], 'the planned payroll remains a $2,600 estimate until the bank sees it');
@@ -187,14 +171,10 @@ async function provePaydayPreviousDayBudget() {
     const ended = morningView.recommendation.payPeriodViews.find(row => row.start === BEFORE);
     assert.equal(ended.timelineRole, 'past', 'the previous cycle is shown in history');
     assert.equal(ended.fromTodayFunding, undefined, 'the previous cycle does not own Today funding');
-    const expectedDates = { day: PAYDAY, dayCount: ['Day 1', '14'], today: 0, nextPayday: ['Sep 11', '14'] };
     const unposted = { bill: ['planned', 'not-paid', false, 70, null, 70], totals: [70, 70, 0],
       actual: [null, 'unavailable', 'partial', 0] };
-    assert.deepEqual({
-      dates: periodDateFacts(classic.get('budgetWindowHeaderHtml')(classicContext)),
-      historicalBill: historicalBillFacts(ended),
-    }, { dates: expectedDates, historicalBill: unposted },
-    'the household day drives the header and Payday tile while the $70 historical bill stays outstanding and unconfirmed');
+    assert.deepEqual(historicalBillFacts(ended), unposted,
+      'the $70 historical bill stays outstanding and unconfirmed');
     assertBillPeriod(morningView.page, BEFORE, OLD_UTILITY, { paid: false, trust: 'calculated' });
     const unknownIncome = structuredClone(morning.data);
     unknownIncome.plan.income[0].confidence = 'unknown';
@@ -233,10 +213,6 @@ async function provePaydayPreviousDayBudget() {
     assert.equal(after.data.meta.asOf, PAYDAY, 'the same-day reading keeps its own date');
     const afterView = await render(after.data);
     assert.deepEqual([afterView.current.start, afterView.current.end], [PAYDAY, END], 'the period stays selected after sync');
-    assert.deepEqual(periodDateFacts(classic.get('budgetWindowHeaderHtml')({
-      ...classicContext, plan: after.data.plan, asOf: after.data.meta.asOf, advice: afterView.recommendation,
-      liveOverlay: after.data.liveOverlay,
-    })), expectedDates, 'the same-day reading keeps the same header, today marker and next-payday countdown');
     const afterEnded = afterView.recommendation.payPeriodViews.find(row => row.start === BEFORE);
     assert.deepEqual(historicalBillFacts(afterEnded), unposted, 'payroll posting does not settle the prior utility');
     assertBillPeriod(afterView.page, BEFORE, OLD_UTILITY, { paid: false, trust: 'calculated' });

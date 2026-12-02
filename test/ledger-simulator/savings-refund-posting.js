@@ -1,10 +1,8 @@
 'use strict';
+// The savings refund world (invented). The goal figures it publishes are asserted by test/test-savings-dated-balance-item-liability.js;
+// the old Budget page's printed Saved row, which this file used to check directly, was deleted with that page (C1 S7).
 
-const assert = require('node:assert/strict');
-const F = require('../../public/forecast');
-const { walk } = require('../lib/served-visibility');
 const H = require('../acceptance/harness');
-const { loadBudgetPage } = require('../lib/budget-page-harness');
 
 function refundWorld(state) {
   const w = H.baseWorld();
@@ -31,25 +29,4 @@ function refundWorld(state) {
   return w;
 }
 
-function proveSavingsRefundPosting() {
-  // A dated 1,000 less a later 500 purchase leaves 500. After the 200 refund
-  // settles, 700 is available, limited to the separate goal's 600 target.
-  for (const [state, saved] of [['absent', '500.00'], ['pending', '500.00'], ['posted', '600.00']]) {
-    const { data, error } = H.dataOf(refundWorld(state));
-    assert.equal(error, null);
-    const asOf = F.budgetAsOf(data);
-    const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
-    const page = loadBudgetPage();
-    const ctx = { asOf, plan: data.plan, debts: data.debts, advice };
-    const html = page.surfaceHtml(ctx);
-    const row = html.match(/data-budget-savings-total-goal="commitment:gift">([\s\S]*?)<\/li>/);
-    assert.ok(row, state + ': Classic Budget contains the separate goal');
-    const value = row[1].match(/data-budget-savings-total-saved>([\s\S]*?)<\/span>/);
-    assert.ok(value, state + ': Saved appears in the goal row');
-    assert.equal(walk(value[1]).text, '$' + saved, state + ': Classic Budget Saved');
-  }
-}
-
-module.exports = { refundWorld, proveSavingsRefundPosting };
-
-if (require.main === module) proveSavingsRefundPosting();
+module.exports = { refundWorld };

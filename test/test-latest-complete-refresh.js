@@ -1,9 +1,9 @@
 'use strict';
 // Invented provider/household inputs only. Node proof never requires Playwright.
-const { createClassicBudgetPage, stripMarkup } = require('./lib/budget-page-harness');
+// Retained-cohort memory, the live-refresh controller and the served route, with the dated view read back from the Stack page.
+const { loadStackPage } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
 const Fixture = require('./fixtures/budget-surface-data');
 const Memory = require('../scripts/server-observation-memory');
 const Live = require('../scripts/live-plan');
@@ -83,68 +83,73 @@ const unsafeAttempt = Live.withLatestCompleteRefresh({ data: complete, checkedAt
 });
 eq(JSON.stringify(unsafeAttempt.liveOverlay.retainedRefresh).includes('SYNTHETIC-SECRET'), false,
   'attempt projection excludes unknown reason, source and arbitrary private fields');
-const page = createClassicBudgetPage();
-const oldSyncPayload = Fixture.payload();
-oldSyncPayload.accounts[0].plaid_last_successful_update = '2025-08-18T18:30:00Z';
-oldSyncPayload.accounts[0].last_fetch = '2026-08-20T18:00:00Z';
-const oldSynced = Live.fromObservation({ data: Fixture.canonical(), payload: oldSyncPayload,
-  accountMap: Fixture.map, identity: Fixture.identity }).data;
-eq(oldSynced.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', 'arbitrarily old sync never blanks complete row coverage');
-yes(Memory.completeTransactionCohort(oldSynced), 'age-neutral whole cohort remains retainable');
-const oldSyncHtml = page.render(oldSynced), oldSyncText = stripMarkup(oldSyncHtml);
-yes(oldSyncHtml.includes('data-account-last-updated') && oldSyncText.includes('Last updated Aug 18, 2025'), 'real Budget footer shows the original successful-sync date and year');
-yes(oldSyncText.includes('11:30 a.m.') && /PDT|GMT-7|UTC-7/.test(oldSyncText), 'footer formats the successful instant in the household timezone');
-yes(!oldSyncHtml.includes('data-account-sync-caution') && !oldSyncHtml.includes('data-budget-spent-incomplete'), 'sync age creates no caution or Incomplete tag');
-const noSyncData = structuredClone(oldSynced);
-delete noSyncData.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;
-eq(oldSyncHtml.replace(/<p class="mutedtext" data-account-last-updated>[\s\S]*?<\/p>/, ''), page.render(noSyncData),
-  'metadata changes only the small footer, never figures, trust, warnings or other markup');
-const oldSyncedDated = Live.withLatestCompleteRefresh({ data: oldSynced, checkedAt }, failure);
-eq(oldSyncedDated.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt, '2025-08-18T18:30:00.000Z', 'later failed attempt cannot retime the retained sync metadata');
-yes(page.render(oldSyncedDated).includes('Last updated Aug 18, 2025'), 'retained Budget preserves the same Last updated line');
-// OD-3 (#821, owner 2026-11-11): a dated view carries no dated-plan note when
-// a "Last updated" line can be printed, and the note only when it cannot.
-// OD-025 (Dale, 2026-11-19) removes the 2026-11-18 "last full picture"
-// banner: the small line alone dates a retained view. Byte proof against the
-// same cohort without sync metadata: only the footer / note swap differs, and
-// every other byte (trust tags, the dated "Balance at this refresh" heading,
-// approximate markers, Unavailable labels) is identical.
-{
-  const footer = /<p class="mutedtext" data-account-last-updated>[\s\S]*?<\/p>/;
-  const note = /<p class="note-box" data-latest-complete-refresh>[\s\S]*?<\/p>/;
+// The Budget page is the Stack page. Everything it draws, read back from the page's own blocks.
+const BLOCKS = ['timeline', 'waterfall', 'cards', 'credit', 'sheet'];
+const everything = stack => stack.document.__root.innerHTML + BLOCKS.map(b => stack.blockHtml(b)).join('');
+const updatedLine = stack => stack.document.__root.querySelector('[data-stack-updated]').textContent;
+const cashControls = stack => stack.document.__root.querySelector('[data-stack-cash-info]').innerHTML;
+const renderStack = async data => {
+  const stack = await loadStackPage({ data });
+  eq([stack.status(), stack.errors.length], ['rendered', 0], 'the Stack page renders (it is not blank and did not fall back)');
+  return stack;
+};
+// The small "Last updated" line is the only thing that dates a retained view (OD-3, OD-025): no banner, no note.
+const NO_BANNER = /retained-banner|Showing the last full picture|couldn(?:'|&#39;)t be completed|Latest complete refresh:|Dated plan, not current balances/;
+async function pageProof() {
+  const oldSyncPayload = Fixture.payload();
+  oldSyncPayload.accounts[0].plaid_last_successful_update = '2025-08-18T18:30:00Z';
+  oldSyncPayload.accounts[0].last_fetch = '2026-08-20T18:00:00Z';
+  const oldSynced = Live.fromObservation({ data: Fixture.canonical(), payload: oldSyncPayload,
+    accountMap: Fixture.map, identity: Fixture.identity }).data;
+  eq(oldSynced.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', 'arbitrarily old sync never blanks complete row coverage');
+  yes(Memory.completeTransactionCohort(oldSynced), 'age-neutral whole cohort remains retainable');
+  const oldStack = await renderStack(oldSynced), oldSyncAll = everything(oldStack);
+  // The Stack prints the household-zone date and hour of the successful sync (18:30 UTC is 11:30 in Vancouver in August).
+  eq(updatedLine(oldStack), 'as of Aug 18, 11:30 a.m.', 'the Stack footer shows the original successful-sync date and hour in the household timezone');
+  yes(!/data-account-sync-caution|data-budget-spent-incomplete|Incomplete/.test(oldSyncAll), 'sync age creates no caution or Incomplete tag');
+  // The year and zone live in the shared formatter the page uses for the same instant (app.js).
+  const oldYear = oldStack.sandbox.formatCompleteRefreshTime('2025-08-18T18:30:00.000Z');
+  yes(oldYear.includes('Aug 18, 2025') && oldYear.includes('11:30 a.m.') && /PDT|GMT-7|UTC-7/.test(oldYear), 'shared formatter keeps the original year and the household zone');
+  const noSyncData = structuredClone(oldSynced);
+  delete noSyncData.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;
+  const noSyncStack = await renderStack(noSyncData);
+  eq(updatedLine(noSyncStack), '', 'with no sync instant and no retained refresh the Stack prints no Last updated line');
+  eq(everything(noSyncStack), oldSyncAll, 'metadata changes only the small Last updated line, never figures, trust, warnings or other markup');
+  const oldSyncedDated = Live.withLatestCompleteRefresh({ data: oldSynced, checkedAt }, failure);
+  eq(oldSyncedDated.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt, '2025-08-18T18:30:00.000Z', 'later failed attempt cannot retime the retained sync metadata');
+  const retainedStack = await renderStack(oldSyncedDated);
+  eq(updatedLine(retainedStack), 'as of Aug 18, 11:30 a.m.', 'retained Budget preserves the same Last updated line');
+  // OD-3 (#821, owner 2026-11-11) and OD-025 (Dale, 2026-11-19): a retained view carries no banner and no reason line; the
+  // small Last updated line alone dates it. Against the same cohort without sync metadata only that line changes: every
+  // figure the Stack prints (trust, approximate markers, Unavailable labels) is identical.
   for (const [label, source] of [['complete', oldSynced], ['legitimate Unknown', (() => {
     const c = Fixture.canonical(); c.plan.bills.find(r => r.id === 'internet').amount = null;
     return Live.fromObservation({ data: c, payload: oldSyncPayload, accountMap: Fixture.map, identity: Fixture.identity }).data; })()]]) {
     const withSync = Live.withLatestCompleteRefresh({ data: source, checkedAt }, failure);
     const withoutSync = structuredClone(withSync); delete withoutSync.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;
-    const footerOnly = page.render(withSync), noteOnly = page.render(withoutSync);
-    const banner = /data-budget-retained-banner|Showing the last full picture|couldn(?:'|&#39;)t be completed/;
-    yes(!banner.test(footerOnly) && !banner.test(noteOnly), label + ': no banner and no reason line either way (OD-025)');
-    yes(footer.test(footerOnly) && !note.test(footerOnly), label + ': with Last updated known, that small line alone dates the view');
-    yes(note.test(noteOnly) && !footer.test(noteOnly), label + ': without it, the dated-plan note keeps a freshness line');
-    eq(footerOnly.replace(footer, ''), noteOnly.replace(note, ''), label + ': only the footer / note differs; every other byte is unchanged');
-    yes(stripMarkup(footerOnly).includes('Balance at this refresh'), label + ': the dated balance heading stays');
+    const [syncStack, noSyncRetained] = [await renderStack(withSync), await renderStack(withoutSync)];
+    const [syncAll, noSyncAll] = [everything(syncStack), everything(noSyncRetained)];
+    yes(!NO_BANNER.test(syncAll) && !NO_BANNER.test(noSyncAll), label + ': no banner and no reason line either way (OD-025)');
+    eq(updatedLine(syncStack), 'as of Aug 18, 11:30 a.m.', label + ': with the sync instant known, the line carries its date and hour');
+    eq(updatedLine(noSyncRetained), 'as of Aug 20, 11 a.m.', label + ': without it, the retained cohort\'s own complete-observation instant dates the view, so a dated view is never shown without a line');
+    eq(syncAll, noSyncAll, label + ': only the Last updated line differs; every other byte the Stack prints is unchanged');
+    yes(cashControls(syncStack).includes('Dated balance and funding details'), label + ': the dated balance disclosure stays');
+    yes(!syncAll.includes('Available to fund now'), label + ': retained funding not claimed as now');
   }
+  const heldStack = await renderStack(dated);
+  const heldAll = everything(heldStack);
+  yes(!NO_BANNER.test(heldAll), 'actual Budget path shows the retained state with no banner');
+  eq(updatedLine(heldStack), 'as of Aug 20, 11 a.m.','original household date and hour shown: the small Last updated line dates the retained figures');
+  yes(cashControls(heldStack).includes('Dated balance and funding details'), 'Budget balance disclosure dated');
+  yes(!heldAll.includes('Available to fund now'), 'retained funding not claimed as now');
+  const chip = heldStack.sandbox.formatSiteAsOfChip(dated, null);
+  yes(chip.includes('latest complete refresh') && chip.includes('Aug 20, 2026') && !chip.includes('live Lunch Money overlay'), 'site chip dates retained data rather than live chrome');
+  const earlierYear = heldStack.sandbox.formatCompleteRefreshTime('2025-08-20T18:00:00.000Z');
+  yes(earlierYear.includes('2025') && !earlierYear.includes('2026'), 'no age cap copy includes the original earlier year');
+  const firstHour = heldStack.sandbox.formatCompleteRefreshTime('2025-11-02T08:30:00.000Z');
+  const repeatedHour = heldStack.sandbox.formatCompleteRefreshTime('2025-11-02T09:30:00.000Z');
+  yes(firstHour !== repeatedHour && /PDT|GMT-7|UTC-7/.test(firstHour) && /PST|GMT-8|UTC-8/.test(repeatedHour), 'Vancouver repeated DST hour has unambiguous original zone/offset');
 }
-const html = page.render(dated), text = stripMarkup(html);
-// Dale, 2026-11-18: the retained state is a muted page; OD-025 (2026-11-19):
-// no banner, the small freshness line dates it.
-yes(!html.includes('data-budget-retained-banner') && html.includes('data-budget-retained-picture'),
-  'actual Budget path shows the retained state as a muted page, with no banner');
-yes(text.includes('Aug 20, 2026') && text.includes('11:00 a.m.') && /PDT|GMT-7|UTC-7/.test(text), 'original household date and time shown');
-yes((text.includes('Last updated') || text.includes('Latest complete refresh: Aug 20, 2026')) && !text.includes('Showing the last full picture'),
-  'dated figures not sold as today fresh: the small freshness line dates them');
-yes(text.includes('Balance at this refresh'), 'Budget balance heading dated');
-yes(!text.includes('Available to fund now'), 'retained funding not claimed as now');
-page.context.retainedData = dated;
-const chip = vm.runInContext('formatSiteAsOfChip(retainedData, null)', page.context);
-yes(chip.includes('latest complete refresh') && chip.includes('Aug 20, 2026') && !chip.includes('live Lunch Money overlay'), 'site chip dates retained data rather than live chrome');
-const earlierYear = vm.runInContext("formatCompleteRefreshTime('2025-08-20T18:00:00.000Z')", page.context);
-yes(earlierYear.includes('2025') && !earlierYear.includes('2026'), 'no age cap copy includes the original earlier year');
-const firstHour = vm.runInContext("formatCompleteRefreshTime('2025-11-02T08:30:00.000Z')", page.context);
-const repeatedHour = vm.runInContext("formatCompleteRefreshTime('2025-11-02T09:30:00.000Z')", page.context);
-yes(firstHour !== repeatedHour && /PDT|GMT-7|UTC-7/.test(firstHour) && /PST|GMT-8|UTC-8/.test(repeatedHour), 'Vancouver repeated DST hour has unambiguous original zone/offset');
-
 
 eq(memory.readDisplay('synthetic-different-household-or-map'), null, 'incompatible household/mapping cannot borrow cohort');
 eq(memory.readDisplay(display.context).data, complete, 'incompatible failed read never erases the complete cohort');
@@ -554,9 +559,9 @@ async function controllerProof() {
       const beforeReload = mock.calls.length, reload = await request(false);
       eq(mock.calls.length, beforeReload, 'reload does not mask failure with a newly minted source check');
       eq(reload.data.liveOverlay.retainedRefresh.attempt, forced.data.liveOverlay.retainedRefresh.attempt, 'reload keeps true attempt receipt');
-      const activeHtml = page.render(reload.data);
-      yes(activeHtml.includes('data-budget-retained-picture') && !activeHtml.includes('data-budget-retained-banner')
-        && stripMarkup(activeHtml).includes('Aug 20, 2026'), 'served packet reaches actual Budget dated renderer (muted retained picture, no banner)');
+      const activeStack = await renderStack(reload.data);
+      yes(!NO_BANNER.test(everything(activeStack)) && updatedLine(activeStack).startsWith('as of Aug 20, 11 a.m.'),
+        'served packet reaches the actual Stack page dated by its Last updated line (no banner)');
       eq(F.scheduledAmountState(reload.data.plan, Fixture.AS_OF, '2026-11-18').status,
         F.scheduledAmountState(first.data.plan, Fixture.AS_OF, '2026-11-18').status, 'served fallback does not strengthen Unknown gate');
       yes(!JSON.stringify(reload.data).includes('SYNTHETIC-CREDENTIAL-CANARY'), 'served data excludes provider credential');
@@ -564,4 +569,4 @@ async function controllerProof() {
 
   } finally { Date.now = originalNow; threads.Worker = RealWorker; await mock.close(); await drain(); }
 }
-controllerProof().then(() => console.log('Latest complete refresh: ' + checks + ' checks passed.')).catch(error => { console.error(error.stack); process.exitCode = 1; });
+pageProof().then(controllerProof).then(() => console.log('Latest complete refresh: ' + checks + ' checks passed.')).catch(error => { console.error(error.stack); process.exitCode = 1; });
