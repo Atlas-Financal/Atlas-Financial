@@ -2478,16 +2478,16 @@
       if (!action || !action.debtId) return action;
       const row = (util.rows || []).find(r => r.id === action.debtId);
       let status = action.status;
-      if (!row || row.pendingUnknown === true || row.overLimit === true) status = 'open';
+      if (!row || row.pendingUnknown === true || row.balanceUnknown === true || row.overLimit === true) status = 'open';
       else status = 'done';
       return Object.assign({}, action, { status });
     });
   }
-  // An asset whose value is missing, non-numeric, or points at a cash row
-  // that is absent is Unknown (null), never $0. Totals over these rows
-  // become Unknown rather than silently dropping the row.
+  // An asset whose value is missing, non-numeric, or points at a cash row that is absent is Unknown (null), never $0.
+  // Totals over these rows become Unknown rather than silently dropping the row. #1884: so is a blank or whitespace-only
+  // string, and any value that is neither a number nor a string (true, [], {}): Number() reads those as 0 or 1.
   function knownAmount(value) {
-    if (value === null || value === undefined || value === '') return null;
+    if (typeof value === 'string' ? value.trim() === '' : typeof value !== 'number') return null;
     const n = Number(value);
     return Number.isFinite(n) ? n : null;
   }
@@ -6536,8 +6536,8 @@
 
   function facilityCapacity(facility, opts) {
     if (!facility) return 0;
-    // Unknown pending is not $0. Posted room is not usable capacity.
-    if (pendingUnknown(facility)) return 0;
+    // Unknown pending is not $0. Posted room is not usable capacity. #1884: nor is a limit beside an unreadable balance.
+    if (pendingUnknown(facility) || knownAmount(facility.balance) === null) return 0;
     const used = openingBalance(facility);
     const headroom = Math.max(0, (Number(facility.limit) || 0) - used);
     if (opts && opts.plannedDebtMax != null && isFinite(Number(opts.plannedDebtMax))) {
@@ -6593,8 +6593,9 @@
       feasible: null, capacity: null };
 
     const facilityId = opts.plannedDebtFacility || null;
-    const debts = opts.debts || [];
+    const debts = withCardBalanceFreshness(opts.debts || [], plan, asOf); // #1884: admitted once (numeric text becomes a number)
     const facility = facilityId ? debts.find(d => d.id === facilityId) : null;
+    if (facility && knownAmount(facility.balance) === null) return { ...denied, status: 'unavailable', reason: 'facility-balance-unknown', facilityId, permitted: null, borrowed: null, interest: null, feasible: null, capacity: null, endingBalance: null }; // #1884: an unreadable facility balance (the knownAmount rule) leaves its room, any draw and the ending verdict unknown, decided before any draw is sized
     const capacity = facilityCapacity(facility, opts);
     const plans = opts.majorPlans || majorPlans(plan, asOf, opts);
     const purposes = plannedDebtPurposeIds(opts);
@@ -6711,7 +6712,7 @@
       horizonDays: horizon.days, viewDays: horizon.days,
       debtHorizonDays: horizon.days,
       weeklyVariable: opts.weeklyVariable != null ? opts.weeklyVariable : 0,
-      injections, plannedFlows,
+      injections, plannedFlows, debts,
     });
     const post = simulateModel(plan, asOf, walkOpts);
     const hasCadence = monthlyPayment > 0 && plannedFlows.length > 0;
@@ -15392,14 +15393,14 @@
     const eligible = (debts || []).filter(d => d &&
       (d.id === 'heloc' || (!d.secured && /^Revolving\b/i.test(d.structure || ''))));
     const owing = [];
-    for (const d of eligible) {
-      // Inspect the raw field first. Number(null) === 0, so a missing or
-      // null balance would otherwise look like a cleared facility and drop
-      // out of the owing set.
-      if (d.balance == null || !isFinite(Number(d.balance))) {
+    for (let d of eligible) {
+      // Inspect the raw field first. Number(null) === 0, so a missing or null balance would otherwise look like a cleared
+      // facility and drop out of the owing set.
+      if (knownAmount(d.balance) === null) { // #1884: blank or whitespace text is unknown too, never Number('') === 0
         return unavailable(`${d.label || d.id} has an unknown balance.`);
       }
-      const posted = Number(d.balance);
+      const posted = knownAmount(d.balance); // #1884: what owes and is ordered below is the admitted number, never the raw text ("92" + 2 = "922")
+      d = { ...d, balance: posted, ...(typeof d.pending === 'string' && knownAmount(d.pending) !== null ? { pending: knownAmount(d.pending) } : {}) };
       if (pendingUnknown(d) && !(posted > EPSILON)) {
         return unavailable(`${d.label || d.id} may owe an unknown pending balance.`);
       }
@@ -16496,12 +16497,12 @@
     const f = debt && debt.balanceTrust === 'estimated' && debt.balanceFreshness;
     return f ? { balanceTrust: 'estimated', balanceAsOf: f.balanceAsOf, balanceReason: f.reason } : {};
   }
-  // Copies only the debts whose balance is stale; current debts pass through
-  // unchanged, so a household with current balances sees identical output.
+  // Copies only the debts whose balance is stale; current debts pass through unchanged, so a household with current balances sees identical
+  // output. #1884: it also admits each debt: a balance, pending or limit given as numeric text (the knownAmount rule) becomes that number here, once, so no later sum (openingBalance, utilisation, plannedDebt, the walk) joins text ("92" + 2 = "922").
   function withCardBalanceFreshness(debts, plan, asOf) {
-    if (!Array.isArray(debts)) return debts;
-    let changed = false;
+    if (!Array.isArray(debts)) return debts; let changed = false;
     const out = debts.map(d => {
+      for (const k of ['balance', 'pending', 'limit']) if (d && typeof d[k] === 'string' && knownAmount(d[k]) !== null) { d = { ...d, [k]: knownAmount(d[k]) }; changed = true; }
       const freshness = cardBalanceFreshness(d, plan, asOf);
       if (!freshness || (d && d.balanceFreshness)) return d;
       changed = true;
@@ -16516,6 +16517,7 @@
     const rows = (debts || []).filter(x => x.limit != null).map(x => {
       const unknownPending = pendingUnknown(x);
       const pending = unknownPending ? null : (x.pending || 0);
+      if (knownAmount(x.balance) === null) return { id: x.id, label: x.label, posted: null, pending, used: null, limit: x.limit, pendingUnknown: unknownPending, balanceUnknown: true, available: null, overLimit: null, overLimitBy: null, pct: null }; // #1884: limit minus an unreadable balance (the knownAmount rule) has no known answer, never the whole limit; the limit and a known pending stand
       const used = unknownPending ? x.balance : openingBalance(x);
       return {
         id: x.id, label: x.label, posted: x.balance, pending, used, limit: x.limit,
@@ -16538,18 +16540,16 @@
         pendingUnknown: false,
       });
     }
+    const roomUnknownFrom = [], overLimitUnknownFrom = []; let overLimitKnownCount = 0; // #1884: an unreadable balance may or may not be over its limit, so the over-limit count is unknown, never one that leaves the card out; the count over readable cards is published beside it, qualified
+    for (const r of rows) { if ((r.pendingUnknown || r.balanceUnknown) && r.available == null) roomUnknownFrom.push(r.id); if (r.balanceUnknown) overLimitUnknownFrom.push(r.id); else if (r.overLimit === true) overLimitKnownCount += 1; }
     return {
       rows,
-      // The headline the Plan quotes. Pending is already inside `used`, so a
-      // card that is economically full contributes nothing here.
-      // A card whose pending is unknown has unpublished room (available
-      // null), which is unknown, not $0: the total is unknown then.
-      totalAvailable: rows.some(r => r.pendingUnknown && r.available == null) ? null
-        : rows.reduce((s, r) => s + (r.available || 0), 0),
-      ...(rows.some(r => r.pendingUnknown && r.available == null)
-        ? { totalAvailableUnknownFrom: rows.filter(r => r.pendingUnknown && r.available == null).map(r => r.id) } : {}),
+      // The headline the Plan quotes. Pending is already inside `used`, so a card that is economically full contributes nothing here. A card
+      // whose pending or posted balance is unknown has unpublished room (available null), unknown, not $0: so is the total.
+      totalAvailable: roomUnknownFrom.length ? null : rows.reduce((s, r) => s + (r.available || 0), 0),
+      ...(roomUnknownFrom.length ? { totalAvailableUnknownFrom: roomUnknownFrom } : {}),
       totalPending: rows.reduce((s, r) => s + (r.pending || 0), 0),
-      overLimitCount: rows.filter(r => r.overLimit === true).length,
+      overLimitCount: overLimitUnknownFrom.length ? null : overLimitKnownCount, ...(overLimitUnknownFrom.length ? { overLimitKnownCount, overLimitUnknownFrom } : {}),
       ...(rows.some(r => r.balanceTrust === 'estimated')
         ? { totalAvailableTrust: 'estimated',
           totalAvailableEstimatedFrom: rows.filter(r => r.balanceTrust === 'estimated').map(r => r.id) } : {}),

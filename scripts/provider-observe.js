@@ -5571,6 +5571,7 @@ function observeCore(input, capture) {
   // Internal to the report; never served.
   // Present only when a schedule applies, so every other report keeps its shape.
   if (recurringSchedules.length) assembled.recurringBillSchedules = recurringSchedules;
+  if (recurringReview.fallbacks.length) assembled.recurringBillDateFallbacks = recurringReview.fallbacks;
   // The fixed-amount derivation, for live-plan to apply to the served plan.
   // Internal to the report; present only when the history read was asked for.
   if (input.payload && input.payload.amountHistory !== undefined) {

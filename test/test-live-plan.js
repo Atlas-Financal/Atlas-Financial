@@ -8,6 +8,7 @@
  */
 const { loadBudgetPage } = require('./lib/budget-page-harness');
 const fs = require('fs');
+const { checkNoScheduleBills } = require('./lib/check-no-schedule-bills');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
@@ -311,8 +312,7 @@ console.log('\n=== 2. pending purchase overlays utilisation, not the file ===');
     'independent available delta is the purchase amount');
   ok(JSON.stringify(result.data.plan.income) === JSON.stringify(canonical.plan.income),
     'plan.income is untouched');
-  ok(JSON.stringify(result.data.plan.bills) === JSON.stringify(canonical.plan.bills),
-    'plan.bills are untouched');
+  checkNoScheduleBills(ok, liveData.plan.bills, canonical.plan.bills, result.data.plan.bills, result.report);
   ok(JSON.stringify(result.data.plan.commitments) === JSON.stringify(canonical.plan.commitments),
     'plan.commitments are untouched');
   filesUnchanged('pending purchase');
@@ -885,6 +885,7 @@ console.log('\n=== 14. intervening unpaid joint-cash outflow stays reserved ==='
   canonical.plan = Object.assign({}, canonical.plan, {
     bills: (canonical.plan.bills || []).concat([unpaidBill]),
   });
+  const billsBefore = clone(canonical.plan.bills);
   const histAsOf = canonical.plan.opening.asOf;
   const control = overlay(clone(liveData), {});
   const result = overlay(canonical, {});
@@ -892,8 +893,7 @@ console.log('\n=== 14. intervening unpaid joint-cash outflow stays reserved ==='
     'Aug 21 overlay still applies with an unpaid 20 Aug bill');
   ok(String(result.data.plan.opening.priorAsOf) === String(histAsOf),
     'live opening records the historical as-of as priorAsOf');
-  ok(JSON.stringify(result.data.plan.bills) === JSON.stringify(canonical.plan.bills),
-    'overlay does not rewrite plan.bills to carry the unpaid occurrence');
+  checkNoScheduleBills(ok, billsBefore, canonical.plan.bills, result.data.plan.bills, result.report);
   ok(!(result.data.plan.opening.representedEvents || [])
     .some(e => e.id === unpaidBill.id && e.date === UNPAID_BILL_DATE),
     'unpaid intervening bill is not named represented');

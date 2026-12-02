@@ -1590,7 +1590,7 @@ function overlayLiveState(input) {
   // Cadence too (owner decision, Dale 2026-11-18): the item's frequency and
   // phase fields lead, and an ended item's end date stops the bill (lastDue).
   // Amount, firstDue and the amount tag stay the plan's; with no schedule
-  // the plan's own cadence, day and tags stand.
+  // the plan's own cadence and day stand. Linked fallbacks carry their own date evidence below.
   const scheduledBills = new Set();
   const bills = next.plan.bills || [];
   // E1: a card minimum or the HELOC cash leg takes its day from its reviewed
@@ -1641,6 +1641,15 @@ function overlayLiveState(input) {
   markUnknownPending(next, report, cutover.liveAsOf || liveAsOf, data, historicalOpeningAsOf);
   clearObservedBillsEstimate(next, report, liveAsOf);
   assertOwnerPolicyUntouched(data, next, scheduledBills, scheduledObligations);
+  // A refused or missing review supplies no date. Keep the canonical timing and its pre-link history;
+  // after the recorded link date Forecast can publish only estimated timing for this occurrence.
+  for (const fallback of Array.isArray(report.recurringBillDateFallbacks) ? report.recurringBillDateFallbacks : []) {
+    if (!fallback?.fallbackFrom) continue;
+    const i = bills.findIndex(row => row && row.id === fallback.billId);
+    if (i >= 0 && !scheduledBills.has(fallback.billId)) {
+      bills[i] = O.applyRecurringSchedule(bills[i], fallback);
+    }
+  }
   // Amounts from Lunch Money (owner, Dale 2026-11-21): a scheduled bill takes its reviewed item's amount, applied
   // after the owner-policy guard as the budget targets are (derived input, served plan only).
   for (const schedule of Array.isArray(report.recurringBillSchedules) ? report.recurringBillSchedules : []) {
