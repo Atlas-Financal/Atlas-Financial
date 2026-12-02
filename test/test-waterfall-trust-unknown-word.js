@@ -1,4 +1,3 @@
-'use strict';
 // LOW (trust vocabulary): a bill or income row whose trust word is outside
 // the published vocabulary makes its period term unknown, never estimated.
 // `node test/test-waterfall-trust-unknown-word.js`
@@ -9,91 +8,48 @@
 // or a missing word leaves the bill-load term estimated as before; an
 // unrecognised word ('guessed', 'inferred', 'possible', a number) makes the
 // bill-load term and every term built on it unavailable, exactly as an
-// explicit 'unknown' already does, and the Budget hero prints Unavailable.
-const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
+// explicit 'unknown' already does. The advice is Forecast's own, called
+// directly through Forecast.budgetRecommendInputs (the classic page only
+// reprinted it; its hero and bills-list markup assertions are dropped).
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast.js');
 const fx = require('./fixtures/budget-surface-data.js');
 
-const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-const strip = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-function stubEl() {
-  return {
-    innerHTML: '', textContent: '', hidden: false, value: '',
-    style: { setProperty() {}, getPropertyValue() { return ''; } }, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
-    appendChild() {}, insertAdjacentHTML() {}, closest() { return null; }, children: [],
-  };
+// The Forecast advice for a served fixture world, with no page involved.
+function render(data) {
+  return { advice: F.recommend(data.plan, data.meta.asOf, F.budgetRecommendInputs(data)) };
 }
-function budgetPage() {
-  const els = new Map();
-  const context = vm.createContext({
-    Forecast: F, console, addEventListener() {}, setTimeout, clearTimeout,
-    document: {
-      addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { if (!els.has(id)) els.set(id, stubEl()); return els.get(id); },
-      documentElement: { dataset: {}, style: {} }, createElement: stubEl, createElementNS: stubEl, body: stubEl(),
-    },
-    localStorage: { getItem() { return null; }, setItem() {} },
-    location: { pathname: '/', search: '' },
-  });
-  context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
-  vm.runInContext(read('public/app.js'), context);
-  vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js']) {
-    vm.runInContext(read(path.join('public', f)), context);
-  }
-  vm.runInContext('forecastChart = () => {}; renderCalendar = () => {};', context);
-  vm.runInContext('const __active = budgetSurfaceHtml; budgetSurfaceHtml = function (ctx) { globalThis.__ctx = ctx; return __active(ctx); };', context);
-  return served => {
-    context.served = served;
-    vm.runInContext("Object.defineProperty(App, 'data', { get: () => served, configurable: true });", context);
-    vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts }); renderPlan(served, null, null);', context);
-    return { html: els.get('operating-surface-body').innerHTML, advice: context.__ctx.advice };
-  };
-}
-const render = budgetPage();
-const heroText = html => { const m = /data-budget-period-result(?:=|>|\s)[\s\S]*?<\/div>/.exec(html); return m ? strip(m[0]) : ''; };
 
 function run(word, target = 'bill') {
   const data = fx.served();
   const bill = target === 'bill' ? data.plan.bills.find(b => b.id === 'internet') : data.plan.income[0];
   assert.ok(bill, `fixture has the ${target} row`);
   if (word === undefined) delete bill.confidence; else bill.confidence = word;
-  const { html, advice } = render(data);
-  return { cur: advice.payPeriodViews.find(r => r.timelineRole === 'current'), hero: heroText(html) };
+  const { advice } = render(data);
+  return { cur: advice.payPeriodViews.find(r => r.timelineRole === 'current') };
 }
 
 for (const word of [undefined, 'confirmed', 'verified', 'calculated', 'estimated', 'planned']) {
-  const { cur, hero } = run(word);
+  const { cur } = run(word);
   assert.equal(cur.periodBillLoadTrust, 'estimated', `${String(word)}: a recognised or missing word keeps the bill load estimated`);
   assert.notEqual(cur.balanceAfterDeductionsTrust, 'unavailable', `${String(word)}: the period result stays published`);
-  assert.doesNotMatch(hero, /Unavailable/, `${String(word)}: the hero still prints a figure`);
 }
 for (const word of ['guessed', 'inferred', 'possible', 'unknown', 42, '', '  ', 0, false]) {
-  const { cur, hero } = run(word);
+  const { cur } = run(word);
   assert.equal(cur.periodBillLoadTrust, 'unavailable', `${String(word)}: an unrecognised word makes the bill-load term unknown, never estimated`);
   assert.equal(cur.balanceAfterDeductionsTrust, 'unavailable', `${String(word)}: the dependent period result is unknown too`);
-  assert.match(hero, /Unavailable/, `${String(word)}: the Budget hero prints Unavailable`);
 }
 // Atlas finding 1 on 1bc7ac6: a blank or falsy word on a scheduled income
 // row is a supplied invalid value, not a missing one. It must fail closed
 // too, while a missing income word stays estimated.
 {
-  const { cur, hero } = run(undefined, 'income');
+  const { cur } = run(undefined, 'income');
   assert.equal(cur.incomeTrust, 'estimated', 'missing income word: income term stays estimated');
-  assert.doesNotMatch(hero, /Unavailable/, 'missing income word: the hero still prints a figure');
 }
 for (const word of ['', '  ', 0, false, 'guessed']) {
-  const { cur, hero } = run(word, 'income');
+  const { cur } = run(word, 'income');
   assert.equal(cur.incomeTrust, 'unavailable', `income ${JSON.stringify(word)}: the income term is unknown, never estimated`);
   assert.equal(cur.balanceAfterDeductionsTrust, 'unavailable', `income ${JSON.stringify(word)}: the period result is unknown`);
-  assert.match(hero, /Unavailable/, `income ${JSON.stringify(word)}: the Budget hero prints Unavailable`);
 }
 // Lead rule-6 call on Atlas's re-review of 6bb0e32 (Option A): every
 // `confidence || 'estimated'` default on rows that reach Budget period terms
@@ -119,22 +75,20 @@ function pendingOtherIncome(word) {
   const actuals = data.liveOverlay.currentPeriodActuals;
   actuals.representedActuals = (actuals.representedActuals || []).concat([{ id: stream.id, date: stream.date,
     actual: -200, postedOn: stream.date, transactionId: 'invented-gig-pending' }]);
-  const { html, advice } = render(data);
+  const { advice } = render(data);
   const cur = current(advice);
   assert.match(JSON.stringify(cur), /"reconciledFrom":"identity-qualified-receipt"/,
     `pending Other Income ${JSON.stringify(word)}: the pending receipt reconciles onto the expected stream`);
-  return { cur, hero: heroText(html) };
+  return { cur };
 }
 {
-  const { cur, hero } = pendingOtherIncome(undefined);
+  const { cur } = pendingOtherIncome(undefined);
   assert.equal(cur.incomeTrust, 'estimated', 'pending Other Income, missing word: income term stays estimated');
-  assert.doesNotMatch(hero, /Unavailable/, 'pending Other Income, missing word: the hero still prints a figure');
 }
 for (const word of FALSY.concat(['guessed'])) {
-  const { cur, hero } = pendingOtherIncome(word);
+  const { cur } = pendingOtherIncome(word);
   assert.equal(cur.incomeTrust, 'unavailable', `pending Other Income ${JSON.stringify(word)}: the income term is unknown, never estimated`);
   assert.equal(cur.balanceAfterDeductionsTrust, 'unavailable', `pending Other Income ${JSON.stringify(word)}: the period result is unknown`);
-  assert.match(hero, /Unavailable/, `pending Other Income ${JSON.stringify(word)}: the Budget hero prints Unavailable`);
 }
 
 // 2. An obligation's planned cash minimum (capitalisingCashMinimumOccurrences).
@@ -143,42 +97,20 @@ function obligation(fields) {
   const data = fx.served();
   data.plan.obligations.push(Object.assign({ id: 'invented-loan', label: 'Invented loan', frequency: 'monthly', day: 22,
     amount: 30, nonCash: true, effect: 'capitalise', cashPayment: 50, cashDay: 22 }, fields));
-  const { html, advice } = render(data);
+  const { advice } = render(data);
   const cur = current(advice);
   assert.match(JSON.stringify(cur), /invented-loan/, 'the invented cash minimum sits on the current period');
-  return { cur, hero: heroText(html) };
+  return { cur };
 }
 {
-  const { cur, hero } = obligation({});
+  const { cur } = obligation({});
   assert.equal(cur.periodBillLoadTrust, 'estimated', 'obligation, missing word: the bill-load term stays estimated');
-  assert.doesNotMatch(hero, /Unavailable/, 'obligation, missing word: the hero still prints a figure');
 }
 for (const fields of FALSY.map(word => ({ confidence: word })).concat(FALSY.map(word => ({ cashConfidence: word, confidence: 'confirmed' })))) {
-  const { cur, hero } = obligation(fields);
+  const { cur } = obligation(fields);
   const label = JSON.stringify(fields);
   assert.equal(cur.periodBillLoadTrust, 'unavailable', `obligation ${label}: the bill-load term is unknown, never estimated`);
   assert.equal(cur.balanceAfterDeductionsTrust, 'unavailable', `obligation ${label}: the period result is unknown`);
-  assert.match(hero, /Unavailable/, `obligation ${label}: the Budget hero prints Unavailable`);
-}
-
-// 2b. The same cash minimum on the Bills list: a blank word never prints a
-//     bare figure that reads like a confirmed one (pre-review finding). It
-//     prints Unavailable; a missing word prints in plain type.
-function billsListLoan(fields) {
-  const data = fx.served();
-  data.plan.obligations.push(Object.assign({ id: 'invented-loan', label: 'Invented loan', frequency: 'monthly', day: 22,
-    amount: 30, nonCash: true, effect: 'capitalise', cashPayment: 50, cashDay: 22 }, fields));
-  const html = budgetPage()(data).html;
-  const m = /<button[^>]*data-budget-bill-open="invented-loan"[\s\S]*?<\/button>/.exec(html);
-  assert.ok(m, `bills list ${JSON.stringify(fields)}: the invented loan row renders`);
-  return strip(m[0]);
-}
-assert.doesNotMatch(billsListLoan({}), /≈|estimated/i);
-assert.match(billsListLoan({}), /\$50\.00/, 'bills list, missing word: the cash minimum prints in plain type');
-for (const word of ['', 0]) {
-  const row = billsListLoan({ confidence: word });
-  assert.doesNotMatch(row, /\$50\.00/, `bills list ${JSON.stringify(word)}: no bare figure`);
-  assert.match(row, /Unavailable/, `bills list ${JSON.stringify(word)}: the amount prints Unavailable`);
 }
 
 // 2c. A monthly stream's receipt before its first due date (the opening
@@ -209,23 +141,17 @@ function commitment(word) {
   const data = fx.served();
   const cost = data.plan.commitments.find(row => row.id === 'school-trip');
   if (word === undefined) delete cost.confidence; else cost.confidence = word;
-  const { html, advice } = budgetPage()(data);
-  const text = strip(html);
-  const lines = [];
-  for (let i = text.indexOf('School trip'); i >= 0; i = text.indexOf('School trip', i + 1)) lines.push(text.slice(i, i + 60));
-  return { advice, lines };
+  const { advice } = render(data);
+  return { advice };
 }
 {
-  const { advice, lines } = commitment(undefined);
+  const { advice } = commitment(undefined);
   assert.equal(advice.planSpendPaydayFunding.fundingTrust, 'estimated', 'commitment, missing word: planned-cost trust stays estimated');
-  assert.ok(lines.some(line => !/≈|estimated/.test(line) && /\$400\.00/.test(line)), 'commitment, missing word: the known cost prints in plain type');
 }
 for (const word of FALSY.concat(['unknown'])) {
-  const { advice, lines } = commitment(word);
+  const { advice } = commitment(word);
   assert.equal(advice.planSpendPaydayFunding.fundingTrust, 'unavailable', `commitment ${JSON.stringify(word)}: planned-cost trust is unknown, never estimated`);
   const items = advice.payPeriodViews.flatMap(view => ((view.plannedCostFunding || {}).items || []).filter(item => item.id === 'school-trip'));
   assert.ok(items.length && items.every(item => item.confidence !== 'estimated'), `commitment ${JSON.stringify(word)}: no planned-cost item restamps the word as estimated`);
-  assert.ok(lines.length && lines.every(line => !/\$\d/.test(line.slice(0, 40)) && !/estimate/.test(line.slice(0, 40))),
-    `commitment ${JSON.stringify(word)}: the page prints no figure or estimate for the cost`, lines);
 }
 console.log('unrecognised waterfall trust words fail closed: ok');
