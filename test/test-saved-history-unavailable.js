@@ -49,7 +49,7 @@ const record = project(capture(input({ day: '2030-02-16', kind: 'closing', perio
 const saved = await selected(unavailable, [record]);
 assert.equal(saved.view.capturedClose.source, 'period-history');
 assert.equal(saved.view.savedHistoryUnavailable, undefined);
-const savedSpend = /data-source="budgetHold">\$12<\/span>/; // The captured 12.34 at whole-dollar precision.
+const savedSpend = /data-source="budgetHold">\$12\.34<\/span>/; // The waterfall displays the captured Budget hold to the cent.
 assert.match(saved.printed, savedSpend);
 
 // A stale unavailable marker can coexist with a captured close at the display boundary.
