@@ -136,3 +136,11 @@ html.stack-view body .wrap { padding-left: 0; padding-right: 0; }
 @media (prefers-reduced-motion: reduce) { html.stack-view .stack-chip, html.stack-view .sc-chev { transition: none; } }
 /* No visual trust treatment (owner decision, Dale, 2026-11-23: "remove all estimate styling"): an estimated or
  * projected figure draws exactly as a calculated or verified one (StackBlocks.estClass is ''). */
+/* The page's own retry state (stack-shell.js showRetry): shown when the page could not be drawn. A data load that
+ * fails keeps the boot notice above (app.js: "Figures remain unavailable" with Retry), which stays visible too. */
+html.stack-view .stack-retry { padding: 48px 4px; text-align: center; }
+html.stack-view .stack-retry h1 { margin: 0 0 12px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
+html.stack-view .stack-retry p { margin: 0 0 20px; font-size: 15px; line-height: 1.5; color: var(--stack-muted); }
+html.stack-view .stack-retry button { font: inherit; font-weight: 700; padding: 12px 28px; border-radius: 999px; border: 0;
+  background: var(--stack-ink); color: var(--stack-bg); cursor: pointer; }
+html.stack-view .stack-retry button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
