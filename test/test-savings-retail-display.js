@@ -124,28 +124,24 @@ async function assertUnknownSpent(detail) {
 }
 
 async function browser({ first, reloaded }, paid, grouped, complete, partial) {
-  for (const view of ['stack', 'classic']) {
-    const stack = view === 'stack';
-    const docs = stack ? [complete, partial, reloaded, paid, grouped] : [first, reloaded, paid, grouped];
-    const app = await H.openBudget(docs, { view });
+  {
+    const docs = [complete, partial, reloaded, paid, grouped];
+    const app = await H.openBudget(docs);
     const { page } = app;
-    const target = key => stack ? page.locator('[data-stack-sheet="savings:' + key + '"]')
-      : page.locator('[data-blend-goal="' + key + '"]');
+    const target = key => page.locator('[data-stack-sheet="savings:' + key + '"]');
     const open = async (key = GOAL) => {
-      if (stack) await page.locator('[data-stack-card="savings"] > summary').click();
+      await page.locator('[data-stack-card="savings"] > summary').click();
       await target(key).click();
-      return stack ? page.locator('.stack-sheet[role="dialog"]') : page.locator('dialog[data-blend-explain][open]');
+      return page.locator('.stack-sheet[role="dialog"]');
     };
     try {
       let detail = await open();
       assert.match(await detail.innerText(), /Invented merchant/);
-      if (stack) {
-        assert.equal(await detail.locator('dt:text-is("Spent") + dd').innerText(), '$35');
-        await page.reload();
-        detail = await open();
-        await assertUnknownSpent(detail);
-        assert.equal(await detail.locator('.stack-sheet-tx li').count(), 0, 'no partial list presented as the tally');
-      }
+      assert.equal(await detail.locator('dt:text-is("Spent") + dd').innerText(), '$35');
+      await page.reload();
+      detail = await open();
+      await assertUnknownSpent(detail);
+      assert.equal(await detail.locator('.stack-sheet-tx li').count(), 0, 'no partial list presented as the tally');
       await page.reload();
       detail = await open();
       assert.match(await detail.innerText(), /as of.*Oct/i);
@@ -159,12 +155,8 @@ async function browser({ first, reloaded }, paid, grouped, complete, partial) {
       await page.reload();
       detail = await open('group:bundle');
       const groupText = await detail.innerText();
-      if (stack) {
-        await assertUnknownSpent(detail);
-        assert.match(groupText, /Spent\s+\$30\b/, 'the independently known member keeps its tally');
-      } else {
-        assert.match(groupText, /Tagged spending:?\s*Withheld/i);
-      }
+      await assertUnknownSpent(detail);
+      assert.match(groupText, /Spent\s+\$30\b/, 'the independently known member keeps its tally');
       assert.match(groupText, /Invented independent merchant/);
       assert.doesNotMatch(groupText, /Invented merchant/);
       assert.deepEqual(app.errors, []);

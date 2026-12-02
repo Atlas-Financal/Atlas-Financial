@@ -254,7 +254,7 @@ console.log('5. A pending row that drops off restores the deduction');
     'inside the range: a pending tied row reads pending; once it drops off the deduction is back at plan', show([tiedPending, gone]));
 }
 
-console.log('6. The served pages (real Stack and Classic renderers)');
+console.log('6. The served page (the real Stack renderers)');
 async function pages() {
   const w = () => worldOf([pay(96.40, { notes: NOTE })]);
   const untied = () => worldOf([pay(96.40)]);
@@ -262,23 +262,12 @@ async function pages() {
     const t = await p.stackText();
     ok(/Surplus after deductions\s*\n\s*\+\$873\b/.test(t), 'Stack: Surplus after deductions +$873 (920.73 - 48.20 excess = 872.53)', t.match(/Surplus after deductions\s*\n[^\n]*/)?.[0]);
     ok(/Bills\s*\n\s*\$0 \/ \$127\b/.test(t), 'Stack Bills card: $0 / $127 (96.40 glaze + 31.07 clay), nothing counted paid (unconfirmed)', t.match(/Bills\s*\n\s*\$[^\n]*\/[^\n]*/)?.[0]);
-  }, { view: 'stack' });
+  });
   await H.withBudget(untied(), async p => {
     const t = await p.stackText();
     ok(/Surplus after deductions\s*\n\s*\+\$824\b/.test(t), 'Stack, untied control: +$824 (920.73 - 96.40: the debit and the plan both deducted, as on main)',
       t.match(/Surplus after deductions\s*\n[^\n]*/)?.[0]);
-  }, { view: 'stack' });
-  await H.withBudget(w(), async p => {
-    const s = await H.snap(p);
-    const bill = H.bill(s, 'Invented glaze service');
-    ok(bill.includes('$96.40') && !s.categories.some(c => c.startsWith('Other spending')),
-      'Classic: the bill row prints $96.40 (existing words) and no Other spending row', bill);
-  }, { view: 'classic' });
-  await H.withBudget(untied(), async p => {
-    const s = await H.snap(p);
-    ok(s.categories.some(c => c.startsWith('Other spending$96.40')), 'Classic, untied control: Other spending $96.40 (as on main)',
-      s.categories.join(' | '));
-  }, { view: 'classic' });
+  });
 }
 
 function mutant(label, anchor, replacement, check) {
