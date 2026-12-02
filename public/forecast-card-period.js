@@ -1101,7 +1101,7 @@
       // discharge a statement minimum a second time. Both requirements are on one card.
       const remainderCents = targetCents === null || towardCents === null || issuerUnknown ? null
         : Math.max(0, targetCents - towardCents, cents(issuerRemaining) || 0);
-      const remainderUnavailable = remainderCents === null || ((chargesUnavailable || overLimitUnknown) && remainderCents < 50);
+      const remainderUnavailable = remainderCents === null || ((chargesUnavailable || overLimitUnknown) && remainderCents > 0 && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
         .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitUnknown ? ['over-limit-unknown'] : []))];
       const stillToPayBack = remainderUnavailable
@@ -1220,26 +1220,23 @@
 
   function creditHeadTotals(lines, unconfirmedPayments) {
     const out = {};
-    // OD-052: add the payments on the displayed rows, including a payment toward an older
-    // balance on a card with no target this period. A quiet zero-target row with no payment
-    // evidence does not withhold the total. Coverage still belongs to each card with an open target.
+    // Header paid-back and target cover the exact same set of cards (open targets, matching the Stack's Credit deduction).
+    // A quiet zero-target row with no open target does not enter either total.
     const coverageLines = lines.filter(hasOpenCreditTarget);
-    const paidLines = lines.filter(line => cents(line.target.amount) !== 0 || cents(line.paidBack.amount) > 0
-      || line.paidBack.reasons?.includes('payment-direction-unresolved'));
-    const unseenPaid = paidLines.filter(line => line.paidBack.amount === null);
+    const unseenPaid = coverageLines.filter(line => line.paidBack.amount === null);
     // An unidentified return withholds the paid side even with nothing to pay back, as it withholds minimumsPaid.
     const reversalHeld = (unconfirmedPayments || []).some(payment => payment.amount < 0);
     out.paidBack = unseenPaid.length || reversalHeld
       ? { amount: null, trust: 'unavailable',
         reasons: [...new Set(unseenPaid.flatMap(line => line.paidBack.reasons).concat(reversalHeld ? ['payment-direction-unresolved'] : []))] }
-      : { amount: paidLines.reduce((sum, line) => sum + cents(line.paidBack.amount), 0) / 100,
-        trust: paidLines.length ? weakest(...paidLines.map(line => line.paidBack.trust)) : weakest(...lines.map(line => line.target.trust)),
-        reasons: [...new Set(paidLines.flatMap(line => line.paidBack.reasons))] };
-    const unseenTarget = lines.filter(line => line.target.amount === null);
+      : { amount: coverageLines.reduce((sum, line) => sum + cents(line.paidBack.amount), 0) / 100,
+        trust: coverageLines.length ? weakest(...coverageLines.map(line => line.paidBack.trust)) : weakest(...lines.map(line => line.target.trust)),
+        reasons: [...new Set(coverageLines.flatMap(line => line.paidBack.reasons))] };
+    const unseenTarget = coverageLines.filter(line => line.target.amount === null);
     out.target = unseenTarget.length
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(unseenTarget.flatMap(line => line.target.reasons))] }
-      : { amount: lines.reduce((sum, line) => sum + cents(line.target.amount), 0) / 100,
-        trust: weakest(...lines.map(line => line.target.trust)), reasons: [] };
+      : { amount: coverageLines.reduce((sum, line) => sum + cents(line.target.amount), 0) / 100,
+        trust: coverageLines.length ? weakest(...coverageLines.map(line => line.target.trust)) : weakest(...lines.map(line => line.target.trust)), reasons: [] };
     const coverUnknown = !coverageLines.length || coverageLines.some(line => line.targetCovered.value === 'unknown');
     out.targetCovered = coverUnknown
       ? { value: coverageLines.length ? 'unknown' : false, trust: coverageLines.length ? 'unavailable' : weakest(...lines.map(line => line.target.trust)),

@@ -182,20 +182,22 @@ test('the Credit dropdown keeps the amount paid and the minimum when charges are
     packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   });
   const line = page.credit.lines.find(row => row.id === 'travelvisa');
-  assert.deepEqual([line.paidBack.amount, line.minimum.amount, line.stillToPayBack.amount], [20, 20, null]);
+  assert.deepEqual([line.paidBack.amount, line.minimum.amount, line.stillToPayBack.amount], [20, 20, 0]);
   assert.ok(line.target.reasons.includes('new-charges-unavailable'));
   const row = waterfallCardRow(page.openWaterfall(), line.id);
-  assert.match(plain(row), /\$20\s*\/\s*≥\s*\$20/);
+  assert.match(plain(row), /\$20\s*\/\s*\$20/);
   assert.match(plain(row), /Minimum\s+\$20/);
-  assert.match(plain(row), /Left\s+—/);
+  assert.match(plain(row), /Left\s+\$0/);
+  assert.doesNotMatch(plain(row), /≥/);
   assert.match(row, /aria-label="Minimum paid"/);
   assert.doesNotMatch(row, /Not yet known/);
   const partial = await render(FIRST, [payment(EXACT, { amount: 5 })], packet => {
     packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   });
   const partialRow = plain(waterfallCardRow(partial.openWaterfall(), line.id));
-  assert.match(partialRow, /\$5 \/ ≥ \$20/);
-  assert.match(partialRow, /Left ≥ \$15/);
+  assert.match(partialRow, /\$5 \/ \$20/);
+  assert.match(partialRow, /Left \$15/);
+  assert.doesNotMatch(partialRow, /≥/);
 });
 
 test('a household transfer pair leaves the Credit head and waterfall at the noted repayment', async () => {
@@ -260,12 +262,12 @@ test('removing the household exclusion lets the outgoing transfer count as unass
   }
 });
 
-test('a payment against an older card balance stays in the Credit head and bar (#1874)', async () => {
+test('a payment against a zero-target card is excluded from both sides of the Credit head (#2004)', async () => {
   const rows = [
     payment('card payment: TD Cash Back Visa', { amount: 19 }),
     { ...issuer, atlasAccountId: 'cashback', amount: -19 },
   ];
-  for (const [target, width] of [[25, 76], [0, 0]]) {
+  for (const target of [25, 0]) {
     const page = await render(THIRD, rows, (_packet, plan) => {
       const travel = plan.obligations.find(item => item.debtId === 'travelvisa');
       if (target) travel.amount = target;
@@ -277,15 +279,15 @@ test('a payment against an older card balance stays in the Credit head and bar (
     assert.deepEqual([quiet.paidBack.amount, quiet.target.amount, older.paidBack.amount, older.target.amount],
       [0, target, 19, 0]);
     assert.deepEqual([totals.paidBack.amount, totals.target.amount, totals.targetCovered.value],
-      [19, target, false], 'the payment counts once and cannot cover another card');
+      [0, target, false], 'the zero-target payment stays on its own row and out of the header');
     const head = page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
-    assert.equal(plain(head), '$19 / $' + target);
+    assert.equal(plain(head), '$0 / $' + target);
     const barWidth = page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1];
-    assert.equal(Number(barWidth), width);
+    assert.equal(Number(barWidth), 0);
   }
 });
 
-test('a named reversal on a zero-target card withholds the paid total (#1874)', async () => {
+test('a named reversal on a zero-target card stays on that card without withholding open-target totals (#2004)', async () => {
   const note = 'card payment: TD Cash Back Visa';
   const page = await render(THIRD, [
     payment(note, { amount: 19 }),
@@ -296,17 +298,17 @@ test('a named reversal on a zero-target card withholds the paid total (#1874)', 
   assert.equal(line.paidBack.amount, null);
   assert.ok(line.paidBack.reasons.includes('payment-direction-unresolved'));
   const { paidBack, target } = page.credit.totals;
-  assert.equal(paidBack.amount, null, 'the reversal makes the total paid amount unknown');
-  assert.ok(paidBack.reasons.includes('payment-direction-unresolved'));
+  assert.equal(paidBack.amount, 0, 'the zero-target card is outside the header set');
   assert.equal(target.amount, 20);
-  assert.equal(plain(page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1]), '— / $20');
+  assert.equal(plain(page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1]), '$0 / $20');
 });
 
 test('a non-due card keeps its named payment when a separate debit has no destination', async () => {
   const page = await render(FIRST, [
     payment('card payment: TD Cash Back Visa'), payment(undefined, { id: 'unassigned', amount: 71 }),
   ]);
-  checkPayment(page, 0, 'estimated', 'card-payment-destination-unconfirmed');
+  assert.equal(page.credit.totals.paidBack.amount, 0);
+  assert.equal(page.credit.totals.target.amount, 20);
   assert.equal(page.credit.totals.minimumsDueCount, 1);
   const line = page.credit.lines.find(item => item.id === 'cashback');
   assert.ok(line.minimum.reasons.includes('no-minimum-due-in-period'));

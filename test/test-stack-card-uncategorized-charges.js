@@ -98,6 +98,13 @@ function assertUnknownRemainderWithPaidMinimum({ summary, waterfall }) {
   assert.doesNotMatch(waterfall, /\$0\b/);
 }
 
+function assertZeroRemainderWithPaidMinimum({ summary, line, waterfall }) {
+  assert.equal(line.stillToPayBack.amount, 0);
+  assert.equal(summary.creditBreakdown.rows.find(row => row.debtId === cardId).amount, 0);
+  assert.match(waterfall, /Minimum <span[^>]*>\$25<\/span><span class="wf-check"[^>]*aria-label="Minimum paid">✓<\/span>/);
+  assert.match(waterfall, /Left <span[^>]*>\$0<\/span>/);
+}
+
 function assertCharge({ summary, line, sheet, tile }, inOther = true) {
   assert.match(sheet, /<dt>New charges<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the card sheet shows both charges');
   assert.match(tile, /class="stack-credit-of"> \/ \$117<\/i>/, 'the card row shows the full target');
@@ -160,7 +167,8 @@ function withOldChargeWithhold() {
   const refund = await render([candidate(null), ['card', -12, null, 'refund', { kind: 'refund' }]]);
   assert.equal(refund.line.spent.amount, null);
   assert.ok(refund.line.spent.reasons.includes('card-credit-purpose-unconfirmed'));
-  assertUnknownRepayment(refund);
+  assertChargesWithheld(refund);
+  assert.equal(refund.line.stillToPayBack.amount, 0);
 
   for (const [scenario, reason, editObservation] of [
     ['stale coverage', 'posted-coverage-incomplete', payload => {
@@ -178,12 +186,13 @@ function withOldChargeWithhold() {
     assert.equal(line.spent.amount, null, scenario);
     assert.equal(line.spent.trust, 'unavailable', scenario);
     assert.ok(line.spent.reasons.includes(reason), `${scenario}: ${line.spent.reasons.join(', ')}`);
-    assertUnknownRepayment(page);
     if (scenario === 'manual balance update') {
+      assertChargesWithheld(page);
       assert.equal(line.paidBack.amount, 25, 'the Bills payment remains visible');
       assertPaidMinimum(page, 25);
-      assertUnknownRemainderWithPaidMinimum(page);
+      assertZeroRemainderWithPaidMinimum(page);
     } else {
+      assertUnknownRepayment(page);
       assert.doesNotMatch(tile, /stack-credit-tick is-on/, 'the stale coverage leaves the payment unconfirmed too');
     }
   }
@@ -200,9 +209,9 @@ function withOldChargeWithhold() {
     assert.equal(line.paidBack.amount, 25);
     assert.equal(line.target.amount, 25, 'the known lower bound is still available');
     assert.equal(line.target.newCharges, null);
-    assertUnknownRepayment(page);
+    assertChargesWithheld(page);
     assertPaidMinimum(page, 25);
-    assertUnknownRemainderWithPaidMinimum(page);
+    assertZeroRemainderWithPaidMinimum(page);
   }
 
   function useOverLimitCard(payload, data) {
@@ -248,7 +257,8 @@ function withOldChargeWithhold() {
   assert.equal(noFutureMinimum.role, 'future');
   assert.equal(noFutureMinimum.line.target.amount, 0);
   assert.ok(noFutureMinimum.line.minimum.reasons.includes('no-minimum-due-in-period'));
-  assertUnknownRepayment(noFutureMinimum);
+  assertChargesWithheld(noFutureMinimum);
+  assert.equal(noFutureMinimum.line.stillToPayBack.amount, 0);
   assert.equal(noFutureMinimum.waterfall, undefined, 'the dropdown omits cards with no scheduled amount');
   assert.doesNotMatch(noFutureMinimum.tile, /stack-credit-tick is-on/);
 

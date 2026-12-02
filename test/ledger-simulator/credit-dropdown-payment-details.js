@@ -54,17 +54,19 @@ async function proveCreditDropdownPaymentDetails() {
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
   assert.match(complete.head, /Credit \$20 \/ \$25/);
-  assert.match(complete.row, /\$20 \/ ≥ \$25/);
+  assert.match(complete.row, /\$20 \/ \$25/);
   assert.match(complete.row, /Minimum \$25/);
-  assert.match(complete.row, /Left ≥ \$5/);
+  assert.match(complete.row, /Left \$5/);
+  assert.doesNotMatch(complete.row, /≥/);
 
   // Isolate the issuer-side evidence. The ledger-named Bills debit remains known.
   const incomplete = await read(13, 25);
   incomplete.liveOverlay.currentPeriodActuals.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   const uncertain = await render(incomplete, date(0));
-  assert.match(uncertain.row, /\$25 \/ ≥ \$25/);
+  assert.match(uncertain.row, /\$25 \/ \$25/);
   assert.match(uncertain.row, /Minimum \$25/);
-  assert.match(uncertain.row, /Left —/);
+  assert.match(uncertain.row, /Left \$0/);
+  assert.doesNotMatch(uncertain.row, /≥/);
 }
 
 module.exports = { proveCreditDropdownPaymentDetails };

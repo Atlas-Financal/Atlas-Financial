@@ -181,7 +181,7 @@ console.log('5. Mutants: each must fail a check above');
   const om = current(real, file => (file === 'public/stack-credit.js' ? overMinimums : read(file)));
   ok(overMinimums !== csrc && om.head !== '$350 / $350', 'MUTANT: the head restored to paid over the minimums due is caught', om.head);
   const msrc = read('public/forecast-card-period.js');
-  const everyLine = msrc.replace('const unseenPaid = paidLines.filter(line => line.paidBack.amount === null);',
+  const everyLine = msrc.replace('const unseenPaid = coverageLines.filter(line => line.paidBack.amount === null);',
     'const unseenPaid = lines.filter(line => line.paidBack.amount === null);');
   const el = completed(engine(file => (file === 'public/forecast-card-period.js' ? everyLine : read(file))));
   ok(everyLine !== msrc && el.headPaid === null, 'MUTANT: a head summed over every card is blanked by the quiet HELOC, which section 4 rejects', el.head);
