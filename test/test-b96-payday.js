@@ -80,14 +80,13 @@ function publishedAdvice(plan, extra) {
   const weekly = opts.weeklyVariable != null ? opts.weeklyVariable : advice.weekly;
   const sim = weekly === advice.weekly ? advice.sim
     : F.simulate(plan, asOf, Object.assign({}, advice.simOptions, { weeklyVariable: weekly }));
-  const status = F.planStatus(advice, { weeklyOverride: opts.weeklyVariable, sim });
   const budget = F.budgetBreakdown(plan, periods, {
     paypalPerMonth: live.paypal ? live.paypal.perMonth : 0,
     weeklyCap: weekly, recommendedWeekly: advice.weekly, asOf,
   });
   const revolving = F.utilisation(opts.debts || live.debts,
     opts.extraFacilities || live.revolvingExtra, plan).totalAvailable;
-  return { advice, status, sim, budget, revolving, weekly };
+  return { advice, sim, budget, revolving, weekly };
 }
 
 console.log('=== A. current opening cash identity, independently ===');
@@ -313,8 +312,6 @@ console.log('\n=== I. published weekly cap and funding sequence ===');
   const first = (advice.fundingSequence || [])[0];
   ok(first,
     'the master funding sequence still exists on Forecast.recommend');
-  ok(liveRun.status.id === (advice.mode === 'infeasible' ? 'infeasible' : liveRun.status.id),
-    'status band does not contradict recommend.mode');
 }
 
 console.log('\n=== K. explicit INFEASIBLE when the protected plan cannot work ===');
@@ -336,17 +333,10 @@ console.log('\n=== K. explicit INFEASIBLE when the protected plan cannot work ==
     fundingSources: [{ id: 'empty', label: 'Empty', short: 'empty', available: 10, rank: 1 }],
     debts: [], extraFacilities: [], extraDebtTarget: null,
   }));
-  const status = F.planStatus(rec, { sim: rec.sim });
   ok(rec.mode === 'infeasible' && rec.infeasible,
     'Forecast.recommend reports infeasible on an unfundable protected plan',
     rec.mode);
-  ok(status.id === 'infeasible',
-    'planStatus copies that INFEASIBLE result rather than saying onPlan',
-    status.id);
-  const mission = F.mission(rec, { marks: [] }, { sim: rec.sim });
-  ok(mission.parts.length === 1 && mission.parts[0].id === 'infeasible',
-    'Forecast.mission emits the infeasible outcome rather than holdSpending at $0',
-    mission.parts.map(p => p.id).join(' → '));
+
 }
 
 console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
@@ -387,18 +377,11 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
     && near(independentGap, unfunded.advice.funding.shortfall),
     'engine shortfall equals the independent buffer minus cash',
     `${independentGap} vs gap ${unfunded.advice.gap.amount} / shortfall ${unfunded.advice.funding.shortfall}`);
-  ok(unfunded.status.id === 'unfunded',
-    'planStatus is unfunded, not onPlan at $0', unfunded.status.id);
-  const unfundedMission = F.mission(unfunded.advice, { marks: [] }, { sim: unfunded.sim });
-  ok(unfundedMission.parts.some(p => p.id === 'fundingShortfall')
-    && !unfundedMission.parts.some(p => p.id === 'holdSpending'),
-    'mission is fundingShortfall rather than holdSpending at $0',
-    unfundedMission.parts.map(p => p.id).join(' → '));
+
 
   const unfundedOverride = publishedAdvice(unfundedPlan,
     Object.assign({}, unfundedOpts, { weeklyVariable: 75 }));
-  ok(unfundedOverride.advice.funding && unfundedOverride.advice.funding.feasible === false
-    && unfundedOverride.status.id === 'unfunded',
+  ok(unfundedOverride.advice.funding && unfundedOverride.advice.funding.feasible === false,
     'an unfunded gap stays unfunded when the household types a weekly override');
 
   const fatPlan = {

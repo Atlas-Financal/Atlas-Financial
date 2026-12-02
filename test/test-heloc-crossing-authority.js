@@ -151,10 +151,6 @@ const liveDebt = F.projectDebts(plan, data.debts, asOf, Object.assign({},
   advice.simOptions, { weeklyVariable: advice.weekly,
     extraFacilities: data.revolvingExtra,
     extraDebtTarget: plan.nextDollar && plan.nextDollar.target }));
-const liveMission = F.mission(advice, liveDebt, { sim: advice.sim });
-const liveHelocPart = (liveMission.parts || []).find(p => p.id === 'helocLimit');
-ok(!liveHelocPart,
-  'the household-facing mission has no HELOC-crossing instruction on this walk');
 ok(near((advice.funding && advice.funding.borrowed) || 0, 0),
   'available HELOC credit is not borrowed cash on this opening');
 ok(advice.plannedDebt && advice.plannedDebt.permitted === false,

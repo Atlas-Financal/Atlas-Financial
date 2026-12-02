@@ -195,11 +195,8 @@ const SHARD_SECONDS = Object.freeze({
   'test-savings-consumer-contract-part-4.js': 175,
   'test-figures-snapshot-credit-planning.js': 171,
   'test-savings-capture-roster.js': 168,
-  'test-nextmove.js': 165,
   'test-savings-consumer-contract-part-2.js': 160,
-  'test-status-band.js': 158,
   'test-bill-settlement-identities.js': 119,
-  'test-counterfactuals.js': 107,
   'test-assistant-routine-cleanup.js': 106,
   'test-cardcoverage-probe-reuse.js': 92,
   'test-savings-capture-fidelity.js': 89,
@@ -276,7 +273,6 @@ const SHARD_SECONDS = Object.freeze({
   'test-savings-payday-sweep-s1.js': 8,
   'test-bell-standing-bills-split.js': 7,
   'test-card-payment-diagnostic-dependencies.js': 7,
-  'test-mission.js': 7,
   'test-private-period-history.js': 7,
   'test-r1-ready-path-card-protection.js': 7,
   'test-reported-savings-earmarks.js': 7,
@@ -460,7 +456,7 @@ const START_FIRST = Object.freeze([
   'test-savings-consumer-contract-part-3.js', 'test-savings-consumer-contract-part-4.js',
   'test-savings-consumer-contract-part-5.js',
   'test-savings-capture-roster.js', 'test-figures-snapshot-credit-planning.js',
-  'test-live-plan.js', 'test-nextmove.js', 'test-settlement-evidence-confirmation.js',
+  'test-live-plan.js', 'test-settlement-evidence-confirmation.js',
 ]);
 // Suites that rewrite shared checkout state (found by tracing every suite's
 // file writes): they run alone, before the pool starts, never beside another suite.

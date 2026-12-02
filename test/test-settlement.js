@@ -107,19 +107,6 @@ function sinkingLabels(plan, start) {
   return ((b && b.sinkingItems) || []).map(s => s.label);
 }
 
-function estimatedRisk(plan, start) {
-  const sim = F.simulate(plan, start, { weeklyVariable: 0 });
-  const outlook = F.planPhases(plan, {
-    weekly: 0,
-    sim,
-    gap: null,
-    funding: { feasible: true, shortfall: 0, parts: [] },
-  }, {
-    marks: [{ day: 0, date: start, consumer: 0, headroom: 0, debts: [] }],
-    crossings: [],
-  }, { sim, disabled: [] });
-  return (outlook.risks || []).find(r => r.id === 'estimatedCommitments') || null;
-}
 
 console.log('=== preserved: unsettled $786 future commitment reserves $786 ===');
 {
@@ -266,20 +253,10 @@ console.log('\n=== G. sinking-fund and estimated-risk use the same opening rule 
   ok(afterSinking.includes('Same-day sibling') && beforeSinking.includes('Same-day sibling'),
     'sinking fund still names the unsettled sibling on both sides');
 
-  const beforeRisk = estimatedRisk(plan, AUG9);
-  const afterRisk = estimatedRisk(plan, START);
-  const laterRisk = estimatedRisk(plan, AUG15);
-  ok(beforeRisk && beforeRisk.labels.includes('Fusion camp (synthetic)')
-    && near(beforeRisk.total, CAMP),
-    'estimated-risk still includes the $786 camp before settlement');
-  ok(!afterRisk || !afterRisk.labels.includes('Fusion camp (synthetic)'),
-    'estimated-risk drops the camp on the settlement date');
-  ok(!laterRisk || !laterRisk.labels.includes('Fusion camp (synthetic)'),
-    'estimated-risk stays dropped after the settlement date');
   ok(F.commitmentSettledBy(plan.commitments[0], AUG9) === false
     && F.commitmentSettledBy(plan.commitments[0], START) === true
     && F.commitmentSettledBy(plan.commitments[0], AUG15) === true,
-    'both consumers follow Forecast.commitmentSettledBy');
+    'the sinking-fund label follows Forecast.commitmentSettledBy');
 }
 
 console.log('\n=== snapshot-equivalent budgetBreakdown follows settlement timing ===');
