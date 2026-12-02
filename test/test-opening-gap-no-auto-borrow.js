@@ -139,12 +139,6 @@ console.log('\n=== HELOC headroom does not auto-fund the opening gap ===');
   ok(rec.plannedDebt && rec.plannedDebt.permitted === false
     && rec.plannedDebt.borrowed === 0,
     'plannedDebt stays opt-in and is not invented for the gap');
-  const mission = F.mission(rec, F.projectDebts(data.plan, data.debts, AS_OF,
-    Object.assign({}, rec.simOptions, { weeklyVariable: rec.weekly })));
-  ok(mission.parts.some(p => p.id === 'fundingShortfall'),
-    'the mission names the funding shortfall');
-  ok(!mission.parts.some(p => p.id === 'holdSpending'),
-    'the mission does not instruct a weekly spend while the gap is unfunded');
 }
 
 console.log('\n=== legacy fundingDebtId cannot authorize an opening-gap draw ===');

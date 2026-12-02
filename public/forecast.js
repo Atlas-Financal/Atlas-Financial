@@ -990,6 +990,7 @@
     return out;
   }
   function biweeklyDates(anchor, start, end) {
+    if (!isoDay(anchor)) return [];
     const out = [];
     // Walk back so an anchor after `start` still yields any earlier occurrences.
     let t = anchor;
@@ -3207,6 +3208,9 @@
     const isoDay = value => typeof value === 'string' && realCalendarDate(value);
     const dayOk = value => (typeof value === 'number' || typeof value === 'string')
       && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
+    // These declarations withhold the whole bill, regardless of which cadence term is active.
+    const authoredUndated = carrier !== 'commitment' && !!row.needsDate;
+    const invalidBillStart = carrier !== 'commitment' && row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue);
     let date = null;
     let dateKnown = false;
     if (carrier === 'commitment') {
@@ -3214,7 +3218,7 @@
         ? (isoDay(row.date) ? row.date : null)
         : commitmentMonthDay15FromWhen(row.when);
       dateKnown = date != null;
-    } else if (!row.needsDate) {
+    } else if (!authoredUndated) {
       switch (row.frequency) {
         case 'once': dateKnown = isoDay(row.date); date = dateKnown ? row.date : null; break;
         case 'monthly': dateKnown = dayOk(row.day); break;
@@ -3224,11 +3228,9 @@
         case 'biweekly': dateKnown = isoDay(row.anchor); break;
         default: dateKnown = false;
       }
-      // A malformed authored lower bound cannot silently discard every
-      // occurrence or let lexical comparisons manufacture a schedule.
-      if (row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue)) dateKnown = false;
     }
-    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown,
+    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown || invalidBillStart,
+      wholeBillDateUnknown: authoredUndated || invalidBillStart,
       from: carrier === 'bill' && isoDay(row.firstDue) ? row.firstDue : null };
   }
 
@@ -3244,6 +3246,19 @@
   // scenario monthly figure takes precedence over it.
   function planIncomeInvalidReason(stream, start, end, opts) {
     if (!PLAN_FREQUENCIES.has(stream.frequency)) return 'plan-frequency-invalid';
+    // Only an active biweekly term needs an anchor. A cutover can leave the
+    // prior term valid even when the replacement has no usable date.
+    if (stream.frequency === 'biweekly' || stream.timingBefore?.frequency === 'biweekly') {
+      const first = isoDay(stream.firstDue) && stream.firstDue > start ? stream.firstDue : start;
+      const last = isoDay(stream.lastDue) && stream.lastDue < end ? stream.lastDue : end;
+      const prior = stream.timingBefore;
+      const cutover = typeof prior?.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prior.from) ? prior.from : null;
+      if (first <= last) {
+        const currentActive = !cutover || last >= cutover;
+        if (currentActive && stream.frequency === 'biweekly' && !isoDay(stream.anchor)) return 'income-anchor-invalid';
+        if (cutover && first < cutover && prior.frequency === 'biweekly' && !isoDay(prior.anchor)) return 'income-anchor-invalid';
+      }
+    }
     // H2-12: a yearly income stream on a day its month never has is unknown, not silently dropped.
     if (impossibleYearlyDates(stream, start, end).size > 0) return 'plan-date-invalid';
     const override = incomeOverrideState(opts || {}, stream.id);
@@ -3270,17 +3285,17 @@
     const disabled = new Set(opts.disabled || []);
     const represented = representedKeySet(plan, opts, start);
     const periodStart = spendingCycle(plan, start)?.start;
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       if (!b || !billIsHouseholdObligation(b)) continue;
       if (billNeedsDate(b)) {
         // A6 (#726): an undated bill could fall on any day from its
         // earliest possible date, so every walk reaching that day cannot
         // quantify it. The lower bound stays metadata, never a guessed due day.
         const from = billUndatedEarliest(b);
-        if (!from || from <= end) {
-          unknowns.push({ carrier: 'bill', id: b.id || null,
-            date: null,
-            dateUnknown: true, from, reason: 'bill-date-unknown' });
+        const through = b.frequency === 'biweekly' && b.timingBefore && isoDay(b.lastDue) ? b.lastDue : null;
+        if ((!from || from <= end) && (!through || through >= start)) {
+          unknowns.push({ carrier: 'bill', id: b.id || null, date: null,
+            dateUnknown: true, from, ...(through ? { through } : {}), reason: 'bill-date-unknown' });
         }
         continue;
       }
@@ -3557,9 +3572,9 @@
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
         unknowns: [], issues: [], reason: null };
     }
+    const issues = Array.from(new Set(unknowns.map(u => u.reason)));
     return { status: 'unavailable', start, end, source: 'Forecast.scheduledAmountState',
-      unknowns,
-      issues: Array.from(new Set(unknowns.map(u => u.reason))),
+      unknowns, issues,
       // The published reason names the actual cause: a settlement-
       // remaining unknown is neither missing nor unparseable — its
       // original amount is finite and its remaining is uncertain.
@@ -3573,6 +3588,8 @@
         ? 'The Other spending target has no valid effective date, so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'plan-frequency-invalid' || u.reason === 'plan-amount-invalid')
         ? 'An income or obligation has a frequency or amount Forecast cannot read, so the totals and plan verdicts that depend on it are unknown.'
+        : issues.length === 1 && issues[0] === 'income-anchor-invalid'
+        ? 'A biweekly income has no valid anchor date, so totals that depend on its schedule are unknown.'
         : unknowns.every(u => u.reason === 'plan-date-invalid')
         ? 'An income or obligation is scheduled on a day its month never has (such as April 31), so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'statement-occurrence-invalid')
@@ -4656,7 +4673,7 @@
         });
       }
     }
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       // Paying account never erases household-obligation status. Only an
       // explicit householdObligation: false drops the bill from the schedule.
       // A bill that still needs a date is printed by calendarBillSections;
@@ -14711,7 +14728,7 @@
       const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
       const closing = same.filter(record => record.content.kind === 'closing')
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)))[0];
-      if (!closing) { markUnavailable(view); continue; }
+      if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, BASELINE_KINDS); continue; }
       const earlier = same.filter(record => BASELINE_KINDS.includes(record.content.kind)
         && String(record.capturedAt) <= String(closing.capturedAt))
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt))).pop() || null;
@@ -15562,203 +15579,13 @@
       .reduce((s, p) => s + p.amount, 0);
   }
 
-  /* --------------------------------------------- alternative gap assumptions */
-  // "What if the gap were covered differently?" — asked and answered here.
-  //
-  // `public/plan.js` used to compose both of these itself. It invented a
-  // funding source holding `available: Infinity` and re-ran `recommend` to
-  // publish "cover the whole gap and it becomes $X/week"; and inside the risk
-  // list it chose `fundingDebtId: 'heloc'`, re-ran `recommend` and
-  // `projectDebts`, found the resulting crossing and published the date. The
-  // arithmetic was always the engine's. What lived in the page was the part
-  // that decides: WHICH alternative is worth running, WHAT assumption stands
-  // for it, under WHICH scenario, and WHETHER the answer means anything.
-  //
-  // Two rules make this a coordinator rather than a second scenario engine:
-  //
-  //   ONE AUTHORITY   every figure comes back through `recommend` and
-  //                   `projectDebts`. Nothing is re-derived here.
-  //   ONE VARIABLE    each alternative copies `advice.planOptions` verbatim and
-  //                   replaces exactly one key, `fundingSources`. The scenario,
-  //                   target buffer, income overrides, disabled commitments,
-  //                   debt records and extra-debt settings cannot drift from
-  //                   the plan on screen, because they are never restated.
-  //
-  // The assumptions are finite and sourced. Infinite money is not a financial
-  // model: it silently replaced the real allocation with an external one, so
-  // the "if it were covered" answer quietly dropped the HELOC draw the actual
-  // plan makes. Full coverage is instead exactly the shortfall, from outside
-  // the declared sources, added to the allocation that already exists.
-  function counterfactuals(plan, asOf, advice, debtProj, opts) {
-    opts = opts || {};
-    const income = incomeReconciliationState(plan, asOf);
-    if (income.status === 'unavailable') return { status: 'unavailable', reason: income.reason,
+  /* ---- retired (old Atlas page) ----
+     counterfactuals ran the "if the gap were covered" alternatives only public/plan.js showed. Removed with the old
+     Plan page; this stand-in returns the unavailable shape that page already renders and carries no figure. Delete
+     with public/plan.js. */
+  function counterfactuals() {
+    return { status: 'unavailable', reason: 'Plan alternatives are retired with the old Plan page.',
       fullGapCoverage: null, gapFundingAlternatives: [] };
-    // Both alternatives are measured against a real answer and a real debt
-    // walk. Assuming either would publish a comparison against nothing.
-    if (!advice || !advice.planOptions) {
-      throw new Error('counterfactuals requires a recommend() result');
-    }
-    if (!debtProj) {
-      throw new Error('counterfactuals requires the debt projection being shown');
-    }
-
-    const base = advice.planOptions;
-    const gap = advice.gap || null;
-    const funding = advice.funding || null;
-    const debts = opts.debts != null ? opts.debts : base.debts;
-    // The weekly figure actually on screen, so the alternative debt walk is
-    // comparable with the one beside it rather than with the recommendation.
-    const weekly = opts.weekly != null ? opts.weekly : advice.weekly;
-    const declared = (base.fundingSources || []).slice();
-
-    // The one variable. Everything else is inherited.
-    const withFunding = sources =>
-      recommend(plan, asOf, Object.assign({}, base, { fundingSources: sources }));
-
-    /* ---- if the whole opening gap were covered ---- */
-    function fullGapCoverage() {
-      const out = { id: 'fullGapCoverage' };
-      // Nothing to cover. Publishing "if it were covered" against no gap
-      // describes a problem the household does not have.
-      if (!gap || !funding) return Object.assign(out, { applies: false, reason: 'noOpeningGap' });
-      // The declared sources already reach it, so the alternative and the plan
-      // are the same plan. This is the condition the page expressed as the
-      // `unfunded` status verdict; it is the funding result either way.
-      if (funding.feasible) {
-        return Object.assign(out, { applies: false, reason: 'gapAlreadyFundable' });
-      }
-
-      // Exactly the part no declared source can reach, found outside them, as
-      // money rather than as borrowing — the assumption is that the household
-      // is given or releases the missing amount, not that it takes on more
-      // debt. Ranked last, so it receives only what the real allocation leaves
-      // and every real source keeps the part it was already given.
-      const topUp = funding.shortfall;
-      const lastRank = declared.reduce((r, o) => Math.max(r, o.rank || 0), 0);
-      const alt = withFunding(declared.concat([{
-        id: 'externalCoverage',
-        label: 'Money found outside the declared sources',
-        short: 'money found outside these accounts',
-        available: topUp, debtId: null, rank: lastRank + 1,
-      }]));
-      const altFunding = alt.funding || { borrowed: 0, allocated: 0, feasible: true };
-
-      return Object.assign(out, {
-        applies: true,
-        gapAmount: gap.amount,
-        // What the declared sources do reach, which is the allocation itself
-        // rather than a subtraction done somewhere else.
-        fundable: funding.allocated,
-        shortfall: topUp,
-        // What the assumption supplies, stated so it can be checked against
-        // the shortfall rather than taken on trust.
-        externalTopUp: topUp,
-        weekly: alt.weekly,
-        effectiveFrom: alt.effectiveFrom,
-        // The alternative's borrowing, and the borrowing the ASSUMPTION adds.
-        // The second is zero by construction: external coverage carries no
-        // debt id and cannot displace a source ranked above it.
-        borrowed: altFunding.borrowed,
-        addsBorrowing: altFunding.borrowed - funding.borrowed,
-      });
-    }
-
-    /* ---- if a credit facility funded the gap instead ---- */
-    // WHICH facilities can be asked this is derived from the canonical funding
-    // options: a usable option that names a debt record is a facility the
-    // household could draw the gap from. No id is chosen here, and none is
-    // chosen in a page.
-    function gapFundingAlternatives() {
-      return declared
-        .filter(o => !o.unusable && o.debtId && o.available > 0)
-        .sort((a, b) => (a.rank || 0) - (b.rank || 0))
-        .map(alternativeFor);
-    }
-
-    function alternativeFor(option) {
-      const out = { id: 'gapFunding:' + option.id, sourceId: option.id,
-        debtId: option.debtId, short: option.short || option.label };
-      const no = (reason, extra) =>
-        Object.assign(out, { applies: false, reason }, extra || {});
-
-      if (!gap || !funding) return no('noOpeningGap');
-      // The plan already draws on this facility to cover the gap, so the debt
-      // lines on screen already carry the draw and there is no cheaper path
-      // left to contrast it against. Measured per facility rather than as "any
-      // borrowing at all", because another facility's draw says nothing about
-      // this one.
-      if (funding.parts.some(p => p.debtId === option.debtId)) return no('alreadyFunded');
-
-      const current = (debtProj.crossings || [])
-        .find(c => c.id === option.debtId && !c.alreadyOver && !c.onOrBefore) || null;
-      // No limit crossing to move. The alternative may still be worse, but
-      // "brings the crossing forward" is not a thing that can be said about it.
-      if (!current) return no('noCurrentCrossing');
-      const currentCrossing = { date: current.date, day: current.day };
-      // Debt capacity is not automatic opening-gap cash. Re-entering
-      // recommend() with only this facility used to auto-draw it — the same
-      // unapproved-borrowing path B70 forbids. Planned borrowing stays
-      // opt-in on Forecast.plannedDebt.
-      if (option.debtId) {
-        return no('borrowing-not-automatic', {
-          currentCrossing, gapAmount: gap.amount, available: option.available,
-        });
-      }
-
-      // The facility funds the gap through its own declared headroom, so an
-      // alternative it cannot actually supply is reported as one, not priced.
-      // The page used to pass `fundingDebtId` with no sources at all, which
-      // took the engine's unattributed-injection fallback and drew the WHOLE
-      // gap on the facility however little it held: at a $1,500 buffer the
-      // funding card read "Not enough — $975.32 short of the $2,043.16 needed"
-      // directly above a risk line pricing a $2,043.16 draw on that same
-      // facility, and the crossing date it published was manufactured by the
-      // overdraw.
-      const alt = withFunding([option]);
-      const altFunding = alt.funding || null;
-      if (!altFunding || !altFunding.feasible) {
-        return no('sourceCannotCoverGap', {
-          currentCrossing, gapAmount: gap.amount, available: option.available,
-          shortBy: Math.max(0, gap.amount - option.available),
-        });
-      }
-
-      const draw = drawnOn(altFunding, option.debtId);
-      // The same debt walk the page shows, under the same weekly figure and the
-      // same facilities — only the funding assumption differs. Walked once, so
-      // the draw appears in the projection exactly where the injection put it.
-      const moved = projectDebts(plan, debts, asOf, Object.assign({}, alt.simOptions, {
-        weeklyVariable: weekly,
-        extraFacilities: opts.extraFacilities,
-        extraDebtTarget: base.extraDebtTarget,
-      }));
-      const crossing = (moved.crossings || [])
-        .find(c => c.id === option.debtId && !c.alreadyOver && !c.onOrBefore) || null;
-      // Borrowing on a facility can only bring its own crossing nearer or leave
-      // it where it is. If it does not move it, there is no alternative date to
-      // publish, and naming the same day as though it were news would be one.
-      if (!crossing || !(crossing.date < current.date)) {
-        return no('noEarlierCrossing', { currentCrossing, draw });
-      }
-
-      return Object.assign(out, {
-        applies: true,
-        draw,
-        currentCrossing,
-        alternateCrossing: { date: crossing.date, day: crossing.day },
-        daysEarlier: diffDays(crossing.date, current.date),
-        // What this alternative would be used INSTEAD of — the sources the real
-        // allocation uses today. The page named "her account" in a fallback
-        // string; which source is displaced is a fact about the allocation.
-        displaces: funding.parts.map(p => p.short),
-      });
-    }
-
-    return {
-      fullGapCoverage: fullGapCoverage(),
-      gapFundingAlternatives: gapFundingAlternatives(),
-    };
   }
 
   /* ------------------------------------------------- household budget */
@@ -18653,12 +18480,12 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 
   const {
-    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, recordPeriodSnapshot,
     publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
