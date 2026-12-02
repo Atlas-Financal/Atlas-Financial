@@ -152,14 +152,11 @@
     }
     const cards = view.stackSummary && view.stackSummary.bills ? view.stackSummary.bills.cardMinimums : null;
     if (!Array.isArray(cards)) return '';
-    return cards.map((card, i) => {
-      const source = `stackSummary.bills.cardMinimums.${i}.amount`;
-      const cell = card && isAmount(card.amount)
-        ? `<span class="n${est(view, 'stackSummary.bills.trust')}" data-source="${source}">${escape(repaymentMoney(card.amount))}</span>`
-        : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
-      return `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b></span>`
-        + `<span class="wf-amt">${cell}</span></li>`;
-    }).join('');
+    // Review finding on #2123 (CHATGPT2, 2c6f3b0f): this fallback names only the Bills minimum, which is neither the
+    // published paid-back value nor the published total. Every Credit row keeps the paid / total shape, so with no
+    // published Credit line the card's paid and total are two dashes, never the minimum.
+    return cards.map(card => `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b></span>`
+      + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span></span></li>`).join('');
   }
 
   const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';

@@ -154,4 +154,21 @@ console.log('3. Mutants: each returned descriptor is caught');
   }
 }
 
+console.log('4. Only the Bills minimum is published (no Credit line): every row keeps paid / total, never the minimum');
+{
+  // Invented period: no creditBreakdown rows and no Credit lines, so the dropdown falls back to the card minimums.
+  const { fns, win } = load();
+  const v = view();
+  delete v.stackSummary.creditBreakdown;
+  const ctx = { ...context([]), recommendation: { payPeriodViews: [v] } };
+  fns.credit(el(), ctx);
+  const opened = win.StackWaterfall.html(ctx, { creditOpen: true });
+  const rows = [...opened.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => text(m[1]));
+  ok(JSON.stringify(rows) === JSON.stringify(['Invented Alpha — / —', 'Invented Bravo — / —', 'Invented Charlie — / —']),
+    'each fallback row reads "name — / —" with explicit unavailable paid and total cells', JSON.stringify(rows));
+  const dropdown = opened.slice(opened.indexOf('<ul class="wf-cards"'), opened.indexOf('</ul>', opened.indexOf('<ul class="wf-cards"')));
+  ok(!/\$25|\$30|\$20|25|30/.test(text(dropdown)), 'no card minimum amount appears in the fallback dropdown', (text(dropdown).match(/\$?\d+/) || [])[0]);
+  ok(!descriptor(dropdown) && !DATE.test(text(dropdown)), 'the fallback adds no descriptor word, check, caption or date');
+}
+
 console.log(`\nAll ${checks} Credit dropdown name and paid / total checks passed`);
