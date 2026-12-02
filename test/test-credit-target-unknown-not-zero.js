@@ -88,14 +88,20 @@ async function scenario(hasMinimum) {
     const fs = require('node:fs');
     const original = fs.readFileSync;
     const target = path.resolve(__dirname, '..', 'public', 'stack-credit.js');
+    const anchor = '${esc(repaymentMoney(r.target))}';
+    let replacements = 0;
     fs.readFileSync = function (file, ...args) {
       const text = original.call(this, file, ...args);
-      return typeof file === 'string' && path.resolve(file) === target && typeof text === 'string'
-        ? text.replace('<i class="stack-credit-of${targetSoft}"> / ${esc(money(r.target))}</i>', '<i class="stack-credit-of${targetSoft}"> / ≥ ${esc(money(r.target))}</i>') : text;
+      if (typeof file !== 'string' || path.resolve(file) !== target || typeof text !== 'string') return text;
+      return text.replaceAll(anchor, match => {
+        replacements++;
+        return '≥ ' + match;
+      });
     };
     let mutated;
     try { mutated = await scenario(true); } finally { fs.readFileSync = original; }
-    ok(!noBound(mutated.credit), 'MUTANT: a row printing "≥" fails the no-"≥" check', mutated.row);
+    assert.equal(replacements, 1, 'mutate exactly one Credit row target');
+    ok(!noBound(mutated.credit) && /\/ ≥ \$25$/.test(mutated.row), 'MUTANT: a row printing "≥" fails the no-"≥" check', mutated.row);
   }
   console.log(checks + ' checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
