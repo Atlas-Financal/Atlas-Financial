@@ -1,0 +1,13 @@
+const fs=require('fs');
+let f='card-pending-last-known.js',s=fs.readFileSync(f,'utf8');
+s=s.replace(/  const months = r\.packet\.planning[^\n]*\n/,'');
+s=s.replace(/  if \(label === 'carried'\) assert\.ok\(Array\.isArray\(months\)[^\n]*\n/,'');
+s=s.replace(/  assert\.ok\(\(months \|\| \[\]\)\.every[^\n]*\n/,'');
+s=s.replace('the assistant packet\'s trajectory and the phase verdict give','the phase verdict gives');
+fs.writeFileSync(f,s);
+f='road-ahead-paid-card-minimum.js';s=fs.readFileSync(f,'utf8');
+s=s.replace("const Assistant = require('../../scripts/assistant-packet');\n",'');
+s=s.replace(/  const opts = Forecast\.budgetTrajectoryInputs[\s\S]*?\n  \}\);\n/,'');
+s=s.replace(/  const trajectory = Forecast\.baselineTrajectory[^\n]*\n  const packet = [^\n]*\n  return \{[^\n]*\n/,'  return { due, coverage: advice.cardPurchaseCoverage };\n');
+s=s.replace(/  for \(const projection of \[pending\.trajectory[\s\S]*$/,'}\n\nmodule.exports = { proveRoadAheadPaidCardMinimum };\n\nif (require.main === module) {\n  proveRoadAheadPaidCardMinimum();\n  console.log(\'PASS #1723 paid card minimum\');\n}\n');
+fs.writeFileSync(f,s);

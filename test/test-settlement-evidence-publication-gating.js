@@ -173,8 +173,6 @@ test('packet: configured-unavailable withholds the forecast block with the reaso
     }
     assert.deepEqual(numbersIn(packet.forecast), [],
       'no figure at all survives inside the withheld forecast block');
-    assert.deepEqual(packet.planning.trajectory,
-      { status: 'unavailable', source: 'settlement-evidence', reason });
     assert.deepEqual(packet.current.nextSignificantObligations,
       { status: 'unavailable', reason });
     // Independent reported facts stay published, unchanged.

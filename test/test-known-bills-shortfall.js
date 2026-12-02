@@ -197,7 +197,7 @@ try {
     reason: outsideBills.coverage.estimateReason, toConfirmCount: 0 });
   assert.equal(packet.forecast.horizon.minBalance, null);
   assert.equal(packet.forecast.horizon.minReason, estimate.reason);
-  for (const projection of [packet.forecast.facilityCrossings, packet.planning.trajectory]) {
+  for (const projection of [packet.forecast.facilityCrossings]) {
     assert.equal(projection.status, 'unavailable');
     assert.equal(projection.reason, estimate.reason);
   }

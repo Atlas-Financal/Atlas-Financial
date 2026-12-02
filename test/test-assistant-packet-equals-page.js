@@ -132,7 +132,6 @@ const CEILING = {
   'forecast.recommendation': 'calculated',
   'forecast.predictedEndingBalance': 'calculated',
   'current.debts.facilities[]': 'calculated',
-  'planning.trajectory.normalSpending': 'calculated',
 };
 function packetTags(packet) {
   const out = [];

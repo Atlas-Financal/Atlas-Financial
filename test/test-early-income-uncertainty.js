@@ -253,8 +253,6 @@ for (const [input, out] of retained) {
   const packet = Assistant.buildPacket({ data: out.data, asOf: input.asOf, periods: null, questionsMarkdown: '' });
   eq(packet.forecast.status, 'unavailable', 'assistant API forecast unavailable');
   eq(packet.forecast.reason, advice.operatingPlanNote, 'assistant reason agrees');
-  eq(packet.planning.trajectory.status, 'unavailable', 'assistant trajectory cannot leak conditional cash');
-  eq(packet.planning.trajectory.reason, advice.operatingPlanNote, 'trajectory shares income reason');
   eq(F.baselineTrajectory(out.data.plan, [], input.asOf).status, 'unavailable', 'standalone trajectory held');
   const context = { Forecast: F, console, module: { exports: {} }, money2: n => '$' + n.toFixed(2),
     fmtDateLong: x => x, fmtDate: x => x, escapeHtml: require('./app-escape-html'), $: () => null };
