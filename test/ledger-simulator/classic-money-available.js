@@ -43,7 +43,7 @@ function classicPage() {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '?view=classic' } });
   page.window = page;
   page.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
+  for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public', name + '.js'), 'utf8'), page);
     if (name === 'app') vm.runInContext('App.boot=()=>{};', page);
   }
