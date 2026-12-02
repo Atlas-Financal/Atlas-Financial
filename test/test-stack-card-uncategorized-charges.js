@@ -15,7 +15,7 @@ const candidate = (label, extra = {}) => ['card', 37, null, 'purchase', {
   payee: 'Invented merchant', category_name: label, ...extra,
 }];
 
-async function render(rows, { Forecast, kindHint, editObservation, paymentAmount = 25, periodStart } = {}) {
+async function render(rows, { Forecast, kindHint, editObservation, paymentAmount = 25, periodStart, mutateView } = {}) {
   const x = world([grocery, ...rows, ['bills', paymentAmount, null, 'cash', { notes: 'card payment: Travel Visa' }]], {
     edit(x) {
       x.data.plan.budget.excluded = [{ from: 'Invented business' }];
@@ -31,6 +31,7 @@ async function render(rows, { Forecast, kindHint, editObservation, paymentAmount
   if (periodStart) assert.equal(page.selectPeriod(periodStart), periodStart);
   const ctx = page.context();
   const { stackSummary, role } = ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey());
+  if (mutateView) mutateView(ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey()));
   const credit = page.blockHtml('credit');
   const waterfall = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
   return {
@@ -110,11 +111,11 @@ function assertUnknownStillOwing({ line, sheet, summary, waterfall }) {
   assert.equal(line.stillToPayBack.amount, null);
   assert.match(sheet, /Repayment coverage<\/dt><dd[^>]*>Not yet known/, 'the stack sheet says the amount still owing is not known');
   const row = summary.creditBreakdown.rows.find(r => r.debtId === cardId);
-  if (row) assert.equal(row.amount, null, 'the dropdown row reads the same unknown amount');
-  if (waterfall) {
-    assert.match(waterfall, /Left .*aria-label="not available"/, 'the dropdown shows a dash');
-    assert.doesNotMatch(waterfall, /Left <span[^>]*>\$0/,'the dropdown never shows $0');
-  }
+  assert.ok(row, 'the card keeps its row in the dropdown');
+  assert.equal(row.amount, null, 'the dropdown row reads the same unknown amount');
+  assert.ok(waterfall, 'the dropdown lists the card');
+  assert.match(waterfall, /Left .*aria-label="not available"/, 'the dropdown shows a dash');
+  assert.doesNotMatch(waterfall, /Left <span[^>]*>\$0/, 'the dropdown never shows $0');
 }
 
 function assertCharge({ summary, line, sheet, tile }, inOther = true, held = false) {
@@ -280,7 +281,7 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   assert.equal(noFutureMinimum.line.stillToPayBack.amount, null);
   assert.equal(noFutureMinimum.line.stillToPayBack.trust, 'unavailable');
   assertUnknownStillOwing(noFutureMinimum);
-  assert.equal(noFutureMinimum.waterfall, undefined, 'the dropdown omits cards with no scheduled amount');
+  // The card keeps its dropdown row, with a dash (asserted above): an unknown target is not a card with no scheduled amount.
   assert.doesNotMatch(noFutureMinimum.tile, /stack-credit-tick is-on/);
 
   const futureMinimum = await render([], { periodStart, editObservation(_payload, data) {
@@ -305,6 +306,13 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
         : { amount: remainderCents`]) });
   assert.equal(falseZeroDropdown.line.stillToPayBack.amount, 0);
   assert.throws(() => assertUnknownStillOwing(falseZeroDropdown));
+
+  // Mutant: the dropdown drops the unknown-amount card's row. The row assertions must fail.
+  const dropped = await render([], { periodStart, mutateView: view => {
+    view.stackSummary.creditBreakdown.rows = view.stackSummary.creditBreakdown.rows.filter(row => row.debtId !== cardId);
+  } });
+  assert.equal(dropped.waterfall, undefined, 'the mutant drops the row');
+  assert.throws(() => assertUnknownStillOwing(dropped));
 
   const mutant = await render([candidate(null)], { Forecast: withOldChargeWithhold() });
   assert.throws(() => assertCharge(mutant), /the card sheet shows both charges/);

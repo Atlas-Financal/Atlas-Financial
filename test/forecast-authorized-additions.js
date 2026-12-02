@@ -214,11 +214,14 @@ function proveStackCredit(view, credit, breakdown, surplus) {
       const overLimitUnknown = line.target.reasons.includes('over-limit-unknown');
       const remainder = t === null || w === null ? null : Math.max(0, cents(t) - cents(w));
       const subDollarLowerBound = (chargesWithheld || overLimitUnknown) && remainder !== null && remainder > 0 && remainder < 50;
-      if (remainder === null || subDollarLowerBound) {
-        assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side or a positive sub-dollar lower-bound remainder leaves Still to pay back unknown');
-        if (subDollarLowerBound) {
+      // A $0 target published only because new charges are unknown is a lower bound of zero, not a known zero: nothing is knowably
+      // still owing, so Still to pay back is withheld (a dash), never a $0 (Dale, 2026-12-01: never a false zero).
+      const unknownZeroTarget = t === 0 && line.target.reasons.includes('new-charges-unavailable');
+      if (remainder === null || subDollarLowerBound || unknownZeroTarget) {
+        assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side, a lower-bound zero target or a positive sub-dollar lower-bound remainder leaves Still to pay back unknown');
+        if (subDollarLowerBound || unknownZeroTarget) {
           assert.equal(line.stillToPayBack.trust, 'unavailable', 'authorized addition: an unknown remainder has unavailable trust');
-          assert.ok(line.stillToPayBack.reasons.includes(chargesWithheld ? 'new-charges-unavailable' : 'over-limit-unknown'), 'authorized addition: a withheld remainder names the missing charges');
+          assert.ok(line.stillToPayBack.reasons.includes(chargesWithheld || unknownZeroTarget ? 'new-charges-unavailable' : 'over-limit-unknown'), 'authorized addition: a withheld remainder names the missing charges');
         }
       } else {
         assert.equal(line.stillToPayBack.amount, remainder / 100, 'authorized addition: Still to pay back is target − paid back, floored at 0');
@@ -265,9 +268,15 @@ function proveStackCredit(view, credit, breakdown, surplus) {
   assert.deepEqual(Object.keys(breakdown).sort(), ['basis', 'rows', 'stillToPayBack', 'total', 'trust'], 'authorized addition: the Credit breakdown carries only its basis, card rows, their sum, total and trust');
   assert.ok(['targets', 'minimums'].includes(breakdown.basis), 'authorized addition: the Credit term is the targets\' deduction or the minimums');
   // OD-057: the Credit line's first figure is the sum of the rows the dropdown lists, withheld when any row is.
-  if (breakdown.rows.some(row => row.amount === null)) assert.ok(breakdown.stillToPayBack.amount === null && breakdown.stillToPayBack.trust === 'unavailable',
+  // A card the stack prints a dash for (a $0 target only because new charges are unknown) keeps a dash row, and is no part of the
+  // left figure (the head's cards are the open ones): its row is unpublished, never $0.
+  const dashCards = new Set((credit ? credit.lines : []).filter(line => line.target.amount === 0
+    && line.target.reasons.includes('new-charges-unavailable') && !line.target.reasons.includes('over-limit-unknown') && !line.target.reasons.includes('over-limit-payments-unproven')).map(line => line.id));
+  for (const row of breakdown.rows) if (dashCards.has(row.debtId)) assert.equal(row.amount, null, 'authorized addition: an unknown-target card\'s dropdown row is a dash, never $0');
+  const counted = breakdown.rows.filter(row => !dashCards.has(row.debtId));
+  if (counted.some(row => row.amount === null)) assert.ok(breakdown.stillToPayBack.amount === null && breakdown.stillToPayBack.trust === 'unavailable',
     'authorized addition: a withheld row withholds the Credit line\'s still to pay back');
-  else assert.equal(cents(breakdown.stillToPayBack.amount), breakdown.rows.reduce((sum, row) => sum + cents(row.amount), 0),
+  else assert.equal(cents(breakdown.stillToPayBack.amount), counted.reduce((sum, row) => sum + cents(row.amount), 0),
     'authorized addition: the Credit line\'s still to pay back is Σ the dropdown rows');
   // Display only (OD-033; desk ruling (1)): every row is checked against the per-line figures, never against the total, so
   // a catch-all offset (the targets minus the Credit term) fails here.

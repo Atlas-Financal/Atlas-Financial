@@ -786,10 +786,12 @@ function assertHandDerivedProgress(page) {
   assert.match(waterfallCardRow(page.openWaterfall(), 'cashback'),
     /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$71<\/span>/);
   const breakdown = JSON.parse(JSON.stringify(publishedCredit(page).breakdown));
-  assert.deepEqual(breakdown, [
+  // The two cards with a known remainder, then each other card whose target the stack prints as a dash: a dash row, no $0.
+  assert.deepEqual(breakdown.filter(row => row.amount !== null), [
     { debtId: 'travelvisa', amount: 0, trust: 'estimated' },
     { debtId: 'cashback', amount: 71, trust: 'estimated' },
   ]);
+  assert.ok(breakdown.every(row => row.amount !== null || row.trust === 'unavailable'));
 }
 
 function assertReversalWithheld(page) {

@@ -15,6 +15,11 @@ const { CASE_NAMES, runCase } = require('../scripts/live-refresh-benchmark');
 // Re-pinned for #1664: all three Forecast digests differ from c8f6cd5c. Restoring the zero remainders, the reasons on
 // already-withheld remainders, and the corresponding dropdown cells reproduces that head's digests exactly.
 // All three refresh-publication digests are unchanged.
+// Re-pinned for the Credit dropdown matching the stack (#2006): a card whose target is a $0 published only because new charges
+// are unknown is a dash in the Credit stack and now keeps a dash row in each creditBreakdown (amount null, trust unavailable).
+// A whole-document JSON diff against main 87e2f894 shows only those added creditBreakdown.rows entries on the payPeriodViews,
+// pastPeriodViews and defaultView.calendarPeriods; no amount, total or trust moved, and all three data digests are unchanged.
+// Removing the added dash rows reproduces the previous Forecast digests.
 const snapshots = {
   budget: {
     data: '05b6f393c7b83e81d8bba130f9d6d7834b7c850e9b0dc942093834e60a8cf8bd',
@@ -48,7 +53,7 @@ const snapshots = {
     // Re-pinned for #1837: a whole-document diff against main 08daba2d shows only six coverage reasons lists (stillToPayBack and
     // targetCovered on over-limit cards with unproven payments) gaining over-limit-payments-unproven; no amount, value or trust moved.
     // Removing that one reason from those lists reproduces the previous digest exactly. The data publication is unchanged.
-    forecast: '8c68edd817a3da22de54b639871cf3f55d68ac3f52e2b6499d7e721582b14449',
+    forecast: 'd2400709eb4541075eec0c754e71c3c1592a24da5bbc2b3525450c43dad551b5',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -76,7 +81,7 @@ const snapshots = {
     // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
     // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
     // digest exactly; lookback views and the data publication are unchanged.
-    forecast: '3637482240bdd1e334ec5c9763f977fc31c13ca1db9852e44661842560609ec4',
+    forecast: 'c54116e94b7f70dd075c21debe1b0f20d0aa2600cf344755c542474e93399242',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -104,7 +109,7 @@ const snapshots = {
     // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
     // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
     // digest exactly; lookback views and the data publication are unchanged.
-    forecast: '54fff86619f8c3a277ba73cc3000a63da0945beaac3bf9bb2e7465778bc82450',
+    forecast: 'ad067cf0dcf10e4f0582e49a2fcb08fd5245c9085aa2486d0d784a2a5d352712',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

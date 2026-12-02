@@ -446,8 +446,12 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
   assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
   // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
-  const rowsSum = breakdown.rows.some((row) => row.amount === null) ? null
-    : breakdown.rows.reduce((a, row) => a + cents(row.amount), 0) / 100;
+  // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
+  const openIds = new Set(open.map((l) => l.id));
+  for (const row of breakdown.rows) if (!openIds.has(row.debtId) && r.s.credit.lines.some((l) => l.id === row.debtId)) assert.equal(row.amount, null, 'a dash-only dropdown row is unpublished');
+  const counted = breakdown.rows.filter((row) => openIds.has(row.debtId) || !r.s.credit.lines.some((l) => l.id === row.debtId));
+  const rowsSum = counted.some((row) => row.amount === null) ? null
+    : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
   assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'),
     r.s.credit.totals.paidBack.amount === null ? null : Math.round(r.s.credit.totals.paidBack.amount));

@@ -357,7 +357,10 @@ console.log('11. A real Forecast recommendation whose operating plan is unavaila
     const html = render(unavailable, view);
     const cs = cells(html);
     const bad = cs.filter(x => !x.unpublished && x.text !== (x.source === W.LINE_SOURCES.surplus ? fmtSigned(readPath(view, x.source)) : fmt(readPath(view, x.source))));
-    const blankBad = cs.filter(x => x.unpublished && typeof readPath(view, x.source) === 'number');
+    // A $0 target published only because new charges are unknown is a blank (dash) cell by design, like the Credit stack's.
+    const unknownZeroTarget = x => /\.target\.amount$/.test(x.source) && (t => !!t && t.amount === 0 && Array.isArray(t.reasons)
+      && t.reasons.includes('new-charges-unavailable'))(readPath(view, x.source.replace(/\.amount$/, '')));
+    const blankBad = cs.filter(x => x.unpublished && typeof readPath(view, x.source) === 'number' && !unknownZeroTarget(x));
     if (!bad.length && !blankBad.length && (html.match(MONEY) || []).length === cs.filter(x => !x.unpublished).length) periods++;
   }
   ok(periods === unavailable.payPeriodViews.length, 'every period of the unavailable recommendation prints only its published values (' + periods + ' periods)');

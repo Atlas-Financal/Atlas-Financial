@@ -117,11 +117,16 @@ async function run() {
   ok(!/≥/.test(wf1), 'zero ≥ marks in the Credit dropdown (scenario 1)');
   const drop1 = readWaterfallDropdown(wf1);
   for (const line of credit1.lines) {
+    // A card whose target the stack shows as a dash is never dropped from the dropdown.
+    if (line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable')) assert.ok(drop1.has(line.id), `the dropdown keeps ${line.id}, whose target is a dash in the stack`);
     if (!drop1.has(line.id)) continue;
     const row = drop1.get(line.id);
-    ok(row.paid === Math.round(line.paidBack.amount)
-      && row.target === Math.round(line.target.amount)
-      && row.left === Math.round(line.stillToPayBack.amount),
+    // A published null is a dash (null), never rounded to 0; a $0 target that only means new charges are unknown is a dash too.
+    const shown = amount => (amount == null ? null : Math.round(amount));
+    const unknownZero = line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable');
+    ok(row.paid === shown(line.paidBack.amount)
+      && row.target === (unknownZero ? null : shown(line.target.amount))
+      && row.left === shown(line.stillToPayBack.amount),
       `dropdown matches Credit stack card by card for ${line.id} (${row.paid}/${row.target}, Left ${row.left})`);
   }
 
