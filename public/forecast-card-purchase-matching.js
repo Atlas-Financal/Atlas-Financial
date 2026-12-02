@@ -86,6 +86,18 @@
       purchases: [], active: [], payments: [], issues: [] }, annotations: new Map(), paymentAllocations };
     const issues = [];
     const issue = (code, ref) => issues.push({ code, ...(ref ? { ref } : {}) });
+    // Owner rule (Dale): never blank. New activity on a pay-down-only card is that one card's own
+    // problem. It is recorded against the card, so only that card's rows and Credit row are To
+    // confirm, and the coverage as a whole stays ready: budget targets, Surplus, payday allocation
+    // and Savings keep publishing. The row is classified exactly as before (unexpected, left out of
+    // coverage, still held in the reserve). A failure that names no card has no scope and still
+    // withholds the whole coverage through issue().
+    const cardIssues = new Map();
+    const cardIssue = (account, code, ref) => {
+      if (!account) { issue(code, ref); return; }
+      if (!cardIssues.has(account)) cardIssues.set(account, new Set());
+      cardIssues.get(account).add(code);
+    };
     // Posted debits out of a household account whose destination card is
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
@@ -351,7 +363,7 @@
             if (!payDownActivity.has(cardId(tx))) payDownActivity.set(cardId(tx), new Set());
             payDownActivity.get(cardId(tx)).add(activityStart);
           }
-          issue('coverage-pay-down-card-activity-unexpected', tx.coverageRef); continue;
+          cardIssue(cardId(tx), 'coverage-pay-down-card-activity-unexpected'); continue;
         }
         if (!card && !pay) continue;
         const cents = money(tx);
@@ -641,7 +653,7 @@
       const ordered = Array.from(purchases.values())
         .sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
       for (const row of ordered) {
-        if (payDownOnly.has(row.accountId)) { issue('coverage-pay-down-card-activity-unexpected'); continue; }
+        if (payDownOnly.has(row.accountId)) { cardIssue(row.accountId, 'coverage-pay-down-card-activity-unexpected'); continue; }
         if (row.audit.some(entry => entry.kind === 'confirmed-opening')) cardState(row.accountId).queue.push(row);
         else if (!row.pending) bucket(row.accountId, row.date)?.purchases.push(row);
       }
@@ -1228,7 +1240,8 @@
       group.purchases.push({ date: row.date, categoryLabel: row.categoryLabel, remaining: row.remaining });
     }
     const carryRows = Array.from(carryCards.values());
-    const earlierPeriods = issues.length ? { status: 'unconfirmed', remaining: null, cards: [] }
+    // Carried purchases on a card that has its own unconfirmed activity are not published as a sum.
+    const earlierPeriods = issues.length || Array.from(carryCards.keys()).some(id => cardIssues.has(id)) ? { status: 'unconfirmed', remaining: null, cards: [] }
       : carryRows.length ? { status: 'ready',
         remaining: carryRows.reduce((sum,row) => sum + savingsCents(row.remaining), 0) / 100,
         cards: carryRows } : null;
@@ -1252,6 +1265,8 @@
         payDownBeyondMinimum: payDownBeyond.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
         minimumCoverage: minimumCoverage.map(({ paymentRefs, paymentIndexes, ...row }) => ({ ...row,
           paymentIds: paymentIndexes.filter(index => index != null).map(index => 'coverage-payment-' + (index + 1)) })) } : {}),
+      // The cards whose own activity is To confirm (see cardIssue): the coverage stays ready for every other card.
+      ...(cardIssues.size ? { unconfirmedCards: Array.from(cardIssues, ([id, codes]) => ({ cardId: id, codes: Array.from(codes) })) } : {}),
       reservedCash: issues.length ? null : knownReserve, knownObservedReserve: knownReserve,
       // Dale's direction (lead dispatch 2026-11-18): the payment is applied to
       // no card, so every figure built on this coverage is an ESTIMATE (it
@@ -1287,10 +1302,12 @@
     // Each twin copy keeps its withheld marker: neither is shown as a purchase still to cover.
     const twinCopy = row => boundedTwin && twinRefs.includes(row.ref);
     const annotations = new Map(ledger.map(row => [row.ref, {
-      status: issues.length || twinCopy(row) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+      status: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+      // A row on a card with its own unconfirmed activity is listed To confirm but is still held in full as owed (the cautious side),
+      // so the Bills close that reads it keeps publishing.
       remaining: issues.length || twinCopy(row) ? null : row.remaining,
       accountLabel: row.accountLabel,
-      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
+      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
     }]));
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))

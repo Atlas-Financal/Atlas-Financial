@@ -1258,7 +1258,8 @@
       // A completed period still publishes its lines (the Credit tile reads them), without the adjustment.
       const cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, opts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
-          cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges) : null;
+          cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
+          (cardCoverage.unconfirmedCards || []).map(card => card.cardId)) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const cardAdjustmentCents = cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null

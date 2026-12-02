@@ -258,7 +258,13 @@ function proveStackCredit(view, credit, breakdown, surplus) {
       // A $0 target published only because new charges are unknown is a lower bound of zero, not a known zero: nothing is knowably
       // still owing, so Still to pay back is withheld (a dash), never a $0 (Dale, 2026-12-01: never a false zero).
       const unknownZeroTarget = t === 0 && line.target.reasons.includes('new-charges-unavailable');
-      if (remainder === null || subDollarLowerBound || unknownZeroTarget) {
+      // Never blank (owner rule): a card whose own activity is To confirm withholds only its own remainder, named by this one
+      // reason; its target, deduction and every other card are proved by the rules around it.
+      const cardActivityUnconfirmed = line.stillToPayBack.reasons.includes('card-activity-unexpected');
+      if (cardActivityUnconfirmed) {
+        assert.deepEqual([line.stillToPayBack.amount, line.stillToPayBack.trust, line.targetCovered.value, line.targetCovered.trust],
+          [null, 'unavailable', 'unknown', 'unavailable'], 'authorized addition: a card whose own activity is To confirm withholds its remainder and its covered flag');
+      } else if (remainder === null || subDollarLowerBound || unknownZeroTarget) {
         assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side, a lower-bound zero target or a positive sub-dollar lower-bound remainder leaves Still to pay back unknown');
         if (subDollarLowerBound || unknownZeroTarget) {
           assert.equal(line.stillToPayBack.trust, 'unavailable', 'authorized addition: an unknown remainder has unavailable trust');
@@ -268,7 +274,7 @@ function proveStackCredit(view, credit, breakdown, surplus) {
         assert.equal(line.stillToPayBack.amount, remainder / 100, 'authorized addition: Still to pay back is target − paid back, floored at 0');
         assert.ok(line.stillToPayBack.amount <= t, 'authorized addition: Still to pay back never exceeds the target');
       }
-      assert.equal(line.targetCovered.value, t === null || w === null || chargesWithheld ? 'unknown' : cents(t) > 0 && cents(w) >= cents(t),
+      if (!cardActivityUnconfirmed) assert.equal(line.targetCovered.value, t === null || w === null || chargesWithheld ? 'unknown' : cents(t) > 0 && cents(w) >= cents(t),
         'authorized addition: targetCovered compares a known payment with a positive target, withholds when charges make it a lower bound');
       if (chargesWithheld) {
         assert.equal(line.target.newCharges, null, 'authorized addition: a lower bound publishes no new-charges amount');

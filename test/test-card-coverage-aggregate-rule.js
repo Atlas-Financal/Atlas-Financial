@@ -17,6 +17,15 @@ const withheld = (state, code, why) => {
   if (code) assert(state.coverage.issues.some(i => i.code === code), why + ': ' + JSON.stringify(state.coverage.issues));
   assert.equal(state.period.fromTodayFunding.availableNow, null, why + ': no usable cash claim');
 };
+// Never blank (owner rule): new activity on a pay-down-only card is that one card's problem. The coverage stays ready and its
+// reserve still publishes (the row is held in it, as before); only that card is listed To confirm.
+const cardScoped = (state, card, code, why) => {
+  assert.equal(state.coverage.status, 'ready', why + ': not withheld as a whole: ' + JSON.stringify(state.coverage.issues));
+  assert.deepEqual(state.coverage.issues, [], why + ': no whole-coverage issue');
+  assert.deepEqual(state.coverage.unconfirmedCards, [{ cardId: card, codes: [code] }], why);
+  assert.notEqual(state.coverage.reservedCash, null, why + ': the reserve publishes');
+  assert.notEqual(state.period.fromTodayFunding.availableNow, null, why + ': a usable cash claim');
+};
 // Available now = Bills cash - 25 minimum - remaining groceries - uncovered reserve.
 const available = (state, value, why) => assert.equal(state.period.fromTodayFunding.availableNow, value, why);
 
@@ -399,7 +408,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(generic.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
     'generic C/C transfer: the minimum is not paid by it');
   // Activity on a no-feed card contradicts the owner fact and withholds.
-  withheld(run(mbna([['card', 30, null, 'purchase']])), 'coverage-pay-down-card-activity-unexpected', 'unexpected purchase');
+  cardScoped(run(mbna([['card', 30, null, 'purchase']])), 'mbna', 'coverage-pay-down-card-activity-unexpected', 'unexpected purchase');
   // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
   // card is counted when it shows up. Its card-side receipt is never
   // unexpected activity; a new charge still is.
@@ -501,10 +510,20 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(twoChildSpendingGroup.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
     'two-child spending payment group: pays the minimum');
   // New spending beside a receipt still withholds.
-  withheld(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
-    'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
-  withheld(run(mbna([['card', 40, null, 'credit']])), 'coverage-pay-down-card-activity-unexpected',
+  cardScoped(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
+    'mbna', 'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
+  cardScoped(run(mbna([['card', 40, null, 'credit']])), 'mbna', 'coverage-pay-down-card-activity-unexpected',
     'a charge filed as a card payment is still new activity');
+  // One card's unexpected row changes nothing on another card: the ordinary card's 80 purchase is still owed in full and
+  // listed, and only the pay-down card is To confirm; the reserve is the 80 plus the 30 held.
+  const beside = run(world([['card2', 30, null, 'purchase'], ['card', 80, null, 'purchase']], { twoCards: true, payDownOnly: ['mbna'] }));
+  cardScoped(beside, 'mbna', 'coverage-pay-down-card-activity-unexpected', 'an unexpected row on one card beside an ordinary card');
+  assert.deepEqual(beside.coverage.purchases.map(p => [p.accountLabel, p.amount, p.remaining]).sort(),
+    [['Invented card', 80, 80], ['Second invented card', 30, 30]], 'the other card keeps its own purchase unchanged');
+  assert.equal(beside.coverage.reservedCash, 110, 'reserve: 80 + the 30 held');
+  // The same row beside an unscoped failure (a credit into Bills from no known card) still withholds everything.
+  withheld(run(mbna([['card', 30, null, 'purchase'], ['bills', -20, null, 'cash']])), 'coverage-payment-destination-unconfirmed',
+    'an unscoped failure still withholds the whole coverage');
   // A stale manual balance keeps its own date and is refused as current; a
   // higher stale balance is never counted as a household purchase.
   const stale = run(mbna([], { edit: x => {
