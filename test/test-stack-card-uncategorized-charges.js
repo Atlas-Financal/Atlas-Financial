@@ -213,7 +213,7 @@ function withOldChargeWithhold() {
   assert.equal(aboveMinimum.line.target.amount, 117, 'the over-limit lower bound stays available to Forecast');
   assertPublishedRemainder(aboveMinimum, 76, 76);
   assertPaidMinimum(aboveMinimum, 41, 117);
-  assert.match(aboveMinimum.sheet, /<dt>Target<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/);
+  assert.match(aboveMinimum.sheet, /<dt>Target<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the sheet prints the plain published target');
   const shownTarget = Number(aboveMinimum.tile.match(/<i class="stack-credit-of"> \/ \$(\d+)<\/i>/)[1]);
   const shownRemainder = Number(aboveMinimum.waterfall.match(/data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$(\d+)<\/span>/)[1]);
   assert.equal(shownTarget, shownRemainder + aboveMinimum.line.paidBack.amount,

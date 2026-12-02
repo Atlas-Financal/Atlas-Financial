@@ -50,7 +50,14 @@ function page(sources, rec, world, start) {
   const el = () => ({ innerHTML: '', addEventListener: () => {}, querySelector: () => null });
   const card = el(); blocks.credit(card, ctx);
   const wf = c.StackWaterfall.html(ctx, { creditOpen: true });
-  return read2(card.innerHTML, wf);
+  const out = read2(card.innerHTML, wf);
+  // The cards whose target Forecast cannot establish and publishes as 0 (#1979), read from the PUBLISHED lines (the bound
+  // reason with a zero amount), never from what the page rendered.
+  const view = ((rec && rec.payPeriodViews) || []).find(v => v.start === start);
+  const lines = (view && view.stackSummary && view.stackSummary.credit && view.stackSummary.credit.lines) || [];
+  out.unknownZero = new Set(lines.filter(l => l && l.target && l.target.amount === 0
+    && Array.isArray(l.target.reasons) && l.target.reasons.includes('new-charges-unavailable')).map(l => l.id));
+  return out;
 }
 // What a reader sees: the head, each tile row (by debt id), each dropdown row (by debt id) and the Credit line.
 function read2(card, wf) {
@@ -77,12 +84,16 @@ function read2(card, wf) {
 }
 // Section 4's agreement, read from the rendered page only (whole dollars, as printed).
 function agree(p, label) {
-  const open = [...p.tiles].filter(([, t]) => t.target === null || t.target > 0);
+  // A published bound of zero (new-charges-unavailable, amount 0, #1979) is a dash tile with no dropdown row. Every other dash
+  // tile stays open: it must have its dropdown row and stays in the head-target sum, whatever the page rendered.
+  const unknownZero = id => p.unknownZero && p.unknownZero.has(id);
+  const open = [...p.tiles].filter(([id, t]) => t.target > 0 || (t.target === null && !unknownZero(id)));
   for (const [id, t] of open) {
     ok(p.drop.has(id) && p.drop.get(id) === Math.max(0, t.target - t.paid),
       `${label}: ${id}'s dropdown row is its tile's target − paid back`, JSON.stringify([t, p.drop.get(id)]));
   }
-  for (const [id, t] of p.tiles) if (t.target === 0) ok(!p.drop.has(id), `${label}: ${id} has nothing to pay back, so no dropdown row`);
+  for (const [id, t] of p.tiles) if (unknownZero(id)) ok(t.target === null, `${label}: ${id}'s target is the dash, not $0`);
+  for (const [id, t] of p.tiles) if (t.target === 0 || unknownZero(id)) ok(!p.drop.has(id), `${label}: ${id} has nothing to pay back, so no dropdown row`);
   ok(p.linePaid === p.headPaid, `${label}: the waterfall and Credit heading show the same repayment total`, p.line);
   ok(p.headPaid === [...p.tiles.values()].reduce((s, tile) => s + (tile.paid ?? 0), 0) && p.headTarget === open.reduce((s, [, t]) => s + t.target, 0),
     `${label}: the head is the sum of displayed payments over the sum of targets`, p.head);
@@ -192,6 +203,15 @@ console.log('5. Mutants: each must fail a check above');
   ok(twice !== wsrc && tw.line === '− Credit $6 / $6', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
 }
 
+{
+  // MUTANT (#1979 pre-review): a dash-target card that is not a published zero bound and loses its dropdown row must fail.
+  const tiles = new Map([['travelvisa', { paid: 0, target: null }]]);
+  const base = { tiles, drop: new Map(), unknownZero: new Set(), linePaid: 0, headPaid: 0, headTarget: 0, line: '' };
+  let caught = false;
+  try { agree(base, 'mutant'); } catch (e) { caught = e instanceof assert.AssertionError; }
+  ok(caught, 'MUTANT: a dash-target card with no published bound that loses its dropdown row is caught');
+  agree({ ...base, unknownZero: new Set(['travelvisa']) }, 'bound');
+}
 console.log('6. Review observations on 8125066b: a withheld deduction, and a reversal with nothing to pay back');
 {
   // A Credit line whose Surplus (and so its deduction) is withheld prints a dash after the slash, never a dangling slash.

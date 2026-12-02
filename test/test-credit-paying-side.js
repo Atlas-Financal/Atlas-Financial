@@ -279,7 +279,8 @@ test('a payment against an older card balance stays in the Credit head and bar (
     assert.deepEqual([totals.paidBack.amount, totals.target.amount, totals.targetCovered.value],
       [19, target, false], 'the payment counts once and cannot cover another card');
     const head = page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
-    assert.equal(plain(head), '$19 / $' + target);
+    // A target Forecast cannot establish (new charges unavailable) and publishes as 0 is no known target: a dash, never "$0" (#1979).
+    assert.equal(plain(head), '$19 / ' + (target ? '$' + target : '—'));
     const barWidth = page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1];
     assert.equal(Number(barWidth), width);
   }
