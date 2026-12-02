@@ -103,8 +103,9 @@ These boxes are how it gets checked.
 
 - [ ] You have approved, by a direct decision, the rules for occasional
       repairs. Until then the current rules apply, and they expect a lead.
-- [ ] Your lineup gives three different models for each repair: a builder, a
-      reviewer on a different model, and a merger different from both. For
+- [ ] Your lineup gives each repair a builder, a reviewer on a different
+      model, and a merger whose model differs from the reviewer's (it may
+      match the builder's, OD-082). For
       example: Muse reviews; you, or a model that neither built nor reviewed
       (such as a Grok coding model), merges. Grok Bot, the ledger app, is not
       in this lineup.
