@@ -455,14 +455,16 @@ Not run by `npm test` (`test.js` lists the `browser-` prefix as not a node suite
 
 ## Helpers and fixtures that move with their suites (8)
 
-- `budget-page-harness.js`
-- `figures-coverage-cases.js`
-- `harness.js`
-- `hostile-page-text.js`
-- `proof-savings-latest-known-allocation.js`
-- `savings-consumer-contract.js`
-- `test-local.js`
-- `test-savings-consumer-contract.js`
+| File retained in place | Consumer or entry point | Retirement dependency |
+|---|---|---|
+| `test/lib/budget-page-harness.js` | Stack and classic suites both import this harness, including `test-stack-saved-history.js`. | Preserve shared setup while individual suites are repointed. |
+| `test/lib/figures-coverage-cases.js` | The four figures coverage parts run the shared cases. | Keep with the figures checks. |
+| `test/acceptance/harness.js` | The acceptance checks and Stack suites such as `test-stack-cards.js` use it. | Keep the acceptance and Stack callers working. |
+| `test/fixtures/hostile-page-text.js` | The Forecast text escaping suite and browser escaping checks share the fixture. | Keep the fixture when retiring classic renderer assertions. |
+| `test/proof-savings-latest-known-allocation.js` | Standalone Savings comparison taking an explicit baseline SHA. | Preserve the manual proof entry point. |
+| `test/lib/savings-consumer-contract.js` | Savings contract and guard machinery reference this module. | Keep its pinned path with the consumer checks. |
+| `test/test-local.js` | Standalone auth and data endpoint smoke test against a running server. | Preserve the manual smoke entry point. |
+| `test/test-savings-consumer-contract.js` | The five numbered Savings contract parts execute this cases module. | Keep its pinned path with those suites. |
 
 ## B3/B4 ledger — posted bill evidence on Stack
 
