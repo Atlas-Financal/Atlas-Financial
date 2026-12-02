@@ -503,8 +503,11 @@ const trajectory = F.baselineTrajectory(plan, data.debts, F.budgetAsOf(data),
   F.budgetTrajectoryInputs(data, advice, {
     periods, weekly: advice.weekly, weeklyOverride: null, settlementEvidence: null,
   }));
-put('planning.trajectory.status', trajectory.status);
-if (trajectory.status === 'ready') {
+// The assistant packet withholds Road Ahead while a card payment's source is
+// unconfirmed (applyCardEstimate); the published trajectory is then unavailable.
+const roadAheadWithheld = !!F.cardCoverageEstimateBasis(advice.cardPurchaseCoverage);
+put('planning.trajectory.status', roadAheadWithheld ? 'unavailable' : trajectory.status);
+if (!roadAheadWithheld && trajectory.status === 'ready') {
   if (trajectory.asOf) put('planning.trajectory.asOf', trajectory.asOf);
   if (trajectory.horizon && trajectory.horizon.end) {
     put('planning.trajectory.horizonEnd', trajectory.horizon.end);
