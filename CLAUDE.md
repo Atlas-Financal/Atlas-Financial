@@ -52,15 +52,15 @@ scaffolding. The rule numbers are kept so existing references (for example
   and advises Dale, and posts a correction where it sees a rule or figure
   problem. It does not dispatch, review of record or merge unless the lead
   or Dale asks.
-- **Review and merge eligibility (OD-063, amended by OD-080): the one home.**
+- **Review and merge eligibility (OD-063, amended by OD-080 and OD-082): the one home.**
   Every other line in this file that names a reviewer of record, a default
   reviewer, a default merger, a backup merger or a fallback merger means
   whoever is eligible here, and points here.
   [Dale's decision on #821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251141399).
   1. *Reviewer of record.* The lead picks a reviewer whose exact model
      differs from the builder's. For every lane, money logic included, the
-     builder, the reviewer of record and the merger are three different exact
-     models, and each records its exact model. A different model from the same
+     reviewer of record's exact model differs from the builder's and from the
+     merger's, and each records its exact model. A different model from the same
      provider is eligible, within the actor's existing role grant. This
      replaces the earlier requirement that a figures-moved or money-logic
      change be reviewed from a different provider (OD-080 point 2). Dale's own
@@ -70,13 +70,16 @@ scaffolding. The rule numbers are kept so existing references (for example
      ChatGPT (Atlas) and Muse are the usual picks (OD-027). The lead may pick
      another eligible model.
   2. *Merger.* The lead picks a merger who neither built nor reviewed the PR
-     and whose exact model differs from both the builder's and the reviewer's.
-     In Dale's words, "A different model within the same provider counts as a
-     different model for merging." The default, backup and 10-minute fallback
+     and whose exact model differs from the reviewer of record's. The merger
+     may run the same exact model as the builder, as long as a different exact
+     model did the review of record on the exact head; the builder session
+     itself never merges its own build, and nobody merges a PR they reviewed.
+     Source: Dale's own Slack post in #atlas-coordination, 2026-12-02 11:53 UTC
+     (OD-082). The default, backup and 10-minute fallback
      mergers each follow this rule and the full Merge gate. With no eligible
      merger, the PR waits.
   3. *Withheld models.* If the PR omits the builder's exact model, every model
-     from the builder's provider is ineligible to review or merge it. If the
+     from the builder's provider is ineligible to review it (a merger may share the builder's model, OD-082). If the
      review record omits the reviewer's exact model, the merger's provider
      must differ from the reviewer's. In Dale's words, "A model that isn't
      named counts as its whole provider" (#1620 7294095837).
@@ -139,8 +142,8 @@ scaffolding. The rule numbers are kept so existing references (for example
 - **Backup merger:** under the full Merge gate, a Claude Code session may
   merge a PR when Muse reviewed that PR (OD-027) or under the 10-minute Merge
   fallback, only if it is an eligible merger under "Review and merge
-  eligibility" above: its model is neither the builder's nor the reviewer's,
-  and the exact-head review is by another agent or session. Dispatching a
+  eligibility" above: its model differs from the reviewer's (it may match the
+  builder's, OD-082), and the exact-head review is by another agent or session. Dispatching a
   build is not building it. Muse stays the default merger when eligible;
   Atlas never merges. (Muse itself merges as soon as the gate completes, #787
   6630392842.)
@@ -483,7 +486,8 @@ status out of a bot's wording, its reactions, or its identity.
 Only the agents named here make and record merge decisions, and never on a pull
 request they built. Atlas never merges. Who is eligible is
 decided once, in Roles, "Review and merge eligibility" (OD-063): a merger's
-model is neither the builder's nor the reviewer's. Muse is the
+model differs from the reviewer of record's and may match the builder's
+(OD-082). Muse is the
 default merger when eligible, except on a pull request Muse reviewed
 (OD-027). Claude Code is the backup merger under Dale's standing approval,
 for pull requests it neither built nor reviewed and only when eligible under
@@ -509,8 +513,8 @@ exceptions. Extended 2026-10-30 (owner).
   dispatcher assigns a reviewer.
 - **Merge fallback:** Muse merges by default when eligible, unless Muse
   reviewed the pull request; then a Claude Code lead that neither built nor
-  reviewed it, and whose model is neither the builder's nor the reviewer's
-  (Roles, "Review and merge eligibility"), merges after the full **Merge
+  reviewed it, and whose model differs from the reviewer's (it may match
+  the builder's, OD-082) (Roles, "Review and merge eligibility"), merges after the full **Merge
   gate** verification, or the pull request waits (OD-027). Otherwise the
   10-minute clock (Dale, 2026-11-09; previously 30)
   starts when the exact head first has both green required checks and a
@@ -928,11 +932,11 @@ Merge gate make a merge candidate. The merger still makes the decision and the
 review is recorded on GitHub.
 
 For B1, any merger eligible under Roles may merge after direct owner delivery
-and verification of the Merge gate. Apply the third-model rule to the
-automated pre-reviewer: the merger's exact model must differ from both the
-builder's and the automated reviewer's. Use the existing withheld-model rule
+and verification of the Merge gate. Apply the model rule to the
+automated pre-reviewer: the merger's exact model must differ from the
+automated reviewer's (it may match the builder's, OD-082). Use the existing withheld-model rule
 when an exact model is unavailable. Changes to money logic follow the same
-rule: three different exact models (Roles, item 1). Rule 11 governs
+rule: the reviewer's exact model differs from the builder's and the merger's (Roles, item 1). Rule 11 governs
 which individually eligible PRs may enter the queue together.
 
 The owner never has to click approve to make a green, in-scope pull request
