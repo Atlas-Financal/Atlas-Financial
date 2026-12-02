@@ -82,6 +82,40 @@ async function proveCreditDropdownPaymentDetails() {
   const atLimit = await render(await read(5, 80, 1080, 0), date(0));
   assert.match(atLimit.row, /Left —/);
   assert.equal(atLimit.coverage, 'unknown');
+  await proveZeroFloorWithCoveredSibling();
+}
+
+async function proveZeroFloorWithCoveredSibling() {
+  const data = await read(5, 80, 980, 40);
+  data.debts.push({ id: 'cashback', label: 'Invented second card', structure: 'Revolving',
+    balance: 1000, limit: 1000, pending: 0, rate: 0 });
+  // No issuer activity is available for the second card. Compare a quiet payer
+  // ledger with the same ledger plus a named debit whose posting is unconfirmed.
+  for (const quiet of [true, false]) {
+    if (!quiet) data.liveOverlay.currentPeriodActuals.transactions.push({
+      id: 'second-debit', coverageRef: 'invented-second-debit', date: data.meta.asOf, amount: 7, currency: 'cad',
+      accountRole: 'household-cash', atlasAccountId: 'chequing-a', pending: false, savingsPostingEvidence: 'unknown',
+      cardPaymentIdentity: true, cardPaymentNoteDestination: 'cashback'
+    });
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const view = page.context().recommendation.payPeriodViews.find(period => period.role === 'active');
+    const { lines, totals } = view.stackSummary.credit;
+    const second = lines.find(line => line.id === 'cashback');
+    const first = lines.find(line => line.id === 'travelvisa');
+    assert.deepEqual([first.paidBack.amount, first.minimum.amount, first.minimumCovered.value, first.targetCovered.value],
+      [80, 40, true, true]);
+    assert.equal(second.target.amount, 0);
+    assert.ok(second.target.reasons.includes('over-limit-payments-unproven'));
+    assert.equal(second.paidBack.amount, quiet ? 0 : null);
+    assert.equal(totals.paidBack.amount, 80);
+    assert.equal(totals.targetCovered.value, quiet ? true : 'unknown');
+    const head = page.blockHtml('credit').match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
+    assert.equal(head.includes('stack-credit-x is-good'), quiet);
+    const secondRow = view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'cashback');
+    if (quiet) assert.equal(secondRow, undefined);
+    else assert.equal(secondRow.amount, null);
+  }
 }
 
 module.exports = { proveCreditDropdownPaymentDetails };

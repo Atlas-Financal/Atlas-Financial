@@ -175,6 +175,11 @@ console.log('9. Every card, minimum due or not: $0 only with no minimum, no new 
   const h2l = lineOf(h2, 'tdcc', noMin);
   ok(h2l.target.amount === 0 && h2l.target.trust === 'estimated' && h2l.target.reasons.includes('over-limit-payments-unproven'),
     'mid-period payment (h2): 0, estimated (the payment could have hidden an overage)', JSON.stringify(h2l.target));
+  const { hasOpenCreditTarget } = require('../public/forecast-card-period');
+  for (const [paid, open] of [[0, false], [50, true], [null, true]]) {
+    assert.equal(hasOpenCreditTarget({ target: h2l.target, paidBack: { amount: paid } }), open,
+      'only a known zero payment can exclude this zero lower bound from total coverage');
+  }
   // Controls. No payment: 100.00, calculated (nothing to prove). A pending payment: never added back.
   const nopay = withLimit(fx.fixture(), 'tdcc', 1050); nopay.packet.transactions.push(charge(100));
   const np = lineOf(nopay, 'tdcc', noMin);

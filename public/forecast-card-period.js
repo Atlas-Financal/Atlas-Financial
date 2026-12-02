@@ -1217,9 +1217,9 @@
   function hasOpenCreditTarget(line) {
     const target = cents(line.target.amount);
     if (target !== 0) return target === null || target > 0;
-    // A payment can bring the observed overage to zero without proving the period target.
+    // Only a known zero payment rules out a payment hiding the period overage.
     return line.target.reasons?.includes('over-limit-unknown') === true
-      || (line.paidBack?.amount > 0 && line.target.reasons?.includes('over-limit-payments-unproven') === true);
+      || (line.paidBack?.amount !== 0 && line.target.reasons?.includes('over-limit-payments-unproven') === true);
   }
 
   function creditHeadTotals(lines, unconfirmedPayments) {
