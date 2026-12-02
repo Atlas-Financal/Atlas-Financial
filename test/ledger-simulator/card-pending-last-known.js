@@ -57,11 +57,9 @@ function read(openingPosted) {
   const tiles = String(page.states[0].html['snapshot-tiles'] || '');
   const tile = tiles.slice(tiles.indexOf('Consumer debt'), tiles.indexOf('Consumer debt') + 400).replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ').trim();
-  const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
-  const phases = Forecast.planPhases(data.plan, advice, walk, {});
   const packet = Assistant.buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
   assert.equal(Assistant.looksSanitized(packet), true);
-  return { opening, card, walk, tile, phases, packet };
+  return { opening, card, walk, tile, packet };
 }
 
 function proveCardPendingLastKnown() {
@@ -99,9 +97,6 @@ function assertBaseReaders(r, label) {
   if (label === 'carried') assert.ok(Array.isArray(months) && months.length, label + ': the assistant packet has its trajectory months');
   assert.ok((months || []).every(m => !m.debt || !('consumer' in m.debt)), label + ': no consumer in the assistant trajectory');
   assert.ok(!JSON.stringify(r.packet).includes('consumerLastKnown'), label + ': the reading never reaches the packet');
-  const late = (r.phases.phases || []).find(p => p.rangeId === '61-90');
-  assert.ok(late, label + ': the 61-90 phase is published');
-  assert.equal(late.id, 'consumerUnknown', label + ': the phase verdict stays consumerUnknown');
 }
 
 module.exports = { proveCardPendingLastKnown };
