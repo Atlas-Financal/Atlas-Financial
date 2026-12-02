@@ -48,7 +48,10 @@ const snapshots = {
     // Re-pinned for #1837: a whole-document diff against main 08daba2d shows only six coverage reasons lists (stillToPayBack and
     // targetCovered on over-limit cards with unproven payments) gaining over-limit-payments-unproven; no amount, value or trust moved.
     // Removing that one reason from those lists reproduces the previous digest exactly. The data publication is unchanged.
-    forecast: '8c68edd817a3da22de54b639871cf3f55d68ac3f52e2b6499d7e721582b14449',
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
+    // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
+    // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
+    forecast: '73553ca1dbdba06860cda4206b6e16b9e6db1611d18737d9adbe603b93026ab9',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -76,7 +79,10 @@ const snapshots = {
     // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
     // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
     // digest exactly; lookback views and the data publication are unchanged.
-    forecast: '3637482240bdd1e334ec5c9763f977fc31c13ca1db9852e44661842560609ec4',
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
+    // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
+    // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
+    forecast: 'fd6d064210128888057cffc00213452507a6ce80c03f7399736efafd3d3b3f9b',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -104,7 +110,10 @@ const snapshots = {
     // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
     // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
     // digest exactly; lookback views and the data publication are unchanged.
-    forecast: '54fff86619f8c3a277ba73cc3000a63da0945beaac3bf9bb2e7465778bc82450',
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
+    // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
+    // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
+    forecast: '91adc82b0c40a8524612b74375d34af4ac0f9fa9938f94752f8a0451f4120643',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
