@@ -44,6 +44,8 @@
       fundingSources: plan.funding && plan.funding.options,
       periods: opts.periods,
       currentPeriodActuals: budgetCurrentActuals(data),
+      ...(overlay?.applied === true && !overlay.retainedRefresh && !liveOperatingPlanUnavailable(null, overlay)
+        && overlay.fetchedAt ? { paydayTransferReadAt: overlay.fetchedAt } : {}),
       ...(overlay?.applied === true && overlay.paydayViewAsOf ? { paydayViewAsOf: overlay.paydayViewAsOf } : {}),
       // The card-target publication's own evidence (desk ruling (E)): the inputs the Credit tile read for itself.
       cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,

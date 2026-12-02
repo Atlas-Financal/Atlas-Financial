@@ -150,7 +150,7 @@ function capturePlanTiles(d) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'), ctx);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), ctx);
   try { ctx.renderPlanSettlementUnavailable(d, 'invented'); } catch (e) { if (e !== stop) throw e; }
   assert.notEqual(html, null, 'the Plan page reached its snapshot tiles');
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -291,7 +291,7 @@ function renderScoreboard(cards) {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), ctx);
   vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'), ctx);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), ctx);
   const pagePlan = { ...plan, defaults: { targetBuffer: 200, extraDebtMonthly: 0, scenario: 'expected' },
     income: [{ id: 'payroll', label: 'Invented payroll', frequency: 'biweekly', anchor: '2026-06-12', amount: 2000,
       confidence: 'estimated' }] };

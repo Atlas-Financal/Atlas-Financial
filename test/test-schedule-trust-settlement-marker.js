@@ -99,7 +99,7 @@ function page() {
   vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
   for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js']) {
+    'budget-surface.js', 'plan.js', 'stack-boot.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'public', f), 'utf8'), context);
   }
   return {

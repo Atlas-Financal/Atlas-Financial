@@ -79,7 +79,7 @@ const lift = (text, name) => {
   const next = text.slice(m.index).search(/\n(?:function |const |\/\/)/);
   return text.slice(m.index, m.index + Math.min(next > 0 ? next : Infinity, end > 0 ? end - m.index : Infinity));
 };
-const app = src('app.js'), plan = src('plan.js');
+const app = src('app.js'), plan = require('./lib/plan-source').withBoot(src('plan.js'));
 const ctx = { console, Intl, Number, Math, String, Object, Array, JSON, Date, RegExp };
 vm.createContext(ctx);
 vm.runInContext([lift(app, 'escapeHtml'), lift(app, 'money2'), lift(app, 'fmtDateLong'), lift(plan, 'isValidIsoCalendarDate'),

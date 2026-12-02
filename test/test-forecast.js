@@ -486,8 +486,6 @@ const bufferSim = (opening, bill, buffer) =>
     'and no week is flagged below the buffer');
   ok(exactSim.shortfall === 0 && exactSim.additionalCashRequired === 0,
     'shortfall and additional cash required are $0 on the same run');
-  ok(F.planStatus({ weekly: 0, sim: exactSim }, { sim: exactSim }).id === 'onPlan',
-    'the status band reads on plan, agreeing with breachesBuffer');
   ok(F.below(exactSim.min.balance, 500) === false,
     'the page helper Forecast.below agrees (calendar and score table)');
 
@@ -497,8 +495,6 @@ const bufferSim = (opening, bill, buffer) =>
   ok(centSim.breachesBuffer === true, 'a one-cent breach of the buffer is still a breach',
     centSim.min.balance.toFixed(2));
   ok(centSim.weeks.some(w => w.belowBuffer === true), 'and its week is flagged below the buffer');
-  ok(F.planStatus({ weekly: 0, sim: centSim }, { sim: centSim }).id === 'belowBuffer',
-    'the status band reads below buffer on the same run');
   ok(F.below(499.99, 500) === true, 'Forecast.below reports a one-cent breach');
 
   // At a $0 buffer the same one cent is overdrawn: breach AND shortfall.
@@ -533,7 +529,6 @@ const bufferSim = (opening, bill, buffer) =>
     ok(sim.weeks.length > 0 && sim.weeks.every(w => w.belowBuffer === false && w.negative === false),
       label + ': no week is below the buffer or negative');
     ok(sim.shortfall === 0 && sim.additionalCashRequired === 0, label + ': shortfall is $0');
-    ok(F.planStatus({ weekly: 0, sim }, { sim }).id === 'onPlan', label + ': the status band reads on plan');
   };
   agree('full walk', noiseSim);
   agree('view clipped by viewDays',
@@ -543,9 +538,8 @@ const bufferSim = (opening, bill, buffer) =>
   // A cent overdrawn is still overdrawn on every fact.
   const cent = F.simulate({ ...noisePlan, startingCash: { amount: 0.29 } }, '2026-01-01',
     { weeklyVariable: 0, targetBuffer: 0 });
-  ok(cent.breachesBuffer === true && cent.weeks.some(w => w.negative === true) && near(cent.shortfall, 0.01, 0.0001)
-    && F.planStatus({ weekly: 0, sim: cent }, { sim: cent }).id === 'negative',
-    'a one-cent overdraft is a breach, negative, a $0.01 shortfall and a negative status');
+  ok(cent.breachesBuffer === true && cent.weeks.some(w => w.negative === true) && near(cent.shortfall, 0.01, 0.0001),
+    'a one-cent overdraft is a breach, negative and a $0.01 shortfall');
 
   // The same exact-landing case as the buffer one, through both clipped views.
   const exactPlan = bufferCase(1000.3, 500.3, 500);

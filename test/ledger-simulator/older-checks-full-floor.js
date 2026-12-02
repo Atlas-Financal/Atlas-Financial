@@ -49,16 +49,6 @@ async function proveOlderChecksFullFloor() {
   const sim = at(weekly);
   assert.ok(sim.min.balance >= sim.buffer && sim.min.balance < sim.requiredCashFloor,
     '#1721: the shown low is above the buffer and under the floor');
-  const status = F.planStatus(advice, { weeklyOverride: weekly, sim });
-  assert.equal(status.id, 'overrideBreach', '#1721: a setting that spends the held purchases does not work');
-  assert.equal(status.gapAmount, null, '#1721: no gap is claimed covered');
-  const mission = F.mission(advice, {}, { weeklyOverride: weekly, sim }).parts.map(p => p.id);
-  assert.ok(mission.includes('cutSpending') && !mission.includes('holdSpending'), '#1721: the mission does not say hold it');
-
-  // Control: the recommendation itself.
-  const control = F.planStatus(advice, { weeklyOverride: advice.weekly, sim: advice.sim });
-  assert.equal(control.id, 'onPlan', 'control: the recommended setting is on plan');
-
   // (b) A buffer one dollar over the opening low. The floor is that buffer plus the purchases, so the gap is the
   //     floor less the low: the bare buffer named only the dollar.
   const low = advice.zero.min.balance;

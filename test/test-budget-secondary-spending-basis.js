@@ -16,7 +16,7 @@ const vm = require('vm');
 const F = require('../public/forecast');
 const AS_OF = '2026-10-01';
 const ROOT = path.join(__dirname, '..');
-const source = fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8');
+const source = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'));
 const dataBefore = fs.readFileSync(path.join(ROOT, 'data.json'));
 let checks = 0;
 const check = (name, run) => { run(); checks++; console.log('  PASS  ' + name); };
