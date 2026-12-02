@@ -1,1 +1,1 @@
-["the unavailable page never pairs an untrusted Last trusted opening amount with the trusted date (cold start + incomplete refresh)",546]
+["a dated opening amount never sits beside a date that is not its own: Forecast publishes the plan's own cash with its own as-of, and the Stack's unavailable-period line prints only that amount, undated and never as a Last trusted opening (cold start + incomplete refresh)",546]

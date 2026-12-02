@@ -18,12 +18,10 @@ const { chromium } = require('playwright');
 const H = require('./fixtures/hostile-page-text');
 
 const root = path.join(__dirname, '..');
-// The previous page by its explicit route, and the Stack page (the default Budget page) by the default route, with its own
-// hostile household and every assertion scoped to #stack-root (the previous page renders hidden under it, so a page-wide check
-// could be satisfied by that page alone).
+// The Stack page (the Budget page) by the default route, with its own hostile household and every assertion scoped to
+// #stack-root.
 const pages = [
-  { path: '/', main: true, search: '?view=classic', name: 'classic page' },
-  { path: '/', main: false, stack: true, search: '', name: 'Stack page' },
+  { path: '/', stack: true, search: '', name: 'Stack page' },
 ];
 
 (async () => {
@@ -31,7 +29,7 @@ const pages = [
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: true });
   try {
     for (const route of pages) {
-      const data = route.stack ? H.hostileStack() : H.hostile();
+      const data = H.hostileStack();
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
       const dialogs = [];
       page.on('dialog', d => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
@@ -88,19 +86,6 @@ const pages = [
         }
         const sheets = await page.evaluate(() => document.querySelectorAll('#stack-root [data-stack-sheet]').length);
         if (sheets < 5) errors.push(`${route.name}: only ${sheets} sheet rows on the Stack page`);
-      }
-      if (route.main) {
-        for (let round = 0; round < 2; round++) {
-          const n = await page.evaluate(() => {
-            const controls = [...document.querySelectorAll('button, summary, [role="tab"], [data-budget-bill-open], [tabindex="0"]')];
-            controls.forEach((el, i) => el.setAttribute('data-escape-probe', String(i)));
-            return controls.length;
-          });
-          if (round === 0 && n < 20) errors.push(`${route.path}: only ${n} controls to open`);
-          for (let i = 0; i < Math.min(n, 400); i++) {
-            await page.click(`[data-escape-probe="${i}"]`, { timeout: 300, force: true }).catch(() => {});
-          }
-        }
       }
       // Hover every chart mark so the shared tooltip renders hostile labels.
       for (const mark of await page.$$('svg rect, svg circle')) {

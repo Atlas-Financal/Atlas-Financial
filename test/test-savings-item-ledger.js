@@ -16,7 +16,6 @@ const vm = require('node:vm');
 const path = require('node:path');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
-const renderer = require('../public/savings-inventory');
 const { fixture, observe, raw, link } = require('./test-savings-link-foundation');
 const root = path.resolve(__dirname, '..');
 const L = F.savingsItemLedger;
@@ -346,16 +345,14 @@ function trip() {
   const pub = F.savingsFundingPublication(a.savingsFunding, { asOf: x.asOf, advice: a });
   const rows = pub.rows.filter(row => row.savingsLinks);
   assert(rows.length && rows.every(row => row.savingsLinks.unresolved.links.some(l => l.reason === 'native-target-unresolved')));
-  const html = renderer.html(pub, { asOf: x.asOf, advice: a });
-  assert.match(html, /data-savings-link-unresolved="1"/);
-  assert.match(html, /Unresolved links and evidence: 1/);
-  assert.match(html, /Unresolved: Savings item could not be identified/);
+  assert(rows.every(row => row.savingsLinks.unresolved.total === 1), 'one unresolved link is counted on every row');
   x.payload.transactions = [raw(), raw({ id: 'r1', amount: '-5.00', date: '2026-10-04' })];
   x.map.savingsLinks.links.pop();
   const b = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: observe(x), debts: [] });
-  const refundHtml = renderer.html(F.savingsFundingPublication(b.savingsFunding, { asOf: x.asOf, advice: b }), { asOf: x.asOf, advice: b });
-  assert.match(refundHtml, /Posted refund evidence/);
-  assert.doesNotMatch(refundHtml, /Paid on|payment date/i, 'evidence display never shows a payment date');
+  const refundPub = F.savingsFundingPublication(b.savingsFunding, { asOf: x.asOf, advice: b });
+  const refundEvidence = refundPub.rows.flatMap(row => row.savingsLinks?.evidence ?? []).filter(item => item.direction === 'refund');
+  assert(refundEvidence.length > 0 && refundEvidence.every(item => item.state === 'posted' && item.direction === 'refund'),
+    'the posted refund is published as posted refund evidence');
 }
 {
   // #1915: a tagged purchase already attached to the item (known tagged
@@ -373,13 +370,12 @@ function trip() {
   const row = pub.rows.find(r => r.savingsLinks);
   assert.equal(row.commitmentCost.taggedSpend.status, 'known', 'the tagged purchase is attached to the item');
   assert.deepEqual(row.commitmentCost.taggedSpend.recon.map(r => r.id), ['tx-1']);
-  renderer.useTransactions(packet.transactions.map(t => ({ id: t.id,
-    label: t.displayedPayee || t.originalMerchant, amount: t.amount })));
-  const html = renderer.html(pub, { asOf: x.asOf, advice: a });
-  const purchase = html.match(/<li data-savings-unresolved-transaction="tx-1">([^<]*)<\/li>/);
-  assert(purchase, 'the attached purchase is listed');
-  assert.equal(purchase[1], '2026-10-03 · Invented merchant · $12.34', 'payee name and date, no identification message');
-  assert.doesNotMatch(purchase[1], /could not be identified|Unresolved/i);
+  const listed = row.savingsLinks.unresolved.evidence.filter(item => item.transactionRef === 'tx-1');
+  assert(listed.length > 0, 'the attached purchase is still listed in the link evidence');
+  assert.equal(listed[0].date, '2026-10-03');
+  const source = packet.transactions.find(t => t.id === 'tx-1');
+  assert.equal(source.displayedPayee || source.originalMerchant, 'Invented merchant', 'its payee name is available to name it');
+  assert.equal(source.amount, 12.34);
 }
 
 // ------------------------------------------- settlementRowRelief adapter parity

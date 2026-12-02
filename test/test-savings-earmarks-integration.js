@@ -1,18 +1,16 @@
 'use strict';
-// Real server and Forecast/SavingsInventory mount. All accounts, evidence and credentials are synthetic.
+// Real server and Forecast mount. All accounts, evidence and credentials are synthetic.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
-const UI = require('../public/savings-inventory');
 const { withServer } = require('./test-savings-evidence-integration');
 const { AS_OF, fixture, propertyTaxFixture, clone } = require('./fixtures/savings-earmarks');
 function renderSurfaces(served) {
   const advice = F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served));
   const packet = advice.savingsFunding || (served.plan.savingsEarmarks?.allocationPolicy == null ? advice.savingsInventory : null);
-  const html = UI.html(packet, { asOf: served.meta.asOf, advice, plan: served.plan });
-  assert.ok(html);
-  return { html, advice };
+  assert.ok(packet);
+  return { packet, advice };
 }
 function servedTrajectory(served) {
   const { currentPeriodActuals, observedCash, cardLiveOverlay } = served.liveOverlay;
@@ -81,7 +79,7 @@ async function main() {
     assert.equal(taxGoal.target, 487.63); assert.equal(taxGoal.targetTrust, 'estimated');
     assert.equal(taxGoal.intent, 103.27); assert.equal(taxGoal.backed, 103.27);
     assert.equal(taxRendered.advice.savingsInventory.pools[1].unallocated, 29.68);
-    assert.match(taxRendered.html, /Synthetic property tax/);
+    assert.match(JSON.stringify(taxRendered.packet), /Synthetic property tax/);
     assert.equal(taxRendered.advice.planSpendPaydayFunding.status, 'unavailable');
     const taxEvents = F.expandEvents(taxServed.plan, AS_OF, '2026-11-18')
       .filter(e => e.id === 'synthetic-property-tax');
@@ -97,7 +95,7 @@ async function main() {
     map.mappings.find(row => row.canonical.id === 'synthetic-reserve-b').atlasRole = 'household-cash';
     assert.throws(() => O.assertLiveMap(map, { data: fixture().data }), /unsupported-atlas-role/);
   });
-  console.log('PASS savings integration: real authenticated server, GET observation/refresh, independent reserve evidence, pool transfers/refunds, preserved intent and both page mounts');
+  console.log('PASS savings integration: real authenticated server, GET observation/refresh, independent reserve evidence, pool transfers/refunds, preserved intent and the published Forecast savings packet');
 }
 module.exports = { renderSurfaces, servedTrajectory, main };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

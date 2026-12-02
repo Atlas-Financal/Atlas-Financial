@@ -1,17 +1,19 @@
 'use strict';
-// The active Budget renderer, end to end: invented household -> real
-// observation/overlay -> real renderPlan -> #operating-surface-body.
-// Expected figures are worked out here from the fixture's own inputs,
-// independently of Forecast.
-const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
+// The figures Forecast publishes for the Budget page, end to end: invented household -> real observation/overlay ->
+// Forecast.recommend (the same call the Stack page makes) -> the published pay-period views. Expected figures are
+// worked out here from the fixture's own inputs, independently of Forecast. A last section loads the real Stack page
+// (loadStackPage) over the same household and reads back what its waterfall block prints.
+//
+// History: this suite once drove the previous Budget page's renderer and asserted its markup. That page was deleted
+// (C1 S7); every figure, trust and withheld-state assertion was kept and now reads the Forecast-published field
+// behind it. Assertions about that page's layout, classes or wording, and ones that corrupted a published field only
+// to watch the old renderer react, went with it (the Stack block proofs, test/test-stack-*.js, own what a page prints
+// for an unpublished value).
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const fx = require('./fixtures/budget-surface-data');
+const { loadStackPage } = require('./lib/budget-page-harness');
 
-const ROOT = path.join(__dirname, '..');
 let failures = 0;
 function ok(cond, msg, detail) {
   console.log(`${cond ? '  PASS' : '  FAIL'}  ${msg}${!cond && detail ? `  — ${detail}` : ''}`);
@@ -19,7 +21,6 @@ function ok(cond, msg, detail) {
 }
 
 // Independent expectations from the fixture header.
-const money = n => '$' + n.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const EXPECT = {
   income: 2600 + 1450,
   bills: 1400 + 120 + 60 + 85,
@@ -32,873 +33,383 @@ const EXPECT = {
 };
 EXPECT.afterBills = EXPECT.income - EXPECT.bills;
 EXPECT.final = Math.round((EXPECT.afterBills - EXPECT.household) * 100) / 100;
+const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-9;
 
-function stubEl() {
-  return { innerHTML: '', textContent: '', hidden: false, value: '',
-    style: { setProperty() {}, getPropertyValue() { return ''; } }, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
-    appendChild() {}, insertAdjacentHTML() {}, closest() { return null; }, children: [] };
-}
+// What the Stack page does with a served packet (public/stack-shell.js): default knobs, no settlement evidence.
+const publish = served => F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served, {}));
+const periodAt = (advice, start) => advice.payPeriodViews.find(row => row.start === start);
+const periodOf = (advice, role) => advice.payPeriodViews.find(row => row.timelineRole === role);
+const CURRENT = '2026-08-14';
+const HISTORY = '2026-07-31';
+const published = (opts) => { const advice = publish(fx.served(opts)); return { advice, cur: periodAt(advice, CURRENT) }; };
+const evidenceOf = (period, id) => ((period.budgetProgress.household.actual.evidence || []).find(row => row.id === id) || {});
+const reconOf = (period, id) => (evidenceOf(period, id).recon || []).map(row => [row.displayedPayee, row.amount]);
+const rowOf = (period, id) => period.householdBudget.find(row => row.id === id) || {};
 
-// Load the Budget page scripts in index.html order.
-function page() {
-  const els = new Map();
-  const context = vm.createContext({ Forecast: F, console, addEventListener() {}, setTimeout, clearTimeout,
-    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { if (!els.has(id)) els.set(id, stubEl()); return els.get(id); },
-      documentElement: { dataset: {}, style: {} }, createElement: stubEl, createElementNS: stubEl, body: stubEl() },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  // In a browser window is the global object; page scripts register on it.
-  context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js', 'stack-boot.js']) {
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), context);
-  }
-  // Charts need a real SVG DOM; they are not part of this surface.
-  vm.runInContext('forecastChart = () => {}; renderCalendar = () => {};', context);
-  vm.runInContext(`globalThis.__retiredComposer = typeof operatingSurfaceHtml !== 'undefined';
-    const __active = budgetSurfaceHtml;
-    budgetSurfaceHtml = function (ctx) { globalThis.__ctx = ctx; return __active(ctx); };`, context);
-  return {
-    context,
-    render(served) {
-      context.served = served;
-      // App.boot sets App.data to the served packet before renderPlan runs.
-      vm.runInContext("Object.defineProperty(App, 'data', { get: () => served, configurable: true });", context);
-      vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts }); renderPlan(served, null, null);', context);
-      return els.get('operating-surface-body').innerHTML;
-    },
-    rerender(js) { return vm.runInContext(`${js}; budgetSurfaceHtml(__ctx)`, context); },
-    mountMarkup(ids) { return ids.map(id => els.get(id)?.innerHTML || '').join(''); },
-  };
-}
+console.log('\n=== published pay-period window ===');
+const base = published();
+const advice = base.advice;
+const cur = base.cur;
+const dayNumber = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000;
+ok(cur && cur.timelineRole === 'current' && cur.end === '2026-08-27' && cur.projected === false,
+  'the current window is Aug 14 - Aug 27 (published bounds, not a label)');
+ok(advice.defaultView.asOf === '2026-08-20' && cur.budgetProgress.asOf === '2026-08-20'
+  && cur.budgetProgress.start === CURRENT && cur.budgetProgress.end === '2026-08-27',
+  'the household date and the progress window carry the same published as-of and bounds');
+ok(dayNumber(cur.end) - dayNumber(cur.start) + 1 === 14 && dayNumber('2026-08-20') - dayNumber(cur.start) + 1 === 7,
+  'independent date identity: Aug 20 is day seven of the fourteen-day Aug 14-27');
+const next = periodOf(advice, 'next');
+ok(next && next.start === '2026-08-28' && dayNumber(next.start) - dayNumber('2026-08-20') === 8,
+  'the next payday is Aug 28, eight days after Aug 20');
+ok(['past', 'current', 'next'].every(role => advice.payPeriodViews.filter(row => row.timelineRole === role
+    && (role !== 'past' || row.start === HISTORY)).length === 1)
+  && new Set(advice.payPeriodViews.map(row => row.start)).size === advice.payPeriodViews.length,
+  'one published period for each of the completed Jul 31 window, the current window and the next payday');
 
-const text = html => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
-const householdActualUnknown = html => /data-budget-browse-hold[\s\S]*?data-budget-ratio-actual><span class="budget-v3-unknown">Unknown/.test(html);
-const householdActualContains = (html, amount) => new RegExp('data-budget-browse-hold[\\s\\S]*?data-budget-ratio-actual>[^<]*\\$'+amount.replace('.', '\\.')+'<').test(html);
-const step = (html, n) => {
-  const m = new RegExp(`data-operating-question="${n}"[\\s\\S]*?</summary>`).exec(html);
-  return m ? text(m[0].slice(m[0].indexOf('>') + 1)) : '';
-};
-const section = (html, kind) => {
-  if (kind === 'period') return html.slice(html.indexOf('<!--budget-current-position-end-->'));
-  const start = html.indexOf(`data-budget-surface-section="${kind}"`);
-  if (start < 0) return '';
-  if (kind === 'today') return html.slice(start, html.indexOf('<!--budget-current-position-end-->', start));
-  const next = html.indexOf('data-budget-surface-section="', start + 10);
-  return html.slice(start, next < 0 ? html.length : next);
-};
+console.log('\n=== pay-period waterfall figures ===');
+ok(cur.available === EXPECT.income && cur.incomeTrust === 'estimated',
+  `Income is ${EXPECT.income} (2,600 received + 1,450 expected partner pay), tagged estimated while part is unconfirmed`);
+ok(cur.totalBillsThisPeriod === EXPECT.bills && cur.periodBillLoad === EXPECT.bills,
+  `total bills are Forecast's ${EXPECT.bills}`);
+ok(cur.paidBills === EXPECT.paid, `paid bills are ${EXPECT.paid}`);
+ok(cur.remainingBills === EXPECT.remaining, `remaining bills to pay are ${EXPECT.remaining}`);
+ok(cur.afterBills === EXPECT.afterBills, `Balance after bills is ${EXPECT.afterBills}`);
+ok(near(cur.budgetProgress.household.actual.amount, 444.49) && cur.budgetProgress.household.planned.amount === 730,
+  'Household actual / original plan is 444.49 / 730');
+ok(cur.budgetHold === EXPECT.household, 'native financial reserve is the independently reconciled 752.99');
+ok(cur.balanceAfterDeductions === EXPECT.final && cur.afterHouseholdBudget === EXPECT.final
+  && cur.predictedEndingBalance === EXPECT.final,
+  `Balance After Deductions is ${EXPECT.final}, published once under each of its names`);
+ok(cur.balanceAfterDeductionsTrust === 'estimated' && ['estimated', 'calculated'].includes(cur.balanceAfterDeductionsTrust),
+  'the final balance carries its machine-readable figure trust');
+const progress = cur.budgetProgress;
+ok(progress.income.actual.amount === 2600 && progress.income.planned.amount === 4050
+  && progress.income.actual.completeness === 'complete',
+  'income progress is confirmed received 2600 / original planned 4050');
+ok(progress.bills.actual.amount === 1400 && progress.bills.planned.amount === 1665
+  && progress.bills.actual.completeness === 'partial',
+  'paid 1400 / original bill plan 1665 stays partial: Hydro is unverified, so no complete bar');
+ok(progress.savings.planned.amount === null && progress.savings.actual.amount === null
+  && progress.savings.planned.trust === 'unavailable' && progress.savings.actual.trust === 'unavailable'
+  && cur.stackSummary.savings.totals.balance === null && cur.stackSummary.savings.totals.trust === 'unavailable',
+  'unavailable savings stock stays null and unavailable, never an invented zero');
+ok(cur.stackSummary.surplus.amount === EXPECT.final && cur.stackSummary.surplus.projected === false
+  && cur.stackSummary.income.total.amount === EXPECT.income && cur.stackSummary.income.dale.amount === 2600
+  && cur.stackSummary.income.dale.trust === 'calculated' && cur.stackSummary.income.other.amount === 1450
+  && cur.stackSummary.income.other.trust === 'estimated',
+  'the Stack summary republishes the same final and distinguishes the confirmed payroll from the estimated partner pay');
+ok(next.projected === true && next.stackSummary.surplus.projected === true
+  && next.stackSummary.surplus.amount === 2600 - 0 - 730 && next.budgetProgress.household.actual.amount === null,
+  'the next payday is projected: 2600 income, no bills, 730 plan = 1870, with spending not observed');
 
-console.log('\n=== one active renderer ===');
-const p = page();
-const html = p.render(fx.served());
-console.log('\n=== published window above the compact overview ===');
-ok(html.indexOf('data-budget-window-header') < html.indexOf('data-live-current-balance'),
-  'the selected window precedes Current balance in the one primary section');
-ok((html.match(/data-budget-surface-section="period"/g) || []).length === 1,
-  'Current balance and period deductions share one overview card');
-// The print-only Balance After Deductions terms row (#549) reprints the
-// published closing term exactly once; nothing else may repeat the figure.
-// The print-only [data-bad-timeline] list is hidden (hidden + aria-hidden): it
-// reprints every period's term for other renderers and is never shown.
-const badTimeline = (html.match(/<ol data-bad-timeline hidden aria-hidden="true">[^]*?<\/ol>/) || [''])[0];
-const badTermRow = (html.match(/data-bad-term="balanceAfterDeductions"[^]*?<\/div>/) || [''])[0];
-ok((html.match(/data-budget-period-result/g) || []).length === 1
-  && (html.match(/<ol data-bad-timeline /g) || []).length === 1 && badTimeline
-  && (html.replace(badTimeline, '').replace(badTermRow, '').match(/\$1,632\.01/g) || []).length === 1
-  && (badTermRow.match(/\$1,632\.01/g) || []).length === 1,
-  'the final result is published once at the end, including its expanded evidence');
-ok(/data-budget-window-range>Aug 14 – Aug 27</.test(html),
-  'the title uses the actual published bounds rather than the This payday label');
-ok(/<b>Day 7<\/b> of 14/.test(html) && /Next payday <b>Aug 28<\/b> · in 8 days/.test(html),
-  'independent date identity: Aug 20 is day seven of Aug 14–27; Aug 28 is eight days later');
-ok((html.match(/data-budget-wheel="period"/g) || []).length === 1
-  && /data-budget-window-picker hidden/.test(html), 'one real period wheel is available on demand');
-ok(/data-budget-detail-sheet/.test(html) && ['overview', 'spending', 'bills', 'upcoming'].every(key =>
-  html.includes(`data-budget-section="${key}"`)), 'the compact section controls and one shared sheet are present');
-const dateContext = vm.runInContext(`({ advice: { defaultView: {asOf: '2026-08-20'}, payPeriodViews: [
-  {id: 'invented-invalid-dates', start: '2026-02-30', end: '2026-03-12', timelineRole: 'current'}] } })`, p.context);
-p.context.dateContext = dateContext;
-const missingDates = vm.runInContext('budgetWindowHeaderHtml(dateContext)', p.context);
-ok(/Date progress unavailable/.test(missingDates) && !/<b>Day /.test(missingDates),
-  'invalid dates withhold progress rather than normalizing into a fictitious day');
-const missingAsOf = vm.runInContext(`dateContext.advice.payPeriodViews[0].start = '2026-08-14';
-  dateContext.advice.payPeriodViews[0].end = '2026-08-27'; dateContext.asOf = '2026-08-20';
-  dateContext.advice.defaultView.asOf = null; budgetWindowHeaderHtml(dateContext)`, p.context);
-ok(/Date progress unavailable/.test(missingAsOf) && !/<b>Day /.test(missingAsOf),
-  'an explicitly missing published as-of does not fall back to another date');
-ok(/data-budget-surface="pay-period"/.test(html), 'renderPlan mounts the active Budget surface in pay-period view');
-ok(p.context.__retiredComposer === false, 'the retired operatingSurfaceHtml no longer exists, so the page path cannot reach it');
-ok(!/data-budget-more-views|data-current-payday-details/.test(html),
-  'the old "More Budget views" and "Current payday details" disclosures are not rendered');
-ok((html.match(/data-calendar-waterfall="/g) || []).length === 1, 'exactly one pay-period waterfall is printed');
-const hero = text(/<[^<>]*data-budget-period-result[\s\S]*?<\/div>/.exec(html)?.[0] || '');
-ok(hero.includes(money(EXPECT.final)) && !/≈|estimated/i.test(hero) && !/Before savings|After proposed funding/.test(step(html, '07')),
-  'the overview republishes the independently reconciled final balance without an estimate qualifier or subtitle');
-const bar = id => /style="left:([^%]+)%;width:([^%]+)%"/.exec(
-  html.split(`data-operating-question="${id}"`)[1]?.split('</summary>')[0] || '');
-ok(bar('02') && Number(bar('02')[1]) === 0 && Math.abs(Number(bar('02')[2]) - 2600 / 4050 * 100) < 1e-9,
-  'income progress uses confirmed received 2600 / original planned 4050');
-ok(!bar('04') && /partial evidence/.test(step(html, '04')) && /1,400\.00[\s\S]*?1,665\.00/.test(step(html, '04')),
-  'paid 1400 / original bill plan 1665 stays partial with unverified Hydro; no complete bar');
-ok(bar('07') && Math.abs(Number(bar('07')[2]) - EXPECT.final / EXPECT.income * 100) < 1e-9,
-  'the final bar keeps the income scale rather than rescaling the ending balance');
-ok(!bar('savings') && !/budget-waterfall-track|budget-progress-track/.test(
-  html.split('data-operating-question="savings"')[1]?.split('</summary>')[0] || '')
-  && /Unavailable/.test(step(html, 'savings')),
-  'unavailable savings stock stays unknown with no deduction geometry or invented zero');
-
-console.log('\n=== pay-period waterfall on the active surface ===');
-console.log('\n=== published category bars and grouped bills ===');
-const categoryBrowse = (output, id) => output.split(`data-budget-category-open="${id}" data-budget-browse-origin="spending"`)[1]?.split('</button>')[0] || '';
-ok(/308\.55[\s\S]*?\/[\s\S]*?450\.00/.test(categoryBrowse(html, 'groceries'))
-  && text(categoryBrowse(html, 'groceries')).includes('$141.45 left'),
-  'the default grocery row uses independently observed 212.40 + 96.15 and published remaining 141.45');
-const categoryFill = /budget-category-fill" style="width:([^%]+)%/.exec(categoryBrowse(html, 'groceries'));
-ok(categoryFill && Math.abs(Number(categoryFill[1]) - 308.55 / 450 * 100) < 1e-9,
-  'category geometry uses spent/plan rather than a new reserve amount');
-ok(/data-budget-browse-hold[\s\S]*?444\.49[\s\S]*?730\.00/.test(html)
-  && /data-budget-browse-remaining[\s\S]*?308\.50/.test(html),
-  'spent 444.49 / original plan 730 includes Other once; dated remaining stays separate');
-ok(/data-budget-bill-bucket="due"[\s\S]*?data-budget-bill-open="card-minimum"/.test(html)
-  && /To confirm[\s\S]*?data-budget-bill-open="hydro"/.test(html),
-  'upcoming and unverified bill occurrences remain separate without inferring unpaid status');
-ok(/budget-browse-paid[\s\S]*?data-budget-bill-open="mortgage"/.test(html)
-  && /data-budget-browse-bills-remaining[\s\S]*?265\.00/.test(html),
-  'paid occurrence stays in its bucket while the header reprints Forecast remaining bills 265');
-ok((html.match(/data-budget-bill-filter=/g) || []).length === 4
-  && /data-budget-bill-filter="all"[\s\S]*?All<span>4<\/span>/.test(html)
-  && /data-budget-bill-filter="check"[\s\S]*?To confirm<span>1<\/span>/.test(html)
-  && /data-budget-bill-filter="due"[\s\S]*?Due<span>2<\/span>/.test(html)
-  && /data-budget-bill-filter="paid"[\s\S]*?Paid<span>1<\/span>/.test(html),
-  'filters count all four original occurrences and preserve their distinct published states');
-const noSpent = p.rerender("__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').householdBudget[0].spent = null");
-{
-  const bp = page(); bp.render(fx.served());
-  const source = JSON.stringify([
-    { id: 'synthetic-paid', label: 'Synthetic paid', status: 'PAID', settlement: 'represented', date: '2026-08-15' },
-    { id: 'synthetic-due', label: 'Synthetic due', status: 'still due', settlement: 'upcoming', date: '2026-08-21' },
-    { id: 'synthetic-pending', label: 'Synthetic pending', status: 'pending', settlement: 'pending', date: '2026-08-19' },
-    { id: 'synthetic-unverified', label: 'Synthetic unverified', status: 'planned', settlement: 'unverified', date: '2026-08-18' },
-    { id: 'synthetic-unknown', label: 'Synthetic unknown', status: null, settlement: null, date: '2026-08-17' },
-    { id: 'synthetic-contradiction', label: 'Synthetic contradiction', status: 'PAID', settlement: 'unverified', date: '2026-08-16' },
-  ]);
-  const out = vm.runInContext(`globalThis.__filterRows = ${source}; globalThis.__beforeRows = JSON.stringify(__filterRows);
-    budgetBillsSectionHtml({bills: __filterRows}, __ctx)`, bp.context);
-  ok(/All<span>6<\/span>/.test(out) && /Paid<span>1<\/span>/.test(out)
-    && /To confirm<span>2<\/span>/.test(out) && /Due<span>1<\/span>/.test(out)
-    && /Pending<span>1<\/span>/.test(out) && /Unknown<span>1<\/span>/.test(out),
-    'filter counts use the exact published roster; pending, unknown and contradictory confirmation never become paid');
-  const bucket = key => out.split(`data-budget-bill-bucket="${key}"`)[1]?.split('</div>')[0] || '';
-  ok(bucket('due').includes('data-budget-bill-open="synthetic-due"')
-    && bucket('pending').includes('data-budget-bill-open="synthetic-pending"')
-    && bucket('check').includes('data-budget-bill-open="synthetic-unverified"')
-    && bucket('check').includes('data-budget-bill-open="synthetic-contradiction"')
-    && bucket('unknown').includes('data-budget-bill-open="synthetic-unknown"')
-    && !bucket('due').includes('synthetic-pending') && !bucket('due').includes('synthetic-unknown')
-    && /Payment pending/.test(out) && /To confirm/.test(out) && /Status unavailable/.test(out),
-    'every published state keeps its own bucket; pending and unknown never become Due');
-  ok(vm.runInContext('JSON.stringify(__filterRows) === __beforeRows', bp.context), 'filter presentation never rewrites settlement evidence');
-  const statusCases = [
-    [{status:'still due',settlement:'upcoming',date:'2026-08-21'}, 'due', 'Due', ''],
-    [{status:'planned',settlement:'upcoming',date:'2026-08-21'}, 'due', 'Due', ''],
-    [{status:'still due',settlement:'unverified',date:'2026-08-18'}, 'check', 'To confirm', ''],
-    [{status:'overdue',settlement:'upcoming',date:'2026-08-21'}, 'due', 'Not paid', ''],
-    [{status:'not-paid',settlement:'upcoming',date:'2026-08-21'}, 'due', 'Not paid', ''],
-    [{status:'still due',settlement:'upcoming',date:'2026-02-30'}, 'due', 'Not paid', ''],
-    [{status:'still due',settlement:'upcoming'}, 'due', 'Not paid', ''],
-    [{status:'unknown',settlement:'upcoming',date:'2026-08-21'}, 'unknown', 'Status unavailable', ''],
-    [{status:'pending',settlement:'upcoming',date:'2026-08-21'}, 'pending', 'Payment pending', ''],
-    [{status:'needs-date',settlement:'upcoming',date:'2026-08-21'}, 'check', 'Needs a date', ''],
-    [{status:'still due',settlement:'upcoming',date:'2026-08-21',cashPaymentStatus:'sent',householdPaymentStatus:'partial'}, 'check', 'Partly paid', 'Rest unknown'],
-    [{status:'planned',settlement:'upcoming',date:'2026-08-21',cashPaymentStatus:'sent',householdPaymentStatus:'paid'}, 'due', 'Planned', 'Money sent'],
-    [{status:'still due',settlement:'unverified',date:'2026-08-18',cashPaymentStatus:'sent',householdPaymentStatus:'unconfirmed'}, 'check', 'To confirm', 'Payment allocation unconfirmed'],
-    [{status:'still due',settlement:'upcoming',date:'2026-08-21',cashPaymentStatus:'sent'}, 'due', 'Not paid', ''],
-  ];
-  for (const [row, kind, label, qualifier] of statusCases) {
-    const actual = vm.runInContext(`budgetBillPresentation(${JSON.stringify(row)})`, bp.context);
-    const rendered = vm.runInContext(`budgetBillBrowseRowHtml(${JSON.stringify(row)})`, bp.context);
-    ok(actual.kind === kind && actual.label === label && (actual.qualifier || '') === qualifier
-      && rendered.includes('is-upcoming-due') === (label === 'Due'),
-      `published ${row.status}/${row.settlement}: ${label} retains ${qualifier || 'its distinct state'}; only qualified scheduled rows get neutral Due styling`);
-  }
-  const empty = vm.runInContext('budgetBillsSectionHtml({bills: []}, __ctx)', bp.context);
-  ok(/All<span>0<\/span>/.test(empty) && /Paid<span>0<\/span>/.test(empty)
-    && /To confirm<span>0<\/span>/.test(empty) && /Due<span>0<\/span>/.test(empty)
-    && /No published bills in this filter/.test(empty) && /No bill occurrences published/.test(empty), 'empty filters disclose their roster without inventing financial zeros');
-}
-ok(/Spending unavailable/.test(categoryBrowse(noSpent, 'groceries'))
-  && !/141\.45 left|budget-category-fill/.test(categoryBrowse(noSpent, 'groceries')),
-  'unavailable spending is not classified within plan, replaced by zero or given a numeric bar');
-p.render(fx.served());
-const noPlan = p.rerender("__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').householdBudget[0].planned = null");
-ok(/is-hatched/.test(categoryBrowse(noPlan, 'groceries')) && /data-budget-category-scale="unavailable"/.test(categoryBrowse(noPlan, 'groceries'))
-  && !/budget-category-fill/.test(categoryBrowse(noPlan, 'groceries')) && /308\.55/.test(categoryBrowse(noPlan, 'groceries')),
-  'missing category plan withholds only ratio geometry while observed spending stays known');
-p.render(fx.served());
-const noHoldTrust = p.rerender("__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').budgetProgress.household.actual.trust = 'unavailable'");
-ok(householdActualUnknown(noHoldTrust),
-  'an explicitly unavailable published actual stays unavailable in the new secondary summary');
-p.render(fx.served());
-const zeroBills = p.rerender("const zero = __ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').budgetProgress.bills; zero.planned = {amount:0,trust:'calculated',completeness:'complete'}; zero.actual = {amount:0,trust:'calculated',completeness:'complete'}");
-ok(/data-budget-bar-state="zero-plan"/.test(zeroBills) && /data-budget-progress-kind="bills"[^>]*aria-hidden="true"><\/span>/.test(zeroBills),
-  'known zero bills use an explicit no-scale track rather than an unavailable hatch or a division by zero');
-p.render(fx.served());
-const unknownBill = p.rerender("Object.assign(__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').bills.find(row=>row.id==='hydro'), {status:null,settlement:null})");
-ok(/Status unavailable[\s\S]*?data-budget-bill-open="hydro"/.test(unknownBill),
-  'a bill with no published settlement remains in the unknown group rather than being inferred due or paid');
-p.render(fx.served());
-const stampedHold = p.rerender("__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').budgetProgress.household.actual.amount = 612.34");
-ok(householdActualContains(stampedHold, '612.34'),
-  'the actual summary selects its publication without summing category rows or borrowing the reserve');
-for (const change of ["remainingHousehold = null", "currentThrough = '2026-09-10'", "asOf = '2026-08-19'", "trust = 'unavailable'"]) {
-  p.render(fx.served());
-  const result = p.rerender(`__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').fromTodayFunding.${change}`);
-  ok(/data-budget-browse-remaining[^>]*><span class="budget-browse-unknown">Unavailable/.test(result),
-    `${change}: matching current remaining is withheld, never recomputed from categories`);
-}
-p.render(fx.served());
+console.log('\n=== published category rows and grouped bills ===');
+const groceries = rowOf(cur, 'groceries');
+ok(near(groceries.spent, 212.40 + 96.15) && groceries.planned === 450 && near(groceries.remaining, 450 - (212.40 + 96.15)),
+  'groceries: independently observed 212.40 + 96.15 = 308.55 spent, plan 450, remaining 141.45');
+ok(JSON.stringify(reconOf(cur, 'groceries')) === JSON.stringify([['Synthetic grocer', 212.4], ['Synthetic market', 96.15]]),
+  'Groceries opens to its two transactions by payee');
+ok(near(rowOf(cur, 'fuel').spent, 74.20) && near(rowOf(cur, 'fuel').remaining, 85.80)
+  && near(rowOf(cur, 'restaurants').spent, 38.75) && near(rowOf(cur, 'restaurants').remaining, 81.25),
+  'fuel 74.20 of 160 and dining 38.75 of 120');
+const other = rowOf(cur, 'other-spending');
+ok(near(other.spent, 22.99) && other.planned === null && other.remaining === null
+  && JSON.stringify(reconOf(cur, 'other-spending')) === JSON.stringify([['Synthetic general store', 22.99]]),
+  'unassigned spending keeps its transaction and has no plan or remaining, never a zero');
+ok(near(cur.householdBudget.reduce((sum, row) => sum + row.spent, 0), 444.49)
+  && near(cur.budgetProgress.household.actual.amount, 444.49),
+  'spent 444.49 includes Other spending once; plan 730 is the three category targets');
+ok(near(cur.fromTodayFunding.remainingHousehold, 308.5)
+  && near(cur.householdBudget.filter(row => row.remaining !== null).reduce((sum, row) => sum + row.remaining, 0), 308.5),
+  'dated remaining (450 - 308.55) + (160 - 74.20) + (120 - 38.75) = 308.50 stays separate from the 444.49 spent');
+ok(cur.householdBudget.filter(row => row.planned !== null && row.spent !== null).length === 3
+  && cur.householdBudget.every(row => !(row.overspend > 0)),
+  'all three known categories are within plan');
+const billState = id => cur.bills.find(row => row.id === id) || {};
+ok(cur.bills.length === 4 && billState('mortgage').status === 'PAID' && billState('mortgage').settlement === 'represented'
+  && billState('mortgage').remaining === 0 && billState('mortgage').actual === 1400
+  && billState('hydro').status === 'still due' && billState('hydro').settlement === 'unverified' && billState('hydro').remaining === 120
+  && billState('card-minimum').settlement === 'upcoming' && billState('card-minimum').remaining === 60
+  && billState('internet').settlement === 'upcoming' && billState('internet').remaining === 85,
+  'four occurrences keep distinct published states: paid, unverified (not inferred unpaid), and two upcoming');
+ok(billState('hydro').actual === null && billState('hydro').paidState === 'not-paid',
+  'a past-due bill with no linked payment has no actual amount; Forecast gives it no payment evidence to count');
+ok(JSON.stringify(progress.bills.actual.evidence.map(row => [row.id, row.actual, row.settlement, row.status]))
+  === JSON.stringify([['mortgage', 1400, 'represented', 'PAID']]),
+  'the paid mortgage keeps its linked settlement evidence, and only it');
+ok(cur.remainingBills === 265 && cur.fromTodayFunding.operatingBills === 265,
+  'remaining bills 120 + 60 + 85 = 265 is the figure the bills list and the cash plan both use');
 
 console.log('\n=== historical spending and bill summaries ===');
-const browseCard = (output, kind) => {
-  const start = output.indexOf(`data-budget-browse="${kind}"`);
-  if (start < 0) return '';
-  const from = output.slice(start);
-  const end = from.indexOf('</section>');
-  return from.slice(0, end < 0 ? from.length : end);
-};
-const selectPublishedPeriod = (pageObj, start) => pageObj.rerender(
-  `planPayPeriodId = String((__ctx.advice.payPeriodViews.find(item => item.start === ${JSON.stringify(start)}) || {}).id || ${JSON.stringify(start)});
-   __ctx.planPayPeriodId = planPayPeriodId`);
-ok(/data-budget-spending-evidence="current"/.test(html)
-  && /0 of 3 known categories over plan/.test(html)
-  && /data-budget-bills-remaining-scope="actionable"/.test(html)
-  && /data-budget-browse-bills-remaining[\s\S]*?265\.00/.test(html)
-  && /left to pay or confirm/.test(browseCard(html, 'bills')),
-  'current remaining 265 and the known-category count stay on the live period');
-const unavailableHistory = selectPublishedPeriod(p, '2026-07-31');
-const unavailableSpend = browseCard(unavailableHistory, 'spending');
-ok(/data-budget-spending-evidence="unavailable"/.test(unavailableSpend)
-  && /Spending unavailable · completed period/.test(unavailableSpend)
-  && !/Observed spending · completed period/.test(unavailableSpend)
-  && householdActualUnknown(unavailableSpend)
-  && !/Missing or incomplete history is not treated as observed spending/.test(unavailableSpend)
-  && ['groceries', 'fuel', 'restaurants'].every(id => /Spending unavailable/.test(categoryBrowse(unavailableHistory, id))),
-  'Jul 31–Aug 13 omitted observations stay unavailable, not counted $0 observed history');
-p.render(fx.served());
-const partialHistory = p.rerender(`
-  (__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').householdBudget.find(item => item.id === 'groceries')).spent = 80;
-  (__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').householdBudget.find(item => item.id === 'fuel')).spent = null;
-  (__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').householdBudget.find(item => item.id === 'restaurants')).spent = null;
-  __ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').budgetHold = 80;
-  planPayPeriodId = 'past:2026-07-31'; __ctx.planPayPeriodId = planPayPeriodId`);
-const partialSpend = browseCard(partialHistory, 'spending');
-ok(/data-budget-spending-evidence="partial"/.test(partialSpend)
-  && /Incomplete spending evidence · completed period/.test(partialSpend)
-  && !/Observed spending · completed period/.test(partialSpend)
-  && householdActualUnknown(partialSpend)
-  && !/data-budget-browse-hold[^>]*>\$80\.00</.test(partialSpend)
-  && /80\.00[\s\S]*?\//.test(categoryBrowse(partialHistory, 'groceries')),
-  'partial history keeps the observed grocery 80 and withholds an incomplete counted total');
-p.render(fx.served());
-const knownHistory = p.rerender(`
-  (__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').householdBudget.find(item => item.id === 'groceries')).spent = 80;
-  (__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').householdBudget.find(item => item.id === 'fuel')).spent = 20;
-  (__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').householdBudget.find(item => item.id === 'restaurants')).spent = 10;
-  __ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').budgetHold = 110;
-  // Independently stamped publication-boundary identity, not an observation proof.
-  __ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').budgetProgress.household.actual = {amount:110,trust:'calculated',completeness:'complete'};
-  planPayPeriodId = 'past:2026-07-31'; __ctx.planPayPeriodId = planPayPeriodId`);
-const knownSpend = browseCard(knownHistory, 'spending');
-ok(/data-budget-spending-evidence="observed"/.test(knownSpend)
-  && /Observed spending · completed period/.test(knownSpend)
-  && householdActualContains(knownSpend, '110.00')
-  && !/Completed periods show observed spending/.test(knownSpend),
-  'complete lookback 80 + 20 + 10 reprints the published 110 counted total');
-const hydroPage = page();
-hydroPage.render(fx.served({ historicalHydroDay: 5 }));
-const hydroLookback = selectPublishedPeriod(hydroPage, '2026-07-31');
-const hydroPeriod = hydroPage.context.__ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31');
+const hist = periodAt(advice, HISTORY);
+ok(hist.lookback === true && hist.timelineRole === 'past'
+  && ['groceries', 'fuel', 'restaurants'].every(id => rowOf(hist, id).spent === null)
+  && hist.budgetProgress.household.actual.amount === null && hist.budgetProgress.household.actual.trust === 'unavailable',
+  'Jul 31-Aug 13 omitted observations stay unavailable (null, unavailable), not counted $0 observed history');
+const hydroAdvice = publish(fx.served({ historicalHydroDay: 5 }));
+const hydroPeriod = periodAt(hydroAdvice, HISTORY);
 ok(hydroPeriod && hydroPeriod.remainingBills === 0 && hydroPeriod.totalBillsThisPeriod === 120
   && hydroPeriod.bills.some(row => row.id === 'hydro' && row.date === '2026-08-05'
     && row.settlement === 'unverified' && row.status === 'planned' && row.remaining === 120),
   'Forecast seals Aug 5 Hydro 120 as planned/unverified and keeps historical remaining 0');
-const hydroBills = browseCard(hydroLookback, 'bills');
-ok(/data-budget-bills-remaining-scope="historical-unconfirmed"/.test(hydroBills)
-  && /Settlement not fully confirmed/.test(hydroBills)
-  && !/left to pay or confirm/.test(hydroBills)
-  && !/\$0\.00/.test(/id="budget-bills-heading"[\s\S]*?<\/h2>/.exec(hydroBills)?.[0] || '')
-  && /To confirm<span>1<\/span>/.test(hydroBills)
-  && /data-budget-bill-bucket="check"[\s\S]*?data-budget-bill-open="hydro"[\s\S]*?120\.00[\s\S]*?>Not paid</.test(hydroBills)
-  && /data-period-bill="hydro"[\s\S]*?Missing evidence does not mean unpaid/.test(hydroLookback),
-  'unverified historical Hydro withholds the actionable $0 heading and keeps original evidence');
-const paidHistory = hydroPage.rerender(`
-  Object.assign(__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').bills.find(item => item.id === 'hydro'), {status:'PAID',settlement:'represented',remaining:0});
-  Object.assign(__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31'), {paidBills:120, remainingBills:0});`);
-const paidBills = browseCard(paidHistory, 'bills');
-ok(/data-budget-bills-remaining-scope="historical-settlement"/.test(paidBills)
-  && /Completed-period bills/.test(paidBills)
-  && !/data-budget-browse-bills-remaining|left to pay or confirm/.test(paidBills)
-  && /\$120\.00 confirmed settled</.test(paidBills)
-  && /budget-browse-paid[\s\S]*?data-budget-bill-open="hydro"/.test(paidBills)
-  && !/data-budget-bill-bucket="check"/.test(paidBills),
-  'paid historical Hydro keeps its published paid amount and no false confirm group; its header stays historical');
-const unknownHistory = hydroPage.rerender(`
-  Object.assign(__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31').bills.find(item => item.id === 'hydro'), {status:null,settlement:null,remaining:120});
-  Object.assign(__ctx.advice.payPeriodViews.find(item => item.start === '2026-07-31'), {paidBills:0, remainingBills:0});`);
-const unknownBills = browseCard(unknownHistory, 'bills');
-ok(/data-budget-bills-remaining-scope="historical-unconfirmed"/.test(unknownBills)
-  && /Settlement not fully confirmed/.test(unknownBills)
-  && !/left to pay or confirm/.test(unknownBills)
-  && /Status unavailable[\s\S]*?data-budget-bill-open="hydro"/.test(unknownBills)
-  && /Unknown<span>1<\/span>/.test(unknownBills),
-  'unknown historical settlement withholds the $0 all-clear and does not infer unpaid');
-const restoredCurrent = hydroPage.rerender(`
-  planPayPeriodId = null; __ctx.planPayPeriodId = null`);
-ok(/data-budget-spending-evidence="current"/.test(restoredCurrent)
-  && /data-budget-browse-bills-remaining[\s\S]*?145\.00/.test(restoredCurrent)
-  && /left to pay or confirm/.test(browseCard(restoredCurrent, 'bills'))
-  && /0 of 3 known categories over plan/.test(restoredCurrent),
-  'moving Hydro to Aug 5 leaves current remaining 60+85=145 on the live contract');
-p.render(fx.served());
-const nextProjected = p.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === 'next');
-const nextBrowse = p.rerender(`planPayPeriodId = ${JSON.stringify(String(nextProjected.id || nextProjected.start))}; __ctx.planPayPeriodId = planPayPeriodId`);
-ok(/data-budget-spending-evidence="projected"/.test(nextBrowse)
-  && /Projected plan · spending not observed/.test(browseCard(nextBrowse, 'spending'))
-  && /data-budget-bills-remaining-scope="actionable"/.test(nextBrowse),
-  'the next payday still uses projected spending wording and the published remaining scope');
-p.rerender('planPayPeriodId = null; __ctx.planPayPeriodId = null');
-
-ok(step(html, '02').includes(money(EXPECT.income)) && !/≈ estimated/.test(step(html, '02')),
-  `Income is ${money(EXPECT.income)} without an estimate tag`, step(html, '02'));
-ok(step(html, '04').includes(money(EXPECT.bills)), `Bills deduction is ${money(EXPECT.bills)}`, step(html, '04'));
-ok(step(html, '05').includes(money(EXPECT.afterBills)), `Balance after bills is ${money(EXPECT.afterBills)}`, step(html, '05'));
-ok(step(html, '06').includes('$444.49') && step(html, '06').includes('$730.00'), 'Household actual/original plan is 444.49 / 730.00', step(html, '06'));
-ok(p.context.__ctx.advice.payPeriodViews.find(row=>row.timelineRole==='current').budgetHold === EXPECT.household, 'native financial reserve remains independently reconciled 752.99');
-ok(step(html, '07').includes(money(EXPECT.final)) && !/≈ estimated/.test(step(html, '07')),
-  `Balance After Deductions is ${money(EXPECT.final)} without an estimate mark`, step(html, '07'));
-ok(/Savings[\s\S]*?Unavailable/.test(text(html)) && !/Savings[^$]*\$0\.00/.test(step(html, 'savings')),
-  'the period savings step with no funding snapshot reads Unavailable, never $0');
-
-console.log('\n=== bills, evidence and spending on the active surface ===');
-const t = text(html);
-ok(t.includes(`Total bills this period ${money(EXPECT.bills)}`), `total bills are Forecast's ${money(EXPECT.bills)}`);
-ok(t.includes(`Paid bills this period ${money(EXPECT.paid)}`), `paid bills are ${money(EXPECT.paid)}`);
-ok(t.includes(`Remaining bills to pay ${money(EXPECT.remaining)}`), `remaining bills are ${money(EXPECT.remaining)}`);
-ok(/data-period-bill="hydro"[\s\S]*?Missing evidence does not mean unpaid/.test(html),
-  'a past-due bill with no linked payment is not called unpaid');
-ok(/data-period-bill="mortgage"[\s\S]*?Linked transaction evidence/.test(html),
-  'the paid mortgage keeps its linked transaction evidence');
-ok(/data-budget-spent="groceries"[\s\S]*?Synthetic grocer[\s\S]*?212\.40[\s\S]*?Synthetic market[\s\S]*?96\.15/.test(html),
-  'Groceries opens to its transactions');
-ok(/data-other-spending[\s\S]*?Synthetic general store/.test(html), 'unassigned spending keeps its transaction');
+ok(hydroPeriod.paidBills === 0 && hydroPeriod.bills.find(row => row.id === 'hydro').actual === null,
+  'the unverified historical Hydro has no paid amount to print as settled');
+const hydroCurrent = periodOf(hydroAdvice, 'current');
+ok(hydroCurrent.remainingBills === 60 + 85 && hydroCurrent.fromTodayFunding.operatingBills === 145,
+  'moving Hydro to Aug 5 leaves current remaining 60 + 85 = 145');
+ok(next.projected === true && next.lookback === false && next.budgetProgress.household.actual.amount === null,
+  'the next payday still publishes a projection with no observed spending');
 
 console.log('\n=== signed deficits, overflow and known zero income on the financial path ===');
-const summaryHtml = (source, id) => source.split(`data-operating-question="${id}"`)[1]?.split('</summary>')[0] || '';
-const segments = source => [...source.matchAll(/class="budget-waterfall-bar([^\"]*)" style="left:([^%]+)%;width:([^%]+)%"/g)]
-  .map(match => ({ negative: match[1].includes('is-negative'), left: Number(match[2]), width: Number(match[3]) }));
-const deficitHtml = page().render(fx.served({ periodInternet: 1800 }));
-// 4,050 income - (1,400 + 120 + 60 + 1,800) bills = 670;
-// 670 - 752.99 household = -82.99. Shared axis is [-4,050, +4,050].
-ok(step(deficitHtml, '04').includes(money(3380)) && step(deficitHtml, '05').includes(money(670)),
-  'synthetic observations produce the independent 3,380 bill load and 670 after bills');
-ok(/data-sign="negative"/.test(summaryHtml(deficitHtml, '07')) && /82\.99/.test(step(deficitHtml, '07'))
-  && !/≈|estimated/i.test(step(deficitHtml, '07')), 'the -82.99 final balance keeps its sign without a trust mark');
-for (const id of ['07']) ok(/data-budget-bar-state="deficit"/.test(summaryHtml(deficitHtml, id))
-  && !/is-unknown/.test(summaryHtml(deficitHtml, id)), `${id}: a known negative start or amount is a deficit, never unknown`);
-const incomeSegments = segments(summaryHtml(deficitHtml, '02'));
-ok(incomeSegments.length === 1 && incomeSegments[0].left === 0 && Math.abs(incomeSegments[0].width - 2600 / 4050 * 100) < 1e-9,
-  'received/original-plan income progress remains independent of a deficit balance');
-const householdSegments = segments(summaryHtml(deficitHtml, '06'));
-ok(householdSegments.length === 1 && householdSegments[0].left === 0 && !householdSegments[0].negative
-  && Math.abs(householdSegments[0].width - 444.49 / 730 * 100) < 1e-9,
-  'incurred/original-plan household progress stays independent of the reserve deduction and balance sign');
-const overflowHtml = page().render(fx.served({ periodInternet: 10000 }));
-ok(/is-overflow-start/.test(summaryHtml(overflowHtml, '07')) && /8,282\.99/.test(step(overflowHtml, '07'))
-  && !/is-unknown/.test(summaryHtml(overflowHtml, '07')),
-  'known -8,282.99 beyond the -4,050 axis gets signed overflow, not an unavailable hatch');
-const zeroIncomeHtml = page().render(fx.served({ zeroIncome: true }));
-ok(step(zeroIncomeHtml, '02').includes(money(0)) && !/Unavailable/.test(step(zeroIncomeHtml, '02')),
-  'no invented salary receipt: zero income remains a published known zero');
-for (const id of ['05', '07']) ok(/data-budget-bar-state="zero-income"/.test(summaryHtml(zeroIncomeHtml, id))
-  && !/is-unknown/.test(summaryHtml(zeroIncomeHtml, id)) && segments(summaryHtml(zeroIncomeHtml, id)).length === 0,
-  `${id}: zero income disables ratio geometry explicitly, without dividing by zero or changing trust`);
-ok(/data-sign="negative"/.test(summaryHtml(zeroIncomeHtml, '07')) && /2,417\.99/.test(step(zeroIncomeHtml, '07')),
-  'zero-income deficit independently reconciles 0 - 1,665 - 752.99 = -2,417.99');
+{
+  const { cur: deficit } = published({ periodInternet: 1800 });
+  // 4,050 income - (1,400 + 120 + 60 + 1,800) bills = 670; 670 - 752.99 household = -82.99.
+  ok(deficit.totalBillsThisPeriod === 3380 && deficit.afterBills === 670,
+    'synthetic observations produce the independent 3,380 bill load and 670 after bills');
+  ok(deficit.balanceAfterDeductions === -82.99 && deficit.balanceAfterDeductionsTrust === 'estimated'
+    && deficit.stackSummary.surplus.amount === -82.99,
+    'the -82.99 final balance keeps its sign');
+  ok(deficit.budgetProgress.income.actual.amount === 2600 && deficit.budgetProgress.income.planned.amount === 4050,
+    'received/original-plan income progress remains independent of a deficit balance');
+  ok(near(deficit.budgetProgress.household.actual.amount, 444.49) && deficit.budgetProgress.household.planned.amount === 730,
+    'incurred/original-plan household progress stays independent of the reserve deduction and balance sign');
+  const overflow = published({ periodInternet: 10000 }).cur;
+  ok(overflow.balanceAfterDeductions === -8282.99 && overflow.afterBills === 4050 - (1400 + 120 + 60 + 10000),
+    'a known -8,282.99 beyond the -4,050 axis stays a known signed amount, not an unavailable one');
+  const zero = published({ zeroIncome: true }).cur;
+  ok(zero.available === 0 && zero.incomeTrust === 'calculated' && zero.budgetProgress.income.planned.amount === 0
+    && zero.budgetProgress.income.actual.amount === 0,
+    'no invented salary receipt: zero income remains a published known zero');
+  ok(zero.afterBills === -1665 && zero.balanceAfterDeductions === -2417.99,
+    'zero-income deficit independently reconciles 0 - 1,665 - 752.99 = -2,417.99');
+}
 
-console.log('\n=== published amount trust is independent of chart scaling ===');
 console.log('\n=== real historical Forecast publications never become an actionable all-clear ===');
-const browseSection = (out, kind) => out.split(`data-budget-browse="${kind}"`)[1]?.split('</section>')[0] || '';
 for (const coverage of ['missing', 'partial', 'truncated', 'full', 'posted-only']) {
   for (const settlement of ['unverified', 'paid']) {
-    const historyPage = page(); historyPage.render(fx.historical(coverage, settlement));
-    const historicalPeriod = historyPage.context.__ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31');
-    ok(historicalPeriod?.lookback === true && historicalPeriod.timelineRole === 'past',
-      `${coverage}/${settlement}: actual Forecast publishes the completed Jul 31-Aug 13 identity`);
-    if (!historicalPeriod) continue;
-    const out = historyPage.rerender(`__ctx.planPayPeriodId = ${JSON.stringify(historicalPeriod.id)}`);
-    ok(historicalPeriod.budgetProgress.household.planned.amount === null,
-      `${coverage}/${settlement}: current category targets are not original historical plans`);
-    const spending = browseSection(out, 'spending'), bills = browseSection(out, 'bills');
+    const historyAdvice = publish(fx.historical(coverage, settlement));
+    const period = periodAt(historyAdvice, HISTORY);
+    const label = `${coverage}/${settlement}`;
+    ok(period && period.lookback === true && period.timelineRole === 'past',
+      `${label}: actual Forecast publishes the completed Jul 31-Aug 13 identity`);
+    if (!period) continue;
+    ok(period.budgetProgress.household.planned.amount === null,
+      `${label}: current category targets are not original historical plans`);
     const ready = coverage === 'full' || coverage === 'posted-only';
-    const grocery = historicalPeriod.householdBudget.find(row => row.id === 'groceries');
-    const fuel = historicalPeriod.householdBudget.find(row => row.id === 'fuel');
-    ok(ready ? grocery.spent === 47.25 && fuel.spent === 19.50 && historicalPeriod.budgetHold === 66.75
-      : grocery.spent === null && fuel.spent === null && historicalPeriod.budgetHold === 0,
-      `${coverage}/${settlement}: real observation coverage publishes independent $47.25 + $19.50 = $66.75, or omits unproven spending`);
-    ok(ready ? /Observed spending · completed period/.test(spending) && /\$66\.75/.test(spending)
-      : /Spending unavailable · completed period/.test(spending) && !/Observed spending · completed period|Completed periods show observed spending/.test(spending)
-        && householdActualUnknown(spending),
-      `${coverage}/${settlement}: completed label and historical amount agree with actual coverage, without invented zero spending`);
-    const bill = historicalPeriod.bills.find(row => row.id === 'historical-service');
-    ok(bill?.status === (settlement === 'paid' ? 'PAID' : 'planned') && historicalPeriod.remainingBills === 0,
-      `${coverage}/${settlement}: the closed period records settlement without an actionable remainder`);
+    const grocery = rowOf(period, 'groceries');
+    const fuel = rowOf(period, 'fuel');
+    ok(ready ? grocery.spent === 47.25 && fuel.spent === 19.50 && period.budgetHold === 66.75
+      : grocery.spent === null && fuel.spent === null && period.budgetHold === 0,
+      `${label}: real observation coverage publishes independent $47.25 + $19.50 = $66.75, or omits unproven spending`);
+    const actual = period.budgetProgress.household.actual;
+    ok(ready ? actual.amount === 66.75 && actual.trust === 'calculated'
+      : actual.amount === null && actual.trust === 'unavailable' && actual.completeness === 'unavailable',
+      `${label}: the published completed-period total agrees with actual coverage, without invented zero spending`);
+    ok(!ready || rowOf(period, 'restaurants').spent === 0,
+      `${label}: a known zero observation stays a published zero; missing evidence is null`);
+    const bill = period.bills.find(row => row.id === 'historical-service');
+    ok(bill && bill.status === (settlement === 'paid' ? 'PAID' : 'planned') && period.remainingBills === 0,
+      `${label}: the closed period records settlement without an actionable remainder`);
     if (settlement !== 'paid') {
-      ok(bill.paidState === 'not-paid' && bill.remaining === 105 && historicalPeriod.totalBillsThisPeriod === 105
-        && historicalPeriod.periodBillLoad === 105,
-        `${coverage}/${settlement}: the historical service belongs in its own period's total and load`);
+      ok(bill.paidState === 'not-paid' && bill.remaining === 105 && period.totalBillsThisPeriod === 105
+        && period.periodBillLoad === 105 && bill.settlement === 'unverified',
+        `${label}: the historical service belongs in its own period's total and load, unverified`);
+    } else {
+      ok(bill.settlement === 'represented' && bill.actual === 105 && bill.remaining === 0 && period.paidBills === 105,
+        `${label}: a settled historical service keeps its published paid amount`);
     }
-    ok(/Completed-period bills/.test(bills) && !/left to pay or confirm|data-budget-browse-bills-remaining/.test(bills)
-      && (settlement === 'paid' ? /data-budget-bill-bucket="paid"[\s\S]*?Synthetic historical service/.test(bills)
-        : /data-budget-bill-bucket="check"[\s\S]*?Synthetic historical service[\s\S]*?>Not paid</.test(bills)
-          && !/data-budget-bill-bucket="carried"/.test(bills))
-      && /Historical settlement evidence, not an amount due now/.test(bills),
-      `${coverage}/${settlement}: history is settlement evidence, never a zero due/confirmation all-clear`);
-    ok(/data-period-bill="historical-service"/.test(out) && /data-budget-category-open="groceries"/.test(out),
-      `${coverage}/${settlement}: native bill and transaction evidence stays reachable`);
-    const currentOut = historyPage.rerender('__ctx.planPayPeriodId = null');
-    const currentRemaining = 265; // Only this period's obligations.
-    ok(browseSection(currentOut, 'bills').includes(`${money(currentRemaining)}</span> left to pay or confirm`)
-      && /known categories over plan/.test(browseSection(currentOut, 'spending')),
-      `${coverage}/${settlement}: current view keeps its own ${money(currentRemaining)} action and actual coverage`);
-    const future = historyPage.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === 'next');
-    const futureOut = historyPage.rerender(`__ctx.planPayPeriodId = ${JSON.stringify(future.id)}`);
-    ok(/Projected plan · spending not observed/.test(browseSection(futureOut, 'spending'))
-      && !/Observed spending · completed period|Completed-period bills/.test(futureOut),
-      `${coverage}/${settlement}: future remains projected and never borrows historical settlement or observations`);
+    ok(period.bills.some(row => row.id === 'historical-service') && periodOf(historyAdvice, 'current').remainingBills === 265
+      && periodOf(historyAdvice, 'current').fromTodayFunding.operatingBills !== 105,
+      `${label}: the current view keeps its own 265 action and never borrows the historical bill`);
+    const future = periodOf(historyAdvice, 'next');
+    ok(future.projected === true && future.budgetProgress.household.actual.amount === null
+      && !future.bills.some(row => row.id === 'historical-service'),
+      `${label}: future remains projected and never borrows historical settlement or observations`);
   }
-}
-for (const trust of ['unavailable', 'unknown', 'untrusted']) {
-  const hp = page(); hp.render(fx.historical('full'));
-  const hist = hp.context.__ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31');
-  const out = hp.rerender(`__ctx.planPayPeriodId = ${JSON.stringify(hist.id)};
-    __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31').householdBudget.find(row => row.id === 'groceries').trust = ${JSON.stringify(trust)};
-    __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31').budgetProgress.household.actual.trust = ${JSON.stringify(trust)}`);
-  ok(/Incomplete spending evidence · completed period/.test(browseSection(out, 'spending'))
-    && householdActualUnknown(out)
-    && /Spending unavailable/.test(categoryBrowse(out, 'groceries'))
-    && !/budget-category-fill|\$47\.25/.test(categoryBrowse(out, 'groceries')),
-    `${trust}: partial historical publication withholds the aggregate and affected row geometry; trusted other observations remain`);
-  ok(/\$19\.50/.test(categoryBrowse(out, 'fuel')) && /\$105\.00/.test(browseSection(out, 'bills')),
-    `${trust}: a category trust failure does not erase separate fuel or bill evidence`);
-}
-const historicalZero = page(); historicalZero.render(fx.historical('full'));
-const withheldOther = historicalZero.rerender(`__ctx.planPayPeriodId = __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31').id;
-  __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31').householdBudget.push({ id:'other-spending',
-    label:'Synthetic unknown historical other spending', otherSpending:true, needsConfirmation:true, spent:null, planned:null });
-  __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31').budgetProgress.household.actual = {amount:null,trust:'unavailable',completeness:'unavailable'}`);
-ok(/data-budget-spending-evidence="partial"/.test(browseSection(withheldOther, 'spending'))
-  && householdActualUnknown(withheldOther)
-  && /Unavailable/.test(categoryBrowse(withheldOther, 'other-spending')),
-  'missing Other spending evidence cannot be omitted to promote the full historical hold to observed');
-historicalZero.render(fx.historical('full'));
-const allZero = historicalZero.rerender(`__ctx.planPayPeriodId = __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31').id;
-  const histZero = __ctx.advice.payPeriodViews.find(row => row.start === '2026-07-31');
-  histZero.householdBudget.forEach(row => row.spent = 0); histZero.budgetHold = 0;
-  histZero.budgetProgress.household.actual = {amount:0,trust:'calculated',completeness:'complete'}`);
-ok(/Observed spending · completed period/.test(browseSection(allZero, 'spending'))
-  && householdActualContains(allZero, '0.00'),
-  'published known zero observations stay known; missing evidence never fills them');
-for (const role of ['current', 'next']) for (const trust of ['unknown', 'unavailable', 'untrusted']) {
-  const tp = page(); tp.render(fx.served());
-  const period = tp.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === role);
-  const out = tp.rerender(`__ctx.planPayPeriodId = ${JSON.stringify(period.id)};
-    __ctx.advice.payPeriodViews.find(row => row.timelineRole === ${JSON.stringify(role)}).householdBudget.find(row => row.id === 'groceries').trust = ${JSON.stringify(trust)}`);
-  const card = categoryBrowse(out, 'groceries');
-  ok(/Unavailable/.test(card) && !/budget-category-fill|308\.55|141\.45 left/.test(card),
-    `${role}/${trust}: explicit category trust failure keeps amounts and ratio geometry unavailable on every active scope`);
-  ok(role === 'current' ? /0 of 2 known categories over plan/.test(browseSection(out, 'spending'))
-    : /Projected plan · spending not observed/.test(browseSection(out, 'spending')),
-    `${role}/${trust}: truthful known-category count or projected label remains independent of history`);
-}
-// Fault injection at the Forecast publication boundary, through the active
-// composer. The observation/Forecast regressions above reconcile real figures;
-// this matrix checks that a missing ratio denominator cannot change their trust.
-const matrixPage = page();
-matrixPage.render(fx.served());
-const publishedRow = '__ctx.advice.payPeriodViews.find(row => row.start === "2026-08-14")';
-const matrix = (amount, amountTrust, income, incomeTrust, position = 0) => matrixPage.rerender(`
-  Object.assign(${publishedRow}, { budgetHold: ${amount}, budgetHoldTrust: ${JSON.stringify(amountTrust)},
-    afterBills: ${amount}, afterBillsTrust: ${JSON.stringify(amountTrust)},
-    predictedEndingBalance: ${amount}, afterHouseholdBudget: ${amount},
-    balanceAfterDeductionsTrust: ${JSON.stringify(amountTrust)},
-    available: ${income}, incomeTrust: ${JSON.stringify(incomeTrust)} })`);
-for (const trust of ['calculated', 'estimated', null]) for (const amount of [100, 0, -100]) {
-  for (const income of [4050, 0]) {
-    const result = matrix(amount, trust, income, trust || 'calculated', amount < 0 ? -100 : 0);
-    for (const id of ['05', '07']) {
-      const row = summaryHtml(result, id);
-      ok(trust === null && id === '05' ? /is-unknown|Unavailable/.test(row) && segments(row).length === 0
-        : !/is-unknown|Unavailable/.test(row) && /data-budget-bar-state=/.test(row)
-          && (income !== 0 || /data-budget-bar-state="zero-income"/.test(row)),
-      `${trust} amount ${amount}, income ${income}, row ${id}: known money survives scale availability`);
-    }
-    const hero = text(/<[^<>]*data-budget-period-result[\s\S]*?<\/div>/.exec(result)?.[0] || '');
-    ok(!/Unavailable/.test(hero) && hero.includes(Math.abs(amount).toFixed(2)),
-      `${trust} amount ${amount}, income ${income}: result hero agrees with row trust`);
-  }
-  for (const [income, incomeTrust] of [['null', 'unavailable'], ['NaN', 'calculated'],
-    ['Infinity', 'estimated'], [4050, 'unknown'], [4050, 'untrusted'], [-4050, 'calculated']]) {
-    const result = matrix(amount, trust, income, incomeTrust);
-    for (const id of ['05', '07']) ok(trust === null && id === '05'
-      ? /is-unknown|Unavailable/.test(summaryHtml(result, id)) && segments(summaryHtml(result, id)).length === 0
-      : /data-budget-bar-state="unscaled"/.test(summaryHtml(result, id)) && !/is-unknown|Unavailable/.test(summaryHtml(result, id)),
-    `${trust} amount ${amount}, denominator ${income}/${incomeTrust}, row ${id}: scale unavailable, money known`);
-  }
-  for (const position of ['null', 'NaN', 'Infinity']) {
-    const result = matrix(amount, trust, 4050, 'calculated', position);
-    ok(/data-budget-bar-state="known"/.test(summaryHtml(result, '06'))
-      && !/is-unknown|Unavailable/.test(summaryHtml(result, '06')),
-    `${trust} amount ${amount}, position ${position}: missing chart position cannot withhold known money`);
-  }
-}
-for (const amount of [100, 0, -100, 'null', 'NaN', 'Infinity', '"100"']) {
-  for (const trust of ['unavailable', 'unknown', 'untrusted']) {
-    const result = matrix(amount, trust, 4050, 'calculated');
-    for (const id of ['05', '07']) ok(/is-unknown/.test(summaryHtml(result, id))
-      && /Unavailable/.test(summaryHtml(result, id)) && segments(summaryHtml(result, id)).length === 0,
-    `${amount}/${trust}, row ${id}: unpublished money is withheld with no numeric bar`);
-    ok(/Unavailable/.test(text(/<[^<>]*data-budget-period-result[\s\S]*?<\/div>/.exec(result)?.[0] || '')),
-      `${amount}/${trust}: result hero also withholds unpublished money`);
-  }
-}
-for (const amount of ['NaN', 'Infinity', '"100"']) {
-  const result = matrix(amount, 'calculated', 0, 'calculated');
-  for (const id of ['05', '07']) ok(/is-unknown/.test(summaryHtml(result, id))
-    && /Unavailable/.test(summaryHtml(result, id)), `${amount}/calculated, row ${id}: nonnumeric money stays unknown at zero income`);
 }
 
 console.log("\n=== today's money and the next-payday plan ===");
-const today = text(section(html, 'today'));
-const period = text(section(html, 'period'));
-ok(today.includes(`Money available ${money(EXPECT.available)}`), `Money available is ${money(EXPECT.available)}, calculated`, today.slice(0, 200));
-ok(today.includes(`Keep at least ${money(EXPECT.floor)}`), `the floor is Forecast's ${money(EXPECT.floor)}, calculated`);
-ok(today.includes(`Bills & required minimums ${money(EXPECT.remaining)}`), 'bills still to pay today print without an estimate tag');
-ok(/Nest Money funding plan — August 28 payday/.test(today), 'the next-payday plan is in the Today section, labelled with its payday');
-ok(/From today · 2026-08-20/.test(period) && !/From today ·/.test(today),
-  "today's proposal sits with the period, separate from the next-payday plan");
-ok(today.includes(money(EXPECT.billsAccount)) && /Bills account only/.test(today), `Current balance is the published Bills-only ${money(EXPECT.billsAccount)}`);
-ok((html.match(/data-live-current-balance-amount/g) || []).length === 1,
-  'the Bills-only Current balance is printed once in the active overview');
-const currentHero = /data-budget-cash-hero[\s\S]*?<\/p>/.exec(html)?.[0] || '';
-ok(currentHero.includes(money(EXPECT.billsAccount)) && !currentHero.includes(money(EXPECT.available)),
-  'the prominent Current balance does not aggregate daily-spending cash');
-ok(/data-budget-today-evidence[^>]* hidden/.test(html), 'current-position explanations and instructions start folded');
-const currentProtection = p.context.__ctx.advice.paydayAllocation.protectedPath;
-const keepHtml = /data-budget-cash-keep[\s\S]*?<\/div>/.exec(html)?.[0] || '';
-ok(currentProtection.status === 'calculated' && currentProtection.allocated > 300
-  && keepHtml.includes(money(currentProtection.allocated)) && /After bills &amp; essentials/.test(keepHtml),
-  'Keep republishes current Forecast protection, including future needs beyond the cash floor; it never substitutes the floor');
-// Publication-boundary identity proof, independent of the detail-line amount.
-// Engine correctness is independently cash-walk reconciled in test-prepare-ahead.
-const stampedKeep = p.rerender("__ctx.advice.paydayAllocation.protectedPath = { status: 'calculated', allocated: 456.78 }; __ctx.advice.paydayAllocation.lines = [{ kind: 'future-path', amount: 9999 }]");
-const stampedKeepHtml = /data-budget-cash-keep[\s\S]*?<\/div>/.exec(stampedKeep)?.[0] || '';
-ok(stampedKeepHtml.includes('$456.78') && !/300\.00|9999|9,999/.test(stampedKeepHtml),
-  'Keep uses the authoritative protected-path publication, independently of the floor or incompatible detail-line amounts');
-const missingProtection = p.rerender("__ctx.advice.paydayAllocation.protectedPath = { status: 'unavailable', allocated: null }");
-ok(/data-budget-cash-keep[\s\S]*?Unavailable/.test(missingProtection)
-  && !/data-budget-cash-keep[\s\S]*?<\/div>/.exec(missingProtection)?.[0].includes('$0.00'),
-  'unavailable protection stays unavailable, without a zero or cash-floor substitute');
-p.render(fx.served());
-ok(section(html, 'today').indexOf('data-budget-cash-detail') > section(html, 'today').indexOf('data-budget-today-evidence'),
-  'household cash breakdown stays in the info disclosure, outside the permanent overview');
-ok(/class="budget-period-info"[\s\S]*data-from-today-proposal[\s\S]*<\/details>/.test(section(html, 'period')),
-  'the dated current-cash proposal stays reachable behind period info, distinct from the full-period result');
-ok(/data-budget-cash-part="floor"[\s\S]*?calculated[\s\S]*?300\.00/.test(html),
-  'the cash floor uses its own published calculated trust, rather than the proposal estimate');
-ok(/data-budget-cash-answer[\s\S]*?873\.50[\s\S]*?501\.50/.test(html),
-  'Today funding includes dining: (450 - 308.55) + (160 - 74.20) + (120 - 38.75) = 308.50; keep 265 + 308.50 + 300 = 873.50; capacity 1375 - 873.50 = 501.50');
-const negativeSpending = page().render(fx.served({ spendingCash: -50, savingsCash: 8000 }));
-const negativeHero = /data-budget-cash-hero[\s\S]*?<\/p>/.exec(negativeSpending)?.[0] || '';
-ok(negativeHero.includes(money(1215)) && !negativeHero.includes(money(1215 - 50)) && !negativeHero.includes(money(8000)),
-  'Current balance remains Bills-only when the daily-spending account is negative and savings are large');
-ok(/data-budget-spent="groceries"[\s\S]*?Synthetic grocer[\s\S]*?212\.40/.test(negativeSpending)
-  && /data-budget-cash-part="household"[\s\S]*?308\.50/.test(negativeSpending),
-  'daily-spending transactions remain household actuals and future obligations despite its negative balance');
-const missingBalance = p.rerender("__ctx.advice.defaultView.currentBalancePublication = { accountId: 'chequing-a', amount: null, trust: 'unavailable' }");
-ok(/data-budget-cash-hero[^>]*>Unavailable<\/p>/.test(missingBalance),
-  'a deliberately unavailable Bills balance is never refilled from another account or the old numeric field');
-const missingPublication = p.rerender('__ctx.advice.defaultView.currentBalancePublication = null');
-ok(/data-budget-cash-hero[^>]*>Unavailable<\/p>/.test(missingPublication),
-  'an explicit null publication also stays unavailable instead of falling back to a duplicate publication');
-for (const [accountId, amount, trust] of [['savings-a', 8000, 'posted'], ['chequing-a', '1215', 'posted'],
-  ['chequing-a', 1215, 'unavailable']]) {
-  const withheld = p.rerender(`__ctx.advice.defaultView.currentBalancePublication = ${JSON.stringify({accountId, amount, trust})}`);
-  ok(/data-budget-cash-hero[^>]*>Unavailable<\/p>/.test(withheld),
-    `${accountId}/${amount}/${trust}: Current balance withholds wrong identity, nonnumeric or untrusted money`);
+const today = cur.fromTodayFunding;
+ok(today.status === 'ready' && today.currentCash === EXPECT.available && today.cashAsOf === '2026-08-20'
+  && today.asOf === '2026-08-20' && today.trust === 'estimated',
+  `Money available is ${EXPECT.available} (1,215 Bills + 160 spending), dated Aug 20`);
+ok(advice.buffer === EXPECT.floor && advice.paydayShellTrust.buffer === 'calculated',
+  `the floor is Forecast's ${EXPECT.floor}, with its own published calculated trust`);
+ok(today.operatingBills === EXPECT.remaining, `bills still to pay today are ${EXPECT.remaining}`);
+ok(cur.paydaySchedule.status === 'ready' && cur.paydaySchedule.paydays[0].payday === '2026-08-28',
+  'the next-payday plan is its own publication, labelled with its payday (Aug 28)');
+ok(today.currentThrough === cur.end && today.asOf !== cur.paydaySchedule.paydays[0].payday,
+  "today's proposal is dated Aug 20 and covers the current period, separate from the next-payday plan");
+const publication = advice.paydayAllocation.currentBalancePublication;
+ok(publication.amount === EXPECT.billsAccount && publication.accountId === 'chequing-a' && publication.trust === 'posted'
+  && publication.providerConfirmed === true && advice.defaultView.liveCurrentBalance === EXPECT.billsAccount
+  && advice.defaultView.currentBalancePublication.amount === EXPECT.billsAccount,
+  `Current balance is the published Bills-only ${EXPECT.billsAccount}, posted and provider-confirmed`);
+ok(publication.amount !== EXPECT.available, 'the Current balance does not aggregate daily-spending cash');
+const protectedPath = advice.paydayAllocation.protectedPath;
+ok(protectedPath.status === 'calculated' && protectedPath.allocated > EXPECT.floor && protectedPath.allocated === protectedPath.wanted,
+  'Keep is the published protected-path allocation, including future needs beyond the cash floor, never the floor itself');
+ok(today.requiredOperatingCash === 873.5 && today.availableNow === 501.5 && today.operatingShortfall === 0,
+  'Today funding includes dining: keep 265 + 308.50 + 300 = 873.50; capacity 1375 - 873.50 = 501.50');
+ok(today.requiredOperatingCash === today.operatingBills + today.remainingHousehold + advice.buffer
+  && near(today.currentCash - today.requiredOperatingCash, today.availableNow),
+  'the published cash plan reconciles to its own parts');
+{
+  const negative = publish(fx.served({ spendingCash: -50, savingsCash: 8000 }));
+  const negativePublication = negative.paydayAllocation.currentBalancePublication;
+  ok(negativePublication.amount === 1215 && negative.defaultView.currentBalancePublication.amount === 1215
+    && negativePublication.accountId === 'chequing-a',
+    'Current balance remains Bills-only when the daily-spending account is negative and savings are large');
+  const negativeCurrent = periodOf(negative, 'current');
+  ok(JSON.stringify(reconOf(negativeCurrent, 'groceries')) === JSON.stringify([['Synthetic grocer', 212.4], ['Synthetic market', 96.15]])
+    && negativeCurrent.fromTodayFunding.remainingHousehold === 308.5,
+    'daily-spending transactions remain household actuals and future obligations despite its negative balance');
 }
-const unconfirmedBalance = p.rerender("__ctx.advice.defaultView.currentBalancePublication = { accountId: 'chequing-a', amount: 1215, trust: 'planned-unconfirmed' }");
-ok(/payday receipt unconfirmed/.test(text(unconfirmedBalance))
-  && !/budget-cash-est/.test(/data-budget-cash-hero[\s\S]*?<\/p>/.exec(unconfirmedBalance)?.[0] || ''),
-  'the published planned-unconfirmed Bills balance keeps a visible receipt qualifier');
-p.rerender("__ctx.advice.defaultView.currentBalancePublication = __ctx.advice.paydayAllocation.currentBalancePublication");
 
 console.log('\n=== C5: an estimated Bills balance is never shown as provider-confirmed ===');
 {
-  // Invented case: the bank feed returns no Bills account, so the Bills
-  // opening row is the owner-entered estimate of 1,357.91. The oracle is the
-  // invented input itself; the page must reprint it with the estimate mark.
-  const hero = h => /data-budget-cash-hero[^>]*>[\s\S]*?<\/p>\s*<p class="budget-cash-sub">[\s\S]*?<\/p>/.exec(h)?.[0] || '';
-  const estPage = page();
-  const estHtml = estPage.render(fx.served({ estimatedBills: 1357.91 }));
-  const estPub = estPage.context.__ctx.advice.paydayAllocation.currentBalancePublication;
+  // Invented case: the bank feed returns no Bills account, so the Bills opening row is the owner-entered estimate of
+  // 1,357.91. The oracle is the invented input itself; Forecast must publish it with the estimate trust.
+  const estPub = publish(fx.served({ estimatedBills: 1357.91 })).paydayAllocation.currentBalancePublication;
   ok(estPub && estPub.amount === 1357.91 && estPub.trust === 'estimated' && estPub.providerConfirmed === false
     && estPub.status !== 'provider-confirmed',
     'Forecast publishes the owner estimate as estimated, amount unchanged, never provider-confirmed');
-  ok(/\$1,357\.91/.test(hero(estHtml)) && !/budget-cash-est/.test(hero(estHtml))
-    && !/estimated, not provider-confirmed/.test(text(hero(estHtml))),
-    'the Current balance hero prints the amount without an estimate mark');
-  ok(!/Posted cash currently in BILLS ACCOUNT/.test(estHtml) && !/Posted balance/.test(text(estHtml)),
-    'no surface describes the estimated Bills balance as posted');
-  const confPage = page();
-  const confHtml = confPage.render(fx.served({ estimatedBills: 1357.91, billsConfidence: 'confirmed' }));
-  ok(/\$1,357\.91/.test(hero(confHtml)) && !/budget-cash-est/.test(hero(confHtml))
-    && !/estimated/.test(text(hero(confHtml)))
-    && confPage.context.__ctx.advice.paydayAllocation.currentBalancePublication.trust === 'posted',
-    'positive control: a confirmed Bills row stays a posted balance with no estimate mark');
+  ok(/not provider-confirmed/i.test(estPub.note || ''), 'the estimated Bills balance publication carries its own not-provider-confirmed note');
+  const confPub = publish(fx.served({ estimatedBills: 1357.91, billsConfidence: 'confirmed' })).paydayAllocation.currentBalancePublication;
+  ok(confPub.amount === 1357.91 && confPub.trust === 'posted' && confPub.providerConfirmed === true && confPub.note == null,
+    'positive control: a confirmed Bills row stays a posted balance with no estimate note');
 }
-// C5 follow-up (Codex on #974, owner decision 2026-11-08 "ok #873"): a stale
-// estimate tag on the Bills row never survives a refresh whose bank feed
-// actually observed the account. Oracle: the invented provider balance (the
-// fixture's provider 1001 closing balance, 1,215.00) and the rule itself.
+// C5 follow-up (owner decision 2026-11-08): a stale estimate tag on the Bills row never survives a refresh whose bank
+// feed actually observed the account. Oracle: the invented provider balance (the fixture's provider 1001 closing
+// balance, 1,215.00) and the rule itself.
 console.log('\n=== C5 follow-up: a bank-observed Bills balance is not shown as an estimate ===');
 {
-  const hero = h => /data-budget-cash-hero[^>]*>[\s\S]*?<\/p>\s*<p class="budget-cash-sub">[\s\S]*?<\/p>/.exec(h)?.[0] || '';
-  const obsPage = page();
   const obsData = fx.served({ observedEstimatedBills: true });
   const obsRow = obsData.plan.startingCash.breakdown.find(row => row.id === 'chequing-a');
-  const obsHtml = obsPage.render(obsData);
-  const obsPub = obsPage.context.__ctx.advice.paydayAllocation.currentBalancePublication;
+  const obsPub = publish(obsData).paydayAllocation.currentBalancePublication;
   ok(obsData.liveOverlay && obsData.liveOverlay.applied === true && obsRow.confidence !== 'estimated',
     'the live overlay observed the Bills account and removed the stale estimate tag');
-  ok(obsPub && obsPub.trust === 'posted' && obsPub.providerConfirmed === true && obsPub.note == null,
+  ok(obsPub && obsPub.amount === 1215 && obsPub.trust === 'posted' && obsPub.providerConfirmed === true && obsPub.note == null,
     'Forecast publishes the observed Bills balance as posted and provider-confirmed, with no estimate note');
-  ok(!/budget-cash-est/.test(hero(obsHtml)) && !/estimated, not provider-confirmed/.test(text(hero(obsHtml)))
-    && !/bank feed did not return this account/.test(text(obsHtml)),
-    'the hero shows the observed balance bare, and no surface says the bank feed did not return it');
 }
-const estimatedBalance = p.rerender("__ctx.advice.defaultView.currentBalancePublication = { accountId: 'chequing-a', amount: 1215, trust: 'estimated' }");
-ok(!/budget-cash-est/.test(/data-budget-cash-hero[\s\S]*?<\/p>/.exec(estimatedBalance)?.[0] || '')
-  && !/estimated, not provider-confirmed/.test(text(estimatedBalance)),
-  'a published estimated Bills balance renders without an estimate mark');
-p.rerender("__ctx.advice.defaultView.currentBalancePublication = __ctx.advice.paydayAllocation.currentBalancePublication");
 
-const overspendPage = page();
-const overspendHtml = overspendPage.render(fx.served({ groceriesExtra: 200 }));
-const overspendPeriod = overspendPage.context.__ctx.advice.payPeriodViews.find(row => row.start === '2026-08-14');
-// 212.40 + 96.15 + 200 = 508.55 groceries, above the 450 target.
-// Hold = 508.55 + 160 + 120 + 22.99 = 811.54; final = 4050 - 1665 - 811.54.
-ok(overspendPeriod.budgetHold === 811.54 && overspendPeriod.balanceAfterDeductions === 1573.46
-  && step(overspendHtml, '06').includes(money(644.49)) && step(overspendHtml, '06').includes(money(730))
-  && step(overspendHtml, '07').includes(money(1573.46)),
-  'observed grocery overrun raises the published household reserve and reduces the final balance by 58.55');
-ok(overspendPeriod.fromTodayFunding.remainingHousehold === 167.05
-  && /data-budget-spent="groceries"[\s\S]*?Synthetic extra grocer[\s\S]*?200\.00/.test(overspendHtml),
-  'the observed overrun stays in transaction evidence; remaining household is 0 groceries + 85.80 fuel + 81.25 dining');
+{
+  const over = published({ groceriesExtra: 200 }).cur;
+  // 212.40 + 96.15 + 200 = 508.55 groceries, above the 450 target.
+  // Hold = 508.55 + 160 + 120 + 22.99 = 811.54; final = 4050 - 1665 - 811.54.
+  ok(over.budgetHold === 811.54 && over.balanceAfterDeductions === 1573.46
+    && near(over.budgetProgress.household.actual.amount, 644.49) && over.budgetProgress.household.planned.amount === 730,
+    'observed grocery overrun raises the published household reserve and reduces the final balance by 58.55');
+  ok(over.fromTodayFunding.remainingHousehold === 167.05 && rowOf(over, 'groceries').overspend > 0
+    && JSON.stringify(reconOf(over, 'groceries').map(row => row[1])) === JSON.stringify([212.4, 96.15, 200]),
+    'the observed overrun stays in transaction evidence; remaining household is 0 groceries + 85.80 fuel + 81.25 dining');
+}
 
-console.log('\n=== navigation ===');
-const next = p.context.__ctx.advice.payPeriodViews.find(v => v.timelineRole === 'next');
-const nextHtml = p.rerender(`planPayPeriodId = ${JSON.stringify(String(next.id || next.start))}; __ctx.planPayPeriodId = planPayPeriodId`);
-ok(/Projected pay period/.test(text(nextHtml)) && nextHtml.includes(`data-calendar-waterfall="${next.id}"`),
-  'selecting the next pay period prints its projected waterfall');
-ok(/Today's money — current position/.test(text(section(nextHtml, 'today'))), 'Today stays on the current payday when another period is selected');
-p.rerender('planPayPeriodId = null; __ctx.planPayPeriodId = null');
-
-console.log('\n=== v3 funding lenses on the active path ===');
-const fundingPage = page();
-const fundingHtml = fundingPage.render(fx.served());
-ok(/data-budget-funding-panel="today"/.test(fundingHtml) && /data-budget-funding-panel="payday"[^>]* hidden/.test(fundingHtml),
-  'one proposal is visible at a time; Today and the payday schedule remain separate');
-ok(/Keep it separate from today's offer/.test(fundingHtml) && /data-budget-funding-savings hidden/.test(fundingHtml),
-  'proposal scopes and complete savings inventory remain available without inventing saved balances');
-const fundedCurrent = '__ctx.advice.payPeriodViews.find(row => row.timelineRole === "current")';
-for (const update of ["trust: 'unknown'", "contribution: null", "contribution: false", "contribution: '85'", "asOf: '2026-08-19'", "currentThrough: '2026-09-10'", "basis: 'pooled-other-basis'"]) {
-  const fp = page(); fp.render(fx.served());
-  const out = fp.rerender(`Object.assign(${fundedCurrent}.fromTodayFunding, { ${update} })`);
-  const todayPanel = out.split('data-budget-funding-panel="today"')[1].split('data-budget-funding-panel="payday"')[0];
-  ok(/data-budget-funding-proposal><span class="budget-v3-unknown">Unavailable/.test(todayPanel),
-    `Today refuses unmatched / malformed publication (${update})`);
-}
-const fundingProof = page(); fundingProof.render(fx.served());
-const undatedPage = page(); const undatedHtml = undatedPage.render(fx.served({ withUndatedCost: true }));
-for (const key of ['today', 'payday']) {
-  const tail = undatedHtml.split(`data-budget-funding-panel="${key}"`)[1];
-  const panel = key === 'today' ? tail.split('data-budget-funding-panel="payday"')[0] : tail.split('<aside')[0];
-  const cost = panel.split('data-budget-funding-cost="fixture-undated"')[1];
-  ok((panel.match(/data-budget-funding-cost="fixture-undated"/g) || []).length === 1, `${key}: undated cost appears once in its published scope`);
-  ok(!!cost && /Synthetic undated cost[\s\S]*\$275\.00[\s\S]*Date not established[\s\S]*Contribution unknown/.test(cost),
-    `${key}: undated invented $275 cost preserves its known amount and withholds a contribution/date`);
-  ok(/budget-funding-track is-unknown/.test(cost), `${key}: unscheduled protection never becomes known-zero contribution geometry`);
-}
-const exactHtml = fundingProof.rerender(`budgetMonthPlanSpendSchedule = () => ({ status: 'ready', asOf: '2026-08-20', fundingTrust: 'estimated',
-  paydays: [{ payday: '2026-08-28', contribution: 95, stillToFund: 305, trust: 'calculated', allocations: [{ id: 'fixture-cost', amount: 95 }] }],
-  costs: [{ id: 'fixture-cost', label: 'Independent test cost', date: '2026-09-12', confidence: 'confirmed', baseRequirement: 400 }] })`);
-const exactPanel = exactHtml.split('data-budget-funding-panel="payday"')[1];
-ok(!/budget-v3-est|≈/.test(exactPanel) && /data-budget-funding-proposal>\$95\.00/.test(exactPanel),
-  'future exact-payday contribution prints its published amount without an estimate mark');
-ok(/style="width:23\.75%"/.test(exactPanel), 'independent geometry: 95 / 400 = 23.75%, with no new money total');
-const withheldExact = fundingProof.rerender(`budgetMonthPlanSpendSchedule = () => ({ status: 'ready', asOf: '2026-08-20', fundingTrust: 'unknown',
-  paydays: [{ payday: '2026-08-28', contribution: 95, stillToFund: 305, trust: 'calculated', allocations: [{ id: 'fixture-cost', amount: 95 }] }],
-  costs: [{ id: 'fixture-cost', label: 'Independent test cost', date: '2026-09-12', confidence: 'confirmed', baseRequirement: 400 }] })`);
-ok(!/\$95\.00|\$305\.00/.test(withheldExact.split('data-budget-funding-panel="payday"')[1]),
-  'unknown schedule trust withholds future contribution and remaining funding; confirmed cost confidence never repairs projection trust');
-
-for (const change of ["asOf: '2026-08-19'", "asOf: null", "status: 'unavailable'", "fundingTrust: 'unknown'",
-  "paydays: [{ payday: '2026-08-19', contribution: 95, stillToFund: 305, allocations: [{ id: 'fixture-cost', amount: 95 }] }]"]) {
-  const fp = page(); fp.render(fx.served());
-  const out = fp.rerender(`budgetMonthPlanSpendSchedule = () => ({ status: 'ready', asOf: '2026-08-20', fundingTrust: 'estimated',
-    paydays: [{ payday: '2026-08-28', contribution: 95, stillToFund: 305, allocations: [{ id: 'fixture-cost', amount: 95 }] }],
-    costs: [{ id: 'fixture-cost', label: 'Independent test cost', date: '2026-09-12', confidence: 'confirmed', baseRequirement: 400,
-      nextContribution: { payday: '2026-08-28', amount: 95 } }], ${change} })`);
-  const panel = out.split('data-budget-funding-panel="payday"')[1];
-  ok(!/\$95\.00|\$305\.00/.test(panel) && /Contribution unknown/.test(panel),
-    `unmatched payday publication withholds proposal, contribution, next scheduled and protected amounts (${change})`);
-  ok(/\$400\.00/.test(panel), 'independently confirmed cost stays known when the funding projection is withheld');
-}
-for (const value of [null, false, '95', 0]) {
-  const fp = page(); fp.render(fx.served());
-  const out = fp.rerender(`budgetMonthPlanSpendSchedule = () => ({ status: 'ready', asOf: '2026-08-20', fundingTrust: 'estimated',
-    paydays: [{ payday: '2026-08-28', contribution: 95, stillToFund: 305,
-      allocations: [{ id: 'fixture-cost', amount: ${JSON.stringify(value)} }] }],
-    costs: [{ id: 'fixture-cost', label: 'Independent test cost', date: '2026-09-12', confidence: 'confirmed', baseRequirement: 400 }] })`);
-  const cost = out.split('data-budget-funding-panel="payday"')[1].split('data-budget-funding-cost="fixture-cost"')[1];
-  ok(value === 0 ? /\$0\.00[\s\S]*proposed this payday/.test(cost) && !/Contribution unknown/.test(cost)
-    : /Contribution unknown/.test(cost) && !/\$0\.00[\s\S]*proposed this payday/.test(cost),
-  `${JSON.stringify(value)}: explicitly missing/malformed allocation stays unknown; published zero remains known`);
-}
-const scopePage = page(); scopePage.render(fx.served());
-const publishedFunding = vm.runInContext('budgetUpcomingFundingHtml(__ctx)', scopePage.context);
-const publishedTodayPanel = publishedFunding.split('data-budget-funding-panel="today"')[1].split('data-budget-funding-panel="payday"')[0];
-for (const role of ['past', 'current', 'next']) {
-  const period = scopePage.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === role);
-  ok(!!period, `${role}: real Forecast fixture publishes a selectable period`);
-  if (!period) continue;
-  const out = scopePage.rerender(`planPayPeriodId = ${JSON.stringify(period.id || period.start)}; __ctx.planPayPeriodId = planPayPeriodId`);
-  ok(out.includes(publishedTodayPanel), `${role}: period navigation never re-dates Today cash or borrows a selected-period contribution`);
-  ok((out.match(/data-from-today-proposal/g) || []).length === 1,
-    `${role}: the complete dated current funding evidence remains reachable exactly once`);
-}
-const retainedLens = scopePage.rerender("budgetFundingLens = 'payday'");
-ok(/data-budget-funding-panel="today"[^>]* hidden/.test(retainedLens)
-  && /data-budget-funding-panel="payday"[^>]*(?<! hidden)>/.test(retainedLens)
-  && /data-budget-funding-tab="payday"[^>]*aria-selected="true"/.test(retainedLens),
-  'payday lens remains selected after the active surface rerenders, keeping its evidence trigger reachable');
-
-console.log('\n=== funding history / current / future coverage and settlement ===');
+console.log('\n=== funding: today, payday and the capacity walk ===');
 for (const coverage of ['missing', 'partial', 'truncated', 'full', 'posted-only']) {
   for (const settlement of ['unverified', 'paid']) {
-    const hp = page(); hp.render(fx.fundingHistorical(coverage, settlement));
-    const current = hp.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === 'current');
-    const bills = 265;
-    const capacity = 501.50;
+    const fundingAdvice = publish(fx.fundingHistorical(coverage, settlement));
+    const current = periodOf(fundingAdvice, 'current');
+    const label = `${coverage}/${settlement}`;
     const ready = !['truncated', 'posted-only'].includes(coverage);
-    ok(current.remainingBills === bills, `${coverage}/${settlement}: actual observation settlement publishes ${bills} remaining bills`);
-    ok(ready ? current.fromTodayFunding.operatingBills === bills && current.fromTodayFunding.availableNow === capacity
-      : current.fromTodayFunding.status === 'unavailable',
-      `${coverage}/${settlement}: independent capacity 1375 - ${bills} - 308.50 - 300 = ${capacity}; incomplete current observations withhold it`);
-    for (const role of ['past', 'current', 'next']) {
-      const period = hp.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === role);
-      const out = hp.rerender(`planPayPeriodId = ${JSON.stringify(period.id || period.start)}; __ctx.planPayPeriodId = planPayPeriodId`);
-      const funding = out.split('data-budget-funding-section')[1];
-      ok(/data-budget-funding-proposal><span class="budget-v3-unknown">Unavailable/.test(funding)
-        && (ready ? out.includes(money(capacity)) : current.fromTodayFunding.status === 'unavailable'),
-        `${coverage}/${settlement}/${role}: policy before confirmation withholds the daily offer while native current-cash evidence retains its scope and trust`);
-      ok((out.match(/data-from-today-proposal/g) || []).length === 1,
-        `${coverage}/${settlement}/${role}: Today evidence remains available without a duplicate or selected-period substitution`);
-    }
+    ok(current.remainingBills === 265, `${label}: actual observation settlement publishes 265 remaining bills`);
+    ok(ready ? current.fromTodayFunding.status === 'ready' && current.fromTodayFunding.operatingBills === 265
+      && current.fromTodayFunding.availableNow === 501.50
+      : current.fromTodayFunding.status === 'unavailable' && current.fromTodayFunding.availableNow == null,
+      `${label}: independent capacity 1375 - 265 - 308.50 - 300 = 501.50; incomplete current observations withhold it`);
+    ok(current.plannedCostFunding.status === 'unavailable' && current.plannedCostFunding.contribution === null
+      && current.plannedCostFunding.trust === 'unavailable',
+      `${label}: policy before confirmation withholds the daily offer (no contribution is published)`);
+    ok(fundingAdvice.paydayAllocation.currentBalancePublication.amount === 1215,
+      `${label}: native current-cash evidence retains its scope: Bills-only 1,215`);
   }
+}
+{
+  const undated = publish(fx.served({ withUndatedCost: true }));
+  const undatedCurrent = periodOf(undated, 'current');
+  const schedule = undatedCurrent.paydaySchedule;
+  const unscheduled = schedule.unscheduled.find(row => row.id === 'fixture-undated') || {};
+  ok(unscheduled.cost === 275 && unscheduled.date === null && unscheduled.contribution === null
+    && /date not established/i.test(unscheduled.reason || ''),
+    'undated invented $275 cost preserves its known amount and withholds a contribution/date');
+  ok(undatedCurrent.fromTodayFunding.items.every(row => row.contribution === null)
+    && JSON.stringify(undatedCurrent.fromTodayFunding.items.map(row => row.cost)) === JSON.stringify([400, 900]),
+    'the dated costs keep their independently confirmed amounts 400 and 900 with no contribution while the roster is incomplete');
 }
 
 console.log('\n=== compact savings contribution evidence ===');
 {
-  const sp = page(); const out = sp.render(fx.served());
-  const goals = out.split('data-budget-savings-goals')[1]?.split('data-budget-funding-savings')[0] || '';
-  ok(/School trip/.test(goals) && /Winter tires/.test(goals) && /Saved/.test(goals) && /Needed/.test(goals) && /Unavailable/.test(goals),
-    'the default savings card retains published names and withholds Saved/Needed before policy confirmation');
-  ok(!/Confirmed assigned|Unallocated cash|Currently backed|goalKey/.test(goals),
-    'technical account inventory remains behind complete evidence rather than becoming default goal rows');
-  const stamped = sp.rerender(`const funding = __ctx.advice.payPeriodViews.find(row => row.timelineRole === 'current').plannedCostFunding;
-    funding.items.forEach(row => { row.actualSaved = 9999; row.cumulativeProposed = 9999; row.contribution = 0; });`);
-  const stillUnknown = stamped.split('data-budget-savings-goals')[1]?.split('data-budget-funding-savings')[0] || '';
-  ok(!/>Funded<|>Still to fund<|9,999/.test(stillUnknown) && /Unavailable/.test(stillUnknown),
-    'legacy saved balances and cumulative proposals cannot populate new daily Saved/Needed or This period');
-  const inventoryPage = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-  ok(/<details class="budget-savings-accounts">\s*<summary>Savings accounts &amp; evidence<\/summary>\s*<div id="savings-inventory"><\/div>\s*<\/details>/.test(inventoryPage),
-    'complete inventory is keyboard-accessible through a collapsed native evidence disclosure');
+  const items = cur.plannedCostFunding.items;
+  ok(JSON.stringify(items.map(row => [row.label, row.cost])) === JSON.stringify([['School trip', 400], ['Winter tires', 900]])
+    && items.every(row => row.contribution === null && row.cumulativeProposed === null && row.actualSaved === null
+      && row.remainingGap === null),
+    'the savings card retains published names and costs and withholds Saved/Needed before policy confirmation');
+  ok(cur.plannedCostFunding.status === 'unavailable' && cur.plannedCostFunding.contribution === null
+    && cur.plannedCostFunding.actualSaved === null && cur.stackSummary.savings.totals.saved === null
+    && cur.stackSummary.savings.totals.needed === null,
+    'saved, needed and this-period contribution are all unpublished, not zero');
 }
 
 console.log('\n=== independent payday undated roster ===');
 for (const coverage of ['full', 'truncated', 'posted-only']) {
-  const up = page();
   const data = fx.served({ withUndatedCost: true });
   if (coverage === 'truncated') data.liveOverlay.currentPeriodActuals.transactionCoverage = 'truncated';
   if (coverage === 'posted-only') data.liveOverlay.currentPeriodActuals.pendingCoverage = 'unknown';
-  const out = up.render(data);
-  const schedule = vm.runInContext('budgetMonthPlanSpendSchedule(__ctx)', up.context);
-  const current = up.context.__ctx.advice.payPeriodViews.find(row => row.timelineRole === 'current');
+  const current = periodOf(publish(data), 'current');
+  const schedule = current.paydaySchedule;
   ok(schedule.status === 'unavailable' && schedule.paydays.length === 0,
     `${coverage}: required undated cost withholds payday allocations, retaining known costs`);
   ok(current.fromTodayFunding.status === 'unavailable', `${coverage}: Today is independently withheld`);
-  const panel = out.split('data-budget-funding-panel="payday"')[1]?.split('data-budget-funding-evidence="payday"')[0] || '';
-  const undated = panel.split('data-budget-funding-cost="fixture-undated"')[1] || '';
-  ok(/Synthetic undated cost/.test(undated) && /\$275\.00/.test(undated),
-    `${coverage}: payday retains the independent invented undated price, not Today's roster`);
-  ok(/Contribution unknown/.test(undated) && /is-unknown/.test(undated)
-    && !/275\.00 proposed|style="width:100%"/.test(undated), `${coverage}: an undated proposal is never an allocation or fulfillment`);
+  const undated = schedule.unscheduled.find(row => row.id === 'fixture-undated') || {};
+  ok(undated.cost === 275 && undated.contribution === null && schedule.costs.every(row => row.nextContribution === null),
+    `${coverage}: payday retains the independent invented undated price, with no allocation or fulfillment`);
 }
 
 console.log('\n=== withheld savings proposals ===');
-const withheldPage = page();
-const withheld = withheldPage.render(fx.served({ withheldSavings: true }));
-ok(!/data-budget-cash-withheld|Open info for evidence/.test(withheld),
-  'owner-marked duplicate funding callout is absent from the overview');
-ok(/data-budget-cash-how[\s\S]*data-budget-today-evidence[\s\S]*budget-today-evidence-body/.test(withheld),
-  'the existing Info control still reaches the unavailable funding evidence');
-const inventory = text(withheldPage.context.document.getElementById('savings-inventory').innerHTML);
-// Configured accounts, unknown cash and unknown starting allocations are
-// three different facts; each pool must keep the one that applies to it.
-const poolA = inventory.slice(inventory.indexOf('Synthetic reserve A'), inventory.indexOf('Synthetic reserve B'));
-const poolB = inventory.slice(inventory.indexOf('Synthetic reserve B'));
-ok(poolA.length > 0 && poolB.length > 0, 'both configured savings accounts are listed by name', inventory.slice(0, 300));
-ok(/^Synthetic reserve A Assignments unknown/.test(poolA) && /Observed pool cash \$0\.00/.test(poolA) && !/\bverified\b/i.test(poolA),
-  'pool A: observed cash is known and shown as observed; its assignments are unknown', poolA.slice(0, 300));
-ok(/^Synthetic reserve B Cash unknown/.test(poolB) && /Observed pool cash Unknown/.test(poolB),
-  'pool B: its cash is unknown, not $0', poolB.slice(0, 300));
-ok([poolA, poolB].every(pool => /Confirmed assigned Unknown/.test(pool) && /Unallocated cash Unknown/.test(pool)
-    && /Starting goal assignments have not been supplied/.test(pool)),
-  'both pools: starting allocations are unknown, never $0');
-ok(!/not set up/i.test(inventory), 'configured accounts are not called "not set up"');
-const reason = 'Additional savings proposals are withheld until the funding plan accounts for existing assignments and the cash used to pay each cost.';
-ok(text(withheld).includes(reason), "Forecast's withheld reason is shown");
-ok(!/Proposed to set aside now/.test(withheld) && !/data-from-today-cost/.test(withheld),
-  'no proposed amounts are printed while proposals are withheld');
-ok(step(withheld, '07').includes(money(EXPECT.final)), 'the waterfall itself is unchanged by withheld savings');
+{
+  const withheldAdvice = publish(fx.served({ withheldSavings: true }));
+  const inventory = withheldAdvice.savingsInventory;
+  const poolA = inventory.pools.find(row => row.id === 'reserve-a') || {};
+  const poolB = inventory.pools.find(row => row.id === 'reserve-b') || {};
+  ok(inventory.pools.length === 2 && poolA.label === 'Synthetic reserve A' && poolB.label === 'Synthetic reserve B',
+    'both configured savings accounts are published by name');
+  // Configured accounts, unknown cash and unknown starting allocations are three different facts; each pool keeps its own.
+  ok(poolA.status === 'intent-unknown' && poolA.observedCash === 0 && poolA.intentKnown === false
+    && poolA.intentTrust === 'unknown' && poolA.unallocated === null && poolA.deficit === null && poolA.allocations.length === 0,
+    'pool A: observed cash is known (0); its assignments are unknown');
+  ok(poolB.status === 'cash-unknown' && poolB.observedCash === null && poolB.observedTrust === 'unknown',
+    'pool B: its cash is unknown (null), not $0');
+  ok([poolA, poolB].every(pool => pool.intent === null && pool.unallocated === null && pool.unallocatedTrust === 'unknown'
+    && pool.allocations.length === 0),
+    'both pools: starting allocations are unknown, never $0');
+  const reason = 'Additional savings proposals are withheld until the funding plan accounts for existing assignments and the cash used to pay each cost.';
+  const current = periodOf(withheldAdvice, 'current');
+  ok(inventory.incrementalInstructions === 'withheld' && inventory.instructionReason === reason
+    && current.plannedCostFunding.reason === reason && current.fromTodayFunding.reason === reason,
+    "Forecast's withheld reason is published on the inventory and on both funding publications");
+  ok(current.plannedCostFunding.items.length === 0 && current.fromTodayFunding.items.length === 0
+    && current.plannedCostFunding.contribution === null && current.fromTodayFunding.contribution === null
+    && current.paydaySchedule.paydays.length === 0,
+    'no proposed amounts are published while proposals are withheld');
+  ok(current.balanceAfterDeductions === EXPECT.final, 'the waterfall itself is unchanged by withheld savings');
+}
 
 console.log('\n=== current plan unavailable ===');
-const downHtml = page().render(fx.served({ unavailablePlan: true }));
-ok(/data-budget-surface="unavailable"/.test(downHtml) && /Current plan unavailable/.test(text(downHtml)),
-  'an untrusted refresh shows the unavailable surface');
-// The Aug 13 opening, independently: 15 bills account + 604.49 spending account.
-ok(text(downHtml).includes(`Last trusted opening ${money(15 + 604.49)}`) && /As at August 13/.test(text(downHtml)),
-  'the last trusted opening is the dated Aug 13 balance, labelled as dated', text(downHtml).slice(0, 400));
-ok(!downHtml.includes(money(EXPECT.final)) && !/data-calendar-waterfall="/.test(downHtml),
-  'no pay-period figures are printed when the plan is unavailable');
-ok(!/data-budget-period-result/.test(downHtml), 'the overview is withheld with the unavailable operating plan');
+{
+  const unavailableData = fx.served({ unavailablePlan: true });
+  const unavailableAdvice = publish(unavailableData);
+  ok(F.liveOperatingPlanUnavailable(unavailableAdvice, unavailableData.liveOverlay) === true
+    && unavailableAdvice.operatingPlanUnavailable === true && /Current plan unavailable/.test(unavailableAdvice.operatingPlanNote),
+    'an untrusted refresh publishes the plan as unavailable');
+  const active = unavailableAdvice.payPeriodViews.find(row => row.role === 'active');
+  // The Aug 13 opening, independently: 15 bills account + 604.49 spending account.
+  ok(active.operatingPlanUnavailable === true && near(active.opening, 15 + 604.49) && active.openingAsOf === '2026-08-13'
+    && active.openingSource === 'dated-opening',
+    'the last trusted opening is the dated Aug 13 balance (15 + 604.49), labelled as dated');
+  ok(['available', 'afterBills', 'budgetHold', 'balanceAfterDeductions', 'totalBillsThisPeriod'].every(key => active[key] === null)
+    && active.balanceAfterDeductionsTrust === 'unavailable' && active.stackSummary.surplus.amount === null,
+    'no pay-period figures are published when the plan is unavailable');
+  ok(!JSON.stringify(active).includes('1632.01'), 'the active period carries no stale final balance');
+}
 
 console.log('\n=== known deficit is not unknown ===');
 {
@@ -910,37 +421,25 @@ console.log('\n=== known deficit is not unknown ===');
   };
   DEFICIT.afterBills = DEFICIT.income - DEFICIT.bills;
   DEFICIT.final = Math.round((DEFICIT.afterBills - DEFICIT.household) * 100) / 100;
-  const signed = n => (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-CA', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const deficitPage = page();
-  const deficitHtml = deficitPage.render(fx.served({ deficitPeriod: true }));
-  const published = deficitPage.context.__ctx.advice.payPeriodViews.find(row => row.start === '2026-08-14');
-  ok(published && published.afterBills === DEFICIT.afterBills
-    && published.afterHouseholdBudget === DEFICIT.final
-    && published.balanceAfterDeductions === DEFICIT.final
-    && published.balanceAfterDeductionsTrust === 'estimated',
+  const published2 = published({ deficitPeriod: true }).cur;
+  ok(published2 && published2.afterBills === DEFICIT.afterBills
+    && published2.afterHouseholdBudget === DEFICIT.final
+    && published2.balanceAfterDeductions === DEFICIT.final
+    && published2.balanceAfterDeductionsTrust === 'estimated',
     `Forecast publishes independently derived − after-bills ${DEFICIT.afterBills} and final ${DEFICIT.final}, estimated`,
-    published && `${published.afterBills} / ${published.afterHouseholdBudget} / ${published.balanceAfterDeductionsTrust}`);
-  const summaryHtml = id => deficitHtml.split(`data-operating-question="${id}"`)[1]?.split('</summary>')[0] || '';
-  const heroText = text(/<[^<>]*data-budget-period-result[\s\S]*?<\/div>/.exec(deficitHtml)?.[0] || '');
-  ok(heroText.includes(signed(DEFICIT.final)) && !/≈|estimated/i.test(heroText),
-    'the hero keeps the published negative final without an estimate qualifier', heroText);
-  ok(/data-budget-bar-state="known"/.test(summaryHtml('06')) && step(deficitHtml, '06').includes('$444.49')
-    && step(deficitHtml, '06').includes('$730.00'), 'Household actual progress remains 444.49 / 730 independently of the known negative financial balance');
-  ok(/budget-waterfall-track is-deficit/.test(summaryHtml('07')) && !/is-unknown/.test(summaryHtml('07'))
-    && step(deficitHtml, '07').includes(signed(DEFICIT.final)) && !/≈ estimated/.test(step(deficitHtml, '07')),
-    'the final negative amount uses the deficit track and keeps its published dollars');
-  ok(/budget-waterfall-track is-deficit/.test(summaryHtml('05')) && step(deficitHtml, '05').includes(signed(DEFICIT.afterBills)),
-    'the negative after-bills row keeps its published deficit and is not hatched unknown');
-  ok(!/style="left:|budget-waterfall-track|budget-progress-track/.test(summaryHtml('savings'))
-    && /Savings[\s\S]*?Unavailable/.test(text(deficitHtml)),
-    'unavailable savings stock has no deduction geometry and is never invented zero');
+    published2 && `${published2.afterBills} / ${published2.afterHouseholdBudget} / ${published2.balanceAfterDeductionsTrust}`);
+  ok(near(published2.budgetProgress.household.actual.amount, 444.49) && published2.budgetProgress.household.planned.amount === 730,
+    'Household actual progress remains 444.49 / 730 independently of the known negative financial balance');
+  ok(published2.stackSummary.surplus.amount === DEFICIT.final && published2.stackSummary.surplus.trust === 'estimated',
+    'the final negative amount keeps its published dollars on the Stack summary');
+  ok(published2.budgetProgress.savings.planned.amount === null && published2.budgetProgress.savings.actual.amount === null
+    && published2.stackSummary.savings.totals.balance === null,
+    'unavailable savings stock stays unpublished and is never invented zero');
 }
 
 console.log('\n=== known zero income is not unknown ===');
 {
-  // Independent fixture arithmetic: scheduled amounts stay 0; bills and
-  // household targets are the canonical invented figures.
+  // Independent fixture arithmetic: scheduled amounts stay 0; bills and household targets are the canonical invented figures.
   const ZERO = {
     income: 0,
     bills: 1400 + 120 + 60 + 85,
@@ -948,108 +447,86 @@ console.log('\n=== known zero income is not unknown ===');
   };
   ZERO.afterBills = ZERO.income - ZERO.bills;
   ZERO.final = ZERO.afterBills - ZERO.household;
-  const signed = n => (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-CA', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const zeroPage = page();
-  const zeroHtml = zeroPage.render(fx.served({ zeroIncomeWithoutSpend: true }));
-  const published = zeroPage.context.__ctx.advice.payPeriodViews.find(row => row.start === '2026-08-14');
-  ok(published && published.available === ZERO.income
-    && published.incomeTrust === 'calculated'
-    && published.afterBills === ZERO.afterBills
-    && published.budgetHold === ZERO.household
-    && published.afterHouseholdBudget === ZERO.final
-    && published.balanceAfterDeductions === ZERO.final
-    && published.balanceAfterDeductionsTrust === 'estimated',
+  const zero = published({ zeroIncomeWithoutSpend: true }).cur;
+  ok(zero && zero.available === ZERO.income
+    && zero.incomeTrust === 'calculated'
+    && zero.afterBills === ZERO.afterBills
+    && zero.budgetHold === ZERO.household
+    && zero.afterHouseholdBudget === ZERO.final
+    && zero.balanceAfterDeductions === ZERO.final
+    && zero.balanceAfterDeductionsTrust === 'estimated',
     `Forecast publishes independently derived $0 income, after-bills ${ZERO.afterBills} and final ${ZERO.final}, estimated`,
-    published && `${published.available} / ${published.afterBills} / ${published.afterHouseholdBudget} / ${published.incomeTrust}`);
-  const summaryHtml = id => zeroHtml.split(`data-operating-question="${id}"`)[1]?.split('</summary>')[0] || '';
-  const heroText = text(/<[^<>]*data-budget-period-result[\s\S]*?<\/div>/.exec(zeroHtml)?.[0] || '');
-  ok(heroText.includes(signed(ZERO.final)) && !/≈|estimated/i.test(heroText),
-    'the hero keeps the published negative final without an estimate qualifier', heroText);
-  ok(/budget-waterfall-track is-unknown/.test(summaryHtml('02')) && !/style="left:/.test(summaryHtml('02'))
-    && /data-budget-ratio-plan>[\s\S]*?\$0\.00/.test(summaryHtml('02')), 'known zero original income plan survives while unobserved actual stays unavailable');
-  ok(/budget-waterfall-track is-unknown/.test(summaryHtml('04')) && !/style="left:/.test(summaryHtml('04'))
-    && step(zeroHtml, '04').includes(money(ZERO.bills)), 'original bill plan survives while absent actual evidence has no invented paid bar');
-  ok(/budget-waterfall-track is-deficit/.test(summaryHtml('05')) && !/is-unknown/.test(summaryHtml('05'))
-    && !/style="left:/.test(summaryHtml('05')) && step(zeroHtml, '05').includes(signed(ZERO.afterBills)),
-    'the negative after-bills row keeps its published deficit and is not hatched unknown');
-  ok(/budget-waterfall-track is-unknown/.test(summaryHtml('06')) && !/style="left:/.test(summaryHtml('06'))
-    && step(zeroHtml, '06').includes(money(ZERO.household)), 'original household plan survives while no observations cannot become zero actual spending');
-  ok(/budget-waterfall-track is-deficit/.test(summaryHtml('07')) && !/is-unknown/.test(summaryHtml('07'))
-    && !/style="left:/.test(summaryHtml('07'))
-    && step(zeroHtml, '07').includes(signed(ZERO.final)) && !/≈ estimated/.test(step(zeroHtml, '07')),
-    'the final negative amount uses the deficit track and keeps its published dollars');
-  ok(!/style="left:|budget-waterfall-track|budget-progress-track/.test(summaryHtml('savings'))
-    && /Savings[\s\S]*?Unavailable/.test(text(zeroHtml)),
-    'unavailable savings stock has no deduction geometry and is never invented zero');
+    zero && `${zero.available} / ${zero.afterBills} / ${zero.afterHouseholdBudget} / ${zero.incomeTrust}`);
+  ok(zero.budgetProgress.income.planned.amount === 0 && zero.budgetProgress.income.planned.completeness === 'complete'
+    && zero.budgetProgress.income.actual.amount === null && zero.budgetProgress.income.actual.trust === 'unavailable',
+    'known zero original income plan survives while the unobserved actual stays unavailable');
+  ok(zero.budgetProgress.bills.planned.amount === ZERO.bills && zero.budgetProgress.bills.actual.amount === null,
+    'original bill plan survives while absent actual evidence publishes no paid amount');
+  ok(zero.budgetProgress.household.planned.amount === ZERO.household && zero.budgetProgress.household.actual.amount === null,
+    'original household plan survives while no observations cannot become zero actual spending');
+  ok(zero.balanceAfterDeductions === ZERO.final && zero.budgetProgress.savings.actual.amount === null
+    && zero.stackSummary.savings.totals.balance === null,
+    'the negative final keeps its published dollars; unavailable savings stock is never invented zero');
 }
 
-console.log('\n=== outgoing e-transfer review section is gone from the face (display tidy-up) ===');
+console.log('\n=== outgoing e-transfer review: Forecast still publishes the review list ===');
 {
-  // Owner screenshots: the "Outgoing e-transfers" section no longer prints on
-  // the Budget page. Forecast still publishes the review list (the bell's
-  // transaction review reads it); only the page section was removed.
-  const etSection = out => out.split('data-budget-browse="e-transfers"')[1]?.split('</section>')[0] || '';
-  const absent = (html, note) => ok(!etSection(html) && !/data-etransfer|budget-etransfers|Outgoing e-transfers/.test(html), note);
-  const etPage = page();
-  const etHtml = etPage.render(fx.served({ etransfer: true }));
-  absent(etHtml, 'current period with a flagged outgoing e-transfer: no e-transfer section prints on the page');
-  ok(etPage.context.__ctx.advice.currentPeriodAction.outgoingETransfers.count === 1,
-    'Forecast still publishes exactly the one flagged row for the fixture packet (publication untouched)');
-  ok(!etHtml.includes('SEND E-TFR') && !etHtml.includes('Synthetic recipient'),
-    'no raw descriptor or payee text reaches the rendered surface');
-  const views = etPage.context.__ctx.advice.payPeriodViews;
-  const nextView = views.find(row => row.timelineRole === 'next');
-  const pastView = views.find(row => row.timelineRole === 'past');
-  if (nextView) absent(etPage.rerender(`__ctx.planPayPeriodId = ${JSON.stringify(nextView.id)}`), 'future period selection: no e-transfer section');
-  if (pastView) absent(etPage.rerender(`__ctx.planPayPeriodId = ${JSON.stringify(pastView.id)}`), 'past period selection: no e-transfer section');
-  absent(etPage.rerender('__ctx.planPayPeriodId = null'), 'back on the current period: still no e-transfer section');
-  // Plan-unavailable path: the unavailable surface no longer carries the notice.
-  const unPage = page(); unPage.render(fx.served({ etransfer: true }));
-  const unHtml = unPage.rerender('__ctx.advice.operatingPlanUnavailable = true');
-  ok(/data-budget-surface="unavailable"/.test(unHtml), 'plan unavailable: the unavailable surface still renders');
-  absent(unHtml, 'plan unavailable: no e-transfer notice prints');
-  absent(page().render(fx.served({ unavailablePlan: true })), 'failed-overlay served packet: no e-transfer notice prints');
+  // Owner screenshots: the "Outgoing e-transfers" section no longer prints on the Budget page. Forecast still
+  // publishes the review list (the bell's transaction review reads it).
+  const etAdvice = publish(fx.served({ etransfer: true }));
+  const review = etAdvice.currentPeriodAction.outgoingETransfers;
+  ok(review.count === 1 && review.items.length === 1 && review.items[0].amount === 75,
+    'Forecast publishes exactly the one flagged row for the fixture packet (publication untouched)');
+  const published3 = JSON.stringify(etAdvice);
+  ok(!published3.includes('SEND E-TFR') && !published3.includes('Synthetic recipient'),
+    'no raw descriptor or payee text reaches the published advice');
+  ok(publish(fx.served()).currentPeriodAction.outgoingETransfers.count === 0, 'a packet with no e-transfer publishes none');
 }
 
-console.log('\n=== human-readable copy on the whole Budget document, including hidden diagnostics ===');
-{
-  const trustWords = /\b(?:estimated|calculated)\b/i;
-  const mounts = ['priorities-ledger', 'hero-ledger', 'forecast-caption', 'wk-table', 'budget-out', 'income-inputs'];
-  const staticShell = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-  const generated = html + p.mountMarkup(mounts);
-  const copy = markup => [
-    text(markup),
-    ...Array.from(markup.matchAll(/\b(?:title|aria-label|aria-description|aria-valuetext|alt|placeholder)=(?:"([^"]*)"|'([^']*)')/gi),
-      match => match[1] ?? match[2]),
-  ].join(' ');
-  const shellCopy = copy(staticShell);
-  const generatedCopy = copy(generated);
-  ok(!trustWords.test(shellCopy), 'the served shell has no estimated/calculated wording in hidden text or readable attributes');
-  ok(!trustWords.test(generatedCopy), 'the generated Budget has no estimated/calculated wording in hidden text or readable attributes',
-    generatedCopy.match(trustWords)?.[0]);
-  ok(/(?:Income — estimated|Income not confirmed)/i.test(generatedCopy)
-    && /confirmed in/i.test(generatedCopy), 'income evidence still distinguishes confirmed from unconfirmed');
-  ok(/data-bad-term-trust="(?:estimated|calculated)"/.test(html), 'machine-readable figure trust stays available to the renderer');
+console.log('\n=== published figure trust ===');
+ok(['estimated', 'calculated'].includes(cur.balanceAfterDeductionsTrust) && cur.incomeTrust === 'estimated',
+  'machine-readable figure trust stays published on the pay-period view');
+ok(cur.stackSummary.income.dale.trust === 'calculated' && cur.stackSummary.income.other.trust === 'estimated'
+  && progress.income.actual.evidence.some(row => row.id === 'payroll' && row.status === 'received'),
+  'income evidence still distinguishes the confirmed receipt from the unconfirmed expected pay');
+
+async function stackPage() {
+  console.log('\n=== the Stack page prints the same published figures ===');
+  const dollars = v => Math.floor(Math.abs(v) + 0.5);
+  const fmt = v => (v < 0 && dollars(v) ? '−' : '') + '$' + String(dollars(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const cellText = (html, source) => {
+    const m = new RegExp(`<span class="n" data-source="${source.replace(/\./g, '\\.')}"( data-unpublished="true")?>([^<]*)</span>`).exec(html);
+    return m ? { unpublished: !!m[1], text: m[2] } : null;
+  };
+  const page = await loadStackPage({ data: fx.served() });
+  ok(page.status() === 'rendered' && page.selectedKey() === CURRENT, 'the Stack page renders the current Aug 14 window');
+  const shown = page.context().recommendation.payPeriodViews.find(row => row.start === CURRENT);
+  ok(shown.balanceAfterDeductions === EXPECT.final && shown.budgetHold === EXPECT.household
+    && shown.totalBillsThisPeriod === EXPECT.bills && shown.remainingBills === EXPECT.remaining,
+    'the page ran the same Forecast call: the same final, reserve and bills as above');
+  const html = page.blockHtml('waterfall');
+  const income = cellText(html, 'stackSummary.income.total.amount');
+  const reserve = cellText(html, 'budgetHold');
+  const surplus = cellText(html, 'stackSummary.surplus.amount');
+  ok(income && !income.unpublished && income.text === fmt(EXPECT.income), `the waterfall prints Total income ${fmt(EXPECT.income)}`, income && income.text);
+  ok(reserve && !reserve.unpublished && reserve.text === fmt(EXPECT.household), `the waterfall prints the budget reserve ${fmt(EXPECT.household)}`, reserve && reserve.text);
+  ok(surplus && !surplus.unpublished && surplus.text === '+' + fmt(EXPECT.final), `the waterfall prints the surplus +${fmt(EXPECT.final)}`, surplus && surplus.text);
+  const down = await loadStackPage({ data: fx.served({ unavailablePlan: true }) });
+  const downHtml = down.blockHtml('waterfall');
+  const downCells = [...downHtml.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?>([^<]*)<\/span>/g)];
+  ok(down.status() === 'rendered' && downCells.length > 0 && downCells.every(m => m[2] && m[3] === ''),
+    'with the plan unavailable every waterfall cell is unpublished and prints nothing');
+  ok(!downHtml.includes(fmt(EXPECT.final)) && !/\$0\b/.test(downHtml), 'no pay-period figure and no $0 is printed when the plan is unavailable');
 }
 
-console.log('\n=== the layout module stays a layout module ===');
-{
-  const index = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
-  const surfaceAt = index.indexOf('<script src="/budget-surface.js"></script>');
-  ok(surfaceAt > 0 && surfaceAt < index.indexOf('<script src="/plan.js"></script>')
-      && /href="\/budget-surface\.css"/.test(index),
-    'index.html loads the surface stylesheet and script before plan.js');
-  const src = fs.readFileSync(path.join(ROOT, 'public/budget-surface.js'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  ok(!/\bForecast\b/.test(src), 'budget-surface.js does not reach Forecast');
-  ok(!/\.reduce\(|[^=!<>]=\s*[^=>]*[-+*/]\s*\d|\bamount\b|\bbalance\b|\btrust\b/.test(src),
-    'budget-surface.js reads no money or trust field and does no arithmetic');
-}
-
-assert.ok(true);
-if (failures) {
-  console.error(`\n${failures} CHECK(S) FAILED`);
+stackPage().then(() => {
+  assert.ok(true);
+  if (failures) {
+    console.error(`\n${failures} CHECK(S) FAILED`);
+    process.exit(1);
+  }
+  console.log('\nALL CHECKS PASSED');
+}, error => {
+  console.error(error);
   process.exit(1);
-}
-console.log('\nALL CHECKS PASSED');
+});

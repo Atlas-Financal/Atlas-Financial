@@ -1,10 +1,9 @@
 'use strict';
-// The real observer/overlay, Forecast, the shared savings renderer and authenticated server.
+// The real observer/overlay, Forecast and authenticated server.
 // Transport, account identities, amounts and credentials are synthetic only.
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
-const UI = require('../public/savings-inventory');
 const { withServer } = require('./test-savings-evidence-integration');
 const { backedFixture } = require('./fixtures/reserve-aware-funding');
 function input() {
@@ -38,9 +37,8 @@ function proveServed(served) {
   assert.equal(current.fromTodayFunding.items[0].actualSaved, 169.37);
   assert.equal(current.fromTodayFunding.items[0].remainingGap, 350);
   const inventory = advice.savingsFunding || advice.savingsInventory;
-  const html = UI.html(inventory, { asOf: served.meta.asOf, advice, plan: served.plan });
-  assert.match(html, /count backed assignments once/);
-  return { advice, current, html };
+  assert.match(inventory.instructionReason, /count backed assignments once/);
+  return { advice, current, inventory };
 }
 function proveProjection() {
   const source = input(), original = JSON.stringify(source);
@@ -65,7 +63,7 @@ async function main() {
     assert.equal(advice.savingsInventory.pools[0].intent, null);
     assert.equal(advice.savingsInventory.pools[0].unallocated, null);
   });
-  console.log('PASS reserve-aware funding: authenticated GET -> observer -> overlay -> Forecast -> From today facts and savings renderer');
+  console.log('PASS reserve-aware funding: authenticated GET -> observer -> overlay -> Forecast -> From today facts and the published savings packet');
 }
 module.exports = { input, proveProjection, proveServed };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

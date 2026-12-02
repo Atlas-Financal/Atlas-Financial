@@ -346,13 +346,6 @@ const slabInk = (page, amount) => page.evaluate(value => {
       ok(before === 0 && afterTap === 1 && afterKey === 2, 'a tap and the keyboard each run the page\'s refresh once', JSON.stringify({ before, afterTap, afterKey }));
       ok(errors.length === 0, 'no page errors', errors.join('; '));
       await page.close();
-      // Control: the previous page keeps its header bar and its theme.
-      const classic = await top({ scheme: 'light', query: '?view=classic' });
-      const c = await classic.page.evaluate(() => ({ head: document.querySelector('.site-head').getClientRects().length > 0,
-        toggle: !!document.querySelector('[data-blend-theme]') && document.querySelector('[data-blend-theme]').getClientRects().length > 0,
-        stack: document.documentElement.classList.contains('stack-view') }));
-      ok(c.head && c.toggle && !c.stack, 'control: ?view=classic keeps its header bar and theme switch', JSON.stringify(c));
-      await classic.page.close();
     }
 
     console.log('the timeline: clean edges, and the selected period centred (owner, Dale, 2026-11-20)');
@@ -441,7 +434,7 @@ const slabInk = (page, amount) => page.evaluate(value => {
       ok(errors.length === 0, 'no page errors', errors.join('; '));
       await page.close();
     }
-    console.log('the side gutter is the design\'s 16px at phone width (Wallet mock), and the current page is unchanged');
+    console.log('the side gutter is the design\'s 16px at phone width (Wallet mock)');
     for (const width of [320, 390, 430, 440]) { // the design's column is 440px wide: wider screens centre it
       const { page, errors } = await open(browser, width);
       const edges = await page.evaluate(() => ['[data-stack-block="timeline"]', '.stack-wf-block', '[data-stack-card="bills"]', '[data-stack-credit]']
@@ -449,24 +442,6 @@ const slabInk = (page, amount) => page.evaluate(value => {
           const r = el.getBoundingClientRect(); return { sel, left: Math.round(r.left), right: Math.round(innerWidth - r.right) }; }));
       ok(edges.every(e => !e.missing && e.left === 16 && e.right === 16), `${width}: every block sits 16px from each edge`, JSON.stringify(edges));
       ok(errors.length === 0, 'no page errors', errors.join('; '));
-      await page.close();
-    }
-    {
-      const page = await browser.newPage({ viewport: { width: 390, height: 900 }, reducedMotion: 'reduce' });
-      await page.route('**/*', route => {
-        const u = new URL(route.request().url());
-        if (u.origin !== 'http://stack.test') return route.abort();
-        if (u.pathname === '/data.json') return route.fulfill({ json: fx.served() });
-        if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
-        const file = path.join(root, 'public', u.pathname === '/' ? 'index.html' : u.pathname.slice(1));
-        if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
-        return route.fulfill({ body: fs.readFileSync(file), contentType: TYPES[path.extname(file)] || 'application/octet-stream' });
-      });
-      await page.goto('http://stack.test/?view=classic');
-      await page.waitForSelector('.wrap');
-      await page.waitForTimeout(500);
-      const pad = await page.evaluate(() => [getComputedStyle(document.querySelector('.wrap')).paddingLeft, document.documentElement.classList.contains('stack-view')]);
-      ok(pad[1] === false && pad[0] !== '0px', 'the current page (?view=classic) keeps its own .wrap padding', JSON.stringify(pad));
       await page.close();
     }
   } finally {

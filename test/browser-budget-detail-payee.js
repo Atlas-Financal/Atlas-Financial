@@ -1,34 +1,22 @@
 'use strict';
 
-// #1853: click through both Budget views and their Credit receipts on the same invented packet.
+// #1853: click through the Budget page and its Credit receipts on an invented packet.
 const assert = require('node:assert/strict');
 const { openBudget, closeBrowser, baseWorld, lm, dataOf } = require('./acceptance/harness');
 const fixture = require('./fixtures/figures-inputs/stack-card-summary.json');
 
-async function check(view, data) {
-  const { page, errors, close } = await openBudget(data, { view });
+async function check(data) {
+  const { page, errors, close } = await openBudget(data, { view: 'stack' });
   try {
     let rows, receipt;
-    if (view === 'classic') {
-      await page.locator('[data-blend-cat="groceries"]:visible').click();
-      const sheet = page.locator('dialog[open]');
-      const transactions = sheet.locator('.household-budget-tx');
-      if (!(await transactions.first().isVisible())) await sheet.locator('.household-budget-spent-summary').click();
-      rows = await transactions.allInnerTexts();
-      await sheet.locator('[data-budget-detail-close]').click();
-      await page.locator('[data-budget-card-toggle="travelvisa"]:visible').click();
-      receipt = await page.locator('dialog[open] [data-card-movement-transaction="payment-a"]').innerText();
-      assert.equal(receipt, 'Aug 18\nPayment - thank you\nPosted payment · household purpose unconfirmed\nPayment match or purchase purpose unconfirmed.\n−$100.00');
-    } else {
-      await page.locator('[data-stack-card="budget"] > summary').click();
-      await page.locator('[data-stack-sheet="budget:groceries"]:visible').click();
-      rows = await page.locator('.stack-sheet-tx li:visible').allInnerTexts();
-      await page.locator('[data-stack-sheet-close]').click();
-      await page.locator('[data-stack-credit-toggle]').click();
-      await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
-      receipt = await page.locator('.stack-sheet .is-pay:visible').filter({ hasText: '+$100' }).innerText();
-      assert.equal(receipt, 'Aug 18\nPayment - thank you\nCard-side receipt\n+$100');
-    }
+    await page.locator('[data-stack-card="budget"] > summary').click();
+    await page.locator('[data-stack-sheet="budget:groceries"]:visible').click();
+    rows = await page.locator('.stack-sheet-tx li:visible').allInnerTexts();
+    await page.locator('[data-stack-sheet-close]').click();
+    await page.locator('[data-stack-credit-toggle]').click();
+    await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
+    receipt = await page.locator('.stack-sheet .is-pay:visible').filter({ hasText: '+$100' }).innerText();
+    assert.equal(receipt, 'Aug 18\nPayment - thank you\nCard-side receipt\n+$100');
     assert.deepEqual(errors, []);
     return rows.filter(row => row.endsWith('$212.40') || row.endsWith('$96.15')).sort();
   } finally {
@@ -94,12 +82,10 @@ async function main() {
   delete noPayee.displayedPayee;
   Object.assign(noPayee, { originalMerchant: '  CLOUD BASKET POS  ', displayedNote: 'Green ribbon' });
   const expected = ['Aug 16\nPaper Kite Market\n$212.40', 'Aug 19\nCLOUD BASKET POS\n$96.15'];
-  const classic = await check('classic', data);
-  const stack = await check('stack', data);
-  assert.deepEqual({ classic, stack }, { classic: expected, stack: expected });
+  assert.deepEqual(await check(data), expected);
   await checkShoppingDetail();
   await checkRefundDetail();
-  console.log('PASS Budget names, dates, amounts and Credit receipts in Classic and Stack');
+  console.log('PASS Budget names, dates, amounts and Credit receipts');
 }
 
 main().finally(closeBrowser).catch(error => { console.error(error); process.exitCode = 1; });

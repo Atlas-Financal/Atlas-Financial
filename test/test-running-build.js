@@ -121,7 +121,7 @@ async function main() {
         assert.equal(response.headers.get('etag'), null, 'Build HTML does not reuse cache validators');
         const html = await response.text();
         assert.equal(html.match(/<p class="running-build"[^>]*>([^<]+)<\/p>/)[1], expected);
-        assert.ok(html.indexOf('class="running-build"') < html.indexOf('id="operating-surface"'));
+        assert.ok(html.indexOf('class="running-build"') < html.indexOf('data-boot-static'), 'the build label prints before the page content');
         assert.ok(html.includes("PR identity comes from this deployed commit's metadata"));
         assert.ok(!html.includes(PASSWORD) && !html.includes(SECRET) && !html.includes('<script>unsafe'));
         assert.equal(/Running PR/.test(html), /^Running PR/.test(expected), 'PR identity requires an exact deployed-SHA match');

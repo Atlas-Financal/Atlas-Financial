@@ -4,7 +4,6 @@ const assert = require('node:assert/strict'), test = require('node:test');
 const path = require('node:path');
 const root = process.env.ATLAS_SAVINGS_REVIEW_ROOT || path.resolve(__dirname, '..');
 const F = require(path.join(root, 'public/forecast'));
-const Inventory = require(path.join(root, 'public/savings-inventory'));
 const fx = require('./fixtures/chronological-savings-data');
 const transfer = require('./fixtures/savings-daily-allocation-contract').transfer;
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -98,15 +97,12 @@ const invalid = {
 for (const [name, mutate] of Object.entries(invalid)) test(name + ' publication holds every current consumer', () => {
   const { advice, context } = ready(); mutate(advice);
   assert.equal(F.savingsFundingPublication(advice.savingsFunding, context), null);
-  const html = Inventory.html(advice.savingsFunding, context);
-  assert.match(html, /Shared savings evidence is unavailable/);
-  assert.doesNotMatch(html, /95\.00/);
 });
 test('current ready, projected and pending publications keep their independent trust', () => {
   const { advice, context } = ready();
   assert.equal(F.savingsFundingPublication(advice.savingsFunding, context), advice.savingsFunding);
-  assert.match(Inventory.html(advice.savingsFunding, context), /95\.00/);
-  assert.doesNotMatch(Inventory.html(advice.savingsFunding), /95\.00/, 'rendering needs independent opening context');
+  assert.equal(advice.savingsFunding.schedule.groups[0].protectedNow, 95);
+  assert.equal(F.savingsFundingPublication(advice.savingsFunding), null, 'publication needs independent opening context');
   const next = advice.payPeriodViews.find(row => row.timelineRole === 'next');
   const selected = F.savingsFundingPublication(advice.savingsFunding, { ...context, periodId: next.id });
   assert.equal(selected.period.actualSaved, null);
@@ -116,7 +112,6 @@ test('current ready, projected and pending publications keep their independent t
   assert.equal(F.savingsFundingPublication(pending.savingsFunding, { asOf: data.meta.asOf, advice: pending }), pending.savingsFunding);
   assert.equal(pending.savingsFunding.stock.amount, 119);
   assert.equal(pending.savingsFunding.backing.status, 'unavailable');
-  assert.match(Inventory.html(pending.savingsFunding, { asOf: data.meta.asOf, advice: pending }), /119\.00/);
 });
 function payments() {
   const i = fx.ledger();

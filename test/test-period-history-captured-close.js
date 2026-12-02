@@ -67,7 +67,7 @@ const same = F.recommend(today.data.plan, '2030-02-20', { debts: [], periods: []
   .payPeriodViews.find(row => row.start === START);
 ok(same.capturedClose.planChangedSinceEarlierCapture === null, 'no earlier capture: the change is unknown, not asserted');
 
-// The page shows the note beside the captured figure.
+// The saved-close drawing (public/stack-saved-close.js) shows the note beside the captured figure.
 const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
   addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
 const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
@@ -76,7 +76,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'stack-saved-close', 'stack-boot']) vm.runInContext(script(name), context);
 context.p = past; context.plan = today.data.plan;
 const html = vm.runInContext('calendarWaterfallHtml(p,null,null,plan,false)', context);
 ok(/data-budget-captured-close data-budget-captured-plan-changed/.test(html)

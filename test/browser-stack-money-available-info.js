@@ -62,7 +62,6 @@ async function openBudget(browser, input, width) {
     await page.goto('http://budget.test/');
     const stack = page.locator('#stack-root');
     await stack.waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#operating-surface').isVisible(), false);
     const trigger = stack.getByRole('button', { name: 'Current balance and funding details', exact: true });
     await trigger.waitFor({ state: 'visible', timeout: 4000 });
     const targetBox = await trigger.boundingBox();

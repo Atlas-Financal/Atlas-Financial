@@ -36,7 +36,7 @@ const ROOT = path.join(__dirname, '..');
 const PASS = 'synthetic-site-password';
 const SECRET = 'synthetic-session-secret';
 const PLANNING_SHELL = 'data-page-shell="planning"';
-const BUDGET_MARKER = 'id="operating-surface"';
+const BUDGET_MARKER = '<script src="/stack-shell.js">'; // the Budget (Stack) page's shell script, the one page every request serves
 
 let failures = 0;
 let checks = 0;

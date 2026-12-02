@@ -1,195 +1,209 @@
 'use strict';
 // Dale, 2026-11-18: "The budget page for no reason should ever go blank."
 // and "If we have a failure where the whole page goes down we should just keep
-// it at the last full picture." Section 6: when today's refresh fails, the
-// retained last full picture (already served wholesale by the server) shows
-// unchanged, in a muted state, with no banner (OD-025, Dale 2026-11-19: the
-// "Last updated" line already says when it is from). Sections 1-5: with no
-// picture retained, the fallback.
-// When the current plan is withheld as a whole (liveOverlay.operatingPlan
-// 'unavailable'), the Budget surface used to drop the whole current pay
-// period. It now keeps it as a shell: the period's dates, each figure
-// (income, bills, household budget, Balance After Deductions, spending this
-// period, available now) as "Unknown" with the withhold reason, and the bank
-// balances exactly as observed (the dated latest Bills balance, the card
-// strip). Forecast withholds this period's figures in that state, so the
-// shell prints no number: nothing is filled in from the plan, a fallback or
-// a stale balance, and forward walks and proposals stay withheld. A
-// card-coverage hold already keeps the normal page; a healthy world is
-// unchanged. Invented data only.
+// it at the last full picture." This binds the Budget page, which is now the
+// Stack page only (C1 S7 deleted the old page this suite used to read).
 //
-// Representative causes of the whole-plan hold:
-//   B1 no complete refresh retained (live-plan withoutCompleteRefresh);
-//   B2 a live refresh that failed closed on a later observation date;
-//   B3 income reconciliation unavailable (an early deposit to confirm).
-const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
+// On the invented household and the Stack page's real scripts
+// (test/lib/budget-page-harness.js loadStackPage), the page is never blank:
+//
+//   1-3. The current plan withheld as a whole (liveOverlay.operatingPlan
+//        'unavailable'; Forecast withholds this period's figures in that
+//        state). The page still draws: the waterfall keeps every row and
+//        prints each figure as the dash (data-unpublished, "not available"),
+//        the cards keep their tiles with a dash, the current pay period's
+//        chip stays and reads a dash. No plan figure is filled in as a
+//        number from the plan, a fallback or a stale balance.
+//        Representative causes:
+//          B1 no complete refresh retained (live-plan withoutCompleteRefresh);
+//          B2 a live refresh that failed closed on a later observation date;
+//          B3 income reconciliation unavailable (an early deposit to confirm).
+//   4.   Unchanged where the plan is not withheld as a whole: a healthy world
+//        and a card-coverage hold keep their figures.
+//   5.   The withhold reason is never printed, so markup in it cannot reach
+//        the page.
+//   6.   A retained last full picture (live-plan withLatestCompleteRefresh)
+//        shows exactly the publication's own amounts, with only the quiet
+//        "as of" line dating it and no banner or reason (OD-025, Dale
+//        2026-11-19). With no printable date for the picture the page shows
+//        its own retry state instead, never a blank page.
+//   7.   A failing draw shows the page's own retry state (stack-shell.js
+//        showRetry), for a held page and for a retained picture alike.
+//
+// Invented data only.
 const assert = require('node:assert/strict');
-const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const Live = require('../scripts/live-plan');
+const F = require('../public/forecast.js');
+const { loadStackPage } = require('./lib/budget-page-harness');
 
-const ROOT = path.join(__dirname, '..');
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
-const mk = id => {
-  const el = { id, textContent: '', style: {}, attributes: {}, children: [], addEventListener() {}, setAttribute() {},
-    removeAttribute() {}, appendChild(c) { return c; }, append() {}, remove() {}, insertAdjacentHTML() {}, querySelectorAll: () => [] };
-  let h = ''; Object.defineProperty(el, 'innerHTML', { get: () => h, set(v) { h = String(v); } });
-  return el;
-};
-const sb = {
-  document: { getElementById: mk, createElement: () => mk('c'), createElementNS: () => mk('s'), querySelector: () => null,
-    querySelectorAll: () => [], documentElement: mk('html'), body: { scrollHeight: 0 } },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, addEventListener() {}, matchMedia: () => ({ addEventListener() {} }),
-  getComputedStyle: () => ({ getPropertyValue: () => '' }), requestAnimationFrame() {}, innerWidth: 1200, innerHeight: 800, scrollY: 0,
-  console: { log() {}, warn() {}, error() {}, info() {} }, fetch: () => new Promise(() => {}),
-};
-sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout, clearTimeout });
-vm.createContext(sb);
-// The page's own script order (public/index.html), up to plan.js.
-for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
-  'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js', 'stack-boot.js'])
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
-const page = name => vm.runInContext(name, sb);
-const F = sb.Forecast;
-
 const AS_OF = '2026-09-20';
+const CURRENT = '2026-09-18';                       // the invented household's current pay period start
 const purchase = ['card', 80, null, 'purchase'];
 const paidLeg = ['bills', 105, null, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
   category_name: 'Transfer', notes: 'card payment: Travel Visa ...9999' }];
 const observed = rows => Live.fromObservation(world(rows)).data;
-function render(d) {
-  const advice = F.recommend(d.plan, AS_OF, F.budgetRecommendInputs(d, {}));
-  const html = page('budgetSurfaceHtml')({ advice, liveOverlay: d.liveOverlay, plan: d.plan, debts: d.debts, asOf: AS_OF,
-    refreshTrust: d.refreshTrust });
-  return { advice, html };
-}
-const section = (html, kind) => {
-  const i = html.indexOf(`data-budget-surface-section="${kind}"`);
-  return i < 0 ? '' : html.slice(i, html.indexOf('</section>', i));
+const BLOCKS = ['waterfall', 'cards', 'credit'];
+const amounts = html => (html.match(/\$[\d,]+(?:\.\d\d)?/g) || []);
+const WATERFALL_ROWS = ['dale', 'amanda', 'other', 'total', 'bills', 'budget', 'mortgage', 'credit'];
+const CARD_TILES = ['bills', 'budget', 'billsacct'];
+
+// The chip of one pay period, as the page's timeline drew it.
+const chipOf = (page, key) => {
+  const html = page.blockHtml('timeline');
+  const i = html.indexOf(`data-stack-period="${key}"`);
+  return i < 0 ? '' : html.slice(i, html.indexOf('</button>', i));
 };
-const ROWS = ['income', 'bills', 'household', 'balance-after-deductions', 'spending', 'available-now'];
+const everything = page => page.document.__root.innerHTML + BLOCKS.concat(['timeline', 'sheet']).map(b => page.blockHtml(b)).join('');
+const updatedLine = page => page.document.__root.querySelector('[data-stack-updated]').textContent;
+const NO_BANNER = /retained-banner|Showing the last full picture|couldn(?:'|&#39;)t be completed|on hold until something is confirmed|took too long/;
 
-function shellHolds(d, why, reasonText) {
-  const { advice, html } = render(d);
-  check(advice.payPeriodViews.some(v => v.timelineRole === 'current'), why + ': Forecast still names the current pay period');
-  check(/data-budget-surface="unavailable"/.test(html), why + ': the whole-plan hold is in force');
-  const shell = section(html, 'period-unknown');
-  check(shell.includes('data-budget-unavailable-shell'), why + ': the current pay period stays on the page (never blank)');
-  check(shell.includes('This pay period · Sep 18 – Oct 1'), why + ': with its dates');
-  for (const key of ROWS) {
-    const m = shell.match(new RegExp(`data-unavailable-shell-row="${key}">\\s*<dt>[^<]+</dt><dd data-trust="unknown" title="[^"]*">Unknown</dd>`));
-    check(m, `${why}: ${key} reads Unknown, tagged unknown, its reason in the title`);
+async function shellHolds(d, why) {
+  const page = await loadStackPage({ data: d });
+  check(page.status() === 'rendered' && page.errors.length === 0, why + ': the Stack page renders (it is not blank and did not fall back): ' + page.status());
+  const views = page.context().recommendation.payPeriodViews;
+  check(views.some(v => v.timelineRole === 'current'), why + ': Forecast still names the current pay period');
+  check(page.selectedKey() === CURRENT && page.periodKeys().includes(CURRENT), why + ': the current pay period stays on the page and is the selected one');
+  check(/<h1>Budget<\/h1>/.test(page.document.__root.innerHTML), why + ': the page keeps its title');
+  const wf = page.blockHtml('waterfall');
+  check(wf.length > 200, why + ': the waterfall is drawn, not empty');
+  for (const key of WATERFALL_ROWS) {
+    check(new RegExp(`data-row="${key}"(?:(?!</li>)[^])*?<span class="n"[^>]*data-unpublished="true"></span>`).test(wf),
+      `${why}: the ${key} row is kept and reads as not published, no number`);
   }
-  check(!/\$|\d+\.\d\d/.test(shell.replace(/Sep 18 – Oct 1/, '')), why + ': no plan figure renders as a number in the shell');
-  check(shell.includes('data-unavailable-shell-reason') && shell.includes(reasonText), why + ': the withhold reason is printed');
-  // Bank balances stay as observed: the unavailable card prints only the
-  // dated latest balance, never a balance passed off as today's plan.
-  const card = section(html, 'unavailable');
-  for (const amount of card.match(/\$[\d,]+\.\d\d/g) || [])
-    check(new RegExp('Latest recorded Bills balance: \\' + amount.replace(/[.,]/g, c => '\\' + c) + ', dated').test(card),
-      `${why}: ${amount} on the unavailable card is the dated latest balance only`);
-  check(!/data-budget-surface="pay-period"/.test(html) && !/payday-hero/.test(html), why + ': no spend permission or proposal');
-  return html;
+  check(/data-row="surplus"(?:(?!<\/section>)[^])*?data-unpublished="true"><\/span><span class="wf-dash" role="img" aria-label="not available">—<\/span>/.test(wf),
+    why + ': Surplus after deductions reads the dash');
+  check(amounts(wf).length === 0, why + ': no plan figure renders as a number in the waterfall: ' + amounts(wf).join(' '));
+  const cards = page.blockHtml('cards');
+  check(cards.length > 200, why + ': the cards are drawn, not empty');
+  for (const tile of CARD_TILES) {
+    check(new RegExp(`data-stack-card="${tile}"(?:(?!<\\/details>)[^])*?<span class="sc-f">—<\\/span>`).test(cards),
+      `${why}: the ${tile} tile is kept and reads a dash`);
+  }
+  check(amounts(cards).length === 0, why + ': no plan figure renders as a number on the cards: ' + amounts(cards).join(' '));
+  const chip = chipOf(page, CURRENT);
+  check(/aria-label="not available">—</.test(chip) && amounts(chip).length === 0, why + ': the current pay period chip stays and reads a dash');
+  check(amounts(page.blockHtml('credit')).length === 0, why + ': no credit figure renders as a number either');
+  return page;
 }
 
-console.log('1. B1: no complete refresh retained');
-const b1 = Live.withoutCompleteRefresh(observed([purchase, paidLeg]));
-check(b1.liveOverlay.operatingPlan === 'unavailable', 'B1 sets the whole-plan hold');
-shellHolds(b1, 'B1', 'no complete refresh is retained');
-
-console.log('2. B2: a live refresh that failed closed on a later observation date');
-{
-  const d = observed([purchase, paidLeg]);
-  d.liveOverlay = { ...d.liveOverlay, applied: false, operatingPlan: Live.OPERATING_PLAN_UNAVAILABLE,
-    operatingPlanNote: Live.OPERATING_PLAN_UNAVAILABLE_NOTE, historicalOpeningAsOf: '2026-09-18', observedAsOf: AS_OF,
-    note: 'Live overlay failed closed. Current plan unavailable; dated opening is stale.' };
-  shellHolds(d, 'B2', Live.OPERATING_PLAN_UNAVAILABLE_NOTE.slice(0, 40));
-}
-
-console.log('3. B3: income reconciliation unavailable');
-{
-  const d = observed([purchase, paidLeg]);
-  d.plan.opening = { ...(d.plan.opening || {}), asOf: d.plan.opening?.asOf || '2026-09-18' };
-  d.plan.opening.incomeReconciliation = { asOf: d.plan.opening.asOf, status: 'unavailable',
-    issues: [{ id: 'invented-pay', date: '2026-10-02', reason: 'posted-income-occurrence-unresolved' }] };
-  const state = F.incomeReconciliationState(d.plan, AS_OF);
-  check(state.status === 'unavailable', 'the invented early deposit makes income reconciliation unavailable');
-  d.liveOverlay = { ...d.liveOverlay, operatingPlan: Live.OPERATING_PLAN_UNAVAILABLE, operatingPlanNote: state.reason };
-  shellHolds(d, 'B3', 'Early deposit to confirm');
-}
-
-console.log('4. Unchanged where the plan is not withheld as a whole');
-{
-  const healthy = render(observed([purchase, paidLeg])).html;
-  check(/data-budget-surface="pay-period"/.test(healthy) && !healthy.includes('data-budget-unavailable-shell'),
-    'a healthy world keeps the normal page and has no shell');
-  // A card-coverage hold (an unpaired credit back into Bills) withholds only
-  // the coverage figures: the normal page stays, with no shell.
-  const held = render(observed([purchase, ['bills', -105, null, 'cash']]));
-  check(held.advice.cardPurchaseCoverage.status === 'unavailable', 'the coverage hold is in force');
-  check(/data-budget-surface="pay-period"/.test(held.html) && !held.html.includes('data-budget-unavailable-shell'),
-    'a card-coverage hold keeps the normal page and has no shell');
-}
-
-console.log('5. The reason is escaped');
-{
-  const d = Live.withoutCompleteRefresh(observed([purchase, paidLeg]));
-  d.liveOverlay.operatingPlanNote = '<img src=x onerror=alert(1)>"';
-  const { html } = render(d);
-  const shell = section(html, 'period-unknown');
-  check(!shell.includes('<img') && shell.includes('&lt;img') && !/title="[^"]*"[^>]*onerror/.test(shell), 'markup in the reason never reaches the page raw');
-  check(shell.includes('data-budget-unavailable-shell'), 'and the shell still renders');
-}
-
-console.log('6. A retained last full picture is shown unchanged, with no banner (Dale, 2026-11-18; OD-025, 2026-11-19)');
-{
-  // The server serves the retained last complete publication wholesale when
-  // today's refresh fails (live-plan withLatestCompleteRefresh).
+(async () => {
+  console.log('1. B1: no complete refresh retained');
   const base = observed([purchase, paidLeg]);
-  const picture = Live.withLatestCompleteRefresh({ data: base, checkedAt: '2026-09-20T17:00:00Z' },
-    { source: 'provider', qualified: false, checkedAt: '2026-09-21T16:30:00Z', attemptedAt: '2026-09-21T16:30:00Z',
-      reason: 'provider-unavailable' });
-  const plain = render(base).html, shown = render(picture).html;
-  const noBanner = html => !/data-budget-retained-banner|budget-retained-banner|Showing the last full picture|couldn(?:'|&#39;)t be completed/.test(html);
-  check(noBanner(shown), 'no banner and no reason line on the retained picture (OD-025)');
-  check(/data-budget-surface="pay-period"/.test(shown) && !shown.includes('data-budget-unavailable-shell'), 'the full page is shown, not the shell');
-  check(/<div class="budget-retained-picture" data-budget-retained-picture>/.test(shown), 'the page is in its muted state');
-  // OD-3: the small "Last updated" line dates the view when the bank's own
-  // last sync is known; then no dated-plan note is printed.
-  const synced = structuredClone(picture);
-  synced.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-09-19T18:30:00Z';
-  const syncedHtml = render(synced).html;
-  check(/data-account-last-updated><small>Last updated Sep 19, 2026/.test(syncedHtml) && !/data-latest-complete-refresh/.test(syncedHtml)
-    && noBanner(syncedHtml), 'with a known last sync, "Last updated" alone dates the retained picture');
-  // With no last sync to print, the small dated-plan note keeps a freshness
-  // line on the page (a dated view is never shown without one).
-  const note = (shown.match(/<p class="note-box" data-latest-complete-refresh>([^<]*)<\/p>/) || [])[1];
-  check(!/data-account-last-updated/.test(shown)
-    && note === 'Latest complete refresh: Sep 20, 2026, 10:00 a.m. PDT. Dated plan, not current balances. Current refresh incomplete.',
-  'with no last sync, the dated-plan note names the picture\'s time (got ' + note + ')');
-  check(/data-budget-evidence-dated="2026-09-20"/.test(shown), 'the period chip still reads as of the picture\'s day');
-  const amounts = html => (html.match(/\$[\d,]+\.\d\d/g) || []).sort().join(' ');
-  check(amounts(shown) === amounts(plain) && amounts(shown).length > 0 && amounts(syncedHtml) === amounts(plain),
-    'every amount is exactly the publication\'s own: nothing recomputed or mixed in');
-  check(!/data-budget-retained-picture|data-latest-complete-refresh/.test(plain) && noBanner(plain), 'a current page has no muted state and no note');
-  // Whatever the attempt's reason, nothing about it is printed.
-  for (const reason of ['<b>x</b>', 'current-plan-withheld', 'live-refresh-timeout']) {
-    const html = render(Live.withLatestCompleteRefresh({ data: base, checkedAt: '2026-09-20T17:00:00Z' },
-      { source: 'provider', checkedAt: '2026-09-21T16:30:00Z', attemptedAt: '2026-09-21T16:30:00Z', reason })).html;
-    check(noBanner(html) && !html.includes('<b>x</b>') && !/on hold until something is confirmed|took too long/.test(html),
-      'reason ' + JSON.stringify(reason) + ' prints no line');
-  }
-  const badTime = JSON.parse(JSON.stringify(picture));
-  badTime.liveOverlay.retainedRefresh.observedAt = '<img src=x onerror=alert(1)>';
-  const badHtml = render(badTime).html;
-  check(badHtml.includes('Latest complete refresh: date/time unavailable.') && !badHtml.includes('<img'),
-    'an unreadable time is never printed raw');
-  // No retained picture (a cold restart with the provider down): the shell.
-  check(render(Live.withoutCompleteRefresh(base)).html.includes('data-budget-unavailable-shell'),
-    'with no picture retained, the shell-with-unknowns is the fallback');
-}
+  const b1 = Live.withoutCompleteRefresh(base);
+  check(b1.liveOverlay.operatingPlan === 'unavailable', 'B1 sets the whole-plan hold');
+  await shellHolds(b1, 'B1');
 
-console.log(`\nAll Budget shell checks passed (${checks}).`);
-process.exit(0);
+  console.log('2. B2: a live refresh that failed closed on a later observation date');
+  {
+    const d = observed([purchase, paidLeg]);
+    d.liveOverlay = { ...d.liveOverlay, applied: false, operatingPlan: Live.OPERATING_PLAN_UNAVAILABLE,
+      operatingPlanNote: Live.OPERATING_PLAN_UNAVAILABLE_NOTE, historicalOpeningAsOf: CURRENT, observedAsOf: AS_OF,
+      note: 'Live overlay failed closed. Current plan unavailable; dated opening is stale.' };
+    await shellHolds(d, 'B2');
+  }
+
+  console.log('3. B3: income reconciliation unavailable');
+  {
+    const d = observed([purchase, paidLeg]);
+    d.plan.opening = { ...(d.plan.opening || {}), asOf: d.plan.opening?.asOf || CURRENT };
+    d.plan.opening.incomeReconciliation = { asOf: d.plan.opening.asOf, status: 'unavailable',
+      issues: [{ id: 'invented-pay', date: '2026-10-02', reason: 'posted-income-occurrence-unresolved' }] };
+    const state = F.incomeReconciliationState(d.plan, AS_OF);
+    check(state.status === 'unavailable', 'the invented early deposit makes income reconciliation unavailable');
+    d.liveOverlay = { ...d.liveOverlay, operatingPlan: Live.OPERATING_PLAN_UNAVAILABLE, operatingPlanNote: state.reason };
+    await shellHolds(d, 'B3');
+  }
+
+  console.log('4. Unchanged where the plan is not withheld as a whole');
+  {
+    // The control that makes the checks above mean something: a healthy page does print figures.
+    const healthy = await loadStackPage({ data: base });
+    check(healthy.status() === 'rendered' && amounts(healthy.blockHtml('waterfall')).length > 0 && amounts(healthy.blockHtml('cards')).length > 0
+      && amounts(chipOf(healthy, CURRENT)).length > 0, 'a healthy world prints its figures (waterfall, cards, current chip)');
+    // A card-coverage hold (an unpaired credit back into Bills) withholds only the coverage figures: the figures stay.
+    const heldData = observed([purchase, ['bills', -105, null, 'cash']]);
+    const held = await loadStackPage({ data: heldData });
+    check(held.context().recommendation.cardPurchaseCoverage.status === 'unavailable', 'the coverage hold is in force');
+    check(held.status() === 'rendered' && amounts(held.blockHtml('waterfall')).length > 0 && amounts(held.blockHtml('cards')).length > 0,
+      'a card-coverage hold keeps the page and its figures');
+  }
+
+  console.log('5. The reason is never printed, so markup in it never reaches the page');
+  {
+    const d = Live.withoutCompleteRefresh(base);
+    d.liveOverlay.operatingPlanNote = '<img src=x onerror=alert(1)>"';
+    const page = await shellHolds(d, 'markup in the reason');
+    check(!/<img|onerror/.test(everything(page)), 'markup in the reason never reaches the page raw');
+  }
+
+  console.log('6. A retained last full picture is shown unchanged, with no banner (Dale, 2026-11-18; OD-025, 2026-11-19)');
+  {
+    // The server serves the retained last complete publication wholesale when today's refresh fails
+    // (live-plan withLatestCompleteRefresh).
+    const attempt = reason => ({ source: 'provider', qualified: false, checkedAt: '2026-09-21T16:30:00Z',
+      attemptedAt: '2026-09-21T16:30:00Z', reason });
+    const picture = Live.withLatestCompleteRefresh({ data: base, checkedAt: '2026-09-20T17:00:00Z' }, attempt('provider-unavailable'));
+    const plain = await loadStackPage({ data: base });
+    const shown = await loadStackPage({ data: picture });
+    check(shown.status() === 'rendered' && shown.errors.length === 0, 'the retained picture renders the full page: ' + shown.status());
+    check(!NO_BANNER.test(everything(shown)) && !NO_BANNER.test(updatedLine(shown)), 'no banner and no reason line on the retained picture (OD-025)');
+    // The quiet "as of" line dates the view: the picture's own complete-observation instant.
+    check(updatedLine(shown) === 'as of Sep 20, 10 a.m.', 'with no last sync, the quiet line dates the picture (got ' + JSON.stringify(updatedLine(shown)) + ')');
+    check(updatedLine(plain) === '', 'a current page carries no such line');
+    // With the bank's own last sync known, that instant dates the view instead.
+    const synced = structuredClone(picture);
+    synced.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-09-19T18:30:00Z';
+    const syncedPage = await loadStackPage({ data: synced });
+    check(syncedPage.status() === 'rendered' && updatedLine(syncedPage) === 'as of Sep 19, 11:30 a.m.' && !NO_BANNER.test(everything(syncedPage)),
+      'with a known last sync, that instant alone dates the retained picture (got ' + JSON.stringify(updatedLine(syncedPage)) + ')');
+    for (const name of BLOCKS) {
+      const want = amounts(plain.blockHtml(name)).sort().join(' ');
+      check(want.length > 0 || name === 'credit', name + ': the publication has amounts to compare');
+      check(amounts(shown.blockHtml(name)).sort().join(' ') === want && amounts(syncedPage.blockHtml(name)).sort().join(' ') === want,
+        name + ': every amount is exactly the publication\'s own: nothing recomputed or mixed in');
+    }
+    check(shown.selectedKey() === plain.selectedKey() && amounts(chipOf(shown, CURRENT)).join() === amounts(chipOf(plain, CURRENT)).join(),
+      'the same pay period is selected, with the same chip');
+    // Whatever the attempt's reason, nothing about it is printed.
+    for (const reason of ['<b>x</b>', 'current-plan-withheld', 'live-refresh-timeout']) {
+      const page = await loadStackPage({ data: Live.withLatestCompleteRefresh({ data: base, checkedAt: '2026-09-20T17:00:00Z' }, attempt(reason)) });
+      check(page.status() === 'rendered' && !NO_BANNER.test(everything(page)) && !everything(page).includes('<b>x</b>')
+        && !everything(page).includes(reason), 'reason ' + JSON.stringify(reason) + ' prints no line');
+    }
+    // A picture that cannot be dated is never shown undated: the page shows its own retry state, not a blank page.
+    const badTime = JSON.parse(JSON.stringify(picture));
+    badTime.liveOverlay.retainedRefresh.observedAt = '<img src=x onerror=alert(1)>';
+    const bad = await loadStackPage({ data: badTime });
+    check(bad.status() === 'fell-back' && /data-stack-retry-state/.test(bad.document.__root.innerHTML) && !/<img/.test(bad.document.__root.innerHTML),
+      'an unreadable time is never printed raw; the page shows its retry state instead of an undated picture');
+    // No retained picture (a cold restart with the provider down): the dashes of section 1 are the fallback.
+    const cold = await loadStackPage({ data: Live.withoutCompleteRefresh(base) });
+    check(cold.status() === 'rendered' && amounts(cold.blockHtml('waterfall')).length === 0 && cold.blockHtml('waterfall').length > 200,
+      'with no picture retained, the page of dashes is the fallback');
+  }
+
+  console.log('7. A failing draw shows the page\'s own retry state, never a blank page');
+  for (const [why, data] of [['a whole-plan hold', b1],
+    ['a retained picture', Live.withLatestCompleteRefresh({ data: base, checkedAt: '2026-09-20T17:00:00Z' },
+      { source: 'provider', qualified: false, checkedAt: '2026-09-21T16:30:00Z', attemptedAt: '2026-09-21T16:30:00Z', reason: 'provider-unavailable' })]]) {
+    let reloads = 0;
+    const page = await loadStackPage({ data,
+      globals: { location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { reloads++; } } },
+      Forecast: Object.assign({}, F, { recommend: (...args) => {
+        if (/stack-shell\.js/.test(new Error().stack)) throw new Error('forced');
+        return F.recommend(...args);
+      } }) });
+    const root = page.document.__root;
+    check(page.status() === 'fell-back' && !!root && /data-stack-retry-state/.test(root.innerHTML) && /Retry/.test(root.innerHTML),
+      why + ': a failing draw shows the retry state with its Retry button');
+    root.querySelector('[data-stack-retry]').listeners.click[0]({});
+    check(reloads === 1, why + ': Retry reloads the page');
+    check(page.blockHtml('waterfall') === '' && page.context() === null, why + ': no stale figures are left on the page');
+  }
+
+  console.log(`\nAll Budget shell checks passed (${checks}).`);
+})().catch(error => { console.error(error); process.exit(1); });

@@ -4,8 +4,7 @@
 // Opens the real Budget page in Chromium with the invented hostile household
 // (fixtures/hostile-page-text.js) and Forecast swapped for the poisoned one
 // (lib/poisoned-forecast.js), which appends a live <img onerror> to every
-// text field Forecast returns. The diagnostics section (#road-ahead) is shown
-// and re-rendered so its renders run too, and every control is clicked once
+// text field Forecast returns. Every control on the Stack page is clicked once
 // so sheets and detail views render. A MutationObserver records every element
 // ever inserted. It proves, per world:
 //   - no dialog opened (the payload calls alert);
@@ -31,19 +30,9 @@ const H = require('./fixtures/hostile-page-text');
 const P = require('./lib/poisoned-forecast');
 
 const root = path.join(__dirname, '..');
-const POLICY = { policy: 'true-surplus-highest-interest', provenance: 'owner-stated', summary: H.NOTE };
 const worlds = {
-  'debt policy': {
-    data: () => { const d = H.hostile(); d.debts[0].structure = 'Revolving'; d.plan.nextDollar = POLICY; return d; },
-    reach: ['[data-payday-breakdown="Extra on focus debt"]'],
-  },
-  'plan unavailable': {
-    data: () => { const d = H.hostile(); d.debts[0].structure = 'Revolving'; d.plan.nextDollar = POLICY;
-      (d.plan.startingCash.breakdown || []).forEach(row => { row.value = null; }); return d; },
-    reach: ['#status-band', '#transfer-note', '#nextmove-card', '[data-unavailable-primary]'],
-  },
-  // The Stack page (the default Budget page): its own hostile household, the poisoned Forecast leaving clean the keys its
-  // blocks branch on, every assertion scoped to #stack-root (the previous page renders hidden under it).
+  // The Stack page (the Budget page): its own hostile household, the poisoned Forecast leaving clean the keys its
+  // blocks branch on, every assertion scoped to #stack-root.
   'Stack page': {
     stack: true,
     data: () => H.hostileStack(),
@@ -90,11 +79,9 @@ const worlds = {
         new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(note)))
           .observe(document, { childList: true, subtree: true });
       });
-      await page.goto(world.stack ? 'http://atlas.test/' : 'http://atlas.test/?view=classic');
+      await page.goto('http://atlas.test/');
       await page.waitForFunction(stack => (stack ? document.querySelector('#stack-root [data-stack-block="credit"] *') : document.querySelector('[data-budget-surface]')), world.stack === true, { timeout: 20000 })
         .catch(() => errors.push(`${name}: the Budget never rendered`));
-      // Show the diagnostics section and render it (the previous page only).
-      if (!world.stack) await page.evaluate(() => { const r = document.getElementById('road-ahead'); r.hidden = false; r.inert = false; App.rerender(); });
       await page.waitForTimeout(200);
       // Shown as text, before the clicks move the view: the poisoned Forecast
       // text, or the fixture's household note (plan-owned text such as

@@ -1,6 +1,7 @@
 'use strict';
-// The actual authenticated server, observer, reconciliation, applied overlay,
-// Forecast and Budget renderer. All transport/evidence is local and synthetic.
+// The actual authenticated server, observer, reconciliation, applied overlay and
+// Forecast. All transport/evidence is local and synthetic. The renderer() helper
+// below still loads plan.js and is used only by test-household-path.js.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

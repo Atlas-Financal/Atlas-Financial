@@ -1,6 +1,6 @@
 'use strict';
 
-// #1720 (truth audit, the #1696 adversarial read F4): on the classic page's
+// #1720 (truth audit, the #1696 adversarial read F4): on the page's
 // "Today's money" sheet, "Money available" printed the full pooled cash while
 // the Bills account held less than the card purchases still to repay.
 // Simulator household, seed 73, opening day: one own-account transfer moves
@@ -34,16 +34,16 @@ function ownTransfer(cents) {
   return event;
 }
 
-// The classic page's own renderer, public/plan.js, in a bare page context.
+// The page's own renderer for the payday Money available block, public/stack-boot.js, in a bare page context.
 function classicPage() {
   const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
   const page = vm.createContext({ Forecast, console, setTimeout, clearTimeout, addEventListener() {},
     document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '?view=classic' } });
+    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
   page.window = page;
   page.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
+  for (const name of ['app', 'bill-detail', 'stack-boot']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public', name + '.js'), 'utf8'), page);
     if (name === 'app') vm.runInContext('App.boot=()=>{};', page);
   }
@@ -61,7 +61,7 @@ async function read(events) {
   page.overlay = data.liveOverlay;
   const html = vm.runInContext('paydayInstructionShellHtml(advice, period, null, overlay)', page);
   const block = html.split('data-payday-breakdown="Money available"')[1];
-  assert.ok(block, 'the classic Money available block is rendered');
+  assert.ok(block, 'the Money available block is rendered');
   const bills = data.liveOverlay.observedCash.accounts.filter(row => row.id === 'chequing-a').map(row => row.value);
   return { advice, bills, text: block.split('</details>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() };
 }
@@ -89,7 +89,7 @@ async function proveClassicMoneyAvailable() {
 module.exports = { proveClassicMoneyAvailable };
 
 if (require.main === module) {
-  proveClassicMoneyAvailable().then(() => console.log('#1720 classic Money available simulator case: pass'), error => {
+  proveClassicMoneyAvailable().then(() => console.log('#1720 Money available simulator case: pass'), error => {
     console.error(error);
     process.exitCode = 1;
   });
