@@ -8171,23 +8171,23 @@
     return catId;
   }
 
-  // LEDGER A item 3 (Grok Bot, rule 17; lead option A, 2026-11-16): a refund nets
-  // against its category only when the ledger links it to its purchase. Lunch
-  // Money returns a grouped purchase and refund as one group-parent row
-  // (isGroup), so that row is the linked form and nets as before. A standalone
-  // refund is unlinked: it never nets, never joins Other, and is listed on its
-  // own (unlinkedCategoryRefundRows). identifiedCategoryRefund stays the
-  // classification (which category a refund belongs to), so an unlinked refund
-  // still never settles expected income.
-  function linkedCategoryRefund(tx, cls, plan, opts) {
-    if (!tx || tx.isGroup !== true) return null;
-    return identifiedCategoryRefund(tx, cls, plan, opts);
+  // LEDGER A item 3 (Grok Bot, rule 17; lead option A, 2026-11-16): a refund nets against its
+  // category only when the ledger links it to its purchase. A grouped purchase and refund
+  // return as one group-parent row (isGroup), the linked form; a standalone refund is
+  // unlinked — it never nets, never joins Other, and lists on its own (unlinkedCategoryRefundRows).
+  // identifiedCategoryRefund stays the classification, so an unlinked refund never settles
+  // expected income. #2048 (LEAD 15 ruling): a group counts once however its child rows
+  // change, so a child the ledger grouped under a group parent present in this packet (the
+  // parentId link, from Lunch Money's parent_id / group_parent_id) is linked exactly as the
+  // parent row is — superseding option A's interim member treatment. Atlas pairs nothing itself; it follows the ledger's link.
+  function linkedCategoryRefund(tx, cls, plan, opts) { let linked = !!tx && tx.isGroup === true;
+    if (!linked && tx && tx.parentId != null) {
+      const packet = opts && (opts.packet || opts.currentPeriodActuals), txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+      for (const row of txs) if (row && row !== tx && row.id != null && String(row.id) === String(tx.parentId)) { linked = row.isGroup === true; break; } }
+    return linked ? identifiedCategoryRefund(tx, cls, plan, opts) : null;
   }
 
-  function unlinkedCategoryRefund(tx, cls, plan, opts) {
-    if (!tx || tx.isGroup === true) return false;
-    return !!identifiedCategoryRefund(tx, cls, plan, opts);
-  }
+  function unlinkedCategoryRefund(tx, cls, plan, opts) { return !!identifiedCategoryRefund(tx, cls, plan, opts) && !linkedCategoryRefund(tx, cls, plan, opts); }
 
 
   function categoryCommittedActual(row) {

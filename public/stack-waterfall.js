@@ -40,6 +40,7 @@
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isAmount = v => typeof v === 'number' && Number.isFinite(v);
   const money = (value, options) => globalThis.StackBlocks.money(value, options);
+  const repaymentMoney = v => money(v, { cents: v > 0 && v < 0.5 });
 
   // The one place each printed row names its published source.
   const LINE_SOURCES = Object.freeze({
@@ -189,7 +190,7 @@
     return cards.map((card, i) => {
       const source = `stackSummary.bills.cardMinimums.${i}.amount`;
       const cell = card && isAmount(card.amount)
-        ? `<span class="n${est(view, 'stackSummary.bills.trust')}" data-source="${source}">${escape(money(card.amount))}</span>`
+        ? `<span class="n${est(view, 'stackSummary.bills.trust')}" data-source="${source}">${escape(repaymentMoney(card.amount))}</span>`
         : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
       const due = card ? dueLabel(view, card.debtId) : '';
       return `<li class="wf-card" data-row="card" data-debt-id="${escape(card && card.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, card && card.debtId))}</b>${due ? `<span class="wf-due">${escape(due)}</span>` : ''}</span>`
@@ -198,8 +199,8 @@
   }
 
   const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';
-  const cardCell = (view, amount, source, trust) => isAmount(amount)
-    ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(money(amount))}</span>`
+  const cardCell = (view, amount, source, trust, format = repaymentMoney) => isAmount(amount)
+    ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(format(amount))}</span>`
     : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
   // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
   const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
@@ -223,7 +224,7 @@
         const path = `stackSummary.credit.lines.${lineIndex}`;
         const cell = field => cardCell(view,
           field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
-          `${path}.${field}.amount`, `${path}.${field}.trust`);
+          `${path}.${field}.amount`, `${path}.${field}.trust`, field === 'paidBack' ? money : repaymentMoney);
         const minimum = isAmount(line.minimum?.amount) ? `<span>Minimum ${cell('minimum')}${minimumCheck(view, line)}</span>` : '';
         const remainderPath = `stackSummary.creditBreakdown.rows.${i}`;
         const left = i < breakdownRows.length
@@ -245,7 +246,7 @@
   function creditFigure(view) {
     const paid = readPath(view, PAID_SOURCE);
     if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
-    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust');
+    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
     // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
     const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
     return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;

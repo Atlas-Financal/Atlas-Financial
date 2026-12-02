@@ -17,7 +17,7 @@ const page = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, 
     documentElement: { dataset: {}, style: {} } },
   localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 page.window = page; page.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const name of ['app', 'savings-inventory', 'plan']) {
+for (const name of ['app', 'savings-inventory', 'plan', 'stack-boot']) {
   if (name === 'plan') vm.runInContext('App.boot=()=>{};', page);
   vm.runInContext(fs.readFileSync(path.join(root, 'public', name + '.js'), 'utf8'), page);
 }
