@@ -167,7 +167,7 @@ console.log('\n=== 1. Budget operating surface drops the header and More views =
     'the operating surface opens on its body, with no heading ahead of it');
   ok(!/data-nav="budget"/.test(page) && !/data-nav="forecast"/.test(page),
     'the Budget page does not carry the household nav links');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const surface = (liveBudgetComposerSource(planSrc) || [''])[0];
   ok(!/More views/.test(surface) && !/data-plan-look/.test(surface),
     'the live Budget composer does not build a More views control');
@@ -383,7 +383,7 @@ console.log('\n=== 4. Forecast stays the authority; unrelated published figures 
     /balanceAfterDeductions\s*-\s*400/, /budgetHold\s*\+\s*400/);
   ok(addsOrSubtracts.length === 0, 'no page script (classic or Stack) subtracts or adds the $400 itself',
     addsOrSubtracts.join(', ') || 'none');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   ok(!planSrc.includes('<span class="est">≈ estimated</span>'),
     'Budget omits the estimate marker');
   const liveCurrent = viewsA.find(row => row && row.timelineRole === 'current');

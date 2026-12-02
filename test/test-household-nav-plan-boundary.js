@@ -192,7 +192,7 @@ console.log('\n=== 4 + 5. Plan waterfall keeps Balance After Deductions and stop
 
   ok(!REMOVED_ROWS.some(prompt => both.includes(prompt)),
     'Show both still omits extra-debt and ending rows');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(fn && !/'08'|'09'|'10'|'11'/.test(fn[0]) && !/projectedEnding|afterDebtRepayment/.test(fn[0]),
     'calendarWaterfallHtml stops at Q07 in source, not by CSS');

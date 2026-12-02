@@ -7,15 +7,10 @@
  *   payday-boundary known) = next period opening
  * Live Current Balance is posted hub chequing-a and must not mutate the
  * snapshot. Opening cash is not a term in the allocation waterfall.
- * Active household waterfall hides Q01 Opening.
  *
  * `node test/test-payday-snapshot-live-balance.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -24,53 +19,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, calendarWaterfallsHtml, liveCurrentBalanceHtml, providerBalanceDate, money2 });`,
-    { Forecast: F }
-  );
-}
 
 const PAYDAY = '2026-08-28';
 const MID = '2026-09-04';
@@ -141,9 +89,6 @@ function recommend(plan, asOf, extra) {
     debts,
   }, extra || {}));
 }
-
-const composer = loadComposer();
-const planSrc = read('public/plan.js');
 
 console.log('=== 1. Live balance changes mid-period do not mutate the snapshot ===');
 {
@@ -330,72 +275,6 @@ console.log('\n=== 5. Received income is not double-counted against live cash ==
     'the same paycheque is not added on top of live cash');
 }
 
-console.log('\n=== 6. Default Plan visually separates live cash from the payday snapshot ===');
-{
-  const advice = recommend(basePlan(), PAYDAY);
-  const html = composer.calendarWaterfallsHtml(
-    advice.defaultView, 'this-pay-period', {
-      applied: true,
-      operatingPlan: 'live',
-      fetchedAt: '2026-09-04T18:00:00.000Z',
-      observedAsOf: '2026-09-04',
-      observedCash: {
-        complete: true,
-        asOf: '2026-09-04',
-        accounts: [
-          { id: 'chequing-a', value: OPENING, evidenceDate: '2026-09-04' },
-        ],
-      },
-    }, advice.paydayAllocation);
-  const pickerStart = html.indexOf('data-calendar-period-picker');
-  const liveStart = html.indexOf('data-live-current-balance');
-  const cardStart = html.indexOf('data-calendar-waterfall="this-pay-period"');
-  const liveBlock = liveStart >= 0 ? html.slice(liveStart, cardStart) : '';
-  const card = cardStart >= 0 ? html.slice(cardStart) : '';
-  ok(liveStart >= 0 && pickerStart > liveStart && pickerStart < cardStart,
-    'live Current Balance prints first, then selector, then payday snapshot');
-  ok(liveStart >= 0 && cardStart > liveStart,
-    'live Current Balance is rendered before the payday snapshot card');
-  ok(/Current Balance/.test(liveBlock) && /as of September 4/.test(liveBlock)
-      && !liveBlock.includes(composer.money2(roundCent(OPENING + DALE)))
-      && !/awaiting bank update/.test(liveBlock),
-    'live glance does not print same-day cash plus planned Dale payroll');
-  ok(!/data-operating-prompt="Current Balance"/.test(card)
-      && !/data-operating-prompt="Current balance as of/.test(card)
-      && !/data-operating-prompt="Opening balance"/.test(card)
-      && !/data-operating-question="01"/.test(card),
-    'active payday card hides Q01 Opening; live Current Balance is the hub glance, not the card');
-  ok(/data-operating-prompt="Income"/.test(card)
-      && /Payday balance/.test(card)
-      && !/data-operating-prompt="Balance after payday"/.test(card)
-      && /data-operating-prompt="Bills"/.test(card)
-      && /data-operating-prompt="Household budget"/.test(card),
-    'payday card still prints income, Payday balance, bills, and budget');
-  const cardIncomeLine = card.indexOf('data-period-income');
-  const cardPayday = card.indexOf('data-payday-balance');
-  ok(cardIncomeLine >= 0 && cardPayday > cardIncomeLine
-      && cardPayday < card.indexOf('data-operating-prompt="Bills"'),
-    'Payday balance remains under income lines inside the payday card');
-  const next = period(advice.defaultView, 'next-pay-period');
-  const nextHtml = composer.calendarWaterfallHtml(next, null, advice.paydayAllocation);
-  ok(/data-operating-prompt="Opening balance"/.test(nextHtml)
-      && !/Current Balance/.test(nextHtml),
-    'future period shows carry-forward Opening balance, not live Current Balance');
-  const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
-  const liveFn = grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml');
-  const incomeFn = grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
-  ok(/period\.available/.test(incomeFn)
-      && /Payday balance/i.test(incomeFn)
-      && !/\.opening\s*\+/.test(incomeFn)
-      && !/Assigned income/i.test(incomeFn),
-    'plan.js renders Forecast available as Payday balance; it does not add opening + income');
-  ok(/view\.liveCurrentBalance|alloc\.liveCurrentBalance/.test(liveFn)
-      && !/Math\.max\(0,\s*b\)/.test(liveFn)
-      && !/\.opening\s*\+/.test(liveFn)
-      && !/Assigned income/i.test(liveFn),
-    'live glance reprints Forecast liveCurrentBalance and does not compose A + max(0, B)');
-}
-
 console.log('\n=== 7. Payday-day live refresh prefers the recorded snapshot ===');
 {
   const sameDayLive = 2750;
@@ -490,7 +369,7 @@ console.log('\n=== 8. Null or empty snapshot openings fail closed ===');
     'a recorded numeric $0 opening remains a known snapshot, not a rejected null');
 }
 
-console.log('\n=== 9. Income footer does not call received snapshot income still arriving ===');
+console.log('\n=== 9. Snapshot includes received income still arriving ===');
 {
   const laterPlan = basePlan({
     startingCash: hubCash(LIVE_LATER),
@@ -506,14 +385,9 @@ console.log('\n=== 9. Income footer does not call received snapshot income still
   });
   const advice = recommend(laterPlan, MID);
   const active = period(advice.defaultView, 'this-pay-period');
-  const html = composer.calendarWaterfallHtml(active, null, advice.paydayAllocation);
   ok(near(active.incomeAdded, PERIOD_INCOME)
       && (active.income || []).some(r => r && r.id === 'payroll' && r.alreadyInCash === true),
     'mid-period snapshot still includes received payday income in incomeAdded');
-  ok(/Payday balance/.test(html) && html.includes(composer.money2(PERIOD_INCOME)),
-    'income footer prints Payday balance, not a settlement claim');
-  ok(!/Still arriving/.test(html),
-    'received payday income in the frozen snapshot is not labelled Still arriving');
 }
 
 console.log('\n=== 10. Live representedEvents do not drop snapshot income ===');

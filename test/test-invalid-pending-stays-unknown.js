@@ -141,7 +141,7 @@ for (const [label, rows] of [
       localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
     vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), ctx);
     vm.runInContext('App.boot = () => {};', ctx);
-    vm.runInContext(fs.readFileSync(path.join(root, 'public/plan.js'), 'utf8'), ctx);
+    vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(root, 'public/plan.js'), 'utf8')), ctx);
     ctx.served = d;
     vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', ctx);
     // The real Budget renderer; later DOM-only steps may stop on the stub

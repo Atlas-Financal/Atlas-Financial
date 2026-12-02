@@ -33,7 +33,7 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -59,7 +59,7 @@ function loadComposer() {
 }
 
 const composer = loadComposer();
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const polishSrc = read('public/budget-polish.js');
 const polishCss = read('public/budget-polish.css');
 

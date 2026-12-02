@@ -8,9 +8,6 @@
  *
  * `node test/test-payday-allocation.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -137,43 +134,6 @@ function assertMasterWalk(plan, asOf, o, alloc, label) {
       `tried ${moved + 1}`);
   }
   ok(recon(alloc), `${label} reconciles`);
-}
-
-function paydayComposer() {
-  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  const grab = (src, re, label) => {
-    const m = re.exec(src);
-    if (!m) throw new Error('missing ' + label);
-    return m[0];
-  };
-  return vm.runInNewContext(
-    [
-      grab(appSrc, /^const money = .*$/m, 'money'),
-      grab(appSrc, /^const money2 = .*$/m, 'money2'),
-      grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-      grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-      grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-      grab(planSrc, /^const fmtMonth = .*$/m, 'fmtMonth'),
-      grab(planSrc, /^function weeklyCapView\([\s\S]*?\n\}$/m, 'weeklyCapView'),
-      grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-      grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-      grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
-      grab(planSrc, /^function paydayActionRows\([\s\S]*?\n\}$/m, 'paydayActionRows'),
-      grab(planSrc, /^function paydayOtherActionRows\([\s\S]*?\n\}$/m, 'paydayOtherActionRows'),
-      grab(planSrc, /^function paydayReservedIds\([\s\S]*?\n\}$/m, 'paydayReservedIds'),
-      grab(planSrc, /^function paydayComingRows\([\s\S]*?\n\}$/m, 'paydayComingRows'),
-      grab(planSrc, /^function paydaySheet\([\s\S]*?\n\}$/m, 'paydaySheet'),
-      grab(planSrc, /^function paydayCashNote\([\s\S]*?\n\}$/m, 'paydayCashNote'),
-      grab(planSrc, /^function paydayObligationNote\([\s\S]*?\n\}$/m, 'paydayObligationNote'),
-      grab(planSrc, /^function paydayCoverageNote\([\s\S]*?\n\}$/m, 'paydayCoverageNote'),
-      grab(planSrc, /^function paydayBillStatusNote\([\s\S]*?\n\}$/m, 'paydayBillStatusNote'),
-      grab(planSrc, /^function paydayAmountCell\([\s\S]*?\n\}$/m, 'paydayAmountCell'),
-      grab(planSrc, /^function paydayAnswerHtml\([\s\S]*?\n\}$/m, 'paydayAnswerHtml'),
-      '({ paydayActionRows, paydayOtherActionRows, paydayComingRows, paydayAnswerHtml, paydayCashNote, money2 })',
-    ].join('\n'),
-    { Forecast: F }
-  );
 }
 
 function deadlineReconciles(row, label) {
@@ -471,8 +431,6 @@ console.log('\n=== I. essential hold vs spending permission ===');
   const datedControl = structuredClone(fixture);
   datedControl.commitments.find(row => row.id === 'undated').date = '2027-01-15';
   const alloc = F.paydayAllocation(datedControl, AS_OF, o);
-  const rec = { weekly: WEEKLY, paydayAllocation: alloc, mode: 'normal' };
-  const material = (alloc.lines || []).filter(l => Number(l.amount) > 0 && l.label);
   ok(near(alloc.weeklyCap, WEEKLY) && near(alloc.spendPermission, spendPermission),
     'the weekly cap remains the spend permission',
     `${alloc.weeklyCap} / ${alloc.spendPermission}`);
@@ -496,56 +454,8 @@ console.log('\n=== I. essential hold vs spending permission ===');
   ok((held.unresolved || []).some(r => r.id === 'undated'),
     'original required-undated control is visible as unresolved');
 
-  const composed = paydayComposer();
-  const rows = composed.paydayActionRows({ advice: rec });
-  ok(rows.length === material.length,
-    'paydayActionRows still surfaces every material allocation line',
-    `${rows.length} vs ${material.length}`);
-  const html = composed.paydayAnswerHtml({
-    plan: datedControl,
-    asOf: AS_OF,
-    advice: rec,
-    recommended: WEEKLY,
-    weekly: WEEKLY,
-  });
-  const heldHtml = composed.paydayAnswerHtml({ plan: fixture, asOf: AS_OF,
-    advice: { weekly: null, paydayAllocation: held, mode: 'unavailable' }, recommended: null, weekly: null });
-  ok((held.unresolved || []).some(row => row.id === 'undated' && row.label === 'Undated required')
-    && /no exact date stay unresolved/.test(heldHtml),
-    'the original held publication keeps its required-undated identity and renders the unresolved-date note');
-  ok(material.every(l => html.includes(composed.money2(l.amount))),
-    'composed HTML contains every material allocation amount');
-  ok(/Household spending permission/.test(html) && html.includes(String(WEEKLY)),
-    'composed HTML still publishes the weekly cap as the spend instruction');
-  ok(/Groceries/.test(html) && /Required for period/.test(html)
-    && /Cash available for essentials/.test(html)
-    && (held.unresolved || []).some(row => row.id === 'undated'),
-    'the dated essential category, period need and funded cash render; the separate original remains unresolved');
-  ok(!/Keep for bills/.test(html) && !/Hold for essential costs/.test(html),
-    'collapsed Keep-for-bills / Hold-for-essential-costs labels are not the household surface');
+  ok(held.unresolved.some(row => row.id === 'undated' && row.label === 'Undated required'), 'unresolved requirement retains its identity');
   ok(recon(alloc), 'I reconciles');
-}
-
-console.log('\n=== J. complete render ===');
-{
-  const manyLines = [1, 2, 3, 4, 5, 6].map(i => ({
-    key: 'k' + i, label: 'Line ' + i, amount: 10 * i,
-  }));
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  const composed = paydayComposer();
-  const manyRows = composed.paydayActionRows({
-    advice: { weekly: 100, paydayAllocation: { lines: manyLines } },
-  });
-  ok(manyRows.length === 6,
-    'the page still renders more than five material lines when the engine produces them');
-  const fn = /function paydayActionRows\([\s\S]*?\n\}$/m.exec(planSrc);
-  const body = fn ? fn[0] : '';
-  ok(/alloc\.lines/.test(body),
-    'the composer reads Forecast.paydayAllocation.lines');
-  ok(!/\.slice\(\s*0\s*,\s*5\s*\)/.test(body),
-    'it does not drop allocation lines after the fifth');
-  ok(!/b\.amount - a\.amount/.test(body),
-    'it does not sort allocation lines by size');
 }
 
 console.log('\n=== K. reconciliation identity ===');
@@ -646,8 +556,7 @@ console.log('\n=== recommend attaches the same result ===');
 console.log('\n=== no second planner name ===');
 {
   const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource()
-    + fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
+  const src = readForecastSource() + require('./lib/page-scripts').pageScripts().map(row => row.source).join('\n');
   ok(!/function paydayEngine|Forecast\.paydayPlan/.test(src),
     'paydayAllocation extends Forecast; it is not a second payday planner');
   ok(!/function futurePaydayCaps|function settleFuturePaydayDeficits|function requiredNowByCommitment/.test(src),

@@ -21,6 +21,7 @@
   const num = v => typeof v === 'number' && Number.isFinite(v);
   // The page's one money format (StackBlocks.money, whole dollars); '' for an unpublished amount.
   const money = v => window.StackBlocks.money(v);
+  const repaymentMoney = v => window.StackBlocks.money(v, { cents: v > 0 && v < 0.5 });
   const amountOf = figure => (figure && num(figure.amount) ? figure.amount : null);
   const TICK = '<svg width="13" height="13" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.3 5 8.6l4.5-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // The pending-row marker in the card sheet: a hollow dot with the accessible name "pending" (no printed word, rule B5).
@@ -134,7 +135,7 @@
     const targetSoft = r.targetSoft;
     return (r.paidPending ? PENDING_MARK : '')
       + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
-      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${esc(money(r.target))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
+      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${esc(repaymentMoney(r.target))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   const paidOfSpent = line => (amountOf(line.paid) != null && amountOf(line.spent) != null
     ? `${money(amountOf(line.paid))} of ${money(amountOf(line.spent))}` : '');
@@ -194,7 +195,7 @@
       + '<span class="stack-credit-sr">paid back / total to pay back</span>'
       + (paid != null || target != null
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(money(paid))}</span>` : dash}`
-          + (target != null ? `<i> / ${esc(money(target))}</i>` : `<i> / ${dash}</i>`) + '</span>'
+          + (target != null ? `<i> / ${esc(repaymentMoney(target))}</i>` : `<i> / ${dash}</i>`) + '</span>'
         : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>—</span>')
       + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
       // A bar with no ratio to draw (a side withheld, or nothing to pay back) is an empty track, never a guessed fill.
@@ -214,11 +215,11 @@
     return by != null && by > 0 ? rowHtml('Over the limit by', soft(formatMoney(by), est(view, trustOf(line.target)))) : '';
   };
   // "Target": the published repayment target with its own trust; a withheld target is a dash.
-  const targetRow = (line, view, rowHtml, soft, formatMoney) => {
+  const targetRow = (line, view, rowHtml, soft) => {
     const target = amountOf(line.target);
     // The plain published target; an unknown zero is the dash, never "$0".
     return rowHtml('Target', target != null && !isUnknownZero(line.target)
-      ? soft(formatMoney(target), est(view, trustOf(line.target))) : dash);
+      ? soft(repaymentMoney(target), est(view, trustOf(line.target))) : dash);
   };
   function unconfirmedPaymentsHtml(payments, h) {
     if (!Array.isArray(payments) || !payments.length) return '';
@@ -249,10 +250,10 @@
         : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${escape(formatMoney(amountOf(line.balance)))}</div>`)
       + '<dl>' + (!heloc && r.spent != null ? rowHtml('New charges', soft(formatMoney(r.spent), est(view, trustOf(line.spent)))) : '')
       + (r.min != null
-        ? rowHtml('Minimum', soft(formatMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
+        ? rowHtml('Minimum', soft(repaymentMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
         : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
       + (!heloc && r.x != null ? rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '') + soft(formatMoney(r.x), est(view, trustOf(line.paidBack)))) : '')
-      + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft, formatMoney))
+      + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
       + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '')
       + '</dl>'
       + (heloc ? '' : '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>' + (tx.length
