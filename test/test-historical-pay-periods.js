@@ -8,11 +8,7 @@
  *
  * `node test/test-historical-pay-periods.js`
  */
-const { loadBudgetPage, liveBudgetComposerSource } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -41,15 +37,6 @@ function independentCycle(asOf) {
 function roundCent(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    selectedPlanView: page.get('selectedPlanView'), historicalPeriodHtml: page.get('historicalPeriodHtml'), badTimelineHtml: page.get('badTimelineHtml'), money2: page.get('money2') };
-}
-
 const ANCHOR = '2026-08-14';
 const AS_OF = '2026-09-09';
 const CARRY = 1000;
@@ -207,8 +194,6 @@ function budgetRow(period, id) {
   return ((period && period.householdBudget) || []).find(r => r && r.id === id) || null;
 }
 
-const composer = loadComposer();
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 
 console.log('=== 1. two completed periods use the independent Seaspan grid ===');
 {
@@ -344,78 +329,6 @@ console.log('\n=== 4. payday carryover is known cash carried forward, not income
     'current period opening is the same leftover counted once as opening');
 }
 
-console.log('\n=== 5. timeline replaces legacy past picker; historical rows stay renderable ===');
-{
-  const plan = historyPlan();
-  const advice = recommend(plan);
-  const prev = (advice.pastPeriodViews || [])[0];
-  const early = (advice.pastPeriodViews || [])[1];
-  const defaultHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'this-period', planView: advice.defaultView,
-  });
-  ok(!/Previous pay period/.test(defaultHtml) && !/value="past:/.test(defaultHtml),
-    'More views no longer duplicates completed-period navigation');
-  ok(/payPeriodTimelineHtml\([\s\S]*?advice/.test(require('./lib/plan-source').withBoot(read('public/plan.js'))),
-    'the household surface routes Forecast payPeriodViews through the timeline');
-  ok(!/data-payday-carryover/.test(defaultHtml),
-    'current-period UI does not print payday carryover');
-  ok(/data-live-current-balance/.test(defaultHtml),
-    'current-period UI still prints live Current Balance');
-  const prevView = composer.selectedPlanView(advice, 'past:2026-08-14');
-  ok(prevView && prevView.start === prev.start && prevView.end === prev.end,
-    'picker selects the Forecast previous-period view');
-  const prevHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'past:2026-08-14', planView: prevView,
-  });
-  ok(/data-historical-period/.test(prevHtml),
-    'previous period renders as a completed-period sheet');
-  ok(/data-payday-carryover/.test(prevHtml) && prevHtml.includes(composer.money2(CARRY)),
-    'previous period prints Payday carryover $1,000');
-  // Live Budget: the Today card (current position) stays above every
-  // selected period; the completed-period sheet itself never reprints it.
-  const prevSheet = prevHtml.slice(prevHtml.indexOf('data-historical-plan'));
-  ok(prevHtml.indexOf('data-historical-plan') > 0 && !/data-live-current-balance/.test(prevSheet),
-    'completed-period sheet does not reprint live Current Balance');
-  ok(/Past gift/.test(prevHtml) && !/Live gift/.test(prevHtml),
-    'previous-period print keeps Aug 20 actuals and omits Sep 4');
-  ok(/Synthetic previous bill/.test(prevHtml) && !/Synthetic earlier bill/.test(prevHtml),
-    'previous-period print keeps that period\'s bill');
-  ok(/data-income-status="planned"/.test(prevHtml)
-      && /data-period-income="payroll"/.test(prevHtml),
-    'unproven previous-period payroll prints as planned, not received');
-  ok(/data-bill-status="planned"/.test(prevHtml)
-      && /Synthetic recurring previous/.test(prevHtml),
-    'unproven previous-period recurring bill prints as planned, not PAID');
-  ok(/data-payday-household-budget/.test(prevHtml)
-      && prevHtml.includes(composer.money2(GROCERY_PREV)),
-    'previous-period print shows classified grocery actuals');
-  ok(!prevHtml.includes(composer.money2(GROCERY_LIVE)),
-    'previous-period household budget omits current-period grocery spend');
-  const earlyView = composer.selectedPlanView(advice, 'past:2026-07-31');
-  ok(earlyView && earlyView.start === early.start && earlyView.end === early.end,
-    'picker selects the Forecast earlier-period view');
-  const earlyHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'past:2026-07-31', planView: earlyView,
-  });
-  ok(/data-historical-period/.test(earlyHtml),
-    'earlier period renders as a completed-period sheet');
-  ok(!/data-payday-carryover/.test(earlyHtml),
-    'earlier period does not invent a carryover figure');
-  ok(/Jul 31/.test(earlyHtml) && !/Past gift/.test(earlyHtml),
-    'earlier-period print uses its own dates and not the later gift');
-  ok(/Synthetic earlier bill/.test(earlyHtml) && !/Synthetic previous bill/.test(earlyHtml),
-    'earlier-period print keeps that period\'s bill');
-  const pick = /function selectedPlanView\([\s\S]*?\n\}/.exec(planSrc);
-  ok(pick && /advice\.pastPeriodViews/.test(pick[0]) && !/Forecast\./.test(pick[0]),
-    'the picker selects a Forecast-published past view; it does not compute one');
-  const surface = liveBudgetComposerSource(planSrc);
-  ok(surface && !/\bForecast\.[A-Za-z]+\s*\(/.test(surface[0]),
-    'the live Budget composer still calls no Forecast function');
-}
-
 console.log('\n=== 6. payday-morning carryover and unknown history stay honest ===');
 {
   const payday = '2026-09-11';
@@ -442,23 +355,14 @@ console.log('\n=== 6. payday-morning carryover and unknown history stay honest =
     'mid-period without a snapshot omits carryover rather than inventing it');
 }
 
-console.log('\n=== 7. switching views does not mutate canonical state ===');
+console.log('\n=== 7. repeated publication does not mutate canonical state ===');
 {
   const plan = historyPlan();
   const before = JSON.stringify(plan);
   const first = recommend(plan);
   const second = recommend(plan);
-  composer.operatingSurfaceHtml({
-    advice: first, weekly: first.weekly, recommended: first.weekly,
-    planLook: 'past:2026-08-14',
-    planView: composer.selectedPlanView(first, 'past:2026-08-14'),
-  });
-  composer.operatingSurfaceHtml({
-    advice: first, weekly: first.weekly, recommended: first.weekly,
-    planLook: 'this-period', planView: first.defaultView,
-  });
   ok(before === JSON.stringify(plan),
-    'selecting historical then current views does not mutate the plan');
+    'recommending twice does not mutate the plan');
   ok(JSON.stringify(first.pastPeriodViews) === JSON.stringify(second.pastPeriodViews),
     'a second recommend reprints the same completed periods');
   ok(JSON.stringify(first.defaultView.calendarPeriods)
@@ -522,17 +426,6 @@ console.log('\n=== 9. completed sheet publishes household-budget actuals for the
     'earlier period with no grocery actuals does not invent spent');
   ok(liveGroceries && near(liveGroceries.spent, GROCERY_LIVE),
     'current period still classifies the Sep 4 grocery actual');
-  const prevHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'past:2026-08-14',
-    planView: composer.selectedPlanView(advice, 'past:2026-08-14'),
-  });
-  ok(/data-operating-question="06"/.test(prevHtml)
-      && /data-payday-household-budget/.test(prevHtml),
-    'completed sheet renders Forecast householdBudget');
-  ok(/data-budget-category="groceries"/.test(prevHtml)
-      && prevHtml.includes(composer.money2(GROCERY_PREV)),
-    'completed sheet prints the window\'s grocery actual');
   const uncovered = historyPlan();
   const shortPacket = actualsPacket();
   shortPacket.coverageStart = '2026-08-28';
@@ -624,21 +517,6 @@ console.log('\n=== 10. finalized historical facts close every publication alias 
   ok(p.paydayCarryover === CARRY, 'recorded carryover survives finalization');
   ok(advice.payPeriodViews.find(row => row.id === p.id) === p,
     'default timeline consumes the incumbent finalized historical object');
-  const html = composer.operatingSurfaceHtml({ advice, weekly: advice.weekly,
-    recommended: advice.weekly, planLook: 'this-period', planPayPeriodId: 'past:2026-08-14',
-    planView: advice.defaultView });
-  ok(html.includes('data-selected-pay-period="past:2026-08-14"'),
-    'default this-period timeline selects completed Aug 14 window');
-  for (const amount of [6067.25, 5847.25, 220, 93.40, 126.60]) {
-    ok(html.includes(composer.money2(amount)), 'default timeline prints finalized ' + amount);
-  }
-  ok(!html.includes(composer.money2(5807.25))
-    && /data-bad-term="balanceAfterDeductions" data-bad-term-trust="unavailable"/.test(html)
-    && /data-budget-result-trust="unavailable"/.test(html)
-    && /data-bad-historical-withheld/.test(html),
-    'historical arithmetic alone cannot qualify whole-period BAD or the result; original source evidence stays separate');
-  ok(/Paid bills this period<\/span><span>\$220\.00/.test(html),
-    'paid disclosure on default timeline matches settled rows');
   const qualified = fixture();
   qualified.packet.representedActuals.push({ id: 'amandaSalary15', date: '2026-08-15', actual: 2000 });
   qualified.plan.opening.representedEvents.push({ id: 'amandaSalary15', date: '2026-08-15' });
@@ -647,19 +525,6 @@ console.log('\n=== 10. finalized historical facts close every publication alias 
   const components = ['income', 'bills', 'household'].map(key => qualifiedPeriod.budgetProgress[key].actual);
   ok(components.every(part => part.completeness === 'complete'),
     'Forecast qualifies all three historical components independently');
-  const qualifiedHtml = composer.operatingSurfaceHtml({ advice: qualifiedAdvice,
-    weekly: qualifiedAdvice.weekly, recommended: qualifiedAdvice.weekly, planLook: 'this-period',
-    planPayPeriodId: 'past:2026-08-14', planView: qualifiedAdvice.defaultView });
-  // 4,017.25 observed payroll + 2,000 observed partner + 50 observed gift
-  // minus 220 deducted bills (93.40 + 126.60, both above plan) minus 40
-  // observed Household = 5,807.25.
-  ok(qualifiedHtml.includes(composer.money2(5807.25))
-    && !/data-bad-historical-withheld/.test(qualifiedHtml),
-    'qualified historical BAD survives the real Forecast to native renderer path');
-  const qualifiedTimeline = composer.badTimelineHtml(qualifiedAdvice, true, null)
-    .match(/data-bad-timeline-period="past:2026-08-14"[^>]*>([\s\S]*?)<\/li>/);
-  ok(qualifiedTimeline && qualifiedTimeline[1].includes(composer.money2(5807.25)),
-    'the river source preserves the same independently reconciled historical figure');
   const second = run(f);
   ok(JSON.stringify(f) === before && JSON.stringify(p) === JSON.stringify(past(second)),
     'repeated publication mutates neither plan nor packet and is deterministic');
@@ -709,8 +574,6 @@ console.log('\n=== 10. finalized historical facts close every publication alias 
   // with the deposits unobserved, then with the deposits posted. The tag is
   // re-derived on every publication, so it returns to calculated by itself.
   {
-    const surface = advice => composer.operatingSurfaceHtml({ advice, weekly: advice.weekly, recommended: advice.weekly,
-      planLook: 'this-period', planPayPeriodId: 'past:2026-08-14', planView: advice.defaultView });
     const trustWords = p => [p.incomeTrust, p.afterBillsTrust, p.balanceAfterDeductionsTrust].join('/');
     const before = run(fixture(null, false));
     const posted = fixture(4017.25, true);
@@ -725,9 +588,6 @@ console.log('\n=== 10. finalized historical facts close every publication alias 
       && past(after).incomeTrust === 'calculated' && past(after).afterBillsTrust === 'calculated'
       && !['estimated', 'unavailable'].includes(past(after).balanceAfterDeductionsTrust),
       'once the missing deposits post, the same period reads estimated becoming calculated', trustWords(past(before)) + ' -> ' + trustWords(past(after)));
-    // The drawer total carries the published income tag, and clears with it.
-    ok(!/data-payday-balance-trust|≈/.test(surface(before)) && !/data-payday-balance-trust/.test(surface(after)),
-      'the Payday balance drawer total has no trust mark before or after the deposits post');
     // Condition 1: observed means a posted deposit. A pending deposit, or one
     // only held "to confirm", is not observed and keeps the period estimated.
     const pending = fixture(4017.25, true);
@@ -790,8 +650,6 @@ console.log('\n=== 10. finalized historical facts close every publication alias 
     'unknown confidence remains withheld across dependent trust');
   const zero = fixture(0);
   closure(past(run(zero)), 2050, 220, 40, 'observed zero payroll');
-  ok(/assigned amounts/.test(html) && /settled amounts/.test(html),
-    'default timeline explains the assigned deduction and settlement disclosure bases');
   for (const key of ['calendarPeriods']) {
     ok(JSON.stringify(advice.defaultView[key]) === JSON.stringify(payrollOnly.defaultView[key]),
       'historical bill actuals do not rewrite current/next ' + key);

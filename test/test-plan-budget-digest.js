@@ -3,11 +3,7 @@
  * The Stack category sheet's printed figures are covered by
  * test-stack-budget-sheet-figures.js.
  */
-const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -15,7 +11,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 const MONTH = 365.25 / 12;
 
 const PAYDAY = '2026-08-28';
@@ -209,7 +204,7 @@ console.log('\n=== 4. incomplete actuals and stale history are plain words ===')
     'absent actuals do not invent a calendar spent number');
 }
 
-console.log('\n=== 5. Budget row membership and classic source boundaries ===');
+console.log('\n=== 5. Budget row membership ===');
 {
   const plan = syntheticPlan();
   const advice = F.recommend(plan, AS_OF, recommendOpts({
@@ -218,13 +213,6 @@ console.log('\n=== 5. Budget row membership and classic source boundaries ===');
   const ids = (advice.defaultView.budgetDigest.rows || []).map(r => r.id).sort();
   ok(JSON.stringify(ids) === JSON.stringify(['fuel', 'groceries', 'pets', 'restaurants']),
     'only existing owner-target categories; current-regime telecom is omitted');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const digestFn = /function budgetDigestHtml\([\s\S]*?\n\}/.exec(planSrc);
-  const sheetFn = liveBudgetComposerSource(planSrc);
-  ok(digestFn && !/planned\s*-|spent\s*-|\.leftover/.test(digestFn[0]),
-    'the digest printer does not subtract leftover');
-  ok(sheetFn && !/\bForecast\.[A-Za-z]+\s*\(/.test(sheetFn[0]),
-    'the live Budget composer still calls no Forecast function');
 }
 
 console.log('\n=== 6. A payday target stays whole within its period ===');

@@ -1,18 +1,17 @@
 'use strict';
 /* Card-side payment credits are titled "Payment - thank you" wherever a card's rows are listed (owner decision, Dale,
- * 2026-11-29: every card, every place). Display only.
+ * 2026-11-29: every card, every place). Display only. The previous Budget page's Credit cards strip was removed with
+ * that page (C1 S7); the Stack Credit sheet is the one place left.
  *
  * Before: the observer keeps no name on a non-spend row (scripts/provider-observe.js, the redaction of displayedPayee /
  * originalMerchant / displayedNote), so Forecast's card publication (public/forecast-card-period.js) publishes such a row
  * under its generic "Card transaction" payee, and both card renderers printed that. Forecast's publication is unchanged here:
- * which rows are payments, every amount and every total stay Forecast's. Only the two renderers title a row Forecast already
- * published as a payment on a card:
- *   - the Stack Credit sheet (public/stack-credit.js, transactions[].payment === true), and
- *   - the Budget page's Credit cards strip (public/budget-card-movements.js, a non-HELOC card's kind === 'payment').
+ * which rows are payments, every amount and every total stay Forecast's. Only the renderer titles a row Forecast already
+ * published as a payment on a card: the Stack Credit sheet (public/stack-credit.js, transactions[].payment === true).
  * The title is the one constant DisplayName.CARD_PAYMENT_TITLE (public/display-name.js).
  *
  * The whole path, no stub, on two cards (Travel and Emerald): invented provider payload -> the real observer
- * (Live.fromObservation) -> Forecast.recommend / Forecast.cardPeriodMovements -> each renderer. The proof that nothing else
+ * (Live.fromObservation) -> Forecast.recommend / Forecast.cardPeriodMovements -> the renderer. The proof that nothing else
  * moved is independent of the new code: the same publication rendered by the same renderer without the display constant (the
  * previous output) differs from the new output in exactly the title of each payment row, so every printed amount, subtitle
  * and other row is byte-for-byte what it was.
@@ -26,7 +25,6 @@ const vm = require('node:vm');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const DisplayName = require('../public/display-name');
-const BudgetCardMovements = require('../public/budget-card-movements');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 
 const ROOT = path.join(__dirname, '..');
@@ -77,26 +75,14 @@ const h = { esc, money: v => '$' + Number(v).toFixed(0), txMoney: v => (v < 0 ? 
 const items = html => (html.match(/<li[^>]*>[\s\S]*?<\/li>/g) || []);
 const titleOf = li => { const m = li.match(/<span class="stack-sheet-txl">(?:<span class="stack-sheet-txp"[^>]*><\/span>)?([^<]*)/); return m ? m[1] : null; };
 
-// --- The Budget page's Credit cards strip: the module as Node loads it (with display-name.js), and the same file in a bare
-// context without it (the previous output).
-function oldBudgetStrip() {
-  const ctx = { console };
-  ctx.globalThis = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(read('public/budget-card-movements.js'), ctx);
-  return ctx.BudgetCardMovements;
-}
-const OLD_STRIP = oldBudgetStrip();
-const fmt = { money: v => '$' + v.toFixed(2), date: v => v };
-const rowsOf = html => (html.match(/<div class="card-movement-row"[\s\S]*?<\/div>/g) || []);
 
 console.log('0. One constant');
 ok(DisplayName.CARD_PAYMENT_TITLE === TITLE, 'DisplayName.CARD_PAYMENT_TITLE is exactly "Payment - thank you"');
 {
   const index = read('public/index.html');
   const at = src => index.indexOf(`<script src="/${src}"></script>`);
-  ok(at('display-name.js') > -1 && at('display-name.js') < at('budget-card-movements.js') && at('display-name.js') < at('stack-credit.js'),
-    'the page loads display-name.js before both card renderers');
+  ok(at('display-name.js') > -1 && at('display-name.js') < at('stack-credit.js'),
+    'the page loads display-name.js before the card renderer');
 }
 
 for (const [card, name] of [['travelvisa', 'Travel'], ['tdcc', 'Emerald']]) {
@@ -128,25 +114,9 @@ for (const [card, name] of [['travelvisa', 'Travel'], ['tdcc', 'Emerald']]) {
     ? liBefore[i].replace(`stack-sheet-txl">${OLD}<br>`, `stack-sheet-txl">${TITLE}<br>`) : liBefore[i]))
     && now.replace(/<li[\s\S]*<\/li>/, '') === before.replace(/<li[\s\S]*<\/li>/, ''),
     `${name}: the sheet differs from before only in that one title: every amount, subtitle, figure and other row is unchanged`);
-
-  console.log(`3. ${name}: the Budget page Credit cards strip`);
-  const pubBefore = JSON.stringify(pub);
-  const stripNow = BudgetCardMovements.html(pub, fmt), stripBefore = OLD_STRIP.html(pub, fmt);
-  ok(JSON.stringify(pub) === pubBefore, `${name}: rendering writes nothing back to the publication`);
-  const panelOf = html => html.split('<section class="card-movement-panel"').find(p => p.includes(`data-budget-card-panel="${card}"`)) || '';
-  const payRows = rowsOf(panelOf(stripNow)).filter(r => r.includes('data-card-movement-kind="payment"'));
-  ok(payRows.length === 1 && payRows[0].includes(`<b>${TITLE}</b>`), `${name}: the payment row is titled "${TITLE}"`, payRows.join(' | '));
-  const beforeRows = rowsOf(panelOf(stripBefore)), nowRows = rowsOf(panelOf(stripNow));
-  ok(beforeRows.filter(r => r.includes('data-card-movement-kind="payment"')).every(r => r.includes(`<b>${OLD}</b>`)),
-    `${name}: before, the same row printed "${OLD}"`);
-  ok(nowRows.some(r => r.includes('<b>Invented grocer</b>')) && nowRows.filter(r => !r.includes('data-card-movement-kind="payment"')).every(r => !r.includes(TITLE)),
-    `${name}: ordinary card rows keep their published names`);
-  const swap = r => r.includes('data-card-movement-kind="payment"') ? r.replace(`<b>${OLD}</b>`, `<b>${TITLE}</b>`) : r;
-  ok(stripNow === rowsOf(stripBefore).reduce((html, r) => html.replace(r, swap(r)), stripBefore),
-    `${name}: the strip differs from before only in that one title: every amount, figure and other row is unchanged`);
 }
 
-console.log('\n4. Every published payment row on a card, and nothing else (hand-written publications)');
+console.log('\n3. Every published payment row on a card, and nothing else (hand-written publications)');
 {
   const line = { id: 'cashback', label: 'Cash Back', paid: { amount: 50, trust: 'calculated' }, spent: { amount: 20, trust: 'calculated' },
     minimum: { amount: 10, trust: 'calculated' }, paidBack: { amount: 50, trust: 'calculated' }, target: { amount: 20, trust: 'calculated' },
@@ -161,14 +131,6 @@ console.log('\n4. Every published payment row on a card, and nothing else (hand-
   ok(titleOf(li[2]) === TITLE && li[2].includes('<small>Card-side entry</small>'),
     'a pending payment is titled too; its subtitle unchanged');
   ok(titleOf(li[3]) === OLD, 'a credit Forecast did not publish as a payment is not renamed (the renderer infers nothing)');
-}
-{
-  const { pub } = observe('travelvisa');
-  const helocPub = JSON.parse(JSON.stringify(pub));
-  const travel = helocPub.cards.find(c => c.id === 'travelvisa');
-  travel.id = 'heloc'; travel.label = 'HELOC';
-  const html = BudgetCardMovements.html(helocPub, fmt);
-  ok(html.includes(`<b>${OLD}</b>`) && !html.includes(TITLE), 'the HELOC (not a card) keeps its published payee');
 }
 
 console.log(`\n${checks} checks passed`);

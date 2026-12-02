@@ -12,7 +12,7 @@
 //
 // Path: History.captureClosing -> (Forecast's unobserved shape set on the
 // captured publication, resealed) -> Pg.project (the served projection) ->
-// Forecast.recommend periodHistory replay -> plan.js calendarIncomeHtml.
+// Forecast.recommend periodHistory replay -> stack-saved-close.js calendarIncomeHtml.
 // `node test/test-replayed-other-income-unobserved.js`
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -52,7 +52,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
 const incomeHtml = period => { context.p = period; return vm.runInContext('calendarIncomeHtml(p)', context); };
 const otherLine = html => { const at = html.indexOf('data-other-income'); return at < 0 ? '' : html.slice(at, at + 600); };
 

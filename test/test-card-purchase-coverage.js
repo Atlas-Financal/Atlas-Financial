@@ -116,11 +116,6 @@ assert.equal(unknownAdvice.paydayAllocation.available,null);
 assert.equal(unknownAdvice.paydayAllocation.paydayShellTrust.available,'unknown');
 assert.equal(run(noIntent).period.extraDebt.status,'unavailable');
 assert.equal(run(noIntent).period.extraDebt.allocated,null);
-const printerSource=require('./lib/plan-source').withBoot(require('fs').readFileSync(require.resolve('../public/plan.js'),'utf8'));
-const extraPrinter=require('vm').runInNewContext('('+printerSource.match(/^function extraRepaymentHtml\([\s\S]*?\n\}/m)[0]+')');
-const unknownPrint=extraPrinter(run(noIntent).period);
-assert(unknownPrint.includes('data-extra-debt="unavailable"'));
-assert(!unknownPrint.includes('No extra'));
 assert.equal(run(noIntent).advice.currentPeriodAction.categories[0].committed,30,
   'unknown earmarking cannot erase known spending');
 const trust=RT.fromIncumbent({data:unknownState,mode:'live-overlay'});
@@ -151,16 +146,16 @@ assert.equal(O.postedHistoryDaysForCarriedSettlement({now:'2026-09-20T18:00:00Z'
  plan:{cardPurchaseCoverage:{opening:{confirmed:true,asOf:'2026-01-01'}}}}),120,
  'the existing observation cap is retained; ledger rejects incomplete cutover coverage');
 
-// B1: independent supplied-cent totals must reconcile the actual Today printer,
-// detailed evidence and chart, before/after partial/full purchase backfill.
+// B1: independent supplied-cent totals must reconcile the published Today funding parts and the saved-close
+// evidence line, before/after partial/full purchase backfill.
 const fs = require('node:fs'), vm = require('node:vm');
 const fundingCases = [
-  { stage:'before', cash:50000, spent:0, remaining:15000, reserve:0, needed:17500, chart:0 },
-  { stage:'purchase', cash:50000, spent:8000, remaining:7000, reserve:8000, needed:17500, chart:16 },
-  { stage:'partial', cash:48000, spent:8000, remaining:7000, reserve:6000, needed:15500, chart:12.5 },
-  { stage:'full', cash:42000, spent:8000, remaining:7000, reserve:0, needed:9500, chart:0 },
+  { stage:'before', cash:50000, spent:0, remaining:15000, reserve:0, needed:17500 },
+  { stage:'purchase', cash:50000, spent:8000, remaining:7000, reserve:8000, needed:17500 },
+  { stage:'partial', cash:48000, spent:8000, remaining:7000, reserve:6000, needed:15500 },
+  { stage:'full', cash:42000, spent:8000, remaining:7000, reserve:0, needed:9500 },
 ];
-for (const width of [1440,390]) for (const expected of fundingCases) {
+for (const expected of fundingCases) {
   const input=fixture(['partial','full'].includes(expected.stage)?'backfill':expected.stage);
   if(expected.stage==='partial') {
     input.payload.transactions[1].amount=20; input.payload.transactions[2].amount=-20;
@@ -176,26 +171,19 @@ for (const width of [1440,390]) for (const expected of fundingCases) {
   assert.equal(cents(today.operatingBills),2500,'the separate minimum is still reserved');
   assert.equal(cents(state.period.householdBudget[0].spent),expected.spent);
   assert.equal(cents(state.period.householdBudget[0].hold),15000,'original category unchanged');
-  const context=vm.createContext({Forecast:F,console,innerWidth:width,addEventListener(){},
+  const context=vm.createContext({Forecast:F,console,addEventListener(){},
     document:{addEventListener(){},querySelectorAll(){return[];},getElementById(){return null;},
       documentElement:{dataset:{},style:{}}},
-    window:{innerWidth:width,addEventListener(){},matchMedia(){return{matches:width<600,addEventListener(){}};}},
+    window:{addEventListener(){},matchMedia(){return{matches:false,addEventListener(){}};}},
     localStorage:{getItem(){return null;},setItem(){}},location:{pathname:'/'}});
   vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'),'utf8'),context);
-  vm.runInContext('App.boot=()=>{};',context);
-  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'),'utf8')),context);
-  context.ctx={advice:state.advice,plan:state.data.plan,liveOverlay:state.data.liveOverlay,
-    planPayPeriodId:state.period.id};
-  const html=vm.runInContext('budgetTodayCashCardHtml(ctx)',context);
-  const publishedParts=Object.fromEntries([...html.matchAll(/data-budget-cash-part="([^"]+)"[\s\S]*?<strong>([\s\S]*?)<\/strong>/g)]
-    .map(m=>[m[1],Math.round(Number(m[2].match(/\$([\d,.]+)/)[1].replace(/,/g,''))*100)]));
-  assert.deepEqual(publishedParts,{bills:2500,household:expected.remaining,
-    'card-coverage':expected.reserve,floor:0,proposed:0},expected.stage+'/'+width);
-  // A second method: total the printed cents, not Forecast's total function.
-  assert.equal(Object.values(publishedParts).reduce((sum,n)=>sum+n,0),expected.needed);
+  vm.runInContext(fs.readFileSync(require.resolve('../public/stack-saved-close.js'),'utf8'),context);
+  // The cash held back, part by part, in independent supplied cents: the parts total what is needed.
+  assert.deepEqual({bills:cents(today.operatingBills),household:cents(today.remainingHousehold),
+    'card-coverage':cents(today.cardPurchaseCoverageReserve)},
+  {bills:2500,household:expected.remaining,'card-coverage':expected.reserve},expected.stage);
+  assert.equal(2500+expected.remaining+expected.reserve,expected.needed);
   assert.equal(expected.cash-expected.needed,32500,'independent cash-minus-holds capacity');
-  assert(html.includes('budget-cash-card-coverage" style="width:'+expected.chart+'%"'));
-  assert.doesNotMatch(html,/Cash needed protects remaining bills, household spending, uncovered card purchases and the existing floor/);
   context.row=state.period;context.plan=state.data.plan;
   const evidence=vm.runInContext('calendarFromTodayEvidenceHtml(row,plan)',context);
   assert.match(evidence,new RegExp('data-from-today-card-coverage[^>]*><span>Uncovered card purchases - keep in Bills<\\/span><span>\\$'+(expected.reserve/100).toFixed(2).replace('.','\\.')));

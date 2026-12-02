@@ -87,6 +87,7 @@ function read(trip, gift) {
     'causal order is need date, not declaration order or grouping');
   const group = pub.rows.find(r => r.key === 'group:club');
   assert.deepEqual([group.saved, group.savedTrust, group.needed], [700, 'estimated', 800],
+    'group Saved includes the weaker interleaved dependency');
 }
 for (const confidence of ['confirmed', 'estimated', 'unknown']) {
   // Missing point amount cannot become a known zero or an estimated Saved.

@@ -3,7 +3,8 @@
 // uniquely qualified, future periods publish Savings at period close and
 // per-goal Saved tagged ESTIMATED with the reason named, instead of
 // withholding. Verified backing and current-period figures are unchanged.
-// All ledgers and literal expected cents are independently invented.
+// All ledgers and literal expected cents are independently invented. (The previous page's Savings goals card and
+// inventory renderer, which printed the estimate and its basis, were removed with that page, C1 S7.)
 const test = require('node:test'), assert = require('node:assert/strict');
 const path = require('node:path');
 const F = require(path.join(process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..'), 'public/forecast'));
@@ -133,47 +134,11 @@ test('guards: holds outside the movement class stay withheld', () => {
   }
 });
 
-test('render: the estimate is tagged and explains its basis; the verified close is unchanged', () => {
-  const SavingsInventory = require(path.join(process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..'), 'public/savings-inventory'));
-  const render = (a, start) => {
-    const view = a.savingsFunding.periodViews.find(p => p.start === start);
-    return SavingsInventory.html(a.savingsFunding, { asOf: a.savingsFunding.asOf, advice: a, periodId: view.id });
-  };
-  const est = render(advice(scenario(true)), '2026-10-30');
-  assert.match(est, /Savings at period close: \$1,599\.00\./);
-  assert.match(est, /data-savings-closing-estimate/);
-  assert.match(est, /[Rr]eported Savings balance dated 2026-10-07\./);
-  assert.match(est, /may or may not already be included/);
-  assert.ok(est.includes('Verified backing is withheld: ' + MOVEMENT_REASON), 'the withheld reason is named');
-  const clean = render(advice(scenario(false)), '2026-10-30');
-  assert.match(clean, /Savings at period close: \$1,599\.00\./);
-  for (const marker of ['data-savings-closing-estimate', 'Estimated from the reported Savings balance', 'period close: ≈', '(estimated).'])
-    assert.ok(!clean.includes(marker), 'verified close carries no estimate marker: ' + marker);
-});
-
-test('render: a projected period keeps the estimated tag on each per-goal Saved figure', () => {
-  const SavingsInventory = require(path.join(process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..'), 'public/savings-inventory'));
-  for (const unqualified of [true, false]) {
-    const a = advice(scenario(unqualified));
-    const view = a.savingsFunding.periodViews.find(p => p.start === '2026-10-30');
-    const html = SavingsInventory.html(a.savingsFunding, { asOf: a.savingsFunding.asOf, advice: a, periodId: view.id });
-    const facts = attr => html.split(`<div class="savings-inventory-fact" data-savings-${attr}>`).slice(1)
-      .map(part => part.split('</dd>')[0]);
-    const saved = facts('backed').filter(fact => /\$\d/.test(fact));
-    assert.ok(saved.length > 0, 'the projected close prints at least one per-goal Saved figure');
-    for (const fact of saved) assert.doesNotMatch(fact, /<small>estimated<\/small>$/, 'a projected Saved figure prints without its trust tag: ' + fact);
-    for (const fact of facts('backed').filter(fact => !/\$\d/.test(fact)))
-      assert.match(fact, /Unknown/, 'a projected Saved with no figure is Unknown');
-  }
-});
-
-test('render: grouped members keep requirement trust on Needed and projection trust on Saved', () => {
+test('grouped members: the publication keeps requirement trust on Needed apart from projection trust on Saved', () => {
   // Atlas finding 1 on 7f35c27: the closing-member join overwrote each
   // member's requirement trust with its Saved projection trust, so a
   // calculated Needed read estimated. Invented: the two confirmed goals of
   // the future-closing fixture (1,500 and 1,000) grouped as one goal.
-  const root = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
-  const SavingsInventory = require(path.join(root, 'public/savings-inventory'));
   const x = require('./fixtures/savings-future-closing-data')();
   for (const c of x.plan.commitments) c.group = 'trip';
   for (const pool of x.plan.savingsEarmarks.pools) {
@@ -186,16 +151,6 @@ test('render: grouped members keep requirement trust on Needed and projection tr
   assert.equal(pub.forecastClosing.status, 'ready');
   assert.deepEqual(pub.forecastClosing.items.map(i => [i.trust, i.forecastTrust]),
     [['calculated', 'estimated'], ['calculated', 'estimated']], 'the publication keeps the two trusts apart');
-  const html = SavingsInventory.html(a.savingsFunding, { asOf: a.savingsFunding.asOf, advice: a, periodId: view.id });
-  const members = html.split('<li data-savings-member=').slice(1);
-  assert.equal(members.length, 2, 'both grouped members render');
-  for (const m of members) {
-    const needed = m.split('data-savings-member-needed>')[1].split('</dd>')[0];
-    const saved = m.split('data-savings-member-backed>')[1].split('</dd>')[0];
-    assert.match(needed, /\$[\d,]+\.\d{2}$/, 'a calculated member Needed stays unmarked in a projected period: ' + needed);
-    assert.doesNotMatch(needed, /estimated/, 'Needed never borrows the Saved projection trust');
-    assert.doesNotMatch(saved, /<small>estimated<\/small>$/, 'member Saved at period close prints without its trust tag: ' + saved);
-  }
 });
 
 test('openings and sweeps derived from the estimated credit carry the estimated tag end-to-end', () => {
@@ -209,58 +164,4 @@ test('openings and sweeps derived from the estimated credit carry the estimated 
   assert.equal(current.openingTrust, undefined, 'the current period carries no estimate tag');
   for (const v of advice(scenario(false)).payPeriodViews)
     assert.ok(!('openingTrust' in v) && !('paydaySweepTrust' in v), v.start + ' verified rows gain no new fields');
-});
-
-// Systems Review BLOCKING 5711938781 (#797): the primary Budget consumer
-// must carry the estimate qualification, not only the hidden inventory.
-function budgetContext() {
-  const fs = require('node:fs'), vm = require('node:vm');
-  const root = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
-    if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
-    vm.runInContext(fs.readFileSync(path.join(root, 'public', script + '.js'), 'utf8'), ctx);
-  }
-  vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', ctx);
-  return { ctx, run: code => vm.runInContext(code, ctx) };
-}
-function budgetCard(unqualified, start) {
-  const x = scenario(unqualified), a = advice(x), { ctx, run } = budgetContext();
-  ctx.src = { plan: x.plan, debts: [], asOf: x.asOf, advice: a, liveOverlay: x.opts.liveOverlay || null, weekly: 0, weeklyOverride: 0 };
-  ctx.period = a.payPeriodViews.find(p => p.start === start);
-  return run('budgetSavingsGoalsHtml(src,period,null)');
-}
-const markerless = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-
-test('primary Budget card: estimated close and per-goal Saved carry the marker and named basis', () => {
-  const html = budgetCard(true, '2026-10-30');
-  const stock = html.split('data-budget-savings-forecast-stock>')[1].split('</p>')[0];
-  assert.doesNotMatch(stock, /≈/, 'Savings at period close prints without a trust mark');
-  assert.match(markerless(stock), /\$1,599\.00/);
-  const basis = html.split('data-budget-savings-estimate-basis>')[1]?.split('</p>')[0];
-  assert.ok(basis, 'the basis/reason is shown on the primary card, not only in the hidden panel');
-  assert.match(basis, /reported Savings balance dated 2026-10-07/);
-  assert.ok(basis.includes(MOVEMENT_REASON), 'the withheld verified reason is named');
-  const goal = html.split('data-budget-savings-goal="commitment:a"')[1].split('</li>')[0];
-  const saved = goal.split('class="budget-goal-amount">')[1].split('</span><small>Saved')[0];
-  assert.doesNotMatch(saved, /≈/, 'per-goal Saved prints without a trust mark');
-  assert.match(markerless(saved), /\$1,500\.00/);
-  const needed = goal.split('class="budget-goal-amount">')[2].split('<small>')[0];
-  assert.doesNotMatch(needed, /≈/, 'Needed is a requirement, not an estimate');
-});
-
-test('primary Budget card: the verified projected close stays unmarked (clean control)', () => {
-  const html = budgetCard(false, '2026-10-30');
-  const stock = html.split('data-budget-savings-forecast-stock>')[1].split('</p>')[0];
-  assert.match(stock, /\$1,599\.00/);
-  assert.doesNotMatch(stock, /≈|estimated/);
-  assert.ok(!html.includes('data-budget-savings-estimate-basis'), 'no estimate basis on the verified path');
-  const goal = html.split('data-budget-savings-goal="commitment:a"')[1].split('</li>')[0];
-  const saved = goal.split('class="budget-goal-amount">')[1].split('</span><small>Saved')[0];
-  assert.doesNotMatch(saved, /≈/);
 });

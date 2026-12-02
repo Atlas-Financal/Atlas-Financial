@@ -5,8 +5,7 @@
  *
  * A bill settled by a payment larger than its planned amount stays Paid
  * with remaining 0, and the paid cents above plan are published once as
- * `excess` (calculated) on the bill row, printed on the Budget bill row and
- * in the bill detail. Exact and missing payments publish no excess. The
+ * `excess` (calculated) on the bill row, shown in the bill detail. Exact and missing payments publish no excess. The
  * settled status, the remaining amount and the period totals do not change.
  * An occurrence inside the dated opening cash has no payment evidence, so it
  * reads "in opening" and publishes no excess.
@@ -16,7 +15,8 @@
  *   2. invented raw Lunch Money payload -> scripts/live-plan.js
  *      fromObservation -> Forecast.recommend defaultView.calendarPeriods,
  *      the rows the Budget page prints;
- *   3. the Budget printers (plan.js budgetBillPresentation, bill-detail.js).
+ *   3. the bill detail printer (bill-detail.js). The classic Bills row printer is deleted with its page (C1 S7);
+ *      the Stack tests above read the amounts the Stack row and sheet show.
  * Every expected value is written by hand. Invented numbers only.
  *
  * `node test/test-bill-payment-excess.js`
@@ -81,7 +81,6 @@ test('Stack publishes the posted payment separately from the excess over its pla
     assert.deepEqual([x.history.amount, x.history.amountBasis, x.history.trust], [paid, 'posted-actual', 'calculated'],
       'the history carries the actual posted cents');
     assert.deepEqual([x.cardAmount, x.sheetAmount], [printed, printed], 'both surfaces show the posting once');
-    // 6.5 still protects the Paid verdict and visible excess on classic.
   }
 });
 
@@ -170,49 +169,9 @@ for (const [label, conf] of [['explicit unknown', { confidence: 'unknown' }], ['
     'control: due after the opening is not inside it', after && `${after.status}|${after.settlement}`);
 }
 
-console.log('Budget printers');
+console.log('Bill detail printer');
 {
   const src = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
-  // Lift the real printer declarations by name out of app.js and plan.js.
-  const lift = (text, name) => {
-    const re = new RegExp(`^(?:const ${name} = |function ${name}\\()`, 'm');
-    const m = re.exec(text);
-    if (!m) throw new Error(`printer ${name} not found`);
-    const end = text.indexOf('\n\n', m.index);
-    const next = text.slice(m.index).search(/\n(?:function |const |\/\/)/);
-    return text.slice(m.index, m.index + Math.min(next > 0 ? next : Infinity, end > 0 ? end - m.index : Infinity));
-  };
-  const app = src('app.js'), plan = require('./lib/plan-source').withBoot(src('plan.js'));
-  const ctx = { console, Intl, Number, Math, String, Object, Array, JSON, Date, RegExp };
-  vm.createContext(ctx);
-  vm.runInContext([lift(app, 'escapeHtml'), lift(app, 'money2'), lift(app, 'fmtDateLong'), lift(plan, 'isValidIsoCalendarDate'),
-    lift(plan, 'budgetBrowseKnown'), lift(plan, 'budgetBrowseEscape'), lift(plan, 'budgetBrowseMoney'),
-    lift(plan, 'budgetBillPresentation'), lift(plan, 'budgetBillDisplayLabel'), lift(plan, 'budgetBillBrowseRowHtml'),
-    'this.present = budgetBillPresentation; this.rowHtml = budgetBillBrowseRowHtml;'].join('\n'), ctx);
-  const text = html => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-
-  // The actual Bills row printer, fed the row Forecast published.
-  const confirmed = rowsFor({ ...HYDRO, rule: { settlesWhen: 'amount-at-least' } }, [pay(100)]).row;
-  const confirmedText = text(ctx.rowHtml(confirmed));
-  ok(/Paid · \$10\.00 over planned/.test(confirmedText) && !/estimated|≈/.test(confirmedText),
-    'confirmed plan: the Bills row reads "Paid · $10.00 over planned", unqualified', confirmedText);
-  const estimated = rowsFor({ ...HYDRO, confidence: 'estimated', rule: { settlesWhen: 'amount-at-least' } }, [pay(100)]).row;
-  const estimatedText = text(ctx.rowHtml(estimated));
-  ok(/Paid · \$10\.00 over planned/.test(estimatedText) && !/estimated|≈/.test(estimatedText),
-    'estimated plan: the Bills row prints the same excess', estimatedText);
-  const unknown = rowsFor({ ...HYDRO, confidence: 'unknown', rule: { settlesWhen: 'amount-at-least' } }, [pay(100)]).row;
-  const unknownText = text(ctx.rowHtml(unknown));
-  ok(/Paid/.test(unknownText) && !/over planned/.test(unknownText),
-    'unknown plan: the Bills row prints Paid with no excess figure', unknownText);
-  const forged = ctx.present({ status: 'PAID', settlement: 'represented', excess: 10, excessTrust: 'unknown' });
-  ok(forged.label === 'Paid' && !forged.qualifier, 'a row excess without calculated/estimated trust prints nothing', JSON.stringify(forged));
-  const untagged = ctx.present({ status: 'PAID', settlement: 'represented', excess: 10 });
-  ok(!untagged.qualifier, 'a row excess with no trust tag prints nothing', JSON.stringify(untagged));
-  const trusted = ctx.present({ status: 'PAID', settlement: 'represented', settlementBasis: 'schedule-trust-on-due',
-    excess: 10, excessTrust: 'calculated' });
-  ok(trusted.label === 'Settled by schedule' && trusted.qualifier === 'Payment not observed',
-    'a schedule-trusted row prints the not-seen marker, never an excess', JSON.stringify(trusted));
-
   const detailCtx = { console, Intl, Number, Math, String, Object, Array, JSON };
   detailCtx.window = detailCtx; detailCtx.self = detailCtx;
   vm.createContext(detailCtx);

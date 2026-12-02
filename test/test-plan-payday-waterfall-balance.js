@@ -98,7 +98,8 @@ function incomeRow(p, id) {
   return ((p && p.income) || []).find(r => r && r.id === id) || null;
 }
 
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+// The saved-close drawing the Stack page loads (moved unchanged from the deleted classic page, C1 S7).
+const planSrc = read('public/stack-saved-close.js');
 const { readForecastSource, readProviderObserveSources } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 const observeSrc = sourceText(readProviderObserveSources());
@@ -111,23 +112,17 @@ console.log('=== 1. Provider balance date and fetchedAt stay distinct ===');
 console.log('\n=== 2. No hardcoded Lunch Money hour and no browser-clock freshness ===');
 {
   const dateFns = [
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
     grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
     grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
   ].join('\n');
   ok(!/3\s*a\.?m\.?/i.test(dateFns) && !/\b03:00\b/.test(dateFns)
       && !/refresh hour|Lunch Money.*hour|assumed.*update/i.test(dateFns),
     'Current Balance date helpers do not hardcode a Lunch Money refresh hour');
   const glanceFn = grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote');
-  const providerFn = grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate');
-  ok(!/Date\.now/.test(glanceFn) && !/Date\.now/.test(providerFn)
-      && !/new Date\(\s*\)/.test(glanceFn) && !/new Date\(\s*\)/.test(providerFn)
-      && !/fetchedAt/.test(glanceFn) && !/fetchedAt/.test(providerFn),
-    'date helpers do not use Date.now, a naked new Date(), or fetchedAt');
-  ok(/observedAsOf|evidenceDate/.test(providerFn),
-    'date helper reads incumbent provider observation fields');
+  ok(!/Date\.now/.test(glanceFn)
+      && !/new Date\(\s*\)/.test(glanceFn)
+      && !/fetchedAt/.test(glanceFn),
+    'the updated-note helper does not use Date.now, a naked new Date(), or fetchedAt');
   ok(!/3\s*a\.?m\.?|03:00/.test(observeSrc)
       || /updated_at|balance_as_of|genericAccountEvidenceInstant/.test(observeSrc),
     'provider-observe still dates cash from provider timestamps, not a clock hour');
@@ -198,7 +193,7 @@ console.log('\n=== 5. Household-facing label and render-only page ===');
       && !/\.opening\s*\+/.test(incomeFn)
       && !/Assigned income/i.test(incomeFn)
       && !/Total income/i.test(incomeFn),
-    'plan.js renders Forecast available as Payday balance; it does not compute opening + income');
+    'the saved-close drawing renders Forecast available as Payday balance; it does not compute opening + income');
   // The classic Next Pay Period opening label and note retired (C1 S4 B2, V1-only wording); the Forecast opening below stays.
   const cashLeftover = roundCent(
     (Number(active.opening) || 0) + (Number(active.incomeAdded) || 0)

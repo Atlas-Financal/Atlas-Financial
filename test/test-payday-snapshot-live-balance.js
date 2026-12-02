@@ -34,23 +34,21 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+  const planSrc = read('public/stack-saved-close.js');
+  const bootSrc = read('public/stack-boot.js');
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
     grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
     grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
     grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
     grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
+    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
     grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
     grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
     grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
     grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
     grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
     grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
     grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
     grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
@@ -60,16 +58,24 @@ function loadComposer() {
     grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
     grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
     grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
     grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
     grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
   ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, calendarWaterfallsHtml, liveCurrentBalanceHtml, providerBalanceDate, money2 });`,
+  const page = vm.runInNewContext(
+    `${source}\n({ calendarWaterfallHtml, providerBalanceDate, money2 });`,
     { Forecast: F }
   );
+  // The saved-close drawing prints one period's waterfall; this picks the selected period(s) the way the page did.
+  page.calendarWaterfallsHtml = (view, show, liveOverlay, alloc, extraControls, plan) => {
+    const periods = (view && view.calendarPeriods) || [];
+    if (!periods.length) return '';
+    const activeId = (view && view.activeCalendarPeriodId) || (periods[0] && periods[0].id);
+    const pick = show || activeId;
+    const visible = pick === 'both' ? periods : periods.filter(p => p.id === pick);
+    const shown = visible.length ? visible : periods.filter(p => p.id === activeId);
+    return shown.map(period => page.calendarWaterfallHtml(period, liveOverlay, alloc, plan)).join('');
+  };
+  return page;
 }
 
 const PAYDAY = '2026-08-28';
@@ -143,7 +149,7 @@ function recommend(plan, asOf, extra) {
 }
 
 const composer = loadComposer();
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+const planSrc = read('public/stack-saved-close.js');
 
 console.log('=== 1. Live balance changes mid-period do not mutate the snapshot ===');
 {
@@ -330,7 +336,7 @@ console.log('\n=== 5. Received income is not double-counted against live cash ==
     'the same paycheque is not added on top of live cash');
 }
 
-console.log('\n=== 6. Default Plan visually separates live cash from the payday snapshot ===');
+console.log('\n=== 6. The payday card prints the payday snapshot, never live cash ===');
 {
   const advice = recommend(basePlan(), PAYDAY);
   const html = composer.calendarWaterfallsHtml(
@@ -347,19 +353,8 @@ console.log('\n=== 6. Default Plan visually separates live cash from the payday 
         ],
       },
     }, advice.paydayAllocation);
-  const pickerStart = html.indexOf('data-calendar-period-picker');
-  const liveStart = html.indexOf('data-live-current-balance');
   const cardStart = html.indexOf('data-calendar-waterfall="this-pay-period"');
-  const liveBlock = liveStart >= 0 ? html.slice(liveStart, cardStart) : '';
   const card = cardStart >= 0 ? html.slice(cardStart) : '';
-  ok(liveStart >= 0 && pickerStart > liveStart && pickerStart < cardStart,
-    'live Current Balance prints first, then selector, then payday snapshot');
-  ok(liveStart >= 0 && cardStart > liveStart,
-    'live Current Balance is rendered before the payday snapshot card');
-  ok(/Current Balance/.test(liveBlock) && /as of September 4/.test(liveBlock)
-      && !liveBlock.includes(composer.money2(roundCent(OPENING + DALE)))
-      && !/awaiting bank update/.test(liveBlock),
-    'live glance does not print same-day cash plus planned Dale payroll');
   ok(!/data-operating-prompt="Current Balance"/.test(card)
       && !/data-operating-prompt="Current balance as of/.test(card)
       && !/data-operating-prompt="Opening balance"/.test(card)
@@ -382,18 +377,12 @@ console.log('\n=== 6. Default Plan visually separates live cash from the payday 
       && !/Current Balance/.test(nextHtml),
     'future period shows carry-forward Opening balance, not live Current Balance');
   const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
-  const liveFn = grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml');
   const incomeFn = grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
   ok(/period\.available/.test(incomeFn)
       && /Payday balance/i.test(incomeFn)
       && !/\.opening\s*\+/.test(incomeFn)
       && !/Assigned income/i.test(incomeFn),
     'plan.js renders Forecast available as Payday balance; it does not add opening + income');
-  ok(/view\.liveCurrentBalance|alloc\.liveCurrentBalance/.test(liveFn)
-      && !/Math\.max\(0,\s*b\)/.test(liveFn)
-      && !/\.opening\s*\+/.test(liveFn)
-      && !/Assigned income/i.test(liveFn),
-    'live glance reprints Forecast liveCurrentBalance and does not compose A + max(0, B)');
 }
 
 console.log('\n=== 7. Payday-day live refresh prefers the recorded snapshot ===');

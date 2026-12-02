@@ -34,7 +34,8 @@ function grab(src, re, label) {
 }
 
 const appSrc = read('public/app.js');
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+// The saved-close drawing (moved from plan.js, C1 S7) holds the Budget drawing functions grabbed below.
+const planSrc = read('public/stack-saved-close.js');
 
 const chip = vm.runInNewContext(
   [
@@ -312,14 +313,13 @@ console.log('\n=== 7. shared seam — boot reprints the helper; pages do not for
 {
   ok(/asof\.textContent = formatSiteAsOfChip\(d, PERIODS\)/.test(appSrc),
     'App.boot writes #asof from formatSiteAsOfChip');
-  const pageFiles = [
-    'public/plan.js',
-  ];
+  const pageFiles = require('./lib/page-scripts').pageScripts().map(script => script.file)
+    .filter(file => file !== 'public/app.js');
   const pageHits = pageFiles.filter(file => /spending history as at|formatSiteAsOfChip/.test(read(file)));
   ok(pageHits.length === 0,
     'page scripts do not patch freshness copy',
     pageHits.join(', ') || 'none');
-  ok(/App\.boot\(\{ periods: true/.test(require('./lib/plan-source').withBoot(read('public/plan.js'))),
+  ok(/App\.boot\(\{ periods: true/.test(read('public/stack-boot.js')),
     'Budget still loads periods into the shared chip');
 }
 

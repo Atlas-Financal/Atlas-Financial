@@ -9,7 +9,6 @@
  * it. B73 recorded the mutation: summing the day → the single largest outflow
  * left npm test green.
  */
-const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { sourceText } = require('./test-source-text');
@@ -28,7 +27,6 @@ const ok = (cond, label, detail = '') => {
 const clone = x => JSON.parse(JSON.stringify(x));
 const cents = n => Math.round(n * 100);
 const same = (a, b) => cents(a) === cents(b);
-const read = p => sourceText(fs.readFileSync(p, 'utf8'));
 
 /* A stream built so that EVERY excluded event sits on or before the winner's
  * date. If any exclusion failed to bite, that event would change the day or
@@ -185,13 +183,9 @@ ok(!live || live.date >= asOf,
   live ? `${live.label} on ${live.date} $${live.amount}` : 'none eligible');
 
 console.log('\n=== page is a renderer ===');
-const page = read('public/plan.js');
 const { pageScriptsMatching } = require('./lib/page-scripts');
-// Positive "the classic page reads Forecast.X" assertions stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md);
-// the "never" assertions read every page script, the Stack page included (test/lib/page-scripts.js).
+// The "never" assertions read every page script, the Stack page included (test/lib/page-scripts.js).
 const never = (...res) => pageScriptsMatching(...res);
-ok(/Forecast\.nextPaymentOut\(/.test(page),
-  'the Plan page reads the day total from Forecast.nextPaymentOut');
 ok(never(/nextCritical/).length === 0,
   'the page no longer builds nextCritical (no page script, classic or Stack)', never(/nextCritical/).join(', ') || 'none');
 ok(never(/nextOutDate/).length === 0,

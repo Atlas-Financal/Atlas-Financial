@@ -2,15 +2,13 @@
 // A card whose current pending is unknown has an unknown consumer exposure:
 // posted plus an unknown amount. Forecast publishes the consumer-debt total
 // as unknown on every mark (day zero included) and in every trajectory month,
-// and every reader says unavailable, never $0 and never posted + the retained
-// dated pending. The debt walk itself is unchanged.
+// never $0 and never posted + the retained dated pending. The debt walk itself is
+// unchanged. (The old Budget page's tile and scoreboard readers retired with that page.)
 //
 // Independent invented ledger: card posted 600, retained pending 40, limit
 // 1500; HELOC 5000 secured. Expected values are written by hand.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const root = process.env.ATLAS_TEST_APP_ROOT || path.join(__dirname, '..');
 const F = require(path.join(root, 'public/forecast'));
 
@@ -79,61 +77,5 @@ eq(unknownTraj.months.every(m => m.debt && m.debt.status === 'calculated' && m.d
 eq(unknownTraj.months.map(m => m.debt.secured), knownTraj.months.map(m => m.debt.secured),
   'unknown trajectory: secured debt is unchanged');
 
-// ── Real page readers. ──
-function page(file, data) {
-  const els = {};
-  const el = id => new Proxy({ id, innerHTML: '', style: {}, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } },
-  { get(t, k) { return k in t ? t[k] : () => null; } });
-  const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    getComputedStyle() { return { getPropertyValue() { return ''; } }; },
-    requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
-    ResizeObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} disconnect() {} },
-    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { return els[id] || (els[id] = el(id)); },
-      createElement() { return el('x'); }, createElementNS() { return el('x'); },
-      createTextNode() { return el('t'); }, documentElement: { dataset: {}, style: {} }, body: el('body') },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-  vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), ctx);
-  vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8') + (file === 'public/plan.js' ? '\n' + require('./lib/plan-source').bootSource() : ''), ctx);
-  return { ctx, els };
-}
-const served = fx => ({ meta: { asOf: START }, plan: fx.plan, debts: fx.debts, revolvingExtra: [] });
-for (const [label, fx, expectConsumer] of [['known', known, '$640'], ['unknown', unknown, 'unavailable']]) {
-  const { ctx, els } = page('public/plan.js', served(fx));
-  ctx.served = served(fx);
-  vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', ctx);
-  // The real Budget renderer; later DOM-only steps may stop on the stub after
-  // the snapshot tiles and the scoreboard are written.
-  try { vm.runInContext('renderPlan(served, null, null)', ctx); } catch (e) { /* DOM stub limit */ }
-  const tiles = (els['snapshot-tiles'] || {}).innerHTML || '';
-  const expectTile = fx === unknown ? 'Unknown' : expectConsumer;
-  eq((tiles.match(/Consumer debt<\/div><div class="val">([^<]*)/) || [])[1], expectTile,
-    label + ': Budget snapshot tile prints ' + expectTile);
-  const score = (els['score-table'] || {}).innerHTML || '';
-  const consumerRow = (score.match(/<td>Consumer card debt<\/td>([\s\S]*?)<\/tr>/) || [])[1] || '';
-  const cells = [...consumerRow.matchAll(/<td class="num[^"]*">([^<]*)<\/td>/g)].map(m => m[1]);
-  eq(cells.length, 4, label + ': scoreboard shows Today and Days 30/60/90');
-  if (fx === unknown) {
-    eq(cells, ['unavailable', 'unavailable', 'unavailable', 'unavailable'],
-      'unknown: scoreboard consumer debt is unavailable, never $0');
-    const cards = (els['score-cards'] || {}).innerHTML || '';
-    yes(!/Consumer card debt<\/span><span>\$/.test(cards) && /Consumer card debt<\/span><span>unavailable/.test(cards),
-      'unknown: stacked score cards say unavailable');
-  } else {
-    eq(cells[0], '$640', 'known: scoreboard Today consumer debt is $640');
-  }
-  ctx.today = (fx === unknown ? unknownProj : knownProj).marks[0];
-  const hero = vm.runInContext('currentOperatingConsumerDebtHeroTile({}, null, today)', ctx);
-  eq(hero.val, expectConsumer, label + ': consumer debt hero tile');
-  if (fx === unknown) {
-    const phase = vm.runInContext("PHASE_BODY['31-60']({ consumerMove: null, consumerDirection: null, consumer60: null, headroom60: 0 })", ctx);
-    yes(/unavailable/.test(phase) && !/moves \$0/.test(phase), 'unknown: phase copy says unavailable, never "moves $0"');
-  }
-}
-
-console.log('PASS a card with unknown pending makes consumer debt unknown in every Forecast publication, and readers say unavailable: '
+console.log('PASS a card with unknown pending makes consumer debt unknown in every Forecast publication: '
   + checks + ' independent checks');

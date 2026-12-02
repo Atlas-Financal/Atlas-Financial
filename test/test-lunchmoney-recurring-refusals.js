@@ -186,9 +186,11 @@ console.log('7. Replay memory reproduces the refusals: the replayed served data 
 }
 
 console.log('8. Nothing on the page or in the figures snapshot reads it');
-for (const file of ['public/plan.js', 'public/app.js', 'public/budget-surface.js', 'scripts/figures-snapshot.js']) {
-  const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  ok(!/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/.test(text), file + ' never reads the refusals');
+{
+  const hits = require('./lib/page-scripts').neverRaw(/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/);
+  ok(hits.length === 0, 'no page script reads the refusals', hits.join(', '));
+  const text = fs.readFileSync(path.join(__dirname, '..', 'scripts/figures-snapshot.js'), 'utf8');
+  ok(!/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/.test(text), 'scripts/figures-snapshot.js never reads the refusals');
 }
 
 console.log('9. One bad plan id fails only its own entry, never the whole block (lead follow-up to #1300)');

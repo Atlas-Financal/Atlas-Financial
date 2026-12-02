@@ -95,10 +95,13 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
-const render = period => { context.p = period; return vm.runInContext('historicalPeriodHtml(p)', context); };
+for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
+// The closed-period page: the three sections the previous page's completed-period view drew (Income, Bills, Household
+// budget), each from the saved-close drawing the Stack page uses.
+const render = period => { context.p = period;
+  return ['calendarIncomeHtml(p)', 'calendarPeriodBillsHtml(p)', 'calendarBudgetHtml(p)'].map(call => vm.runInContext(call, context)).join(' '); };
 const savedHtml = render(past), plainHtml = render(plain);
-ok(/data-historical-period/.test(savedHtml) && !/Not confirmed paid/.test(savedHtml) && !/data-unconfirmed-bills/.test(savedHtml),
+ok(savedHtml.length > 0 && !/Not confirmed paid/.test(savedHtml) && !/data-unconfirmed-bills/.test(savedHtml),
   'the closed-period page prints nothing for Not confirmed paid (Grok Bot: a saved close shows nothing for it)');
 ok(!/45\.00/.test(savedHtml), "today's $45.00 appears nowhere on the saved close's page");
 ok(!/Remaining bills to pay|Remaining bill reserve/.test(savedHtml), 'and does not fall back to a remainder line (the H5 bug)');

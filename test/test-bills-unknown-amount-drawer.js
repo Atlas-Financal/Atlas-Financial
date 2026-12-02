@@ -1,7 +1,7 @@
 'use strict';
 // A pay period with a bill of unknown amount shows its Bills drawer lines
 // instead of a bare "Unavailable." (Budget waterfall step wrapper in
-// public/plan.js: the Bills step passes discloseUnknown). Runs in the VM, so it
+// public/stack-saved-close.js: the Bills step passes discloseUnknown). Runs in the VM, so it
 // runs in CI where the browser suites do not. Invented data only
 // (test/fixtures/private-period-history-input.js; cycle Feb 1-14 2030).
 //
@@ -53,7 +53,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'stack-saved-close', 'stack-boot']) vm.runInContext(script(name), context);
 // The Budget waterfall (the real page path, with the step wrapper) for one period.
 const waterfall = (period, plan) => { context.p = period; context.pl = plan || null;
   return vm.runInContext('calendarWaterfallHtml(p,null,null,pl)', context); };
@@ -84,7 +84,7 @@ ok(!/Total bills this period/.test(currentText) && !/Not confirmed paid/.test(cu
 // U3 saved close, unknown bill.
 const savedClosed = views('2030-02-20', NEXT, [{ ...known, amount: 45 }, unknown], [record]).find(row => row.start === START && row.end === END);
 ok(savedClosed.capturedClose && savedClosed.lookback === true, 'U3 the period is a saved close');
-for (const [label, html] of [['waterfall', waterfall(savedClosed)], ['historical page', (context.p = savedClosed, vm.runInContext('historicalPeriodHtml(p)', context))]]) {
+for (const [label, html] of [['waterfall', waterfall(savedClosed)]]) {
   const t = text(billsStep(html));
   ok(!/Not confirmed paid/.test(html) && !/data-unconfirmed-bills/.test(html), 'U3 ' + label + ': a saved close prints no Not confirmed paid line');
   ok(!/Remaining bills to pay|Remaining bill reserve/.test(t), 'U3 ' + label + ': no remainder line');

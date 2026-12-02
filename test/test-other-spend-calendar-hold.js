@@ -57,7 +57,7 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = read('public/stack-saved-close.js');
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -176,23 +176,12 @@ console.log('\n=== 1. Allowlist / labels / glance membership ===');
 
 console.log('\n=== 2. Dale Budget → Household budget is the calendar waterfall ===');
 {
-  const planSrc = read('public/plan.js');
-  const surface = grab(planSrc, /function budgetPayPeriodContentHtml\([\s\S]*?\n\}/,
-    'budgetPayPeriodContentHtml');
+  const planSrc = read('public/stack-saved-close.js');
   const waterfall = grab(planSrc, /function calendarWaterfallHtml\([\s\S]*?\n\}/,
     'calendarWaterfallHtml');
-  ok(/look === 'this-period'/.test(surface)
-      && /calendarWaterfallsHtml\(/.test(surface)
-      && /question\('04', 'Household budget', householdBudgetHtml\(view\)\)/.test(surface)
-      && /defaultWaterfalls \|\| historical \|\| carryoverTrend \? ''/.test(surface),
-    'default this-period prints calendar waterfalls; glance householdBudgetHtml is the fallback ten-block only');
   ok(/q\('06', 'Household budget'/.test(waterfall)
       && /calendarBudgetHtml\(period/.test(waterfall),
     'Budget Household budget Q06 consumes calendarBudgetHtml(period.householdBudget)');
-  const polish = read('public/budget-polish.js');
-  ok(/question\('06'\)/.test(polish)
-      && /atlas-household-budget-card/.test(polish),
-    'Budget visual polish groups waterfall Q06 as the Household Budget card');
 }
 
 console.log('\n=== 3. Live JSON home is still plannedMonthly 800 with empty from ===');
@@ -290,9 +279,6 @@ console.log('\n=== 7. Page prints confirmation Other spending, not planned Other
       && !/<dt>Planned<\/dt>/.test(confirmBlock)
       && confirmBlock.includes(`>${composer.money2(GIFT)}<`),
     'confirmation Other spending still prints spent-only');
-  const surfaceSrc = read('public/plan.js');
-  ok(/calendarWaterfallsHtml\(/.test((/function budgetPayPeriodContentHtml\([\s\S]*?\n\}/.exec(surfaceSrc) || [''])[0]),
-    'Budget operating surface still consumes the calendar waterfall HTML');
 }
 
 console.log('\n=== 8. Live calendar waterfall omits Other spend Planned; planning 800 remains ===');

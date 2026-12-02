@@ -81,8 +81,8 @@ function closedView(source, mutate, periodHistory) {
   return { advice, packet, view, row: view.bills.find(r => r.id === BILL_ID && r.date === BILL_DATE) };
 }
 
-// The active Budget page scripts, loaded as test-budget-surface.js does,
-// to print the completed period's Bills section from the real view.
+// The saved-close drawing (public/stack-saved-close.js) and its start-up file, loaded as the page loads them,
+// to print the completed period's Income section from the real view.
 function page() {
   const root = path.join(__dirname, '..');
   const stub = () => ({ innerHTML: '', textContent: '', hidden: false, value: '',
@@ -101,8 +101,7 @@ function page() {
   context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
   vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js', 'stack-boot.js']) {
+  for (const f of [CHEQUING_SCRIPT, 'bill-detail.js', 'stack-boot.js', 'stack-saved-close.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'public', f), 'utf8'), context);
   }
   return {
@@ -110,20 +109,9 @@ function page() {
       context.__view = view;
       return vm.runInContext('calendarIncomeHtml(__view)', context);
     },
-    bills(view) {
-      context.__view = view;
-      return vm.runInContext(`budgetBillsSectionHtml(__view, { asOf: '${NEXT_START}' })`, context);
-    },
   };
 }
 const PAGE = page();
-const billRowHtml = html => (html.match(new RegExp('<button[^>]*data-budget-bill-open="' + BILL_ID + '"[\\s\\S]*?</button>')) || [''])[0];
-const bucketOf = html => {
-  const at = html.indexOf('data-budget-bill-open="' + BILL_ID + '"');
-  const head = html.slice(0, at);
-  const m = head.match(/data-budget-bill-bucket="([a-z]+)"(?![\s\S]*data-budget-bill-bucket=)/);
-  return m ? m[1] : null;
-};
 
 let passed = 0;
 const check = (name, fn) => { fn(); passed++; console.log('  PASS  ' + name); };
@@ -187,7 +175,6 @@ const assertClosedOnly = (name, { row, view, advice }) => {
   assert.equal(view.periodBillLoad, BILL, name + ': counted in its own period');
   assert.equal(view.totalBillsThisPeriod, BILL);
   assert.equal(view.paidBills, 0, name + ': nothing is disclosed as paid');
-  assert.match(billRowHtml(PAGE.bills(view)), />Not paid</);
   const current = advice.payPeriodViews.find(p => p.start === NEXT_START);
   assert.equal(current.bills.filter(r => r.id === BILL_ID && r.date === BILL_DATE).length, 0);
   assert.equal(current.periodBillLoad, 0, name + ': no later deduction');
@@ -247,7 +234,6 @@ check('a close that counted the bill keeps its saved total and has no current-pe
   const row = view.bills.find(r => r.id === BILL_ID && r.date === BILL_DATE);
   assert.equal(row.date, BILL_DATE, 'the saved date is exactly as saved');
   assert.equal(row.alsoCarriedToCurrent, undefined);
-  assert.doesNotMatch(billRowHtml(PAGE.bills(view)), /also carried to the current pay period/);
 });
 check('a close saved under the former carry rule retains its recorded total and settlement', () => {
   const { view } = closedView(input({ billTx: false }), unbacked,
@@ -256,9 +242,7 @@ check('a close saved under the former carry rule retains its recorded total and 
   assert.equal(view.totalBillsThisPeriod, 0);
   const row = view.bills.find(r => r.id === BILL_ID && r.date === BILL_DATE);
   assert.equal(row.status, 'carried');
-  assert.match(billRowHtml(PAGE.bills(view)), />Carried at close</);
   assert.equal(row.alsoCarriedToCurrent, undefined);
-  assert.doesNotMatch(PAGE.bills(view), /also carried to the current pay period/);
 });
 check("control: the owner's mark (an opening represented event) with no transaction keeps the closed copy Paid, counted once", () => {
   const { row, view, advice } = closedView(input({ billTx: false, representedEvents: [{ id: BILL_ID, date: BILL_DATE }] }));
@@ -307,7 +291,6 @@ console.log('\n=== Dale marked it Paid at the close; a ledger entry appears late
 // nowhere again; one the close already saw stays To confirm, as saved.
 // Hand-derived: 30 counted once, in the closed period, in every case.
 const marked = (extra = {}) => input({ billTx: false, representedEvents: [{ id: BILL_ID, date: BILL_DATE }], ...extra });
-const LEDGER_NOTE = /A ledger entry may be for this bill\. It's already marked paid, and no bank payment backs it\./;
 const PAID_SAVED = { status: 'PAID', settlement: 'represented', remaining: 0 };
 const onceOverall = (name, view, advice) => {
   const current = advice.payPeriodViews.find(p => p.start === NEXT_START);
@@ -326,10 +309,6 @@ check('entry after the close: the saved Paid stays Paid, counted once, and the r
   assert.equal(row.status, 'PAID', 'never overwritten');
   assert.equal(row.ledgerEntryUnbacked, true);
   onceOverall('after the close', view, advice);
-  const html = PAGE.bills(view);
-  assert.equal(bucketOf(html), 'paid');
-  assert.match(billRowHtml(html), />Paid</);
-  assert.match(billRowHtml(html), LEDGER_NOTE);
 });
 check('entry before the close: it saved To confirm, is reprinted To confirm, with no ledger note', () => {
   // At the close the rebuild already held the unbacked entry: what it saved.
@@ -342,32 +321,27 @@ check('entry before the close: it saved To confirm, is reprinted To confirm, wit
   assert.equal(row.status, 'planned', 'To confirm, as saved');
   assert.equal(row.ledgerEntryUnbacked, undefined);
   onceOverall('before the close', view, advice);
-  assert.doesNotMatch(PAGE.bills(view), LEDGER_NOTE);
 });
 check('control: a saved Paid with no later entry has no ledger note', () => {
   const { view, row } = closedView(marked(), null, savedClose(PAID_SAVED));
   assert.equal(row.status, 'PAID');
   assert.equal(row.ledgerEntryUnbacked, undefined);
-  assert.doesNotMatch(PAGE.bills(view), LEDGER_NOTE);
 });
 check('control: a later entry that a posted bank payment backs is no contest, so no ledger note', () => {
   const { view, row } = closedView(marked({ billTx: true }), null, savedClose(PAID_SAVED));
   assert.equal(row.status, 'PAID');
   assert.equal(row.ledgerEntryUnbacked, undefined);
-  assert.doesNotMatch(PAGE.bills(view), LEDGER_NOTE);
 });
 check('control: a close saved Paid on a bank payment (an amount on the row) gets no ledger note, so the note never says "no bank payment" about it', () => {
   const { view, row } = closedView(marked(), unbacked, savedClose({ ...PAID_SAVED, actual: BILL }));
   assert.equal(row.status, 'PAID');
   assert.equal(row.ledgerEntryUnbacked, undefined);
-  assert.doesNotMatch(PAGE.bills(view), LEDGER_NOTE);
 });
 check("no saved close (lead's ruling): the mark plus an unbacked entry stays To confirm, with no ledger note", () => {
   const { view, row } = closedView(marked(), unbacked);
   assert.equal(view.capturedClose, undefined, 'control: nothing saved');
   assert.equal(row.status, 'planned', 'To confirm: nothing proves the entry came after the close');
   assert.equal(row.ledgerEntryUnbacked, undefined);
-  assert.doesNotMatch(PAGE.bills(view), LEDGER_NOTE);
 });
 check('the ledger note is derived at reprint, never saved: a saved flag is dropped when no entry contests it', () => {
   const { row } = closedView(marked(), null, savedClose({ ...PAID_SAVED, ledgerEntryUnbacked: true }));
@@ -389,7 +363,6 @@ const notPaid = (name, mutate) => check(name, () => {
   assert.equal(row.settlement, 'unverified');
   assert.equal(row.settlementEvidence, 'not-established');
   assert.notEqual(view.budgetProgress.bills.actual.completeness, 'complete');
-  assert.match(billRowHtml(PAGE.bills(view)), />Not paid</);
   const current = advice.payPeriodViews.find(p => p.start === NEXT_START);
   assert.equal(view.periodBillLoad + current.periodBillLoad, BILL, name + ': counted once across both periods');
 });

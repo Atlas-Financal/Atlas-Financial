@@ -1,9 +1,8 @@
 'use strict';
-// Invented independently balanced ledger, not copied household cents.
+// Invented independently balanced ledger, not copied household cents. The old Budget page's Paid wording retired with that page.
 // Failing-first: advancing live refreshes must not drop qualified issuer proof.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const source = require('./fixtures/card-backfill-data');
@@ -53,26 +52,6 @@ function fixture(moved, firstAsOf) {
   return x;
 }
 
-function presentBill(row) {
-  const src = fs.readFileSync(require.resolve('../public/plan.js'), 'utf8');
-  const fn = /function budgetBillPresentation\(row\) \{[\s\S]*?\n\}/.exec(src)[0];
-  const ctx = {};
-  vm.createContext(ctx);
-  vm.runInContext(fn + '\nthis.out = budgetBillPresentation;', ctx);
-  return ctx.out(row);
-}
-
-function renderedBillHtml(row) {
-  const state = presentBill(row);
-  return {
-    desktop: `<article class="bill-glance is-${state.kind}" data-bill-status="${state.label}">`
-      + `<strong>${state.label}</strong></article>`,
-    mobile: `<button type="button" class="budget-bill-row is-${state.kind}">`
-      + `<span class="budget-bill-state">${state.label}</span></button>`,
-    state,
-  };
-}
-
 function inspect(data, asOf) {
   const advice = F.recommend(data.plan, asOf, {
     debts: data.debts,
@@ -106,12 +85,6 @@ function expectPaid(data, view, label) {
     [['triangle', '2026-10-07', '2026-10-05']], label + ' original identity retained');
   eq(view.state.payments.filter(row => row.scheduledDate === '2026-10-07')
     .map(row => row.issuerMinimumStatus), ['satisfied'], label + ' issuer state');
-  const rendered = renderedBillHtml(view.bill);
-  eq(rendered.state.label, 'Paid', label + ' presentation');
-  eq(/Not confirmed/.test(rendered.desktop + rendered.mobile), false,
-    label + ' desktop/mobile do not render Not confirmed');
-  eq(/Paid/.test(rendered.desktop) && /Paid/.test(rendered.mobile), true,
-    label + ' desktop/mobile render Paid');
   eq(view.bills.every(row => row.status === 'PAID'), true,
     label + ' every published bill row stays Paid');
 }

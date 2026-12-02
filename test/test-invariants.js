@@ -9,8 +9,7 @@
    Every check here exists because the contradiction it tests for was real. */
 
 const fs = require('fs');
-// Every page script, the Stack page included, for the "never" assertions; positive "the classic page reads X" assertions
-// stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
+// Every page script, the Stack page included, for the "never" assertions.
 const { neverRaw, neverCode } = require('./lib/page-scripts');
 const { FORECAST_SAVINGS_SCRIPT } = require('./lib/engine-scripts');
 const path = require('path');
@@ -408,25 +407,16 @@ for (const x of data.debts) {
 }
 
 console.log('\n=== the page does not contradict itself ===');
-// Three ways it did, all found by exact-head review of a84b7e9.
-const planJs2 = require('./lib/plan-source').withBoot(read('public/plan.js'));
-// The same source with comments removed, for the assertions that prove an
-// expression is GONE. A comment naming the defect it describes is the normal
-// way this repository records what moved and why — and a bare regex cannot tell
-// that record apart from the code it replaced, so it reports the page as still
-// doing the thing the comment says it stopped doing. The page carries no `//`
-// inside a string or template literal, which is what makes this safe.
-const planJs2Code = planJs2.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+// Three ways it did, all found by exact-head review of a84b7e9. The classic page's own wording and wiring assertions
+// retired with its script (C1 S7, docs/C1_TEST_DISPOSITIONS.md); the engine-side and "never" assertions stay.
 
 // 1. A funding source was chosen on `unusable` alone, so raising the buffer
 //    knob past a source's balance still credited the full amount as a
 //    debt-free transfer and declared the plan sound.
 // Finish-line audit finding 12: the page's recommend inputs come from the one
 // shared builder, which is where the ranked sources are handed over.
-ok(/Forecast\.budgetRecommendInputs\(d,/.test(planJs2Code)
-    && /fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(read('public/forecast-budget-inputs.js'))),
-  'the page hands the ranked sources to the engine rather than choosing one itself');
-ok(/advice\.funding/.test(planJs2), 'and reads the allocation back');
+ok(/fundingSources: plan\.funding && plan\.funding\.options/.test(sourceText(read('public/forecast-budget-inputs.js'))),
+  'the shared recommend-inputs builder hands the ranked sources to the engine');
 {
   const SRC = { scenario: 'expected', incomeOverrides: {}, disabled: [], extraDebtMonthly: 0,
     fundingSources: plan.funding.options, debts: data.debts, extraFacilities: data.revolvingExtra };
@@ -487,22 +477,6 @@ ok(/advice\.funding/.test(planJs2), 'and reads the allocation back');
     'and only what can actually be funded is injected',
     `${money(injected)} of ${money(huge.gap.amount)}`);
 }
-// These two asserted the page held its own `fundingShort` and
-// `needsCombination` expressions. Both moved: `Forecast.planStatus` decides the
-// unfundable verdict, `Forecast.nextMove` the unfundable outcome, and the
-// combination is `recommend`'s funding result. Re-pointed rather than deleted —
-// the demonstrated failure is the page having NO state for either, publishing
-// success copy over a gap nothing can fund. `fundingShort` in fact still matched
-// here, inside the comment recording that it moved, which is exactly the regex
-// this repository already knows cannot tell a record from the code it replaced.
-ok(/^  unfunded: \{/m.test(planJs2Code) && /^  unfunded: s =>/m.test(planJs2Code),
-  'the page words an unfundable gap, in both the band and the next move');
-ok(/^  combination: \{/m.test(planJs2Code) && /^  partial: s =>/m.test(planJs2Code),
-  'and a gap that takes more than one source, in both');
-// The funding cards judged sources against the day's payment while the band
-// judged them against the gap, so they disagreed on screen.
-ok(/const needed = fundingGap/.test(planJs2),
-  'the funding cards are judged against the gap, not the day\'s payment');
 ok(neverRaw(/const enough = o\.available >= dueThatDay/).length === 0,
   'the old dueThatDay verdict is gone');
 
@@ -512,19 +486,10 @@ ok(neverRaw(/No owner-built budget has been supplied/).length === 0,
   'the detailed budget no longer claims no owner budget exists');
 ok(neverRaw(/every figure here is a historical actual/).length === 0,
   'nor that every figure is a historical actual');
-ok(/ownerTargetCount/.test(planJs2),
-  'both budget explanations count the owner targets from the same result');
-
 // 3. Consumer debt appeared twice under one label, $247.18 apart, because the
 //    compact snapshot summed raw balances while the tile used the projection.
 ok(neverRaw(/const consumer = d\.debts\.filter\(x => !x\.secured\)/).length === 0,
   'the compact snapshot no longer re-sums raw balances for consumer debt');
-// #1727 item 1: consumerReading(today) reads the same day-zero mark the tile shows (its consumer, or the dated last
-// known reading Forecast publishes beside it); it re-sums nothing.
-ok(/const consumer = (?:today\.consumer|consumerReading\(today\));/.test(planJs2)
-  && /function consumerReading\(mark\) \{[\s\S]{0,200}mark\.consumer[\s\S]{0,120}mark\.consumerLastKnown/.test(planJs2),
-  'it reuses the projected day-zero figure the tile shows');
-
 // 4. Borrowing status was read from the single-source case, so a two-part
 //    allocation containing an $851.31 HELOC draw reported "creates no debt".
 //    The only thing that judgement still gated was whether to offer a facility
@@ -540,10 +505,8 @@ ok(neverCode(/fundingIsDraw/).length === 0,
 //    fully funded and the window stays below it. The condition it is gated on
 //    is now Forecast.planStatus's `unfunded` verdict rather than the page's own
 //    `fundingShort`, so the gate is asserted where it now lives.
-ok(/Forecast\.planPhases\(/.test(planJs2),
-  'the opening phase body comes from the engine, gated on whether the gap is fundable');
 ok(neverCode(/status\.id === 'unfunded'/).length === 0,
-  'and the page no longer re-reads the status verdict to pick that body');
+  'the page no longer re-reads the status verdict to pick the opening phase body');
 // 6. The HELOC interest charge is monthly. The renewal calculator that
 //    compounded it is retired, so only the plan's own record of the cadence
 //    remains to hold.
@@ -554,40 +517,18 @@ ok(neverCode(/status\.id === 'unfunded'/).length === 0,
     helocObl.frequency);
 }
 // A boolean cannot describe a mixed funding plan.
-ok(/fundingPlan\.parts\.map/.test(planJs2),
-  'the scoreboard renders the allocated parts rather than a single source');
 ok(neverRaw(/'the top-ranked source'/).length === 0,
-  'and no longer calls a two-part plan "the top-ranked source"');
+  'no page script calls a two-part plan "the top-ranked source"');
 ok(neverCode(/helocDrawn > 0/).length === 0,
-  'and the page no longer decides that');
+  'and no page script decides that');
 // The cap qualifier attached one simulation's condition to another's answer.
 // The separate full-coverage evaluation belongs to `Forecast.counterfactuals`
 // now; the page reads its result and composes no second scenario.
-ok(/ifCovered\.applies/.test(planJs2) && /ifCovered\.weekly/.test(planJs2),
-  'a partly-funded cap reports what full coverage would allow, separately');
 ok(neverCode(/available: Infinity/).length === 0,
-  'and no longer invents an infinite funding source to get it');
-// Written once. The same sentence on the tile and the headline meant fixing
-// one and leaving the other describing a different simulation.
-ok((planJs2.match(/once the \$\{money\(fundingGap\)\} gap is covered/g) || []).length === 1,
-  'the cap qualifier is composed in exactly one place',
-  `${(planJs2.match(/once the \$\{money\(fundingGap\)\} gap is covered/g) || []).length} occurrence(s)`);
-ok(/capQualifier/.test(planJs2) &&
-   (planJs2.match(/\$\{(?:escapeHtml\()?capQualifier\)?\}/g) || []).length >= 2,
-  'and both the tile and the headline read that one value');
-// The first action carries a fixed amount; claiming it restores the buffer is
-// only true when that amount actually reaches the current gap. This asserted
-// the page still held `actionCovers`, and that expression has moved into
-// `Forecast.nextMove`. Re-pointed rather than deleted: the demonstrated failure
-// it guarded — the outcome decided on feasibility rather than on the current
-// gap — is now guarded at its new home, where `test-nextmove.js` proves it on
-// the published plan at three buffers and breaks the comparison three ways to
-// show it is load-bearing. What is left here is that the page asks rather than
-// decides.
-ok(/Forecast\.nextMove\(/.test(planJs2),
-  'the Next move outcome comes from the engine, judged against the current gap');
+  'no page script invents an infinite funding source to get a full-coverage cap');
+// The first action carries a fixed amount; judging it against the current gap is Forecast.nextMove's (test-nextmove.js).
 ok(neverCode(/actionCovers/, /actionLeaves/).length === 0,
-  'and the page no longer compares the action amount with the gap, or subtracts them');
+  'and no page script compares the action amount with the gap, or subtracts them');
 // An override that breaches must be reported as a breach, whatever else is
 // true about the opening gap. The engine decides that now — the page reads the
 // verdict, and `test-status-band.js` proves the selection and its ordering by
@@ -598,27 +539,9 @@ ok(neverCode(/actionCovers/, /actionLeaves/).length === 0,
 // the household can set — which is where it used to be lost.
 ok(neverCode(/status\.id === 'overrideBreach'/).length === 0,
   'the next-move card no longer re-reads the status verdict to pick its own outcome');
-ok(/NEXT_MOVE\[move\.id\]\(move\)/.test(planJs2Code),
-  'it renders the one outcome the engine selected');
-// The note named categories that stopped being $0 when sinking funds were split.
-ok(/fullyDatedNames/.test(planJs2),
-  'the fully-dated categories are derived, not named in prose');
 ok(neverRaw(/Insurance and children's sports show \$0/).length === 0,
-  'and the stale sentence claiming sports shows $0 is gone');
-// The ledger has to add up on the page, not just in the engine.
-ok(/T\.injections > 0/.test(planJs2),
-  'gap funding appears as its own ledger row so the rows reconcile');
-ok(/T\.reserved > 0/.test(planJs2) && /anyReserved/.test(planJs2),
-  'reserved current-regime is its own ledger row and weekly column, not the Budget cap');
-ok(/Reserved current-regime/.test(planJs2) && /Budget \$\{money\(w\.variable\)\}/.test(planJs2)
-  && /Reserved \$\{money\(w\.reserved\)\}/.test(planJs2),
-  'the page labels Budget as the cap and Reserved as the undated drain');
-// And in the weekly table and the mobile cards, which had the same problem one
-// level down: week 1 opened at $79.84, its visible rows implied $1,695.58 and
-// it displayed $2,738.74.
-ok(/anyInjection/.test(planJs2), 'the weekly table gains a gap-funding column when there is one');
-ok(/w\.injections \? ` \+ \$\{money\(w\.injections\)\} funding`/.test(planJs2),
-  'and the mobile card includes it in the inflow line');
+  'no page script carries the stale sentence claiming sports shows $0');
+// The ledger has to add up from the columns the Forecast publishes. The classic weekly table that printed them is deleted.
 {
   const O = { scenario: 'expected', incomeOverrides: {}, disabled: [], extraDebtMonthly: 0,
     targetBuffer: 500, fundingSources: plan.funding.options };
@@ -649,8 +572,6 @@ ok(/w\.injections \? ` \+ \$\{money\(w\.injections\)\} funding`/.test(planJs2),
 // `test-status-band.js` proves it by reordering the engine's own branches and
 // requiring an unfundable gap under a breaching override to stop reading
 // `unfunded`. The sentence itself is still asserted, on the page's wording map.
-ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
-  'and says plainly that no spending figure fixes it');
 // The mission and the Next move must not instruct an unsafe override either.
 // The mission is decided in the engine now, so this is asserted on what it
 // returns rather than on the page's wording: a regex over plan.js could only
@@ -908,18 +829,10 @@ ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
   ok(neverRaw(/JSON\.stringify\(state\)/).length === 0,
   'the page never serialises its whole state — that would persist balances',
     'localStorage sits outside the authenticated financial-data gate');
-  // Finish-line audit finding 9 made this stricter: the knob controls are
-  // hidden, so the page persists and restores nothing at all. The behaviour
-  // (a stale or tampered key prints the clean page) is proved end to end in
-  // test-hidden-knobs-ignored.js; these pin the source contract.
-  const planCode2 = planJs2.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  // plan.js alone: other scripts store non-financial preferences on purpose (the settlement pending record in app.js,
-  // the view and theme choice in budget-blend.js), so this one cannot widen to every page script. The Stack page keeps
-  // exactly one non-financial preference (reorderable stacks, Dale 2026-11-24): the card order, a list of card names, in
-  // stack-shell.js under one key. The next assertions hold that and nothing more: no other Stack script touches storage,
-  // the shell touches only that key, and it writes only the slots' names (browser-stack-reorder.js reads the value back).
-  ok(!/localStorage\.setItem/.test(planCode2),
-  'nothing the page holds is written to localStorage — no knobs, no balances');
+  // The Stack page keeps exactly one non-financial preference (reorderable stacks, Dale 2026-11-24): the card order, a
+  // list of card names, in stack-shell.js under one key. The next assertions hold that and nothing more: no other Stack
+  // script touches storage, the shell touches only that key, and it writes only the slots' names
+  // (browser-stack-reorder.js reads the value back).
   const stackScripts = require('./lib/page-scripts').pageScripts().filter(s => /^public\/stack-/.test(s.file));
   const stackStorage = stackScripts.filter(s => /\b(localStorage|sessionStorage|indexedDB)\b/.test(s.source)).map(s => s.file);
   ok(stackStorage.every(f => f === 'public/stack-shell.js'), 'no Stack script but the shell touches browser storage', stackStorage.join(', ') || 'none');
@@ -935,9 +848,6 @@ ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
       && /const ids = slotsOf\(pile\)\.map\(node => node\.getAttribute\('data-stack-slot'\)\);\s*saveOrder\(ids\);/.test(shell),
     'the Stack shell reads and writes one key, the card order, and writes only the slots\' names', String(uses.length));
   }
-  ok(!/localStorage\.getItem/.test(planCode2) && /localStorage\.removeItem\(KNOB_KEY\)/.test(planCode2),
-    'and nothing is restored from it (the old knob key is cleared), so a stale or tampered '
-    + 'payload cannot supply its own knobs or balances for the plan to be built on');
 
   const forecastSrc = sourceText(readForecastSource());
   ok(/function debtPriority\(/.test(forecastSrc) && /sort\(\(a, b\) => b\.rate - a\.rate\)/.test(forecastSrc),
@@ -950,15 +860,6 @@ ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
     'and Forecast selects the highest-rate eligible debt',
     `${eligible[0].id} at ${eligible[0].rate}%`);
 }
-// This matched the page's own ternary selecting the override sentence. The
-// selection is `Forecast.nextMove`'s now, so what is asserted is that the
-// wording still exists and still names the setting and where it takes the
-// balance — the sentence, not the choice to use it.
-ok(/^  overrideBreach: s =>[\s\S]*?\$\{money\(s\.dueOnGapDay\)\}[\s\S]*?\$\{money\(s\.weekly\)\}\/week setting[\s\S]*?\$\{money\(s\.low\)\}/m
-  .test(planJs2Code),
-'and the Next move outcome says what the override actually does');
-ok(/still to find before/.test(planJs2),
-  'and says what is left when the action alone is not enough');
 
 console.log('\n=== provenance claims are supported ===');
 const nd = plan.nextDollar;
@@ -1418,9 +1319,6 @@ ok(advice.sim.daily[0] !== undefined
   'the forecast opens from the cash register, not a typed-in number',
   money(F.startingCashAmount(plan)));
 // The page must not be able to show a different weekly figure from the engine.
-const planJs = require('./lib/plan-source').withBoot(read('public/plan.js'));
-ok(/Forecast\.recommend\(/.test(planJs),
-  'the Plan page calls the single recommendation authority');
 ok(neverRaw(/recommendWeekly\(/).length === 0,
   'and does not solve the budget a second time by itself');
 ok(neverRaw(/postGapWeekly|shifted\.startingCash/).length === 0,
@@ -1480,14 +1378,21 @@ ok((periods.monthly || []).length > 0, 'and a monthly series', `${periods.monthl
 
 // Every data.json key must be read by some page, or it is dead weight that
 // will drift out of date unnoticed.
-const allScripts = ['app.js', 'forecast.js', 'forecast-budget-inputs.js', 'forecast-recommend.js', FORECAST_SAVINGS_SCRIPT, 'plan.js']
-  .map(file => read('public/' + file)).join('\n');
+// The readers are the engine files below and every script the page loads (the Stack page included); the classic page's
+// script, a reader before C1 S7, is deleted. A `stackSummary.<field>` path is a name for a published Forecast field, not
+// a read of a data.json key, so it is taken out of the scan.
+const allScripts = ['forecast.js', 'forecast-budget-inputs.js', 'forecast-recommend.js', FORECAST_SAVINGS_SCRIPT]
+  .map(file => read('public/' + file))
+  .concat(require('./lib/page-scripts').pageScripts().map(s => s.source.replace(/stackSummary(?:\.\w+)+/g, '')))
+  .join('\n');
 // The Deep Dive and Records pages were removed under #822. They were the only
 // readers of the keys below. The keys stay in data.json until the owner
 // decides what happens to them (BACKLOG, "data.json keys with no reader");
 // the list is exact, so a new orphan, or one of these gaining a reader or
 // leaving data.json, still fails here.
 const RETAINED_WITHOUT_READER = ['upcomingNote', 'debtsNote', 'utilisationNote', 'assetsNote', 'netWorth',
+  // Its only page reader was the classic page's compact snapshot, deleted at C1 S7. Scripts under scripts/ still read it.
+  'helocHistory',
   'helocSummary', 'helocUse', 'helocUseNote', 'helocChains', 'cashflow', 'cashflowNote', 'incomeWarning',
   'incomeNote',
   // Its only reader (Forecast.deepDive's Cash Back Visa cycle fit) was retired in #822 slice 10.

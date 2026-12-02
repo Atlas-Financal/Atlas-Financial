@@ -35,7 +35,7 @@ function world(patch) {
 }
 
 // The page's own inputs: Forecast.budgetRecommendInputs over the served
-// document, as public/plan.js calls it.
+// document, as the Stack page calls it.
 function views(w) {
   const { data, error } = H.dataOf(w);
   assert.equal(error, null, 'the live overlay is applied');

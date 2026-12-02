@@ -25,7 +25,6 @@ const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const clone = x => JSON.parse(JSON.stringify(x));
 const ids = result => (result.parts || []).map(p => p.id).join(' → ');
 const part = (result, id) => (result.parts || []).find(p => p.id === id) || null;
-const read = p => sourceText(fs.readFileSync(p, 'utf8'));
 
 const AS_OF = '2026-03-01';
 const PAYDAY = '2026-03-06';
@@ -213,13 +212,11 @@ ok(!/\$600/.test(JSON.stringify(liveRec.nearBoundary)),
   '$600/week is not encoded as payday or surplus policy');
 
 console.log('\n=== G. pages do not recompute the boundary; mutation drops the exposure ===');
-const planSrc = read('public/plan.js');
-const { pageScriptsMatching } = require('./lib/page-scripts');
-// Positive "the classic page reads Forecast.X" assertions stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md);
-// the "never" assertions read every page script, the Stack page included (test/lib/page-scripts.js).
+const { pageScripts, pageScriptsMatching } = require('./lib/page-scripts');
+// The "never" assertions read every page script, the Stack page included (test/lib/page-scripts.js).
 const never = (...res) => pageScriptsMatching(...res);
 ok(never(/nearBoundaryObligations/).length === 0,
-  'the page does not compute the boundary list itself (no page script, classic or Stack)', never(/nearBoundaryObligations/).join(', ') || 'none');
+  'the page does not compute the boundary list itself (no page script)', never(/nearBoundaryObligations/).join(', ') || 'none');
 
 const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
@@ -241,7 +238,7 @@ ok(mutant && broken && broken.weekly === rec.weekly
   && broken.nearBoundary.items.length === 0,
   'dropping the attachment leaves weekly/ending unchanged and hides the obligation');
 console.log('\n=== H. no $600/week, no second horizon, no live write ===');
-const src = FORECAST_SRC + planSrc;
+const src = FORECAST_SRC + pageScripts().map(s => s.source).join('\n');
 ok(!/600\s*\/\s*week/.test(src) && !/weekly:\s*600/.test(src),
   'this slice does not encode $600/week');
 ok(!/windowDays:\s*14/.test(FORECAST_SRC)

@@ -4,9 +4,9 @@
  *
  * A "no page script does X" guard passes when the scan finds nothing, so the scan has to be
  * shown to find things. It is pinned: the exact list of scripts it reads is written out below,
- * so dropping plan.js, a Stack script or any other page script, or adding one without
- * deciding whether it is a page or the engine, fails here. When a script is removed on
- * purpose (C1 S7 removes plan.js and the classic scripts), this list changes in the same PR.
+ * so dropping a Stack script or any other page script, or adding one without deciding
+ * whether it is a page or the engine, fails here. When a script is added or removed on
+ * purpose, this list changes in the same PR (C1 S7 removed the previous page's scripts).
  */
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -17,10 +17,8 @@ let checks = 0;
 const ok = (cond, label) => { assert.ok(cond, label); checks++; console.log('  PASS  ' + label); };
 
 const PAGE_SCRIPTS = [
-  'app.js', 'aurora.js', 'balance-history.js', 'bill-detail.js', 'budget-blend.js', 'budget-card-movements.js',
-  'budget-polish.js', 'budget-river.js', 'budget-sheet-motion.js', 'budget-surface.js', 'client-timing.js', 'display-name.js',
-  'household-view.js', 'plan.js', 'savings-inventory.js', 'stack-boot.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
-  'stack-shell.js', 'stack-waterfall.js',
+  'app.js', 'bill-detail.js', 'client-timing.js', 'display-name.js', 'stack-boot.js', 'stack-cards.js', 'stack-credit.js',
+  'stack-saved-close.js', 'stack-sheet.js', 'stack-shell.js', 'stack-waterfall.js',
 ].map(name => 'public/' + name);
 
 const files = pageScripts().map(s => s.file);
@@ -53,13 +51,13 @@ function withPublic(mutate, run) {
 }
 const throwsOn = (mutate, re) => { try { withPublic(mutate, lib => lib.pageScripts()); return false; } catch (e) { return re.test(e.message); } };
 const edit = (root, fn) => { const p = path.join(root, 'public', 'index.html'); fs.writeFileSync(p, fn(fs.readFileSync(p, 'utf8'))); };
-ok(throwsOn(root => edit(root, h => h.replace('<script src="/plan.js"></script>', '')), /index\.html does not load/),
-  'a public script index.html no longer loads fails the scan (plan.js dropped from the page)');
+ok(throwsOn(root => edit(root, h => h.replace('<script src="/stack-credit.js"></script>', '')), /index\.html does not load/),
+  'a public script index.html no longer loads fails the scan (stack-credit.js dropped from the page)');
 ok(throwsOn(root => fs.writeFileSync(path.join(root, 'public', 'extra-page.js'), '// x\n'), /index\.html does not load/),
   'a new public script no guard would scan fails the scan');
-ok(throwsOn(root => edit(root, h => h.replace('<script src="/plan.js"></script>', '<script src="/plan.js?v=2"></script>')), /cannot read as a plain/),
+ok(throwsOn(root => edit(root, h => h.replace('<script src="/stack-credit.js"></script>', '<script src="/stack-credit.js?v=2"></script>')), /cannot read as a plain/),
   'a script tag the scan cannot read as a plain /name.js source fails (query string)');
-ok(throwsOn(root => edit(root, h => h.replace('<script src="/plan.js"></script>', '<script>var x = 1;</script>')), /cannot read as a plain/),
+ok(throwsOn(root => edit(root, h => h.replace('<script src="/stack-credit.js"></script>', '<script>var x = 1;</script>')), /cannot read as a plain/),
   'an inline script fails the scan');
 ok(throwsOn(root => edit(root, h => h.replace('<script src="/forecast.js"></script>', '')), /ENGINE names forecast\.js/),
   'an ENGINE entry index.html does not load fails the scan');

@@ -52,23 +52,15 @@ const earlyNote = overlay(early).operatingPlanNote || '';
 ok(/^Early deposit to confirm: /.test(earlyNote) && /counts once, as money in/.test(earlyNote) && /scheduled occurrence on 2026-08-21 is unresolved/.test(earlyNote)
     && /ledger links that receipt to its occurrence or Dale approves a mark/.test(earlyNote),
   'early deposit: the note names it (Early deposit to confirm), the occurrence date, that it counts once as money in, and that only a ledger link or an approved mark resolves it', earlyNote.slice(0, 200));
-// Never blank: the page prints that note where the plan is withheld.
+// Never blank: Forecast publishes that note on the period where the plan is withheld (the previous Budget page printed it
+// from there; that page was removed, C1 S7).
 {
-  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
   const F = require('../public/forecast');
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
-  context.overlay = overlay(early);
-  const html = vm.runInContext('currentOperatingUnavailableHtml(null, overlay)', context);
-  ok(typeof html === 'string' && html.length > 0 && html.includes('Early deposit to confirm') && html.includes('2026-08-21'),
-    'early deposit: the withheld surface prints the reason and the occurrence date, never blank', String(html).slice(0, 160));
+  const advice = F.recommend(early.plan, early.meta.asOf, F.budgetRecommendInputs(early));
+  const current = advice.payPeriodViews.find(p => p.timelineRole === 'current');
+  const note = String((current && current.operatingPlanNote) || '');
+  ok(note.includes('Early deposit to confirm') && note.includes('2026-08-21'),
+    'early deposit: the withheld period publishes the reason and the occurrence date, never blank', note.slice(0, 160));
 }
 ok(!represented(early).some(id => id.startsWith('benefit@')), 'early deposit: it is not attached to the future occurrence');
 

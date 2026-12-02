@@ -5,32 +5,21 @@
 // Groceries while the Ledger simulator counted it once. The observer's own resolved pair now crosses the boundary as
 // the posted row's local id on the held row (supersededByPostedId): no bank text, no new matching.
 //
-// Through the real server and the real Budget page scripts, invented data only. Controls: a lone pending row, a
+// Through the real server and the real Stack page scripts, invented data only. Controls: a lone pending row, a
 // posting of a different amount, a second equal pending authorization (doubt pairs nothing), and an equal posting
 // under another description. Mutant: the same served packet with the carried pair dropped counts the purchase twice.
 // No provider write, credential or household file.
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const threads = require('node:worker_threads');
 
-const ROOT = path.join(__dirname, '..');
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
-const text = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-
-function pageText(data) {
-  const { capturePages } = require('../scripts/figures-page-capture');
-  const { runs: [page] } = capturePages(data, { asOf: data.meta.asOf, periods: {} }, ROOT, { instrument: false, recordHtml: true });
-  assert.deepEqual(page.loadErrors, [], 'the Budget page scripts load');
-  const state = page.states.at(-1);
-  assert.equal(state.error, null, 'the Budget page renders');
-  return text(Object.values(state.html).join(' '));
-}
-// The Groceries category's Spent figure as the served Budget page prints it, in cents.
-function groceriesSpent(shown) {
-  const m = shown.match(/Groceries Planned \$[\d,.]+ Spent Spent \$([\d,]+\.\d\d)/);
-  assert.ok(m, 'the Groceries row prints its Spent figure');
-  return Math.round(Number(m[1].replace(/,/g, '')) * 100);
+// The Groceries category's Spent figure in the selected pay period of the served Stack page, in cents.
+async function groceriesSpent(data) {
+  const { loadRefundPeriod } = require('./lib/stack-refund-period');
+  const groceries = (await loadRefundPeriod(data)).category('groceries');
+  assert.ok(groceries && Number.isFinite(groceries.spent), 'the Groceries row publishes its Spent figure');
+  return Math.round(groceries.spent * 100);
 }
 
 const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001, date, amount, currency: 'cad',
@@ -57,7 +46,7 @@ const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001,
       const data = await Refresh.serve(Fixture.canonical(), Helpers.environment(mock.base), { forceRefresh: true });
       await Promise.all(exits);
       const cardRows = data.liveOverlay.currentPeriodActuals.transactions.filter(tx => tx.accountRole === 'revolving-credit');
-      return { data, cardRows, spent: groceriesSpent(pageText(data)) };
+      return { data, cardRows, spent: await groceriesSpent(data) };
     } finally { await Promise.all(exits).catch(() => {}); await mock.close(); }
   }
   try {
@@ -80,10 +69,10 @@ const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001,
     {
       const mutant = structuredClone(pair.data);
       for (const tx of mutant.liveOverlay.currentPeriodActuals.transactions) delete tx.supersededByPostedId;
-      check(groceriesSpent(pageText(mutant)) === base + 8220, 'dropping the pair reference double-counts (+82.20): the regression test fails');
+      check(await groceriesSpent(mutant) === base + 8220, 'dropping the pair reference double-counts (+82.20): the regression test fails');
       const forged = structuredClone(pair.data);
       forged.liveOverlay.currentPeriodActuals.transactions.find(tx => tx.pending).supersededByPostedId = 'tx-does-not-exist';
-      check(groceriesSpent(pageText(forged)) === base + 8220, 'a reference to a row that is not an equal posted candidate pairs nothing');
+      check(await groceriesSpent(forged) === base + 8220, 'a reference to a row that is not an equal posted candidate pairs nothing');
     }
 
     console.log('4. Controls: nothing else pairs');
@@ -100,41 +89,41 @@ const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001,
       'an equal posting under another bank description is a distinct purchase: both count');
 
     console.log('5. A carried pointer is honoured only when the packet agrees with it (fail closed: the held row stays counted)');
-    const render = (source, mutate) => {
+    const render = async (source, mutate) => {
       const data = structuredClone(source);
       const rows = data.liveOverlay.currentPeriodActuals.transactions;
       const cards = rows.filter(tx => tx.accountRole === 'revolving-credit');
       const h = cards.find(tx => tx.pending), q = cards.find(tx => !tx.pending);
       const extra = mutate(h, q, rows) || 0;
-      return groceriesSpent(pageText(data)) - base - extra;
+      return await groceriesSpent(data) - base - extra;
     };
     // The reported repro: two different purchases (different bank descriptions); only the held row's pointer is set.
-    check(render(other.data, (h, q) => { h.supersededByPostedId = q.id; }) === 8220,
+    check(await render(other.data, (h, q) => { h.supersededByPostedId = q.id; }) === 8220,
       '5a. A pointer to an equal posting under another description (no back pointer) drops nothing: both count (+82.20)');
-    check(render(other.data, (h, q) => { h.supersededByPostedId = q.id; q.supersedesPendingId = 'tx-elsewhere'; }) === 8220,
+    check(await render(other.data, (h, q) => { h.supersededByPostedId = q.id; q.supersedesPendingId = 'tx-elsewhere'; }) === 8220,
       '5b. A back pointer to a different held row does not agree: both count');
-    check(render(pair.data, (h, q) => { delete q.supersedesPendingId; }) === 8220,
+    check(await render(pair.data, (h, q) => { delete q.supersedesPendingId; }) === 8220,
       '5c. The pointer without its back pointer pairs nothing');
-    check(render(pair.data, (h, q) => { delete h.supersededByPostedId; }) === 8220,
+    check(await render(pair.data, (h, q) => { delete h.supersededByPostedId; }) === 8220,
       '5d. The back pointer without the pointer pairs nothing');
-    check(render(pair.data, (h, q) => { h.supersededByPostedId = [q.id, 'tx-other']; }) === 8220,
+    check(await render(pair.data, (h, q) => { h.supersededByPostedId = [q.id, 'tx-other']; }) === 8220,
       '5e. One held row naming two candidates (not one id) pairs nothing');
-    check(render(pair.data, (h, q) => { q.account = q.atlasAccountId = 'othercard'; }) === 8220,
+    check(await render(pair.data, (h, q) => { q.account = q.atlasAccountId = 'othercard'; }) === 8220,
       '5f. Same description evidence but another account: both count');
-    check(render(pair.data, (h, q) => { q.amount = 41.2; }) === 8230,
+    check(await render(pair.data, (h, q) => { q.amount = 41.2; }) === 8230,
       '5g. An unequal amount: both count (41.10 + 41.20)');
-    check(render(pair.data, (h, q) => { h.date = '2026-08-14'; }) === 8220,
+    check(await render(pair.data, (h, q) => { h.date = '2026-08-14'; }) === 8220,
       '5h. An equal amount posted more than 3 days after the hold: both count');
-    check(render(pair.data, (h, q) => { q.pending = true; q.savingsPostingEvidence = 'pending'; }) === 8220,
+    check(await render(pair.data, (h, q) => { q.pending = true; q.savingsPostingEvidence = 'pending'; }) === 8220,
       '5i. A pointer to a row that is itself still pending pairs nothing');
-    check(render(pair.data, (h, q) => { h.supersededByPostedId = 'tx-does-not-exist'; }) === 8220,
+    check(await render(pair.data, (h, q) => { h.supersededByPostedId = 'tx-does-not-exist'; }) === 8220,
       '5j. A pointer to a row that is not in the packet pairs nothing');
     // One posted row may supersede only one held row: a second hold naming the same posted row puts both in doubt.
-    check(render(pair.data, (h, q, rows) => { rows.push({ ...structuredClone(h), id: 'tx-second-hold', coverageRef: 'pc-second' }); }) === 12330,
+    check(await render(pair.data, (h, q, rows) => { rows.push({ ...structuredClone(h), id: 'tx-second-hold', coverageRef: 'pc-second' }); }) === 12330,
       '5k. Two held rows naming one posted row: neither pairs, all three count (+123.30)');
-    check(render(other.data, (h, q) => { h.supersededByPostedId = q.id; q.supersedesPendingId = h.id; }) === 8220,
+    check(await render(other.data, (h, q) => { h.supersededByPostedId = q.id; q.supersedesPendingId = h.id; }) === 8220,
       '5m. Both pointers set on two purchases whose held row still shows its own, different description: that description decides, both count');
-    check(render(pair.data, () => 0) === 4110, '5l. Control: the untouched pair still counts once');
+    check(await render(pair.data, () => 0) === 4110, '5l. Control: the untouched pair still counts once');
 
     const empty = await serve([]);
     check(!empty.cardRows.some(tx => Object.hasOwn(tx, 'supersededByPostedId')), 'a day with no card rows serves no new field');

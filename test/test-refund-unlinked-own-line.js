@@ -12,14 +12,12 @@
  *
  * Path: invented raw Lunch Money payload -> scripts/live-plan.js (acceptance
  * harness) -> packet -> selected Stack period and category sheet.
- * The classic standalone-total line stays covered pending the C1 OPEN item.
+ * The old page's printed standalone line (C1 OPEN item) went with that page; the Stack page prints no such line, so
+ * the published standalone total, count and members are asserted here on Forecast's own figure.
  * Every expected value is hand-written. Invented numbers only.
  *
  * `node test/test-refund-unlinked-own-line.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadRefundPeriod, assertRefundCategory } = require('./lib/stack-refund-period');
@@ -27,17 +25,6 @@ const H = require('./acceptance/harness.js');
 
 const ok = (condition, label, detail = '') => assert.ok(condition, label + (detail ? ' — ' + detail : ''));
 const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
-
-const read = rel => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
-const grab = (src, re, name) => { const m = src.match(re); if (!m) throw new Error('printer ' + name + ' not found'); return m[0]; };
-const appSrc = read('public/app.js'), planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-const printer = vm.runInNewContext([
-  grab(appSrc, /^const money2 = .*$/m, 'money2'),
-  grab(planSrc, /^const budgetBrowseKnown = .*$/m, 'budgetBrowseKnown'),
-  grab(planSrc, /^function budgetBrowseMoney\([\s\S]*?\n\}$/m, 'budgetBrowseMoney'),
-  grab(planSrc, /^ {2}function budgetUnlinkedRefundsBrowseHtml\([\s\S]*?\n {2}\}$/m, 'budgetUnlinkedRefundsBrowseHtml'),
-].join('\n') + '\n({ budgetUnlinkedRefundsBrowseHtml });', {});
-const text = html => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 
 const payroll = () => H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' });
 async function run(txs) {
@@ -65,8 +52,6 @@ test('A standalone refund never nets; it is listed on its own', async () => {
   const u = s.period.unlinkedRefunds;
   ok(u && near(u.total, 25) && u.trust === 'calculated' && u.recon.length === 1 && u.recon[0].amount === -25
     && u.recon[0].includeReason === 'refund-unlinked', 'Forecast lists it once as refund-unlinked, total 25', JSON.stringify(u && { t: u.total, n: u.recon.length }));
-  const line = text(printer.budgetUnlinkedRefundsBrowseHtml(s.period));
-  ok(line === 'Refunds not linked $25.00 1 refund · Review in Lunch Money', 'the Budget prints one line', line);
 });
 
 test('A ledger-linked refund (Lunch Money group parent) nets as before', async () => {
@@ -77,7 +62,6 @@ test('A ledger-linked refund (Lunch Money group parent) nets as before', async (
     spent: 35, headline: '$35', transactions: [['', '−$25'], ['Invented diner', '$60']],
   });
   ok(!s.period.unlinkedRefunds, 'nothing is listed as unlinked');
-  ok(printer.budgetUnlinkedRefundsBrowseHtml(s.period) === '', 'and no line prints');
 
   const cents = await run([buy(60.49), refund(25.19, 'Restaurants', { is_group_parent: true })]);
   assertRefundCategory(cents, 'restaurants', {
@@ -125,8 +109,6 @@ test('Two unlinked refunds add up; the figures move only by the un-netted refund
   ok(near(s.category('restaurants').spent, 60) && near(s.category('groceries').spent, 40), 'each category keeps its full purchase');
   assert.deepEqual(Array.from(s.period.unlinkedRefunds.recon, row => row.amount).sort((a, b) => a - b),
     [-25, -7], 'the separate total contains both refunds once');
-  ok(text(printer.budgetUnlinkedRefundsBrowseHtml(s.period)) === 'Refunds not linked $32.00 2 refunds · Review in Lunch Money',
-    'the line counts both');
   const linked = await run([buy(60), buy(40, 'Groceries'), refund(25, 'Restaurants', { is_group_parent: true }),
     refund(7, 'Groceries', { is_group_parent: true })]);
   assertRefundCategory(linked, 'restaurants', {

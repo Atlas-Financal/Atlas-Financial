@@ -34,7 +34,7 @@ function failedDoc(canonicalAsOf) {
   if (canonicalAsOf) w.dataPatch = data => { data.meta.asOf = canonicalAsOf; };
   return H.dataOf(w).data;
 }
-// The page's own Forecast call shape (public/plan.js renderPlan).
+// The Forecast call shape the retired classic page used for the savings figure, kept as the fixture's own helper.
 function savingsOf(doc) {
   const o = doc.liveOverlay;
   const advice = Forecast.recommend(doc.plan, doc.meta.asOf, {

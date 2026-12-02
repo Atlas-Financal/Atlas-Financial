@@ -3,11 +3,12 @@
 // 2026-11-08: "Yes, fix both"). Forecast's savings lenses ('today' and
 // 'payday') used to relabel a calculated backing requirement as 'confirmed',
 // so a calculated figure reached the page as owner-confirmed. The published
-// lens confidence is now the backing item's trust, verbatim, and the real
-// Budget renderer prints that cost without a trust label.
+// lens confidence is now the backing item's trust, verbatim. (The previous
+// page's payday and today panels, which printed that cost without a trust
+// label, were removed with that page, C1 S7.)
 // Ledger and amounts are the invented savings-future-closing fixture.
 const test = require('node:test'), assert = require('node:assert/strict');
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const path = require('node:path');
 const root = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
 const F = require(path.join(root, 'public/forecast'));
 const input = require('./fixtures/savings-future-closing-data');
@@ -20,21 +21,6 @@ function advice(mutate) {
     date: '2026-10-09', amount: 400, confidence: 'confirmed' });
   if (mutate) mutate(x);
   return { x, a: F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [] }) };
-}
-
-function budget() {
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
-    if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
-    vm.runInContext(fs.readFileSync(path.join(root, 'public', script + '.js'), 'utf8'), ctx);
-  }
-  vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', ctx);
-  return ctx;
 }
 
 // Every lens row Forecast publishes, on the sealed packet and on each period
@@ -85,30 +71,4 @@ test('no savings-lens path emits "confirmed"; every lens row carries its backing
     if (label === 'estimated source')
       assert.ok(rows.some(row => row.item.confidence === 'estimated'), 'estimated source stays estimated in the lens');
   }
-});
-
-test('the Budget renderer prints the published lens cost without its trust label', () => {
-  const { x, a } = advice();
-  const ctx = budget();
-  ctx.src = { plan: x.plan, debts: [], asOf: x.asOf, advice: a, liveOverlay: null, weekly: 0, weeklyOverride: 0, planPayPeriodId: null };
-  const html = vm.runInContext('budgetUpcomingFundingHtml(src)', ctx);
-  const money = n => '$' + n.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  let checked = 0;
-  for (const key of ['today', 'payday']) {
-    const tail = html.split(`data-budget-funding-panel="${key}"`)[1];
-    assert.ok(tail, `${key} panel renders`);
-    const panel = key === 'today' ? tail.split('data-budget-funding-panel="payday"')[0] : tail.split('<aside')[0];
-    const lens = a.savingsFunding.lenses.find(row => row.key === key);
-    for (const item of lens.items.filter(row => row.confidence === 'calculated')) {
-      const row = panel.split(`data-budget-funding-cost="${item.id}"`)[1];
-      assert.ok(row, `${key}: ${item.id} renders`);
-      const head = row.split('</div>')[0];
-      assert.ok(head.includes(`<b>${money(item.cost)}</b>`),
-        `${key}: ${item.id} prints its cost without a qualifier (${head})`);
-      assert.ok(!/budget-v3-unknown|budget-v3-est/.test(head), `${key}: ${item.id} cost is neither hidden nor marked estimated`);
-      assert.ok(!/confirmed/i.test(head), `${key}: ${item.id} cost is not presented as confirmed`);
-      checked++;
-    }
-  }
-  assert.ok(checked >= 2, `calculated lens costs were actually rendered and checked (${checked})`);
 });

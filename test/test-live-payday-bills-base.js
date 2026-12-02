@@ -55,32 +55,6 @@ const add = (a, b) => fromCents(cents(a) + cents(b));
 const clone = x => JSON.parse(JSON.stringify(x));
 const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ liveCurrentBalanceHtml, money2 });`,
-    { Forecast }
-  );
-}
-
 function cashRow(data, id) {
   const rows = (data.plan && data.plan.startingCash && data.plan.startingCash.breakdown) || [];
   return rows.find(row => row && row.id === id) || null;
@@ -289,7 +263,6 @@ function handWalk(transactions) {
   return balance;
 }
 
-const composer = loadComposer();
 const midnight = '2026-09-25T07:00:01.000Z';
 
 console.log('=== 0. Fixture arithmetic is independent of Forecast ===');
@@ -347,13 +320,6 @@ console.log('\n=== a. Payday midnight, deposit not yet posted ===');
     'the publication is the planned Dale payday result');
   ok(!near(pub.alloc, doubled) && near(pub.publication.prePaydayBills, walkedBase),
     'planned payroll is added once, to the walked base');
-  const html = composer.liveCurrentBalanceHtml(
-    { liveCurrentBalance: pub.view, currentBalancePublication: pub.publication },
-    null,
-    { liveCurrentBalance: pub.alloc, currentBalancePublication: pub.publication }
-  );
-  ok(html.includes(composer.money2(assumed)) && html.includes(pub.publication.note),
-    'the Budget page reprints the Forecast figure and note');
   const active = pub.active || {};
   ok(near(active.incomeTotal, PAYROLL) && near(active.available, active.incomeTotal)
       && !near(active.available, assumed)
@@ -409,14 +375,6 @@ console.log('\n=== c. Incomplete gap-day coverage fails closed ===');
   ok(pub.alloc == null && pub.view == null && pub.period == null
       && pub.publication.status === 'unavailable',
     'Current Balance is unavailable', String(pub.alloc));
-  const html = composer.liveCurrentBalanceHtml(
-    { liveCurrentBalance: pub.view, currentBalancePublication: pub.publication },
-    null,
-    { liveCurrentBalance: pub.alloc, currentBalancePublication: pub.publication }
-  );
-  ok(html.includes('—') && !html.includes(composer.money2(assumed))
-      && !/awaiting bank update/.test(html),
-    'the page prints an em dash');
   const truncated = overlay({
     asOf: PAYDAY,
     fetchedAt: midnight,

@@ -252,31 +252,5 @@ console.log('\n=== condition 4: counted once ===');
   ok(both.other && control.other && both.other.spent === control.other.spent, 'neither joins Other spending');
 }
 
-console.log('\n=== the Budget page names why each is held (plan.js prints Forecast\'s rows) ===');
-{
-  const { loadBudgetPage } = require('./lib/budget-page-harness');
-  const page = loadBudgetPage();
-  const text = html => String(html).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
-  const budgetHtml = (legs, options) => {
-    const served = world(legs, options);
-    const view = viewOf(served);
-    page.context.__period = view.cur; page.context.__served = served;
-    return page.get('calendarBudgetHtml(__period, __served.liveOverlay, __served.plan)');
-  };
-  const MIN = 60, CARDMIN = 'Minimum payment - TD Travel Visa';
-  const plain = text(budgetHtml([transfer]));
-  ok(/To confirm/.test(plain) && /Not counted as spending/.test(plain), 'an unproven Transfer is listed under To confirm', plain.slice(0, 200));
-  const disagree = budgetHtml([{ account: 1001, amount: MIN, kind: 'payment', payee: 'Synthetic card issuer', date: '2026-08-18', categoryName: CARDMIN }],
-    { minimumOwner: true, durableMinimum: { scheduledDate: '2026-09-22' } });
-  ok(/data-tx-minimum-disagreement/.test(disagree) && /Owner record and ledger link disagree \(card or occurrence\)/.test(text(disagree)),
-    'condition 2: the row says the owner record and the ledger link disagree');
-  const unreadable = budgetHtml([{ account: 1001, amount: MIN, kind: 'payment', payee: 'Synthetic card issuer', date: '2026-08-18' }],
-    { durableMinimum: { intent: undefined } });
-  ok(/data-budget-held-unreadable/.test(unreadable) && /Unavailable\. Could not read .+ \(purpose\)\./.test(text(unreadable))
-    && /data-tx-minimum-unknown/.test(unreadable),
-    'condition 3: the To confirm total reads Unavailable and names what could not be read', (text(unreadable).match(/Could not read[^.]*\./) || [])[0]);
-  ok(!/data-budget-held-unreadable|data-tx-minimum/.test(budgetHtml([transfer])), 'neither note on a plain unproven Transfer');
-}
-
 if (failures) { console.log(`\n${failures} CHECK(S) FAILED`); process.exit(1); }
 console.log('\nALL CHECKS PASSED');

@@ -1,6 +1,7 @@
 'use strict';
 // Independent invented observations and category amounts. 450 is approved
-// policy, not a copied observation. Exercise the active native sheet renderer.
+// policy, not a copied observation. Exercises the native household sheet renderer that the Stack page keeps in
+// stack-saved-close.js (the previous page's browse section was removed with it, C1 S7).
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const F=require('../public/forecast'),fx=require('./fixtures/other-period-target');
 const stub=()=>({innerHTML:'',value:'',dataset:{},style:{},classList:{add(){},remove(){},toggle(){}},
@@ -11,7 +12,7 @@ const context=vm.createContext({Forecast:F,console,setTimeout,clearTimeout,addEv
 context.window=context;context.matchMedia=()=>({matches:false,addEventListener(){}});
 const script=name=>fs.readFileSync(path.join(__dirname,'../public/'+name+'.js'),'utf8');
 vm.runInContext(script('app'),context);vm.runInContext('App.boot=()=>{};',context);
-for(const name of ['bill-detail','savings-inventory','budget-surface','plan', 'stack-boot'])vm.runInContext(script(name),context);
+for(const name of ['bill-detail','stack-saved-close','stack-boot'])vm.runInContext(script(name),context);
 const render=(period,plan)=>{context.period=period;context.plan=plan;return vm.runInContext('calendarWaterfallHtml(period,null,null,plan,true)',context);};
 const publish=f=>F.recommend(f.plan,f.date,{...f.plan.defaults,debts:[],currentPeriodActuals:f.packet});
 const sheet=html=>html.split('data-operating-question="06"')[1].split('data-operating-question="07"')[0];
@@ -57,10 +58,6 @@ for(const pendingCoverage of ['partial','unknown']){
  assert.doesNotMatch(other,/312\.74/);
  assert.equal((html.match(/<dt>Remaining<\/dt><dd>Unavailable<\/dd>/g)||[]).length,7,'all native household Remaining rows carry the incomplete period context');
  assert.match(html,/data-budget-remaining-info/,'explanation stays behind Info in the same movable category node');
- context.period=p;context.displayCtx={asOf:f.date,plan:f.plan,advice:publish(f)};
- const browse=vm.runInContext('budgetSpendingSectionHtml(period,displayCtx)',context);
- assert.doesNotMatch(browse,/312\.74 left|All used/,'browse cannot retain an unqualified remaining claim beside the repaired native sheet');
- assert.match(browse,/Remaining unavailable/);
  assert.equal(JSON.stringify(p),sealed);assert.equal(JSON.stringify(f),input);
 }
 const completePending=fx.build(137.26,fx.asOf,{pendingOther:17.43}),cp=publish(completePending).payPeriodViews.find(p=>p.timelineRole==='current');

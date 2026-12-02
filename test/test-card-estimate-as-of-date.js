@@ -11,64 +11,25 @@
 // machine attributes are not rendered text), and the To-confirm row stays. Any other estimate
 // cause keeps its wording; a confirmed world shows neither. Invented data only.
 //
-// The page renders only what Forecast publishes: Forecast adds
+// The old page's rendering of this (the as-of tag) was removed with that page; the Stack page prints no estimate
+// wording. What stays is Forecast's published cause and basis. Forecast adds
 // estimateCause 'card-coverage' (fromTodayFunding) and
 // paydayShellEstimateCause (payday shell) exactly when the figure's trust is
 // estimated and would be calculated without the card term.
 const assert = require('node:assert/strict');
-const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
-const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
+const fs = require('node:fs'), path = require('node:path');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { pageScripts } = require('./lib/page-scripts');
 
 const ROOT = path.join(__dirname, '..');
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
-
-// The page scripts in a minimal sandbox (as test-assistant-packet-equals-page).
-const mk = id => {
-  const el = { id, textContent: '', style: {}, attributes: {}, children: [], addEventListener() {}, setAttribute() {},
-    removeAttribute() {}, appendChild(c) { return c; }, append() {}, remove() {}, insertAdjacentHTML() {}, querySelectorAll: () => [] };
-  let h = ''; Object.defineProperty(el, 'innerHTML', { get: () => h, set(v) { h = String(v); } });
-  return el;
-};
-const sb = {
-  document: { getElementById: mk, createElement: () => mk('c'), createElementNS: () => mk('s'), querySelector: () => null,
-    querySelectorAll: () => [], documentElement: mk('html'), body: { scrollHeight: 0 } },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, addEventListener() {}, matchMedia: () => ({ addEventListener() {} }),
-  getComputedStyle: () => ({ getPropertyValue: () => '' }), requestAnimationFrame() {}, innerWidth: 1200, innerHeight: 800, scrollY: 0,
-  console: { log() {}, warn() {}, error() {}, info() {} }, fetch: () => new Promise(() => {}),
-};
-sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout, clearTimeout });
-vm.createContext(sb);
-for (const f of ['public/app.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js'])
-  vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sb, { filename: f });
-const page = name => vm.runInContext(name, sb);
 
 const purchase = ['card', 80, null, 'purchase'];
 const cashLeg = (amount, extra = {}) => ['bills', amount, null, 'cash',
   { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', ...extra }];
 const unknownCredit = ['card', -30, null, 'credit', { payee: 'Invented credit', original_name: 'Invented credit', category_name: 'Payment, Transfer' }];
 const TRAVEL = 'card payment: Travel Visa ...9999';
-const AS_OF = 'as of September 20';
-const dateOnly = /data-card-estimate-as-of[^>]*>as of September 20<\/span>/;
-const neutral = html => !/≈|trust-estimated|class="est"|<small[^>]*>[^<]*estimate|(?:aria-label|title)="[^"]*estimat|>\s*estimated?\s*</i.test(html);
-
-// The two Budget surfaces whose figures carry a card-coverage estimate.
-function render(s, overlay = s.observed.data.liveOverlay) {
-  const shell = page('paydayInstructionShellHtml')(s.advice, s.period, null, overlay);
-  const spending = page('budgetSpendingSectionHtml')(s.period, { advice: s.advice, asOf: s.advice.defaultView?.asOf || '2026-09-20', liveOverlay: overlay });
-  return { shell, spending, html: shell + spending };
-}
-const count = (html, re) => (html.match(re) || []).length;
-const block = (html, title) => {
-  const i = html.indexOf('<h3>' + title + '</h3>');
-  return i < 0 ? '' : html.slice(i, html.indexOf('</details>', i));
-};
-const stillPlanned = html => {
-  const m = html.match(/<span>Still planned<\/span><strong data-budget-browse-remaining>([\s\S]*?)<\/strong>/);
-  return m ? m[1] : '';
-};
-
 console.log('1. Forecast publishes the cause only where card coverage is the estimate\'s only cause');
 const degraded = run(world([purchase, cashLeg(105)]));
 const credit = run(world([purchase, unknownCredit]));
@@ -99,49 +60,8 @@ check(resolved.coverage.trust === undefined && resolved.period.fromTodayFunding.
     'a payment To confirm beside an estimated income: estimated, and no card cause');
 }
 
-console.log('2. The page shows the observation date without a trust marker, for this cause');
-for (const [why, s] of [['payment To confirm', degraded], ['credit To confirm', credit], ['both', both]]) {
-  const r = render(s);
-  for (const title of ['Money available', 'Current household spending']) {
-    const b = block(r.shell, title);
-    check(dateOnly.test(b), why + ': ' + title + ' preserves the dated observation');
-    check(neutral(b), why + ': ' + title + ' has no visible or accessible estimate marker');
-    check(/data-trust="estimated"/.test(b), why + ': ' + title + ' keeps internal trust');
-  }
-  const cell = stillPlanned(r.spending);
-  check(dateOnly.test(cell) && neutral(cell),
-    `${why}: Still planned shows the observation date without a trust mark (${cell.replace(/<[^>]+>/g, '')})`);
-  check(cell.indexOf('$70.00') < cell.indexOf(AS_OF), `${why}: Still planned: the amount, then the date`);
-  check(/data-trust="estimated"/.test(cell), `${why}: Still planned keeps data-trust="estimated"`);
-}
-
-console.log('3. A confirmed world shows no card-payment date tag');
+console.log('4. Other estimate causes publish no card cause');
 {
-  const r = render(resolved);
-  check(count(r.html, /data-card-estimate-as-of/g) === 0 && !r.html.includes('card payment to confirm'),
-    'confirmed: no date tag and no card-payment wording');
-  // #1573: this world's card targets are fall-backs (no card ledger evidence), so Forecast publishes these figures estimated
-  // (section 1). Since #1613 (Dale, 2026-11-23) the page prints no estimate styling on them either way.
-  check(!/trust-estimated/.test(block(r.shell, 'Money available')) && !/≈/.test(stillPlanned(r.spending)),
-    'confirmed coverage, fall-back card targets: published estimated, printed without estimate styling (#1613)');
-}
-
-console.log('4. Other estimate causes print amounts without a qualifier');
-{
-  // The cause is published only when the figure would be calculated without
-  // the card term. Here the shell's own trust is already estimated for another
-  // reason (today's income is an estimate), so the cause is withheld and the
-  // estimate word stays.
-  const advice = JSON.parse(JSON.stringify(degraded.advice));
-  delete advice.paydayShellEstimateCause;
-  const shell = page('paydayInstructionShellHtml')(advice, degraded.period, null, degraded.observed.data.liveOverlay);
-  check(neutral(block(shell, 'Money available')) && !block(shell, 'Money available').includes('data-card-estimate-as-of'),
-    'no published cause: the amount has no trust qualifier');
-  const period = JSON.parse(JSON.stringify(degraded.period));
-  delete period.fromTodayFunding.estimateCause;
-  const cell = stillPlanned(page('budgetSpendingSectionHtml')(period, { advice: degraded.advice, asOf: '2026-09-20',
-    liveOverlay: degraded.observed.data.liveOverlay }));
-  check(neutral(cell) && /\$/.test(cell) && !cell.includes('data-card-estimate-as-of'), 'no published cause: Still planned prints a plain amount');
   // Forecast's own rule: estimated for another reason as well publishes no cause.
   const F = require('../public/forecast');
   check(typeof F.recommend === 'function', 'Forecast loads');
@@ -155,9 +75,6 @@ console.log('4. Other estimate causes print amounts without a qualifier');
   const f = staleAdvice.payPeriodViews.find(p => p.role === 'active').fromTodayFunding;
   check(f && f.trust === 'estimated', 'an estimated Bills balance as well: still estimated (' + (f && f.trust) + ')');
   check(f.estimateCause === undefined, 'an estimated Bills balance as well: no card-only cause');
-  const cellStale = stillPlanned(page('budgetSpendingSectionHtml')(staleAdvice.payPeriodViews.find(p => p.role === 'active'),
-    { advice: staleAdvice, asOf: '2026-09-20', liveOverlay: observed.data.liveOverlay }));
-  check(!cellStale.includes('data-card-estimate-as-of'), 'an estimated Bills balance as well: Still planned keeps its estimate wording');
   // #1373's recorded case: NO card estimate (the payment is confirmed) and an
   // estimated Bills balance. Forecast publishes no card cause, so the page
   // shows the estimate wording and never the card's as-of date.
@@ -170,9 +87,6 @@ console.log('4. Other estimate causes print amounts without a qualifier');
   check(noCardPeriod.fromTodayFunding.estimateCause === undefined
     && !Object.values(noCardAdvice.paydayShellEstimateCause || {}).includes(F.CARD_ESTIMATE_CAUSE),
     'no card estimate and an estimated Bills balance: no card cause is published');
-  const noCardHtml = page('paydayInstructionShellHtml')(noCardAdvice, noCardPeriod, null, noCard.data.liveOverlay)
-    + page('budgetSpendingSectionHtml')(noCardPeriod, { advice: noCardAdvice, asOf: '2026-09-20', liveOverlay: noCard.data.liveOverlay });
-  check(count(noCardHtml, /data-card-estimate-as-of/g) === 0, 'no card estimate and an estimated Bills balance: no as-of tag');
   // #1373 pre-review note: with no card estimate, fromTodayFunding has no
   // fundingTrustExceptCard. A figure estimated only by a FORWARD funding term
   // (here an invented future commitment whose amount is an estimate) must
@@ -188,17 +102,12 @@ console.log('4. Other estimate causes print amounts without a qualifier');
   check(fwdPeriod.fromTodayFunding.estimateCause === undefined
     && !Object.values(fwdAdvice.paydayShellEstimateCause || {}).includes(F.CARD_ESTIMATE_CAUSE),
     'a forward-funding estimate with no card estimate: no card cause is published');
-  const fwdCell = stillPlanned(page('budgetSpendingSectionHtml')(fwdPeriod, { advice: fwdAdvice, asOf: '2026-09-20',
-    liveOverlay: fwd.data.liveOverlay }));
-  check(neutral(fwdCell) && /\$/.test(fwdCell) && !fwdCell.includes('data-card-estimate-as-of'),
-    'a forward-funding estimate with no card estimate: Still planned prints the unqualified amount, no as-of tag');
 }
 
 console.log('4b. One home for the card-estimate cause, basis and reasons');
 {
   const F = require('../public/forecast');
-  check(F.CARD_ESTIMATE_CAUSE === 'card-coverage' && page('Forecast.CARD_ESTIMATE_CAUSE') === F.CARD_ESTIMATE_CAUSE,
-    'Forecast owns the cause code, and the page reads the same one');
+  check(F.CARD_ESTIMATE_CAUSE === 'card-coverage', 'Forecast owns the cause code');
   check(Object.isFrozen(F.CARD_ESTIMATE_REASONS) && Object.keys(F.CARD_ESTIMATE_REASONS).sort().join() ===
     ['card-coverage-rows-unconfirmed', 'card-credit-purpose-unconfirmed', 'card-payment-destination-unconfirmed', 'card-payment-source-unconfirmed'].join(),
     'Forecast owns the closed basis set and one fixed reason each');
@@ -210,8 +119,9 @@ console.log('4b. One home for the card-estimate cause, basis and reasons');
     'cardCoverageEstimateBasis: its own basis, the combined fallback, or null when not an estimate');
   // No consumer keeps its own copy: each reason text and basis code is
   // written only in public/forecast.js.
-  for (const f of ['scripts/assistant-packet.js', 'scripts/operating-answer.js', 'public/plan.js']) {
-    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+  const consumers = [...['scripts/assistant-packet.js', 'scripts/operating-answer.js'].map(file =>
+    ({ file, source: fs.readFileSync(path.join(ROOT, file), 'utf8') })), ...pageScripts()];
+  for (const { file: f, source: src } of consumers) {
     for (const [basis, reason] of Object.entries(F.CARD_ESTIMATE_REASONS)) {
       check(!src.includes(reason), `${f} keeps no copy of the ${basis} reason`);
       check(!src.includes(`'${basis}'`), `${f} keeps no copy of the ${basis} code`);
@@ -233,9 +143,7 @@ console.log('4c. The payday shell under a card estimate and an income estimate (
     const plan = JSON.parse(JSON.stringify(base.data.plan)); edit(plan);
     const advice = F.recommend(plan, '2026-09-20', { debts: base.data.debts,
       currentPeriodActuals: base.data.liveOverlay.currentPeriodActuals });
-    const period = advice.payPeriodViews.find(p => p.role === 'active');
-    const html = page('paydayInstructionShellHtml')(advice, period, null, base.data.liveOverlay);
-    return { advice, alloc: advice.paydayAllocation, html };
+    return { advice, alloc: advice.paydayAllocation };
   };
   const plain = shellOf(() => {});
   check(plain.advice.cardPurchaseCoverage.trust === 'estimated', 'the card estimate is live');
@@ -257,40 +165,10 @@ console.log('4c. The payday shell under a card estimate and an income estimate (
     'an income landing today is part of available');
   check(est.advice.paydayShellTrust.available === 'estimated' && est.advice.paydayShellEstimateCause === undefined,
     'today\'s income estimated as well: still estimated, and no card cause');
-  check(neutral(block(est.html, 'Money available')) && !est.html.includes('data-card-estimate-as-of'),
-    'today\'s income estimated as well: no estimate wording or as-of tag');
   // 3. The same income confirmed: the card is again the only cause.
   const conf = shellOf(todayIncome('confirmed'));
-  check(conf.advice.paydayShellEstimateCause?.available === F.CARD_ESTIMATE_CAUSE
-    && block(conf.html, 'Money available').includes('data-card-estimate-as-of'),
-    'today\'s income confirmed: the card cause and its as-of tag stand');
-}
-
-console.log('5. No single bank date: the amount has no trust qualifier (never an undated or guessed date)');
-{
-  const overlay = JSON.parse(JSON.stringify(degraded.observed.data.liveOverlay));
-  const accounts = overlay.observedCash && overlay.observedCash.accounts;
-  check(Array.isArray(accounts) && accounts.length >= 2, 'the invented overlay has several dated accounts');
-  accounts[0].evidenceDate = '2026-09-19'; accounts[0].observedAsOf = '2026-09-19';
-  const r = render(degraded, overlay);
-  check(count(r.html, /data-card-estimate-as-of/g) === 0, 'mixed dates: no date tag');
-  check(neutral(block(r.shell, 'Money available')) && neutral(stillPlanned(r.spending)),
-    'mixed dates: the amount has no trust qualifier');
-  const untrusted = { ...degraded.observed.data.liveOverlay, applied: false };
-  check(count(render(degraded, untrusted).html, /data-card-estimate-as-of/g) === 0, 'an overlay not applied: no date tag');
-}
-
-console.log('6. Hostile text never reaches the page raw');
-{
-  const overlay = JSON.parse(JSON.stringify(degraded.observed.data.liveOverlay));
-  for (const row of overlay.observedCash.accounts) row.evidenceDate = row.observedAsOf = '<img src=x onerror=alert(1)>';
-  overlay.observedAsOf = '"><script>alert(1)</script>';
-  const r = render(degraded, overlay);
-  check(!/<img|<script/.test(r.html) && count(r.html, /data-card-estimate-as-of/g) === 0, 'a hostile date is not a date: no tag, nothing raw');
-  const tag = page('cardEstimateAsOfHtml')({ applied: true, operatingPlan: 'live', observedAsOf: '2026-09-20', observedCash: { accounts: [] } });
-  check(tag && /data-trust="estimated"/.test(tag) && dateOnly.test(tag) && neutral(tag),
-    'a valid date renders the tag: only the observation date');
-  check(page('cardEstimateAsOfHtml')(null) === null && page('cardEstimateAsOfHtml')({}) === null, 'no overlay: null');
+  check(conf.advice.paydayShellEstimateCause?.available === F.CARD_ESTIMATE_CAUSE,
+    'today\'s income confirmed: the card cause stands');
 }
 
 console.log(`\nAll card-estimate as-of-date checks passed (${checks}).`);

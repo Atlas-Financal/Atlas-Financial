@@ -1,11 +1,13 @@
 'use strict';
 /* Grouped savings rows expose their published member rows on both consumer
- * surfaces (Budget savings sheet + tile in plan.js, and SavingsInventory).
+ * saved-close Savings sheet (budgetDailySavingsHtml in public/stack-saved-close.js).
+ * The previous page's Savings goals tile and the inventory renderer were removed
+ * with that page (C1 S7).
  * Fixtures are hand-built sealed publications in the exact shape
  * Forecast.savingsDailyFunding publishes and savingsFundingPublication
  * validates; every expected figure below is read from the fixture itself,
  * never recomputed by the code under test. All labels and amounts are
- * invented. The renderers must print published member values verbatim,
+ * invented. The renderer must print published member values verbatim,
  * keep group totals at the published row values, and never turn a missing,
  * duplicate or unknown-trust member value into a zero. */
 const assert = require('node:assert/strict');
@@ -17,11 +19,20 @@ const chronoFx = require('./fixtures/chronological-savings-data');
 const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
 const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {}, document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } }, localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
+for (const script of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', ctx);
+// The previous page selected the Forecast publication and, when Forecast gave none, a fixed unavailable packet. The saved-close
+// drawing still accepts both sources, so the selection is reproduced here to drive it.
+function dailySavingsFor(src, periodId = null) {
+  const asOf = src.asOf || src.advice?.defaultView?.asOf;
+  const packet = F.savingsFundingPublication(src.advice?.savingsFunding, { asOf, advice: src.advice, periodId });
+  if (packet) return packet;
+  return { source: 'Budget.savingsDailyFundingUnavailable', asOf, currency: 'CAD', status: 'unavailable',
+    reason: 'The shared Forecast savings publication is unavailable.', rows: [], backing: { status: 'unavailable', items: [] },
+    period: { status: 'unavailable', proposal: null, actualSaved: null } };
+}
 
 const AS_OF = '2027-01-15', START = '2027-01-02', END = '2027-01-15';
 const periodView = { id: 'period-current', timelineRole: 'current', start: START, end: END };
@@ -108,28 +119,11 @@ const amounts = text => [...text.replace(/<[^>]*>/g, '').matchAll(/\$([\d,]+\.\d
 
 function checkSheet(packet, label) {
   ctx.src = { plan: {}, debts: [], asOf: AS_OF, advice: { savingsFunding: packet, payPeriodViews: [periodView], savingsInventory: null } };
-  const sealed = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+  const sealed = dailySavingsFor(ctx.src);
   assert.equal(sealed.status, 'ready', label + ': fixture passes the publication gate');
   const before = JSON.stringify(packet);
-  const html = vm.runInContext('budgetDailySavingsHtml(budgetDailySavingsFor(src), "", null, { asOf: src.asOf })', ctx);
+  const html = (ctx.packet = dailySavingsFor(ctx.src), vm.runInContext('budgetDailySavingsHtml(packet, "", null, { asOf: src.asOf })', ctx));
   assert.equal(JSON.stringify(packet), before, label + ': renderer does not alter the publication');
-  return html;
-}
-
-function checkTile(packet, label) {
-  ctx.src = { plan: {}, debts: [], asOf: AS_OF, advice: { savingsFunding: packet, payPeriodViews: [periodView], savingsInventory: null } };
-  ctx.period = periodView;
-  const before = JSON.stringify(packet);
-  const html = vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-  assert.equal(JSON.stringify(packet), before, label + ': tile renderer does not alter the publication');
-  return html;
-}
-
-function checkInventory(packet, label) {
-  const before = JSON.stringify(packet);
-  ctx.packetArg = packet; ctx.invContext = { asOf: AS_OF, advice: { payPeriodViews: [periodView] } };
-  const html = vm.runInContext('SavingsInventory.html(packetArg, invContext)', ctx);
-  assert.equal(JSON.stringify(packet), before, label + ': inventory renderer does not alter the publication');
   return html;
 }
 
@@ -177,48 +171,8 @@ function checkInventory(packet, label) {
   assert.doesNotMatch(html, /North settled fee/, 'sheet: settled member is absent from the publication and never reconstructed');
 }
 
-// ---- Main packet: Budget tile ----
-{
-  const html = checkTile(mainPacket(), 'tile');
-  const group = html.split('data-budget-savings-goal="group:burrards-team-fees"')[1].split('</li>')[0];
-  assert.match(group, /<strong>Burrards team fees<\/strong>/, 'tile: presentation title replaces the first member name');
-  assert.match(group, /150\.00/); assert.match(group, /800\.00/); assert.match(group, /120\.00/, 'tile: group figures stay the published row values');
-  const members = memberBlocks(group, 'budget-savings-member');
-  assert.deepEqual(Object.keys(members), ['north-fee-1@2027-03-01', 'north-fee-2@2027-04-01', 'south-fee@2027-03-15'], 'tile: the same members print as on the sheet');
-  assert.equal(figure(members['north-fee-2@2027-04-01'], 'data-budget-savings-member-saved').includes('0.00'), true, 'tile: genuine zero prints as zero');
-  assert.match(figure(members['north-fee-2@2027-04-01'], 'data-budget-savings-member-proposed'), /Unavailable/, 'tile: unpublished allocation stays unavailable');
-  const solo = html.split('data-budget-savings-goal="commitment:solo-fee"')[1].split('</li>')[0];
-  assert.doesNotMatch(solo, /data-budget-savings-member/, 'tile: single-member row renders exactly as before');
-  assert.doesNotMatch(html, /North settled fee/, 'tile: settled member never reconstructed');
-}
-
-// ---- Main packet: SavingsInventory ----
-{
-  const html = checkInventory(mainPacket(), 'inventory');
-  const group = html.split('data-savings-goal="group:burrards-team-fees"')[1].split('</article>')[0];
-  assert.match(group, /<h3>Burrards team fees<\/h3>/, 'inventory: presentation title replaces the first member name');
-  assert.match(group, /\$150\.00/); assert.match(group, /\$800\.00/); assert.match(group, /\$120\.00/, 'inventory: group figures stay the published row values');
-  const members = memberBlocks(group, 'savings-member');
-  assert.deepEqual(Object.keys(members), ['north-fee-1@2027-03-01', 'north-fee-2@2027-04-01', 'south-fee@2027-03-15'], 'inventory: the same members print as on the Budget surfaces');
-  const backed = block => block.split('data-savings-member-backed>')[1].split('</div>')[0];
-  assert.match(backed(members['north-fee-1@2027-03-01']), /\$100\.00/);
-  assert.match(backed(members['north-fee-2@2027-04-01']), /\$0\.00/, 'inventory: genuine zero prints as zero');
-  assert.match(backed(members['south-fee@2027-03-15']), /<dd>\$50\.00<\/dd>/, 'inventory: member backing prints its published amount without a qualifier');
-
-  const lessons = html.split('data-savings-goal="group:synthetic-lessons"')[1].split('</article>')[0];
-  assert.match(lessons, /<h3>Synthetic lessons<\/h3>/, 'inventory: published groupLabel titles the group');
-  const lessonMembers = memberBlocks(lessons, 'savings-member');
-  assert.match(backed(lessonMembers['lesson-b@2027-05-08']), /Unknown/, 'inventory: unknown-trust member backed is unknown');
-  assert.doesNotMatch(backed(lessonMembers['lesson-b@2027-05-08']), /\$0\.00/, 'inventory: unknown never becomes $0');
-  const cNeeded = lessonMembers['lesson-c@2027-05-15'].split('data-savings-member-needed>')[1].split('</div>')[0];
-  assert.match(cNeeded, /\$10\.00/); assert.match(cNeeded, /\$12\.00/, 'inventory: estimated range prints both published ends');
-  const solo = html.split('data-savings-goal="commitment:solo-fee"')[1].split('</article>')[0];
-  assert.doesNotMatch(solo, /data-savings-member/, 'inventory: single-member row renders exactly as before');
-  assert.doesNotMatch(html, /North settled fee/, 'inventory: settled member never reconstructed');
-}
-
-// ---- Edge packet: identity failures fail closed on every surface ----
-for (const [label, render] of [['sheet', checkSheet], ['tile', checkTile], ['inventory', checkInventory]]) {
+// ---- Edge packet: identity failures fail closed ----
+for (const [label, render] of [['sheet', checkSheet]]) {
   const html = render(edgePacket(), 'edge ' + label);
   const members = memberBlocks(html, label === 'inventory' ? 'savings-member' : 'budget-savings-member');
   assert.deepEqual(Object.keys(members), ['dup-item@2027-08-01', 'ok-item@2027-08-02', 'ghost-item@2027-08-03'],
@@ -252,27 +206,12 @@ function nativeWorld() {
 function nativeSheet(advice, plan, periodId) {
   ctx.src = { plan, debts: [], asOf: NAT_AS_OF, advice };
   ctx.selId = periodId || null;
-  return vm.runInContext('budgetDailySavingsHtml(budgetDailySavingsFor(src, selId), "", null, { asOf: src.asOf })', ctx);
-}
-function nativeTile(advice, plan, view) {
-  ctx.src = { plan, debts: [], asOf: NAT_AS_OF, advice };
-  ctx.period = view;
-  return vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-}
-function nativeInventory(advice, periodId) {
-  ctx.packetArg = advice.savingsFunding;
-  ctx.invContext = { asOf: NAT_AS_OF, advice, periodId: periodId || null };
-  return vm.runInContext('SavingsInventory.html(packetArg, invContext)', ctx);
+  return (ctx.packet = dailySavingsFor(ctx.src, ctx.selId), vm.runInContext('budgetDailySavingsHtml(packet, "", null, { asOf: src.asOf })', ctx));
 }
 const planFigures = block => ({
   saved: figure(block, 'data-budget-savings-member-saved'),
   needed: figure(block, 'data-budget-savings-member-needed'),
   proposed: figure(block, 'data-budget-savings-member-proposed') });
-const invFigures = block => ({
-  saved: block.split('data-savings-member-backed>')[1].split('</div>')[0],
-  needed: block.split('data-savings-member-needed>')[1].split('</div>')[0],
-  proposed: block.split('data-savings-member-period>')[1].split('</div>')[0] });
-
 {
   const { input, advice } = nativeWorld();
   const sf = advice.savingsFunding;
@@ -285,9 +224,7 @@ const invFigures = block => ({
   const pastView = advice.payPeriodViews.filter(view => view.timelineRole === 'past').at(-1);
   const nextView = advice.payPeriodViews.find(view => view.timelineRole === 'next');
   const surfaces = (periodId, view) => [
-    ['sheet', nativeSheet(advice, input.plan, periodId), 'budget-savings-member', planFigures],
-    ['tile', nativeTile(advice, input.plan, view), 'budget-savings-member', planFigures],
-    ['inventory', nativeInventory(advice, periodId), 'savings-member', invFigures]];
+    ['sheet', nativeSheet(advice, input.plan, periodId), 'budget-savings-member', planFigures]];
 
   // Current packet: allocations are named by occurrence key.
   assert.deepEqual(sf.period.cycleAllocations.map(part => part.id), [far],
@@ -373,17 +310,7 @@ function viewWorld(viewPacket, nativeView) {
 function viewSheet(pub, nativeView) {
   ctx.src = { plan: {}, debts: [], asOf: AS_OF, advice: { savingsFunding: pub, payPeriodViews: [periodView, nativeView], savingsInventory: null } };
   ctx.selId = nativeView.id;
-  return vm.runInContext('budgetDailySavingsHtml(budgetDailySavingsFor(src, selId), "", null, { asOf: src.asOf })', ctx);
-}
-function viewTile(pub, nativeView) {
-  ctx.src = { plan: {}, debts: [], asOf: AS_OF, advice: { savingsFunding: pub, payPeriodViews: [periodView, nativeView], savingsInventory: null } };
-  ctx.period = nativeView;
-  return vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-}
-function viewInventory(pub, nativeView) {
-  ctx.packetArg = pub;
-  ctx.invContext = { asOf: AS_OF, advice: { payPeriodViews: [periodView, nativeView] }, periodId: nativeView.id };
-  return vm.runInContext('SavingsInventory.html(packetArg, invContext)', ctx);
+  return (ctx.packet = dailySavingsFor(ctx.src, ctx.selId), vm.runInContext('budgetDailySavingsHtml(packet, "", null, { asOf: src.asOf })', ctx));
 }
 {
   const h1 = item({ key: 'hist-a@2027-02-01', id: 'hist-a', label: 'Hist A', date: '2027-02-01', group: 'hist', saved: null, needed: 60, trust: 'calculated' });
@@ -402,9 +329,7 @@ function viewInventory(pub, nativeView) {
       allocations: [], cycleAllocations: [], reason: 'Historical saved evidence is unknown.' } };
   const { pub, nativeView } = viewWorld(viewPacket, { id: 'period-past', timelineRole: 'past', start: '2026-12-19', end: '2027-01-01' });
   for (const [label, render, hook, figures] of [
-    ['sheet', viewSheet, 'budget-savings-member', planFigures],
-    ['tile', viewTile, 'budget-savings-member', planFigures],
-    ['inventory', viewInventory, 'savings-member', invFigures]]) {
+    ['sheet', viewSheet, 'budget-savings-member', planFigures]]) {
     const members = memberBlocks(render(pub, nativeView), hook);
     assert.deepEqual(Object.keys(members).filter(key => [h1.key, h2.key].includes(key)), [h1.key, h2.key],
       `historical view ${label}: both members print as roster`);
@@ -443,9 +368,7 @@ function projectedWorld(members, allocations, rowThisPeriod) {
   return viewWorld(viewPacket, { id: 'period-next', timelineRole: 'next', start: '2027-01-16', end: '2027-01-29' });
 }
 for (const [label, render, hook, figures] of [
-  ['sheet', viewSheet, 'budget-savings-member', planFigures],
-  ['tile', viewTile, 'budget-savings-member', planFigures],
-  ['inventory', viewInventory, 'savings-member', invFigures]]) {
+  ['sheet', viewSheet, 'budget-savings-member', planFigures]]) {
   { // One bare id, two published occurrences: ambiguous, both fail closed.
     const r1 = item({ key: 'recur-fee@2027-03-01', id: 'recur-fee', label: 'Recur one', date: '2027-03-01', group: 'proj', saved: 0, needed: 50, trust: 'calculated' });
     const r2 = item({ key: 'recur-fee@2027-04-01', id: 'recur-fee', label: 'Recur two', date: '2027-04-01', group: 'proj', saved: 0, needed: 50, trust: 'calculated' });
@@ -480,98 +403,14 @@ for (const [label, render, hook, figures] of [
     saved: 0, needed: 100, neededRange: null, trust: 'calculated', savedTrust: 'calculated', neededTrust: 'calculated',
     thisPeriod: 33, thisPeriodTrust: 'calculated', remainingThisPeriod: 33, remainingThisPeriodTrust: 'calculated' }];
   packet.period = { ...packet.period, allocations: [{ id: 'bare-fee', amount: 33 }], cycleAllocations: [{ id: 'bare-fee', amount: 33 }] };
-  for (const [label, render, hook] of [['sheet', checkSheet, 'budget-savings-member'], ['tile', checkTile, 'budget-savings-member'], ['inventory', checkInventory, 'savings-member']]) {
+  for (const [label, render, hook] of [['sheet', checkSheet, 'budget-savings-member']]) {
     const members = memberBlocks(render(packet, 'current wrong-form ' + label), hook);
-    const memberFigures = (hook === 'savings-member' ? invFigures : planFigures)(members[c1.key]);
+    const memberFigures = planFigures(members[c1.key]);
     assert.match(memberFigures.proposed, /Unavailable|Unknown/, `current wrong-form ${label}: bare ids are not consulted in current packets`);
   }
 }
 
-// Cost facts are sealed, independently invented publications. Deliberately
-// inconsistent group/member totals prove the consumer never rebuilds a group.
-const costKnown = (amount, range = null) => ({ status: 'known', amount, range });
-const costUnknown = (status = 'unavailable') => ({ status, amount: null, range: null });
-const costFacts = (original, paid, unpaid, asOf = AS_OF) => ({ asOf,
-  originalCost: original, confirmedLinkedPaid: paid, unpaidCost: unpaid });
-const costValue = (html, name) => html.split(`data-savings-cost-${name}>`)[1]?.split('</dd>')[0];
-function costPacket(facts = costFacts(costKnown(230), costKnown(25), costKnown(205))) {
-  const packet = mainPacket();
-  const near = item({ key: 'cost-a@2027-03-01', id: 'cost-a', label: 'Same invented fee',
-    date: '2027-03-01', group: 'costs', saved: 35, needed: 35, trust: 'calculated',
-    commitmentCost: costFacts(costKnown(60), costKnown(25), costKnown(35)) });
-  const far = item({ key: 'cost-b@2027-04-01', id: 'cost-b', label: near.label,
-    date: '2027-04-01', group: 'costs', saved: 60, needed: 170, trust: 'calculated',
-    commitmentCost: costFacts(costKnown(170), costKnown(0), costKnown(170)) });
-  packet.backing.items = [near, far]; packet.unresolved = [];
-  packet.rows = [{ ...packet.rows[0], key: 'group:costs', label: near.label,
-    members: [near.key, far.key], saved: 95, needed: 205, commitmentCost: facts }];
-  return packet;
-}
-for (const [label, render, hook] of [['sheet', checkSheet, 'budget-savings-member'], ['inventory', checkInventory, 'savings-member']]) {
-  const packet = costPacket(), html = render(packet, 'cost ' + label);
-  assert.match(costValue(html, 'original'), /230\.00/, label + ': group original comes from group packet');
-  assert.match(costValue(html, 'paid'), /25\.00/);
-  assert.match(costValue(html, 'unpaid'), /205\.00/);
-  assert.match(costValue(html, 'saved'), /95\.00/, label + ': independent saved stock');
-  const members = memberBlocks(html, hook);
-  assert.match(costValue(members[packet.rows[0].members[0]], 'original'), /60\.00/);
-  assert.match(costValue(members[packet.rows[0].members[0]], 'unpaid'), /35\.00/);
-  assert.match(costValue(members[packet.rows[0].members[1]], 'original'), /170\.00/);
-  assert.match(costValue(members[packet.rows[0].members[1]], 'paid'), /0\.00/);
-  assert.match(html, /Confirmed payment assignments/);
-  assert.match(html, /Known means published, not bank-verified/);
-  assert.match(html, /Unpaid cost is not additional savings needed/);
+// The previous page's cost breakdown (original, paid and unpaid cost facts) and its inventory renderer were removed with that
+// page (C1 S7); the cost facts themselves are published by Forecast on each row (commitmentCost).
 
-  // Single surviving member: no retired member is reconstructed or added.
-  const retired = costPacket(costFacts(costKnown(170), costKnown(0), costKnown(170)));
-  retired.backing.items.shift(); retired.rows[0].members.shift();
-  const retiredHtml = render(retired, 'retired ' + label);
-  assert.match(costValue(retiredHtml, 'original'), /170\.00/);
-  assert.doesNotMatch(retiredHtml, /cost-a@|60\.00/);
-
-  // Missing and duplicate native identities never borrow the same-label facts.
-  for (const missing of [true, false]) {
-    const bad = costPacket();
-    if (missing) bad.backing.items.shift(); else bad.backing.items.push({ ...bad.backing.items[0] });
-    const block = memberBlocks(render(bad, 'identity ' + label), hook)['cost-a@2027-03-01'];
-    assert.doesNotMatch(block, /data-savings-cost-original>[\s\S]*?60\.00/);
-  }
-  const independent = costPacket(costFacts(costKnown(999), costKnown(3), costKnown(222)));
-  assert.match(costValue(render(independent, 'verbatim ' + label), 'unpaid'), /222\.00/,
-    'no subtraction or sum is used to repair a publication');
-}
-// The collapsed tile retains its incumbent values and typed funding-bar inputs.
-{
-  const html = checkTile(costPacket(), 'compact costs');
-  const collapsed = html.split('<div data-budget-funding-savings hidden>')[0];
-  assert.doesNotMatch(collapsed, /data-savings-cost-|Original cost|Confirmed payment assignments/);
-  assert.match(collapsed, /data-budget-goal-saved-amount="95"/);
-  assert.match(collapsed, /data-budget-goal-required-amount="205"/);
-}
-// Confirmed-intent inventory retains its distinct backing/intent semantics.
-{
-  ctx.manualCost = { status: 'ready', pools: [], goals: [{ key: 'commitment:invented', label: 'Invented manual goal',
-    intent: 12, backed: 9, backedTrust: 'calculated', target: 35, targetTrust: 'calculated',
-    commitmentCost: costFacts(costKnown(60), costKnown(25), costKnown(35)) }] };
-  const html = vm.runInContext('SavingsInventory.html(manualCost)', ctx);
-  assert.match(costValue(html, 'original'), /60\.00/);
-  assert.match(costValue(html, 'unpaid'), /35\.00/);
-  assert.match(costValue(html, 'saved'), /9\.00/);
-}
-// A historical wrapper must still withhold even if a retained item carries
-// current cost facts. No opening date or actual amount may leak through it.
-{
-  const past = costPacket();
-  past.status = past.backing.status = past.period.status = 'unavailable';
-  past.period.kind = 'historical'; past.period.proposal = null;
-  for (const row of past.rows) Object.assign(row, { saved: null, savedTrust: 'unknown',
-    needed: null, neededTrust: 'unknown', thisPeriod: null, thisPeriodTrust: 'unknown' });
-  const { pub, nativeView } = viewWorld(past, { id: 'cost-past', timelineRole: 'past', start: START, end: END });
-  for (const render of [viewSheet, viewInventory]) {
-    const html = render(pub, nativeView);
-    assert.doesNotMatch(html, /Cost facts as of|\$(230|205|95|60|35|170|25)\.00/);
-    assert.match(costValue(html, 'original'), /Unknown/);
-  }
-}
-
-console.log('PASS grouped savings members and attached cost facts: exact publications on sheet/inventory, compact tile and unchanged funding attributes');
+console.log('PASS grouped savings members: exact publications on the saved-close Savings sheet');

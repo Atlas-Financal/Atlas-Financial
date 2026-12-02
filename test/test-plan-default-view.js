@@ -2,11 +2,7 @@
 /* Forecast's running leftover, current-period bill and Budget membership,
  * revolving repayment order and future purchases, using invented inputs.
  */
-const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -14,7 +10,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const PAYDAY = '2026-08-28';
 const AS_OF = '2026-08-29';
@@ -191,19 +186,13 @@ console.log('\n=== 5. first card is revolving extra; HELOC stays off the card li
     'other cards include the remaining revolving card and omit HELOC/mortgage');
 }
 
-console.log('\n=== 6. big purchases print Forecast cost and $0 saved; page does not subtract ===');
+console.log('\n=== 6. big purchases carry Forecast cost and $0 saved ===');
 {
   const plan = syntheticPlan();
   const advice = F.recommend(plan, AS_OF, { targetBuffer: 0, debts });
   const camp = (advice.defaultView.bigPurchases || []).find(r => r.id === 'camp');
   ok(camp && near(camp.cost, 500) && near(camp.savedSoFar, 0),
     'big purchase cost is Forecast need; saved so far is $0 when Forecast has no savings plan');
-  const planSrc = read('public/plan.js');
-  const fn = liveBudgetComposerSource(planSrc);
-  ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
-    'the live Budget composer calls no Forecast function');
-  ok(fn && !/view\.currentBalance\s*-|afterBills\s*-|allocatedObligations/.test(fn[0]),
-    'the payday sheet does not subtract leftover');
 }
 
 if (failures) {

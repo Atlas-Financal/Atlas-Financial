@@ -6,7 +6,6 @@
  * amounts (L-002). Live data.json cents are a MATCH baseline, not the
  * expected specification (L-006). Does not write data.json or snapshots.
  */
-const { loadBudgetPage } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const { checkNoScheduleBills } = require('./lib/check-no-schedule-bills');
 const path = require('path');
@@ -1837,7 +1836,8 @@ function observedCashNet(packet) {
 
 function calendarWaterfallComposer() {
   const appSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8'));
-  const planSrc = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public', 'plan.js'), 'utf8')));
+  const planSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), 'utf8'));
+  const bootSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-boot.js'), 'utf8'));
   const grab = (src, re, label) => {
     const m = re.exec(src);
     if (!m) throw new Error('missing ' + label);
@@ -1849,13 +1849,10 @@ function calendarWaterfallComposer() {
     grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
     grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
     grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
     grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
+    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
     grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
     grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
     grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
     grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
     grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
@@ -1869,60 +1866,9 @@ function calendarWaterfallComposer() {
     grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
     grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
     grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
-    grab(planSrc, /^function firstCardHtml\([\s\S]*?\n\}$/m, 'firstCardHtml'),
-    grab(planSrc, /^function otherCardsHtml\([\s\S]*?\n\}$/m, 'otherCardsHtml'),
-    grab(planSrc, /^function bigPurchasesHtml\([\s\S]*?\n\}$/m, 'bigPurchasesHtml'),
     grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
     grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
     '({ calendarWaterfallHtml, glanceUpdatedNote, cashGlanceHtml, money2 })',
-  ].join('\n'), { Forecast, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-}
-
-function operatingSurfaceComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js): operatingSurfaceHtml
-  // is the live composition, the unavailable surface or the Today card plus
-  // the compact pay-period content.
-  const page = loadBudgetPage({ Forecast, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx), money2: page.get('money2') };
-}
-
-function browserPlanComposer() {
-  const appSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8'));
-  const planSrc = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public', 'plan.js'), 'utf8')));
-  const grab = (src, re, label) => {
-    const m = re.exec(src);
-    if (!m) throw new Error('missing ' + label);
-    return m[0];
-  };
-  return vm.runInNewContext([
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^const fmtMonth = .*$/m, 'fmtMonth'),
-    grab(planSrc, /^const addDays = .*$/m, 'addDays'),
-    grab(planSrc, /^function weeklyCapView\([\s\S]*?\n\}$/m, 'weeklyCapView'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-    grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
-    grab(planSrc, /^function currentOperatingCashHeroTiles\([\s\S]*?\n\}$/m, 'currentOperatingCashHeroTiles'),
-    grab(planSrc, /^function consumerReading\([\s\S]*?\n\}$/m, 'consumerReading'),
-    grab(planSrc, /^function currentOperatingConsumerDebtHeroTile\([\s\S]*?\n\}$/m, 'currentOperatingConsumerDebtHeroTile'),
-    grab(planSrc, /^function currentOperatingTransferNoteHtml\([\s\S]*?\n\}$/m, 'currentOperatingTransferNoteHtml'),
-    grab(planSrc, /^function paydayActionRows\([\s\S]*?\n\}$/m, 'paydayActionRows'),
-    grab(planSrc, /^function paydayOtherActionRows\([\s\S]*?\n\}$/m, 'paydayOtherActionRows'),
-    grab(planSrc, /^function paydayReservedIds\([\s\S]*?\n\}$/m, 'paydayReservedIds'),
-    grab(planSrc, /^function paydayComingRows\([\s\S]*?\n\}$/m, 'paydayComingRows'),
-    grab(planSrc, /^function paydaySheet\([\s\S]*?\n\}$/m, 'paydaySheet'),
-    grab(planSrc, /^function paydayCashNote\([\s\S]*?\n\}$/m, 'paydayCashNote'),
-    grab(planSrc, /^function paydayObligationNote\([\s\S]*?\n\}$/m, 'paydayObligationNote'),
-    grab(planSrc, /^function paydayCoverageNote\([\s\S]*?\n\}$/m, 'paydayCoverageNote'),
-    grab(planSrc, /^function paydayBillStatusNote\([\s\S]*?\n\}$/m, 'paydayBillStatusNote'),
-    grab(planSrc, /^function paydayAmountCell\([\s\S]*?\n\}$/m, 'paydayAmountCell'),
-    grab(planSrc, /^function paydayAnswerHtml\([\s\S]*?\n\}$/m, 'paydayAnswerHtml'),
-    '({ paydayAnswerHtml, currentOperatingCashHeroTiles, currentOperatingConsumerDebtHeroTile, currentOperatingTransferNoteHtml })',
   ].join('\n'), { Forecast, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
 }
 
@@ -2086,39 +2032,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && !/plannedPayday/.test(waterfallHtml),
     'Household Budget planned payday dollars are not printed as the current operating waterfall');
 
-  const surface = operatingSurfaceComposer();
-  const surfaceHtml = surface.operatingSurfaceHtml({
-    advice: staleAdvice,
-    weekly: staleAdvice.weekly,
-    recommended: staleAdvice.weekly,
-    liveOverlay: served.liveOverlay,
-    refreshTrust: served.refreshTrust,
-    asOf: served.meta.asOf,
-  });
-  ok(/data-unavailable-primary/.test(surfaceHtml)
-      && /data-current-operating="unavailable"/.test(surfaceHtml)
-      && /Last trusted opening/.test(surfaceHtml)
-      && /Dated balance — not current/.test(surfaceHtml)
-      && surfaceHtml.includes(surface.money2(datedChequing)),
-    'Plan operating surface fail-closes at the page with one dated/non-current opening');
-  ok(!/Current Balance/i.test(surfaceHtml)
-      && !/data-calendar-waterfall/.test(surfaceHtml)
-      && !/data-calendar-period-picker/.test(surfaceHtml)
-      // Live Budget: the unavailable primary states it once; the Bills
-      // closing card below restates it only as its own closing reason.
-      && (surfaceHtml.slice(0, surfaceHtml.indexOf('data-bills-closing') > 0
-        ? surfaceHtml.indexOf('data-bills-closing') : surfaceHtml.length).match(/The dated opening is stale/g) || []).length === 1
-      && (surfaceHtml.match(/The dated opening is stale/g) || []).length <= 3,
-    'Plan operating surface does not print Current Balance, the pay-period waterfall, or eleven stale notes');
-  ok(!/Updated August 31/.test(surfaceHtml)
-      && !/Updated Aug 31/.test(surfaceHtml)
-      && /Later refresh observed August 31 was not applied/.test(surfaceHtml),
-    'unapplied Aug 31 observation is not presented as the financial as-of');
-  // Live Budget: the Bills closing card has its own "What needs confirmation"
-  // heading; no Bell row survives on the unavailable surface.
-  ok(!/data-period-bill="bell"/.test(surfaceHtml) && !/Bell[^<]{0,80}needs confirmation/.test(surfaceHtml),
-    'unavailable surface does not keep a stale Bell needs-confirmation row');
-
   const operating = OA.fromRefreshedState(served, { mode: 'live-overlay' });
   ok(operating.provenance.operatingPlan === Live.OPERATING_PLAN_UNAVAILABLE,
     'operating-answer provenance records operatingPlan unavailable');
@@ -2148,77 +2061,8 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && packet.forecast.recommendation.weekly == null,
     'assistant forecast recommendation does not carry a weekly spend permission');
 
-  const planSrc = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public', 'plan.js'), 'utf8')));
-  const helperSrc = [
-    /function liveOperatingPlanUnavailable\([\s\S]*?\n\}/.exec(planSrc),
-    /function liveOperatingPlanNote\([\s\S]*?\n\}/.exec(planSrc),
-    /function currentOperatingUnavailableHtml\([\s\S]*?\n\}/.exec(planSrc),
-  ];
-  ok(helperSrc.every(Boolean),
-    'plan.js names the current-operating unavailable helper');
-  const unavailableHtml = vm.runInNewContext(
-    `${helperSrc.map(m => m[0]).join('\n')}\ncurrentOperatingUnavailableHtml;`,
-    { Forecast, escapeHtml: require('./app-escape-html') } // the PA-5 verdict is Forecast's (finish-line audit finding 12)
-  )(staleAdvice, served.liveOverlay);
-  ok(/data-current-operating="unavailable"/.test(unavailableHtml)
-      && /data-operating-plan="unavailable"/.test(unavailableHtml)
-      && /unavailable/.test(unavailableHtml)
-      && /stale/.test(unavailableHtml)
-      && !/\$/.test(unavailableHtml),
-    'browser operating helper emits unavailable/stale and no spend amount');
-  const liveHtml = vm.runInNewContext(
-    `${helperSrc.map(m => m[0]).join('\n')}\ncurrentOperatingUnavailableHtml;`,
-    { Forecast, escapeHtml: require('./app-escape-html') } // the PA-5 verdict is Forecast's (finish-line audit finding 12)
-  )({ weekly: 400 }, { operatingPlan: 'live' });
-  ok(liveHtml == null, 'browser helper stays silent when the operating plan is live');
-  const browser = browserPlanComposer();
-  const paydayHtml = browser.paydayAnswerHtml({
-    plan: served.plan,
-    asOf: served.meta.asOf,
-    advice: staleAdvice,
-    recommended: staleAdvice.weekly,
-    weekly: staleAdvice.weekly,
-    liveOverlay: served.liveOverlay,
-  });
-  ok(/data-current-operating="unavailable"/.test(paydayHtml)
-      && /data-operating-plan="unavailable"/.test(paydayHtml)
-      && /unavailable/.test(paydayHtml)
-      && /stale/.test(paydayHtml)
-      && !/\$/.test(paydayHtml),
-    'paydayAnswerHtml fail-closes the current payday answer on the Aug 31 unavailable fixture');
-  ok(!/Money available/.test(paydayHtml)
-      && !/What to do with this paycheque/.test(paydayHtml)
-      && !/Bills \/ required payments/.test(paydayHtml)
-      && !/Coming before next payday/.test(paydayHtml)
-      && !/Funding risks/.test(paydayHtml)
-      && !/payday-hero/.test(paydayHtml),
-    'unavailable paydayAnswerHtml does not emit current Money available, paycheque action, or other current action from the Aug 19 opening');
-  const heroTiles = browser.currentOperatingCashHeroTiles(
-    served.plan,
-    served.meta.asOf,
-    staleAdvice.sim || { events: [] },
-    staleAdvice,
-    served.liveOverlay
-  );
-  const spendableTile = heroTiles.find(t => t.lab === 'Spendable household cash');
-  const cashOutTile = heroTiles.find(t => t.lab === 'Next cash-out total');
-  ok(spendableTile && spendableTile.val === 'unavailable' && !/\$/.test(String(spendableTile.val)),
-    'Plan hero tile does not publish numeric current Spendable household cash while unavailable');
-  ok(cashOutTile && cashOutTile.val === 'unavailable' && !/\$/.test(String(cashOutTile.val)),
-    'Plan hero tile does not publish numeric current Next cash-out total while unavailable');
-  const renderFn = /function renderPlan\([\s\S]*?\n\}/.exec(planSrc);
-  const paydayFn = /function paydayAnswerHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok((served.plan.income || []).some(row => row && row.id === 'amandaSalaryMonthEnd'),
     'canonical plan still counts Amanda month-end salary on the dated opening');
-  const transferHtml = browser.currentOperatingTransferNoteHtml(
-    staleAdvice, served.liveOverlay, 1, served.meta.asOf);
-  ok(/data-operating-plan="unavailable"/.test(transferHtml)
-      && /unavailable/.test(transferHtml)
-      && /stale/.test(transferHtml)
-      && !/has to land by/.test(transferHtml)
-      && !/Tennis BC salary/.test(transferHtml)
-      && !/\$/.test(transferHtml),
-    'Amanda salary dependency block does not publish has-to-land-by from the dated opening');
   const staleDebt = Forecast.projectDebts(served.plan, served.debts, served.meta.asOf, {
     revolvingExtra: served.revolvingExtra,
     targetBuffer: served.plan.defaults.targetBuffer,
@@ -2228,30 +2072,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
     || staleDebt.marks[staleDebt.marks.length - 1];
   ok(staleToday && staleToday.consumer != null && Number(staleToday.consumer) !== 0,
     'stale Aug 19 walk still has a numeric consumer-debt figure to withhold');
-  const debtTile = browser.currentOperatingConsumerDebtHeroTile(
-    staleAdvice, served.liveOverlay, staleToday);
-  ok(debtTile && debtTile.lab === 'Consumer debt'
-      && debtTile.val === 'unavailable'
-      && !/\$/.test(String(debtTile.val))
-      && !/\$/.test(String(debtTile.note))
-      && /unavailable/.test(String(debtTile.note))
-      && /stale/.test(String(debtTile.note)),
-    'Consumer debt hero tile does not publish numeric current debt/headroom from the dated opening');
-  ok(renderFn && /currentOperatingCashHeroTiles\(/.test(renderFn[0])
-      && /currentOperatingConsumerDebtHeroTile\(/.test(renderFn[0])
-      && /currentOperatingTransferNoteHtml\(/.test(renderFn[0]),
-    'renderPlan prints currentOperatingCashHeroTiles, Consumer debt, and Amanda salary helpers rather than a parallel current path');
-  ok(paydayFn && /currentOperatingUnavailableHtml\(/.test(paydayFn[0])
-      && /liveOperatingPlanUnavailable\(/.test(paydayFn[0]),
-    'paydayAnswerHtml withholds the current payday block while operatingPlan is unavailable');
-  const surfaceFn = /function budgetSurfaceParts\([\s\S]*?\n\}/.exec(planSrc);
-  ok(surfaceFn && /liveOperatingPlanUnavailable/.test(surfaceFn[0])
-      && /unavailableOperatingSurfaceHtml/.test(surfaceFn[0]),
-    'budgetSurfaceParts fail-closes at the page when operatingPlan is unavailable');
-  const extraFn = /function extraRepaymentHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(extraFn && /operatingPlanUnavailable/.test(extraFn[0])
-      && /data-operating-plan="unavailable"/.test(extraFn[0]),
-    'calendar extra-debt instruction fail-closes on the active unavailable period');
   const mixed = Forecast.recommend(served.plan, served.meta.asOf, {
     debts: served.debts,
     revolvingExtra: served.revolvingExtra,
@@ -2326,20 +2146,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && trustedPacket.forecast.currentPeriodAction.status === 'unavailable'
       && trustedPacket.current.spendableHouseholdCash.status === 'unavailable',
     'assistant keeps unconfirmed card coverage separate from trusted observed cash');
-  const trustedPayday = browser.paydayAnswerHtml({
-    plan: trustedServed.plan,
-    asOf: trustedServed.meta.asOf,
-    advice: trustedAdvice,
-    recommended: trustedAdvice.weekly,
-    weekly: trustedAdvice.weekly,
-    liveOverlay: trustedServed.liveOverlay,
-  });
-  ok(!/data-current-operating="unavailable"/.test(trustedPayday)
-      && !/data-operating-plan="unavailable"/.test(trustedPayday)
-      && /payday-spend/.test(trustedPayday)
-      && /payday-refuse/.test(trustedPayday)
-      && !/payday-hero/.test(trustedPayday),
-    'trusted control paydayAnswerHtml refuses the weekly permission (payday-refuse, no payday-hero) while the current opening stays visible');
   // ATLAS-076 (B1): positive publication is preserved on a wholly
   // synthetic fixture whose gap is covered by an explicitly declared
   // cash source - never an invented one. Opening 320 against a 200
@@ -2380,16 +2186,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && near((b1Funded.simOptions.injections || [])[0].amount, 50)
       && b1Funded.weekly > 0,
     'synthetic funded control: declared cash source covers the 50 gap exactly once (allocation/injection 50, no shortfall or borrowing, feasible, positive weekly)');
-  const b1FundedPayday = browser.paydayAnswerHtml({
-    plan: b1SynthPlan,
-    asOf: '2026-08-21',
-    advice: b1Funded,
-    recommended: b1Funded.weekly,
-    weekly: b1Funded.weekly,
-    liveOverlay: { operatingPlan: 'live' },
-  });
-  ok(/payday-hero/.test(b1FundedPayday) && !/payday-refuse/.test(b1FundedPayday),
-    'synthetic funded control publishes a positive weekly hero');
   const b1Empty = Forecast.recommend(b1SynthPlan, '2026-08-21', {
     fundingSources: [],
     debts: [], extraFacilities: [], targetBuffer: 200,
@@ -2401,59 +2197,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && (b1Empty.simOptions.injections || []).length === 0
       && b1Empty.weekly === 0,
     'synthetic empty-source control: same 50 gap fails closed (full shortfall, no parts, no injection, weekly zero)');
-  const b1EmptyPayday = browser.paydayAnswerHtml({
-    plan: b1SynthPlan,
-    asOf: '2026-08-21',
-    advice: b1Empty,
-    recommended: b1Empty.weekly,
-    weekly: b1Empty.weekly,
-    liveOverlay: { operatingPlan: 'live' },
-  });
-  ok(/payday-refuse/.test(b1EmptyPayday) && !/payday-hero/.test(b1EmptyPayday),
-    'synthetic empty-source control refuses permission with no weekly hero');
-  const trustedHero = browser.currentOperatingCashHeroTiles(
-    trustedServed.plan,
-    trustedServed.meta.asOf,
-    trustedAdvice.sim,
-    trustedAdvice,
-    trustedServed.liveOverlay
-  );
-  const trustedCash = trustedHero.find(t => t.lab === 'Spendable household cash');
-  const trustedOut = trustedHero.find(t => t.lab === 'Next cash-out total');
-  ok(trustedCash && trustedCash.val !== 'unavailable' && /\$/.test(String(trustedCash.val)),
-    'trusted control still publishes numeric Spendable household cash');
-  ok(!trustedOut || (trustedOut.val !== 'unavailable' && /\$/.test(String(trustedOut.val))),
-    'trusted control still publishes numeric Next cash-out total when a cash-out exists');
-  const trustedDeadline = Forecast.amandaHouseholdIncomeDeadline(
-    trustedServed.plan, trustedServed.meta.asOf, {
-      debts: trustedServed.debts,
-      revolvingExtra: trustedServed.revolvingExtra,
-      targetBuffer: trustedServed.plan.defaults.targetBuffer,
-      weeklyVariable: trustedAdvice.weekly,
-      notBefore: trustedServed.meta.asOf,
-    });
-  const trustedTransfer = browser.currentOperatingTransferNoteHtml(
-    trustedAdvice, trustedServed.liveOverlay,
-    trustedDeadline && trustedDeadline.amount, trustedDeadline && trustedDeadline.neededBy);
-  ok(/Tennis BC salary/.test(trustedTransfer)
-      && !/data-operating-plan="unavailable"/.test(trustedTransfer)
-      && (trustedDeadline && trustedDeadline.neededBy
-        ? /has to land by/.test(trustedTransfer)
-        : true),
-    'trusted control still publishes the Amanda salary dependency');
-  const trustedDebtProj = Forecast.projectDebts(
-    trustedServed.plan, trustedServed.debts, trustedServed.meta.asOf, {
-      revolvingExtra: trustedServed.revolvingExtra,
-      targetBuffer: trustedServed.plan.defaults.targetBuffer,
-      weeklyVariable: trustedAdvice.weekly,
-    });
-  const trustedTodayMark = (trustedDebtProj.marks || []).find(m => m.day === 0)
-    || trustedDebtProj.marks[trustedDebtProj.marks.length - 1];
-  const trustedDebtTile = browser.currentOperatingConsumerDebtHeroTile(
-    trustedAdvice, trustedServed.liveOverlay, trustedTodayMark);
-  ok(trustedDebtTile && trustedDebtTile.val !== 'unavailable'
-      && /\$/.test(String(trustedDebtTile.val)),
-    'trusted control still publishes numeric Consumer debt');
   const trustedGlance = waterfall.glanceUpdatedNote(
     trustedServed.meta.asOf, trustedServed.liveOverlay);
   ok(/As of August 31/.test(trustedGlance) && !/fetchedAt/.test(trustedGlance),
@@ -2489,6 +2232,9 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   ok(trustedActive.available != null && near(trustedActive.available, trustedActive.incomeTotal),
     'Payday balance still publishes the period income identity');
 
+  // The drawing the Budget page uses for these states lives in the Stack page's saved-close script (moved from plan.js).
+  const planSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), 'utf8'));
+  const bootSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-boot.js'), 'utf8'));
   const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
   const unavailableFn = /function calendarCurrentUnavailableHtml\([\s\S]*?\n\}/.exec(planSrc);
   const waterfallFn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(planSrc);
@@ -2496,7 +2242,7 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   ok(budgetFn && /operatingPlanUnavailable/.test(budgetFn[0])
       && /calendarCurrentUnavailableHtml/.test(budgetFn[0])
       && !/Date\.now/.test(budgetFn[0]),
-    'plan.js prints Forecast operatingPlanUnavailable; it does not invent a cycle or wall-clock as-of');
+    'the saved-close drawing prints Forecast operatingPlanUnavailable; it does not invent a cycle or wall-clock as-of');
   ok(unavailableFn && /data-current-waterfall="unavailable"/.test(unavailableFn[0])
       && /stale/.test(unavailableFn[0]),
     'calendarCurrentUnavailableHtml is the current-waterfall unavailable copy');
@@ -2504,7 +2250,7 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && /calendarCurrentUnavailableHtml/.test(waterfallFn[0])
       && !/Date\.now/.test(waterfallFn[0]),
     'calendarWaterfallHtml withholds arriving / Available / leftover as current when unavailable');
-  const providerDateFn = /function providerBalanceDate\([\s\S]*?\n\}/.exec(planSrc);
+  const providerDateFn = /function providerBalanceDate\([\s\S]*?\n\}/.exec(bootSrc);
   ok(glanceFn && /providerBalanceDate/.test(glanceFn[0])
       && !/fetchedAt/.test(glanceFn[0])
       && !/Date\.now/.test(glanceFn[0]),

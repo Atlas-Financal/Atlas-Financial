@@ -1,15 +1,12 @@
 'use strict';
-// The current-period worksheet (#payday-answer, printed by plan.js
-// paydayAnswerHtml) stays hidden from the household (lead ruling, option A,
-// 2026-11-19, as #1365 did for #road-ahead). Several of its figures print
-// without their own Forecast trust tag (BACKLOG, the payday-answer trust
-// sweep), so the card is safe only while it is never shown. Unhiding it must
-// fail here first:
-//   S1 the section ships hidden, inert and aria-hidden in index.html;
-//   S2 no page script refers to the section itself (only to its body mount),
-//      so no script can unhide it;
-//   S3 on the real page (harness world, 1280 and 390 wide) the section is
-//      hidden, display:none and not visible, while its body is still rendered.
+// The current-period worksheet (#payday-answer, printed by the previous Budget page's paydayAnswerHtml) is never
+// shown to the household (lead ruling, option A, 2026-11-19, as #1365 did for #road-ahead). Several of its figures
+// printed without their own Forecast trust tag (BACKLOG, the payday-answer trust sweep), so the card was safe only
+// while it was hidden. It shipped hidden; the previous page (and with it the section and its renderer) was deleted
+// (C1 S7), so the guard is now stronger. Bringing the worksheet back must fail here first:
+//   S1 index.html carries no #payday-answer section at all;
+//   S2 no page script refers to the section itself, so no script can mount or unhide it;
+//   S3 on the real page (harness world, 1280 and 390 wide) there is no #payday-answer element.
 // Invented data only.
 //
 // `node test/test-payday-answer-stays-hidden.js`
@@ -25,14 +22,12 @@ const read = p => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 console.log('=== S1 static markup ===');
 const html = read('public/index.html');
-const tag = (/<section id="payday-answer"[^>]*>/.exec(html) || [''])[0];
-ok(/\shidden(\s|>)/.test(tag) && /\sinert(\s|>)/.test(tag) && /aria-hidden="true"/.test(tag),
-  '#payday-answer ships hidden, inert and aria-hidden (its figures are not all trust-tagged)', tag);
+ok(!/id="payday-answer/.test(html), 'index.html has no #payday-answer section (its figures are not all trust-tagged)');
 
 console.log('\n=== S2 no script refers to the section ===');
 const scripts = fs.readdirSync(path.join(__dirname, '../public')).filter(name => name.endsWith('.js'));
-const referring = scripts.filter(name => /['"`#]payday-answer['"`\]\s)]/.test(read('public/' + name)));
-ok(referring.length === 0, 'no public/*.js refers to #payday-answer itself (only to #payday-answer-body)', referring.join(', '));
+const referring = scripts.filter(name => /['"`#]payday-answer['"`\]\s)-]/.test(read('public/' + name)));
+ok(referring.length === 0, 'no public/*.js refers to #payday-answer or its body mount', referring.join(', '));
 
 function hasBrowser() {
   try { require.resolve('playwright'); return true; } catch { return false; }
@@ -46,15 +41,12 @@ function hasBrowser() {
     const H = require('./acceptance/harness.js');
     for (const width of [1280, 390]) {
       await H.withBudget(H.baseWorld(), async p => {
-        const info = await p.page.evaluate(() => {
-          const section = document.getElementById('payday-answer');
-          const body = document.getElementById('payday-answer-body');
-          return { hidden: !!(section && section.hidden), display: section ? getComputedStyle(section).display : null,
-            rendered: body ? body.innerHTML.length : 0 };
-        });
-        const visible = await p.page.locator('#payday-answer').isVisible();
-        ok(info.hidden && info.display === 'none' && !visible && info.rendered > 0,
-          `at ${width}px #payday-answer is hidden and not visible, though its body is rendered`, JSON.stringify(info));
+        const info = await p.page.evaluate(() => ({
+          section: !!document.getElementById('payday-answer'),
+          body: !!document.getElementById('payday-answer-body'),
+        }));
+        ok(!info.section && !info.body,
+          `at ${width}px there is no #payday-answer element on the page`, JSON.stringify(info));
       }, { width });
     }
     await H.closeBrowser();

@@ -11,7 +11,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
 
@@ -42,25 +41,6 @@ function grab(src, re, label) {
   return match[0];
 }
 
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ liveCurrentBalanceHtml, money2 });`,
-    { Forecast: F }
-  );
-}
 
 function plan(opts) {
   opts = opts || {};
@@ -141,8 +121,6 @@ function vancouverDate(instant) {
   return `${year}-${month}-${day}`;
 }
 
-const composer = loadComposer();
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const { readForecastEngineSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastEngineSource());
 
@@ -197,14 +175,6 @@ console.log('\n=== 3. Vancouver midnight includes planned Dale salary once ===')
       && near(first.publication.assumedDalePayroll, PAY)
       && first.publication.note === 'Includes planned Dale payday +$4,264.00 awaiting bank update',
     'assumption is labelled planned and awaiting the bank update');
-  const html = composer.liveCurrentBalanceHtml(
-    first.publication && { liveCurrentBalance: first.view, currentBalancePublication: first.publication },
-    null,
-    { liveCurrentBalance: first.alloc, currentBalancePublication: first.publication }
-  );
-  ok(html.includes(composer.money2(expected)) && html.includes(first.publication.note)
-      && !/synthetic|overlay/i.test(html),
-    'page reprints Forecast amount and note');
 }
 
 console.log('\n=== 4. Negative pre-pay balance ===');
@@ -235,14 +205,6 @@ console.log('\n=== 5. Post-payday refresh does not add payroll again ===');
   ok(!near(pub.alloc, doubled) && !near(pub.view, doubled) && !near(pub.period, doubled)
       && !near(pub.alloc, oracle(4427.10, PAY)),
     'representation lag does not add planned payroll onto the refreshed balance');
-  const html = composer.liveCurrentBalanceHtml(
-    pub.publication && { liveCurrentBalance: pub.view, currentBalancePublication: pub.publication },
-    null,
-    { liveCurrentBalance: pub.alloc, currentBalancePublication: pub.publication }
-  );
-  ok(html.includes('—') && !html.includes(composer.money2(doubled))
-      && !html.includes(composer.money2(landed)) && !/awaiting bank update/.test(html),
-    'the page does not print the refreshed balance plus planned payroll');
   const actual = published(recommend(plan({
     asOf: PAYDAY,
     priorAsOf: BEFORE,
@@ -322,11 +284,8 @@ console.log('\n=== 10. Amanda, child benefit, and Other Income are not pre-poste
 
 console.log('\n=== 11. Page does not add, and Forecast does not write canonical state ===');
 {
-  const htmlFn = grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml');
-  ok(/currentBalancePublication/.test(htmlFn)
-      && !/assumedDalePayroll\s*\+/.test(htmlFn)
-      && !/prePayday/.test(htmlFn),
-    'plan.js reprints the Forecast publication and does not add payroll');
+  ok(require('./lib/page-scripts').neverCode(/assumedDalePayroll|prePayday|currentBalancePublication/).length === 0,
+    'no page script reads the Forecast payday publication, so none can add payroll to it');
   ok(/function householdCurrentBalance\(/.test(forecastSrc)
       && !/startingCash\.breakdown[\s\S]{0,80}value\s*=/.test(
         grab(forecastSrc, /function householdCurrentBalance\([\s\S]*?\n  function paydayAllocation\(/, 'household')

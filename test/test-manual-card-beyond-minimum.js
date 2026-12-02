@@ -121,7 +121,7 @@ const past = twoPeriods.advice.payPeriodViews.find(view => view.start === '2026-
 ok(past && past.predictedEndingBalanceTerms && past.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum === 35,
   'it is the earlier period\'s term, once', JSON.stringify(past && past.predictedEndingBalanceTerms));
 
-console.log('\n=== the Budget page prints the term once ===');
+console.log('\n=== the saved-close drawing (public/stack-saved-close.js) prints the term once ===');
 {
   const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
@@ -131,7 +131,7 @@ console.log('\n=== the Budget page prints the term once ===');
   context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
   const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
   vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
+  for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
   const render = r => { context.period = r.period; context.plan = r.observed.data.plan; return vm.runInContext('calendarWaterfallHtml(period,null,null,plan,false)', context); };
   const html = render(over);
   const row = (html.match(/data-bad-term="manualCardPaymentBeyondMinimum"[^]*?<span data-bad-term-amount>([^<]*)<\/span>/) || [])[1];

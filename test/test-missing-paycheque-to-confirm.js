@@ -150,9 +150,9 @@ console.log('\n=== Other income is outside the rule ===');
     'an unreceived Other-income row is outside the rule: no deposit status, no hint', JSON.stringify(gift && [gift.status, gift.depositStatus, gift.pendingDepositHint]));
 }
 
-console.log('\n=== the page says so ===');
+console.log('\n=== the saved-close drawing (public/stack-saved-close.js) says so ===');
 {
-  const scripts = ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan'];
+  const scripts = ['app', 'bill-detail', 'stack-boot', 'stack-saved-close'];
   const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
   const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},

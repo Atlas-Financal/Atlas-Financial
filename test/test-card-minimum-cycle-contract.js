@@ -121,8 +121,8 @@ eq(F.expandEvents(p, '2026-10-08', '2026-10-08')[0].dateConfidence, 'confirmed',
     'Plan bill detail prints the published date');
   eq(/Published confidence|estimated/i.test(detail), false,
     'Plan bill detail omits confidence labels');
-  const planSrc = fs.readFileSync(require.resolve('../public/plan.js'), 'utf8');
-  const grabPlan = re => { const m = re.exec(planSrc); eq(!!m, true, 'plan helper present'); return m[0]; };
+  const planSrc = fs.readFileSync(require.resolve('../public/stack-saved-close.js'), 'utf8');
+  const grabPlan = re => { const m = re.exec(planSrc); eq(!!m, true, 'saved-close helper present'); return m[0]; };
   const labelCtx = { Date, Intl };
   vm.createContext(labelCtx);
   vm.runInContext([
@@ -133,23 +133,6 @@ eq(F.expandEvents(p, '2026-10-08', '2026-10-08')[0].dateConfidence, 'confirmed',
   eq(labelCtx.glanceLineLabel(amountOnlyRun.bill, 'still due'),
     'Invented card minimum · Oct 7 · still due',
     'Plan date line keeps the date and settlement after amount confirmation');
-  const debtCtx = { Date, escapeHtml: require('./app-escape-html') };
-  vm.createContext(debtCtx);
-  vm.runInContext([
-    fs.readFileSync(require.resolve('../public/app.js'), 'utf8').match(/^const money2 = .*$/m)[0],
-    fs.readFileSync(require.resolve('../public/app.js'), 'utf8').match(/^const fmtDate = .*$/m)[0],
-    grabPlan(/^function operatingDebtAnswerHtml\([\s\S]*?\n\}$/m),
-    'this.operatingDebtAnswerHtml = operatingDebtAnswerHtml;',
-  ].join('\n'), debtCtx);
-  const debtHtml = debtCtx.operatingDebtAnswerHtml({
-    requiredDebtPayments: { items: [{
-      label: 'Invented card minimum', date: '2026-10-07', amount: 91.23,
-      confidence: 'confirmed', dateConfidence: 'estimated', settlement: 'upcoming',
-    }] },
-    extraDebt: { allocated: 0 },
-  });
-  eq(/Oct 7 · not confirmed/.test(debtHtml) && /\$91\.23/.test(debtHtml), true,
-    'required-debt date keeps a not-confirmed indication while the amount stays confirmed');
 }
 const duplicate = structuredClone(p);
 duplicate.obligations[0].statementOccurrences.push({ ...duplicate.obligations[0].statementOccurrences[0] });
@@ -377,7 +360,7 @@ eq([amountNext.date, -amountNext.amount, amountNext.confidence, amountNext.dateC
   ['2026-10-07', 91.23, 'confirmed', 'estimated'],
   'next card event keeps confirmed amount and estimated planning date');
 
-const planSrc = fs.readFileSync(require.resolve('../public/plan.js'), 'utf8');
+const planSrc = fs.readFileSync(require.resolve('../public/stack-saved-close.js'), 'utf8');
 const grabFn = (src, re) => { const m = re.exec(src); if (!m) throw new Error(String(re)); return m[0]; };
 const presentCtx = {};
 vm.createContext(presentCtx);

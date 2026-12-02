@@ -9,9 +9,8 @@
  *                            the card. Before this fix: used 0, room 1,000, total 1,000.
  * A second invented card (posted 200, limit 1,000, room 800) keeps its own known room throughout.
  *
- * Checked through the paths the household reads: Forecast.utilisation (the authority), the Plan page's
- * "Credit left, everywhere" tile (the real page renderer run in a VM), the debt walk's revolving headroom
- * (Forecast.projectDebts, the Plan scoreboard's "Revolving credit left"), and the assistant packet
+ * Checked through Forecast.utilisation (the authority), the debt walk's revolving headroom
+ * (Forecast.projectDebts), and the assistant packet
  * (current.debts and uncertainty.staleOrManualAccounts). No trust tag moves toward certainty: an unknown balance
  * is published as unknown. Then two mutants: removing the unknown-balance rule from utilisation, and from the walk,
  * each brings back the full-limit room.
@@ -24,7 +23,7 @@
  *   2. over-limit count: the other card posted 1,100 on a 1,000 limit (over). Budget card posted 0: count 1.
  *      Budget card missing: count unknown (null), never 1 or 0; known count 1 published beside it, naming the card.
  *      With the other card under its limit: count unknown, known count 0 (before the fix: 0, read as "none").
- *      Through utilisation, every walk mark, the Plan scoreboard (desktop and stacked) and the assistant packet.
+ *      Through utilisation, every walk mark and the assistant packet.
  *   3. a whitespace-only posted balance is unknown, like a missing one; a numeric 0 stays a real zero.
  *
  * Second re-review repair (Sol findings on d92f829b): a balance given as numeric text is admitted as that number.
@@ -32,20 +31,16 @@
  *   1,706; a permitted 100 draw fits (capacity 906) and is feasible. The same answers, as numbers, when the balance
  *   is the text "92", and when balance, pending and limit are all text (" 92 ", "2", "1000"). Before the repair the
  *   text "92" gave used "922", room 78 and a 78 draw marked infeasible. Checked through utilisation, the walk (marks
- *   and ending state), the Plan tile and scoreboard, the assistant packet, plannedDebt and recommend, plus a mutant.
+ *   and ending state), the assistant packet, plannedDebt and recommend, plus a mutant.
  *
 
  * Invented data only. `node test/test-missing-card-balance-not-spendable.js`
  */
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast.js');
 const { readForecastSource, readForecastTrajectorySource } = require('./lib/engine-source');
 const { runForecastSource, runForecastTrajectorySource } = require('./lib/engine-scripts');
 
-const ROOT = path.join(__dirname, '..');
 let checks = 0;
 const ok = (cond, label, detail = '') => {
   assert.ok(cond, `${label}${detail ? ' — ' + detail : ''}`);
@@ -124,49 +119,6 @@ console.log('\n=== 2. the debt walk: revolving headroom on every mark ===');
   'the other card\'s whole row is identical to the control on every mark');
   ok(!missing.crossings.some(c => c.id === 'budget-card') && missing.crossingsUnknownFrom.includes('budget-card'),
     'no limit crossing is dated for the card; it is named as unknown');
-}
-
-// Page formatters, written independently with the same output shape as public/app.js.
-const money = n => ((typeof n === 'number') && Number.isFinite(n))
-  ? (n < 0 ? '−$' : '$') + Math.round(Math.abs(n)).toLocaleString('en-CA') : 'Unknown';
-const money2 = n => (n < 0 ? '−$' : '$') + Math.abs(Number(n)).toLocaleString('en-CA', {
-  minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
-function capturePlanTiles(d) {
-  const stop = new Error('captured');
-  let html = null;
-  const nodes = {};
-  const ctx = { escapeHtml: require('./app-escape-html'), Forecast: F, console, money, money2, module: { exports: {} },
-    App: { once() {}, register() {}, boot() {} }, document: { getElementById: () => null }, Event: function Event() {},
-    $: id => {
-      if (!nodes[id]) {
-        nodes[id] = { dataset: {}, setAttribute() {} };
-        if (id === 'snapshot-tiles') {
-          Object.defineProperty(nodes[id], 'innerHTML', { configurable: true,
-            set(value) { html = value; throw stop; } });
-        }
-      }
-      return nodes[id];
-    },
-  };
-  vm.createContext(ctx);
-  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), ctx);
-  try { ctx.renderPlanSettlementUnavailable(d, 'invented'); } catch (e) { if (e !== stop) throw e; }
-  assert.notEqual(html, null, 'the Plan page reached its snapshot tiles');
-  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-const pageWorld = balance => ({
-  meta: { asOf: START, coverage: 'Invented coverage', transactions: 1, statements: 1, disclaimer: 'Invented.' },
-  debts: debts(balance), assets: [], revolvingExtra: [], plan,
-});
-
-console.log('\n=== 3. the Plan page: Credit left, everywhere ===');
-{
-  ok(capturePlanTiles(pageWorld(0)).includes('Credit left, everywhere $1,800'), 'control: a real zero prints $1,800');
-  ok(capturePlanTiles(pageWorld(920)).includes('Credit left, everywhere $880'), 'control: posted 920 prints $880');
-  const missing = capturePlanTiles(pageWorld(null));
-  ok(missing.includes('Credit left, everywhere Unknown'), 'a missing balance prints Unknown', missing);
-  ok(!missing.includes('$1,800') && !missing.includes('$1,000'), 'neither the full limit nor 1,800 is printed');
 }
 
 console.log('\n=== 4. the assistant packet ===');
@@ -270,57 +222,6 @@ console.log('\n=== 7. the over-limit count (finding 2) ===');
     'every walk mark with the other card under: count unknown (before: 0), 0 known');
   ok(wMissing.marks.every(m => m.interestToDate === null) && wZero.marks.some(m => m.interestToDate > 0),
     'interest to date is unknown on every mark: the card\'s interest was walked from $0 (control: known interest)');
-}
-
-console.log('\n=== 8. the Plan scoreboard, desktop and stacked (finding 2, the path the household reads) ===');
-function renderScoreboard(cards) {
-  const els = {};
-  const el = id => new Proxy({ id, innerHTML: '', style: {}, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } },
-  { get(t, k) { return k in t ? t[k] : () => null; } });
-  const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    getComputedStyle() { return { getPropertyValue() { return ''; } }; },
-    requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
-    ResizeObserver: class { observe() {} disconnect() {} },
-    IntersectionObserver: class { observe() {} disconnect() {} },
-    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { return els[id] || (els[id] = el(id)); },
-      createElement() { return el('x'); }, createElementNS() { return el('x'); },
-      createTextNode() { return el('t'); }, documentElement: { dataset: {}, style: {} }, body: el('body') },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), ctx);
-  vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), ctx);
-  const pagePlan = { ...plan, defaults: { targetBuffer: 200, extraDebtMonthly: 0, scenario: 'expected' },
-    income: [{ id: 'payroll', label: 'Invented payroll', frequency: 'biweekly', anchor: '2026-06-12', amount: 2000,
-      confidence: 'estimated' }] };
-  ctx.served = { meta: { asOf: START }, plan: pagePlan, debts: cards, revolvingExtra: [] };
-  vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', ctx);
-  try { vm.runInContext('renderPlan(served, null, null)', ctx); } catch (e) { /* DOM stub limit after the scoreboard */ }
-  const table = (els['score-table'] || {}).innerHTML || '';
-  const pick = label => {
-    const row = (table.split('<td>' + label + '</td>')[1] || '').split('</tr>')[0];
-    const desktop = [...row.matchAll(/<td class="num[^"]*">([^<]*)<\/td>/g)].map(m => m[1]);
-    const stacked = ((els['score-cards'] || {}).innerHTML || '').split('<span>' + label + '</span><span>').slice(1)
-      .map(part => part.split('</span>')[0]);
-    return { desktop, stacked };
-  };
-  return Object.assign(pick('Facilities over limit'), { revolving: pick('Revolving credit left'),
-    tiles: (els['snapshot-tiles'] || {}).innerHTML || '' });
-}
-{
-  const zeroUnder = renderScoreboard(debts(0));
-  eq([zeroUnder.desktop[0], zeroUnder.stacked[0]], ['—', 'none'], 'control: no card over — desktop "—", stacked "none"');
-  const zeroOver = renderScoreboard(overDebts(0));
-  eq([zeroOver.desktop[0], zeroOver.stacked[0]], ['1', '1'], 'control: the other card over — 1 on both');
-  for (const [label, cards] of [['other card under', debts(null)], ['other card over', overDebts(null)]]) {
-    const shown = renderScoreboard(cards);
-    ok(shown.desktop.length === 4 && shown.stacked.length === 4
-      && shown.desktop.every(v => v === 'unavailable') && shown.stacked.every(v => v === 'unavailable'),
-    `posted missing, ${label}: every column says unavailable, never "none", "—" or a count that leaves the card out`,
-    JSON.stringify(shown));
-  }
 }
 
 console.log('\n=== 9. the assistant packet\'s over-limit count (finding 2) ===');
@@ -446,11 +347,6 @@ const textOpts = (b, p, l) => ({ ...drawOpts(0), debts: textDebts(b, p, l) });
     const rec = F.recommend(drawPlan, START, { ...textOpts(b, p, l), scenario: 'expected', targetBuffer: 0,
       extraDebtMonthly: 0, incomeOverrides: {}, disabled: [] }).plannedDebt;
     eq([rec.capacity, rec.borrowed, rec.feasible], [906, 100, true], `${label}: Forecast.recommend embeds the same answer`);
-    const tile = capturePlanTiles({ ...pageWorld(0), debts: textDebts(b, p, l) });
-    ok(tile.includes('Credit left, everywhere $1,706'), `${label}: the Plan tile prints $1,706`, tile);
-    const board = renderScoreboard(textDebts(b, p, l));
-    eq([board.revolving.desktop[0], board.revolving.stacked[0]], ['$1,706', '$1,706'],
-      `${label}: the Plan scoreboard's Revolving credit left today is $1,706 on the table and the stacked card`);
   }
   const fx = require('./fixtures/budget-surface-data.js');
   const Assistant = require('../scripts/assistant-packet.js');

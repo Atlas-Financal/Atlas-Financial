@@ -1,9 +1,9 @@
 'use strict';
-// Independent invented cents and real provider/consumer paths. No household data.
+// Independent invented cents and real provider/Forecast paths. No household data. (The previous page's Savings
+// surface and inventory renderer, which printed these allocations, were removed with that page, C1 S7.)
 const assert = require('node:assert/strict'), test = require('node:test');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const F = require('../public/forecast'), O = require('../scripts/provider-observe');
-const Inventory = require('../public/savings-inventory');
 const fx = require('./fixtures/savings-daily-allocation-contract');
 const provider = require('./fixtures/savings-v2-observation-data');
 const transferCutoffs = require('./fixtures/savings-transfer-cutoffs');
@@ -247,77 +247,38 @@ for (const failure of ['global-cash', 'card-coverage', 'pending-cash', 'pending-
     fundingHeld(advice);
   });
 
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {},
-  classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {},
-  querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const page = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {},
-    documentElement: { dataset: {}, style: {} } }, localStorage: { getItem() { return null; }, setItem() {} },
-  location: { pathname: '/', search: '' } });
-page.window = page; page.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
-  if (name === 'bill-detail') vm.runInContext('App.boot=()=>{};', page);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8'), page);
-}
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', page);
-
-test('reported earmarks print through independent movement holds; genuine duplicate stock remains unknown', () => {
+test('reported earmarks publish through independent movement holds; genuine duplicate stock remains unknown', () => {
   for (const mode of ['double-count', 'inverse', 'duplicate', 'unmatched', 'hint-only', 'hint-internal',
     'hint-one-leg', 'invalid-reference', 'missing-reference', 'missing-direction', 'identity-flag',
     ...transferCutoffs.boundaryCases.filter(row => !row.saved).map(row => row.name)]) {
     const input = transferCutoffs(mode), advice = publish(input);
     const packet = F.savingsFundingPublication(advice.savingsFunding, { asOf: input.asOf, advice });
     assert.ok(packet, 'the shared Forecast publication remains accepted');
-    page.src = { plan: input.plan, debts: [], asOf: input.asOf, advice };
-    const html = vm.runInContext('budgetSurfaceHtml(src)', page);
-    const savedStamps = [...html.matchAll(/data-budget-goal-saved-amount="([^"]*)"/g)];
     const expected = mode === 'double-count' ? null : reportedExpected(input);
-    assert.equal(savedStamps.length, expected ? 2 : 0);
-    const printed = [...html.matchAll(/data-budget-savings-(?:total|member)-saved>([\s\S]*?)<\/span>/g)];
-    assert.ok(printed.length >= 4);
-    assert.ok(printed.every(match => expected ? !/Unavailable/.test(match[1]) : /Unavailable/.test(match[1])));
-    if (expected) {
-      assert.match(html, new RegExp('data-budget-goal-saved-amount="' + (expected[0] + expected[2]) + '"'));
-      assert.match(html, new RegExp('data-budget-goal-saved-amount="' + expected[1] + '"'));
-    }
-    assert.match(html, /data-budget-goal-required-amount="230"/);
-    assert.match(html, /data-budget-goal-required-amount="24"/);
-    const inventory = Inventory.html(packet, { asOf: input.asOf, advice });
-    const inventorySaved = [...inventory.matchAll(/data-savings-(?:member-)?backed><dt>[^<]*<\/dt><dd>([^<]*)/g)];
-    assert.ok(inventorySaved.length >= 4);
-    assert.ok(inventorySaved.every(match => expected ? match[1].trim() !== 'Unknown' : match[1].trim() === 'Unknown'));
+    // What the previous page printed (its Saved stamps, the Needed amounts and the inventory facts) is Forecast's published
+    // goal allocation and requirement; the page was removed with the previous page (C1 S7).
+    assert.deepEqual(packet.backing.items.map(item => item.saved), expected || [null, null, null]);
+    assert.deepEqual(packet.rows.map(row => row.needed), [230, 24]);
     assert.equal(packet.period.proposal, null, 'printing an earmark never publishes a new contribution');
-    assert.match(inventory, /data-savings-needed><dt>Needed<\/dt><dd>\$230\.00/);
   }
 });
-test('prior-check-day compact Savings evidence does not claim today was checked', () => {
+test('prior-check-day Savings evidence publishes the prior check day, not today', () => {
   const { data } = provider.served('prior-household-day', O);
   data.meta.asOf = data.plan.opening.asOf = '2026-10-07';
   const advice = F.recommend(data.plan, data.meta.asOf, { weeklyVariable: 40, ...data.liveOverlay });
-  page.src = { plan: data.plan, debts: [], asOf: data.meta.asOf, advice, liveOverlay: data.liveOverlay };
-  const html = vm.runInContext('budgetSurfaceHtml(src)', page);
   assert.equal(advice.savingsInventory.reportedStock.checkedAsOf, '2026-10-06');
   assert.equal(advice.savingsInventory.reportedStock.balanceFrom, '2026-10-05');
-  assert.match(html, /Latest reported balances checked 2026-10-06/);
-  assert.match(html, /data-budget-savings-stock-evidence/);
-  assert.doesNotMatch(html, /today(?:'|&#39;)s observation date/);
-  assert.doesNotMatch(html, /Balance dates are separate from the observation check date/);
 });
-test('actual v2 observer and Plan print known dated Saved stamps with truthful evidence', () => {
+test('actual v2 observer publishes known dated Saved allocations with truthful evidence', () => {
   for (const mode of ['stale-date', 'stale-both', 'prior-year', 'prior-household-day', 'blocked-prior-day', 'withdrawal-stale', 'zero-stale']) {
     const { data, report } = provider.served(mode, O), original = clone(data);
     const advice = F.recommend(data.plan, data.meta.asOf, { weeklyVariable: 40, ...data.liveOverlay });
-    page.src = { plan: data.plan, debts: [], asOf: data.meta.asOf, advice, liveOverlay: data.liveOverlay };
-    const html = vm.runInContext('budgetSurfaceHtml(src)', page);
     const club = mode === 'withdrawal-stale' ? 39.02 : mode === 'zero-stale' ? 0 : 95;
     const home = mode === 'withdrawal-stale' || mode === 'zero-stale' ? 0 : 24;
-    assert.match(html, new RegExp('data-budget-savings-goal="group:club" data-budget-goal-saved-amount="' + club + '"'));
-    assert.match(html, new RegExp('data-budget-savings-goal="yearly-bill:home-cost" data-budget-goal-saved-amount="' + home + '"'));
     const packet = F.savingsFundingPublication(advice.savingsFunding, { asOf: data.meta.asOf, advice });
+    assert.deepEqual(packet.rows.map(row => [row.key, row.saved]), [['group:club', club], ['yearly-bill:home-cost', home]]);
     assert.equal(packet.goalAllocation.evidenceTrust, 'provider-reported');
     assert.deepEqual(packet.goalAllocation.balanceDates, report.savingsPools.accounts.map(row => ({ accountId: row.accountId, date: row.evidenceDate })));
-    assert.match(Inventory.html(packet, { asOf: data.meta.asOf, advice }), /Saved allocation/);
-    assert.match(html, /Latest reported balances checked/);
     assert.equal(packet.period.proposal, null);
     assert.deepEqual(data, original);
   }

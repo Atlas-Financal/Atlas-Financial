@@ -1,10 +1,10 @@
 'use strict';
-// Owner's current reported-earmark contract; every amount is invented.
+// Owner's current reported-earmark contract; every amount is invented. (The previous page's Budget surface and inventory
+// renderer, which printed these published figures, were removed with that page, C1 S7.)
 const assert = require('node:assert/strict'), test = require('node:test');
-const path = require('node:path'), fs = require('node:fs'), vm = require('node:vm');
+const path = require('node:path');
 const APP_ROOT = process.env.ATLAS_TEST_APP_ROOT || path.join(__dirname, '..');
 const F = require(path.join(APP_ROOT, 'public/forecast'));
-const Inventory = require(path.join(APP_ROOT, 'public/savings-inventory'));
 const fx = require('./fixtures/savings-daily-allocation-contract');
 const clone = x => JSON.parse(JSON.stringify(x));
 function input() {
@@ -43,44 +43,15 @@ function futureHeld(advice) {
   for (const sim of [advice.sim, advice.zero, advice.sim?.knowledge].filter(Boolean))
     assert.ok(sim.events.every(row => !row.reserveFunding), 'reported earmarks cannot seed a payment');
 }
-// Exercise the real publication and both renderers, with an invented DOM seam.
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {},
-  classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {},
-  querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const page = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {},
-    documentElement: { dataset: {}, style: {} } }, localStorage: { getItem() { return null; }, setItem() {} },
-  location: { pathname: '/', search: '' } });
-page.window = page; page.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
-  if (name === 'bill-detail') vm.runInContext('App.boot=()=>{};', page);
-  vm.runInContext(fs.readFileSync(path.join(APP_ROOT, 'public/' + name + '.js'), 'utf8'), page);
-}
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', page);
+// The published figures the previous page's surfaces printed, read from the real Forecast publication.
 function rendered(x, advice, rowSaved = [95, 24], pot = 119) {
   const packet = F.savingsFundingPublication(advice.savingsFunding, { asOf: x.asOf, advice });
   assert.ok(packet, 'real Forecast publication accepts its own result');
-  page.src = { plan: x.plan, debts: [], asOf: x.asOf, advice, liveOverlay: x.opts };
-  const budget = vm.runInContext('budgetSurfaceHtml(src)', page);
-  const inventory = Inventory.html(packet, { asOf: x.asOf, advice });
-  const stamps = [...budget.matchAll(/data-budget-goal-saved-amount="([^"]*)"/g)];
-  const budgetSaved = [...budget.matchAll(/data-budget-savings-(?:total|member)-saved>([\s\S]*?)<\/span>/g)];
-  const inventorySaved = [...inventory.matchAll(/data-savings-(?:member-)?backed><dt>[^<]*<\/dt><dd>([^<]*)/g)];
-  assert.ok(budgetSaved.length >= 4 && inventorySaved.length >= 4);
-  if (rowSaved) {
-    assert.deepEqual(stamps.map(row => Number(row[1])), rowSaved);
-    assert.ok(budgetSaved.every(row => !/Unavailable/.test(row[1])));
-    assert.ok(inventorySaved.every(row => row[1].trim() !== 'Unknown'));
-    assert.match(inventory, /Saved allocation/);
-    assert.doesNotMatch(inventory, /Saved allocation is withheld/, 'backing reason cannot contradict visible earmarks');
-  } else {
-    assert.equal(stamps.length, 0, 'no fake zero progress stamp');
-    assert.ok(budgetSaved.every(row => /Unavailable/.test(row[1]) && !/\$0\.00/.test(row[1])));
-    assert.ok(inventorySaved.every(row => row[1].trim() === 'Unknown'));
-  }
-  if (pot != null) assert.match(inventory, new RegExp('Reported combined savings: \\$' + pot.toFixed(2).replace('.', '\\.') + '\\.'));
-  assert.equal(packet.period.proposal, null, 'rendering cannot recover a contribution');
-  return { budget, inventory };
+  if (rowSaved) assert.deepEqual(packet.rows.map(row => row.saved), rowSaved);
+  else assert.ok(packet.rows.every(row => row.saved === null), 'no fake zero progress');
+  if (pot != null) assert.equal(packet.stock.reportedStock.amount, pot, 'the combined reported savings');
+  assert.equal(packet.period.proposal, null, 'publication cannot recover a contribution');
+  return { packet };
 }
 test('latest reported 95 + 24 funds dated costs 60, 24, 170 as 60 + 24 + 35 despite an old unpaired debit', () => {
   const x = input(), advice = publish(x);
@@ -92,11 +63,10 @@ test('latest reported 95 + 24 funds dated costs 60, 24, 170 as 60 + 24 + 35 desp
   assert.equal(s.goalAllocation.checkedAsOf, '2026-10-07');
   assert.deepEqual(s.goalAllocation.balanceDates, [{ accountId: 'savings', date: '2026-10-06' },
     { accountId: 'savings-dont-touch', date: '2026-10-04' }]);
-  const html = rendered(x, advice);
-  assert.match(html.inventory, /Balance dates Oct 4 - Oct 6/);
+  rendered(x, advice);
 });
 for (const role of ['current', 'past', 'next', 'future'])
-  test('selected-period Inventory ' + role + ' respects actual-stock qualification through Budget Accounts & evidence', () => {
+  test('selected-period publication for the ' + role + ' period respects actual-stock qualification', () => {
     const x = require('./fixtures/savings-transfer-cutoffs')('unrelated-mixed'), advice = publish(x);
     const period = advice.payPeriodViews.find(row => row.timelineRole === role);
     assert.ok(period, 'the native selected period exists');
@@ -106,38 +76,20 @@ for (const role of ['current', 'past', 'next', 'future'])
     assert.equal(packet.stock.reportedStock.status, 'ready', 'current source report is retained as evidence');
     assert.equal(packet.stock.reportedStock.amount, 119, 'known current report makes the leak observable');
     const before = JSON.stringify(advice);
-    page.src = { plan: x.plan, debts: [], asOf: x.asOf, advice, liveOverlay: x.opts };
-    page.selectedPeriod = period;
-    // Actual tile includes a hidden Inventory payload; its Accounts & evidence
-    // button opens this payload through the incumbent Budget modal consumer.
-    const tile = vm.runInContext('budgetSavingsGoalsHtml(src, selectedPeriod, null)', page);
-    assert.match(tile, /data-budget-funding-inventory/);
-    assert.match(tile, /data-budget-funding-savings hidden/);
-    const standalone = Inventory.html(advice.savingsFunding, context);
-    for (const [surface, html] of [['Inventory', standalone], ['Budget Accounts & evidence', tile]]) {
-      if (role === 'current') {
-        assert.match(html, /Reported combined savings: \$119\.00\./, surface + ' preserves qualified current reports');
-        assert.match(html, /Balance dates Oct 6 - Oct 8/);
-      } else {
-        assert.equal(packet.period.kind, role === 'past' ? 'historical' : 'projected');
-        assert.equal(packet.stock.amount, null, 'Forecast withholds selected-period actual stock');
-        assert.ok(packet.rows.every(row => row.saved === null), 'selected-period Saved is unknown');
-        assert.doesNotMatch(html, /Reported combined savings|\$119\.00|Balance dates Oct 6 - Oct 8/,
-          surface + ' cannot promote the retained current report into selected-period stock');
-        assert.match(html, role === 'past' ? /Stock for this selected period: Unknown\./ : /Savings at period close: Unknown\./);
-        if (role === 'past') {
-          // #818 5.9: a completed period's Accounts & evidence never lists a
-          // pool balance observed after its last day.
-          const later = (advice.savingsFunding.backing.pools || []).filter(pool =>
-            typeof pool.observedCash === 'number' && pool.observedAsOf > period.end);
-          assert.ok(later.length, 'a later-dated current pool balance makes the leak observable');
-          assert.ok(packet.backing.pools.every(pool => pool.observedCash === null || pool.observedAsOf <= period.end),
-            'Forecast withholds later-dated pool balances from the completed period');
-          for (const pool of later) assert.ok(!html.includes(pool.observedAsOf), surface + ' prints no later pool balance date');
-        }
+    if (role !== 'current') {
+      assert.equal(packet.period.kind, role === 'past' ? 'historical' : 'projected');
+      assert.equal(packet.stock.amount, null, 'Forecast withholds selected-period actual stock');
+      assert.ok(packet.rows.every(row => row.saved === null), 'selected-period Saved is unknown');
+      if (role === 'past') {
+        // #818 5.9: a completed period's published pools never include a pool balance observed after its last day.
+        const later = (advice.savingsFunding.backing.pools || []).filter(pool =>
+          typeof pool.observedCash === 'number' && pool.observedAsOf > period.end);
+        assert.ok(later.length, 'a later-dated current pool balance makes the leak observable');
+        assert.ok(packet.backing.pools.every(pool => pool.observedCash === null || pool.observedAsOf <= period.end),
+          'Forecast withholds later-dated pool balances from the completed period');
       }
     }
-    assert.equal(JSON.stringify(advice), before, 'rendering cannot change current or selected-period publications');
+    assert.equal(JSON.stringify(advice), before, 'publishing a selected period cannot change current or selected-period publications');
   });
 for (const field of ['transactionCoverage', 'pendingCoverage'])
   for (const [name, coverage] of [['null', null], ['unknown', 'unknown'], ['empty', {}],

@@ -1,6 +1,6 @@
 'use strict';
 /* Forecast's published funding contribution, schedule and trust on invented
- * inputs. The classic payday instruction shell is retiring in C1.
+ * inputs, and the source guards on the payday instruction block in the Stack start-up file.
  */
 const assert = require('assert/strict');
 const fs = require('fs');
@@ -94,11 +94,12 @@ check('A4: estimated income keeps the funding path estimated for a confirmed cos
 });
 
 // Source guards: the page must not rank, score, sort, or compute.
-const planSource = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8')));
+// The block lives in the Stack start-up file now (public/stack-boot.js, moved from the deleted classic page's script).
+const planSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/stack-boot.js'), 'utf8'));
 
 const slice5Region = (() => {
   const start = planSource.indexOf('AMANDA SLICE 5');
-  assert.ok(start !== -1, 'slice 5 block present in plan.js');
+  assert.ok(start !== -1, 'slice 5 block present in stack-boot.js');
   const end = planSource.indexOf('const plannedBlock', start);
   assert.ok(end !== -1 && end > start, 'slice 5 region bounded');
   return planSource.slice(start, end);

@@ -125,7 +125,8 @@ function recommend(plan, txs, extraOpts) {
 function checkStack(plan, transactions, amounts, estimatedRows) {
   return assertStackIncome({ payday: PAYDAY, plan, debts, actuals: actualsPacket(transactions) }, amounts, estimatedRows);
 }
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+// The saved-close drawing the Stack page loads (moved unchanged from the deleted classic page, C1 S7).
+const planSrc = read('public/stack-saved-close.js');
 
 console.log('=== 1. A genuine irregular deposit is included once ===');
 {
@@ -399,16 +400,16 @@ async function checkTwoReceipts() {
   ok(near(itemSum, independentOther) && near(active.otherIncome.amount, itemSum),
     'Forecast otherIncome.amount equals the independent item sum');
   await checkStack(plan, [gift, rebate], { other: independentOther, total: independentTotal });
-  // Guard the classic renderer's source until it is removed at S7.
+  // Guard the saved-close drawing's source: it prints Forecast's figures and sums nothing.
   const incomeFn = grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
   ok(/period\.otherIncome/.test(incomeFn) && /period\.available/.test(incomeFn)
       && /Payday balance/i.test(incomeFn)
       && !/otherItems\.reduce/.test(incomeFn) && !/other\.items\.reduce/.test(incomeFn)
       && !/Assigned income/i.test(incomeFn) && !/Total income/i.test(incomeFn),
-    'plan.js renders Forecast otherIncome / Payday balance; it does not sum the rows');
+    'the saved-close drawing renders Forecast otherIncome / Payday balance; it does not sum the rows');
   const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
   ok(!/Balance after payday/i.test(waterfallFn) && !/\.opening\s*\+/.test(waterfallFn),
-    'plan.js does not publish a competing Balance after payday or compute opening + income');
+    'the saved-close drawing does not publish a competing Balance after payday or compute opening + income');
 }
 
 console.log('\n=== 9. External ATM deposit vs internal TFR-FR is counted once ===');

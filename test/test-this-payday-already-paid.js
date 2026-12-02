@@ -6,12 +6,8 @@
  * paid. Independently enumerated 15ths decide that cancelled CMAW dues
  * are gone. Synthetic cents are unlike live household figures (L-006).
  */
-const { loadBudgetPage } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -19,7 +15,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const PAYDAY = '2026-08-28';
 const AS_OF = '2026-08-29';
@@ -32,47 +27,6 @@ const BCAA = 55.55;
 const TRAVEL = 18.18;
 const FEES = 44.44;
 
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    money: page.get('money'), money2: page.get('money2') };
-}
-
-function defaultGlance(html) {
-  let out = String(html || '');
-  const openRe = /<details\b/i;
-  while (openRe.test(out)) {
-    const start = out.search(openRe);
-    const openMatch = out.slice(start).match(/<details\b[^>]*>/i);
-    if (!openMatch) break;
-    let i = start + openMatch[0].length;
-    let depth = 1;
-    while (i < out.length && depth > 0) {
-      const rest = out.slice(i);
-      const nextOpen = rest.search(/<details\b/i);
-      const nextClose = rest.search(/<\/details>/i);
-      if (nextClose < 0) {
-        i = out.length;
-        break;
-      }
-      if (nextOpen >= 0 && nextOpen < nextClose) {
-        const nested = rest.slice(nextOpen).match(/<details\b[^>]*>/i);
-        depth++;
-        i += nextOpen + (nested ? nested[0].length : 8);
-      } else {
-        depth--;
-        i += nextClose + 10;
-      }
-    }
-    const inner = out.slice(start + openMatch[0].length, i - 10);
-    const summary = inner.match(/<summary\b[^>]*>[\s\S]*?<\/summary>/i);
-    const visible = /\sopen(?:\s|>)/.test(openMatch[0]) ? inner : (summary ? summary[0] : '');
-    out = out.slice(0, start) + visible + out.slice(i);
-  }
-  return out;
-}
 
 function syntheticPlan() {
   return {
@@ -187,66 +141,6 @@ console.log('=== this-payday already-paid is the cheque date, not the whole peri
     dueIds.join(','));
 }
 
-console.log('\n=== default glance prints that set in kitchen-counter language ===');
-{
-  const plan = syntheticPlan();
-  const advice = F.recommend(plan, AS_OF, { targetBuffer: 0 });
-  const composer = loadComposer();
-  const html = composer.operatingSurfaceHtml({
-    advice,
-    weekly: advice.weekly,
-    recommended: advice.weekly,
-  });
-  const glance = defaultGlance(html);
-  const text = glance.replace(/<[^>]+>/g, ' ');
-  // Live Budget prints one selected pay period at a time; Next Pay Period is
-  // named when it is the selected period.
-  const nextHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly, planPayPeriodId: 'next-pay-period',
-  });
-  ok(/Bills/.test(html) && /This Pay Period/.test(html) && /Next Pay Period/.test(nextHtml),
-    'the bills heading is Bills, printed as This / Next Pay Period');
-  ok(/data-payday-period-bills/.test(html),
-    'period bills are one default-view list');
-  const billsDetails = html.slice(html.indexOf('data-operating-question="04"'),
-    html.indexOf('data-operating-question="05"'));
-  ok(/Mortgage · Aug 28 · PAID/.test(billsDetails)
-      && /Fit4Less membership · Aug 28 · PAID/.test(billsDetails),
-    'This Pay Period still lists the payday mortgage and Fit4Less as PAID');
-  ok(billsDetails.includes('−' + composer.money2(MORTGAGE))
-      && billsDetails.includes('−' + composer.money2(FIT)),
-    'those paid bills print as money out');
-  const q2 = html.slice(html.indexOf('data-operating-question="02"'),
-    html.indexOf('data-operating-question="03"'));
-  const q4 = html.slice(html.indexOf('data-operating-question="04"'),
-    html.indexOf('data-operating-question="05"'));
-  ok(/Dale salary/.test(q2) && !/Dale salary/.test(q4)
-      && !/Payroll — Seaspan/.test(q2),
-    'Dale salary sits in the income block, not as a bill row');
-  ok(!/Canada child benefit/.test(q2) && !/Canada child benefit/.test(q4),
-    'Aug 20 child benefit is previous payday cycle, not this Aug 28–Sep 10 income');
-  ok(/Current Balance/.test(html) && !/Leftover cash/.test(html)
-      && !/Current cash flow/.test(html),
-    'the leftover number is labelled Current Balance');
-  ok(!/ICBC/.test(glance)
-      && !/RESP/.test(glance) && !/CMAW/.test(glance)
-      && !/union dues/i.test(glance),
-    'default glance omits cancelled CMAW; previous-cycle BCAA stays off this window');
-  ok(!/BCAA insurance · Aug 16/.test(glance) && !/posting unknown/i.test(text),
-    'the August once BCAA row is previous payday cycle, not This Pay Period');
-  ok(/TD account fees/.test(billsDetails)
-      && /still due/.test(billsDetails)
-      && billsDetails.includes('−' + composer.money2(FEES))
-      && !/Travel Visa minimum/.test(billsDetails),
-    'TD fees stay still due in this window; Travel Visa day 26 is the previous cycle');
-  ok(!/unverified-settlement|\boverlay\b|\bForecast\b|\bAtlas\b|\bunverified\b|\brepresented\b/.test(text),
-    'default glance stays kitchen-counter language');
-  ok(/still due/.test(q4) && /PAID/.test(q4) && /This Pay Period/.test(html),
-    'the payday-window bills list keeps PAID and still due together');
-  ok(/Mortgage · Aug 28 · PAID/.test(q4) && /TD account fees/.test(q4),
-    'paid mortgage stays listed beside still-due TD fees');
-}
-
 console.log('\n=== identified extra card payment on payday settles the min ===');
 {
   const EXTRA = 40.4;
@@ -297,26 +191,6 @@ console.log('\n=== identified extra card payment on payday settles the min ===')
       && !(control.thisPaydayPaid.bills || []).some(r => r.id === 'travel'),
     'without payment evidence the prior minimum is neither due nor marked paid on this payday');
 
-  const composer = loadComposer();
-  const advice = F.recommend(plan, AS_OF, opts);
-  const glance = defaultGlance(composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  }));
-  ok(!/Travel Visa minimum/.test(glance),
-    'payday-cycle waterfall does not list the previous-cycle Aug 26 Travel Visa min');
-  ok(!/Travel Visa minimum · Aug 26 · still due/.test(glance),
-    'covered previous-cycle min is not still due on this payday window');
-}
-
-console.log('\n=== page prints Forecast; it does not date-filter ===');
-{
-  const planSrc = read('public/plan.js');
-  const paidFn = /function alreadyPaidRowsHtml\([\s\S]*?\n\}/.exec(planSrc);
-  const dueFn = /function stillDueItems\([\s\S]*?\n\}/.exec(planSrc);
-  ok(paidFn && /thisPaydayPaid/.test(paidFn[0]) && !/row\.date\s*===/.test(paidFn[0]),
-    'alreadyPaidRowsHtml copies thisPaydayPaid and does not filter dates');
-  ok(dueFn && /thisPaydayDue/.test(dueFn[0]) && !/frequency === 'once'/.test(dueFn[0]),
-    'stillDueItems copies thisPaydayDue and does not classify once stubs');
 }
 
 console.log('\n=== cancelled CMAW dues are gone from Plan/Forecast bills ===');

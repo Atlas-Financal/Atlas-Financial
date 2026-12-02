@@ -110,54 +110,32 @@ for (const [label, rows] of [
   eq(r.debt.pendingUnknown, true, label + ': live plan marks pending unknown');
 }
 
-// ── Budget consumer-debt tile. Since #951, Forecast publishes consumer debt
-// as unknown for any card whose pending is unknown, and the real Budget
-// renderer prints Unknown, never a dollar figure. A dated canonical card
-// already marked pendingUnknown with no observation still reads Unknown.
+// ── Day-zero consumer debt reading. Since #951, Forecast publishes consumer debt
+// as unknown for any card whose pending is unknown, never a dollar figure. A dated canonical card
+// already marked pendingUnknown with no observation still reads unknown (the old Budget page's tile for it retired with
+// that page; the reading it printed is Forecast's day-zero mark, asserted here).
 // OD-045 (#1727 item 1; lead ruling 7278152521): when today's observation
 // turns a pending the dated opening knew (50) unknown, and the posted balance
-// has not moved (400), the tile reads the last known reading, posted 400 +
-// pending 50 = $450, and names the card's pending date in plain words. If the
-// posted balance moved, nothing carries and the tile reads Unknown. The
+// has not moved (400), the reading is the last known one, posted 400 +
+// pending 50 = 450, and Forecast names the card's pending date. If the
+// posted balance moved, nothing carries and the reading is unknown. The
 // assistant packet records the unknown card either way. ──
 {
-  const fs = require('node:fs');
-  const vm = require('node:vm');
+  // The day-zero Consumer debt reading Forecast publishes: the walk's own total when known, otherwise the reading from a
+  // card's last known pending, which Forecast publishes beside the mark (consumerLastKnown), never on it.
   const page = (d) => {
-    const els = {};
-    const el = id => new Proxy({ id, innerHTML: '', style: {}, dataset: {},
-      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } },
-    { get(t, k) { return k in t ? t[k] : () => null; } });
-    const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-      getComputedStyle() { return { getPropertyValue() { return ''; } }; },
-      requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
-      ResizeObserver: class { observe() {} disconnect() {} },
-      IntersectionObserver: class { observe() {} disconnect() {} },
-      document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-        getElementById(id) { return els[id] || (els[id] = el(id)); },
-        createElement() { return el('x'); }, createElementNS() { return el('x'); },
-        createTextNode() { return el('t'); }, documentElement: { dataset: {}, style: {} }, body: el('body') },
-      window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-      localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-    vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), ctx);
-    vm.runInContext('App.boot = () => {};', ctx);
-    vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(root, 'public/plan.js'), 'utf8')), ctx);
-    ctx.served = d;
-    vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', ctx);
-    // The real Budget renderer; later DOM-only steps may stop on the stub
-    // after the snapshot tiles are written.
-    try { vm.runInContext('renderPlan(served, null, null)', ctx); } catch (e) { /* DOM stub limit */ }
-    const tiles = (els['snapshot-tiles'] || {}).innerHTML || '';
-    const tile = tiles.slice(tiles.indexOf('Consumer debt'));
-    page.note = (tile.match(/class="note">([^<]*)/) || [])[1] || null;
-    return (tiles.match(/Consumer debt<\/div><div class="val">([^<]*)/) || [])[1] || null;
+    const proj = F.projectDebts(d.plan, d.debts, DAY, { extraFacilities: d.revolvingExtra });
+    const mark = proj.marks.find(m => m.day === 0) || proj.marks[proj.marks.length - 1];
+    page.carried = Array.isArray(proj.carriedPending) ? proj.carriedPending : [];
+    if (mark.consumer != null) return mark.consumer;
+    return Number.isFinite(mark.consumerLastKnown) ? mark.consumerLastKnown : null;
   };
   // Same card state with no observation: the dated canonical card is already
   // pendingUnknown (main can reach this state without this PR).
   const canonicalUnknown = world([]).data;
   canonicalUnknown.debts[0].pendingUnknown = true;
   const mainTile = page(canonicalUnknown);
-  eq(mainTile, 'Unknown', 'canonical pendingUnknown card: Budget tile reads Unknown, never a dollar figure');
+  eq(mainTile, null, 'canonical pendingUnknown card: consumer debt reads unknown, never a dollar figure');
   const Packet = require(path.join(root, 'scripts/assistant-packet'));
   for (const [label, rows, unknown] of [
     ['valid 30 (control)', [pendingRow(7001, 30)], false],
@@ -168,11 +146,10 @@ for (const [label, rows] of [
     const tile = page(d);
     if (unknown) {
       eq(d.debts[0].pendingCarriedAsOf, DAY, label + ': the overlay dates the last known pending (OD-045)');
-      eq(tile, '$450', label + ': Budget tile reads the last known reading, posted 400 + pending 50 = $450');
-      yes(/pending as of /.test(page.note || '') && !/estimat|calculat|verif/i.test(page.note || ''),
-        label + ': the tile names the pending date in plain words, no trust word');
+      eq(tile, 450, label + ': consumer debt reads the last known reading, posted 400 + pending 50 = 450');
+      eq(page.carried, [{ id: CARD, asOf: DAY }], label + ': Forecast names the carried card and its pending date');
     } else {
-      eq(tile, '$430', label + ': Budget tile prints posted 400 + pending 30 = $430');
+      eq(tile, 430, label + ': consumer debt is posted 400 + pending 30 = 430');
     }
     const packet = Packet.buildPacket({ data: d, periods: [] });
     const pending = packet.current.pending;
@@ -189,7 +166,7 @@ for (const [label, rows] of [
     const d = Live.fromObservation(x).data;
     eq([d.debts[0].pendingUnknown, d.debts[0].pendingCarriedAsOf], [true, undefined],
       'posted moved: pending unknown, nothing carried');
-    eq(page(d), 'Unknown', 'posted moved: Budget tile reads Unknown');
+    eq(page(d), null, 'posted moved: consumer debt reads unknown');
   }
 }
 

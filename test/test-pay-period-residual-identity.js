@@ -142,7 +142,7 @@ console.log('\n=== 2. Budget keeps full-cycle This Pay Period ===');
   ok(budgetHead(active) === 'This Pay Period · Sep 11–Sep 24',
     'Budget print identity is This Pay Period with the full-cycle dates');
 
-  const planSrc = read('public/plan.js');
+  const planSrc = read('public/stack-saved-close.js');
   ok(/\$\{escapeHtml\(period\.label\)\}/.test(planSrc)
       && /period\.rangeLabel \? ` · \$\{escapeHtml\(period\.rangeLabel\)\}`/.test(planSrc)
       && /label: 'This Pay Period'/.test(sourceText(readForecastSource())),

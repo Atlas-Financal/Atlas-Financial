@@ -9,30 +9,19 @@
  * accounts only", and the Plan's "Mortgage + HELOC" tile printed a precise sum
  * — while the Credit page showed the same balance as Unknown.
  *
- * Every number below is invented. Every expected string is written by hand;
- * nothing here calls the code under test to compute an expectation. The page
- * strings come from running the real page renderer (public/plan.js) in a VM
- * and capturing what it writes. The Deep Dive and Records pages named above
- * were removed under #822; their totals are checked on Forecast directly.
+ * Every number below is invented. Every expected figure is written by hand;
+ * nothing here calls the code under test to compute an expectation. The Deep
+ * Dive and Records pages named above were removed under #822, and the old
+ * Budget page's snapshot tiles retired with that page; their totals are
+ * checked on Forecast directly (publicationTotals, compactSnapshot) and on the
+ * assistant packet.
  */
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast.js');
 
-const ROOT = path.join(__dirname, '..');
-const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 let checks = 0;
 const ok = (cond, label) => { assert.ok(cond, label); checks++; console.log(`  PASS  ${label}`); };
 const eq = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks++; console.log(`  PASS  ${label}`); };
-
-// Page formatters, written independently with the same output shape as
-// public/app.js: whole dollars for money, cents for money2, U+2212 minus.
-const money = n => (n < 0 ? '−$' : '$') + Math.round(Math.abs(n)).toLocaleString('en-CA');
-const money2 = n => (n < 0 ? '−$' : '$') + Math.abs(Number(n)).toLocaleString('en-CA', {
-  minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
 
 function world({ locBalance, rrspValue, helocBalance }) {
   return {
@@ -51,76 +40,28 @@ function world({ locBalance, rrspValue, helocBalance }) {
   };
 }
 
-// Run a page renderer and capture what it writes to one element, stopping
-// right after that write so the rest of the page does not need a DOM.
-function capture(file, fn, data, targetId) {
-  const stop = new Error('captured');
-  let html = null;
-  const nodes = {};
-  const ctx = { escapeHtml: require('./app-escape-html'),
-    Forecast: F, console, money, money2, module: { exports: {} },
-    App: { once() {}, register() {}, boot() {} },
-    document: { getElementById: () => null },
-    Event: function Event() {},
-    $: id => {
-      if (!nodes[id]) {
-        nodes[id] = { dataset: {}, setAttribute() {} };
-        if (id === targetId) {
-          Object.defineProperty(nodes[id], 'innerHTML', { configurable: true,
-            set(value) { html = value; throw stop; } });
-        }
-      }
-      return nodes[id];
-    },
-  };
-  vm.createContext(ctx);
-  vm.runInContext(read(file), ctx);
-  try { ctx[fn](...data); } catch (e) { if (e !== stop) throw e; }
-  assert.notEqual(html, null, `${file} reached #${targetId}`);
-  return html;
-}
-const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+// The secured and interest figures the Plan's snapshot tiles printed are Forecast.compactSnapshot's.
+const snapshot = d => F.compactSnapshot(d.debts, d.helocHistory);
 
 console.log('=== control: every balance and value known ===');
 {
-  // Hand: debt 400,000 + 20,000 + 2,000 + 1,000 = 423,000.
-  //       assets 500 + 1,500 = 2,000; financial 2,000 − 423,000 = −421,000.
-  //       secured 400,000 + 20,000 = 420,000.
+  // Hand: secured 400,000 + 20,000 = 420,000.
   const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  const plan = text(capture('public/plan.js', 'renderPlanSettlementUnavailable', [d, 'invented'], 'snapshot-tiles'));
-  ok(plan.includes('Mortgage + HELOC $420,000 secured on the home'), 'Plan tile prints the hand secured total $420,000');
+  eq(snapshot(d).secured, 420000, 'compact snapshot publishes the hand secured total 420,000');
 }
 
 console.log('\n=== the dispatch repro: line of credit and RRSP Unknown ===');
 {
   const d = world({ locBalance: null, rrspValue: null, helocBalance: 20000 });
-  // The line of credit is unsecured, so the secured tile stays known.
-  const plan = text(capture('public/plan.js', 'renderPlanSettlementUnavailable', [d, 'invented'], 'snapshot-tiles'));
-  ok(plan.includes('Mortgage + HELOC $420,000 secured on the home'),
-    'an unknown unsecured balance does not touch the secured tile');
+  // The line of credit is unsecured, so the secured figure stays known.
+  eq(snapshot(d).secured, 420000, 'an unknown unsecured balance does not touch the secured figure');
 }
 
 console.log('\n=== a secured balance Unknown ===');
 {
   const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: null });
-  const plan = text(capture('public/plan.js', 'renderPlanSettlementUnavailable', [d, 'invented'], 'snapshot-tiles'));
-  ok(plan.includes('Mortgage + HELOC Unknown a secured balance is unknown'),
-    'Plan tile prints Mortgage + HELOC Unknown when the HELOC balance is unknown');
-  ok(!plan.includes('$400,000'), 'the mortgage alone is not printed as the secured total');
-}
-
-console.log('\n=== every form of missing value is Unknown; zero stays zero ===');
-for (const [label, v] of [['undefined', undefined], ['empty string', ''], ['text', 'n/a'], ['NaN', NaN], ['Infinity', Infinity]]) {
-  const d = world({ locBalance: v, rrspValue: v, helocBalance: v });
-}
-{
-  const d = world({ locBalance: 0, rrspValue: 0, helocBalance: 0 });
-}
-{
-  // A cash-linked asset whose cash row is missing is Unknown, not $0.
-  const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  d.assets.push({ label: 'Invented linked cash', cash: 'no-such-row' });
-  d.plan.startingCash.breakdown.push({ id: 'no-such-row', value: 250 });
+  eq(snapshot(d).secured, null, 'secured total is Unknown when the HELOC balance is unknown');
+  ok(snapshot(d).secured !== 400000, 'the mortgage alone is not published as the secured total');
 }
 
 console.log('\n=== Forecast.publicationTotals itself: Unknown stays Unknown ===');
@@ -179,21 +120,15 @@ console.log('\n=== positions.csv generator refuses a partial asset total ===');
 
 console.log('\n=== interest: an Unknown annual-interest figure is never $0 ===');
 {
-  // Hand control: annual 12,000 + 600 + 0 + 0 = 12,600; ex-mortgage 600;
-  // monthly 12,600 / 12 = 1,050; ex-mortgage 600 / 12 = 50.
+  // Hand control: annual 12,000 + 600 + 0 + 0 = 12,600;
+  // monthly 12,600 / 12 = 1,050.
   const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  const plan = text(capture('public/plan.js', 'renderPlanSettlementUnavailable', [d, 'invented'], 'snapshot-tiles'));
-  ok(plan.includes('Interest cost / month $1,050 across every debt'), 'known interest: Plan tile prints $1,050');
+  eq(snapshot(d).monthlyInterest, 1050, 'known interest: compact snapshot publishes 1,050 a month');
 
   // The line of credit's interest is Unknown (not the mortgage).
   const u = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
   u.debts.find(x => x.id === 'loc').annualInterest = null;
-  const plan2 = text(capture('public/plan.js', 'renderPlanSettlementUnavailable', [u, 'invented'], 'snapshot-tiles'));
-  ok(plan2.includes('Interest cost / month Unknown a debt interest figure is unknown'), 'unknown interest: Plan tile reads Unknown');
-
-  // Only the mortgage's interest Unknown: the ex-mortgage figure stays known.
-  const m = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  m.debts.find(x => x.id === 'mortgage').annualInterest = undefined;
+  eq(snapshot(u).monthlyInterest, null, 'unknown interest: compact snapshot publishes Unknown');
 }
 
 console.log('\n=== the assistant packet ChatGPT answers from ===');

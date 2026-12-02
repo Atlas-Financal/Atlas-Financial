@@ -1,7 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
-const View = require('../public/budget-card-movements');
 const fx = require('./fixtures/card-posted-period-movement-data');
 const { copy } = fx;
 let checks = 0;
@@ -121,32 +120,10 @@ eq(observedMovement(observed([])).amount, 0, 'real path: complete empty plus pos
 eq(observedMovement(observed([posted], p => { p.accounts.find(a => a.id === 2001).last_fetch = '2025-01-02T12:00:00Z'; })).amount,
   50, 'owner rule: sync age alone is informational; no new cutoff');
 
-const format = { money: n => '$' + n.toFixed(2), date: d => d };
-const face = (p, id) => View.html(p, format).split('data-budget-card-toggle="' + id + '"')[1].split('</button>')[0];
-eq(face(publish(x), 'travelvisa').includes('+$107.40 this period'), true, 'UI copies positive publication');
-eq(face(publish(x), 'cashback').includes('−$135.80 this period'), true, 'UI copies negative publication');
-eq(face(publish(x), 'tdcc').includes('No change this period'), true, 'UI known zero wording');
 const locInput = require('./fixtures/card-period-movements-data').helocFixture();
-const locPublication = publish(locInput), locFace = face(locPublication, 'heloc');
-eq(locFace.includes('Activity in details'), true, 'LOC makes its activity-only scope explicit');
-eq(locFace.includes('data-card-posted-movement'), false, 'LOC does not claim the credit-card movement metric');
+const locPublication = publish(locInput);
 eq(locPublication.cards.find(card => card.id === 'heloc').netChange.amount, 25.35,
   'LOC native endpoint and activity publication remains unchanged');
-eq(/data-card-posted-movement="unavailable"[^>]*>Unavailable<\/small>/.test(face(publish(x), 'triangle')), true, 'UI unavailable wording');
-const tampered = publish(x); tampered.cards[0].postedMovement.trust = 'estimated';
-eq(/data-card-posted-movement="unavailable"[^>]*>Unavailable<\/small>/.test(face(tampered, 'travelvisa')), true, 'UI rejects wrong trust');
-for (const [name, mutate] of [
-  ['incomplete', r => { r.completeness = 'incomplete'; }],
-  ['unresolved reason', r => { r.reasons = ['unconfirmed']; }],
-  ['missing reasons', r => { delete r.reasons; }],
-  ['nonfinite', r => { r.magnitude = Infinity; }],
-  ['negative magnitude', r => { r.magnitude = -1; }],
-  ['unknown direction', r => { r.direction = '<script>'; }],
-  ['false flat', r => { r.direction = 'flat'; }],
-]) {
-  const p = publish(x); mutate(p.cards[0].postedMovement);
-  eq(/data-card-posted-movement="unavailable"[^>]*>Unavailable<\/small>/.test(face(p, 'travelvisa')), true, 'UI rejects ' + name);
-}
 const duplicateRef = copy(x);
 duplicateRef.packet.transactions.push({ ...template, id: 'other-id' });
 eq(movement(duplicateRef).amount, null, 'repeated native reference never counts twice');

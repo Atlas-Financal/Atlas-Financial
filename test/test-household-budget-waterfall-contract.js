@@ -46,23 +46,21 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+  const planSrc = read('public/stack-saved-close.js');
+  const bootSrc = read('public/stack-boot.js');
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
     grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
     grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
     grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
     grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
+    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
     grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
     grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
     grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
     grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
     grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
     grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
     grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
     grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
@@ -72,16 +70,24 @@ function loadComposer() {
     grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
     grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
     grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
     grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
     grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
   ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallsHtml, calendarBudgetHtml, money2 });`,
+  const page = vm.runInNewContext(
+    `${source}\n({ calendarWaterfallHtml, calendarBudgetHtml, money2 });`,
     { Forecast: F }
   );
+  // The saved-close drawing prints one period's waterfall; this picks the selected period(s) the way the page did.
+  page.calendarWaterfallsHtml = (view, show) => {
+    const periods = (view && view.calendarPeriods) || [];
+    if (!periods.length) return '';
+    const activeId = (view && view.activeCalendarPeriodId) || (periods[0] && periods[0].id);
+    const pick = show || activeId;
+    const visible = pick === 'both' ? periods : periods.filter(p => p.id === pick);
+    const shown = visible.length ? visible : periods.filter(p => p.id === activeId);
+    return shown.map(period => page.calendarWaterfallHtml(period)).join('');
+  };
+  return page;
 }
 
 const PAYDAY = '2026-08-28';
@@ -597,7 +603,7 @@ console.log('=== 12. Plan renders Forecast leftovers; it does not recalculate th
   ok(html && html.includes(composer.money2(active.afterHouseholdBudget))
       && html.includes(composer.money2(active.afterBills)),
     'page prints Forecast afterBills and afterHouseholdBudget');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+  const planSrc = read('public/stack-saved-close.js');
   const waterfallFn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(planSrc);
   const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(waterfallFn && /period\.afterHouseholdBudget/.test(waterfallFn[0])
@@ -663,7 +669,7 @@ console.log('=== 13. Protective spending reserve is Forecast budgetHold, not a p
       && waterfall.includes(composer.money2(active.afterBills))
       && waterfall.includes(composer.money2(active.afterHouseholdBudget)),
     'waterfall prints afterBills, Household Budget Total, and afterHouseholdBudget from Forecast');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+  const planSrc = read('public/stack-saved-close.js');
   const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(budgetFn && /period\.budgetHold/.test(budgetFn[0])
       && /Protective spending reserve/.test(budgetFn[0])

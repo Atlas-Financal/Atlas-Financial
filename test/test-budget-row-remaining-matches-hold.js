@@ -1,8 +1,9 @@
 'use strict';
-// A household Budget category row's printed Remaining is the remainder the from-today household hold uses
-// (heldRemainder): one rule, no second calculation. The page prints Forecast's `remaining` field and computes
-// nothing; this suite drives the real chain, Forecast.recommend -> the page's own renderer (plan.js
-// calendarWaterfallHtml, loaded in a vm as test/test-budget-household-total-display.js does).
+// A household Budget category row's published Remaining is the remainder the from-today household hold uses
+// (heldRemainder): one rule, no second calculation. A page prints Forecast's `remaining` field and computes
+// nothing; this suite drives the real chain, Forecast.recommend, and checks the published row. (The previous
+// Budget page's print of that field was removed with the page, C1 S7; a null remaining is what a page must print
+// as no Remaining.)
 //
 // Invented worlds, each worked by hand (card world: Bills 500, card minimum 25, one Groceries allowance of 150
 // with a 75 weekly figure; a purchase of 80 on the card; the from-today figure is 500 - reserve - remainder - 25):
@@ -30,7 +31,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
@@ -38,28 +38,7 @@ const { world, run } = require('./fixtures/card-coverage-aggregate-world');
 let checks = 0;
 const eq = (a, b, msg) => { assert.deepEqual(a, b, msg); checks++; };
 
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
-const render = (period, plan) => { context.period = period; context.plan = plan; return vm.runInContext('calendarWaterfallHtml(period,null,null,plan,true)', context); };
-const money = n => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(n).replace(/^-/, '−');
 
-// The block the page prints for one category, and the Remaining it carries (null when the row prints none).
-function block(html, id) {
-  const part = html.split('data-budget-category="' + id + '"')[1];
-  assert.ok(part, 'the page prints a ' + id + ' row');
-  return part.split('data-budget-category=')[0];
-}
-function printedRemaining(html, id) {
-  const m = /<dt>Remaining<\/dt><dd>([^<]*)<\/dd>/.exec(block(html, id).replace(/\s+/g, ' '));
-  return m ? m[1] : null;
-}
 const purchase = ['card', 80, null, 'purchase'];
 const asRefund = (amount = 30, account = 'card') => [account, -amount, null, 'refund', { is_group_parent: true }];
 const probeEdit = x => { x.data.plan.budget.categories = [
@@ -68,7 +47,7 @@ const probeEdit = x => { x.data.plan.budget.categories = [
 const rowOf = (s, id) => s.period.householdBudget.find(r => r.id === id);
 const cardWorld = (rows, opts, runner) => {
   const s = (runner || run)(world(rows, opts));
-  return { s, html: render(s.period, s.observed.data.plan) };
+  return { s };
 };
 // The hold's remainder, worked from the published hold and spent by the stated rule (never from `remaining`).
 const hold = (h, spent) => Math.max(0, Math.min(h, Math.max(0, h - spent)));
@@ -96,23 +75,19 @@ const runMutant = x => {
 
 console.log('1. An oversize linked refund: the printed Remaining is the hold, never past it');
 for (const [refund, spent, printed] of [[120, -40, 150], [105, -25, 150], [80, 0, 150]]) {
-  const { s, html } = cardWorld([purchase, asRefund(refund)]);
+  const { s } = cardWorld([purchase, asRefund(refund)]);
   const row = rowOf(s, 'groceries');
   eq([row.spent, row.hold, row.remaining], [spent, 150, printed], 'refund ' + refund + ': published spent, hold, remaining');
   eq(row.remaining, hold(row.hold, row.spent), 'refund ' + refund + ': the published Remaining is the hold remainder');
-  eq(printedRemaining(html, 'groceries'), money(printed), 'refund ' + refund + ': the page prints ' + money(printed));
   eq([s.coverage.reservedCash, s.period.fromTodayFunding.availableNow], [Math.max(0, spent), 500 - Math.max(0, spent) - printed - 25],
     'refund ' + refund + ': available now 500 - reserve - the printed remainder - 25');
 }
 
 console.log('2. A negative-hold Other row (purchase and refund join Other): no Remaining printed, never $0.00');
 {
-  const { s, html } = cardWorld([purchase, asRefund(120)], { edit: probeEdit });
+  const { s } = cardWorld([purchase, asRefund(120)], { edit: probeEdit });
   eq(s.period.householdBudget.map(r => [r.id, r.hold, r.spent, r.remaining]),
     [['fuel', 150, 0, 150], ['other-spending', -40, -40, null]], 'published rows');
-  eq(printedRemaining(html, 'fuel'), money(150), 'Fuel prints its untouched 150');
-  eq(printedRemaining(html, 'other-spending'), null, 'Other prints no Remaining at all: not $0.00 and not 40');
-  assert.doesNotMatch(block(html, 'other-spending'), /Remaining/); checks++;
   eq([s.coverage.reservedCash, s.period.fromTodayFunding.availableNow], [0, 500 - 0 - (150 + hold(-40, -40)) - 25],
     'available now 500 - 0 - (150 + 0) - 25 = 325');
 }
@@ -120,20 +95,18 @@ console.log('2. A negative-hold Other row (purchase and refund join Other): no R
 console.log('3. Normal rows and an overspent row are as before');
 for (const [rows, spent, remaining, over] of [[[purchase], 80, 70, 0], [[purchase, asRefund(30)], 50, 100, 0],
   [[['card', 200, null, 'purchase']], 200, -50, 50]]) {
-  const { s, html } = cardWorld(rows);
+  const { s } = cardWorld(rows);
   const row = rowOf(s, 'groceries');
   eq([row.spent, row.remaining, row.overspend], [spent, remaining, over], 'spent ' + spent + ': remaining ' + remaining);
-  eq(printedRemaining(html, 'groceries'), money(remaining), 'the page prints ' + money(remaining));
   if (over === 0) eq(row.remaining, hold(row.hold, row.spent), 'within plan the printed Remaining is the hold remainder');
   else eq([row.hold, hold(row.hold, row.spent)], [200, 0], 'over plan the hold remainder is 0 while the row keeps the signed overspend');
 }
 
 console.log('4. Other spending with no target prints no Remaining');
 for (const [rows, otherSpent, available] of [[[purchase], 80, 245], [[purchase, asRefund(30)], 50, 275]]) {
-  const { s, html } = cardWorld(rows, { edit: probeEdit });
+  const { s } = cardWorld(rows, { edit: probeEdit });
   eq(s.period.householdBudget.map(r => [r.id, r.hold, r.spent, r.remaining]),
     [['fuel', 150, 0, 150], ['other-spending', otherSpent, otherSpent, null]], 'published rows');
-  eq(printedRemaining(html, 'other-spending'), null, 'no Remaining for a no-target Other row');
   eq(s.period.fromTodayFunding.availableNow, available, 'available now ' + available);
 }
 
@@ -146,10 +119,9 @@ console.log('5. Other spending with a dated target of 100');
   // spent 50 leaves 50; spent 80 leaves 20; spent 130 is over by 30 and keeps the signed -30.
   for (const [rows, spent, remaining, over] of [[[purchase, asRefund(120)], -40, 100, 0], [[purchase, asRefund(30)], 50, 50, 0],
     [[purchase], 80, 20, 0], [[['card', 130, null, 'purchase']], 130, -30, 30]]) {
-    const { s, html } = cardWorld(rows, { edit: dated });
+    const { s } = cardWorld(rows, { edit: dated });
     const row = rowOf(s, 'other-spending');
     eq([row.planned, row.spent, row.remaining, row.overspend], [100, spent, remaining, over], 'Other published, spent ' + spent);
-    eq(printedRemaining(html, 'other-spending'), money(remaining), 'the page prints ' + money(remaining));
     if (over === 0) eq(row.remaining, hold(row.hold, row.spent), 'within plan: the hold remainder');
   }
 }

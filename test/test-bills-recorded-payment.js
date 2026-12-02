@@ -1,4 +1,6 @@
 'use strict';
+// Recorded household minimum action stays separate from issuer settlement, proved on Forecast's publication and the
+// bill detail evidence. The old Budget page's Paid/qualifier markup checks retired with that page.
 const { stripUnconfirmedBills } = require('./lib/unconfirmed-bills-addition');
 const { stripMissingDeposit } = require('./lib/missing-deposit-addition');
 const { stripPaydaySchedule: stripPayday } = require('./lib/payday-schedule-addition');
@@ -49,18 +51,6 @@ function sent(changes = {}) {
   return { scheduledDate: '2026-10-07', confirmed: true, intent: 'minimum',
     debitId: 'invented-recorded-send', postedOn: NOW, amount: 52.67,
     currency: 'cad', fundingAccountId: 'chequing-a', pending: false, ...changes };
-}
-function renderer() {
-  const context = vm.createContext({ Forecast: F, BillDetail: Detail, console,
-    addEventListener() {}, document: { addEventListener() {}, querySelectorAll() { return []; },
-      getElementById() { return null; }, documentElement: { dataset: {}, style: {} } },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-  vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {};', context);
-  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8')), context);
-  return { presentation(row) { context.row = row; return JSON.parse(vm.runInContext('JSON.stringify(budgetBillPresentation(row))', context)); },
-    html(row) { context.row = row; return vm.runInContext('budgetBillBrowseRowHtml(row)', context); } };
 }
 function publication(x, engine = F) {
   const r = engine.recommend(x.data.plan, NOW, { debts: x.data.debts });
@@ -166,7 +156,6 @@ function frozenEq(r, frozenR, label = 'frozen monetary/null publications') {
   assert.throws(() => incumbentNumbers(changedPublisher), assert.AssertionError,
     'new namespace ownership is positively validated'); checks++;
 }
-const render = renderer();
 const cases = [
   ['absent', null, undefined, false],
   ['partial', [sent({ amount: 46.38 })], 'partial', false],
@@ -190,10 +179,9 @@ const cases = [
     { fundingAccountId: 'chequing-b' }, { postedOn: '2026-10-06' },
     { scheduledDate: '2026-11-07' }].map(change => [JSON.stringify(change), [sent(change)], undefined, false]),
 ];
-for (const [name, records, action, paid] of cases) {
+for (const [name, records, action] of cases) {
   const x = fixture(records), input = JSON.stringify(x.data), { r, period, row } = publication(x);
   eq(row.householdPaymentStatus, action, name + ': independent full/partial/no-recorded-action oracle');
-  eq(render.presentation(row).kind === 'paid', paid, name + ': household Paid display');
   eq(JSON.stringify(x.data), input, 'read/render does not mutate financial data');
   frozenEq(publication(x, noCarryF).r, publication(x, oldF).r, 'every monetary/null publication unchanged ' + name);
   eq([row.date, row.occurrenceKey], ['2026-10-08', 'triangle@2026-10-07']);
@@ -215,7 +203,6 @@ for (const [name, records, action, paid] of cases) {
       ok(html.includes('2026-10-05') && !html.includes('invented-recorded-send'), 'date shown, audit identity private');
     }
   }
-  if (paid) ok(render.html(row).includes('Paid · Money sent'), 'complete posted send has a visible qualifier');
 }
 for (const reverse of [false, true]) {
   const x = fixture([sent()]);
@@ -223,7 +210,7 @@ for (const reverse of [false, true]) {
   if (reverse) x.data.plan.obligations.reverse();
   const { r, period } = publication(x);
   eq(period.bills.filter(row => ['triangle', 'mbna'].includes(row.id))
-    .some(row => render.presentation(row).kind === 'paid'), false, 'one debit reused across obligations cannot establish either action');
+    .some(row => ['sent', 'paid', 'partial'].includes(row.householdPaymentStatus)), false, 'one debit reused across obligations cannot establish either action');
   frozenEq(publication(x, noCarryF).r, publication(x, oldF).r, 'cross-obligation conflict preserves every incumbent monetary field');
 }
 // Independent issuer settlement takes precedence over the household send's
@@ -240,10 +227,6 @@ for (const mode of ['partial', 'estimated']) for (const receipt of [false, true]
   const immutable = JSON.stringify(x.data), { r, row } = publication(x), baseline = publication(x, oldF);
   const name = `${mode}: receipt=${receipt}, inclusion=${inclusion}, conflict=${conflict}`;
   eq(row.householdPaymentStatus, conflict ? 'unconfirmed' : mode === 'partial' ? 'partial' : 'sent', name + ': action remains separate');
-  eq(render.presentation(row).kind === 'paid', receipt, name + ': qualified issuer settlement stays Paid');
-  eq(render.presentation(row).qualifier, conflict ? 'Payment allocation unconfirmed'
-    : mode === 'partial' ? (receipt ? 'Partial payment sent' : 'Rest unknown') : 'Money sent; minimum amount unconfirmed', name + ': qualifier retained');
-  if (mode === 'partial' && !conflict && !receipt) eq(render.presentation(row).label, 'Partly paid', name + ': a short confirmed minimum reads Partly paid, never Paid');
   eq([row.status, row.settlement, row.remaining, row.issuerMinimumStatus, row.cashInclusionStatus],
     [baseline.row.status, baseline.row.settlement, baseline.row.remaining, baseline.row.issuerMinimumStatus, baseline.row.cashInclusionStatus], name + ': existing authority unchanged');
   frozenEq(publication(x, noCarryF).r, baseline.r, name + ': all monetary/null publications unchanged');
@@ -256,14 +239,10 @@ for (const mode of ['partial', 'estimated']) for (const receipt of [false, true]
       name + ': no repeated principal payment');
   }
 }
-eq(render.presentation({ status: 'PAID', settlement: 'represented' }).kind, 'paid', 'represented settlement without a send remains Paid');
-eq(render.presentation({ status: 'pending', settlement: 'represented', cashPaymentStatus: 'sent', householdPaymentStatus: 'partial' }).kind,
-  'pending', 'pending evidence retains its existing precedence');
 for (const receipt of [false, true]) for (const inclusion of [false, true]) {
   const x = fixture([sent(inclusion ? { cashIncludedAsOf: NOW } : {})]);
   if (receipt) x.data.plan.opening.representedEvents.push({ id: 'triangle', date: '2026-10-07', effectiveAsOf: NOW });
   const { r, row } = publication(x);
-  eq(render.presentation(row).kind, 'paid');
   eq([row.issuerMinimumStatus, row.cashInclusionStatus], [receipt ? 'satisfied' : 'unconfirmed', inclusion ? 'included' : 'unconfirmed']);
   eq(r.sim.ending === null, !(receipt && inclusion), 'both separate confirmations needed to release cash publication');
   frozenEq(publication(x, noCarryF).r, publication(x, oldF).r);
@@ -277,7 +256,6 @@ for (const receipt of [false, true]) for (const inclusion of [false, true]) {
   if (receipt) x.data.plan.opening.representedEvents.push({ id: 'triangle', date: '2026-10-07', effectiveAsOf: NOW });
   const { r, row } = publication(x), html = Detail.html(row, x.data, {});
   eq(row.householdPaymentStatus, 'unconfirmed', 'conflict always withholds household action assurance');
-  eq(render.presentation(row).kind === 'paid', receipt, 'independent qualified issuer settlement retains existing Paid');
   eq([row.issuerMinimumStatus, row.cashInclusionStatus], [receipt ? 'satisfied' : 'unconfirmed', inclusion ? 'included' : 'unconfirmed']);
   ok(html.includes('Payment allocation unconfirmed') && !html.includes('<dt>Money sent</dt>'));
   ok(html.includes('<dt>Lender minimum confirmation</dt><dd>' + (receipt ? 'Confirmed' : 'Not confirmed') + '</dd>'));
@@ -287,7 +265,6 @@ for (const receipt of [false, true]) for (const inclusion of [false, true]) {
   const x = fixture([sent()]); delete x.data.plan.obligations[0].statementOccurrences;
   const { r, row } = publication(x);
   eq(row.householdPaymentStatus, 'sent', 'estimated requirement does not establish complete payment');
-  eq(render.presentation(row).kind === 'paid', false);
   ok(Detail.html(row, x.data, {}).includes('full required amount is not confirmed'));
   frozenEq(publication(x, noCarryF).r, publication(x, oldF).r);
 }
@@ -299,11 +276,8 @@ for (const receipt of [false, true]) for (const inclusion of [false, true]) {
   eq(holders.map(v => v.timelineRole), ['past'], 'the earlier statement stays in its own period');
   const earlier = holders[0].bills.find(b => b.id === 'mbna-aug31');
   eq([earlier.date, earlier.paidState, earlier.remaining], ['2026-08-31', 'not-paid', 31.17]);
-  ok(render.html(earlier).includes('earlier August statement'));
   const current = period.bills.find(b => b.id === 'mbna');
   eq([current.date, current.planned], ['2026-09-30', 52.33]);
-  ok(render.html(current).includes('September minimum'));
-  eq(render.presentation(current).kind === 'paid', false);
   eq(Math.round(period.totalBillsThisPeriod * 100), 9972, 'only the two current minimums count');
 }
 console.log('Recorded Bills action: ' + checks + ' assertions passed.');

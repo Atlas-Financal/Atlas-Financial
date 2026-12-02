@@ -1,14 +1,10 @@
 'use strict';
-/* AF-OPERATE-06 — independent proof for the homepage debt answer. */
-const fs = require('fs');
-// The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
-// stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
+/* AF-OPERATE-06 — independent proof for the debt answer Forecast publishes. The classic page's debt-answer markup is
+ * deleted (C1 S7, docs/C1_TEST_DISPOSITIONS.md); the Forecast arithmetic and the page-script guard stay. */
+// The "never" assertion reads every page script, the Stack page included.
 const { neverRaw } = require('./lib/page-scripts');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const live = require('../data.json');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -16,25 +12,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function debtComposer() {
-  const app = read('public/app.js');
-  const plan = read('public/plan.js');
-  const grab = (src, re, label) => {
-    const match = re.exec(src);
-    if (!match) throw new Error('missing ' + label);
-    return match[0];
-  };
-  return vm.runInNewContext([
-    grab(app, /^const money2 = .*$/m, 'money2'),
-    grab(app, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(app, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(plan, /^function operatingDebtAnswerHtml\([\s\S]*?\n\}$/m, 'operatingDebtAnswerHtml'),
-    '({ operatingDebtAnswerHtml, money2 })',
-  ].join('\n'));
-}
-
 const policy = {
   policy: 'true-surplus-highest-interest',
   eligibleDebts: 'revolving-cards-and-heloc',
@@ -121,37 +98,9 @@ const blockedAllocation = F.paydayAllocation(fixture(300), '2026-09-01',
 ok(near(blockedAllocation.extraDebt.allocated, 0),
   'the payday allocation sends no extra principal when target authority fails closed');
 
-console.log('\n=== homepage renders Forecast answers without ranking ===');
-const composer = debtComposer();
-const zero = JSON.parse(JSON.stringify(alloc));
-zero.extraDebt.allocated = 0;
-const zeroHtml = composer.operatingDebtAnswerHtml(zero);
-ok(zeroHtml.includes('Mortgage payment') && zeroHtml.includes('$25.00')
-  && zeroHtml.includes('not confirmed') && !/estimated/i.test(zeroHtml),
-  'displayed required debt amount and trust state come from Forecast');
-ok(zeroHtml.includes('No extra debt payment this payday.')
-  && zeroHtml.includes('$0.00 extra principal allocated this payday'),
-  'zero extra allocation is explicit');
-ok(zeroHtml.includes('Debt target:</b> High card')
-  && !zeroHtml.includes('Extra debt money this payday goes to High card'),
-  'a zero allocation may show the authorized target but never says it received surplus');
-const positiveHtml = composer.operatingDebtAnswerHtml(alloc);
-ok(positiveHtml.includes('Extra debt money this payday goes to High card')
-  && !positiveHtml.includes('Extra debt money this payday goes to Low card'),
-  'a positive allocation names only Forecast\'s authorized target as receiving surplus');
-ok(positiveHtml.includes('$150.00 extra principal allocated this payday'),
-  'amount this payday is the direct Forecast.paydayAllocation value');
-ok(positiveHtml.includes('extra money would next go to Low card'),
-  'the displayed next consequence is the one Forecast returned');
-ok(/not proof that a payment occurred/.test(positiveHtml),
-  'allocation and target do not imply a payment occurred');
-
-const page = read('public/plan.js');
-const renderer = /function operatingDebtAnswerHtml\([\s\S]*?\n\}/.exec(page);
-ok(renderer && !/\.sort\(|\.rate\s*[<>]=?|openingBalance|absorbable\s*[-+*/]/.test(renderer[0]),
-  'the page performs no target ranking or debt-capacity arithmetic');
+console.log('\n=== page scripts do not own the target ===');
 ok(neverRaw(/plan\.nextDollar\s*&&\s*plan\.nextDollar\.target/).length === 0,
-  'no page script (classic or Stack) reads a stored policy target');
+  'no page script reads a stored policy target');
 
 console.log('\n=== current household answer ===');
 const currentPriority = F.debtPriority(live.plan, live.debts);

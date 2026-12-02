@@ -7,7 +7,7 @@
  * chequing-a / BILLS ACCOUNT only). They are different contracts.
  * Proven household-internal movements explain cash location without
  * becoming leftover income or leftover spending. Forecast owns the
- * packet; the page reprints it.
+ * packet (the page helper that printed it was deleted with the previous Budget page).
  *
  * Independent reconstruction does not call the producing helper (L-002).
  * Synthetic amounts only (L-006).
@@ -33,20 +33,6 @@ function grab(src, re, label) {
   const match = re.exec(src);
   if (!match) throw new Error('missing ' + label);
   return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(planSrc, /^function operatingCashExplanationHtml\([\s\S]*?\n\}$/m, 'operatingCashExplanationHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ operatingCashExplanationHtml, money2 });`,
-    { Forecast: F }
-  );
 }
 
 const PAYDAY = '2026-09-11';
@@ -260,8 +246,7 @@ function packetKeys(obj) {
   return obj && typeof obj === 'object' ? Object.keys(obj) : [];
 }
 
-const composer = loadComposer();
-const planSrc = read('public/plan.js');
+const planSrc = read('public/stack-saved-close.js');
 const { readForecastSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 
@@ -569,22 +554,14 @@ console.log('=== E. Page reprints Forecast identities and does not compute a gap
   const advice = recommend(plan, txs);
   const active = period(advice.defaultView, 'this-pay-period');
   const expl = active.operatingCashExplanation;
-  const html = composer.operatingCashExplanationHtml(expl);
   const independentLeft = independentLeftover(plan, active);
   const independentCash = independentOperatingCash(plan);
-  ok(html && /data-operating-cash-explanation/.test(html)
-      && /data-same-contract="false"/.test(html)
-      && html.includes(`data-leftover="${expl.leftover}"`)
-      && html.includes(`data-operating-cash="${expl.operatingCash}"`)
-      && html.includes(composer.money2(independentLeft))
-      && html.includes(composer.money2(independentCash))
-      && html.includes(expl.leftoverNote)
-      && html.includes(expl.operatingCashNote)
-      && /data-operating-cash-movement="leaves-operating-cash"/.test(html)
-      && html.includes(expl.movements[0].operatingCashEffectNote),
-    'page reprints Forecast leftover, Current Balance, sameContract, and effect notes');
-  const htmlFn = grab(planSrc, /^function operatingCashExplanationHtml\([\s\S]*?\n\}$/m,
-    'operatingCashExplanationHtml');
+  ok(expl && expl.sameContract === false
+      && near(expl.leftover, independentLeft) && near(expl.operatingCash, independentCash)
+      && !!expl.leftoverNote && !!expl.operatingCashNote
+      && expl.movements[0].operatingCashEffect === 'leaves-operating-cash'
+      && !!expl.movements[0].operatingCashEffectNote,
+    'Forecast publishes leftover, Current Balance, sameContract, and effect notes');
   const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m,
     'calendarWaterfallHtml');
   ok(/Balance After Deductions/.test(waterfallFn)
@@ -594,10 +571,8 @@ console.log('=== E. Page reprints Forecast identities and does not compute a gap
       && !/'08'|'09'|'10'|'11'/.test(waterfallFn),
     'calendarWaterfallHtml stops at Balance After Deductions and does not print the explanation');
 
-  ok(!/explanation\.leftover\s*-/.test(htmlFn)
-      && !/explanation\.operatingCash\s*-/.test(htmlFn)
-      && !/TFR-/.test(htmlFn) && !/householdInternalMovements/.test(htmlFn),
-    'page helper does not subtract leftover from cash or pair transfers');
+  ok(require('./lib/page-scripts').neverCode(/householdInternalMovements|TFR-/).length === 0,
+    'no page script pairs transfers or subtracts leftover from cash');
   ok(/leftoverIdentity: 'balance-after-deductions'/.test(forecastSrc)
       && /'posted-planning-hub'/.test(forecastSrc)
       && /'planned-dale-payday'/.test(forecastSrc)

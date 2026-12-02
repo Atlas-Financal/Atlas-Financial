@@ -33,26 +33,10 @@ function grab(src, re, label) {
   return match[0];
 }
 
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ liveCurrentBalanceHtml, providerBalanceDate, money2 });`,
-    { Forecast: F }
-  );
-}
-
+// The provider balance date the Budget page stamps (moved to public/stack-boot.js).
+const bootSrc = read('public/stack-boot.js');
+const providerBalanceDateSrc = grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate');
+const composer = vm.runInNewContext(providerBalanceDateSrc + '\n({ providerBalanceDate });');
 const CHEQUING_A = 629.27;
 const CHEQUING_B = 309.77;
 const SAVINGS = 40.58;
@@ -150,9 +134,7 @@ function publishedCurrentBalance(plan, asOf) {
   };
 }
 
-const composer = loadComposer();
 const livePlanSrc = require('./lib/plan-source').withBoot(read('scripts/live-plan.js'));
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const { readForecastEngineSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastEngineSource());
 
@@ -187,9 +169,6 @@ console.log('\n=== 2. Savings is excluded from Current Balance ===');
     'designated savings is not ordinary Forecast spendable opening');
   ok(near(pub.alloc, expected) && !near(pub.alloc, spendable),
     'Current Balance is not chequing + savings');
-  const html = composer.liveCurrentBalanceHtml(pub.advice.defaultView, null, pub.advice.paydayAllocation);
-  ok(html.includes(composer.money2(expected)) && !html.includes(composer.money2(spendable)),
-    'homepage Current Balance prints hub cash, not the savings-inclusive pool');
 }
 
 console.log('\n=== 3. TENNIS INCOME is excluded from Current Balance ===');
@@ -200,9 +179,6 @@ console.log('\n=== 3. TENNIS INCOME is excluded from Current Balance ===');
   const pub = publishedCurrentBalance(plan);
   ok(!near(pub.alloc, withTennis) && near(pub.alloc, expected),
     'TENNIS INCOME is not added into Current Balance');
-  const html = composer.liveCurrentBalanceHtml(pub.advice.defaultView, null, pub.advice.paydayAllocation);
-  ok(!html.includes(composer.money2(withTennis)),
-    'homepage Current Balance does not print hub + tennis');
 }
 
 console.log('\n=== 4. Increasing savings alone does not change Current Balance ===');
@@ -283,7 +259,7 @@ console.log('\n=== 8. Account freshness / Lunch Money timestamp behavior remains
       && livePlanSrc.indexOf('for (const id of POSTED_CASH)')
         < livePlanSrc.indexOf('function collectObservedCash'),
     'assertFreshLivePacket still fails closed when any required posted-cash identity is stale');
-  const dateFn = grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate');
+  const dateFn = grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate');
   ok(/observedCash && liveOverlay\.observedCash\.accounts/.test(dateFn)
       && !/chequing-a/.test(dateFn) && !/savings/.test(dateFn),
     'Current Balance date still uses incumbent observedCash evidence dates, not a chequing-only filter');
@@ -339,15 +315,9 @@ console.log('\n=== 10. Authority stays in Forecast; pages do not subtract saving
   ok(/liveCurrentBalance: liveCurrentBalance != null \? roundCent\(liveCurrentBalance\) : null/.test(forecastSrc)
       && /postedBillsAccountCash\(plan\)/.test(forecastSrc),
     'paydayAllocation publishes hub cash as liveCurrentBalance and fails closed');
-  const htmlFn = grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml');
-  ok(/view\.liveCurrentBalance|alloc\.liveCurrentBalance/.test(htmlFn)
-      && !/startingCashAmount/.test(htmlFn)
-      && !/Math\.max\(0,\s*b\)/.test(htmlFn),
-    'plan.js reprints Forecast liveCurrentBalance and does not compose A + max(0, B)');
-  const household = read('public/household-view.js');
-  ok(!/savings/.test(household) || !/Current Balance/.test(household)
-      || !/startingCashAmount/.test(household),
-    'household-view does not compute Current Balance');
+  const { neverCode } = require('./lib/page-scripts');
+  ok(neverCode(/startingCashAmount\s*\(/).length === 0,
+    'no page script composes Current Balance from the Forecast spendable opening (startingCashAmount)');
 }
 
 console.log('\n=== 11. Weekly surplus or overdraft does not change hub Current Balance ===');
@@ -359,12 +329,6 @@ console.log('\n=== 11. Weekly surplus or overdraft does not change hub Current B
     'independent hub reconstruction ignores positive Weekly');
   ok(near(surplusPub.alloc, surplusExpected) && near(surplusPub.view, surplusExpected),
     'Forecast Current Balance stays hub cash when Chequing B is positive');
-  const surplusHtml = composer.liveCurrentBalanceHtml(
-    surplusPub.advice.defaultView, null, surplusPub.advice.paydayAllocation
-  );
-  ok(surplusHtml.includes(composer.money2(surplusExpected)),
-    'Budget Current Balance prints the hub figure');
-
   const overdraftPlan = setCash(cashPlan(), 'chequing-b', -75.10);
   const overdraftExpected = independentHub(overdraftPlan);
   const pooledOverdraft = independentChequing(overdraftPlan);
@@ -374,12 +338,6 @@ console.log('\n=== 11. Weekly surplus or overdraft does not change hub Current B
     'independent hub reconstruction ignores a negative Weekly register');
   ok(near(overdraftPub.alloc, overdraftExpected) && near(overdraftPub.view, overdraftExpected),
     'Forecast Current Balance does not include a negative Chequing B register');
-  const overdraftHtml = composer.liveCurrentBalanceHtml(
-    overdraftPub.advice.defaultView, null, overdraftPub.advice.paydayAllocation
-  );
-  ok(overdraftHtml.includes(composer.money2(overdraftExpected))
-      && !overdraftHtml.includes(composer.money2(pooledOverdraft)),
-    'Budget Current Balance reprints hub cash and does not print pooled A+B');
 }
 
 if (failures) {

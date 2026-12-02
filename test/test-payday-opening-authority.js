@@ -54,23 +54,21 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+  const planSrc = read('public/stack-saved-close.js');
+  const bootSrc = read('public/stack-boot.js');
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
     grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
     grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
     grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
     grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
+    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
     grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
     grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
     grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
     grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
     grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
     grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
     grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
     grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
@@ -80,16 +78,24 @@ function loadComposer() {
     grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
     grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
     grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
     grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
     grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
   ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, calendarWaterfallsHtml, liveCurrentBalanceHtml, money2 });`,
+  const page = vm.runInNewContext(
+    `${source}\n({ calendarWaterfallHtml, money2 });`,
     { Forecast: F }
   );
+  // The saved-close drawing prints one period's waterfall; this picks the selected period(s) the way the page did.
+  page.calendarWaterfallsHtml = (view, show, liveOverlay, alloc, extraControls, plan) => {
+    const periods = (view && view.calendarPeriods) || [];
+    if (!periods.length) return '';
+    const activeId = (view && view.activeCalendarPeriodId) || (periods[0] && periods[0].id);
+    const pick = show || activeId;
+    const visible = pick === 'both' ? periods : periods.filter(p => p.id === pick);
+    const shown = visible.length ? visible : periods.filter(p => p.id === activeId);
+    return shown.map(period => page.calendarWaterfallHtml(period, liveOverlay, alloc, plan)).join('');
+  };
+  return page;
 }
 
 const DATED = '2026-08-19';
@@ -188,7 +194,7 @@ function recommend(plan, asOf, extra) {
 }
 
 const composer = loadComposer();
-const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+const planSrc = read('public/stack-saved-close.js');
 
 console.log('=== 1. Incomplete scheduled-only gap withholds the payday opening ===');
 {
@@ -433,7 +439,7 @@ console.log('\n=== 6. Incomplete gap withholds leftovers; complete gap is Foreca
       && /period\.afterHouseholdBudget/.test(waterfallFn)
       && !/\.opening\s*\+/.test(waterfallFn)
       && !/incomeAdded/.test(waterfallFn),
-    'plan.js renders Forecast leftovers; it does not add opening + income');
+    'the saved-close drawing renders Forecast leftovers; it does not add opening + income');
 }
 
 console.log('\n=== 7. Unscheduled pre-payday outflow must change the opening or withhold it ===');

@@ -254,29 +254,13 @@ console.log('4. Grok Bot\'s three conditions on the cash paid beyond a minimum (
     'condition 3: the payment of the minimum (counted as the bill) is not netted again; remainder as main', JSON.stringify(line(v3).deduction));
 }
 
-console.log('5. Consumers carry the signed card term as published (review 7106640633): the assistant packet and the classic breakdown');
+console.log('5. Consumers carry the signed card term as published (review 7106640633): the assistant packet and the published terms');
 {
   const A = require('../scripts/assistant-packet');
-  const fs = require('node:fs');
-  // The classic Budget page's terms block, rendered by public/plan.js on the period Forecast published.
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const page = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  page.window = page; page.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(__dirname, '..', 'public', name + '.js'), 'utf8');
-  vm.runInContext(script('app'), page); vm.runInContext('App.boot=()=>{};', page);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), page);
-  const termsOf = (view, plan) => {
-    page.period = view; page.plan = plan;
-    const html = vm.runInContext('calendarWaterfallHtml(period,null,null,plan,false)', page);
-    const block = html.split(`data-bad-terms-period="${view.id}"`)[1] || '';
+  // The period's published terms, in cents (the previous Budget page's printed breakdown was removed with that page, C1 S7).
+  const termsOf = view => {
     const out = {};
-    for (const m of block.matchAll(/data-bad-term="([A-Za-z]+)" data-bad-term-trust="[a-z]+"[^>]*>.*?<span data-bad-term-amount>([^<]*)<\/span>/g)) {
-      const t = m[2].match(/^(−|-)?\$([\d,]+)\.(\d\d)$/);
-      out[m[1]] = t ? (t[1] ? -1 : 1) * (Number(t[2].replace(/,/g, '')) * 100 + Number(t[3])) : null;
-    }
+    for (const [key, value] of Object.entries(view.predictedEndingBalanceTerms || {})) if (typeof value === 'number') out[key] = Math.round(value * 100);
     return out;
   };
   const interest = n => ['card', n, null, 'purchase', { payee: 'INTEREST CHARGES', category_name: 'Interest' }];
@@ -294,10 +278,10 @@ console.log('5. Consumers carry the signed card term as published (review 710664
     `packet, ${name}: Balance After Deductions ${bad / 100} with its signed card term ${term === null ? 'absent' : term / 100}`, JSON.stringify(p0));
     const advice = F.recommend(o.data.plan, x.asOf, F.budgetRecommendInputs(data, {}));
     const view = active(advice);
-    const printed = termsOf(view, o.data.plan);
+    const printed = termsOf(view);
     const sum = printed.periodIncome - printed.assignedBills - printed.householdBudgetHold - (printed.cardRepaymentAdjustment || 0);
     ok(printed.balanceAfterDeductions === bad && (term === null ? !('cardRepaymentAdjustment' in printed) : printed.cardRepaymentAdjustment === term)
-      && sum === bad, `classic breakdown, ${name}: the printed terms (card term ${term === null ? 'absent' : 'printed'}) add up to the printed ${bad / 100}`,
+      && sum === bad, `published terms, ${name}: the terms (card term ${term === null ? 'absent' : 'published'}) add up to the published ${bad / 100}`,
     JSON.stringify(printed));
   }
 }
