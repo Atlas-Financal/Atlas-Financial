@@ -504,6 +504,7 @@ function loadPlan() {
     'public/budget-card-movements.js',
     'public/budget-sheet-motion.js',
     'public/plan.js',
+    'public/stack-boot.js',
   ]);
 }
 

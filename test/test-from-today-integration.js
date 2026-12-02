@@ -110,7 +110,7 @@ const context = vm.createContext({ Forecast: F, console, addEventListener() {},
 });
 vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
 vm.runInContext('App.boot = () => {};', context);
-vm.runInContext(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8'), context);
+vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8')), context);
 context.row = first.current; context.plan = first.overlay.data.plan;
 context.overlay = first.overlay.data.liveOverlay; context.alloc = first.advice.paydayAllocation;
 const html = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context);

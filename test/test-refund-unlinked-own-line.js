@@ -28,7 +28,7 @@ const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
 
 const read = rel => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 const grab = (src, re, name) => { const m = src.match(re); if (!m) throw new Error('printer ' + name + ' not found'); return m[0]; };
-const appSrc = read('public/app.js'), planSrc = read('public/plan.js');
+const appSrc = read('public/app.js'), planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const printer = vm.runInNewContext([
   grab(appSrc, /^const money2 = .*$/m, 'money2'),
   grab(planSrc, /^const budgetBrowseKnown = .*$/m, 'budgetBrowseKnown'),

@@ -60,7 +60,7 @@ const plainAdvice = advise(null), plain = viewOf(plainAdvice);
 // The saved-close rule has one reader, budgetSavedClose, and is spelled inline
 // in the two renderers that suites load without the rest of plan.js. All
 // three must be the same rule, and those two must not need the reader.
-const planSource = fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8');
+const planSource = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'));
 const body = name => (planSource.match(new RegExp('^function ' + name + '\\([\\s\\S]*?\\n\\}$', 'm')) || [''])[0];
 const RULE = "capturedClose?.source === 'period-history'";
 for (const name of ['budgetSavedClose', 'calendarBudgetHtml', 'calendarWaterfallHtml']) {
@@ -97,7 +97,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
 context.plan = today;
 const compact = period => { context.p = period; return vm.runInContext('calendarWaterfallHtml(p,null,null,plan,true)', context); };
 const closedPage = period => { context.p = period; return vm.runInContext('historicalPeriodHtml(p)', context); };
