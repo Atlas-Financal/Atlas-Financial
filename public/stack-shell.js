@@ -75,9 +75,7 @@ try {
     // is rounded to the dollar for printing (half away from zero, so $2.50 prints $3 and −$2.50 prints −$3) and is
     // never used again; no sum, status or decision reads the printed text. A true minus sign; with signed, a plus on a
     // positive amount. An amount that prints as $0 carries no sign. '' for anything that is not a published number.
-    // With cents, as before: cents when the published amount has them ($12.50, but $150), only for a transaction line in
-    // a sheet, the ledger's own entry, which the household matches against the bank (the design shows no transaction
-    // list).
+    // With cents, print any published fractional amount to the cent ($12.50, but $150 for a whole amount).
     money(value, { signed = false, cents = false } = {}) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '';
       const fmt = cents && !Number.isInteger(value) ? CENTS : WHOLE;
@@ -142,7 +140,7 @@ try {
   const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // A chip's surplus, signed, in the page's one money format.
-  const money = n => StackBlocks.money(n, { signed: true });
+  const money = (n, cents) => StackBlocks.money(n, { signed: true, cents });
   const shortDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const dayLabel = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? shortDate.format(new Date(iso + 'T12:00:00Z')) : '');
@@ -211,7 +209,7 @@ try {
       // same type as every other figure (owner decision, Dale, 2026-11-23: no estimate styling).
       const value = amount == null
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(money(amount))}</span>`;
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(money(amount, surplus?.basis === 'last-recorded-snapshot'))}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`

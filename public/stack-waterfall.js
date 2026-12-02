@@ -110,14 +110,13 @@
     if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
     return TRUST_SOURCES[key];
   }
-  // Print equation terms to the cent. A standalone snapshot keeps its own display precision.
+  // Print equation terms and the dated snapshot to the cent.
   function amountCell(view, key, { sign = false } = {}) {
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
     const source = lineSource(view, key);
     const value = readPath(view, source);
-    const cents = view.stackSummary?.surplus?.basis !== 'last-recorded-snapshot';
     return isAmount(value)
-      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(globalThis.StackBlocks.money(value, { signed: sign, cents }))}</span>`
+      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(globalThis.StackBlocks.money(value, { signed: sign, cents: true }))}</span>`
       : `<span class="n" data-source="${source}" data-unpublished="true"></span>`;
   }
   // The design's marks before a label: a letter tile for each income line, a colour swatch for each deduction that
