@@ -98,6 +98,49 @@ async function proveDatedSavingsStillVisible() {
   assert.match(html, /data-budget-savings-total-saved>[^\n]*215\.04/);
 }
 
+async function proveHeldPayrollUsesRegime() {
+  const H = require('../acceptance/harness');
+  const Forecast = require('../../public/forecast');
+  const asOf = '2026-12-30';
+  const payday = '2027-01-01';
+  const previousPayday = '2026-12-18';
+  const streamAmount = 1400;
+  const w = H.baseWorld(asOf);
+  w.savingsPool = {};
+  w.productionOpened = true;
+  w.canonicalAsOf = previousPayday;
+  Object.assign(w.income[0], { anchor: '2026-12-04', label: 'Synthetic Seaspan payroll', amount: streamAmount });
+  w.planPatch = plan => {
+    plan.payrollPlanningAssumptions = { salaryRaiseFactor: 1, bonusRate: 0, authorizedThroughYear: 2027 };
+    plan.opening = { asOf: previousPayday, representedEvents: [{ id: 'payroll', date: previousPayday }] };
+    for (const row of plan.startingCash.breakdown) row.evidenceDate = previousPayday;
+  };
+  const employerCredit = (date, amount) =>
+    H.lm({ date, amount, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' });
+  w.transactions = [employerCredit(previousPayday, -streamAmount), employerCredit(asOf, -387.53)];
+  H.resetCaptures();
+  const { data, error } = H.dataOf(w);
+  assert.equal(error, null);
+  assert.equal(data.liveOverlay.operatingPlan, 'unavailable');
+  assert.equal(data.plan.opening.incomeReconciliation?.issues[0]?.date, payday);
+  assert.equal(data.liveOverlay.retainedRefresh, undefined);
+
+  const regime = Forecast.projectedDalePayroll(data.plan, payday, payday, { asOf });
+  const scheduled = regime.deposits.find(row => row.kind === 'regular' && row.date === payday);
+  assert.ok(Number.isFinite(scheduled?.net) && scheduled.net !== streamAmount,
+    'the invented schedule must distinguish the 2027 regime from the stored stream amount');
+  const view = await render(data);
+  const planned = view.active.stackSummary.income.earlyDeposit?.planned;
+  assert.equal(planned?.length, 1);
+  assert.equal(planned[0].date, payday);
+  assert.ok(planned[0].amount === scheduled.net, 'the held occurrence uses the dated payroll regime amount');
+  assert.equal(planned[0].trust, 'estimated');
+  assert.equal(view.active.stackSummary.income.total.amount, null);
+  assert.equal(view.active.stackSummary.surplus.amount, null);
+  assert.match(view.waterfall, /Early deposit to confirm/);
+  assert.doesNotMatch(view.waterfall, /\$387(?:\.53)?\b/);
+}
+
 async function proveEarlyEmployerPicture() {
   const refreshPath = require.resolve('../../scripts/server-live-refresh');
   const savedRefresh = require.cache[refreshPath];
@@ -212,6 +255,7 @@ async function proveEarlyEmployerPicture() {
     else delete require.cache[refreshPath];
     await mock.close();
   }
+  await proveHeldPayrollUsesRegime();
 }
 
 module.exports = { proveEarlyEmployerPicture, providerPayload };

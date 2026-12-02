@@ -147,11 +147,15 @@
       if (opts?.coldIncomeHold && view.role === 'active' && view.operatingPlanUnavailable === true
         && result.incomeReconciliation?.issues.length) {
         // #1713: publish the held occurrence's schedule for display beside
-        // the deposit notice. It stays outside received income and surplus.
+        // the deposit notice, using the same payroll walk as the recommendation.
+        // Recovery-run assumptions do not enter this display.
+        const schedule = {
+          ...result.planOptions, dalePayrollWalk: result.simOptions?.dalePayrollWalk, keepRepresented: true,
+        };
         const planned = result.incomeReconciliation.issues.map(({ id, date }) => {
-          const matches = expandEvents(plan, date, date, { keepRepresented: true })
+          const matches = expandEvents(plan, date, date, schedule)
             .filter(event => event.kind === 'income' && event.id === id);
-          const amount = matches.length === 1 && isStackFigure(matches[0].amount) ? matches[0].amount : null;
+          const amount = matches.length === 1 && isStackFigure(matches[0].amount) ? roundCent(matches[0].amount) : null;
           return { date, amount, trust: amount === null ? 'unavailable' : 'estimated' };
         });
         income.earlyDeposit = { status: 'to-confirm', planned };
