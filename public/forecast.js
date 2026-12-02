@@ -14711,7 +14711,7 @@
       const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
       const closing = same.filter(record => record.content.kind === 'closing')
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)))[0];
-      if (!closing) { markUnavailable(view); continue; }
+      if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, BASELINE_KINDS); continue; }
       const earlier = same.filter(record => BASELINE_KINDS.includes(record.content.kind)
         && String(record.capturedAt) <= String(closing.capturedAt))
         .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt))).pop() || null;
@@ -18658,7 +18658,7 @@
     ? require('./forecast-bills') : root.ForecastBills);
 
   const {
-    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, recordPeriodSnapshot,
     publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);

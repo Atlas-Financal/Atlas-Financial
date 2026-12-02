@@ -186,4 +186,27 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
   }
 });
 
-console.log(`packet pay-period total terms: ${passed} checks passed`);
+async function checkPrintedSurplus() {
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  for (const [options, expected] of [[{}, 1000], [{ held: true, item: true }, 400]]) {
+    // Pay 1400 less budget 400. The second world also has debits of 400 and 200.
+    const { data } = H.dataOf(householdWorld(options));
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const packet = Assistant.buildPacket({ data, periods: null, questionsMarkdown: '' });
+    const current = totals(packet).periods.find(period => period.role === 'current');
+    assert.equal(page.selectedKey(), current.periodStart);
+    assert.equal(current.stackSurplus.status, 'ok');
+    assert.equal(current.stackSurplus.amount, expected);
+    const printed = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'));
+    assert.ok(printed, 'selected waterfall renders the surplus amount');
+    assert.equal(printed[1], '+$' + current.stackSurplus.amount.toLocaleString('en-CA'));
+  }
+}
+
+checkPrintedSurplus().then(() => {
+  console.log(`packet pay-period total terms: ${passed} checks and printed surplus parity passed`);
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

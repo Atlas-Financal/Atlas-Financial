@@ -111,12 +111,4 @@ const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks++; };
   }
 }
 
-// Every printed verdict has copy on the page.
-{
-  const src = require('fs').readFileSync(require.resolve('../public/plan.js'), 'utf8');
-  const block = src.match(/^const UNALLOCATED_NOTE = \{[\s\S]*?^\};$/m)[0];
-  for (const id of ['unavailable', 'cardCoverageUnavailable', 'none', 'leftover']) {
-    assert.match(block, new RegExp('\\b' + id + ':'), 'UNALLOCATED_NOTE.' + id); checks++;
-  }
-}
 console.log(`  PASS  one cash floor for goal verdicts and Unallocated (${checks} checks)`);

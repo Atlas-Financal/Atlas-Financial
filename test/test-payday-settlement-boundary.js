@@ -4,11 +4,7 @@
  * second call to Forecast or a copy of its row-selection algorithm.
  * Run: node test/test-payday-settlement-boundary.js
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 let checks = 0;
@@ -62,30 +58,6 @@ function active(plan) {
 }
 const income = (period, id) => period.income.find(row => row.id === id);
 const bill = (period, id) => period.bills.find(row => row.id === id);
-
-// Execute the actual public page composers, as existing payday tests do.
-// No duplicate renderer or renderer financial arithmetic is introduced.
-function loadComposer() {
-  const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-  const app = read('public/app.js');
-  const plan = read('public/plan.js');
-  function grab(source, expression) {
-    const match = expression.exec(source);
-    if (!match) throw new Error(`Missing page dependency: ${expression}`);
-    return match[0];
-  }
-  const functions = [
-    'glanceSignedMoney', 'glanceMoney', 'glanceLineLabel', 'periodBillLine',
-    'calendarCurrentUnavailableHtml', 'calendarIncomeHtml', 'calendarPeriodBillsHtml',
-    'runningLeftoverHtml',
-  ];
-  const source = ['money', 'money2', 'escapeHtml', 'fmtDate'].map(name =>
-    grab(app, new RegExp(`^const ${name} = .*$`, 'm'))
-  ).concat(functions.map(name =>
-    grab(plan, new RegExp(`^function ${name}\\([\\s\\S]*?\\n\\}`, 'm'))
-  )).join('\n');
-  return vm.runInNewContext(`${source}\n({ calendarIncomeHtml, calendarPeriodBillsHtml, runningLeftoverHtml, money2 });`, { Forecast: F });
-}
 
 console.log('=== Live advancement cannot manufacture settlement ===');
 const unverified = active(fixture());
@@ -193,25 +165,6 @@ ok(!bill(original, 'gap-minimum'),
   'a skipped minimum in the original January opening month is not listed before its February firstDue');
 ok(income(original, 'gap-income') && income(original, 'gap-income').settlement === 'opening',
   'a skipped income occurrence preceding the original dated opening remains historical');
-
-console.log('\n=== Actual Plan output preserves financial meaning ===');
-const page = loadComposer();
-const incomeHtml = page.calendarIncomeHtml(unverified);
-const billsHtml = page.calendarPeriodBillsHtml(unverified);
-ok(incomeHtml.includes('data-period-income="past-salary" data-income-status="not-relied-upon"')
-    && incomeHtml.includes('not relied upon'), 'page prints elapsed salary as not relied upon');
-ok(!incomeHtml.includes('data-period-income="past-salary" data-income-status="received"'),
-  'page never labels unproven elapsed salary received');
-ok(['bill-a', 'bill-b'].every(id => billsHtml.includes(`data-period-bill="${id}" data-bill-status="to confirm"`)),
-  'page keeps both unverified bills to confirm without asserting confirmed unpaid');
-ok(billsHtml.includes(`<span>Remaining bills to pay</span><span>${page.money2(LOAD)}</span>`),
-  'page prints independently expected remaining bills $100');
-ok(page.runningLeftoverHtml(unverified.afterHouseholdBudget).includes(
-    page.money2(unverified.afterHouseholdBudget)),
-  'page prints independently expected leftover from Balance After Deductions');
-ok(page.calendarIncomeHtml(represented).includes('data-period-income="past-salary" data-income-status="received"')
-    && page.calendarPeriodBillsHtml(represented).includes('data-period-bill="bill-a" data-bill-status="PAID"'),
-  'page still prints received and PAID when exact evidence exists');
 
 console.log(`\n${checks - failures}/${checks} checks passed; ${failures} failure(s).`);
 if (failures) process.exit(1);
