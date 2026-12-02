@@ -2741,8 +2741,7 @@ function paydayInstructionShellHtml(advice, period, schedule, liveOverlay, { onl
   const billsShortfall = scheduledOnly ? null : obligations.shortfall;
   let billsTag = asOfFor('obligations');
   if (scheduledOnly) {
-    billsTag = ['estimated', 'calculated'].includes(activePeriod?.periodBillLoadTrust)
-      ? (activePeriod.periodBillLoadTrust === 'estimated' ? ' (not confirmed)' : '') : null;
+    billsTag = ['estimated', 'calculated'].includes(activePeriod?.periodBillLoadTrust) ? '' : null;
   }
   const billsKnown = billsTag != null && Number.isFinite(billsValue);
   const billsAttention = billsTag != null && Number.isFinite(billsShortfall) && billsShortfall > 0

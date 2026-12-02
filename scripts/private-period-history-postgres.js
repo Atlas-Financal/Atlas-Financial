@@ -58,7 +58,7 @@ const PUBLICATION = Object.freeze({
   afterRemainingBills: NUM, afterBills: NUM, afterBillsTrust: STR,
   budgetHold: NUM, budgetHoldTrust: STR, balanceAfterDeductionsTrust: STR,
   cycleUnresolved: BOOL, operatingPlanUnavailable: BOOL,
-  afterHouseholdBudget: NUM, balanceAfterDeductions: NUM,
+  afterHouseholdBudget: NUM, balanceAfterDeductions: NUM, paydayTransferDate: DAY,
   predictedEndingBalance: NUM, predictedEndingBalanceIdentity: STR,
   plannedPeriodClose: NUM, plannedPeriodCloseTrust: STR,
   afterDebtRepayment: NUM, afterBigPurchases: NUM, projectedEnding: NUM,
