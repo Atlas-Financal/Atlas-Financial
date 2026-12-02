@@ -1,0 +1,59 @@
+name: Demo digest preflight
+run-name: Demo digest preflight for PR ${{ github.event.pull_request.number || inputs.pr_number }}
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'public/**'
+      - 'scripts/demo-asset-digests/**'
+      - 'scripts/demo-asset-digests.js'
+      - 'scripts/demo-server.js'
+      - 'scripts/js-scan.js'
+      - 'scripts/package-demo.js'
+      - 'scripts/privacy-guard.js'
+      - 'test/fixtures/figures-inputs/stack-card-summary.json'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open PR targeting main
+        required: true
+      expected_head:
+        description: Exact reviewed PR head (40-character SHA)
+        required: true
+
+# Advisory only. Public Git reads need no token. No candidate checkout, npm
+# install, secrets, status publication, or merge_group job.
+permissions: {}
+jobs:
+  preflight:
+    if: github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Compare exact PR head with a fresh main snapshot
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || inputs.expected_head }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          git init --bare --quiet objects.git
+          cd objects.git
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --quiet --no-tags --filter=blob:none origin \
+            "refs/heads/main:refs/preflight/main" "refs/pull/$PR_NUMBER/head:refs/preflight/head"
+          head=$(git rev-parse refs/preflight/head)
+          main=$(git rev-parse refs/preflight/main)
+          if [[ "$head" != "$EXPECTED_HEAD" ]]; then
+            echo "::warning::PR head moved. Run the preflight for the current head."
+            exit 0
+          fi
+          echo "PR $PR_NUMBER at $head against main $main"
+          git show "$main:scripts/demo-digest-preflight.js" > "$RUNNER_TEMP/demo-digest-preflight.js"
+          node "$RUNNER_TEMP/demo-digest-preflight.js" "$main" "$head"

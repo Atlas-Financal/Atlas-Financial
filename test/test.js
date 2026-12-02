@@ -194,12 +194,10 @@ const SHARD_SECONDS = Object.freeze({
   'test-savings-consumer-contract-part-3.js': 175,
   'test-savings-consumer-contract-part-4.js': 175,
   'test-figures-snapshot-credit-planning.js': 171,
-  'test-savings-capture-roster.js': 168,
   'test-savings-consumer-contract-part-2.js': 160,
   'test-bill-settlement-identities.js': 119,
   'test-assistant-routine-cleanup.js': 106,
   'test-cardcoverage-probe-reuse.js': 92,
-  'test-savings-capture-fidelity.js': 89,
   'test-settlement-evidence-refresh-acquisition.js': 87,
   'test-savings-observer-contract.js': 78,
   'test-settlement-evidence-confirmation.js': 71,
@@ -455,7 +453,7 @@ const START_FIRST = Object.freeze([
   'test-savings-consumer-contract-part-1.js', 'test-savings-consumer-contract-part-2.js',
   'test-savings-consumer-contract-part-3.js', 'test-savings-consumer-contract-part-4.js',
   'test-savings-consumer-contract-part-5.js',
-  'test-savings-capture-roster.js', 'test-figures-snapshot-credit-planning.js',
+  'test-figures-snapshot-credit-planning.js',
   'test-live-plan.js', 'test-settlement-evidence-confirmation.js',
 ]);
 // Suites that rewrite shared checkout state (found by tracing every suite's

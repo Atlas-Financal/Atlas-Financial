@@ -15,12 +15,10 @@
  *    literal selector routes and raw packet reads (routes and rawPacketRoutes). A difference from the
  *    reviewed manifest fails until reviewed. It also replays the loading,
  *    wrapper-syntax, export, literal and declared-limit witnesses.
- *  - OBSERVED OUTPUT: the real page entries are executed on invented
- *    inputs, with the page's own Forecast in the page realm. Whenever the
- *    rendered page moves, the compared capture evidence must move. This
- *    covers the three context witnesses, the four earlier omission classes
- *    and the scheduled-amount realm witness; instrumented and uninstrumented
- *    same-realm renders are identical.
+ *  - CAPTURE NEUTRALITY: instrumented and uninstrumented same-realm renders
+ *    are identical. (S7a retired the other observed-output witnesses with the
+ *    previous page's Savings capture evidence, which the figures check no
+ *    longer compares; see docs/RISK_LABELS.md.)
  * Invented inputs only for every rendered comparison. Nothing is written
  * outside a temporary directory.
  *
@@ -45,13 +43,7 @@ const PARTS = Object.freeze({
   [BREAKS + ' — comment-hidden handlers, inert mentions, escaped identifiers and runtime code generation']: 1, // ~27
   [BREAKS + ' — deferred registrations']: 3, // ~18
   'source guard: protection does not depend on wrapper syntax; literals are exact; data and exports are residual': 1, // ~0
-  'the three context witnesses: null vs omitted periodId, context.plan, Budget advice options': 5, // ~44
-  'the per-advice anchors move with the context witnesses; another anchor substituted reads INVALID': 2, // ~16
-  'state-equality invariant: every Budget state calls recommend with identical arguments': 2, // ~11
-  'the four earlier omission classes, through the real entries': 5, // ~76
   'instrumentation is neutral: same-realm uninstrumented and instrumented renders are identical; the wrapper preserves receiver, arguments, results and exceptions': 5, // ~81
-  'realm fidelity: a scheduled bill amount (a page-parsed object the engine prototype-checks) reaches the capture': 5, // ~16
-  'legitimate no-call and withheld states are valid, not malformed': 1, // ~4
   'manifest storage: a removed, stale or stray pin, a changed, dropped or reordered residual line and an unknown file all fail': 1, // ~3
   'the residual line list is lossless: equal lists exactly when the normalised residual texts are equal': 1, // ~0
 });
@@ -63,10 +55,8 @@ const path = require('path');
 const Contract = require('./lib/savings-consumer-contract.js');
 const Snapshot = require('../scripts/figures-snapshot.js');
 const Capture = require('../scripts/figures-page-capture.js');
-const Comment = require('../scripts/figures-comment.js');
 
 const ROOT = path.join(__dirname, '..');
-const vm = require('vm');
 const clone = value => JSON.parse(JSON.stringify(value));
 const MANIFEST = Contract.loadManifest(path.join(ROOT, Contract.MANIFEST_DIR));
 const invented = Snapshot.loadInventedInputs();
@@ -271,8 +261,8 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
 });
 
 test('source guard breaks on a changed downstream helper, a new receiver, a new route form, a selector edit or a page script change — aliased and computed selector routes', async () => {
-  // An aliased or computed selector route that executes is observed, and the
-  // validators refuse an unexplained route.
+  // An aliased or computed selector route that executes is observed by the capture (the figures check no longer
+  // compares that observation; the source guard is what refuses the new route).
   for (const [name, call] of [['alias', 'const pick = Forecast.savingsFundingPublication; pick(ctx.advice?.savingsFunding, { asOf: ctx.asOf });'],
     ['computed', "Forecast['savings' + 'FundingPublication'](ctx.advice?.savingsFunding, { asOf: ctx.asOf });"]]) {
     const dir = editedTree('public/plan.js', 'function budgetDailySavingsFor(ctx, periodId = null) {',
@@ -280,13 +270,6 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     try {
       const capture = Capture.capturePages(byId('savings-live-partial').doc.data, byId('savings-live-partial').doc.periods, dir);
       assert.ok(capture.observations.some(o => o.route === 'public/plan.js#zzRoute<public/plan.js#budgetDailySavingsFor'), name + ' route observed');
-      const input = byId('savings-live-partial').doc;
-      const head = { ...Snapshot.buildFiguresSnapshot(input.data, input.periods) };
-      Snapshot.__putCaptureEvidence(head, '', capture);
-      const clean = { ...Snapshot.buildFiguresSnapshot(input.data, input.periods) };
-      Snapshot.__putCaptureEvidence(clean, '', Capture.capturePages(input.data, input.periods, ROOT));
-      assert.equal(Comment.captureEvidenceProblems(clean, ['']), 0, 'the unedited capture is valid');
-      assert.ok(Comment.captureEvidenceProblems(head, ['']) > 0, name + ' route is unexplained');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });
@@ -440,26 +423,18 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     ['caught generator constructor', 'try { (function* () {}).constructor(' + BODY + '); } catch (e) {}', 'GeneratorFunction'],
     ['caught function constructor through a context function', 'try { (function () {}).constructor(' + BODY + ')(); } catch (e) {}', 'Function'],
   ];
-  const checkText = fs.readFileSync(path.join(ROOT, '.github/workflows/figures-review.yml'), 'utf8').split(/\r?\n/);
-  const mStart = checkText.findIndex(l => /^\s*\/\//.test(l) && l.includes('Savings capture evidence'));
-  const mEnd = checkText.findIndex((l, i) => i > mStart && /^\s*const digestState\b/.test(l));
-  const mirrorFn = vm.runInNewContext('(function (head, headInputs, has, DIGEST) { let invalid = 0;\n'
-    + checkText.slice(mStart, mEnd).map(l => (l.trim() === '' ? '' : l.slice(12))).join('\n') + '\nreturn invalid; })',
-  { require: n => { assert.equal(n, 'crypto'); return require(n); } });
-  const bothValidators = capture => {
+  // A page load error is still compared: it moves the Stack page capture's status off `rendered`, so the figures
+  // comparison reads changed and is withheld (the previous page's per-state load counts were retired with it).
+  const stackStatus = capture => {
     const evidence = {};
-    Snapshot.__putCaptureEvidence(evidence, '', capture);
-    const head = { ...Snapshot.buildFiguresSnapshot(clone(quick.data), quick.periods == null ? null : clone(quick.periods)), ...evidence };
-    for (const k of Object.keys(head)) if (head[k] === undefined) delete head[k];
-    return [Comment.captureEvidenceProblems(head, ['']),
-      mirrorFn(head, new Map(), (m, k) => m !== null && Object.prototype.hasOwnProperty.call(m, k), /^[a-f0-9]{64}$/)];
+    Snapshot.__putStackCaptureEvidence(evidence, '', capture);
+    return evidence['stack.capture.status'];
   };
   const refusedAtRuntime = (name, capture, page, entry) => {
     const errors = capture.runs.find(r => r.page === page).loadErrors;
     assert.ok(errors.includes('runtime load: code generation (' + entry + ')'), name + ': the attempt is recorded (' + entry + ')');
     assert.ok(!errors.some(e => /document\.write/.test(e)), name + ': the generated body did not run');
-    const [f, m] = bothValidators(capture);
-    assert.ok(f > 0 && m > 0, name + ': both validators read the capture INVALID (' + f + '/' + m + ')');
+    assert.ok(stackStatus(capture) !== 'rendered', name + ': the Stack page capture status never reads rendered with a load error (' + stackStatus(capture) + ')');
   };
   for (const [name, code, entry] of RUNTIME) {
     const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\n" + code);
@@ -564,145 +539,9 @@ test('source guard: protection does not depend on wrapper syntax; literals are e
   assert.equal(guardOf(named, []).mode, 'module');
 });
 
-// ---- observed output: the real page entries against the capture evidence ----
-const pageAndEvidence = (input, perturbations = {}, options = {}) => Capture.withPerturbations(perturbations, () => {
-  const capture = Capture.capturePages(input.doc.data, input.doc.periods, ROOT, { recordHtml: true, ...options });
-  const evidence = {}; Snapshot.__putCaptureEvidence(evidence, '', capture);
-  const page = capture.runs.map(r => r.states.map(s => r.page + '|' + s.id + '|' + JSON.stringify(s.html))).flat().join('\n');
-  return { page, evidence, capture };
-});
-const evidenceMoved = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]);
-const editFunding = edit => recommend => function wrapped(...args) {
-  const advice = recommend.apply(this, args);
-  if (advice && advice.savingsFunding) edit(advice.savingsFunding, args);
-  return advice;
-};
-const BASELINES = new Map();
-const baseline = id => { if (!BASELINES.has(id)) BASELINES.set(id, pageAndEvidence(byId(id))); return BASELINES.get(id); };
-function expectMoves(id, perturbations, why) {
-  const before = baseline(id), after = pageAndEvidence(byId(id), perturbations);
-  assert.notEqual(after.page, before.page, why + ': the rendered page moves (the probe reaches a consumer)');
-  assert.ok(evidenceMoved(before.evidence, after.evidence).length > 0, why + ': the capture evidence moves');
-}
-
-test('the three context witnesses: null vs omitted periodId, context.plan, Budget advice options', () => {
-  // 1. A selector that answers an explicit periodId: null differently.
-  expectMoves('savings-live-partial', { savingsFundingPublication: real => function (pub, ctx) {
-    const r = real.apply(this, arguments);
-    if (ctx && Object.prototype.hasOwnProperty.call(ctx, 'periodId') && ctx.periodId === null && r && r.period && typeof r.period.availableNow === 'number') {
-      return { ...r, period: { ...r.period, availableNow: r.period.availableNow + 1 } };
-    }
-    return r;
-  } }, 'periodId null vs omitted');
-  // 2. A selector keyed on context.plan (the mount passes it).
-  expectMoves('savings-live-partial', { savingsFundingPublication: real => function (pub, ctx) {
-    return ctx && ctx.plan && ctx.plan.savingsEarmarks ? null : real.apply(this, arguments);
-  } }, 'context.plan');
-  // 3. An engine option that only Budget's own advice inputs carry
-  //    (Forecast.budgetRecommendInputs supplies targetBuffer and the other
-  //    Budget knobs). The probe moves the payday lens's proposal, which the
-  //    page prints as "Proposed this payday" (#1441: the schedule's payday
-  //    rows are withheld wherever they do not reprint that Budget top-up, so
-  //    they are no longer a consumer the probe can rely on).
-  expectMoves('savings-deficit-cover', { recommend: real => function (plan, asOf, opts) {
-    const advice = real.apply(this, arguments);
-    const lens = opts && opts.targetBuffer !== undefined && advice.savingsFunding
-      && Array.isArray(advice.savingsFunding.lenses) ? advice.savingsFunding.lenses.find(l => l && l.key === 'payday') : null;
-    if (lens && lens.ready && typeof lens.proposal === 'number') lens.proposal += 20;
-    return advice;
-  } }, 'Budget advice options');
-  assert.equal(Capture.perturbed(), false, 'perturbations are cleared after each run');
-});
-
-// Adopted design 6555036724: each exact-context anchor is computed by its own
-// call; the discriminating witnesses move the observation and its own anchor
-// together, and substituting another anchor reads INVALID.
-const adviceLines = evidence => Object.keys(evidence).filter(k => /^savings\.capture\.advice\.\d+$/.test(k)).map(k => [k, evidence[k].split('|')]);
-const observationsOf = evidence => Object.keys(evidence).filter(k => /^savings\.capture\.o\d+$/.test(k)).map(k => evidence[k].split('|'));
-test('the per-advice anchors move with the context witnesses; another anchor substituted reads INVALID', () => {
-  const input = byId('savings-live-partial');
-  const itemized = Snapshot.buildFiguresSnapshot(input.doc.data, input.doc.periods);
-  assert.equal(Comment.captureEvidenceProblems({ ...itemized, ...baseline('savings-live-partial').evidence }, ['']), 0, 'the unedited capture is valid');
-  for (const [why, selector, field, predicts] of [
-    ['null-only witness', real => function (pub, ctx) {
-      return ctx && Object.prototype.hasOwnProperty.call(ctx, 'periodId') && ctx.periodId === null ? null : real.apply(this, arguments);
-    }, 7, ctx => /periodId=null/.test(ctx)],
-    ['plan-key-only witness', real => function (pub, ctx) {
-      return ctx && ctx.plan && ctx.plan.savingsEarmarks ? null : real.apply(this, arguments);
-    }, 8, ctx => /plan=entry-plan/.test(ctx)],
-  ]) {
-    const run = pageAndEvidence(input, { savingsFundingPublication: selector });
-    const anchors = adviceLines(run.evidence);
-    assert.ok(anchors.length > 0, why + ': anchors recorded');
-    for (const [, a] of anchors) {
-      if (a[1] === 'budget') {
-        assert.equal(a[6], 'object', why + ': the omitted-periodId anchor is unchanged');
-        assert.equal(a[field], 'null', why + ': its own anchor moved');
-      }
-    }
-    const routed = observationsOf(run.evidence).filter(o => predicts(o[4]));
-    assert.ok(routed.length > 0 && routed.every(o => o[6] === 'null'), why + ': the observations moved with it');
-    const head = { ...itemized, ...run.evidence };
-    assert.ok(Comment.captureEvidenceProblems(head, ['']) > 0, why + ': the versioned anchor invariant fails closed');
-    // Substitute the omitted-periodId anchor for the witness's own anchor:
-    // the observations then disagree with the anchor that predicts them.
-    const swapped = { ...head };
-    for (const [k, a] of anchors) if (a[1] === 'budget') swapped[k] = [...a.slice(0, field), a[6], ...a.slice(field + 1)].join('|');
-    const disagree = observationsOf(swapped).filter(o => o[0] === 'budget' && predicts(o[4])).length;
-    assert.ok(disagree > 0 && Comment.captureEvidenceProblems(swapped, ['']) >= disagree, why + ': another anchor substituted reads INVALID');
-  }
-  assert.equal(Capture.perturbed(), false, 'perturbations are cleared after each run');
-});
-
-// The state-equality invariant (6554987596 §4): no declared Budget state
-// variable is an input of recommend, so every Budget state's advice is built
-// from identical arguments.
-test('state-equality invariant: every Budget state calls recommend with identical arguments', () => {
-  const serial = value => JSON.stringify(value, (key, v) => (typeof v === 'function' ? 'fn:' + v.name : v === undefined ? '<undefined>' : v));
-  for (const id of ['savings-live-partial', 'card-paid-clear']) {
-    const input = byId(id);
-    const calls = [];
-    const capture = Capture.withPerturbations({ recommend: real => function (...args) {
-      // The Stack page's own recommend (its shell, at boot; observed as a Stack read) is not one of the previous Budget
-      // page's states.
-      // Decided as the capture decides it: by the first page frame (the file that called recommend).
-      const caller = /(public\/[\w.-]+\.js):\d+:\d+/.exec(String(new Error().stack).split('\n').slice(1).join('\n'));
-      if (!(caller && /^public\/stack-[\w-]+\.js$/.test(caller[1]))) calls.push({ args: serial(args) });
-      return real.apply(this, args);
-    } }, () => Capture.capturePages(input.doc.data, input.doc.periods, ROOT));
-    // The previous Budget page's states: every other recommend call is one of its calls.
-    const budget = calls.map(c => c.args);
-    const states = capture.runs.find(r => r.page === 'budget').states.length;
-    assert.ok(states > 3 && budget.length >= states && budget.length % states === 0, id + ': recommend runs equally in every Budget state');
-    const per = budget.length / states;
-    for (let s = 1; s < states; s++) {
-      assert.deepEqual(budget.slice(s * per, (s + 1) * per), budget.slice(0, per), id + ': state ' + s + ' calls recommend with the default state\'s arguments');
-    }
-  }
-});
-
-test('the four earlier omission classes, through the real entries', () => {
-  const item = (sf, key) => sf.backing.items.find(i => i.key === key);
-  expectMoves('savings-live-partial', { recommend: editFunding(sf => { sf.period.proposal += 1; }) }, 'funding-sheet line (Unsent top-up)');
-  expectMoves('savings-live-partial', { recommend: editFunding(sf => { sf.rows[1].neededRange = {}; }) }, '{} vs absent neededRange');
-  expectMoves('savings-live-partial', { recommend: editFunding(sf => { delete sf.rows[1].commitmentCost; sf.rows[1].commitmentCost = {}; }) }, '{} vs absent commitmentCost');
-  expectMoves('savings-live-partial', { recommend: editFunding(sf => { item(sf, 'near@2026-10-21').neededRange = {}; }) }, '{} vs absent member neededRange');
-  const costed = sf => sf.rows.find(r => r.commitmentCost);
-  const a = pageAndEvidence(byId('savings-chained-closes'), { recommend: editFunding(sf => { costed(sf).commitmentCost.originalCost = { status: 'known', amount: 80, range: null }; }) });
-  const b = pageAndEvidence(byId('savings-chained-closes'), { recommend: editFunding(sf => { costed(sf).commitmentCost.originalCost = { status: 'known', amount: 80 }; }) });
-  assert.notEqual(a.page, b.page, 'cost range null vs absent renders differently');
-  assert.ok(evidenceMoved(a.evidence, b.evidence).length > 0, 'cost range null vs absent moves the evidence');
-  expectMoves('savings-estimated-close', { recommend: editFunding(sf => {
-    const view = sf.periodViews.find(v => v.packet && v.packet.forecastClosing && v.packet.forecastClosing.status === 'ready'
-      && v.packet.forecastClosing.items.length === 2 && (v.packet.forecastClosing.allocations || []).length === 2);
-    const close = view.packet.forecastClosing, [r0, r1] = close.rows;
-    const sum = k => Math.round((r0[k] + r1[k]) * 100) / 100;
-    close.rows = [{ ...r0, key: 'group:invented-pair', label: 'Invented pair', members: [...r0.members, ...r1.members],
-      forecastSaved: sum('forecastSaved'), forecastContribution: sum('forecastContribution'), needed: sum('needed'), stillToFund: sum('stillToFund') }];
-    const [x, y] = close.allocations; x.amount += 0.1; y.amount -= 0.1;
-  }) }, 'member redistribution in a grouped close');
-});
-
+// ---- the capture machinery that stays: the Stack drive and the guard's reach ----
+// (The previous page's Savings capture evidence, its validators and the witnesses that moved it were retired with that
+// page's figures observation: the figures check no longer compares it. The source guard above is unchanged.)
 test('instrumentation is neutral: same-realm uninstrumented and instrumented renders are identical; the wrapper preserves receiver, arguments, results and exceptions', () => {
   // The page's own Forecast runs in the page realm in both runs; only the
   // observer differs (Atlas 6552087494 item 4).
@@ -716,20 +555,17 @@ test('instrumentation is neutral: same-realm uninstrumented and instrumented ren
       observed.runs.map(r => r.states.map(s => [s.id, s.error, s.html])), id + ': identical rendered pages, state by state');
     assert.ok(observed.observations.every(o => o.error === null), id + ': no observed call threw');
     const e1 = {}, e2 = {};
-    Snapshot.__putCaptureEvidence(e1, '', observed);
-    Snapshot.__putCaptureEvidence(e2, '', Capture.capturePages(input.doc.data, input.doc.periods, ROOT));
-    assert.deepEqual(e1, e2, id + ': repeat captures encode identically (deterministic)');
+    Snapshot.__putStackCaptureEvidence(e1, '', observed);
+    Snapshot.__putStackCaptureEvidence(e2, '', Capture.capturePages(input.doc.data, input.doc.periods, ROOT));
+    assert.deepEqual(e1, e2, id + ': repeat captures encode the Stack page evidence identically (deterministic)');
     // The supplementary anchor calls are neutral (6555018088 §2): a run
-    // without them renders, observes and encodes identically, the anchor
-    // lines aside.
+    // without them renders and observes identically.
     const unanchored = Capture.capturePages(input.doc.data, input.doc.periods, ROOT, { recordHtml: true, anchors: false });
     assert.deepEqual(unanchored.runs.map(r => r.states.map(s => [s.id, s.error, s.calls, s.html])),
       observed.runs.map(r => r.states.map(s => [s.id, s.error, s.calls, s.html])), id + ': anchors leave every render unchanged');
     const e3 = {};
-    Snapshot.__putCaptureEvidence(e3, '', unanchored);
-    const strip = m => Object.fromEntries(Object.entries(m).filter(([k]) => !/^savings\.capture\.advice/.test(k)));
-    assert.deepEqual(strip(e3), strip(e1), id + ': anchors leave every observation and result unchanged');
-    assert.equal(e3['savings.capture.advices'], 0);
+    Snapshot.__putStackCaptureEvidence(e3, '', unanchored);
+    assert.deepEqual(e3, e1, id + ': anchors leave the Stack page evidence unchanged');
   }
   // The wrapper itself, against a sentinel: same receiver, the same argument
   // values by identity, the same result object, the same thrown object.
@@ -743,35 +579,6 @@ test('instrumentation is neutral: same-realm uninstrumented and instrumented ren
   assert.ok(seen.self === self && seen.a === arg && seen.b === 'x' && seen.n === 2);
   assert.throws(() => self.wrapped(arg, 'throw'), e => e === failure);
   assert.equal(calls[3][2], failure);
-});
-
-test('realm fidelity: a scheduled bill amount (a page-parsed object the engine prototype-checks) reaches the capture', () => {
-  // Pre-review F4: with the page JSON parsed in the vm and the engine in
-  // Node's realm, every amountSchedule term failed forecast.js's prototype
-  // check, so this edit moved the browser's publication but not the capture.
-  // Invented input only; the schedule is added for this witness.
-  const variant = amount => {
-    const doc = JSON.parse(JSON.stringify(byId('savings-live-partial').doc));
-    const bill = doc.data.plan.bills.find(b => b.id === 'routine');
-    assert.ok(bill, 'the invented routine bill exists');
-    bill.amountSchedule = [{ from: '2026-10-01', until: '2027-03-01', amount, confidence: 'confirmed' }];
-    return { id: 'savings-live-partial', doc };
-  };
-  const low = pageAndEvidence(variant(55)), high = pageAndEvidence(variant(95));
-  assert.notEqual(low.page, high.page, 'the rendered page moves with the schedule amount');
-  assert.ok(evidenceMoved(low.evidence, high.evidence).length > 0, 'the capture evidence moves with it');
-  for (const run of [low, high]) assert.ok(run.capture.runs.every(r => r.loadErrors.length === 0 && r.states.every(st => !st.error)));
-});
-
-test('legitimate no-call and withheld states are valid, not malformed', () => {
-  for (const id of ['card-paid-clear', 'opening-gap-funded']) {
-    const { evidence: captured, capture } = pageAndEvidence(byId(id));
-    // The validator rebuilds the expected states from the input's own
-    // itemized pay periods, so it reads them beside the evidence.
-    const evidence = { ...Snapshot.buildFiguresSnapshot(byId(id).doc.data, byId(id).doc.periods), ...captured };
-    assert.ok(capture.runs.every(r => r.loadErrors.length === 0 && r.states.every(s => !s.error && s.unfinished === 0)), id + ' renders');
-    assert.equal(Comment.captureEvidenceProblems(evidence, ['']), 0, id + ': a valid unfunded capture');
-  }
 });
 
 // Per-entry storage (one file per pin, the residual one line hash per line):

@@ -1,6 +1,5 @@
 'use strict';
-// G1 compatibility for the enabled savings links (A4b effects on), invented input only.
-// G1's fixed root grammar and validators remain unchanged.
+// Compatibility of the enabled savings links (A4b effects on) with the figures check's itemized Savings validator, invented input only.
 const assert = require('node:assert/strict');
 const { fixture, observe } = require('./test-savings-link-foundation');
 const consumer = require('./fixtures/savings-daily-consumer-data');
@@ -12,10 +11,10 @@ data.liveOverlay.currentPeriodActuals = observe(x);
 const without = structuredClone(data);
 delete without.liveOverlay.currentPeriodActuals.savingsLinks;
 const financial = value => Snapshot.buildFiguresSnapshot(value, null);
-const capture = value => ({ ...financial(value), ...Snapshot.captureEvidence(value, null) });
-assert.equal(Comment.captureEvidenceProblems(capture(without), ['']), 0, 'unchanged no-link capture remains valid');
-assert.equal(Comment.captureEvidenceProblems(capture(data), ['']), 0,
-  'enabled foundation must fit the existing G1 publication grammar without a validator change');
+const capture = value => financial(value);
+assert.equal(Comment.itemizedSavingsProblems(capture(without), ['']), 0, 'unchanged no-link capture remains valid');
+assert.equal(Comment.itemizedSavingsProblems(capture(data), ['']), 0,
+  'enabled foundation must fit the itemized Savings validator without a validator change');
 // A4b: effects are enabled. The one linked fact is a posted 12.34 charge
 // to near (planned 60). Every itemized field that moves must move by
 // exactly that charge, in the direction the rules give: cash and later
