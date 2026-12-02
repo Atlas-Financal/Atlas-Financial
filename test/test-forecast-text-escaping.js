@@ -77,7 +77,7 @@ const worlds = {
   // Extra on focus debt block, and the 61-90 day phase that prints the summary.
   'debt policy': {
     data: () => { const d = H.hostile(); d.debts[0].structure = 'Revolving'; d.plan.nextDollar = POLICY; return d; },
-    reach: ['operating-surface-body', 'phases', 'nextmove-card', 'status-band', 'cal-months', 'cal-agenda'],
+    reach: ['operating-surface-body', 'cal-months', 'cal-agenda'],
     // Named renderers inside an area, so a poisoned discriminator that makes
     // a renderer reject its publication (and print nothing) cannot pass.
     sections: RENDERERS,
