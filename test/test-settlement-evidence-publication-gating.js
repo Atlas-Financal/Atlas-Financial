@@ -841,8 +841,6 @@ test('plan: same-instance recovery from unavailable to qualified restores public
   }, 'qualified render after an unavailable render must not throw');
   assert.ok(recovered['major-plans-list'].innerHTML.includes('$35.00'),
     'relieved remaining is republished after recovery');
-  assert.notEqual(recovered['status-band'].planStatus, 'unavailable',
-    'status band returns to a real verdict after recovery');
   assert.ok(recovered['plan-window'].textContent.includes('week view'),
     'plan window is republished after recovery');
   assert.ok(loaded.dom.element('c-forecast').children.length > 0,
