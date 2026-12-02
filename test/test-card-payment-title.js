@@ -36,7 +36,7 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' -
 
 const TITLE = 'Payment - thank you';
 const OLD = 'Card transaction';
-const SUBTITLE = 'Card-side receipt · Excluded from Paid back';
+const SUBTITLE = 'Card-side receipt';
 
 // --- Invented world: one card purchase, one interest charge, and the issuer's receipt paired with a Bills "TFR-TO C/C" debit.
 const transfer = { category_name: 'Transfer' };
@@ -158,7 +158,7 @@ console.log('\n4. Every published payment row on a card, and nothing else (hand-
   const li = items(NEW_STACK.sheetHtml(line, h, null));
   ok(titleOf(li[0]) === 'Invented shop', 'a charge keeps its name');
   ok(titleOf(li[1]) === TITLE && li[1].includes(`<small>${SUBTITLE}</small>`), 'a payment with a ledger name is titled too; subtitle unchanged');
-  ok(titleOf(li[2]) === TITLE && li[2].includes('<small>Card-side entry · Excluded from Paid back</small>'),
+  ok(titleOf(li[2]) === TITLE && li[2].includes('<small>Card-side entry</small>'),
     'a pending payment is titled too; its subtitle unchanged');
   ok(titleOf(li[3]) === OLD, 'a credit Forecast did not publish as a payment is not renamed (the renderer infers nothing)');
 }
