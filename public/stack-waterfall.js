@@ -307,7 +307,18 @@
     const unassignedTerm = readPath(view, LINE_SOURCES.unassignedCash);
     const unassignedCash = isAmount(unassignedTerm) && unassignedTerm !== 0
       ? `\n    ${line('−', 'Unassigned cash debits', amountCell(view, 'unassignedCash'), '', 'unassigned-cash')}` : '';
-    return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>
+    const hold = view.stackSummary?.income?.earlyDeposit;
+    const incomeHold = hold?.status === 'to-confirm' ? `\n  <ul class="wf-math" aria-label="Income to confirm">
+      ${hold.planned.map(({ date, amount }, i) => {
+        const source = `stackSummary.income.earlyDeposit.planned.${i}`;
+        const when = dueFormat.format(new Date(date + 'T12:00:00Z'));
+        const planned = isAmount(amount)
+          ? `<span class="n${est(view, source + '.trust')}" data-source="${source}.amount">${escape(money(amount))}</span>` : DASH;
+        return line('', `Planned income · ${when} to confirm`, planned, '', 'income-plan-to-confirm');
+      }).join('')}
+      ${line('', 'Early deposit to confirm', '', '', 'early-deposit-to-confirm')}
+    </ul>` : '';
+    return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>${incomeHold}
   <ul class="wf-math">
     ${line('', 'Dale’s income', cell('dale'), '', 'dale')}
     ${line('+', 'Amanda’s income', cell('amanda'), '', 'amanda')}

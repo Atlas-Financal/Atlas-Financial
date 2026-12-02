@@ -1552,6 +1552,23 @@ function historyWindowClaim(source, window) {
   return { complete, categoryClaim, malformedTransactions: reportsMalformed ? 0 : null };
 }
 
+function currentStackBudgetCategories(advice, action) {
+  const rows = advice?.payPeriodViews?.find(view => view.role === 'active')?.householdBudget;
+  if (!Array.isArray(rows)) return unavailable('current-period-categories-unavailable');
+  const details = new Map((action?.categories || []).map(row => [row.id, row]));
+  return rows.filter(row => row && row.label && !row.informational).map(row => {
+    const detail = details.get(row.id);
+    return {
+      id: row.id, label: row.label, class: detail?.class || null,
+      planned: money(row.planned), spent: money(row.spent),
+      posted: money(detail?.posted), pending: money(detail?.pending),
+      remaining: money(row.remaining),
+      ...(row.plannedTrust === 'estimated' || (!row.plannedTrust && row.trust === 'estimated')
+        ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
+    };
+  });
+}
+
 function actualsBlock(data, periods, advice, settlement) {
   const settlementWithheld = settlement && settlement.kind === 'unavailable'
     ? { status: 'unavailable', reason: settlement.reason }
@@ -1606,18 +1623,7 @@ function actualsBlock(data, periods, advice, settlement) {
     ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
-      : action && Array.isArray(action.categories)
-      ? action.categories.map(row => ({
-        id: row.id,
-        label: row.label,
-        class: row.class || null,
-        planned: money(row.planned),
-        posted: money(row.posted),
-        pending: money(row.pending),
-        remaining: money(row.remaining),
-        ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
-      }))
-      : unavailable('current-period-categories-unavailable'),
+      : currentStackBudgetCategories(advice, action),
     exclusionsCoverageConfidence: {
       uncategorisedTotal: uncategorised ? money(uncategorised.total) : (window ? 0 : null),
       remainingClaim: action ? action.remainingClaim : null,

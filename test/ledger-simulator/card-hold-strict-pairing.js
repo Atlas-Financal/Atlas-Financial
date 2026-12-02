@@ -13,14 +13,17 @@
 const assert = require('node:assert/strict');
 const { observation, publish } = require('./replay');
 const F = require('../../public/forecast');
+const path = require('node:path');
+const { capturePages } = require('../../scripts/figures-page-capture');
 
 const SEED = 73;
 const DAY = 5;
 
 function rows(list) {
-  return list.map(([id, label, payee, original, cents, when, pending]) => ({ start: when,
+  return list.map(([id, label, payee, original, cents, when, pending, extra = {}]) => ({ start: when,
     entries: pending ? [] : [{ id, key: 'card', cents, day: when }],
-    rows: [{ id, key: 'card', label, payee, cents, when, sync: when, pending, raw: { original_name: original } }] }));
+    rows: [{ id, key: 'card', label, payee, cents, when, sync: when, pending,
+      raw: { original_name: original, ...extra } }] }));
 }
 
 async function cardSpent(list) {
@@ -29,6 +32,25 @@ async function cardSpent(list) {
   assert.ok(reading.qualified, '#1711: the reading is a full picture');
   const view = publish(reading).view;
   return { spent: view.amounts.cardSpent, superseded: F.pendingHoldReleases(reading.data.liveOverlay.currentPeriodActuals).superseded };
+}
+
+// Exercise the observer packet after the same JSON boundary used for delivery,
+// then read the figure printed by the real Budget page, not Forecast's input.
+async function servedGroceries(list, mutate = () => {}) {
+  const reading = await observation(SEED, DAY, rows(list));
+  assert.equal(reading.exception, null, '#2058: refresh succeeds');
+  assert.ok(reading.qualified, '#2058: the reading is a full picture');
+  const data = JSON.parse(JSON.stringify(reading.data));
+  mutate(data.liveOverlay.currentPeriodActuals.transactions);
+  const { runs: [page] } = capturePages(data, { asOf: data.meta.asOf, periods: {} },
+    path.join(__dirname, '..', '..'), { instrument: false, recordHtml: true });
+  assert.deepEqual(page.loadErrors, [], '#2058: Budget scripts load');
+  const state = page.states.at(-1);
+  assert.equal(state.error, null, '#2058: Budget renders');
+  const text = Object.values(state.html).join(' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const match = text.match(/Groceries Planned \$[\d,.]+ Spent Spent \$([\d,]+\.\d\d)/);
+  assert.ok(match, '#2058: the Budget sheet prints the Groceries spent amount');
+  return Math.round(Number(match[1].replace(/,/g, '')) * 100);
 }
 
 async function proveCardHoldStrictPairing() {
@@ -46,6 +68,39 @@ async function proveCardHoldStrictPairing() {
     [711012, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4110, 4, false]]);
   assert.equal(pair.superseded.length, 1, '#1711 control: the 41.10 hold is the 41.10 posting\'s');
   assert.equal(pair.spent, control + 4110, '#1711 control: card spent counts that purchase once (control + 41.10)');
+
+  // Independent served-page witness: removing both delivered references must
+  // break the same one-purchase assertion used for the unmodified packet.
+  const pageControl = await servedGroceries([]);
+  const equalRows = [[711011, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4110, 3, true],
+    [711012, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4110, 4, false]];
+  const expectOnce = spent => assert.equal(spent, pageControl + 4110,
+    '#2058: the served Budget sheet counts the equal hold and posting once');
+  expectOnce(await servedGroceries(equalRows));
+  const withoutPair = await servedGroceries(equalRows, transactions => {
+    for (const tx of transactions) {
+      delete tx.supersededByPostedId;
+      delete tx.supersedesPendingId;
+    }
+  });
+  assert.throws(() => expectOnce(withoutPair), assert.AssertionError,
+    '#2058 mutant: losing the delivered pair makes the simulator assertion fail');
+  assert.equal(withoutPair, pageControl + 8220, '#2058 mutant: the page counts both rows');
+
+  const ambiguousRows = [...equalRows,
+    [711013, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4110, 3, true]];
+  assert.equal(await servedGroceries(ambiguousRows), pageControl + 12330,
+    '#2058 control: two candidate holds and one posting remain three purchases');
+  assert.equal(await servedGroceries([[711001, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4000, 3, true],
+    [711002, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 5200, 4, false]]), pageControl + 9200,
+    '#2058 control: different amounts remain two purchases on the served page');
+
+  // Native link control: different descriptions rule out the strict fallback.
+  assert.equal(await servedGroceries([[711041, 'Groceries', 'Invented bakery', 'INVENTED HELD 1', 4110, 3, true,
+      { plaid_metadata: { transaction_id: 'invented-authorization' } }],
+    [711042, 'Groceries', 'Invented bakery', 'INVENTED POSTED 2', 4110, 4, false,
+      { plaid_metadata: { transaction_id: 'invented-posting', pending_transaction_id: 'invented-authorization' } }]]),
+    pageControl + 4110, '#2058 control: a native pending link pairs without matching descriptions');
 
   // Control: a fuel hold is never paired by amount.
   const fuel = await cardSpent([[711021, 'Fuel', 'Invented fuel bar', 'INVENTED FUEL 7', 7500, 3, true],

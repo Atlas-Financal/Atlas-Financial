@@ -371,6 +371,27 @@ function invented(extra) {
       'the packet prints the recommendation as unavailable', f ? String(f.status) : 'none');
   }
 
+  {
+    const assert = require('node:assert/strict');
+    const { data } = require('./fixtures/figures-inputs/stack-card-summary.json');
+    const { loadStackPage } = require('./lib/budget-page-harness');
+    const page = await loadStackPage({ data });
+    const view = page.context().recommendation.payPeriodViews.find(period => period.role === 'active');
+    const ids = Array.from(page.blockHtml('cards').matchAll(/data-stack-sheet="budget:([^"]+)"/g), match => match[1]);
+    assert.deepEqual(ids, ['groceries', 'other-spending']);
+    const amounts = row => [row.id, row.planned, row.spent, row.remaining];
+    const expected = ids.map(id => amounts(view.householdBudget.find(row => row.id === id)));
+    assert.deepEqual(expected, [['groceries', 450, 827.8, -377.8], ['other-spending', null, 135.94, null]]);
+    const packet = require('../scripts/assistant-packet').buildPacket({
+      data, periods: { periods: { all: { months: 1, spending: [] } } }, questionsMarkdown: '',
+    });
+    const checkRows = rows => assert.deepEqual(rows.map(amounts), expected);
+    checkRows(packet.actuals.currentPeriodCategories);
+    // Restore the old action-list source: the comparator must reject its different membership.
+    assert.throws(() => checkRows(page.context().recommendation.currentPeriodAction.categories), assert.AssertionError);
+    ok(true, 'packet budget membership and amounts match Stack, and the old row source fails parity');
+  }
+
   console.log(`\n${checks} checks, ${failures} failed`);
   if (failures) process.exit(1);
   console.log('The assistant packet answers the page\'s question.');

@@ -17,7 +17,7 @@
   isCanadianTireMerchant, isConfirmedFuelMerchant, isConfirmedGroceryMerchant, isConvenienceStoreMerchant,
   isDaleGuiltFreeMerchant, isDogFoodMerchant, isHelocFinanceCharge, isLunchMoneyLinkedDogFood,
   isOwnerConfirmedFuelTransaction, isOwnerConfirmedNobleOccurrence, isOwnerConfirmedSpotifyTransaction,
-  isPossibleReplacementPending, isRevolvingCardFinanceCharge, isTdCardPaymentIdentity,
+  isPossibleReplacementPending, isRevolvingCardFinanceCharge, isTdCardPaymentIdentity, isTdRewardsRedemptionCredit,
   isUncertainGroceryMerchant, linkedCategoryRefund, lunchMoneyLeftUncategorised, nearDueBillCandidateHeld,
   normalizeCategoryLabel, obligationMayBePositive, obligationOccurrencePositive, obligationOccurrences,
   otherSpendPayPeriodTarget, otherSpendingEvidenceEligible, parseTdInternalTransferIdentity, payingSidePayment,
@@ -605,7 +605,15 @@
     }
     const amt = Number(tx.amount);
     if (isFinite(amt) && amt < 0) {
-      return { kind: 'refund', categoryId: null, householdSpending: false, reason: 'refund' };
+      const refund = { kind: 'refund', categoryId: null, householdSpending: false, reason: 'refund' };
+      // Rule 17 (#1839): a posted rewards credit keeps its ledger category. Only the ledger's existing
+      // qualified group can include it with a purchase. The credit itself settles no repayment.
+      if (role === 'revolving-credit' && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+          && isTdRewardsRedemptionCredit(tx) && !linkedCategoryRefund(tx, refund, plan, opts)) {
+        return { kind: 'rewards-redemption', categoryId: null, categoryLabel: tx.categoryLabel ?? null,
+          householdSpending: false, reason: 'td-rewards-redemption' };
+      }
+      return refund;
     }
     // A receipt already proved for one card is still that payment after a category edit, so Budget
     // does not deduct it again as groceries. A conflict is not this proof and falls through.
@@ -1154,6 +1162,7 @@
         continue;
       }
       if (cls.kind === 'interest') { out.excluded.interest = roundCent((out.excluded.interest || 0) + amt); continue; }
+      if (cls.kind === 'rewards-redemption') continue;
       // A consumed pending hold or release (Forecast.pendingHoldReleases) is neither spending nor any other actual.
       if (cls.kind === 'hold-release') continue;
       if (cls.kind === 'savings-paid') {

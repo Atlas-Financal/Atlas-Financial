@@ -452,8 +452,8 @@ const scenarios = [
         // LEDGER A item 3: the linked (group-parent) refund inherits its purchase's bucket.
         H.lm({ date: '2026-10-13', amount: -10, payee: 'Invented clinic', raw: { ...HEALTH, is_group_parent: true } }));
       await H.withBudget(w, p => checkLinkedRefund(p, {
-        // The observer withholds the merchant for this non-calendar purchase. Both amounts still print.
-        id: 'other-spending', label: 'Other spending', payee: '', purchase: '$40', refund: '−$10',
+        // The observer withholds the purchase payee; Budget shows its missing-name dash. The linked refund stays unnamed.
+        id: 'other-spending', label: 'Other spending', payee: '—', purchase: '$40', refund: '−$10',
         surplus: 970, surplusText: '+$970',
       }), { view: 'stack' });
     },
