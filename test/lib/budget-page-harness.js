@@ -29,7 +29,7 @@ function loadBudgetPage({ Forecast = require(path.join(ROOT, 'public', 'forecast
     location: { pathname: '/', search: '', hash: '' }, history: { replaceState() {} },
     navigator: { userAgent: 'node' },
   }, globals));
-  for (const file of ['app.js', 'plan.js']) {
+  for (const file of ['app.js', 'plan.js', 'stack-boot.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', file), 'utf8'), context, { filename: file });
     if (file === 'app.js') vm.runInContext('App.boot = () => {};', context);
   }
@@ -71,7 +71,7 @@ function liveBudgetComposerSource(planSrc) {
 //   page.context()           what the shell hands every block ({ data, plan, recommendation, selectedPeriodKey, Forecast })
 //   page.errors              anything the page sent to console.error
 const STACK_SCRIPTS = ['app.js', 'display-name.js', ...ENGINE_SCRIPTS,
-  'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js',
+  'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js', 'stack-boot.js',
   'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js'];
 
 function recordingDocument() {

@@ -186,7 +186,7 @@ console.log('\n=== 3. Other Income is fluid through the whole waterfall ===');
 }
 
 // Keep the classic source binding until S7 (C1 Q4).
-const incomeFn = grab(read('public/plan.js'), /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
+const incomeFn = grab(require('./lib/plan-source').withBoot(read('public/plan.js')), /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
 ok(/period\.available/.test(incomeFn), 'classic Payday balance reads the published available amount');
 
 async function checkStackPayday() {

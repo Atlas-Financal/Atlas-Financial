@@ -28,11 +28,12 @@
   "public/aurora.js",
   "public/budget-river.js",
   "public/budget-blend.js",
+  "public/stack-boot.js",
   "public/stack-shell.js",
   "public/stack-waterfall.js",
   "public/stack-cards.js",
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "1d3d53f33e44e0281ab8b9a7e389008be46cc8f3cdf28c8592ee0aa18a75ca2f"
+ "html": "8be679e3072e61ebcec8f6ba0db4629b981553673a6633110ef8228dfd74f588"
 }

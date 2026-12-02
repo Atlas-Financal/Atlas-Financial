@@ -102,7 +102,7 @@ check('A2: an estimated future planned cost drives the gap — fundingTrust is e
 
 // ---------------------------------------------------------------- Part B ---
 // Page reprint behaviour. Deterministic synthetic fixtures.
-const planSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'));
+const planSource = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8')));
 const context = vm.createContext({ escapeHtml: require('./app-escape-html'),
   Forecast: F,
   money2: n => (n < 0 ? '−$' : '$') + Math.abs(Number(n)).toLocaleString('en-CA',

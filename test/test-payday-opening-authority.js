@@ -490,7 +490,7 @@ function overlayAdvice(data) {
 
 console.log('\n=== 8. live overlay retains a complete gap packet and withholds an incomplete one ===');
 {
-  const liveSrc = read('scripts/live-plan.js');
+  const liveSrc = require('./lib/plan-source').withBoot(read('scripts/live-plan.js'));
   ok(/paydayGapCashFromReport/.test(liveSrc)
       && /paydayGapCash:\s*paydayGapCashFromReport/.test(liveSrc),
     'retainPaydaySnapshot passes incumbent report evidence as paydayGapCash');
@@ -805,7 +805,7 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
       && !near(withTransfer.opening, OVERLAY_MORNING_WITH_GROCERY + TRANSFER),
     'a chequing→savings transfer reduces the opening by the chequing leg only; the savings leg does not cancel it');
 
-  const liveSrc = read('scripts/live-plan.js');
+  const liveSrc = require('./lib/plan-source').withBoot(read('scripts/live-plan.js'));
   ok(/atlasAccountId/.test(liveSrc)
       && /movement\.atlasAccountId/.test(liveSrc),
     'paydayGapCashFromReport preserves account identity for Forecast');
