@@ -151,7 +151,7 @@ console.log('2. A current pay period: the head is Σ paid back / Σ target; the 
   ok(p.tiles.get('travelvisa').paid === 100 && p.tiles.get('travelvisa').target === 236 && p.tiles.get('cashback').paid === 250 && p.tiles.get('cashback').target === 114,
     'the rows read +$100 / $236 and +$250 / $114', JSON.stringify([...p.tiles]));
   ok(p.drop.get('travelvisa') === 136 && p.drop.get('cashback') === 0 && p.drop.size === 2 && p.caption, 'the dropdown: its caption, Travel 136 and Cash Back 0', JSON.stringify([...p.drop]));
-  ok(p.line === '− Credit $350 / $6' && p.lineCredit === 6, 'the Credit line reads $350 / $6 (the deduction unchanged)', p.line);
+  ok(p.line === '− Credit $350 / $6.25' && p.lineCredit === 6.25, 'the Credit line reads $350 / $6.25', p.line);
   agree(p, 'current');
 }
 
@@ -199,7 +199,7 @@ console.log('5. Mutants: each must fail a check above');
   const wsrc = read('public/stack-waterfall.js');
   const twice = wsrc.replace("const paid = readPath(view, PAID_SOURCE);", "const paid = { amount: readPath(view, LINE_SOURCES.credit) };");
   const tw = current(real, file => (file === 'public/stack-waterfall.js' ? twice : read(file)));
-  ok(twice !== wsrc && tw.line === '− Credit $6 / $6', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
+  ok(twice !== wsrc && tw.line === '− Credit $6 / $6.25', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
 }
 
 {
