@@ -38,7 +38,18 @@ async function view(data, start = date(0)) {
   for (const options of [simOptions, planOptions]) assert.equal(Object.hasOwn(options, 'paydayTransferReadAt'), false);
   return { surplus: views.find(row => row.start === start).stackSummary.surplus,
     current: views.find(row => row.start === date(14)).stackSummary.surplus,
-    html: page.blockHtml('waterfall') };
+    html: page.blockHtml('waterfall'),
+    chip: page.blockHtml('timeline').split(`data-stack-period="${start}"`)[1].split('</button>')[0] };
+}
+
+async function loadHistory(store, data) {
+  let loaded;
+  const ready = new Promise(resolve => { loaded = resolve; });
+  const reader = Reader.create({ env: { ATLAS_PERIOD_HISTORY_CAPTURE: 'on' }, openStore: async () => store,
+    gate: { tryAcquire: () => () => {} }, log: loaded });
+  reader.withHistory(data);
+  await ready;
+  return reader;
 }
 
 async function provePaydayTransferSurplus() {
@@ -47,6 +58,16 @@ async function provePaydayTransferSurplus() {
   const one = await view(posted.data);
   assert.equal(one.surplus.amount, 12.34);
   assert.equal(one.surplus.asOf, date(14));
+  const small = await read([transfer(1, 49)], 'T18:15:00.000Z');
+  const cents = await view(small.data);
+  assert.equal(cents.surplus.amount, 0.49);
+  assert.equal(cents.surplus.basis, 'posted-payday-transfer');
+  assert.match(cents.html, /data-source="stackSummary\.surplus\.amount">\+\$0\.49<\/span>/);
+  assert.match(cents.chip, /data-stack-chip-amount>\+\$0\.49<\/span>/);
+  const current = await view(small.data, date(14));
+  assert.equal(current.surplus.amount, 1833.03);
+  assert.match(current.html, /data-source="stackSummary\.surplus\.amount">\+\$1,833<\/span>/);
+  assert.match(current.chip, /data-stack-chip-amount>\+\$1,833<\/span>/);
   const early = await view(pending.data);
   assert.notEqual(early.surplus.basis, 'posted-payday-transfer');
 
@@ -88,6 +109,20 @@ async function provePaydayTransferSurplus() {
   assert.equal(close.content.publication.paydayTransferDate, undefined);
   const tiedClose = await read([transfer(9, 9999)]);
   assert.equal((await capture(tiedClose)).closing, 'already-captured', 'a tie cannot revise the original closing');
+  // Read the original before any transfer correction exists. Each page below
+  // sees this same sealed close, including the competing observation at its own fetch time.
+  const original = await loadHistory(store, pending.data);
+  const sealed = async data => (await view(original.withHistory(data))).surplus;
+  assert.equal((await sealed(pending.data)).amount, null);
+  const retainedFirst = Live.withLatestCompleteRefresh({ data: posted.data, checkedAt: posted.input.payload.fetchedAt },
+    { source: 'provider', checkedAt: date(14) + 'T21:00:00Z', reason: 'provider-unavailable' }, true);
+  const withheldFirst = { ...posted.data, liveOverlay: { ...posted.data.liveOverlay, operatingPlan: 'unavailable' } };
+  for (const data of [retainedFirst, withheldFirst, tiedClose.data]) {
+    const kept = await sealed(data);
+    assert.equal(kept.amount, null);
+    assert.notEqual(kept.basis, 'posted-payday-transfer');
+  }
+  assert.equal((await sealed(posted.data)).amount, 12.34);
   await capture(posted);
   await capture(late);
   await capture(late);
@@ -103,12 +138,7 @@ async function provePaydayTransferSurplus() {
   assert.equal(History.replayPublication(corrections[1]).balanceAfterDeductions, 35.79);
 
   const empty = (await read([])).data;
-  let loaded;
-  const ready = new Promise(resolve => { loaded = resolve; });
-  const reader = Reader.create({ env: { ATLAS_PERIOD_HISTORY_CAPTURE: 'on' }, openStore: async () => store,
-    gate: { tryAcquire: () => () => {} }, log: loaded });
-  reader.withHistory(empty);
-  await ready;
+  const reader = await loadHistory(store, empty);
   const saved = await view(reader.withHistory(empty));
   assert.equal(saved.surplus.amount, 35.79);
   assert.match(saved.html, /Transferred Oct 23/);

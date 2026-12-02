@@ -573,7 +573,10 @@
       terms: null, trust: 'calculated' });
     const saved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
       ? published(view.balanceAfterDeductions) : null;
-    if (saved && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(view.paydayTransferReadAt))) return saved;
+    // Only a later qualified observation can replace a sealed result, even if the
+    // original had no transfer. An older served record may have only its capture time.
+    const sealedAt = view.paydayTransferReadAt ?? (saved ? null : view.capturedClose?.capturedAt);
+    if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
     if (!window || window.complete !== true || window.hasMore || window.truncated
         || !(window.startDate <= day && day <= window.endDate)) return saved;

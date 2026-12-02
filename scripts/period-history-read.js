@@ -73,7 +73,7 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
           out.push(row);
           if (row.content.kind === 'closing') {
             closes.set(row.content.period.start, row);
-            if (row.content.publication?.paydayTransferDate) row.content.publication = {
+            if (record.content.provenance?.fetchedAt) row.content.publication = {
               ...row.content.publication, paydayTransferReadAt: record.content.provenance.fetchedAt };
           }
         }
