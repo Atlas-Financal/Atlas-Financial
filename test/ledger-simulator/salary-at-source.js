@@ -63,7 +63,7 @@ async function proveSalaryAtSource() {
   for (const unpaid of [baseline, pending]) {
     assert.match(unpaid.waterfall, /data-source="stackSummary\.income\.\w+\.amount">\$880<\/span>/);
   }
-  const printedActual = /data-source="stackSummary\.income\.\w+\.amount">\$876<\/span>/;
+  const printedActual = /data-source="stackSummary\.income\.\w+\.amount">\$876\.23<\/span>/;
   assert.match(received.waterfall, printedActual);
   const waiting = await period(PAYDAY + 1, [source]);
   assert.equal(waiting.row.status, 'received');
