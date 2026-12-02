@@ -37,7 +37,7 @@ function engine(sources) {
 // The real Stack shell, Credit card and waterfall, reading the selected view Forecast published.
 function page(sources, rec, world, start) {
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('public/stack-shell.js'), c);
@@ -215,7 +215,7 @@ console.log('6. Review observations on 8125066b: a withheld deduction, and a rev
 {
   // A Credit line whose Surplus (and so its deduction) is withheld prints a dash after the slash, never a dangling slash.
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('public/stack-shell.js'), c);

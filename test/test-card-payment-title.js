@@ -62,7 +62,7 @@ function observe(card) {
 // display constant (display-name.js is loaded before stack-credit.js in public/index.html).
 function stackCredit(withDisplayName) {
   const ctx = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   ctx.window = ctx;
   vm.createContext(ctx);
   if (withDisplayName) vm.runInContext(read('public/display-name.js'), ctx);

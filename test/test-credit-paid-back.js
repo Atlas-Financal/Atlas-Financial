@@ -188,7 +188,7 @@ ok(sameAsMain(advice, oldAdvice),
 // no stand-in publication).
 function page(sources) {
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('public/stack-shell.js'), c);
