@@ -72,21 +72,15 @@ or credentials are provisioned by this change.
    occurred, its exact revisions and any sanitized disposition. This is the
    existing owner look, not another approval ceremony.
 
-   A changed `savings.capture.*` entry is not a reconciled figure on its own.
-   Pair it with the itemized rows that moved. Where only capture entries
-   moved, an observation row names the page, state, consumer route, context
-   and result type, and a result's part digests say which top-level part of the
-   packet changed; per-advice anchor rows (`savings.capture.advice.*`), per-state gate rows
-   (`savings.capture.gate.*`) and
-   identity subparts (`r<k>.identity`) say which verdict, period class or view
-   binding moved. That change stays unexplained, and acceptance withheld, until
-   the packet difference is examined privately. The validators' guarantee is
-   bounded (schema, relationships, constants and internal consistency; see
-   `docs/RISK_LABELS.md`): a valid capture is not proof that every nested value
-   was encoded faithfully or that the evidence was not replaced as a whole. The declared limits in
-   `docs/RISK_LABELS.md` (From-today proposals, the no-packet Balance After
-   Deductions, the inventory pools gate) are not captured at all: an unchanged
-   capture is not evidence about them.
+   Capture evidence is not a figure. A changed `stack.capture.*` entry (the
+   Stack page capture: its status, its per-period block outcomes and its
+   Forecast reads as digests) is not a reconciled figure on its own: pair it
+   with the itemized rows that moved, and where only capture entries moved,
+   the observation row names the state and the Forecast function the Stack
+   page read, so the change is in how the page asks, not in a figure. The
+   previous page's `savings.capture.*` evidence was retired in S7a (see
+   `docs/RISK_LABELS.md`); on the one comparison that removes it, every moved
+   household row is such a removed key, and none is a published figure.
 
 There is currently no verified confidential cross-job delivery/receipt mechanism.
 The hosted changed/missing-baseline job therefore stays incomplete; it does not

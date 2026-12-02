@@ -16,7 +16,6 @@
  *   4. what is recorded is what Forecast returns for those arguments (an independent recomputation on the host realm);
  *   5. NON-VACUITY: on copies of public/ where the Stack page would not run, the capture says so and never reads
  *      'rendered': the shell's own routing turned off, its context seam removed, its input step failing, a block failing;
- *   6. driving the Stack page leaves the previous page's evidence byte for byte what it was (stack: false);
  *   7. the evidence keys: present, deterministic, digests only, and moved by a change in how the Stack page asks.
  * `node test/test-stack-page-capture.js`
  */
@@ -121,31 +120,7 @@ for (const [label, edit, expectStatus] of MUTANTS) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-console.log('6. driving the Stack page leaves the previous page\'s evidence unchanged');
-{
-  const withStack = {}, without = {};
-  Snapshot.__putCaptureEvidence(withStack, '', caps['savings-fully-backed']);
-  Snapshot.__putCaptureEvidence(without, '', capture('savings-fully-backed', undefined, { stack: false }));
-  const keys = Object.keys(withStack);
-  ok(keys.length > 100 && JSON.stringify(withStack) === JSON.stringify(without),
-    `savings.capture.* identical with and without the Stack drive (${keys.length} keys)`);
-}
-
-console.log('6b. the shell\'s own recommend is not one of the previous page\'s advices');
-{
-  // Baseline: a copy whose shell is off (it exits before mounting) makes no recommend of its own, so the previous page's evidence
-  // is exactly what it was before the Stack page was the default. The default capture must equal it.
-  const dir = copyRoot({ 'stack-shell.js': ["if (typeof document === 'undefined') return;", 'return;'] });
-  try {
-    const base = {}, now = {};
-    Snapshot.__putCaptureEvidence(base, '', capture('savings-fully-backed', dir));
-    Snapshot.__putCaptureEvidence(now, '', caps['savings-fully-backed']);
-    ok(Object.keys(base).length > 100 && JSON.stringify(base) === JSON.stringify(now),
-      'the previous page\'s evidence (its advices numbered in order) equals the shell-off baseline: the Stack shell\'s recommend is not numbered as one');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-}
-
-console.log('6c. listeners the Stack blocks register during the drive reach the source guard');
+console.log('6. listeners the Stack blocks register during the drive reach the source guard');
 {
   const BLOCK_FILES = ['stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js'];
   const withDrive = caps['stack-card-summary'], without = capture('stack-card-summary', undefined, { stack: false });

@@ -171,56 +171,31 @@ What one comparison observes:
   facility's posted, pending, used, limit, available and over-limit state, and
   the three totals), because the Budget page and the /assistant packet still
   publish it and the Credit roster was its only per-facility observer.
-- **Savings page capture (evidence).** For every input, the Budget and Plan
-  spend pages are executed in a Node vm through their own boot
-  (`App.boot`, once-hooks, then the registered entries) over a declared state
-  matrix: each selectable pay period by funding lens.
-  Each page loads its own script list from its HTML. The capture refuses, or
-  records as a load error, these enumerated forms: script element forms other
-  than `src="/name.js"`; scripts inside HTML comments (parsed as browsers do,
-  including `<!-->`, `<!--->` and `--!>`) or `<template>`; `on*` attributes in
-  any tag spelling; dynamic `import(`, `eval`, `Function` and string-argument
-  timers, matched both on the page script's raw, unmodified text and on its
-  comment- and literal-masked text (`scripts/js-scan.js`), so inert mentions
-  inside strings, comments or regex literals are refused too (a disclosed
-  cost); runtime script, iframe or frame elements,
-  `document.write`/`writeln`, `Worker`/`SharedWorker`, `importScripts` and
-  service-worker registration; and `on*` handlers assigned to elements, the
-  document (any name) or the window (a finite, pinned list of the HTML
-  standard's handler names), or set through `setAttribute`, which are recorded
-  as deferred registrations. It does not prevent arbitrary JavaScript
-  execution: forms outside this list, including computed `eval` or
-  constructor chaining and a window handler name outside the list, are covered by the page HTML and script pins, the machinery pins
-  and exact-head review. `server.js`, which rewrites the Budget HTML it serves,
-  is pinned as machinery. The page's own `public/forecast.js` runs in the page
-  realm, as in the browser. Every actual `Forecast.savingsFundingPublication`
-  call is recorded with its consumer route (the calling function and its
-  caller), its context identity (null versus absent, which advice, which view,
-  the entry's plan), the identity of its first argument and its typed-encoded
-  result (`scripts/figures-page-capture.js`). After each state renders, the
-  capture also records per-advice anchors: unobserved calls to the page's own
-  selector, one per exact context the routes use (`{asOf, advice}`,
-  `{asOf, advice, periodId: null}`, the plan-bearing contexts of the Budget
-  mount and Plan spend, and per pay-period view `periodId`, `period` and the
-  raw period packet). A test proves these calls leave every render,
-  observation and result unchanged. Each object result also carries identity
-  subparts: the positive class of its own `period` (ready-built, ready-built
-  then withheld, unknown-built, or a period packet, each by its exact key list
-  and constants; any other form is unsupported), with digests of its key list,
-  kind, dates and status. After each Budget state renders, the capture also
-  records same-execution gate facts, as fixed yes/no words only: the eight
-  facts of the Calendar's own inventory validation and step-specific `asOf`
-  equality, and whether an inventory is present. The gate line keeps its nine
-  columns; the month, payday, identity and drilldown words belonged to the
-  removed Budget Month view and are the constant `-` in every state. Dated view ids embed the period start in
-  plaintext, as state ids already do; this evidence stays private. The record
-  is compared as `savings.capture.*` (evidence v4).
+- **Savings page capture (retired, S7a).** Until S7a, every input carried an
+  observed capture of the previous page's Savings consumers: the page was
+  executed in a Node vm over a state matrix (each pay period by funding lens),
+  every call to `Forecast.savingsFundingPublication` was recorded with its route
+  in `public/plan.js` and its typed-encoded result, and both validators checked
+  that record against per-advice anchors, a per-state call roster and gate
+  facts. It was compared as `savings.capture.*`. It observed only
+  `public/plan.js` consumers (`renderPlan`, `budgetDailySavingsFor`,
+  `budgetSavingsGoalsHtml` and the other classic-page routes), and the previous
+  page is being deleted (`?view=classic` goes in S6, #2086; `plan.js` goes in S7).
+  Every figure those routes printed is a Forecast publication that is compared
+  field by field in this check: the itemized `savings.*` keys read through
+  `Forecast.savingsFundingPublication` for every selectable pay period, and the
+  Stack page's own `period.*.stackSavings*` keys. So the capture protected no
+  figure the household still reads, and the check no longer emits or requires
+  it. The capture machinery that remains is the Stack drive below, the page
+  loading rules (a script form the capture cannot load is refused, and a runtime
+  code generation attempt is a load error that moves the Stack capture status
+  to `load-errors:<n>`) and the escaping proofs that read the recorded markup.
+  The consumer source guard is unchanged until `plan.js` is deleted.
 
-  **The Stack page (C1 S1).** The capture runs the default route (`/`), the
+  **The Stack page capture (C1 S1).** The capture runs the default route (`/`), the
   Stack page, not `?view=classic`. While the previous page still exists it renders
-  hidden under the Stack page, as in production, so its observations above are
-  unchanged (a test proves `savings.capture.*` is identical with and without the
-  Stack drive). The real Stack shell reads its inputs on the capture's recording
+  hidden under the Stack page, as in production, and the capture does not
+  observe it. The real Stack shell reads its inputs on the capture's recording
   DOM (Forecast's `recommend` over the page's own input builder) but cannot draw
   there, so the capture drives the page's own registered block renderers
   (waterfall, cards, credit, sheet) once per published pay period over the context
@@ -230,7 +205,7 @@ What one comparison observes:
   `budgetRecommendInputs`, `cardPeriodMovements`, `stackCreditLines`) and passed
   through untouched. The record is compared as `stack.capture.*`: the status
   (`rendered`, or why the page could not be driven: `shell-off`, `shell-absent`,
-  `no-recommendation`, `no-periods`, `block-missing:<name>`, `blocks-failed`),
+  `no-recommendation`, `no-periods`, `block-missing:<name>`, `blocks-failed`, or `load-errors:<n>` when a page script failed to load),
   one line per driven period (block outcomes, sheet counts, calls made), and one
   line per Forecast read with SHA-256 digests of its arguments and its result
   (`recommend`'s result is not digested: every figure it publishes is already
@@ -247,106 +222,23 @@ What one comparison observes:
   drawing (the title, chips, mount and its listeners), which the capture's DOM
   cannot hold; the shell is pinned as a whole module.
 
-  **The validators' guarantee is bounded.** Both validators (the formatter
-  and the independent posting step) check schema, relationships, constants and
-  internal consistency, per result. For every observation they derive the
-  result's variant and view from its page, state, route, context and source,
-  plus that state's anchors, and require: the object or null verdict of the
-  anchor for that exact context (anchors are never substituted for one
-  another; the agreement the pinned selector implies between the omitted,
-  null and plan-bearing contexts is a versioned invariant that fails closed);
-  the exact own top-level key set and producer order of the variant (the
-  goal allocation by the allocation-mode part, the planned requirements and
-  close by the view role, the top-level reason by the period class); the
-  constant parts; a positive period class whose kind, dates and status bind
-  to the same page, state, advice and view; one result per view and one
-  top-level result per page, distinct across views and equal across Budget
-  states (no declared state variable is an input of `recommend`, which a test
-  pins). Budget's anchors must also equal the input's itemized pay periods and
-  Savings publication (the collector's own engine run); Plan spend builds its
-  own advice, so its anchors are not independent (a disclosed limit). The
-  exact state list comes from the input's own itemized pay periods. Each
-  state's observations must equal its expected roster exactly: the adopted
-  steps in fixed page order, each identified by route, context shape, source
-  role and position, present exactly when that state's anchors, gate facts and
-  itemized pay period predict it (funded or not), with the predicted object or
-  null outcome; a pass-through must name that state's own goals call. A
-  missing, extra, duplicated or reordered step, a published period packet that
-  is not read raw, or a gate fact that disagrees with the roster reads
-  INCOMPLETE, as does any other violation. Plan spend's anchors share the
-  capture's provenance. Anchor contexts are main-realm objects with the page's
-  keys and order: an anchor that disagrees with its observation reads INVALID,
-  but agreement does not show realm independence. Gate facts and anchors are
-  capture-written and not authenticated. The pay-period gate facts must be
-  equal across the default and pay-period states, and every gate fact must
-  agree with evidence the record already holds (the finite boundary adopted
-  on #787, Atlas's formulation in #813 6560342854). Calendar and inventory
-  read `-` exactly when the state's gate-independent roster has no
-  advice-bearing step. Otherwise inventory presence and the calendar's status
-  fact come from the collector's itemized `savings.setup`, a separate
-  execution of the same recommend inputs, and the other calendar facts come
-  from the constants of `Forecast.savingsInventory` and the page's own
-  calendar-date predicate (facts 7-8 are asserted only when an inventory is
-  present and the as-of is a valid calendar date). dailyAsOf comes from the state's own step-C call.
-  The four retired month and drilldown words must read `-` in every state.
-  When the collector withheld the operating plan (`planning.operatingPlan`),
-  every Budget state expects only B0, Plan spend only its funding summary,
-  and the weekly cap is an
-  explicit null (an absent key fails). Five one-way coherence
-  checks on the collector's own output stop a single added key from faking
-  that state. Plan spend expects its schedule call only when a major plan is
-  published (an owned `planning.<id>.verdict` key). The collector's itemized
-  periods and Savings publication must agree with themselves, each identity
+  **Itemized Savings coherence.** Both validators (the formatter and the
+  independent posting step) still check, per input, that the collector's own
+  itemized periods and Savings publication agree with themselves, each identity
   numbered by its own prefix's counter: no publication keys when unfunded,
   every period with a paired role and timelineRole, exactly one publication
-  per period, and a withheld publication with no packet keys. A coherent
-  substitution that satisfies every one of these relationships, with no
-  surviving contradiction, is the named limit. Each such witness is kept and
-  never called proof of completeness: a
-  period's `operatingPlanUnavailable` set with F dropped, and a whole period
-  removed from both the itemized map and the capture. The page scripts are
-  also scanned after decoding every Unicode escape (an escape that cannot be
-  decoded is refused). At run time the page context compiles no code from
-  strings, and its own `eval`, `Function` and async/generator constructors
-  record every attempt, caught or not, at load or at a later render, as a load
-  error, so the capture is INVALID and no evidence is accepted, however the
-  name is spelled. Host-realm objects reachable from page code (the
-  contextified global, the injected helpers, the DOM stub and the host
-  wrappers) still expose the host `Function`: that path stays under the named
-  computed-eval and constructor-chaining limits. `node:vm` is not a security
-  mechanism and no sandbox is claimed.
+  per period, a withheld publication with no packet keys, a published one
+  with its status, a `close.status` exactly on a published next or future
+  period, and, when the operating plan is withheld (`planning.operatingPlan`),
+  the five one-way coherence checks (no horizon, no other planning key, every
+  current period flagged, an explicit null weekly cap). A missing, extra or
+  unreconciled key reads INCOMPLETE. The guarantee is bounded: a coherent
+  substitution that satisfies every relationship is the named limit, and a
+  figure that goes missing or changes is caught by the field classes (a class
+  observed by no input reads INCOMPLETE; a changed field reads changed and
+  withholds acceptance), which a test proves for a Stack Savings field and a
+  Forecast Savings field.
 
-  The validators do **not** establish that a non-constant part digest encodes
-  the original value: nested or optional content, empty versus populated
-  arrays, or two swapped non-constant parts. That fidelity rests on the
-  capture-side tests, which rebuild every result from lossless descriptor
-  originals taken at observation time, with an independent reference encoder,
-  and a mutation matrix whose rows the reconstruction must reject
-  (`test/test-savings-capture-fidelity.js`, over published invented inputs and
-  the committed repros in `test/fixtures/savings-capture/`, plus two labelled
-  perturbation tests for withheld packets and publications). Evidence replaced
-  as a whole, itemized anchors included, is not authenticated: the evidence is
-  written by PR code on the same runner, and a fully self-consistent forgery
-  remains possible (the collector is pinned machinery). A digest change locates
-  a change; it does not explain it. The vm is not a production browser or a
-  sandbox. Not captured: persisted knobs, balance history, and the declared
-  limits below.
-- **Declared limits of the Savings capture** (Atlas 6552087494, adopted by
-  Muse 6552134028). The capture covers the selector and raw-packet
-  consumption, not every recommend-derived figure the pages print. These print
-  without passing through the selector, so their values are not captured;
-  their producer and consumer source is guarded (a source edit is a review
-  obligation, not numerical movement):
-  - `period.fromTodayFunding`: the From-today evidence, the Today card and
-    Costs ahead (the proposal to set aside now, capacity, cash after the
-    proposal and the forward per-payday proposals);
-  - `plannedCostFunding.afterProposedFunding`, printed as Balance After
-    Deductions when a period has no daily packet;
-  - `savingsInventory.pools` and the compact-stock gate, which are only
-    partially observed.
-
-  A legitimate no-selector-call state is not a claim that no financial figure
-  renders.
 - **Consumer source guard.** `test/test-savings-consumer-contract.js` (run as
   five part files, `test/test-savings-consumer-contract-part-<n>.js`) compares
   the guard with the committed manifest in
