@@ -74,7 +74,7 @@ Provenance note (pilot rule, issued Plan #3, issue #718 comment 6445228346):
   Findings: BLOCKERS FOUND | NO BLOCKERS FOUND | INCOMPLETE), naming the full
   reviewed head SHA. Atlas reviews by default and every figures-moved PR;
   Atlas-built PRs go to another reviewer. Findings apply only to that SHA; a
-  new head needs exact-head review. Findings are evidence, not merge
+  new head needs exact-head review (except a digest-only catch-up, OD-084). Findings are evidence, not merge
   permission: the named merger (never Atlas, never the reviewer; the builder
   only under OD-083) decides and
   records the merge. Historical PASS records remain history.
