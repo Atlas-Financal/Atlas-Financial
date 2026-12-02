@@ -1253,6 +1253,8 @@ function isBillOrPaymentTransaction(tx, plan, extraPayees) {
   });
 }
 
+const COUNTED_PENDING_PURCHASE = 'counted-for-current-forecast';
+
 function pendingForecastTreatment(tx, asOf, opts) {
   const historicalStatus = tx && tx.pending ? 'pending' : 'posted';
   if (!tx || !tx.pending) {
@@ -1285,6 +1287,17 @@ function pendingForecastTreatment(tx, asOf, opts) {
     opts && opts.plan,
     opts && opts.billPaymentPayees
   );
+  // Only spending actuals use this treatment. Settlement identity and issuer exposure
+  // still read the provider's pending state. A ledger category cannot prove posting.
+  if (opts?.spendingAccountRole === 'revolving-credit' && !billOrPayment
+      && lunchMoneyDebitAmount(tx.amount) > 0 && tx.currency === 'cad' && !tx.coverageCurrencyConflict
+      && !tx.pendingMinimumCategoryDebt && !tx.isGroup && !tx.isIncome
+      && !tx.excludeFromBudget && !tx.excludeFromTotals && tx.kind !== 'refund') {
+    const category = normalizeCategoryName(tx.categoryLabel);
+    if (category && category !== 'uncategorised' && category !== 'uncategorized') {
+      return { treatment: COUNTED_PENDING_PURCHASE, historicalStatus, confidence: 'confirmed', conflict: false };
+    }
+  }
   if (billOrPayment && age != null && age > BILL_PAYMENT_PENDING_DAYS) {
     return {
       treatment: 'presumed-settled-for-current-forecast',
@@ -6867,6 +6880,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   const txs = [];
   const distinctPendingRows = [];
+  const sortedPending = new Set();
   const cashPurchaseRawRows = new Map();
   // U5: emitted group-parent id -> the child provider ids Lunch Money lists for
   // it; emitted row id -> its provider id. Internal to this pass; never emitted.
@@ -7076,6 +7090,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       continue;
     }
     const treatment = pendingForecastTreatment(tx, asOf, {
+      spendingAccountRole: atlasAccountRole(mapping),
       plan: opts.plan,
       billPaymentPayees: opts.billPaymentPayees,
     });
@@ -7144,7 +7159,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       pending: tx.pending === true,
       savingsPostingEvidence,
       currency: tx.currency || null,
-      pendingTreatment: treatment.treatment,
+      // Keep the original state through matching, bill and hold/release classification.
+      pendingTreatment: treatment.treatment === COUNTED_PENDING_PURCHASE ? 'unresolved' : treatment.treatment,
       categoryLabel: categoryLabelForPacket(tx, opts.plan, groupRowIds, noGroupLabel),
       displayedPayee: sanitizedMerchantIdentity(tx.payee),
       ...(displayedNote ? { displayedNote } : {}),
@@ -7239,6 +7255,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
     }
     txs.push(emittedRow);
+    if (localId && treatment.treatment === COUNTED_PENDING_PURCHASE) sortedPending.add(localId);
     if (emittedRow.accountRole === 'household-cash') cashPurchaseRawRows.set(emittedRow, tx);
     const distinctPending = distinctPendingByPosted.get(tx);
     if (distinctPending) distinctPendingRows.push([emittedRow, distinctPending.providerTransactionId]);
@@ -7260,10 +7277,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   }
   // Project only a link within this packet. Plaid IDs and raw provider
   // transaction IDs stay in the observer.
-  const emittedIds = new Set(txs.map(tx => tx.id));
+  const emittedIds = new Set();
+  for (const row of txs) {
+    if (emittedIds.has(row.id)) sortedPending.delete(row.id);
+    emittedIds.add(row.id);
+  }
   for (const [posted, providerId] of distinctPendingRows) {
     const pendingId = existingLocalId(providerId);
-    if (pendingId && pendingId !== posted.id && emittedIds.has(pendingId)) posted.distinctPendingId = pendingId;
+    if (pendingId && pendingId !== posted.id && emittedIds.has(pendingId)) {
+      posted.distinctPendingId = pendingId;
+      sortedPending.delete(pendingId);
+    }
   }
   const representedActuals = [];
   const linkedLocalIds = new Set();
@@ -7529,6 +7553,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       packet: classifyPacket,
       currentPeriodActuals: classifyPacket,
     });
+    // Spending can be known before settlement. Preserve the native pending state for
+    // issuer exposure and for the existing duplicate and hold/release decisions.
+    if (sortedPending.has(row.id) && cls.kind === 'spend' && row.savingsPostingEvidence === 'pending'
+        && !row.pendingPostedDuplicate && !row.pendingPostedAmbiguous
+        && !row.representedBill && !row.pendingMatchingCardPaidBill && !row.pendingPossibleCardPaidBill
+        && !row.nearDueBillCandidate && !row.linkedBillMisfit) {
+      row.pendingTreatment = COUNTED_PENDING_PURCHASE;
+    }
     const hits = row.provedPayerReceipt ? [] : (linkHits.get(row.id) || []);
     // Same date bound as the link hits above: Forecast refuses the whole
     // link publication for evidence dated after the observation.
