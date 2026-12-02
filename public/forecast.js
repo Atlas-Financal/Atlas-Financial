@@ -12336,6 +12336,7 @@
     const calendarWithoutRow = id => !!id && CALENDAR_PERIOD_BUDGET_IDS.indexOf(id) >= 0
       && !visibleCategories.has(id);
     const result = [];
+    const { unposted: unpostedGroupRows, add: addSupportingRow } = budgetSupportingRowSink(packet, opts, result);
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
         || skipSplitParent(tx, packet)) continue;
@@ -12346,14 +12347,14 @@
       // posted refund of one named category joins that category's rows
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
-          && transactionPendingState(tx) === 'posted') {
+          && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
         const refundCat = linkedCategoryRefund(tx, cls, plan, classifyOpts);
         if (refundCat && visibleCategories.has(refundCat)) {
-          result.push({ tx, cls: Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount });
+          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount);
         } else if (refundCat) {
           // A refund inherits its original bucket: here, the Other residual
           // (a calendar category with no row, or a named non-calendar one).
-          result.push({ tx, cls: confirmationResult('no-row-category-refund'), amount });
+          addSupportingRow(tx, confirmationResult('no-row-category-refund'), amount);
         }
         continue;
       }
@@ -12363,21 +12364,21 @@
         // that is not a calendar Budget category (Health, Sport, ...) has no
         // row to print on, so its spend joins the Other residual once.
         if (cls.kind === 'spend' && cls.householdSpending === true && amount > 0) {
-          result.push({ tx, cls: confirmationResult('non-calendar-category-spend'), amount });
+          addSupportingRow(tx, confirmationResult('non-calendar-category-spend'), amount);
         }
         continue;
       }
       if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId) || (cls.atlasRow || cls.categoryId) === SHOPPING_ROW_ID) {
-        result.push({ tx, cls, amount });
+        addSupportingRow(tx, cls, amount);
       } else if (calendarWithoutRow(cls.atlasRow || cls.categoryId)
           && !merchantLabelHasNoVisibleRow(tx, cls)) {
-        result.push({ tx, cls: confirmationResult('no-target-category-spend'), amount });
+        addSupportingRow(tx, confirmationResult('no-target-category-spend'), amount);
       } else if (merchantLabelHasNoVisibleRow(tx, cls)) {
         // H1 repair round 2 (Atlas 6712117910 on #902): an explicitly
         // labelled merchant-identity purchase whose category prints no row
         // in this window ($0 target, category absent from the plan, target
         // not yet effective) stays deducted in Other spending.
-        result.push({ tx, cls: confirmationResult('lunchmoney-label-unbudgeted-merchant-row'), amount });
+        addSupportingRow(tx, confirmationResult('lunchmoney-label-unbudgeted-merchant-row'), amount);
       }
     }
     return result;
@@ -13091,7 +13092,7 @@
     // funding exactly as it reduces Spent. Without it a purchase-and-refund
     // pair stayed "funded" while Spent fell back, overstating the close.
     const supporting = cycle ? householdBudgetSupportingRows(plan, packet, cycle.start, through,
-      Object.assign({}, opts, { categoryRefunds: true })) : [];
+      Object.assign({}, opts, { categoryRefunds: true, includePendingGroupCash: true })) : [];
     const eligibleIds = new Set(supporting.map(({ tx }) => String(tx.id)));
     const eligibleCardRefs = new Set(supporting.filter(({ tx, amount }) => amount > 0 && isRevolvingCardAccount(tx))
       .map(({ tx }) => tx.coverageRef));
@@ -13654,7 +13655,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 

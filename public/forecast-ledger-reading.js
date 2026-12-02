@@ -1049,12 +1049,61 @@
     return pairedSources.has(String(tx.id));
   }
 
+  // Rule 17 (#2048): a posted child may count while its group is still open.
+  // Only the ledger's own parent ID and posting evidence decide membership.
+  function budgetGroupPosting(packet) {
+    const groups = new Map(), byRow = new Map(), unposted = new Set();
+    const rows = Array.isArray(packet?.transactions) ? packet.transactions : [];
+    const lacksPosting = row => row.pending === true
+      || (Object.hasOwn(row, 'savingsPostingEvidence') && row.savingsPostingEvidence !== 'posted');
+    for (const parent of rows) {
+      if (parent?.isLedgerGroup !== true || parent.isGroup !== true || parent.id == null) continue;
+      const group = { parent, hasChildRows: false, toConfirm: parent.groupMembersIncomplete === true };
+      groups.set(String(parent.id), group);
+      byRow.set(parent, group);
+    }
+    if (!groups.size) return { byRow, unposted };
+    for (const row of rows) {
+      if (row?.parentId == null) continue;
+      const group = groups.get(String(row.parentId));
+      if (!group || group.parent === row) continue;
+      group.hasChildRows = true;
+      byRow.set(row, group);
+      if (lacksPosting(row)) {
+        group.toConfirm = true;
+        unposted.add(row);
+      }
+    }
+    for (const group of groups.values()) {
+      if (!group.hasChildRows && lacksPosting(group.parent)) {
+        group.toConfirm = true;
+        unposted.add(group.parent);
+      }
+    }
+    return { byRow, unposted };
+  }
+
+  function budgetSupportingRowSink(packet, opts, rows) {
+    const { byRow, unposted } = budgetGroupPosting(packet);
+    function addSupportingRow(tx, cls, amount) {
+      const group = byRow.get(tx);
+      if (group?.toConfirm) opts?.recordBudgetGroupToConfirm?.(group.parent, cls, tx, unposted.has(tx));
+      // The Bills stock projection also reads independent pending cash
+      // encumbrance. Those rows stay out of Budget Spent.
+      const pendingCash = opts?.includePendingGroupCash === true && tx.pending === true
+        && tx.accountRole === 'household-cash' && amount > 0;
+      if (!unposted.has(tx) || pendingCash) rows.push({ tx, cls, amount });
+    }
+    return { unposted, add: addSupportingRow };
+  }
+
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
     const out = emptyCategoryActuals();
     const packet = currentPeriodActualsPacket(opts);
     if (!packet || !Array.isArray(packet.transactions)) return out;
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
+    const { unposted: unpostedGroupRows } = budgetGroupPosting(packet);
     const etransferItems = [];
     const heldOf = heldOutflowReader(plan, packet, opts, asOf);
     const datedOtherTarget = otherSpendPayPeriodTarget(plan, periodStart);
@@ -1141,6 +1190,13 @@
         if (cls.reason === 'near-due-bill-unconfirmed' && tx.nearDueBillCandidate
           && (tx.nearDueBillCandidate.pendingOnlyOccurrence === true
             || tx.nearDueBillCandidate.pendingDebit === true)) { out.unclassified.count += 1; recordHeld(tx, cls); }
+        continue;
+      }
+      if (unpostedGroupRows.has(tx) && ['spend', 'unclassified', 'refund'].includes(cls.kind)) {
+        // Pending cash can still encumber the account independently of Budget spending.
+        if (tx.pending === true && tx.accountRole === 'household-cash' && amt > 0) {
+          out.pendingCash = roundCent(out.pendingCash + amt);
+        }
         continue;
       }
       if (cls.kind === 'refund') {
@@ -1429,6 +1485,6 @@
 
   return {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   };
 });
