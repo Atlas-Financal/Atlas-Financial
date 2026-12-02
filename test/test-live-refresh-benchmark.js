@@ -45,7 +45,10 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: 'b6064900fe40be99c1c424f1b47dcda7bf9f4cfdf1ee78bcb5c11f583d7d4190',
+    // Re-pinned for #1837: a whole-document diff against main 08daba2d shows only six coverage reasons lists (stillToPayBack and
+    // targetCovered on over-limit cards with unproven payments) gaining over-limit-payments-unproven; no amount, value or trust moved.
+    // Removing that one reason from those lists reproduces the previous digest exactly. The data publication is unchanged.
+    forecast: '8c68edd817a3da22de54b639871cf3f55d68ac3f52e2b6499d7e721582b14449',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
