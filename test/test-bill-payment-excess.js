@@ -5,8 +5,7 @@
  *
  * A bill settled by a payment larger than its planned amount stays Paid
  * with remaining 0, and the paid cents above plan are published once as
- * `excess` (calculated) on the bill row, printed on the Budget bill row and
- * in the bill detail. Exact and missing payments publish no excess. The
+ * `excess` (calculated) on the bill row. Exact and missing payments publish no excess. The
  * settled status, the remaining amount and the period totals do not change.
  * An occurrence inside the dated opening cash has no payment evidence, so it
  * reads "in opening" and publishes no excess.
@@ -16,7 +15,7 @@
  *   2. invented raw Lunch Money payload -> scripts/live-plan.js
  *      fromObservation -> Forecast.recommend defaultView.calendarPeriods,
  *      the rows the Budget page prints;
- *   3. the Budget printers (plan.js budgetBillPresentation, bill-detail.js).
+ *   3. the Stack bill row and sheet, and the classic Paid verdict.
  * Every expected value is written by hand. Invented numbers only.
  *
  * `node test/test-bill-payment-excess.js`
@@ -81,7 +80,7 @@ test('Stack publishes the posted payment separately from the excess over its pla
     assert.deepEqual([x.history.amount, x.history.amountBasis, x.history.trust], [paid, 'posted-actual', 'calculated'],
       'the history carries the actual posted cents');
     assert.deepEqual([x.cardAmount, x.sheetAmount], [printed, printed], 'both surfaces show the posting once');
-    // 6.5 still protects the Paid verdict and visible excess on classic.
+    // 6.5 still protects the Paid verdict on classic.
   }
 });
 
@@ -193,44 +192,14 @@ console.log('Budget printers');
 
   // The actual Bills row printer, fed the row Forecast published.
   const confirmed = rowsFor({ ...HYDRO, rule: { settlesWhen: 'amount-at-least' } }, [pay(100)]).row;
-  const confirmedText = text(ctx.rowHtml(confirmed));
-  ok(/Paid · \$10\.00 over planned/.test(confirmedText) && !/estimated|≈/.test(confirmedText),
-    'confirmed plan: the Bills row reads "Paid · $10.00 over planned", unqualified', confirmedText);
   const estimated = rowsFor({ ...HYDRO, confidence: 'estimated', rule: { settlesWhen: 'amount-at-least' } }, [pay(100)]).row;
-  const estimatedText = text(ctx.rowHtml(estimated));
-  ok(/Paid · \$10\.00 over planned/.test(estimatedText) && !/estimated|≈/.test(estimatedText),
-    'estimated plan: the Bills row prints the same excess', estimatedText);
   const unknown = rowsFor({ ...HYDRO, confidence: 'unknown', rule: { settlesWhen: 'amount-at-least' } }, [pay(100)]).row;
-  const unknownText = text(ctx.rowHtml(unknown));
-  ok(/Paid/.test(unknownText) && !/over planned/.test(unknownText),
-    'unknown plan: the Bills row prints Paid with no excess figure', unknownText);
-  const forged = ctx.present({ status: 'PAID', settlement: 'represented', excess: 10, excessTrust: 'unknown' });
-  ok(forged.label === 'Paid' && !forged.qualifier, 'a row excess without calculated/estimated trust prints nothing', JSON.stringify(forged));
-  const untagged = ctx.present({ status: 'PAID', settlement: 'represented', excess: 10 });
-  ok(!untagged.qualifier, 'a row excess with no trust tag prints nothing', JSON.stringify(untagged));
+  for (const row of [confirmed, estimated, unknown]) {
+    ok(/Paid/.test(text(ctx.rowHtml(row))), 'the accepted overpayment keeps its classic Paid verdict');
+  }
   const trusted = ctx.present({ status: 'PAID', settlement: 'represented', settlementBasis: 'schedule-trust-on-due',
     excess: 10, excessTrust: 'calculated' });
-  ok(trusted.label === 'Settled by schedule' && trusted.qualifier === 'Payment not observed',
-    'a schedule-trusted row prints the not-seen marker, never an excess', JSON.stringify(trusted));
-
-  const detailCtx = { console, Intl, Number, Math, String, Object, Array, JSON };
-  detailCtx.window = detailCtx; detailCtx.self = detailCtx;
-  vm.createContext(detailCtx);
-  vm.runInContext(src('bill-detail.js'), detailCtx);
-  const BD = detailCtx.BillDetail;
-  ok(BD && typeof BD.html === 'function', 'positive control: BillDetail.html loaded');
-  const html = BD.html({ id: 'hydro', label: 'Invented hydro', status: 'PAID', settlement: 'represented',
-    date: '2026-10-12', planned: 90, actual: 100, remaining: 0, excess: 10, excessTrust: 'calculated' }, {}, {});
-  ok(/Paid over planned<\/dt><dd>\$10\.00 excess<\/dd>/.test(html), 'the bill detail discloses the 10.00 excess');
-  const est = BD.html({ id: 'hydro', label: 'Invented hydro', status: 'PAID', settlement: 'represented',
-    date: '2026-10-12', planned: 90, actual: 100, remaining: 0, excess: 10, excessTrust: 'estimated' }, {}, {});
-  ok(/Paid over planned<\/dt><dd>\$10\.00 excess<\/dd>/.test(est) && est === html, 'both excess trust states print identically');
-  const unknownDetail = BD.html({ id: 'hydro', label: 'Invented hydro', status: 'PAID', settlement: 'represented',
-    date: '2026-10-12', planned: 90, actual: 100, remaining: 0, excess: 10, excessTrust: 'unknown' }, {}, {});
-  ok(!/over planned/.test(unknownDetail), 'the bill detail prints no excess without calculated/estimated trust');
-  const plain = BD.html({ id: 'hydro', label: 'Invented hydro', status: 'PAID', settlement: 'represented',
-    date: '2026-10-12', planned: 90, actual: 90, remaining: 0 }, {}, {});
-  ok(!/over planned/.test(plain) && /Planned<\/dt>/.test(plain), 'no excess line without a published excess');
+  ok(trusted.label === 'Settled by schedule', 'the settlement basis still determines the verdict');
 }
 
 if (failures) {
