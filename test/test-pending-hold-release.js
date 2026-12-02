@@ -105,6 +105,19 @@ console.log('1. The decision');
     'a pending row already in the pending/posted pairing is never a leg');
 }
 
+// Fuel on either side rules out inference, even when the other row is uncategorized.
+{
+  const hold = row('pump', HOLD, { category: 'Fuel', date: '2026-08-18' });
+  const credit = row('credit', -HOLD, { category: null });
+  const other = row('store', HOLD);
+  assert.deepEqual(pairsOf([hold, other, credit]), [], 'the credit cannot move from the fuel hold to another purchase');
+  assert.deepEqual(pairsOf([other, row('fuel-credit', -HOLD, { confirmedFuel: true })]), [],
+    'fuel evidence on the pending credit also prevents release');
+  const earlier = row('fuel-credit', -HOLD, { confirmedFuel: true, date: '2026-08-19' });
+  assert.deepEqual(pairsOf([other, earlier, credit]), [], 'a later credit cannot take a purchase left pending by fuel evidence');
+  assert.deepEqual(pairsOf([other, credit]), ['store+credit'], 'an ordinary non-fuel release still counts');
+}
+
 console.log('1b. Only card purchases are legs: issuer charges, bills, transfers and payments are never consumed');
 {
   const kinds = [
@@ -147,6 +160,10 @@ function card(extra) {
   const control = card([row('lone', -50, { category: null })]).travel;
   ok(control.spent.amount === null && control.spent.reasons.includes('card-credit-purpose-unconfirmed'),
     'control: an unmatched uncategorized pending credit still withholds Spent (today\'s behaviour)', JSON.stringify(control.spent));
+  const fuel = card([row('pump', HOLD, { category: 'Fuel' }), row('credit', -HOLD, { category: null })]).travel;
+  assert.equal(fuel.spent.amount, null, 'an unresolved credit beside a fuel hold withholds Spent');
+  assert.deepEqual(fuel.transactions.filter(tx => tx.pending).map(tx => cents(tx.amount)).sort((a, b) => a - b),
+    [-cents(HOLD), cents(HOLD)], 'Stack Credit retains both opposite-sign pending rows');
   const clean = card([row('real', REAL)]).travel;
   ok(cents(clean.spent.amount) === cents(BASE_SPENT + REAL), 'clean control: one pending charge counts as the coming charge (OD-029)');
 }
