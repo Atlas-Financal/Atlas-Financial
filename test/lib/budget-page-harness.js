@@ -71,7 +71,7 @@ function liveBudgetComposerSource(planSrc) {
 //   page.context()           what the shell hands every block ({ data, plan, recommendation, selectedPeriodKey, Forecast })
 //   page.errors              anything the page sent to console.error
 const STACK_SCRIPTS = ['app.js', 'display-name.js', ...ENGINE_SCRIPTS,
-  'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js', 'stack-boot.js',
+  'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'stack-boot.js',
   'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js'];
 
 function recordingDocument() {
