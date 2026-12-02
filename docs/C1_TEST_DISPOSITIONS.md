@@ -243,7 +243,7 @@ Each batch is one PR, one outcome, in the lane stated, reviewed by a reviewer of
 | `test-upcoming-funding-pressure.js` | plan.js | Upcoming funding pressure (AMANDA slice 5) | 33/93 | `SPLIT` | mixed: repoint the Forecast-side assertions to forecast.js; the markup assertions retire with the page after the figure-proof below |
 | `test-budget-estimated-later-periods.js` | plan.js,budget-surface.js | Budget shows later pay periods, estimated, while today's cash is unconfirmed | 12/16 | `RETIRE-AFTER-PROOF` | classic markup of a Forecast-published figure/verdict (see "Protects"): the Forecast-level pin (or Stack check) must be named and shown to fail when the figure is broken before this retires Replacement: to name in the batch PR. |
 | `test-budget-plan-status-scope.js` | budget-blend.js | Budget hero cannot borrow whole-window confidence | 7/11 | `RETIRE-AFTER-PROOF` | classic markup of a Forecast-published figure/verdict (see "Protects"): the Forecast-level pin (or Stack check) must be named and shown to fail when the figure is broken before this retires Replacement: to name in the batch PR. |
-| `test-budget-review-regressions.js` | plan.js | Budget review future settlement and zero-plan markers | 8/11 | `RETIRE-AFTER-PROOF` | classic markup of a Forecast-published figure/verdict (see "Protects"): the Forecast-level pin (or Stack check) must be named and shown to fail when the figure is broken before this retires Replacement: to name in the batch PR. |
+| `test-budget-review-regressions.js` | plan.js | Budget review future settlement and zero-plan markers | 8/11 | `RETIRE-AFTER-PROOF` | **PARTIAL; suite retained.** `test-stack-budget-sheet-figures.js` checks the Stack sheet's published Spent, zero plan and Over, including a mutant that suppresses Over only when the plan is zero. Future settlement and any remaining protections have not yet been mapped and proved; they remain OPEN before retirement. |
 | `test-budget-shell-never-blanks.js` | plan.js,budget-surface.js,budget-card-movements.js,savings-inventory.js,bill-detail.js,balance-history.js,index.html | Budget page never blanks: under a whole-plan hold the current pay period stays as a shell, every figure Unknow | 24/27 | `RETIRE-AFTER-PROOF` | classic markup of a Forecast-published figure/verdict (see "Protects"): the Forecast-level pin (or Stack check) must be named and shown to fail when the figure is broken before this retires Replacement: to name in the batch PR. |
 | `test-budget-sign-estimate-convention.js` | plan.js | Budget sign and estimate wording: over, ≈ and HELOC fallback label, amounts and tags unchanged | n/a | `RETIRE-AFTER-PROOF` | classic markup of a Forecast-published figure/verdict (see "Protects"): the Forecast-level pin (or Stack check) must be named and shown to fail when the figure is broken before this retires Replacement: to name in the batch PR. |
 | `test-budget-surface.js` | plan.js,budget-surface.js,savings-inventory.js,bill-detail.js,balance-history.js,index.html | active Budget surface: one renderer, Forecast figures, drilldown and withheld states | 139/184 | `RETIRE-AFTER-PROOF` | classic markup of a Forecast-published figure/verdict (see "Protects"): the Forecast-level pin (or Stack check) must be named and shown to fail when the figure is broken before this retires Replacement: to name in the batch PR. |
@@ -455,14 +455,16 @@ Not run by `npm test` (`test.js` lists the `browser-` prefix as not a node suite
 
 ## Helpers and fixtures that move with their suites (8)
 
-- `budget-page-harness.js`
-- `figures-coverage-cases.js`
-- `harness.js`
-- `hostile-page-text.js`
-- `proof-savings-latest-known-allocation.js`
-- `savings-consumer-contract.js`
-- `test-local.js`
-- `test-savings-consumer-contract.js`
+| File retained in place | Consumer or entry point | Retirement dependency |
+|---|---|---|
+| `test/lib/budget-page-harness.js` | Stack and classic suites both import this harness, including `test-stack-saved-history.js`. | Preserve shared setup while individual suites are repointed. |
+| `test/lib/figures-coverage-cases.js` | The four figures coverage parts run the shared cases. | Keep with the figures checks. |
+| `test/acceptance/harness.js` | The acceptance checks and Stack suites such as `test-stack-cards.js` use it. | Keep the acceptance and Stack callers working. |
+| `test/fixtures/hostile-page-text.js` | The Forecast text escaping suite and browser escaping checks share the fixture. | Keep the fixture when retiring classic renderer assertions. |
+| `test/proof-savings-latest-known-allocation.js` | Standalone Savings comparison taking an explicit baseline SHA. | Preserve the manual proof entry point. |
+| `test/lib/savings-consumer-contract.js` | Savings contract and guard machinery reference this module. | Keep its pinned path with the consumer checks. |
+| `test/test-local.js` | Standalone auth and data endpoint smoke test against a running server. | Preserve the manual smoke entry point. |
+| `test/test-savings-consumer-contract.js` | The five numbered Savings contract parts execute this cases module. | Keep its pinned path with those suites. |
 
 ## B3/B4 ledger — posted bill evidence on Stack
 
