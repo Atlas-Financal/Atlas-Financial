@@ -27,7 +27,6 @@ const BCAA = 55.55;
 const TRAVEL = 18.18;
 const FEES = 44.44;
 
-
 function syntheticPlan() {
   return {
     windowDays: 40,
@@ -200,7 +199,6 @@ console.log('\n=== cancelled CMAW dues are gone from Plan/Forecast bills ===');
   ok(!(plan.bills || []).some(b => b.id === 'uniondues' || b.id === outstandingId
       || /cmaw/i.test(b.label || '')),
     'canonical bills have no CMAW or uniondues row');
-  const asOf = data.meta.asOf;
   const events = F.expandEvents(plan, '2026-08-16', '2027-08-15', {});
   const cmaw = events.filter(e => e.id === 'uniondues' || e.id === outstandingId
     || /cmaw|union dues/i.test(e.label || ''));

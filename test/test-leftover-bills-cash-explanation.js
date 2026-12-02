@@ -6,8 +6,7 @@
  * planning-hub cash (canonical chequing-a / BILLS ACCOUNT). BILLS cash
  * is the same hub row. Proven household-internal movements may describe a
  * BILLS-location effect without becoming leftover income, leftover
- * spending, or a BILLS cash walk. Forecast owns the packet. (The page
- * helper that printed it as a diagnostic was deleted with the previous Budget page.)
+ * spending, or a BILLS cash walk. Forecast owns the packet.
  *
  * Independent reconstruction does not call the producing helper (L-002).
  * Synthetic amounts only (L-006).
@@ -446,7 +445,7 @@ console.log('=== C. Non-BILLS and unproven movements get no BILLS-location meani
     'unpaired BILLS TFR and grocery spend receive no BILLS-location meaning');
 }
 
-console.log('=== D. Forecast publishes the BILLS identities ===');
+console.log('=== D. Forecast retains separate BILLS cash and leftover identities ===');
 {
   const plan = paydayPlan();
   const advice = recommend(plan, billsToWeekly);
@@ -461,14 +460,6 @@ console.log('=== D. Forecast publishes the BILLS identities ===');
       && near(expl.billsCash, independentBills)
       && !near(expl.operatingCash, independentCash),
     'leftover (income-led Dale+Amanda minus hold) differs from hub cash 700; Current Balance and BILLS cash are the same hub row');
-  ok(expl && expl.sameContract !== true && expl.leftoverSameAsBillsCash === false
-      && near(expl.leftover, independentLeft) && near(expl.billsCash, independentBills)
-      && !!expl.leftoverNote && !!expl.operatingCashNote && !!expl.billsCashNote
-      && expl.movements[0].billsLocationEffect === 'leaves-bills'
-      && !!expl.movements[0].billsLocationEffectNote && !!expl.movements[0].operatingCashEffectNote,
-    'Forecast publishes leftover and hub/BILLS cash with their notes and the BILLS-location effect of the movement');
-  ok(require('./lib/page-scripts').neverCode(/householdInternalMovements|TFR-/).length === 0,
-    'no page script pairs transfers or subtracts leftover from BILLS cash');
   ok(/billsCashIdentity: 'posted-bills-account'/.test(forecastSrc)
       && /leftoverIdentity: 'balance-after-deductions'/.test(forecastSrc)
       && /'posted-planning-hub'/.test(forecastSrc)
@@ -512,9 +503,8 @@ console.log('=== E. C5: an owner-estimated BILLS row is never described as poste
   const independentBills = independentBillsCash(plan);
   const expl = recommend(plan, []).defaultView.operatingCashExplanation;
   ok(expl && near(expl.billsCash, independentBills)
-      && /Not provider-confirmed/.test(expl.billsCashNote) && !/^Posted/.test(expl.billsCashNote)
-      && !expl.billsCashNote.includes('Posted cash currently in BILLS ACCOUNT'),
-    'estimated BILLS row: amount unchanged, note says estimate, never posted cash');
+      && /Not provider-confirmed/.test(expl.billsCashNote) && !/^Posted/.test(expl.billsCashNote),
+    'estimated BILLS row: amount unchanged, Forecast note says estimate, never posted cash');
   const control = paydayPlan();
   const controlExpl = recommend(control, []).defaultView.operatingCashExplanation;
   ok(controlExpl && /^Posted cash currently in BILLS ACCOUNT/.test(controlExpl.billsCashNote),

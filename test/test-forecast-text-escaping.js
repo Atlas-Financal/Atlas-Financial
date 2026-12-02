@@ -1,38 +1,51 @@
 'use strict';
-// Stored-XSS proof: Forecast's published text never reaches the Stack page as markup.
+// Stored-XSS proof for the Stack Budget page (the default Budget page since B7):
+// Forecast's published text and the invented hostile household text never reach it
+// as markup.
 //
-// The failure it catches: a page renderer writes a Forecast reason, note or
-// household name into innerHTML without escaping it. The release decision it
-// changes is "may this renderer merge".
+// The failure it catches: a Stack block writes a Forecast reason, note, payee or
+// household name into innerHTML without escaping it (the stored-XSS shape the
+// external audit C2 found). The release decision it changes is "may this block merge".
 //
-// How: the invented hostile household (fixtures/hostile-page-text.js) and a
-// Forecast poisoned by test/lib/poisoned-forecast.js (which appends a live
-// <img onerror> to every text field Forecast returns) are driven through the
-// Stack page; every block and sheet it writes is captured. A raw payload
-// anywhere fails, each named area must print its escaped payload (so a world
-// that stops reaching it fails instead of passing vacuously), and mutants that
-// stop escaping in each block fail. Invented data only.
+// How: the hostile household and the poisoned Forecast (every string Forecast returns
+// carries a live <img onerror>) are driven through the REAL Stack shell's input step and
+// the page's own four registered blocks (waterfall, cards, credit, sheet) for every
+// published pay period, then every sheet item each period lists, by the figures page
+// capture (scripts/figures-page-capture.js, recordHtml), which records the markup each
+// one wrote. A raw payload anywhere fails; each named Stack area must print its escaped
+// payload (so a world that stops reaching it fails, rather than passing vacuously); and
+// mutants that stop escaping in each block fail. The poisoned text leaves clean the keys
+// the Stack blocks branch on (stackBillPart, stackBillPaymentEvidence,
+// displayAmountBasis: 'part|evidence|basis'), as the default list leaves the classic
+// page's discriminators clean.
+//
+// RETIRE OLD ATLAS step 1: the classic-page (?view=classic) renderPlan worlds and the two
+// classic helper checks this file used to drive were retired early under Dale's direct order
+// (the classic code still ships until S6/S7). The Stack page is the live Budget page, and the
+// static guard (test/test-page-renderer-escape-static.js) still scans every live script until
+// S7 deletes the classic files.
+//
+// Invented data only.
 //
 // `node test/test-forecast-text-escaping.js`
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const H = require('./fixtures/hostile-page-text');
 const P = require('./lib/poisoned-forecast');
 
 const ROOT = path.join(__dirname, '..');
 const REAL_FORECAST = require(path.join(ROOT, 'public', 'forecast.js'));
 
-// ---- The Stack page (the default Budget page; C1 S4 batch 1) ----
+// ---- The Stack page (the default Budget page; C1 S4 batch 1) -------------------------------------------------------------
 // The same proof against the Stack renderers: the hostile household and the poisoned Forecast (every string Forecast returns
 // carries a live <img onerror>) are driven through the REAL Stack shell's input step and the page's own four registered
 // blocks (waterfall, cards, credit, sheet) for every published pay period, then every sheet item each period lists, by the
 // figures page capture (scripts/figures-page-capture.js, recordHtml), which records the markup each one wrote. A raw payload
 // anywhere fails; each named Stack area must print its escaped payload (so a world that stops reaching it fails, rather than
-// passing vacuously); and mutants that stop escaping in each block fail. The poisoned text leaves clean the keys the Stack
-// blocks branch on (stackBillPart, stackBillPaymentEvidence, displayAmountBasis: 'part|evidence|basis').
-const fs = require('node:fs');
-const os = require('node:os');
+// passing vacuously); and mutants that stop escaping in each block fail.
 const PageCapture = require('../scripts/figures-page-capture');
 
 const STACK_SKIP = 'part|evidence|basis';
@@ -53,7 +66,7 @@ function savingsWorld() {
   for (const group of d.plan.groups || []) if (typeof group.label === 'string') group.label = H.LABEL;
   return d;
 }
-// A world may force one Forecast answer a household cannot reach on its own, here every card
+// A world may force one Forecast answer a household cannot reach on its own: here every card
 // row the waterfall's Credit dropdown lists carries a hostile debt id (Forecast only publishes the fixed credit-line ids, so the
 // attribute cannot carry hostile text through the data alone). The dropdown lists the Credit breakdown's rows wherever
 // Forecast publishes one (current and completed periods, BUILD 7), else the minimums: both are forced.

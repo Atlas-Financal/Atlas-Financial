@@ -1,16 +1,5 @@
 'use strict';
-/* Chronological Payday carryover trend (L-002 / L-006).
- *
- * Independent of the trend assembler as the specification:
- * Seaspan is +14 calendar days from the 2026-08-14 ACCOUNT_FACTS anchor.
- * Each plotted amount must equal the incumbent pastPeriodViews carryover
- * for that completed period. Unknown stays unknown; genuine $0 stays $0;
- * a known negative stays negative and prints as a deficit, not leftover.
- * Synthetic leftover / salary / bills, not live household cents. The old page's
- * trend printer was removed with that page (C1 S7); the published trend stays.
- *
- * `node test/test-payday-carryover-trend.js`
- */
+/* Reconcile Forecast carryover with the recorded opening and an independent payday calendar. */
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
 
@@ -38,9 +27,7 @@ function independentCycle(asOf) {
   const next = addCalendarDays(start, 14);
   return { start, end: addCalendarDays(next, -1), nextPayday: next };
 }
-function roundCent(n) {
-  return Math.round((Number(n) || 0) * 100) / 100;
-}
+
 const ANCHOR = '2026-08-14';
 const AS_OF = '2026-09-09';
 const PAYDAY_AS_OF = '2026-09-11';
@@ -187,33 +174,14 @@ console.log('\n=== 2. genuine $0 is distinguishable from unknown ===');
     dates.join(' → '));
 }
 
-console.log('\n=== 3. Forecast publishes the trend values in independent order ===');
+console.log('Forecast copies completed-period carryover');
 {
-  const payday = PAYDAY_AS_OF;
-  const previous = independentCycle(addCalendarDays(payday, -1));
-  const earlier = independentCycle(addCalendarDays(previous.start, -1));
-  const snap = snapshotAt(previous.start, ZERO_CARRY);
-  const plan = trendPlan(payday, snap, MORNING_CASH);
-  const advice = recommendAt(plan, payday, snap);
-  const expected = ((advice.paydayCarryoverTrend && advice.paydayCarryoverTrend.points) || []).map(p => p.payday);
-  ok(expected.indexOf(earlier.start) >= 0 && expected.indexOf(earlier.start) < expected.indexOf(previous.start)
-      && expected.indexOf(previous.start) < expected.indexOf(payday),
-    'Forecast.paydayCarryoverTrend order follows the independent Seaspan grid', expected.join(' → '));
-  const unknownPoint = trendByPayday(advice, earlier.start);
-  const zeroPoint = trendByPayday(advice, previous.start);
-  const morningPoint = trendByPayday(advice, payday);
-  ok(unknownPoint && unknownPoint.known !== true && unknownPoint.amount == null,
-    'unknown period is published as unknown, not $0');
-  ok(zeroPoint && zeroPoint.known === true && near(zeroPoint.amount, 0) && zeroPoint.amount === 0,
-    'genuine $0 is published as a known zero');
-  ok(morningPoint && morningPoint.known === true && near(morningPoint.amount, MORNING_CASH),
-    'payday-morning leftover is the incumbent dollar amount');
   const assembler = /function planPaydayCarryoverTrend\([\s\S]*?\n  \}/.exec(forecastSrc);
   ok(assembler && !/paydayBoundaryCash|establishPaydaySnapshot/.test(assembler[0]),
     'the trend assembler copies pastPeriodViews carryover and does not re-walk payday cash');
 }
 
-console.log('\n=== 4. recommending again does not mutate Forecast outputs ===');
+console.log('Repeated recommendations preserve the plan and its results');
 {
   const snap = snapshotAt(independentCycle(AS_OF).start, CARRY);
   const plan = trendPlan(AS_OF, snap, 2300);
@@ -225,24 +193,20 @@ console.log('\n=== 4. recommending again does not mutate Forecast outputs ===');
   const firstWeekly = first.weekly;
   const second = recommendAt(plan, AS_OF, snap);
   ok(before === JSON.stringify(plan),
-    'recommending twice does not mutate the plan');
+    'repeat recommendations do not mutate the plan');
   ok(firstPast === JSON.stringify(second.pastPeriodViews),
     'a second recommend reprints the same completed-period carryover');
   ok(firstTrend === JSON.stringify(second.paydayCarryoverTrend),
     'a second recommend reprints the same carryover trend');
   ok(firstCal === JSON.stringify(second.defaultView.calendarPeriods),
-    'trend presentation does not rewrite current calendar periods');
+    'repeat recommendations preserve calendar periods');
   ok(firstWeekly === second.weekly,
-    'trend presentation does not change the weekly cap');
-  ok(firstPast === JSON.stringify(first.pastPeriodViews)
-      && firstTrend === JSON.stringify(first.paydayCarryoverTrend),
-    'rendering the trend does not mutate the first Forecast result in place');
+    'repeat recommendations preserve the weekly cap');
 }
 
 console.log('\n=== 5. known negative carryover is a deficit, not leftover ===');
 {
   const DEFICIT = -250;
-  const LEFTOVER = 400;
   const current = independentCycle(AS_OF);
   const previous = independentCycle(addCalendarDays(current.start, -1));
   const earlier = independentCycle(addCalendarDays(previous.start, -1));

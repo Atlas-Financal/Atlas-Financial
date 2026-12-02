@@ -9,18 +9,13 @@
  * accounts only", and the Plan's "Mortgage + HELOC" tile printed a precise sum
  * — while the Credit page showed the same balance as Unknown.
  *
- * Every number below is invented. Every expected figure is written by hand;
- * nothing here calls the code under test to compute an expectation. The Deep
- * Dive and Records pages named above were removed under #822, and the old
- * Budget page's snapshot tiles retired with that page; their totals are
- * checked on Forecast directly (publicationTotals, compactSnapshot) and on the
- * assistant packet.
+ * All balances and expected totals below are invented. compactSnapshot owns
+ * the secured debt and monthly interest figures consumed by the Plan tiles.
  */
 const assert = require('node:assert/strict');
 const F = require('../public/forecast.js');
 
 let checks = 0;
-const ok = (cond, label) => { assert.ok(cond, label); checks++; console.log(`  PASS  ${label}`); };
 const eq = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks++; console.log(`  PASS  ${label}`); };
 
 function world({ locBalance, rrspValue, helocBalance }) {
@@ -40,28 +35,14 @@ function world({ locBalance, rrspValue, helocBalance }) {
   };
 }
 
-// The secured and interest figures the Plan's snapshot tiles printed are Forecast.compactSnapshot's.
-const snapshot = d => F.compactSnapshot(d.debts, d.helocHistory);
-
-console.log('=== control: every balance and value known ===');
+console.log('=== compact snapshot: a missing balance affects only its own total ===');
 {
-  // Hand: secured 400,000 + 20,000 = 420,000.
-  const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  eq(snapshot(d).secured, 420000, 'compact snapshot publishes the hand secured total 420,000');
-}
-
-console.log('\n=== the dispatch repro: line of credit and RRSP Unknown ===');
-{
-  const d = world({ locBalance: null, rrspValue: null, helocBalance: 20000 });
-  // The line of credit is unsecured, so the secured figure stays known.
-  eq(snapshot(d).secured, 420000, 'an unknown unsecured balance does not touch the secured figure');
-}
-
-console.log('\n=== a secured balance Unknown ===');
-{
-  const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: null });
-  eq(snapshot(d).secured, null, 'secured total is Unknown when the HELOC balance is unknown');
-  ok(snapshot(d).secured !== 400000, 'the mortgage alone is not published as the secured total');
+  const snapshot = (locBalance, helocBalance) =>
+    F.compactSnapshot(world({ locBalance, rrspValue: 1500, helocBalance }).debts);
+  eq(snapshot(2000, 20000).secured, 420000, 'both secured balances count');
+  eq(snapshot(null, 20000).secured, 420000, 'an unknown unsecured balance leaves secured debt intact');
+  eq(snapshot(2000, null).secured, null, 'an unknown HELOC withholds the whole secured total');
+  eq(snapshot(2000, 0).secured, 400000, 'an observed zero HELOC leaves the mortgage balance');
 }
 
 console.log('\n=== Forecast.publicationTotals itself: Unknown stays Unknown ===');
@@ -120,15 +101,13 @@ console.log('\n=== positions.csv generator refuses a partial asset total ===');
 
 console.log('\n=== interest: an Unknown annual-interest figure is never $0 ===');
 {
-  // Hand control: annual 12,000 + 600 + 0 + 0 = 12,600;
-  // monthly 12,600 / 12 = 1,050.
+  // Hand control: annual 12,000 + 600 + 0 + 0 = 12,600; ex-mortgage 600;
+  // monthly 12,600 / 12 = 1,050; ex-mortgage 600 / 12 = 50.
   const d = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  eq(snapshot(d).monthlyInterest, 1050, 'known interest: compact snapshot publishes 1,050 a month');
+  eq(F.compactSnapshot(d.debts).monthlyInterest, 1050, 'monthly interest includes every debt');
 
-  // The line of credit's interest is Unknown (not the mortgage).
-  const u = world({ locBalance: 2000, rrspValue: 1500, helocBalance: 20000 });
-  u.debts.find(x => x.id === 'loc').annualInterest = null;
-  eq(snapshot(u).monthlyInterest, null, 'unknown interest: compact snapshot publishes Unknown');
+  d.debts.find(x => x.id === 'loc').annualInterest = null;
+  eq(F.compactSnapshot(d.debts).monthlyInterest, null, 'unknown interest withholds the monthly total');
 }
 
 console.log('\n=== the assistant packet ChatGPT answers from ===');

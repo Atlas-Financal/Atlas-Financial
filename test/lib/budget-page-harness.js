@@ -137,4 +137,6 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
   return page;
 }
 
-module.exports = { loadStackPage, STACK_SCRIPTS };
+const stripMarkup = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/s+/g, ' ').trim();
+
+module.exports = { loadStackPage, stripMarkup, STACK_SCRIPTS };

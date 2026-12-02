@@ -13,10 +13,12 @@
  *
  * Measured through the engine (Forecast.spendableHouseholdCash,
  * paydayAllocation, recommend, simulate, chequingAvailability)
- * (the Budget hero tile and payday "Money available" printers were part of the deleted previous page).
+ * and the page paths that print it: the classic Budget hero tile and
+ * Money available in the Stack cash disclosure.
  *
  * `node test/test-unknown-chequing-opening-spendable.js`
  */
+const { loadStackPage } = require('./lib/budget-page-harness');
 const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
@@ -48,6 +50,28 @@ function fixture(aRow, bRow) {
     bills: [], obligations: [], commitments: [],
   };
 }
+
+/* ---- the classic hero tile, extracted from its source ---- */
+const planSrc = read('public/plan.js');
+function grab(src, re, label) {
+  const m = re.exec(src);
+  if (!m) throw new Error('missing ' + label);
+  return m[0];
+}
+const appSrc = read('public/app.js');
+const planPage = vm.runInNewContext([
+  grab(appSrc, /^const money = .*$/m, 'money'),
+  'const fmtDateLong = d => String(d);',
+  'const addDays = (d, n) => d;',
+  grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
+  grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
+  grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
+  grab(planSrc, /^function currentOperatingCashHeroTiles\([\s\S]*?\n\}$/m, 'currentOperatingCashHeroTiles'),
+  '({ currentOperatingCashHeroTiles, money });',
+].join('\n'), { Forecast: F });
+
+const disclosureCases = [];
+const PRECISE = /\$\s?\d/;
 
 /* ---- defect cases: Chequing A carries no numeric evidence ---- */
 const UNKNOWN_ROWS = [
@@ -93,7 +117,17 @@ for (const [name, row] of UNKNOWN_ROWS) {
     const views = [rec.defaultView, ...(rec.payPeriodViews || [])].filter(Boolean);
     ok(views.length > 0 && views.every(v => v.available === null && v.predictedEndingBalance === null),
       'recommend: period views carry no walk-derived available / ending figure');
+    // Budget hero tile, through the real gate with the real advice.
+    const tiles = planPage.currentOperatingCashHeroTiles(plan, AS_OF, rec.sim, rec, null);
+    const tile = tiles.find(t => t.lab === 'Spendable household cash');
+    ok(tile && tile.val === 'unavailable', 'Budget hero tile prints unavailable', tile && tile.val);
   }
+  // Even without the recommend gate, the hero tile reads the Unknown figure.
+  const ungated = planPage.currentOperatingCashHeroTiles(plan, AS_OF, { events: [] }, {}, null)
+    .find(t => t.lab === 'Spendable household cash');
+  ok(ungated && ungated.val === 'unavailable' && !PRECISE.test(ungated.val),
+    'Budget hero tile reader prints unavailable even outside the operating gate', ungated && ungated.val);
+  disclosureCases.push({ name, plan, expected: null });
   const cheq = C.chequingAvailability(plan, OVERDRAFT, null);
   ok(cheq.status === 'unavailable' && cheq.available === null,
     'chequingAvailability is unavailable', `status=${cheq.status} available=${cheq.available}`);
@@ -106,6 +140,7 @@ console.log('\nChequing A 250, Chequing B unknown:true 300');
   ok(F.spendableHouseholdCash(plan) === null, 'spendable household cash is Unknown');
   ok(F.paydayAllocation(plan, AS_OF, {}).available === null, 'paydayAllocation.available withheld');
   ok(C.chequingAvailability(plan, OVERDRAFT, null).status === 'unavailable', 'chequingAvailability unavailable');
+  disclosureCases.push({ name: 'unknown second account', plan, expected: null });
 }
 
 /* Savings row unknown: out of this gate; chequing is fully known. */
@@ -151,6 +186,7 @@ console.log('\nChequing A 250, Chequing B 300, Savings unknown');
   plan.startingCash = { breakdown: [{ ...a, value: 0 }, { ...b, value: 0 }, reserve] };
   ok(F.openingCashState(plan).status === 'ready' && F.spendableHouseholdCash(plan) === 0,
     'two known zero balances make a known zero opening');
+  disclosureCases.push({ name: 'two evidenced zero balances', plan, expected: 0 });
 }
 
 /* ---- known rows are unchanged ---- */
@@ -170,6 +206,10 @@ for (const [name, aValue, expected] of [
     `paydayAllocation.available = ${expected}`, `got ${alloc.available}`);
   const sim = F.simulate(plan, AS_OF, {});
   ok(sim.status !== 'unavailable' && typeof sim.ending === 'number', 'simulate publishes its walk');
+  const tile = planPage.currentOperatingCashHeroTiles(plan, AS_OF, { events: [] }, {}, null)
+    .find(t => t.lab === 'Spendable household cash');
+  ok(tile && tile.val === planPage.money(expected), `Budget hero tile prints ${planPage.money(expected)}`, tile && tile.val);
+  disclosureCases.push({ name, plan, expected });
   const cheq = C.chequingAvailability(plan, OVERDRAFT, null);
   // Hand identity: max(0,A) + max(0,B) + unused overdraft 100.
   const handAvail = Math.max(0, Number(aValue)) + 300 + 100;
@@ -367,5 +407,31 @@ console.log('\nNo page file calls the internal walk seed');
     'the detector matches a page-style call');
 }
 
-console.log(failures ? `\n${failures} FAILED` : '\nAll unknown-chequing-opening spendable checks passed.');
-process.exit(failures ? 1 : 0);
+async function checkCashDisclosure() {
+  for (const { name, plan, expected } of disclosureCases) {
+    const page = await loadStackPage({ data: { meta: { asOf: AS_OF }, plan, debts: [], revolvingExtra: [] } });
+    if (page.status() !== 'rendered') throw new Error(name + ': Stack ' + page.status());
+    const root = page.document.getElementById('stack-root');
+    const controls = root.querySelector('[data-stack-cash-info]').innerHTML;
+    const button = controls.match(/<button\b[^>]*\bdata-budget-cash-how\b[^>]*>/);
+    const panelId = button && button[0].match(/\baria-controls="([^"]+)"/);
+    if (!panelId) throw new Error(name + ': Stack cash disclosure has no panel target');
+    const panel = root.querySelector('#' + panelId[1]).innerHTML;
+    const block = panel.match(/<details\b[^>]*data-payday-breakdown="Money available"[^>]*>[\s\S]*?<\/details>/);
+    if (!block) throw new Error(name + ': Money available missing from the linked panel');
+    const headline = block[0].match(/<summary><h3>Money available<\/h3><span\b[^>]*>([^<]*)<\/span>/);
+    if (!headline) throw new Error(name + ': Money available has no headline');
+    if (expected === null) {
+      ok(headline[1] === 'Unavailable' && !PRECISE.test(block[0]),
+        name + ': Money available is unavailable and shows no numeric subtotal');
+    } else {
+      ok(headline[1] === '$' + expected.toFixed(2),
+        name + ': Money available shows the expected combined chequing balance');
+    }
+  }
+}
+
+checkCashDisclosure().then(() => {
+  console.log(failures ? `\n${failures} FAILED` : '\nAll unknown-chequing-opening spendable checks passed.');
+  process.exitCode = failures ? 1 : 0;
+}).catch(error => { console.error(error); process.exitCode = 1; });

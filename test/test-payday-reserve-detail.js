@@ -20,7 +20,6 @@ const MONTH = 365.25 / 12;
 const AS_OF = '2026-09-10';
 const NEXT_PAY = '2026-09-24';
 
-
 function miniPeriods(spending) {
   return {
     periods: {
@@ -304,7 +303,7 @@ console.log('\n=== H. freshness fails closed ===');
     'without live overlay evidence the cash basis is the dated opening');
 }
 
-console.log('\n=== I. complete publication — no truncation ===');
+console.log('\n=== I. complete published item lists ===');
 {
   const cats = [1, 2, 3, 4, 5, 6, 7].map(i => ({
     id: 'cat' + i, label: 'Essential ' + i, class: 'essential',
@@ -320,8 +319,7 @@ console.log('\n=== I. complete publication — no truncation ===');
     budget: { categories: cats },
   });
   const alloc = F.paydayAllocation(plan, AS_OF, o({ periods: miniPeriods() }));
-  ok((alloc.obligations.items || []).length >= 6 && (alloc.essentials.items || []).length >= 7,
-    'Forecast publishes every obligation item and every essential requirement line (none truncated)');
+  ok(alloc.obligations.items.length === bills.length && alloc.essentials.items.length === cats.length, 'Forecast publishes every obligation and essential item');
 }
 
 console.log('\n=== J. dollar reconciliation — no dollar twice ===');

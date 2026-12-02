@@ -16,10 +16,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const vm = require('vm');
 const Forecast = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
-const { sourceText } = require('./test-source-text');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data.json');
@@ -53,7 +51,6 @@ const cents = n => Math.round(Number(n) * 100);
 const fromCents = c => c / 100;
 const add = (a, b) => fromCents(cents(a) + cents(b));
 const clone = x => JSON.parse(JSON.stringify(x));
-const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
 function cashRow(data, id) {
   const rows = (data.plan && data.plan.startingCash && data.plan.startingCash.breakdown) || [];

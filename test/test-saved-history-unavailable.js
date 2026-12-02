@@ -1,15 +1,11 @@
 'use strict';
-// A3 (owner-approved audit, 1.0): past periods never silently rebuild. When the hosted
-// period-history archive is in use, a completed period's saved close is expected. If it
-// cannot be read (first load after a restart, a failed read, an integrity failure) the
-// served document carries `periodHistoryStatus` (a fixed code only), and Forecast marks each
-// completed period that has no saved close `savedHistoryUnavailable`. What gets saved is not
-// changed. The old Budget page's notice for the marker retired with that page; the Stack page
-// withholds a marked period's figures (test-stack-saved-history.js). What stays here is
-// Forecast's marker and the archive reader's fixed codes. Invented data only, no archive access.
+// Archive read failures withhold rebuilt periods on Stack. A captured close
+// remains readable during the same outage. The archive reader uses a fake store.
 const assert = require('node:assert/strict');
+const { loadStackPage } = require('./lib/budget-page-harness');
+const { input, capture, START, NEXT } = require('./fixtures/private-period-history-input');
+const { project } = require('../scripts/private-period-history-postgres');
 const F = require('../public/forecast');
-const fx = require('./fixtures/budget-surface-data');
 const Read = require('../scripts/period-history-read');
 
 let failures = 0;
@@ -17,48 +13,54 @@ function ok(cond, msg, detail) {
   console.log(`${cond ? '  PASS' : '  FAIL'}  ${msg}${!cond && detail ? `  — ${detail}` : ''}`);
   if (!cond) failures++;
 }
+async function selected(status, history = [], Forecast = null) {
+  const { data } = input({ day: '2030-02-20', periodStart: NEXT });
+  data.periodHistory = history;
+  if (status) data.periodHistoryStatus = status;
+  const page = await loadStackPage({ data, periods: [], Forecast });
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectPeriod(START), START);
+  const views = page.context().recommendation.payPeriodViews;
+  const view = views.find(row => row.start === START);
+  const active = views.find(row => row.role === 'active');
+  assert.equal(active.savedHistoryUnavailable, undefined);
+  const printed = ['waterfall', 'cards', 'credit'].map(key => page.blockHtml(key)).join(' ');
+  assert.deepEqual(page.errors, []);
+  return { view, printed };
+}
 
 (async () => {
+const unavailable = { status: 'unavailable', reason: 'history-read-failed' };
+const withheld = await selected(unavailable);
+assert.equal(withheld.view.savedHistoryUnavailable.reason, 'history-read-failed');
+assert.doesNotMatch(withheld.printed, /\$[\d,]+/);
 
-// The period views Forecast publishes for the page's own recommend inputs.
-function showing(data, pick) {
-  const views = F.recommend(data.plan, data.meta.asOf, F.budgetRecommendInputs(data, {})).payPeriodViews;
-  return { view: pick(views), views };
-}
-const past = views => views.filter(v => v.timelineRole === 'past').at(-1);
-const current = views => views.find(v => v.timelineRole === 'current');
-
-console.log('\n=== a read failure is marked on every completed period ===');
-{
-  const data = fx.served();
-  data.periodHistoryStatus = { status: 'unavailable', reason: 'history-read-failed' };
-  const { view, views } = showing(data, past);
-  ok(view.timelineRole === 'past' && view.savedHistoryUnavailable?.status === 'unavailable'
-    && view.savedHistoryUnavailable.reason === 'history-read-failed',
-  'Forecast marks the completed period as having no saved history', JSON.stringify(view.savedHistoryUnavailable));
-  ok(views.filter(v => v.timelineRole === 'past').every(v => v.savedHistoryUnavailable?.status === 'unavailable'),
-    'every completed period without a saved close carries the marker');
-  const now = showing(data, current);
-  ok(!now.view.savedHistoryUnavailable, 'the current period, which is live and never a saved close, carries no marker');
+for (const status of [undefined, { status: 'read' }]) {
+  const normal = await selected(status);
+  assert.equal(normal.view.savedHistoryUnavailable, undefined);
+  assert.match(normal.printed, /\$[\d,]+/);
 }
 
-console.log('\n=== control: no status, no marker ===');
-{
-  const { view } = showing(fx.served(), past);
-  ok(!view.savedHistoryUnavailable, 'archive off or read fine: no marker');
-}
+const unrecognised = await selected({ status: 'unavailable', reason: 'Invented diagnostic' });
+assert.equal(unrecognised.view.savedHistoryUnavailable.reason, 'history-unavailable');
+assert.doesNotMatch(unrecognised.printed, /Invented diagnostic/);
 
-console.log('\n=== only a fixed code can reach the page ===');
-{
-  const data = fx.served();
-  data.periodHistoryStatus = { status: 'unavailable', reason: 'Bearer PRIVATE-text' };
-  const { view } = showing(data, past);
-  ok(view.savedHistoryUnavailable.reason === 'history-unavailable' && !JSON.stringify(view.savedHistoryUnavailable).includes('PRIVATE'),
-    'an unrecognised reason becomes a fixed code and no raw text is published', view.savedHistoryUnavailable.reason);
-  const ready = fx.served();
-  ready.periodHistoryStatus = { status: 'read' };
-  ok(!showing(ready, past).view.savedHistoryUnavailable, 'any status other than unavailable marks nothing');
-}
+const record = project(capture(input({ day: '2030-02-16', kind: 'closing', periodStart: START })));
+const saved = await selected(unavailable, [record]);
+assert.equal(saved.view.capturedClose.source, 'period-history');
+assert.equal(saved.view.savedHistoryUnavailable, undefined);
+const savedSpend = /data-source="budgetHold">\$12<\/span>/; // The captured 12.34 at whole-dollar precision.
+assert.match(saved.printed, savedSpend);
+
+// A stale unavailable marker can coexist with a captured close at the display boundary.
+const marked = await selected(unavailable, [record], { ...F, recommend(...args) {
+  const advice = F.recommend(...args);
+  advice.payPeriodViews.find(row => row.start === START).savedHistoryUnavailable = unavailable;
+  return advice;
+} });
+assert.equal(marked.view.savedHistoryUnavailable.reason, unavailable.reason);
+assert.equal(marked.view.capturedClose?.source, 'period-history');
+assert.match(marked.printed, savedSpend);
 
 console.log('\n=== the archive reader states the failure on the served document ===');
 {

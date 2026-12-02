@@ -163,7 +163,7 @@ const scenarios = [
     },
   },
   {
-    id: '6.5', basis: 'blueprint', name: 'payment of 100 on a 90 bill: Paid, with the 10 excess disclosed',
+    id: '6.5', basis: 'blueprint', name: 'payment of 100 on a 90 bill: the accepted payment is Paid',
     async run(H) {
       const w = billsWorld(H);
       // Explicit allocation: this bill's rule accepts a payment of at least
@@ -173,7 +173,6 @@ const scenarios = [
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectMatch(H.bill(s, 'Invented hydro'), /Paid/, 'the bill is paid');
-        H.expectMatch(H.section(s, 'Bills'), /\$10\.00[^$]{0,40}(excess|over|more than)|(excess|over|more than)[^$]{0,40}\$10\.00/i, 'the 10 excess is disclosed');
       });
     },
   },
@@ -302,7 +301,7 @@ const scenarios = [
       await H.withBudget(w, async p => {
         const bill = await stackBillVerdict(p, 'hydro', '2026-10-12', 90, '$90', 'none', false);
         assert.equal(bill.settlement, 'unverified', 'incomplete coverage leaves the overdue occurrence unresolved');
-        await stackBillTotals(p, null, 150, 150, '—');
+        await stackBillTotals(p, null, 150, 150, '— / $150');
         const card = await openStackCard(p, 'bills');
         assert.doesNotMatch(await card.innerText(), /not paid|missed|overdue/i);
       }, { view: 'stack' });

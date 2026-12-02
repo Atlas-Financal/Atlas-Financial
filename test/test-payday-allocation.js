@@ -8,9 +8,6 @@
  *
  * `node test/test-payday-allocation.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -434,8 +431,6 @@ console.log('\n=== I. essential hold vs spending permission ===');
   const datedControl = structuredClone(fixture);
   datedControl.commitments.find(row => row.id === 'undated').date = '2027-01-15';
   const alloc = F.paydayAllocation(datedControl, AS_OF, o);
-  const rec = { weekly: WEEKLY, paydayAllocation: alloc, mode: 'normal' };
-  const material = (alloc.lines || []).filter(l => Number(l.amount) > 0 && l.label);
   ok(near(alloc.weeklyCap, WEEKLY) && near(alloc.spendPermission, spendPermission),
     'the weekly cap remains the spend permission',
     `${alloc.weeklyCap} / ${alloc.spendPermission}`);
@@ -459,8 +454,7 @@ console.log('\n=== I. essential hold vs spending permission ===');
   ok((held.unresolved || []).some(r => r.id === 'undated'),
     'original required-undated control is visible as unresolved');
 
-  ok((held.unresolved || []).some(row => row.id === 'undated' && row.label === 'Undated required'),
-    'the original held publication keeps its required-undated identity');
+  ok(held.unresolved.some(row => row.id === 'undated' && row.label === 'Undated required'), 'unresolved requirement retains its identity');
   ok(recon(alloc), 'I reconciles');
 }
 
@@ -562,8 +556,7 @@ console.log('\n=== recommend attaches the same result ===');
 console.log('\n=== no second planner name ===');
 {
   const { readForecastSource } = require('./lib/engine-source');
-  const src = readForecastSource()
-    + require('./lib/page-scripts').pageScripts().map(script => script.source).join('\n');
+  const src = readForecastSource() + require('./lib/page-scripts').pageScripts().map(row => row.source).join('\n');
   ok(!/function paydayEngine|Forecast\.paydayPlan/.test(src),
     'paydayAllocation extends Forecast; it is not a second payday planner');
   ok(!/function futurePaydayCaps|function settleFuturePaydayDeficits|function requiredNowByCommitment/.test(src),

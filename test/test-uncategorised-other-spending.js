@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const F = require('../public/forecast.js');
+const { loadStackPage } = require('./lib/budget-page-harness');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -31,30 +32,11 @@ function grab(src, re, label) {
   return match[0];
 }
 
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function paydayBucketRow\([\s\S]*?\n\}$/m, 'paydayBucketRow'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarBudgetHtml, runningLeftoverHtml, money2 });`,
-    { Forecast: F }
-  );
+function classicLeftover(amount) {
+  const money2 = grab(read('public/app.js'), /^const money2 = .*$/m, 'money2');
+  const renderer = grab(read('public/plan.js'), /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml');
+  return vm.runInNewContext(money2 + '\n' + renderer + '\nrunningLeftoverHtml(amount)', { amount });
 }
-
-const composer = loadComposer();
 
 const PAYDAY = '2026-09-11';
 const AS_OF = '2026-09-18';
@@ -339,27 +321,43 @@ console.log('\n=== 5. non-calendar and $0-target spend lands in Other once ===')
     'the remainder falls $80 to $1,070');
 }
 
-console.log('\n=== 6. the page prints the $40 residual and the $1,110 remainder ===');
-{
-  const treated = active([debit()]);
-  const html = composer.calendarBudgetHtml(treated);
-  const leftover = composer.runningLeftoverHtml(treated.afterHouseholdBudget);
-  ok(/data-other-spending/.test(html)
-      && /data-tx-id="tx-uncat"/.test(html)
-      && (html.match(/data-tx-id="tx-uncat"/g) || []).length === 1
-      && /data-budget-spent-total="other-spending">\$40\.00</.test(html),
-    'Household Budget prints the Uncategorised debit once inside Other Spending at $40.00');
-  ok(/data-budget-category="groceries"/.test(html)
-      && /<dt>Planned<\/dt>[\s\S]*\$450\.00/.test(html)
-      && !/data-budget-category="uncategorised"/.test(html),
-    'Groceries still prints its $450 planned reserve, and Uncategorised has no planned row');
-  ok(leftover.includes(composer.money2(UNCAT_REMAINDER))
-      && leftover.includes('$1,110.00'),
-    'Balance After Deductions prints the published $1,110.00 remainder');
+async function checkStackBudget(txs) {
+  const data = { meta: { asOf: AS_OF }, plan: syntheticPlan(), debts: [], revolvingExtra: [],
+    liveOverlay: { applied: true, currentPeriodActuals: packet(txs) } };
+  const page = await loadStackPage({ data });
+  if (page.status() !== 'rendered') throw new Error('Stack page ' + page.status());
+  ok(page.selectedKey() === PAYDAY, 'Stack opens the fixture pay period');
+  const cards = page.blockHtml('cards');
+  const ctx = page.context();
+  const sheet = id => page.sandbox.StackSheet.html(ctx, 'budget:' + id);
+  const groceries = sheet('groceries') || '';
+  ok(cards.includes('data-stack-sheet="budget:groceries"') && /<i[^>]*> \/ \$450<\/i>/.test(groceries),
+    'the Groceries row opens a sheet with the planned reserve');
+  ok(!cards.includes('data-stack-sheet="budget:uncategorised"') && sheet('uncategorised') === null,
+    'Uncategorised has no separate planned row');
+  const other = sheet('other-spending');
+  if (!txs.length) {
+    ok(!cards.includes('data-stack-sheet="budget:other-spending"') && other === null,
+      'without the debit there is no Other spending row or sheet');
+    return;
+  }
+  const view = ctx.recommendation.payPeriodViews.find(v => v.start === PAYDAY);
+  const ids = otherRow(view).recon.map(tx => tx.id);
+  ok(ids.length === 1 && ids[0] === 'tx-uncat', 'the served Other spending row counts only the fixture debit');
+  ok(cards.includes('data-stack-sheet="budget:other-spending"') && /class="stack-sheet-big stack-n"><span>\$40<\/span>/.test(other),
+    'the Other spending row opens a sheet with $40 spent');
+  const entries = (other || '').match(/<li>[\s\S]*?<\/li>/g) || [];
+  ok(entries.length === 1 && entries[0].includes('>Sep 12<') && entries[0].includes('>Corner Store<')
+      && entries[0].includes('>$40<'), 'the sheet lists the dated purchase and its amount exactly once');
 }
 
-if (failures) {
-  console.log('\nFAILED ' + failures);
-  process.exit(1);
+async function checkPage() {
+  await checkStackBudget([]);
+  await checkStackBudget([debit()]);
+  const leftover = classicLeftover(active([debit()]).afterHouseholdBudget);
+  ok(leftover.includes('$1,110.00'), 'the classic Balance After Deductions prints the published remainder');
+  if (failures) throw new Error('FAILED ' + failures);
+  console.log('\nOK');
 }
-console.log('\nOK');
+
+checkPage().catch(err => { console.error(err); process.exitCode = 1; });

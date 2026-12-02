@@ -105,8 +105,10 @@
   }
 
   function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar) {
-    var f = figure == null ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '') : '<span class="sc-f' + estCls(est) + '">' + esc(figure) +
-      (figureOf == null ? '' : '<i>' + (sep || ' / ') + esc(figureOf) + (tail || '') + '</i>') + '</span>';
+    var f = figure == null && figureOf == null
+      ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '')
+      : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
+        + (figureOf == null ? '' : '<i>' + (sep || ' / ') + esc(figureOf) + (tail || '') + '</i>') + '</span>';
     // The bar sits in the head (always visible, closed or open), full width under the title and figure; an unpublished
     // figure draws an empty track, never a guessed fill.
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
@@ -192,17 +194,20 @@
     });
     // Forecast withholds the original plan (household.planned.amount null) for a completed period
     // without a dated snapshot: then no category denominator and no progress geometry is shown.
-    var planPublished = isNum(planned);
+    var planPublished = isNum(planned) || (view.role === 'active' && cats.some(function (c) {
+      return c.withheldReason === 'ledger-budget-unavailable';
+    }));
     var hhEst = isEst(get(hh, ['actual', 'trust']), get(hh, ['planned', 'trust']));
     var body = '<ul class="sc-list">' + cats.map(function (c) {
       var s = money(c.spent), p = planPublished ? money(c.planned) : null;
+      var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p;
       var est = budgetEst(c);
       var tgt = c.id != null ? 'budget:' + c.id : null;
       // The mini bar is always drawn under the name; with no published plan it is an empty track, never a guessed fill.
       return '<li class="sc-row' + (tgt ? ' sc-go-row' : '') + '"' + sheetAttrs(tgt) + '><span><b class="sc-n">' + esc(c.label) + '</b>' +
         '<span class="sc-mini' + estCls(est.spent || est.planned) + '"><i style="width:' + (p == null ? 0 : fill(c.spent, c.planned)) + '%"></i></span></span>' +
-        (s == null && p == null ? '' : '<span class="sc-a">' + (s == null ? '' : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
-          + (p == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(p) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
+        (s == null && targetText == null ? '' : '<span class="sc-a">' + (s == null ? '' : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
+          + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.

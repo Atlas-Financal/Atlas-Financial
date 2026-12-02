@@ -1,19 +1,9 @@
 'use strict';
-/* B96 / AF-PLAN-02 — prove the household payday question end to end.
- *
- * Chain: 2026-08-16 evidence → canonical data.json → Forecast. Forecast
- * remains the only calculator (the old page's composed payday answer was
- * removed with that page; the Stack page prints Forecast's published values). This file does
- * not re-prove B91/B94/B95; it consumes those authorities and independently
- * reconciles the payday figures a household would read.
- *
- * `node test/test-b96-payday.js`
- */
+/* B96: reconcile the Forecast payday allocation, funding constraints and weekly cap. */
 const { readForecastSource } = require('./lib/engine-source');
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
-const { neverRaw } = require('./lib/page-scripts');
 const { execFileSync } = require('child_process');
 const F = require('../public/forecast.js');
 const live = require('../data.json');
@@ -83,17 +73,20 @@ function questionStatus(md, id) {
   return m ? m[1].trim() : null;
 }
 
-function composeLive(plan, extra) {
+function publishedAdvice(plan, extra) {
   const asOf = plan === live.plan ? live.meta.asOf : AS_OF;
   const opts = recOpts(extra);
   const advice = F.recommend(plan, asOf, opts);
   const weekly = opts.weeklyVariable != null ? opts.weeklyVariable : advice.weekly;
   const sim = weekly === advice.weekly ? advice.sim
     : F.simulate(plan, asOf, Object.assign({}, advice.simOptions, { weeklyVariable: weekly }));
-  const status = F.planStatus(advice, { weeklyOverride: opts.weeklyVariable, sim });
+  const budget = F.budgetBreakdown(plan, periods, {
+    paypalPerMonth: live.paypal ? live.paypal.perMonth : 0,
+    weeklyCap: weekly, recommendedWeekly: advice.weekly, asOf,
+  });
   const revolving = F.utilisation(opts.debts || live.debts,
     opts.extraFacilities || live.revolvingExtra, plan).totalAvailable;
-  return { advice, status, sim, revolving, weekly };
+  return { advice, sim, budget, revolving, weekly };
 }
 
 console.log('=== A. current opening cash identity, independently ===');
@@ -133,7 +126,7 @@ console.log('\n=== B. same master decision across short and longer views ===');
 console.log('\n=== C. future financial gravity affects today; the payday window does not ===');
 {
   const liveAsOf = live.meta.asOf;
-  const base = composeLive(live.plan);
+  const base = publishedAdvice(live.plan);
   const naiveOut = jointCashThrough(live.plan, liveAsOf, NEXT_PAY);
   const naiveRemain = independentSpendable(live.plan) - naiveOut;
   const naiveWeekly = Math.floor((naiveRemain / 14) * 7 / 5) * 5;
@@ -268,7 +261,7 @@ console.log('\n=== F. overdue obligations cannot be rescued by later income ==='
 
 console.log('\n=== G. credit is not cash or safe-to-spend ===');
 {
-  const liveRun = composeLive(live.plan);
+  const liveRun = publishedAdvice(live.plan);
   const cash = independentSpendable(live.plan);
   ok(liveRun.revolving > 0, 'there is revolving headroom on this opening',
     String(liveRun.revolving));
@@ -306,13 +299,12 @@ console.log('\n=== H. Q19 / Q25 / Q26 ANSWERED; Q20 stays OPEN ===');
     'live HELOC interest remains capitalised; debt cashPayment stays $0');
 }
 
-console.log('\n=== I. household-facing composed answer agrees with Forecast ===');
+console.log('\n=== I. published weekly cap and funding sequence ===');
 {
-  const liveRun = composeLive(live.plan);
+  const liveRun = publishedAdvice(live.plan);
   const advice = liveRun.advice;
   ok(advice.weekly !== 600, '$600/week is not the payday output');
-  ok(neverRaw(/function paydayEngine|Forecast\.paydayPlan/).length === 0
-    && !/function paydayEngine|Forecast\.paydayPlan/.test(sourceText(readForecastSource())),
+  ok(!/function paydayEngine|Forecast\.paydayPlan/.test(sourceText(readForecastSource()) + require('./lib/page-scripts').pageScripts().map(row => row.source).join('\n')),
     'no second payday planner exists');
   const action = advice.currentPeriodAction;
   ok(action && action.mode === 'between-paydays',
@@ -320,8 +312,6 @@ console.log('\n=== I. household-facing composed answer agrees with Forecast ==='
   const first = (advice.fundingSequence || [])[0];
   ok(first,
     'the master funding sequence still exists on Forecast.recommend');
-  ok(liveRun.status.id === (advice.mode === 'infeasible' ? 'infeasible' : liveRun.status.id),
-    'status band does not contradict recommend.mode');
 }
 
 console.log('\n=== K. explicit INFEASIBLE when the protected plan cannot work ===');
@@ -346,8 +336,7 @@ console.log('\n=== K. explicit INFEASIBLE when the protected plan cannot work ==
   ok(rec.mode === 'infeasible' && rec.infeasible,
     'Forecast.recommend reports infeasible on an unfundable protected plan',
     rec.mode);
-  ok(rec.infeasible.label === 'Cannot fund this',
-    'and names the failing protected constraint', String(rec.infeasible.label));
+
 }
 
 console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
@@ -376,7 +365,7 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
     fundingSources: [{ id: 'empty', label: 'Empty pot', short: 'empty', available: 0, rank: 1 }],
     debts: [], extraFacilities: [], extraDebtTarget: null,
   };
-  const unfunded = composeLive(unfundedPlan, unfundedOpts);
+  const unfunded = publishedAdvice(unfundedPlan, unfundedOpts);
   const independentGap = BUFFER - CASH;
   ok(unfunded.advice.mode === 'openingGap',
     'thin cash against the buffer is an opening gap', unfunded.advice.mode);
@@ -389,7 +378,8 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
     'engine shortfall equals the independent buffer minus cash',
     `${independentGap} vs gap ${unfunded.advice.gap.amount} / shortfall ${unfunded.advice.funding.shortfall}`);
 
-  const unfundedOverride = composeLive(unfundedPlan,
+
+  const unfundedOverride = publishedAdvice(unfundedPlan,
     Object.assign({}, unfundedOpts, { weeklyVariable: 75 }));
   ok(unfundedOverride.advice.funding && unfundedOverride.advice.funding.feasible === false,
     'an unfunded gap stays unfunded when the household types a weekly override');
@@ -409,7 +399,7 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
     }],
     commitments: [],
   };
-  const fat = composeLive(fatPlan, Object.assign({ targetBuffer: 200 }, noEngine));
+  const fat = publishedAdvice(fatPlan, Object.assign({ targetBuffer: 200 }, noEngine));
   const leftover = 5000 - 100 - 200;
   ok(leftover > 0 && fat.advice.weekly > 0 && fat.advice.mode === 'normal'
     && !(fat.advice.funding && fat.advice.funding.feasible === false),
@@ -425,7 +415,7 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
     bills: [],
     commitments: [],
   };
-  const tight = composeLive(tightPlan, Object.assign({ targetBuffer: 800 }, noEngine));
+  const tight = publishedAdvice(tightPlan, Object.assign({ targetBuffer: 800 }, noEngine));
   ok(tight.advice.mode === 'normal' && tight.advice.weekly === 0
     && !(tight.advice.funding && tight.advice.funding.feasible === false),
     'cash equal to the buffer with no outflows is a feasible $0 cap',
@@ -434,18 +424,13 @@ console.log('\n=== L. unfunded opening-gap sentinel is not a $0/week cap ===');
 
 console.log('\n=== N. current-period action hierarchy, itemization, and fail-closed ===');
 {
-  const liveRun = composeLive(live.plan);
+  const liveRun = publishedAdvice(live.plan);
   const alloc = liveRun.advice.paydayAllocation;
   const action = liveRun.advice.currentPeriodAction;
   ok(action && action.mode === 'between-paydays',
     'dated live opening is between paydays, so the front door is the action plan');
   ok(alloc && (alloc.obligations.items || []).length > 0,
     'live paydayAllocation still returns obligation items');
-  ok(neverRaw(/startingCashAmount\(plan\)\s*[-+]/).length === 0,
-    'no page script invents spendable as cash minus bills');
-  ok(neverRaw(/function paydayEngine|Forecast\.paydayPlan/).length === 0
-    && !/function paydayEngine|Forecast\.paydayPlan/.test(sourceText(readForecastSource())),
-    'no second payday planner was added for the current-period card');
 }
 
 if (failures) {

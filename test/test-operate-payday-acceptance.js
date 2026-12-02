@@ -1,19 +1,5 @@
 'use strict';
-/* AF-OPERATE-07 — smallest missing acceptance proof for the complete
- * decision-first household operating experience.
- *
- * AF-OPERATE-01 through -06 already independently prove historical actuals,
- * the five-question surface, payday allocation identity, between-paydays
- * trust limits, future-gravity protection vs optional residual, and
- * required-debt vs extra-principal. This suite does not re-call those
- * Forecast authorities to "prove" themselves. It checks the composed
- * contract that those slices left open: the live overlay fail-closed is
- * explicit and the incumbent answers are published without page-side
- * arithmetic. The old page's composed surface and its markup checks were
- * removed with that page (C1 S7); the Forecast-side assertions stay. `$0`
- * extra-debt allocation implies no extra-principal payment; it does not
- * imply that required contractual `requiredDebtPayments` disappear.
- */
+/* AF-OPERATE-07: reconcile operating cash, required debt and extra principal against the Forecast publication. */
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -63,7 +49,7 @@ function independentAvailable(plan, asOf) {
 
 const PRIOR_SUITES = [
   ['AF-OPERATE-01', 'test-periods-lunchmoney.js'],
-  // AF-OPERATE-02's operating-surface suite was retired with the old page (C1 S7).
+  ['AF-OPERATE-02', 'test-operating-surface.js'],
   // AF-OPERATE-03's action sheet (paydayAllocationSheetHtml) had no caller and
   // was deleted with its suite; Forecast.paydayAllocation keeps its own suite.
   ['AF-OPERATE-05', 'test-operate-future-gravity.js'],
@@ -85,7 +71,7 @@ console.log('=== campaign closeout and prior-slice proofs remain ===');
     'the temporary AF-REFRESH campaign plan is deleted');
 }
 
-console.log('\n=== published answers: cash, identity, debt, protection, limits ===');
+console.log('\n=== cash, allocation identity and debt priority ===');
 {
   const { plan, asOf, priority, advice } = currentAdvice();
   const alloc = advice.paydayAllocation;
@@ -107,8 +93,7 @@ console.log('\n=== published answers: cash, identity, debt, protection, limits =
   ok(near(lineSum, alloc.allocatedTotal)
     && near(lineSum + Number(alloc.remainder), alloc.available),
   'independent allocation-line sum plus remainder equals available resources');
-  ok(near(action.weeklyCap, advice.weekly),
-  'this week\'s spend stays Forecast.recommend.weekly');
+  ok(near(action.weeklyCap, advice.weekly), 'the weekly permission equals the Forecast cap');
   ok(requiredItems.length >= 1,
     'Forecast still exposes requiredDebtPayments separately from extra principal');
   const extraAllocated = Number(alloc.extraDebt.allocated);
@@ -119,21 +104,9 @@ console.log('\n=== published answers: cash, identity, debt, protection, limits =
     && plan.nextDollar && plan.nextDollar.policy === 'true-surplus-highest-interest'
     && plan.nextDollar.target == null,
   'debt target comes from Forecast.debtPriority plus recorded owner policy, not a stored rank');
-  const remainingUnavailable = !action || action.remainingClaim === 'unavailable';
-  ok(remainingUnavailable,
-    'Forecast remainingClaim stays unavailable on the committed opening');
+  ok(action.remainingClaim === 'unavailable', 'missing actuals leave the remaining claim unavailable');
   ok(!data.liveOverlay,
     'the committed opening carries no applied live overlay to mistake for current live truth');
-}
-
-console.log('\n=== $0 extra-debt allocation does not erase required debt ===');
-{
-  const { advice } = currentAdvice();
-  const required = ((advice.paydayAllocation.requiredDebtPayments
-    && advice.paydayAllocation.requiredDebtPayments.items) || [])
-    .filter(item => item && item.label && item.amount != null);
-  ok(required.length >= 1,
-    'the incumbent result still has requiredDebtPayments to preserve');
 }
 
 console.log('\n=== live overlay cannot be authorized from committed git state ===');

@@ -9,8 +9,6 @@
  * `node test/test-dale-payday-current-balance.js`
  */
 
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
 
@@ -24,7 +22,6 @@ const cents = n => Math.round(Number(n) * 100);
 const fromCents = c => c / 100;
 const oracle = (pre, payroll) => fromCents(cents(pre) + cents(payroll));
 const clone = x => JSON.parse(JSON.stringify(x));
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const PAYDAY = '2026-09-25';
 const BEFORE = '2026-09-24';
@@ -284,8 +281,6 @@ console.log('\n=== 10. Amanda, child benefit, and Other Income are not pre-poste
 
 console.log('\n=== 11. Page does not add, and Forecast does not write canonical state ===');
 {
-  ok(require('./lib/page-scripts').neverCode(/assumedDalePayroll|prePayday|currentBalancePublication/).length === 0,
-    'no page script reads the Forecast payday publication, so none can add payroll to it');
   ok(/function householdCurrentBalance\(/.test(forecastSrc)
       && !/startingCash\.breakdown[\s\S]{0,80}value\s*=/.test(
         grab(forecastSrc, /function householdCurrentBalance\([\s\S]*?\n  function paydayAllocation\(/, 'household')
