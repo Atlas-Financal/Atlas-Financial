@@ -753,12 +753,12 @@
             let amount = effective.get(pair), toMinimum = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
-            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, so a payment the
-            // reserve funded never meets a minimum assigned to the Bills account: it stays out of `covered`, which
-            // releases the Bills row. A noted one still releases the card's own minimum in the card section, so it is
-            // tracked apart (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
-            const reserveFunded = householdCashLocationId(pair.cash.tx) === DESIGNATED_RESERVE_ID
-              || pair.cash.tx.accountRole === 'household-reserve';
+            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, and only a debit
+            // from the Bills account releases the Bills row. A payment any other household account funded (the
+            // reserve, the weekly account) never meets a minimum assigned to Bills: it stays out of `covered`.
+            // A noted one still counts toward the card's own minimum in the card section, so it is tracked apart
+            // (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
+            const reserveFunded = householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID;
             let reserveTaken = 0;
             for (const minimum of minimums) {
               if (reserveFunded && !confirmedNote) continue;

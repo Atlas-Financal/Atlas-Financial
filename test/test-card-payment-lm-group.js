@@ -124,10 +124,17 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
   'grouped Savings debit whose payee and note disagree', 'coverage-payment-group-unconfirmed');
 }
 // 5. A Weekly household-cash debit in a group is a Weekly-funded payment (#1304):
-// it covers the card once. Weekly is -105 in this world, so pooled cash is
-// 500 - 105 = 395 and available now is 325, as for Bills.
-paidOnce(run(world([purchase, ['weekly', 105, null, 'cash', { ...generic, ...group }], ['card', -105, null, 'credit', { ...generic, ...group }]])),
-  'grouped Weekly debit');
+// it covers the card once, but (#1916, Grok Bot, rule 17: only a debit from Bills meets
+// the Bills minimum) never the Bills minimum: the 80 purchase first, then 25 prior debt.
+// Weekly is -105 in this world, so pooled cash is 500 - 105 = 395; the 25 minimum is still
+// due from Bills, so available now = 395 - 25 - 70 (groceries left) = 300.
+{
+  const s = run(world([purchase, ['weekly', 105, null, 'cash', { ...generic, ...group }], ['card', -105, null, 'credit', { ...generic, ...group }]]));
+  check(s.coverage.status === 'ready' && s.coverage.reservedCash === 0 && s.coverage.payments.length === 1, 'grouped Weekly debit: ready, reserve 0, one payment');
+  const p = s.coverage.payments[0] || {};
+  check(p.minimumPayment === 0 && p.backfill === 80 && p.cardPayment === 25, 'grouped Weekly debit: the 80 purchase, then 25 prior debt, no minimum');
+  check(s.period.fromTodayFunding.availableNow === 300, 'grouped Weekly debit: available now 395 - 25 - 70 = 300');
+}
 // 6. A same-account group is an LM split: it reads exactly as the same rows ungrouped.
 {
   const split = run(world([purchase, ['bills', 60, null, 'cash', { ...generic, ...group }], ['bills', 45, null, 'cash', { ...generic, ...group }]]));
