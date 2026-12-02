@@ -121,6 +121,27 @@ console.log('3b. Only a coverage Forecast vouches for (REVIEWER 2, 7047727410)')
   ok(CHECK.test(verified) && /aria-label="Minimum paid">/.test(verified), 'covered true, verified: a plain check');
 }
 
+// These are published amounts. Left can differ from both the minimum and the rounded payment.
+{
+  for (const [minimum, paid, left, coveredState, expected] of [
+    [0.37, 0, 0.37, false, '$0 / $0.37 Minimum $0.37 Left $0.37'],
+    [25, 24.63, 0.37, false, '$25 / $25 Minimum $25 Left $0.37'],
+    [25, 25, 0, true, '$25 / $25 Minimum $25 ✓ Left $0'],
+    [25, null, null, 'unknown', '— / $25 Minimum $25 Left —'],
+    [25, 0, 25, false, '$0 / $25 Minimum $25 Left $25'],
+  ]) {
+    const trust = left === null ? 'unavailable' : 'calculated';
+    const card = { ...line('cardA', covered(coveredState), minimum, paid), paidBack: fig(paid, trust),
+      target: fig(minimum), stillToPayBack: fig(left, trust) };
+    const v = view();
+    v.stackSummary.creditBreakdown = { rows: [{ debtId: card.id, amount: left, trust }] };
+    const row = render(v, { lines: [card] }).rows.cardA;
+    const printed = row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    assert.ok(printed.endsWith(' ' + expected), printed);
+    assert.equal(CHECK.test(row), coveredState === true);
+  }
+}
+
 console.log('4. Mutants are caught');
 {
   const src = read('public/stack-waterfall.js');
