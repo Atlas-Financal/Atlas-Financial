@@ -494,6 +494,9 @@ async function stackPage() {
   console.log('\n=== the Stack page prints the same published figures ===');
   const dollars = v => Math.floor(Math.abs(v) + 0.5);
   const fmt = v => (v < 0 && dollars(v) ? '−' : '') + '$' + String(dollars(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  // The Stack prints a published amount to the cent when it has cents, and whole when it does not (A-series display rule).
+  const exact = v => { const c = Math.round(Math.abs(v) * 100); const w = Math.floor(c / 100), r = c % 100;
+    return (v < 0 && c ? '−' : '') + '$' + String(w).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (r ? '.' + String(r).padStart(2, '0') : ''); };
   const cellText = (html, source) => {
     const m = new RegExp(`<span class="n" data-source="${source.replace(/\./g, '\\.')}"( data-unpublished="true")?>([^<]*)</span>`).exec(html);
     return m ? { unpublished: !!m[1], text: m[2] } : null;
@@ -509,8 +512,8 @@ async function stackPage() {
   const reserve = cellText(html, 'budgetHold');
   const surplus = cellText(html, 'stackSummary.surplus.amount');
   ok(income && !income.unpublished && income.text === fmt(EXPECT.income), `the waterfall prints Total income ${fmt(EXPECT.income)}`, income && income.text);
-  ok(reserve && !reserve.unpublished && reserve.text === fmt(EXPECT.household), `the waterfall prints the budget reserve ${fmt(EXPECT.household)}`, reserve && reserve.text);
-  ok(surplus && !surplus.unpublished && surplus.text === '+' + fmt(EXPECT.final), `the waterfall prints the surplus +${fmt(EXPECT.final)}`, surplus && surplus.text);
+  ok(reserve && !reserve.unpublished && reserve.text === exact(EXPECT.household), `the waterfall prints the budget reserve ${exact(EXPECT.household)}`, reserve && reserve.text);
+  ok(surplus && !surplus.unpublished && surplus.text === '+' + exact(EXPECT.final), `the waterfall prints the surplus +${exact(EXPECT.final)}`, surplus && surplus.text);
   const down = await loadStackPage({ data: fx.served({ unavailablePlan: true }) });
   const downHtml = down.blockHtml('waterfall');
   const downCells = [...downHtml.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?>([^<]*)<\/span>/g)];
