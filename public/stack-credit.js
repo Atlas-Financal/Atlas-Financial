@@ -73,6 +73,11 @@
   const coverage = line => (line.minimumCovered && (line.minimumCovered.value === true || line.minimumCovered.value === false)
     && COVERAGE_TRUST.includes(line.minimumCovered.trust) ? line.minimumCovered.value : null);
   const dash = '<span class="stack-credit-dash" role="img" aria-label="not available">—</span>';
+  // A published target of $0 that is $0 only because new charges are unknown (Forecast's new-charges-unavailable reason) is no
+  // known target: it prints the dash, never "$0" (Dale, 2026-12-01: never a false zero). Every other target prints as
+  // published, plain, with no symbol or word. Only the published reason and amount are read.
+  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
+    && target.reasons.includes('new-charges-unavailable');
 
   // One line, read for the row's figure "Paid back / Total to pay back" (OD-033, Dale, 2026-11-23). Only published values
   // are compared or printed; nothing is added or subtracted here:
@@ -94,8 +99,10 @@
     const notDue = published === 0 || (published == null && minReasons.includes('no-minimum-due-in-period'));
     // Zero omits the divisor, and null shows a dash. A lower-bound target keeps its published amount.
     const target = amountOf(line.target);
+    const unknownZero = isUnknownZero(line.target);
+    // An unknown zero is a dash, never an omitted divisor that reads as "nothing to repay".
     const out = { paid, spent, min, notDue, minOff: published == null && !notDue, target: target === 0 ? null : target,
-      targetOff: target == null, x: null, paidPending: false, tone: '', ok: false, xSoft: '', minSoft: est(view, trustOf(line.minimum)),
+      targetOff: target == null || unknownZero, x: null, paidPending: false, tone: '', ok: false, xSoft: '', minSoft: est(view, trustOf(line.minimum)),
       targetSoft: est(view, trustOf(line.target)), tickSoft: '', chargesUnavailable };
     // The ✓ shares the minimum-coverage evidence used by the header and the waterfall.
     if (min != null && cv === true) {
@@ -174,7 +181,10 @@
     const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;
     const paid = pb && num(pb.amount) ? pb.amount : null;
     const tg = t.target && typeof t.target === 'object' ? t.target : null;
-    const target = tg && num(tg.amount) ? tg.amount : null;
+    // The published total is printed as Forecast publishes it, except that a total of zero beside a card whose own published
+    // target is an unknown zero is no known total: a dash, never "$0" (a presence check on the lines, never a sum).
+    const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
+    const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
     const covered = t.targetCovered && t.targetCovered.value === true && COVERAGE_TRUST.includes(t.targetCovered.trust)
       && !reading.lines.some(line => line && line.status === 'upcoming');
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
@@ -206,7 +216,9 @@
   // "Target": the published repayment target with its own trust; a withheld target is a dash.
   const targetRow = (line, view, rowHtml, soft, formatMoney) => {
     const target = amountOf(line.target);
-    return rowHtml('Target', target != null ? soft(formatMoney(target), est(view, trustOf(line.target))) : dash);
+    // The plain published target; an unknown zero is the dash, never "$0".
+    return rowHtml('Target', target != null && !isUnknownZero(line.target)
+      ? soft(formatMoney(target), est(view, trustOf(line.target))) : dash);
   };
   function unconfirmedPaymentsHtml(payments, h) {
     if (!Array.isArray(payments) || !payments.length) return '';
@@ -248,13 +260,14 @@
           // A payment onto the card is published negative with payment: true; its printed value's minus sign becomes "+".
           const printed = txMoney(t.amount);
           const shown = t.payment ? printed.replace(/^−/, '+') : printed;
+          // The published row does not say whether its paying-side payment was counted.
           const paymentLabel = t.amount < 0 && !t.pending ? 'Card-side receipt' : 'Card-side entry';
           // A pending row is dimmed and carries a hollow dot named "pending" (no printed word, owner rule B5), so it reads as
           // pending even when every row in the list is pending and there is no posted row to compare it with.
           return `<li class="${t.payment ? 'is-pay' : ''}${t.pending ? ' is-pending' : ''}">`
             + `<span class="stack-sheet-txd">${escape(formatDate(t.date))}</span><span class="stack-sheet-txl">`
             + `${t.pending ? PENDING_DOT : ''}${escape(t.payment && paymentTitle ? paymentTitle : t.name || '')}`
-            + (t.payment ? `<br><small>${paymentLabel} · Excluded from Paid back</small>` : '') + '</span>'
+            + (t.payment ? `<br><small>${paymentLabel}</small>` : '') + '</span>'
             + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
         }).join('') + '</ul>'
         : '') + unconfirmedPaymentsHtml(view?.stackSummary?.credit?.unconfirmedPayments, h));

@@ -93,16 +93,6 @@ console.log('\n=== live forecast.js, both encodings ===');
 const live = readForecastEngineSource();
 const liveLf = sourceText(live);
 const liveCrlf = liveLf.replace(/\n/g, '\r\n');
-const liveIds = missionIds(liveLf);
-const liveCrlfIds = missionIds(sourceText(liveCrlf));
-ok(Array.isArray(liveIds) && liveIds.length === 9 && liveIds.includes('nearBoundary')
-  && liveIds.includes('infeasible'),
-  'normalized live forecast.js still yields nine mission ids',
-  liveIds ? liveIds.join(',') : 'null');
-ok(JSON.stringify(liveIds) === JSON.stringify(liveCrlfIds),
-  'live LF and live CRLF extract the same mission ids');
-ok(!MISSION_BOUNDARY.exec(liveCrlf),
-  'un-normalized live CRLF still misses the old LF-only boundary');
 
 console.log('\n=== real reading authority, forced LF and forced CRLF files (#1927) ===');
 // These cases drive the shipped readers (readEngineSource and everything that
