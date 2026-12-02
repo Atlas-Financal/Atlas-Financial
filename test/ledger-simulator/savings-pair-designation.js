@@ -6,9 +6,10 @@
 // amount. Dale and Grok Bot ruled these two pairs are Savings items: a posted
 // payment that carries the item's exact tag ID counts once against that item and
 // never settles the Bills occurrence. Only a link the private settings flag
-// (`savingsPair: true`, tag links only) gets that treatment. Every other
-// overlap is unchanged: a tag that is not flagged, a recurring match with no
-// tag, and a familiar tag name on a different tag ID.
+// (`savingsPair: true`, tag links only) gets that treatment. A tag that is not
+// flagged, on a payment that also matches a recurring Bill, is "to confirm" and
+// holds back both sides (Grok Bot's 13:55 MST ruling). A recurring match with no
+// tag, and a familiar tag name on a different tag ID, are unchanged.
 //
 // Invented fixtures only. The expected cents and row IDs are written here and
 // are independent of the Forecast figures they check: 31.25 + 48.75 = 80.00.
@@ -124,16 +125,18 @@ async function proveSavingsPairDesignation() {
   // 4. No tag: the ordinary matched Bill settles once, with no Savings attribution.
   assertBillsOnly(read({ tagged: false }), 'untagged');
 
-  // 5. A tag whose link is not flagged keeps the incumbent overlap behaviour:
-  //    the Bills occurrence stays as it was and nothing counts toward the item.
+  // 5. A tag whose link is not flagged, on a payment that also matches a recurring Bill, is "to confirm"
+  //    (Grok Bot, 2026-12-02 13:55 MST): BOTH sides are held back. The Bills occurrence is not settled by it,
+  //    nothing counts toward the item, and the overlap stays an unresolved item row.
   const unflagged = read({ flagged: false });
   for (const pair of PAIRS) {
-    assert.equal(settledFrom(unflagged, pair).length, 1, 'unflagged: the matching Bill is unchanged');
+    assert.equal(settledFrom(unflagged, pair).length, 0, 'unflagged: the matching Bill is not settled by the payment');
     assert.equal(unflagged.spent[pair.item], 0, 'unflagged: nothing counts toward the item');
     assert.equal(postedFor(unflagged, pair).length, 0, 'unflagged: no posted Savings evidence');
     assert.ok(unflagged.evidence.some(row => row.transactionRef === unflagged.ids.get(pair.cents) && row.state === 'unresolved'),
       'unflagged: the overlap stays an unresolved item row for the household to confirm');
   }
+  assert.equal(unflagged.settled.length, 0, 'unflagged: no Bills occurrence settles from either overlap');
 
   // 6. The familiar display name on a different tag ID triggers neither exception.
   const lookAlike = read({ tagOf: pair => pair.tag + 100, extraTag: { id: FIRST.tag + 100, name: 'Invented item one' } });

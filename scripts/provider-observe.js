@@ -280,6 +280,17 @@ function withoutSavingsPairRows(transactions, mapDoc) {
   return kept.length === transactions.length ? transactions : kept;
 }
 
+// #1798 (Grok Bot, 2026-12-02 13:55 MST): a payment that carries the exact tag of an ordinary Savings link (one the
+// private settings do not designate) and that otherwise matches a recurring Bills occurrence is an overlap Atlas
+// cannot decide. It stays "to confirm" and holds back BOTH sides: it settles no Bills occurrence, and its Savings
+// item row stays unresolved with nothing counted. Only the exact tag ID inside the link's window decides.
+function savingsTagOverlapCandidate(tx, mapDoc) {
+  const links = mapDoc?.savingsLinks?.links;
+  if (!Array.isArray(links) || !tx || !Array.isArray(tx.tagIds) || !tx.tagIds.length || !savingsLinkDate(tx.date)) return false;
+  return links.some(link => link && link.savingsPair !== true && Object.hasOwn(link, 'tagId')
+    && tx.date >= link.effectiveFrom && tx.date <= link.effectiveThrough && tx.tagIds.includes(String(link.tagId)));
+}
+
 function parseAccountMapJson(raw) {
   let parsed;
   try {
@@ -4334,10 +4345,21 @@ function representedEventHitGroups(input) {
       }
     }
   }
-  return { unique: uniqueOnce.map(hit => {
+  // #1798: an ordinary Savings-tag payment that would settle a Bills occurrence settles nothing; its provider id is
+  // handed on so the Savings item row stays unresolved and the Bills-side readers never see it.
+  const overlapIds = new Set((input.transactions || []).filter(tx => savingsTagOverlapCandidate(tx, mapDoc))
+    .map(tx => String(tx.providerTransactionId)));
+  const savingsOverlapHeld = new Set();
+  const settledOnce = overlapIds.size ? uniqueOnce.filter(hit => {
+    const held = candidateTransactionIds(hit).map(String).filter(id => overlapIds.has(id));
+    for (const id of held) savingsOverlapHeld.add(id);
+    return !held.length;
+  }) : uniqueOnce;
+  return { unique: settledOnce.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, postedBillReceipts: uniqueOnce.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps };
+  }), ambiguous, postedBillReceipts: settledOnce.map(hit => receiptByHit.get(hit)).filter(Boolean), retainedBillOverlaps,
+  savingsOverlapHeld: [...savingsOverlapHeld] };
 }
 
 function sanitizedSameDayInboundAmbiguity(groups) {
@@ -5573,6 +5595,7 @@ function observeCore(input, capture) {
     onCoverageDiagnostic: input.onCoverageDiagnostic,
     provedPayerReceipts: input.provedPayerReceipts,
     retainedBillOverlaps: hitGroups.retainedBillOverlaps,
+    savingsOverlapHeld: hitGroups.savingsOverlapHeld,
     absentPendingIds,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
@@ -7293,7 +7316,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const representedActuals = [];
   const linkedLocalIds = new Set();
   // #1798: the Bills-side readers below never see a designated Savings pair's payment.
-  const billsCollapsed = withoutSavingsPairRows(collapsed, mapDoc);
+  // The same holds for an ordinary Savings-tag payment that overlaps a Bills occurrence: it settles nothing on
+  // either side (the Savings row below stays unresolved).
+  const heldOverlapIds = new Set((opts.savingsOverlapHeld || []).map(String));
+  const heldOverlapLocalIds = new Set([...heldOverlapIds].map(existingLocalId).filter(Boolean));
+  const billsPairless = withoutSavingsPairRows(collapsed, mapDoc);
+  const billsCollapsed = heldOverlapIds.size
+    ? billsPairless.filter(tx => !(tx && heldOverlapIds.has(String(tx.providerTransactionId)))) : billsPairless;
   for (const candidate of (report && report.representedEventCandidates) || []) {
     if (!candidate || !candidate.id || !candidate.date) continue;
     const amt = Number(candidate.observedAmount);
@@ -7597,7 +7626,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       let postingReason = null;
       if (!(row.amount > 0 || refund) || row.isIncome === true || row.currency !== 'cad' || row.excludeFromTotals
           || row.excludeFromBudget || row.isGroup || txs.some(child => child.parentId === row.id)
-          || row.representedBill || !(cls.householdSpending || cls.kind === 'savings-paid' || refund) || ['unmapped', 'external'].includes(cls.kind))
+          || row.representedBill || heldOverlapLocalIds.has(row.id) || !(cls.householdSpending || cls.kind === 'savings-paid' || refund) || ['unmapped', 'external'].includes(cls.kind))
         postingReason = 'nonconsumption';
       else if (row.pendingPostedAmbiguous || row.pendingPostedDuplicate && row.pending === true) postingReason = 'replacement-unresolved';
       else if (!['posted', 'pending'].includes(row.savingsPostingEvidence)) postingReason = 'posting-unconfirmed';
