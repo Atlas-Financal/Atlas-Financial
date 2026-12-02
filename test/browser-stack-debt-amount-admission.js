@@ -43,9 +43,9 @@ async function run() {
       if (url.pathname !== '/forecast.js') return route.fulfill({ path: file });
       let source = fs.readFileSync(file, 'utf8');
       if (process.argv.includes('--mutant')) {
-        const call = 'registry.publicExports(knownAmount,';
+        const call = '  registry.admitPublicDebtInputs(Forecast, knownAmount);';
         assert.ok(source.includes(call), 'mutant must disable the active admission call');
-        source = source.replace(call, 'registry.publicExports(undefined,');
+        source = source.replace(call, '');
       }
       return route.fulfill({ body: source + '\n;(() => {' + observe + '})();', contentType: 'application/javascript' });
     });

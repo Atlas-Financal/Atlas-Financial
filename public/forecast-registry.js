@@ -18,11 +18,19 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastRegistryModule() {
   // The public signatures that accept a positional list. Other public entry
   // points carry the list in a named debts property on data or options.
-  const positionalDebtLists = new Map([
-    ['baselineTrajectory', 1], ['cardPeriodMovements', 1], ['compactSnapshot', 0],
-    ['debtPriority', 1], ['projectDebts', 1], ['resolveActions', 1], ['resolveFundingSources', 3],
-    ['savingsDailyFunding', 1], ['savingsFundingTimeline', 1], ['utilisation', 0], ['withCardBalanceFreshness', 0],
-  ]);
+  const positionalDebtLists = {
+    baselineTrajectory: 1,
+    cardPeriodMovements: 1,
+    compactSnapshot: 0,
+    debtPriority: 1,
+    projectDebts: 1,
+    resolveActions: 1,
+    resolveFundingSources: 3,
+    savingsDailyFunding: 1,
+    savingsFundingTimeline: 1,
+    utilisation: 0,
+    withCardBalanceFreshness: 0,
+  };
   const debtAmountFields = ['balance', 'pending', 'limit'];
 
   function admitDebtList(debts, knownAmount) {
@@ -45,22 +53,29 @@
     return admitted;
   }
 
-  function admitPublicDebtInputs(name, fn, knownAmount) {
-    const position = positionalDebtLists.get(name);
+  function withAdmittedDebtInputs(name, fn, knownAmount) {
+    const position = positionalDebtLists[name];
     return new Proxy(fn, {
       apply(target, receiver, args) {
         for (let index = 0; index < args.length; index++) {
           const arg = args[index];
           if (index === position && Array.isArray(arg)) {
             args[index] = admitDebtList(arg, knownAmount);
-          } else if (arg && typeof arg === 'object' && Array.isArray(arg.debts)) {
-            const debts = admitDebtList(arg.debts, knownAmount);
-            if (debts !== arg.debts) args[index] = { ...arg, debts };
+          } else if (arg && typeof arg === 'object' && Object.hasOwn(arg, 'debts')) {
+            const source = arg.debts;
+            const debts = admitDebtList(source, knownAmount);
+            if (debts !== source) args[index] = { ...arg, debts };
           }
         }
         return Reflect.apply(target, receiver, args);
       },
     });
+  }
+
+  function admitPublicDebtInputs(exports, knownAmount) {
+    for (const [name, fn] of Object.entries(exports)) {
+      if (typeof fn === 'function') exports[name] = withAdmittedDebtInputs(name, fn, knownAmount);
+    }
   }
 
   function createRegistry() {
@@ -112,19 +127,13 @@
     }
 
     // Forecast's public object: each public name's value at assembly time.
-    function publicExports(knownAmount, overrides = {}) {
+    function publicExports() {
       const out = {};
       for (const name of publicNames) out[name] = read(name);
-      Object.assign(out, overrides);
-      if (knownAmount) {
-        for (const [name, exported] of Object.entries(out)) {
-          if (typeof exported === 'function') out[name] = admitPublicDebtInputs(name, exported, knownAmount);
-        }
-      }
       return out;
     }
 
-    return { provide, lookup, useModule, publicExports };
+    return { provide, lookup, useModule, publicExports, admitPublicDebtInputs };
   }
 
   return { createRegistry };

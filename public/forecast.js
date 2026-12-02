@@ -18681,9 +18681,12 @@
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-recommend') : root.ForecastRecommend);
 
-  // The exported recommend opens the packet-facts reuse scope around it.
-  const Forecast = registry.publicExports(knownAmount, { recommend: recommendWithIncomeTxFacts, billPaidState });
+  const Forecast = { ...registry.publicExports() };
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
+  // The exported recommend opens the packet-facts reuse scope around it.
+  Forecast.recommend = recommendWithIncomeTxFacts;
+  Forecast.billPaidState = billPaidState;
+  registry.admitPublicDebtInputs(Forecast, knownAmount);
 
 })(typeof window !== 'undefined' ? window : globalThis);
