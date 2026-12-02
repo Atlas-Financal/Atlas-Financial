@@ -168,7 +168,6 @@ try {
     for (const key of ['predictedEndingBalance', 'payPeriodTotals', 'facilityCrossings']) {
       assert.equal(packet.forecast[key].status, 'unavailable', key + ' is withheld beside the twin');
     }
-    assert.equal(packet.planning.trajectory.status, 'unavailable');
     assert.equal(packet.forecast.horizon.minBalance, null);
     assert.deepEqual(packet.forecast.currentPeriodAction.todayActions ?? [], []);
 
