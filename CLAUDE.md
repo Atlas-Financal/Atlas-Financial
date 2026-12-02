@@ -52,15 +52,15 @@ scaffolding. The rule numbers are kept so existing references (for example
   and advises Dale, and posts a correction where it sees a rule or figure
   problem. It does not dispatch, review of record or merge unless the lead
   or Dale asks.
-- **Review and merge eligibility (OD-063, amended by OD-080): the one home.**
+- **Review and merge eligibility (OD-063, amended by OD-080, OD-082 and OD-083): the one home.**
   Every other line in this file that names a reviewer of record, a default
   reviewer, a default merger, a backup merger or a fallback merger means
   whoever is eligible here, and points here.
   [Dale's decision on #821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7251141399).
   1. *Reviewer of record.* The lead picks a reviewer whose exact model
      differs from the builder's. For every lane, money logic included, the
-     builder, the reviewer of record and the merger are three different exact
-     models, and each records its exact model. A different model from the same
+     reviewer of record's exact model differs from the builder's and from the
+     merger's, and each records its exact model. A different model from the same
      provider is eligible, within the actor's existing role grant. This
      replaces the earlier requirement that a figures-moved or money-logic
      change be reviewed from a different provider (OD-080 point 2). Dale's own
@@ -69,19 +69,33 @@ scaffolding. The rule numbers are kept so existing references (for example
      was first relayed at [#821 7294050187](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7294050187).
      ChatGPT (Atlas) and Muse are the usual picks (OD-027). The lead may pick
      another eligible model.
-  2. *Merger.* The lead picks a merger who neither built nor reviewed the PR
-     and whose exact model differs from both the builder's and the reviewer's.
-     In Dale's words, "A different model within the same provider counts as a
-     different model for merging." The default, backup and 10-minute fallback
+  2. *Merger.* The lead picks a merger who did not review the PR
+     and whose exact model differs from the reviewer of record's. The merger
+     may run the same exact model as the builder, and the builder may merge its
+     own PR, when a different exact model did the review of record on the exact
+     head and found no blockers, and every other Merge gate item passes.
+     Nobody merges a PR they reviewed. Source: Dale's own Slack posts in
+     #atlas-coordination. OD-082, 2026-12-02 11:53 UTC: "Owner decision
+     (Dale): a merger may run the same model as the PR's builder, as long as a
+     different model did the review on the exact head. The builder itself
+     still never merges its own build, and nobody merges a PR they reviewed."
+     That builder-session clause is superseded by OD-083, 2026-12-02 12:03
+     UTC: "Owner decision (Dale): a builder may merge its own PR when a
+     different model reviewed that exact head and found no blockers, and
+     every other merge gate check passes. Nobody merges a PR they reviewed."
+     GitHub records that quote and verified them:
+     [OD-082](https://github.com/Atlas-Financal/Atlas-Financial/issues/1965#issuecomment-7344562926), [OD-083](https://github.com/Atlas-Financal/Atlas-Financial/issues/1965#issuecomment-7344838895).
+     The default, backup and 10-minute fallback
      mergers each follow this rule and the full Merge gate. With no eligible
      merger, the PR waits.
   3. *Withheld models.* If the PR omits the builder's exact model, every model
-     from the builder's provider is ineligible to review or merge it. If the
+     from the builder's provider is ineligible to review it (a merger may share the builder's model, OD-082). If the
      review record omits the reviewer's exact model, the merger's provider
      must differ from the reviewer's. In Dale's words, "A model that isn't
      named counts as its whole provider" (#1620 7294095837).
      [LEAD 15 Orders 4](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7251147430).
-  4. *Standing role limits.* Nobody reviews or merges their own build. Atlas
+  4. *Standing role limits.* Nobody reviews their own build; a builder merges
+     its own only under OD-083. Atlas
      never merges. Astra TASK and BUILD sessions have no review or merge grant.
      The separately appointed Astra reviewer session may review Claude-built
      PRs only. Dale's 2026-11-30 grant was review-only (Dale, [#821 7288006090](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7288006090);
@@ -135,12 +149,13 @@ scaffolding. The rule numbers are kept so existing references (for example
   the mailbox timer stays as the backup.
 - **Codex:** the lead may assign it to builds under OD-065. See OD-063 for
   review and merge eligibility.
-- Nobody reviews or merges their own build. Atlas never merges.
+- Nobody reviews their own build; a builder merges its own only under
+  OD-083. Atlas never merges.
 - **Backup merger:** under the full Merge gate, a Claude Code session may
   merge a PR when Muse reviewed that PR (OD-027) or under the 10-minute Merge
   fallback, only if it is an eligible merger under "Review and merge
-  eligibility" above: its model is neither the builder's nor the reviewer's,
-  and the exact-head review is by another agent or session. Dispatching a
+  eligibility" above: its model differs from the reviewer's (it may match the
+  builder's, OD-082), and the exact-head review is by another agent or session. Dispatching a
   build is not building it. Muse stays the default merger when eligible;
   Atlas never merges. (Muse itself merges as soon as the gate completes, #787
   6630392842.)
@@ -444,9 +459,8 @@ The builder works on an owner-approved surface and follows the applicable
 dispatch and platform approvals.
 
 All builders follow the branch rules, one-outcome rule, verification gate,
-review contract, and owner-reserved stops. The builder, reviewer of record,
-and merger use three distinct models under Roles, "Review and merge
-eligibility".
+review contract, and owner-reserved stops. Who may review and merge is set
+only by Roles, "Review and merge eligibility".
 
 The agent selects the work, verifies current state before editing, implements
 one independently provable outcome on a fresh `agent/<outcome>` branch from
@@ -460,8 +474,9 @@ light-lane pull request; it never replaces the Atlas Contract / Systems Review,
 never counts as an owner decision, and a `BLOCKERS FOUND` from it is treated
 like any other pre-review blocker. When a
 high-risk trigger has fired, it requests the Atlas Contract / Systems Review
-only after the head is a stable merge candidate. **Nobody reviews or merges
-their own build:** the builder hands back and a merger decides.
+only after the head is a stable merge candidate. **Nobody reviews their
+own build:** the builder hands back and a merger decides; a builder merges its
+own PR only under OD-083 (Roles, "Review and merge eligibility").
 
 ### Independent agent review — any agent that is not the active builder
 
@@ -478,15 +493,16 @@ Improvement suggestions stay advisory. Fix the real findings, say why for the
 ones you reject, and record both in the merge card. Never manufacture a review
 status out of a bot's wording, its reactions, or its identity.
 
-### Merger — any agent that is not the builder, except Atlas
+### Merger — any eligible agent, except Atlas
 
 Only the agents named here make and record merge decisions, and never on a pull
-request they built. Atlas never merges. Who is eligible is
+request they reviewed; a builder merges its own only under OD-083. Atlas never merges. Who is eligible is
 decided once, in Roles, "Review and merge eligibility" (OD-063): a merger's
-model is neither the builder's nor the reviewer's. Muse is the
+model differs from the reviewer of record's and may match the builder's
+(OD-082). Muse is the
 default merger when eligible, except on a pull request Muse reviewed
 (OD-027). Claude Code is the backup merger under Dale's standing approval,
-for pull requests it neither built nor reviewed and only when eligible under
+for pull requests it did not review (one it built only under OD-083) and only when eligible under
 Roles: when Muse reviewed the pull request, when Muse asks, or through the
 10-minute **Merge fallback** below. If no eligible merger is available, the
 pull request waits. The merger decides under
@@ -508,15 +524,15 @@ exceptions. Extended 2026-10-30 (owner).
   review. If no review is claimed within 30 minutes of REVIEW READY, the
   dispatcher assigns a reviewer.
 - **Merge fallback:** Muse merges by default when eligible, unless Muse
-  reviewed the pull request; then a Claude Code lead that neither built nor
-  reviewed it, and whose model is neither the builder's nor the reviewer's
-  (Roles, "Review and merge eligibility"), merges after the full **Merge
+  reviewed the pull request; then a Claude Code lead that did not review
+  it, and whose model differs from the reviewer's (it may match
+  the builder's, OD-082) (Roles, "Review and merge eligibility"), merges after the full **Merge
   gate** verification, or the pull request waits (OD-027). Otherwise the
   10-minute clock (Dale, 2026-11-09; previously 30)
   starts when the exact head first has both green required checks and a
   `NO BLOCKERS FOUND` review. If Muse has not merged by then, the backup
-  merger (Claude Code, never for a pull request it built or reviewed, and
-  never on the builder's or the reviewer's model) may merge after the same
+  merger (Claude Code, never for a pull request it reviewed and never on the
+  reviewer's model; it may merge one it built only under OD-083) may merge after the same
   **Merge gate** verification. No fallback makes an ineligible session
   eligible.
 - **The dispatcher still owns build-side coordination:** what is built, by
@@ -559,7 +575,8 @@ defect remains a blocker because the defect is real.
 
 > Amended 2026-10-30 (owner decision; #787 6531025470): formal PASS retired;
 > reviews are factual findings; Muse owns merge decisions. Extended 2026-10-30
-> (owner): any non-builder agent except Atlas may decide merges; any non-builder
+> (owner): any non-builder agent except Atlas may decide merges (the builder too, only under
+> OD-083); any non-builder
 > may review; Atlas reviews figures-moved PRs. Historical PASS records remain as
 > history.
 
@@ -770,7 +787,7 @@ separate role from this review.
 Findings and the merge decision are separate records made by separate agents.
 The reviewer records its findings as a PR comment naming the reviewed head. The
 merger records its own merge decision on the pull request, naming the head it
-merged and the findings it relied on. The builder writes neither.
+merged and the findings it relied on. The builder never writes the findings record, and records a merge decision only on its own PR under OD-083.
 
 Provenance comes from the existing review handoff and verified session
 provenance. A shared-account "From Atlas" or "From Dale" label is attribution,
@@ -817,7 +834,7 @@ blocker is the defect, not the existence or freshness of an advisory review.
 
 ## Merge gate
 
-The merger — never the pull request's builder, and never Atlas — makes and
+The merger — never Atlas, never an agent that reviewed the pull request, and the pull request's builder only under OD-083 — makes and
 records the merge decision under Dale's standing instructions. Review findings
 are evidence; a reviewer's words are not delegated permission. Before merging,
 the merger verifies all of these:
@@ -825,8 +842,9 @@ the merger verifies all of these:
 - `npm test` and the other hosted required GitHub checks succeeded **on the
   exact current head**;
 - the applicable independent review covers that exact head, subject to B3
-  below. A changed head otherwise needs the appropriate exact-head review
-  bounded to the catch-up or repair and the high-risk surfaces it affects;
+  below and to the digest-only catch-up (OD-084) below it. A changed head
+  otherwise needs the appropriate exact-head review bounded to the catch-up or
+  repair and the high-risk surfaces it affects;
 - the merge card is complete, including attribution;
 - exactly one primary risk value, taken from the Merge Card and projected onto
   the GitHub label (`docs/RISK_LABELS.md`);
@@ -868,6 +886,18 @@ records both facts, the comparison base and head and the previously reviewed
 head on the PR. Missing comparison evidence, any moved field or any hand edit
 outside those files requires normal review on the new head. The current head
 still needs green required checks and must satisfy the rest of the Merge gate.
+
+**Digest-only catch-up (OD-084).** The one other exception to a changed head
+needing a fresh review. Dale's own Slack post in #atlas-coordination,
+2026-12-02 13:15 UTC: "Owner decision (Dale): when a catch-up commit changes only generated demo-digest records, the PR's existing exact-head review with no blockers still counts, provided the figures check is re-run and every other merge gate check passes." GitHub record that quotes it:
+[#1965 7346630557](https://github.com/Atlas-Financal/Atlas-Financial/issues/1965#issuecomment-7346630557). "Generated demo-digest records" means only
+files under `scripts/demo-asset-digests/` and the savings-guard pin fixtures
+(under `test/fixtures/savings-consumer-manifest/guard/`) regenerated by their
+own tools, plus a clean merge of `main` with no hand-resolved file. Any other
+changed file, or any hand-resolved file, needs normal review on the new head.
+The merger records the previously reviewed head, the new head, that only those
+files changed, and the re-run figures check. This does not replace B3, and it
+loosens no other Merge gate item.
 
 **Direct delivery for B1 and B3.** Each merger applies these exceptions only
 after Dale gives that merger his decision directly under **Owner-reserved
@@ -928,11 +958,11 @@ Merge gate make a merge candidate. The merger still makes the decision and the
 review is recorded on GitHub.
 
 For B1, any merger eligible under Roles may merge after direct owner delivery
-and verification of the Merge gate. Apply the third-model rule to the
-automated pre-reviewer: the merger's exact model must differ from both the
-builder's and the automated reviewer's. Use the existing withheld-model rule
+and verification of the Merge gate. Apply the model rule to the
+automated pre-reviewer: the merger's exact model must differ from the
+automated reviewer's (it may match the builder's, OD-082). Use the existing withheld-model rule
 when an exact model is unavailable. Changes to money logic follow the same
-rule: three different exact models (Roles, item 1). Rule 11 governs
+rule: the reviewer's exact model differs from the builder's and the merger's (Roles, item 1). Rule 11 governs
 which individually eligible PRs may enter the queue together.
 
 The owner never has to click approve to make a green, in-scope pull request
@@ -1265,8 +1295,10 @@ A relayed decision covers routine coordination within authority that
 already exists: the order and pace of work, which builder takes
 which item, and household facts (stop 1). It never grants or expands any
 agent's authority (who may review, merge or build, or new access). It never
-loosens the two absolutes, **Absolute data safety**, the merge gate's
-independence (nobody reviews or merges their own build), or owner-reserved
+loosens the two absolutes, **Absolute data safety**, the review's
+independence (nobody reviews their own build) (the builder-merge part was
+changed by Dale's own posted words, OD-083; a relay still cannot loosen review
+independence or merge eligibility), or owner-reserved
 stops 2–6, and it never overrides a platform's own requirement for direct
 or action-time approval. For any of those, the acting agent needs Dale's own
 words: given directly to that agent in its own session, or posted by Dale

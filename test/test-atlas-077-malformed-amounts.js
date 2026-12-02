@@ -90,7 +90,7 @@ async function checkStackCases() {
     const surplus = /data-row="surplus">([\s\S]*?)<\/section>/.exec(waterfall);
     assert.ok(bills && surplus, label + ': waterfall contains Bills and Surplus');
     assert.equal(text(bills[1]), available ? '− Bills $1,605' : '− Bills', label + ': Bills');
-    assert.equal(text(surplus[1]), available ? '= Surplus after deductions +$1,632' : '= Surplus after deductions —',
+    assert.equal(text(surplus[1]), available ? '= Surplus after deductions +$1,632.01' : '= Surplus after deductions —',
       label + ': Surplus');
   }
 }

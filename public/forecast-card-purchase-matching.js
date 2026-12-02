@@ -753,7 +753,15 @@
             let amount = effective.get(pair), toMinimum = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
+            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, and only a debit
+            // from the Bills account releases the Bills row. A payment any other household account funded (the
+            // reserve, the weekly account) never meets a minimum assigned to Bills: it stays out of `covered`.
+            // A noted one still counts toward the card's own minimum in the card section, so it is tracked apart
+            // (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
+            const reserveFunded = householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID;
+            let reserveTaken = 0;
             for (const minimum of minimums) {
+              if (reserveFunded && !confirmedNote) continue;
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
               if (minimum.carriedFrom && !confirmedNote) continue;
@@ -761,6 +769,12 @@
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
                 && (pair.cash?.tx?.date || pair.date || pair.card.tx.date) <= minimum.reflectedThrough) continue;
+              if (reserveFunded) {
+                const reserveTake = Math.min(amount - reserveTaken, minimum.cents - minimum.covered - (minimum.reserveCovered || 0));
+                if (reserveTake <= 0) continue;
+                minimum.reserveCovered = (minimum.reserveCovered || 0) + reserveTake; reserveTaken += reserveTake;
+                continue;
+              }
               const take = Math.min(amount - toMinimum, minimum.cents - minimum.covered);
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
@@ -821,7 +835,8 @@
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
           if (issuerRows?.length && minimums.some(minimum => minimum.reflectedThrough)) {
             issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
-              cutoff: minimum.reflectedThrough || null, remaining: minimum.cents - minimum.covered
+              cutoff: minimum.reflectedThrough || null,
+              remaining: Math.max(0, minimum.cents - minimum.covered - (minimum.reserveCovered || 0))
             })));
           }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);

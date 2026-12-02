@@ -38,6 +38,8 @@ const STUB = globalThis.StackBlocks = { register: (n, f) => { registered[n] = f;
   budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, billName: shell.billName };
 delete require.cache[require.resolve(file)];
 const mod = require(file);
+assert.deepStrictEqual(registered, {}, 'Node import does not register a browser renderer');
+require('vm').runInNewContext(fs.readFileSync(file, 'utf8'), { window: { StackBlocks: STUB } });
 assert.strictEqual(typeof registered.cards, 'function', 'registers as cards');
 const { buildCardsHTML } = mod;
 

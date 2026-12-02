@@ -51,13 +51,14 @@ const close = rows => {
   assert.equal(bills.household.remaining, 70);
   assert.equal(bills.amount, 325);
 }
-// Paid from Savings: Bills cash is untouched (500) and no Bills cash is due
-// for the minimum: 500 - 0 - 70 = 430.
+// Paid from Savings: Bills cash is untouched (500) and the Savings payment never
+// meets the Bills minimum (#1916, Grok Bot, rule 17: only the debit's own account
+// shows who paid), so the 25 stays due from Bills: 500 - 25 - 70 = 405.
 {
   const { bills } = close([purchase, ...pay('savings', 105)]);
   assert.equal(bills.observedCash, 500);
-  assert.equal(bills.remainingBills, 0);
-  assert.equal(bills.amount, 430);
+  assert.equal(bills.remainingBills, 25);
+  assert.equal(bills.amount, 405);
 }
 // Conservation: across every payment size the money leaves Bills exactly once,
 // so the close equals the no-payment close (Bills-funded cases).

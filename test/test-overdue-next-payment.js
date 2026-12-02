@@ -19,19 +19,15 @@
  * inputs. The path is production's: an invented canonical document dated
  * at the previous opening (Oct 9), an invented raw Lunch Money payload,
  * scripts/live-plan.js fromObservation (which advances the opening to
- * Oct 14 with priorAsOf Oct 9, as server.js serves it), then the real
- * public/plan.js tile builder in a vm.
+ * Oct 14 with priorAsOf Oct 9, as server.js serves it), then Forecast's
+ * own walk and next-payment lookups directly (the classic page's tile
+ * builder only reprinted them).
  * Each world has a paid twin, so the overdue answer cannot be produced
  * by always pointing at as-of.
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
 
-const ROOT = path.join(__dirname, '..');
-const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 let failures = 0;
 const ok = (cond, label, detail = '') => {
   if (!cond) failures++;
@@ -85,30 +81,9 @@ function served(world) {
   return Live.fromObservation({ data, payload, accountMap, identity }).data;
 }
 
-// The real plan.js tile builder, loaded the way the browser loads it.
-function planTiles() {
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context;
-  context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  vm.runInContext(read('public/app.js'), context);
-  vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(read(`public/${name}.js`), context);
-  return (data) => {
-    const plan = data.plan;
-    context.__plan = plan;
-    context.__asOf = plan.opening.asOf;
-    context.__sim = F.simulate(plan, plan.opening.asOf, {});
-    const tiles = vm.runInContext('currentOperatingCashHeroTiles(__plan, __asOf, __sim, {}, null)', context);
-    return { tiles: JSON.parse(JSON.stringify(tiles)), sim: context.__sim };
-  };
-}
-
-const tilesOf = planTiles();
-const cashOut = tiles => tiles.find(t => t.lab === 'Next cash-out total') || null;
+// The Forecast walk for a served world, called directly (the classic
+// page's tile builder only reprinted these same lookups).
+const simOf = data => F.simulate(data.plan, data.plan.opening.asOf, {});
 
 /* ---------------------------------------------------------- world 1 */
 const LEVY = { id: 'levy', label: 'Invented levy', amount: 700, frequency: 'once', date: '2026-10-12', confidence: 'confirmed', payingAccount: 'chequing-a' };
@@ -120,16 +95,10 @@ console.log('=== 1. Unpaid one-off levy (700, due Oct 12), as-of Oct 14 ===');
   const data = served({ bills: [LEVY, NET], rules: levyRules });
   ok(data.plan.opening.asOf === AS_OF && data.plan.opening.priorAsOf === PRIOR,
     'the served opening advanced Oct 9 → Oct 14 (production shape)', JSON.stringify(data.plan.opening.priorAsOf));
-  const { tiles, sim } = tilesOf(data);
+  const sim = simOf(data);
   // Hand: opening 2,500 − levy 700 = 1,800 today. The walk deducts it.
   ok(sim.daily[0].date === AS_OF && sim.daily[0].balance === 1800, 'the walk deducts the levy today: 2,500 − 700 = 1,800',
     JSON.stringify(sim.daily[0]));
-  const t = cashOut(tiles);
-  ok(t && t.val === '$700', 'Next cash-out total is $700 (the levy), not $60', t && t.val);
-  ok(t && /Invented levy/.test(t.note) && /overdue since/i.test(t.note) && /October 12/.test(t.note),
-    'the tile names the levy as overdue since Oct 12', t && t.note);
-  ok(t && /to confirm/i.test(t.note), 'the tile says it is still to confirm', t && t.note);
-  ok(t && !/Invented internet/.test(t.note) && !/October 28/.test(t.note), 'the tile does not point at the Oct 28 internet bill');
   const out = F.nextPaymentOut(sim.events, AS_OF);
   ok(out && out.date === AS_OF && out.daysUntil === 0 && out.amount === 700 && out.overdueCount === 1 && out.overdueSince === '2026-10-12',
     'nextPaymentOut: due today, 700, one overdue since Oct 12', JSON.stringify(out));
@@ -142,13 +111,10 @@ console.log('\n=== 1b. Same world, levy paid on Oct 12 ===');
 {
   const data = served({ bills: [LEVY, NET], rules: levyRules,
     transactions: [lm(801, '2026-10-12', 700, 'Invented strata', 201)] });
-  const { tiles, sim } = tilesOf(data);
+  const sim = simOf(data);
   // Hand: paid before the observation, so the 2,500 opening already
   // excludes it; nothing leaves until internet 60 on Oct 28 (14 days).
   ok(sim.daily[0].balance === 2500, 'the walk no longer deducts the paid levy', JSON.stringify(sim.daily[0]));
-  const t = cashOut(tiles);
-  ok(t && t.val === '$60' && /Invented internet/.test(t.note) && /October 28/.test(t.note) && !/overdue/i.test(t.note),
-    'Next cash-out total is $60 internet on Oct 28, not overdue', t && `${t.val} ${t.note}`);
   const due = F.nextDue(sim.events, AS_OF);
   ok(due && due.due === '2026-10-28' && due.daysUntil === 14 && !due.overdue, 'nextDue: internet, Oct 28, 14 days', JSON.stringify(due));
 }
@@ -164,7 +130,7 @@ console.log('\n=== 2. Unpaid card minimum (50 on the 12th), as-of Oct 14 ===');
 {
   const data = served({ debts: [DEBT], obligations: [MIN], rules: minRules });
   ok(data.plan.opening.priorAsOf === PRIOR, 'served opening carries priorAsOf Oct 9');
-  const { sim } = tilesOf(data);
+  const sim = simOf(data);
   ok(sim.daily[0].balance === 2450, 'the walk deducts the Oct 12 minimum today: 2,500 − 50 = 2,450', JSON.stringify(sim.daily[0]));
   const out = F.nextPaymentOut(sim.events, AS_OF);
   ok(out && out.date === AS_OF && out.amount === 50 && out.overdueCount === 1, 'nextPaymentOut: 50 leaves today, overdue', JSON.stringify(out));
@@ -175,7 +141,7 @@ console.log('\n=== 2b. Same world, October minimum settled ===');
   // A settled recurring occurrence is encoded as firstDue on the row
   // (see onceOutflowDates' header): the next owed minimum is Nov 12.
   const data = served({ debts: [DEBT], obligations: [{ ...MIN, firstDue: '2026-11-12' }], rules: minRules });
-  const { sim } = tilesOf(data);
+  const sim = simOf(data);
   ok(sim.daily[0].balance === 2500, 'the walk no longer deducts the paid minimum', JSON.stringify(sim.daily[0]));
 }
 

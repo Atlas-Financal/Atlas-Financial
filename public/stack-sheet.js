@@ -161,11 +161,16 @@
     const spentClass = spent.trim(), plannedClass = planned.trim();
     // Spent and planned each carry their own treatment, side by side (never nested, so neither inherits the other's).
     // The headline carries Spent and the budget; the list below carries one row, Left (Over when over budget).
+    const groupNotices = !v?.capturedClose && Array.isArray(item.groupsToConfirm)
+      ? item.groupsToConfirm.map(group => row('Transaction group · ' + date(group.date), 'To confirm')).join('')
+      : '';
     return head('Budget', item.label || '')
-      + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${esc(money(item.spent))}</span>`
+      + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${groupNotices && !num(item.spent) ? '—' : esc(money(item.spent))}</span>`
       + `${num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       + '<dl>' + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
-      + budgetTransactionsHtml(item, v) + budgetAlsoCountedHtml(item, v);
+      + budgetTransactionsHtml(item, v)
+      + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '')
+      + budgetAlsoCountedHtml(item, v);
   }
 
   // Purchases the ledger files under this category that Forecast counts toward a person's allowance instead (an owner
