@@ -193,6 +193,9 @@
   const cardCell = (view, amount, source, trust) => isAmount(amount)
     ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(money(amount))}</span>`
     : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
+  // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
+  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
+    && target.reasons.includes('new-charges-unavailable');
 
   // Each figure can be known independently, read directly from the Credit stack's published values.
   const CREDIT_CAPTION = 'Paid back / Target';
@@ -210,7 +213,9 @@
       let figure;
       if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
-        const cell = field => cardCell(view, line[field]?.amount, `${path}.${field}.amount`, `${path}.${field}.trust`);
+        const cell = field => cardCell(view,
+          field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
+          `${path}.${field}.amount`, `${path}.${field}.trust`);
         const minimum = isAmount(line.minimum?.amount) ? `<span>Minimum ${cell('minimum')}${minimumCheck(view, line)}</span>` : '';
         const remainderPath = `stackSummary.creditBreakdown.rows.${i}`;
         const left = i < breakdownRows.length

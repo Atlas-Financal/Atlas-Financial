@@ -165,8 +165,34 @@ async function run() {
   const tv3 = readWaterfallDropdown(wf3).get('travelvisa');
   ok(tv3 && /Left \$0/.test(tv3.text), 'overpaid over-limit card shows plain "Left $0"');
 
-  // 4. Mutation checks: each must fail a check above.
-  console.log('4. Mutation checks');
+  // 4. Card with no minimum, unavailable new charges, and a named $20 posted payment:
+  // both the Credit stack and Credit dropdown display "—" for Target, never "$0".
+  console.log('4. Unknown zero target (no minimum, new-charges-unavailable, $20 paid) shows "—" in both Credit stack and dropdown');
+  const unknownTargetWorld = agg.world([
+    ['bills', 20, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa' }],
+  ], {
+    edit: y => { y.data.plan.obligations = []; },
+  });
+  const unknownTargetData = Live.fromObservation(unknownTargetWorld).data;
+  unknownTargetData.liveOverlay.currentPeriodActuals.syncEvidence.find(r => r.id === 'travelvisa').syncEvidence = 'failed';
+  const page4 = await loadStackPage({ data: unknownTargetData });
+  assert.equal(page4.status(), 'rendered');
+  const ctx4 = page4.context();
+  const tvLine4 = ctx4.recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  ok(tvLine4 && tvLine4.paidBack.amount === 20 && tvLine4.target.amount === 0
+    && Array.isArray(tvLine4.target.reasons) && tvLine4.target.reasons.includes('new-charges-unavailable'),
+    'Forecast publishes $20 paidBack and $0 target with new-charges-unavailable');
+  const creditHtml4 = page4.blockHtml('credit');
+  const tvStackRow4 = (/data-stack-sheet="card:travelvisa"[\s\S]*?<\/button>/.exec(creditHtml4) || [])[0] || '';
+  ok(/\+\$20 \/ —/.test(text(tvStackRow4)) && !/\/ \$0\b/.test(text(tvStackRow4)),
+    'Credit stack displays "—", not "$0", for Target when new-charges-unavailable');
+  const wf4 = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
+  const tvDrop4 = readWaterfallDropdown(wf4).get('travelvisa');
+  ok(tvDrop4 && /\$20 \/ —/.test(tvDrop4.text) && !/\/ \$0\b/.test(tvDrop4.text) && tvDrop4.target === null,
+    'Credit dropdown displays "$20 / —", not "$20 / $0", matching Credit stack');
+
+  // 5. Mutation checks: each must fail a check above.
+  console.log('5. Mutation checks');
   const cpSrc = readPublic('forecast-card-period.js');
 
   // Mutant A: restore paidLines including zero-target business card payments.
@@ -210,6 +236,18 @@ async function run() {
   vm.runInContext(mutantCSrc, page2.sandbox);
   const mutantCWf = page2.sandbox.StackWaterfall.html(ctx2, { creditOpen: true });
   ok(/≥/.test(mutantCWf), 'MUTANT C caught: restoring ≥ mark is detected');
+
+  // Mutant D: remove isUnknownZero guard in stack-waterfall.js.
+  const mutantDSrc = wfSrc.replace(
+    "field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount",
+    'line[field]?.amount'
+  );
+  assert.notEqual(mutantDSrc, wfSrc, 'mutant D modifies stack-waterfall.js');
+  vm.runInContext(mutantDSrc, page4.sandbox);
+  const mutantDWf = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
+  const mutantDTv = readWaterfallDropdown(mutantDWf).get('travelvisa');
+  ok(mutantDTv && /\$20 \/ \$0\b/.test(mutantDTv.text),
+    'MUTANT D caught: removing isUnknownZero guard prints "$20 / $0" instead of "$20 / —"');
 
   console.log(`\nPASS Credit dropdown matches Credit stack (${checks})`);
 }
