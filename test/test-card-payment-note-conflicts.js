@@ -2,7 +2,7 @@
 /* BACKLOG obs 4 (a) and (b) (#1298 review; lead ruling, ATLAS LEAD 11, 2026-11-19): the "card payment: <card>" note is
  * the bank-side identity (operating contract). Neither conflict resolves silently, and both resolve the cautious way.
  *   (a) A payment-like card credit never pairs with a debit whose note names a different card. The near debit is
- *       contradicting evidence, so the credit withholds, as any other contradicting near leg already does.
+ *       contradictory unless its note independently establishes a posted payment on the other card.
  *   (b) A debit whose payee identity names one manual card (payDown) while its note names another pays no card. It
  *       is held To confirm once by the held reader, with reason 'card-payment-destination-conflict'; its minimum stays
  *       to confirm; and the card drawer names the conflict where the held list does not list it (Savings).
@@ -71,6 +71,14 @@ console.log('(a) a payment-like card credit and a debit noted for another card p
     'noted for the cash back card: no pair; the credit\'s contradicting near leg withholds coverage', JSON.stringify(other.issues));
   ok(other.available === null && JSON.stringify(other.minimum) === '[[0,"to-confirm"]]',
     'available now is withheld (never above 325) and the minimum is not paid by it');
+  const otherReceipt = ['card2', -105, null, 'credit'];
+  const mapped = serve([td('card payment: Travel Visa'), otherReceipt], { twoCards: true });
+  assert.equal(mapped.coverage.status, 'ready', 'a proved payment survives the other card receipt');
+  assert.deepEqual(mapped.minimum, [[25, 'covered-by-payment']], 'the posted note settles the named card');
+  assert.deepEqual(mapped.coverage.toConfirm.map(row => [row.basis, row.amount]),
+    [['card-payment-source-unconfirmed', 105]], 'the other card receipt still needs its own source');
+  const mixed = serve([td('card payment: Travel Visa'), td('card payment: TD Cash Back Visa'), otherReceipt], { twoCards: true });
+  assert.ok(mixed.issues.includes('coverage-payment-source-unconfirmed'), 'the unmapped near debit still withholds');
 }
 
 console.log('(b) a payee destination its note contradicts pays no card and is held To confirm once');
