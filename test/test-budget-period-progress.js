@@ -382,7 +382,7 @@ const context=vm.createContext({Forecast:F,console,setTimeout,clearTimeout,addEv
 context.window=context;context.matchMedia=()=>({matches:false,addEventListener(){}});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8'),context);
 vm.runInContext('App.boot=()=>{};',context);
-for(const script of ['bill-detail','savings-inventory','budget-surface','plan'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/'+script+'.js'),'utf8'),context);
+for(const script of ['bill-detail','savings-inventory','budget-surface','plan', 'stack-boot'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/'+script+'.js'),'utf8'),context);
 context.progressPeriod=current;context.progressCtx={asOf,advice,plan:served.plan};
 const primary=vm.runInContext('calendarWaterfallHtml(progressPeriod,null,null,progressCtx.plan,true)',context);
 assert.match(primary,/data-budget-ratio="income"[\s\S]*?2,600\.00[\s\S]*?4,050\.00/);

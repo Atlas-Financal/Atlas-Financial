@@ -29,7 +29,7 @@ function page(planSource) {
   vm.runInContext(planSource, context);
   return (expr, vars) => { Object.assign(context, vars); return vm.runInContext(expr, context); };
 }
-const planSource = fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8');
+const planSource = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'));
 const call = page(planSource);
 
 let checks = 0;

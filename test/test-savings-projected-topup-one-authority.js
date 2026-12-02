@@ -168,7 +168,7 @@ const ctx = vm.createContext({ Forecast: SHIPPED, console, setTimeout, clearTime
   document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
   localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
+for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }

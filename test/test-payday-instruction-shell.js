@@ -152,7 +152,7 @@ check('A5: incumbent allocation/reconciliation identity is intact', () => {
 // ---------------------------------------------------------------- Part B ---
 // Page reprint behaviour. Deterministic fixture figures (not live numbers).
 
-const planSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'));
+const planSource = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8')));
 const context = vm.createContext({ escapeHtml: require('./app-escape-html'),
   Forecast: require('../public/forecast.js'), // the PA-5 verdict is Forecast's (finish-line audit finding 12)
   fmtDate: value => value,
