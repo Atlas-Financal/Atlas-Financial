@@ -73,7 +73,10 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: '02bafe2d1428a0f591e04ec9fa3da300e93a3b79ba1a5f371c4dbf3729fb7869',
+    // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
+    // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
+    // digest exactly; lookback views and the data publication are unchanged.
+    forecast: '3637482240bdd1e334ec5c9763f977fc31c13ca1db9852e44661842560609ec4',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -98,7 +101,10 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: 'b49c21085bfc0d587cedd7e76a1e1a5c011898854c872df04552ff2082ebeb99',
+    // Re-pinned for #1980: under an unmatched card purchase the active and future views publish stackSummary.surplus as
+    // unavailable (amount null, trust unavailable, a reason; terms kept). Restoring those three fields reproduces the previous
+    // digest exactly; lookback views and the data publication are unchanged.
+    forecast: '54fff86619f8c3a277ba73cc3000a63da0945beaac3bf9bb2e7465778bc82450',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

@@ -197,4 +197,23 @@ eq(budgetAfter.categories.map(c => [c.id, c.planned]),
   budgetBefore.categories.map(c => [c.id, c.planned]),
   'budget targets are not rewritten');
 
+// Both balances are readable. Only the split of the October payment is unknown.
+for (const [id, secured] of [['heloc', true], ['card', false]]) {
+  const debt = { id, secured, balance: 500, pending: 0, rate: 0, interestByEvent: true,
+    principalShare: 0.5, principalShareSchedule: [] };
+  const p = plan({ obligations: [{ id: 'installment', label: 'Invented installment', debtId: id, effect: 'payment',
+    frequency: 'once', date: '2026-10-02', amount: 25 }] });
+  const months = F.baselineTrajectory(p, [debt], ANCHOR, {
+    periods: { periods: { ytd: { months: 1, spending: [] } } },
+  }).months;
+  const before = months.find(m => m.month === '2026-09').debt;
+  const after = months.find(m => m.month === '2026-10').debt;
+  eq([before.debts[0].balance, before.debts[0].paid, before.debts[0].interest],
+    [500, 0, 0], 'the close before the payment keeps its known balance and zeros');
+  eq([after.consumer, after.secured, after.heloc], secured ? [0, null, null] : [null, 0, 0],
+    'only the affected month-end totals are unknown');
+  eq([after.debts[0].balance, after.debts[0].paid, after.debts[0].interest, after.interestToDate],
+    [null, null, null, null], 'the unreadable split withholds the affected row and total interest');
+}
+
 console.log('Road Ahead month close: ' + checks + ' assertions passed.');

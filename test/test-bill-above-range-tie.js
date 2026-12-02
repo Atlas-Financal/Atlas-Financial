@@ -185,7 +185,9 @@ console.log('3. Outside the boundary: unchanged from main (the debit stays in Ot
     ['a note naming another bill\'s item', [pay(96.40, { notes: 'bill paid: Invented other item' })]],
   ]) {
     const r = run(txs, opts);
-    ok(r.linked === 0 && r.status !== 'PAID' && r.other === 9640 && r.surplus === twice(9640),
+    ok(r.linked === 0 && r.status !== 'PAID' && r.other === 9640
+      // #1980: the card world holds the operating answer, so no surplus is published beside it.
+      && r.surplus === (opts && opts.card ? null : twice(9640)),
       `${label}: not linked, 96.40 stays in Other, glaze still due (as on main)`, show(r));
   }
   const transfer = run([pay(96.40, { notes: NOTE, category: 'Transfer' })]);
