@@ -91,10 +91,10 @@ console.log('1. Pay periods use the Lunch Money period containing their start (C
   }
   ok(near(row(oct9, 'pets').planned, 120), 'Oct 9 (first payday of October): pets holds the full 120');
   ok(near(row(oct23, 'pets').planned, 0), 'Oct 23: pets holds nothing (not the first payday of the month)');
-  ok(near(row(oct9, 'restaurants').planned, 200) && !row(oct9, 'restaurants').trust,
-    'restaurants (not resolved) keeps its plan 200, untagged as before');
-  ok(near(row(oct9, 'dale-guilt-free').planned, 150) && !row(oct9, 'dale-guilt-free').trust,
-    'dale-guilt-free (no budget ever set) keeps its plan 150, untagged as before (C4)');
+  for (const id of ['restaurants', 'dale-guilt-free']) {
+    const withheld = row(oct9, id);
+    ok(withheld.planned === null && withheld.hold === null, 'Missing ledger target withholds the row target and hold');
+  }
 }
 
 console.log('2. A month with no budget set carries the last one forward, estimated with a reason (Q2)');
@@ -144,11 +144,9 @@ console.log('5. Nothing to apply leaves the plan exactly as it was');
   ok(F.withLunchMoneyBudgets(base, { ...BLOCK, quantity: 2 }, '2026-10-09') === base,
     'two-month Lunch Money periods do not convert: the same plan');
   const onlyUnresolved = { ...BLOCK, byRow: { restaurants: BLOCK.byRow.restaurants, 'dale-guilt-free': BLOCK.byRow['dale-guilt-free'] } };
-  ok(F.withLunchMoneyBudgets(base, onlyUnresolved, '2026-10-09') === base,
-    'only unresolved or never-set rows: the same plan');
-  const a = JSON.stringify(periods(base, '2026-10-09'));
-  const b = JSON.stringify(periods(F.withLunchMoneyBudgets(base, onlyUnresolved, '2026-10-09'), '2026-10-09'));
-  ok(a === b, 'and so every published period is identical');
+  const unresolved = F.withLunchMoneyBudgets(base, onlyUnresolved, '2026-10-09');
+  ok(row(periods(unresolved, '2026-10-09')[0], 'restaurants').planned === null,
+    'An entirely unresolved read still withholds the mapped target');
 }
 
 console.log('6. An invalid plan target is not replaced by a Lunch Money budget');
@@ -257,6 +255,15 @@ console.log('9. A carried budget with a possible-duplicate Spent keeps both esti
     && eating.estimateReason === 'lunch-money-budget-carried-forward',
     'the plan stays estimated (never calculated), Spent is estimated, and the carry-forward reason is kept',
     JSON.stringify(eating && { trust: eating.trust, plannedTrust: eating.plannedTrust, spentTrust: eating.spentTrust, reason: eating.estimateReason }));
+  const missingPlan = F.withLunchMoneyBudgets(data.plan, { ...BLOCK, byRow: {
+    restaurants: { status: 'unavailable', reason: 'group-id-missing' },
+  } }, data.meta.asOf);
+  const missingPeriod = F.recommend(missingPlan, data.meta.asOf, { currentPeriodActuals: packet,
+    debts: data.debts }).payPeriodViews.find(p => p.role === 'active');
+  const missing = row(missingPeriod, 'restaurants');
+  ok(missing.spent === 13 && missing.planned === null && missing.remaining === null
+    && missingPeriod.budgetProgress.household.planned.amount === null,
+    'The Stack keeps observed spending and withholds the missing target and dependent total');
   // Without the carry, the incumbent possible-duplicate tag is unchanged.
   const plainView = F.recommend(data.plan, data.meta.asOf, { currentPeriodActuals: packet, debts: data.debts }).defaultView;
   const plain = row((plainView.calendarPeriods || []).find(p => p.id === 'this-pay-period'), 'restaurants');
@@ -282,7 +289,7 @@ console.log('10. The monthly Budget view tags a carried budget estimated too');
   const oct = cat(F.budgetBreakdown(plan, periodsOn('2026-10-15'), {}), 'groceries');
   ok(oct && near(oct.target, 1950) && oct.targetTrust === undefined, 'October: groceries reads its own 1950, untagged');
   const r = cat(nov, 'restaurants');
-  ok(r && r.targetTrust === undefined, 'an unresolved row keeps its plan target untagged');
+  ok(r && r.target === null, 'the monthly view also withholds an unresolved target');
 }
 
 console.log('11. A dated bill is netted from a monthly Lunch Money target exactly as from a plan target (lead blocker 1)');

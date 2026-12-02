@@ -185,4 +185,33 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
   return page;
 }
 
-module.exports = { loadBudgetPage, loadStackPage, liveBudgetComposerSource, LIVE_COMPOSER, STACK_SCRIPTS };
+// Full Classic render for suites that still check its figures, dates and evidence notes.
+function createClassicBudgetPage() {
+  const document = recordingDocument();
+  const context = vm.createContext({
+    document, console, setTimeout, clearTimeout, URLSearchParams,
+    location: { pathname: '/', search: '?view=classic', hash: '' },
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+  });
+  context.window = context;
+  for (const file of STACK_SCRIPTS) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', file), 'utf8'), context, { filename: file });
+    if (file === 'app.js') vm.runInContext('App.boot = () => {};', context);
+  }
+  // Drive renderPlan with the supplied fixture instead of the network boot.
+  vm.runInContext(`forecastChart = renderCalendar = () => {};
+    Object.defineProperty(App, 'data', { get: () => globalThis.served });`, context);
+  return {
+    context,
+    render(served) {
+      context.served = served;
+      vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts }); renderPlan(served, null, null);', context);
+      return document.getElementById('operating-surface-body').innerHTML;
+    },
+  };
+}
+
+const stripMarkup = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+
+module.exports = { loadBudgetPage, createClassicBudgetPage, stripMarkup, loadStackPage, liveBudgetComposerSource, LIVE_COMPOSER, STACK_SCRIPTS };

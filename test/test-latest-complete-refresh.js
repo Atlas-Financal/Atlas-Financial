@@ -1,9 +1,8 @@
 'use strict';
 // Invented provider/household inputs only. Node proof never requires Playwright.
+const { createClassicBudgetPage, stripMarkup } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 const vm = require('node:vm');
 const Fixture = require('./fixtures/budget-surface-data');
 const Memory = require('../scripts/server-observation-memory');
@@ -84,13 +83,7 @@ const unsafeAttempt = Live.withLatestCompleteRefresh({ data: complete, checkedAt
 });
 eq(JSON.stringify(unsafeAttempt.liveOverlay.retainedRefresh).includes('SYNTHETIC-SECRET'), false,
   'attempt projection excludes unknown reason, source and arbitrary private fields');
-// Reuse the existing active Budget VM harness, not a replacement renderer.
-const rendererFile = path.join(__dirname, 'test-atlas-077-malformed-amounts.js');
-const source = fs.readFileSync(rendererFile, 'utf8').split('const budgetPage = createBudgetPage();')[0];
-const renderer = new Module(rendererFile, module); renderer.filename = rendererFile;
-renderer.paths = Module._nodeModulePaths(__dirname);
-renderer._compile(source + '\nmodule.exports = { createBudgetPage, strip };', rendererFile);
-const page = renderer.exports.createBudgetPage();
+const page = createClassicBudgetPage();
 const oldSyncPayload = Fixture.payload();
 oldSyncPayload.accounts[0].plaid_last_successful_update = '2025-08-18T18:30:00Z';
 oldSyncPayload.accounts[0].last_fetch = '2026-08-20T18:00:00Z';
@@ -98,7 +91,7 @@ const oldSynced = Live.fromObservation({ data: Fixture.canonical(), payload: old
   accountMap: Fixture.map, identity: Fixture.identity }).data;
 eq(oldSynced.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', 'arbitrarily old sync never blanks complete row coverage');
 yes(Memory.completeTransactionCohort(oldSynced), 'age-neutral whole cohort remains retainable');
-const oldSyncHtml = page.render(oldSynced), oldSyncText = renderer.exports.strip(oldSyncHtml);
+const oldSyncHtml = page.render(oldSynced), oldSyncText = stripMarkup(oldSyncHtml);
 yes(oldSyncHtml.includes('data-account-last-updated') && oldSyncText.includes('Last updated Aug 18, 2025'), 'real Budget footer shows the original successful-sync date and year');
 yes(oldSyncText.includes('11:30 a.m.') && /PDT|GMT-7|UTC-7/.test(oldSyncText), 'footer formats the successful instant in the household timezone');
 yes(!oldSyncHtml.includes('data-account-sync-caution') && !oldSyncHtml.includes('data-budget-spent-incomplete'), 'sync age creates no caution or Incomplete tag');
@@ -130,10 +123,10 @@ yes(page.render(oldSyncedDated).includes('Last updated Aug 18, 2025'), 'retained
     yes(footer.test(footerOnly) && !note.test(footerOnly), label + ': with Last updated known, that small line alone dates the view');
     yes(note.test(noteOnly) && !footer.test(noteOnly), label + ': without it, the dated-plan note keeps a freshness line');
     eq(footerOnly.replace(footer, ''), noteOnly.replace(note, ''), label + ': only the footer / note differs; every other byte is unchanged');
-    yes(renderer.exports.strip(footerOnly).includes('Balance at this refresh'), label + ': the dated balance heading stays');
+    yes(stripMarkup(footerOnly).includes('Balance at this refresh'), label + ': the dated balance heading stays');
   }
 }
-const html = page.render(dated), text = renderer.exports.strip(html);
+const html = page.render(dated), text = stripMarkup(html);
 // Dale, 2026-11-18: the retained state is a muted page; OD-025 (2026-11-19):
 // no banner, the small freshness line dates it.
 yes(!html.includes('data-budget-retained-banner') && html.includes('data-budget-retained-picture'),
@@ -563,7 +556,7 @@ async function controllerProof() {
       eq(reload.data.liveOverlay.retainedRefresh.attempt, forced.data.liveOverlay.retainedRefresh.attempt, 'reload keeps true attempt receipt');
       const activeHtml = page.render(reload.data);
       yes(activeHtml.includes('data-budget-retained-picture') && !activeHtml.includes('data-budget-retained-banner')
-        && renderer.exports.strip(activeHtml).includes('Aug 20, 2026'), 'served packet reaches actual Budget dated renderer (muted retained picture, no banner)');
+        && stripMarkup(activeHtml).includes('Aug 20, 2026'), 'served packet reaches actual Budget dated renderer (muted retained picture, no banner)');
       eq(F.scheduledAmountState(reload.data.plan, Fixture.AS_OF, '2026-11-18').status,
         F.scheduledAmountState(first.data.plan, Fixture.AS_OF, '2026-11-18').status, 'served fallback does not strengthen Unknown gate');
       yes(!JSON.stringify(reload.data).includes('SYNTHETIC-CREDENTIAL-CANARY'), 'served data excludes provider credential');
