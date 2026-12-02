@@ -11,6 +11,8 @@
  *
  *   node test/test-lunchmoney-recurring-refusals.js
  */
+const fs = require('fs');
+const path = require('path');
 const { isDeepStrictEqual } = require('node:util');
 const H = require('./acceptance/harness.js');
 const Live = require('../scripts/live-plan');
@@ -227,6 +229,17 @@ console.log('10. An entry without a closed code is left out; the rest of the blo
   ok(same(block.refused, [{ billId: 'band', obligationId: null, reasonCode: 'cadence-unmapped' }]),
     'only the entry with a closed code is served', JSON.stringify(block.refused));
   ok(!JSON.stringify(block).includes('PLANTED'), 'nothing from the dropped entry is served');
+}
+
+console.log('11. The figures snapshot generator never reads the served refusal block');
+{
+  // Boundary gate, not a page guard: scripts/figures-snapshot.js builds a
+  // git-bound artifact, so it must never read the served refusal block.
+  // (The matching page source-text guards for plan.js, app.js and
+  // budget-surface.js were dropped with the classic-page repoint.)
+  const text = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'figures-snapshot.js'), 'utf8');
+  ok(!/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/.test(text),
+    'scripts/figures-snapshot.js never reads the refusals');
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }
