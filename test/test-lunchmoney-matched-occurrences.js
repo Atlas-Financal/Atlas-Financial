@@ -121,9 +121,9 @@ console.log('1. Early: LM matched an Oct 12 payment to Nov 1, so Nov 1 is paid i
     'Nov 1 is not still due, in Oct 23-Nov 5', s.at('2026-11-01') && [s.at('2026-11-01').status, s.at('2026-11-01').period].join(' '));
   ok(s.row(p[2]) && s.row(p[2]).representedBill === true, 'the Oct 12 payment is the bill, not spending');
   pairsAre(s, { '2026-09-01': '2026-09-01', '2026-10-01': '2026-10-01', '2026-10-12': '2026-11-01' }, 'early');
-  // Control: no LM read, the incumbent 7-day rule leaves Nov 1 still due.
+  // Control: no LM read, the incumbent 7-day rule leaves the fallback occurrence unconfirmed.
   const control = serve({ payments: [pay('2026-09-01'), pay('2026-10-01'), pay('2026-10-12')] });
-  ok(due(control.at('2026-11-01')) && !control.paidOn.has('2026-11-01'), 'control: no read, Nov 1 still due',
+  ok(control.at('2026-11-01')?.status === 'to confirm' && !control.paidOn.has('2026-11-01'), 'control: no read, Nov 1 to confirm',
     control.at('2026-11-01') && control.at('2026-11-01').status);
   // Control: the same read on a rule that does not opt in changes nothing.
   const off = serve({ payments: p.map(tx => ({ ...tx })), optIn: false,
@@ -178,13 +178,13 @@ console.log('6. Any inconsistency leaves today\'s behaviour (the incumbent 7-day
     ['one found for two matched dates', ps => lmRead({ expected: ['2026-11-01', '2026-12-01'], found: [ps[2]] })],
     ['a missing date LM did not expect', ps => lmRead({ expected, missing: ['2026-12-01'], found: ps })],
     ['a found payment not in this observation', ps => lmRead({ expected, found: [ps[0], ps[1], { date: '2026-10-12', txId: 1 }] })],
-    ['the item is not reviewed', ps => lmRead({ expected, found: ps, status: 'suggested' })],
-    ['a matched date that is no scheduled occurrence', ps => lmRead({ expected: ['2026-09-01', '2026-10-01', '2026-11-03'], found: ps })],
+    ['the item is not reviewed', ps => lmRead({ expected, found: ps, status: 'suggested' }), 'to confirm'],
+    ['a matched date that is no scheduled occurrence', ps => lmRead({ expected: ['2026-09-01', '2026-10-01', '2026-11-03'], found: ps }), 'to confirm'],
   ];
-  for (const [label, read] of cases) {
+  for (const [label, read, expectedStatus = 'still due'] of cases) {
     const ps = p();
     const s = serve({ payments: ps, lm: read(ps) });
-    ok(!s.paidOn.has('2026-11-01') && due(s.at('2026-11-01')), label + ': Nov 1 still due', JSON.stringify([...s.paidOn]));
+    ok(!s.paidOn.has('2026-11-01') && s.at('2026-11-01')?.status === expectedStatus, label + ': Nov 1 ' + expectedStatus, JSON.stringify([...s.paidOn]));
   }
   // A found payment on another account, or at ten times the amount, is not
   // accepted either.
