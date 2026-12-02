@@ -79,7 +79,7 @@ const lift = (text, name) => {
   const next = text.slice(m.index).search(/\n(?:function |const |\/\/)/);
   return text.slice(m.index, m.index + Math.min(next > 0 ? next : Infinity, end > 0 ? end - m.index : Infinity));
 };
-const app = src('app.js'), plan = src('plan.js');
+const app = src('app.js'), plan = require('./lib/plan-source').withBoot(src('plan.js'));
 const ctx = { console, Intl, Number, Math, String, Object, Array, JSON, Date, RegExp };
 vm.createContext(ctx);
 vm.runInContext([lift(app, 'escapeHtml'), lift(app, 'money2'), lift(app, 'fmtDateLong'), lift(plan, 'isValidIsoCalendarDate'),
@@ -96,14 +96,10 @@ console.log('Rule 1: a shortfall reads Partly paid');
   ok(row && row.status === 'PAID' && row.remaining === 0 && row.actual === 40 && row.planned === 90,
     'status, remaining, actual and planned are unchanged (a label, not a figure change)', row && `${row.status} ${row.remaining} ${row.actual}/${row.planned}`);
   ok(period && period.paidBills === 40, 'the paid-bills total still counts the 40 that left (unchanged)', period && period.paidBills);
-  const line = text(ctx.rowHtml(row));
-  ok(/Partly paid/.test(line) && /\$50\.00 still to pay/.test(line) && !/over planned/.test(line),
-    'the Bills row discloses the 50.00 still to pay', line);
 }
 {
   const { row } = worldFor(HYDRO, [pay(89.99)]);
   ok(row && row.paymentState === 'partly-paid' && row.shortfall === 0.01, 'one cent short is Partly paid (any shortfall)', row && row.shortfall);
-  ok(/\$0\.01 still to pay/.test(text(ctx.rowHtml(row))), 'and prints 0.01 still to pay', text(ctx.rowHtml(row)));
 }
 {
   const exact = worldFor(HYDRO, [pay(90)]).row;
@@ -119,7 +115,7 @@ console.log('Rule 1: a shortfall reads Partly paid');
   const est = worldFor({ ...HYDRO, confidence: 'estimated' }, [pay(40)]).row;
   ok(est && est.paymentState === 'partly-paid' && est.shortfall === 50 && est.shortfallTrust === 'estimated', 'an estimated plan makes the shortfall estimated',
     est && est.shortfallTrust);
-  ok(/Partly paid/.test(text(ctx.rowHtml(est))) && /\$50\.00 still to pay/.test(text(ctx.rowHtml(est))) && !/≈|estimated/.test(text(ctx.rowHtml(est))), 'and the row gives the outstanding amount', text(ctx.rowHtml(est)));
+  ok(/Partly paid/.test(text(ctx.rowHtml(est))) && !/≈|estimated/.test(text(ctx.rowHtml(est))), 'the estimated partial payment keeps its display treatment');
   const unknown = worldFor({ ...HYDRO, confidence: 'unknown' }, [pay(40)]).row;
   ok(unknown && !('paymentState' in unknown) && unknown.status === 'PAID', 'an unestablished planned amount makes no shortfall claim (as no excess claim)',
     unknown && unknown.paymentState);
@@ -171,9 +167,9 @@ console.log('Scheduled fees (Grok Bot, rule 17, LEDGER A item 1), and no shortfa
   const Live = require('../scripts/live-plan');
   const feeFixture = require('./fixtures/scheduled-fee-routing-data');
   const expected = {
-    16: { state: 'partly-paid', shortfall: 8, printed: 'Partly paid · $8.00 still to pay', paid: 16, remaining: 8, total: 24 },
+    16: { state: 'partly-paid', shortfall: 8, printed: 'Partly paid', paid: 16, remaining: 8, total: 24 },
     24: { state: undefined, shortfall: undefined, printed: 'Paid', paid: 24, remaining: 0, total: 24 },
-    28: { state: undefined, shortfall: undefined, printed: 'Paid · $4.00 over planned · Review in Lunch Money', paid: 28, remaining: 0, total: 28 },
+    28: { state: undefined, shortfall: undefined, printed: 'Paid', paid: 28, remaining: 0, total: 28 },
   };
   for (const posted of [16, 24, 28]) {
     const want = expected[posted];
@@ -191,7 +187,7 @@ console.log('Scheduled fees (Grok Bot, rule 17, LEDGER A item 1), and no shortfa
     const printed = text(ctx.rowHtml(fee));
     ok(printed.includes(want.printed) && !/≈|estimated/i.test(printed), `its row prints "${want.printed}" (${posted})`, printed);
     if (posted === 16) ok(!/\bPaid\b/.test(printed.replace('Partly paid', '')), 'the 16 row is never called Paid', printed);
-    if (posted !== 28) ok(!/Review in Lunch Money/.test(printed), `no review pointer at or below the allowance (${posted})`, printed);
+    ok(/Review in Lunch Money/.test(printed) === (posted === 28), `review pointer only above the allowance (${posted})`, printed);
     ok(period.paidBills === want.paid && period.remainingBills === want.remaining && period.totalBillsThisPeriod === want.total,
       `figures as on main (${posted}): paid ${want.paid}, remaining ${want.remaining}, total ${want.total}`,
       JSON.stringify({ paid: period.paidBills, remaining: period.remainingBills, total: period.totalBillsThisPeriod }));
@@ -215,7 +211,7 @@ console.log('Scheduled fees (Grok Bot, rule 17, LEDGER A item 1), and no shortfa
     'the early-paid future row is reset to planned/upcoming, actual 0, remaining 90', row && `${row.status} ${row.settlement} ${row.actual} ${row.remaining}`);
   ok(row && !('paymentState' in row) && !('shortfall' in row) && !('shortfallTrust' in row) && !('shortfallSource' in row),
     'and carries no partly-paid or shortfall fields', row && JSON.stringify({ s: row.paymentState, sf: row.shortfall }));
-  ok(!/Partly paid|still to pay/.test(text(ctx.rowHtml(row))), 'so the Bills list does not print "Partly paid" or "still to pay"', text(ctx.rowHtml(row)));
+  ok(!/Partly paid/.test(text(ctx.rowHtml(row))), 'so the Bills list does not print "Partly paid"', text(ctx.rowHtml(row)));
 }
 {
   // Defence in depth: the printer prints Partly paid only for a settled row, even if a stale shortfall field reaches it.

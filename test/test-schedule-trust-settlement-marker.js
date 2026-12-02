@@ -1,11 +1,7 @@
 'use strict';
 // An owner "schedule-trust-on-due" rule settles a bill on its due date at
-// the scheduled amount without seeing a bank transaction. Wherever such a
-// row prints PAID — the current period, completed-period history, the week
-// glance, the bill detail sheet and the captured closing (file and hosted
-// projection) — it carries a visible "trusted on due date (not seen)"
-// marker. A payment the observer actually saw never carries it, and the
-// rule's settling behaviour is unchanged.
+// the scheduled amount. Forecast and archived rows carry the settlement basis.
+// Stack shows the estimated amount and withholds the Paid check until a payment posts.
 // Entirely invented finances and identities; no data.json, no credentials.
 const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
@@ -28,7 +24,6 @@ const START = '2030-02-01', NEXT_START = '2030-02-15';
 const STREAM = { id: 'invented-stream', label: 'Invented stream', date: '2030-02-05', amount: 30 };
 const CLOUD = { id: 'invented-cloud', label: 'Invented cloud', date: '2030-02-15', amount: 7 };
 const BASIS = 'schedule-trust-on-due';
-const MARK = 'Trusted on due date (not seen)';
 const clone = value => JSON.parse(JSON.stringify(value));
 const PAYROLL_RULE = { eventId: 'payroll', payeePattern: 'Invented employer', atlasAccountId: 'chequing-a', direction: 'credit' };
 const trust = id => ({ eventId: id, settlesWhen: BASIS });
@@ -104,7 +99,7 @@ function page() {
   vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
   for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js']) {
+    'budget-surface.js', 'plan.js', 'stack-boot.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'public', f), 'utf8'), context);
   }
   return {
@@ -141,14 +136,14 @@ check('schedule-trust entries carry settlementBasis and no transaction; a seen p
   assert.equal(e.settlementBasis, undefined);
 });
 
-console.log('\n=== current period: PAID stays PAID, with the marker on every print ===');
-check('current-period bill: PAID with settlementBasis; Budget shows schedule settlement and unobserved payment', () => {
+console.log('\n=== current period: scheduled settlement and posted payment ===');
+check('current-period bill: PAID with settlementBasis; Budget distinguishes schedule settlement', () => {
   const { view, bill } = observed(input());
   const row = bill(NEXT_START, CLOUD);
   assert.equal(row.status, 'PAID', 'the owner-configured settling behaviour is unchanged');
   assert.equal(row.settlementBasis, BASIS);
   const html = rowHtml(PAGE.bills(view(NEXT_START)), CLOUD.id);
-  assert.match(html, />Settled by schedule · Payment not observed</);
+  assert.match(html, />Settled by schedule\b/);
   assert.doesNotMatch(html, /verified|confirmed payment/i);
   assert.doesNotMatch(html.replace(/data-[a-z-]+="[^"]*"/g, ''), /Paid/, 'a trust-settled current-period row never reads Paid');
 });
@@ -156,6 +151,7 @@ check('the period line, detail sheet and its badge read Settled by schedule, nev
   const { bill } = observed(input());
   const html = PAGE.line(bill(NEXT_START, CLOUD));
   assert.doesNotMatch(html.replace(/data-[a-z-]+="[^"]*"/g, ''), /\bPAID\b|\bPaid\b/, 'no printed Paid on the line: ' + (html.replace(/data-[a-z-]+="[^"]*"/g, '').match(/.{30}\b(PAID|Paid)\b.{20}/g) || []).join(' | '));
+  assert.match(html, /data-bill-status="PAID"/);
   assert.match(html, /data-bill-basis="schedule-trust-on-due"/);
   const Polish = require('../public/budget-polish');
   const made = [];
@@ -167,18 +163,9 @@ check('the period line, detail sheet and its badge read Settled by schedule, nev
   Polish.decorateBillLine(doc, line);
   assert.equal(made.length, 1, 'control: the badge was added');
   assert.equal(made[0].textContent, 'Settled by schedule');
-  assert.equal(made[0]['aria-label'], 'Settled by schedule, payment not observed');
   attrs['data-bill-basis'] = null; made.length = 0;
   Polish.decorateBillLine(doc, line);
   assert.equal(made[0].textContent, 'Paid', 'a seen payment still reads Paid');
-});
-check('the period line and bill detail sheet print the marker and say no bank transaction was seen', () => {
-  const { bill } = observed(input());
-  const html = PAGE.line(bill(NEXT_START, CLOUD));
-  assert.match(html, /Settled by schedule · payment not observed/);
-  assert.match(html, /data-bill-status="PAID"/, 'the closed status attribute is unchanged');
-  assert.match(html, /Settlement basis<\/dt><dd>Settled by schedule · payment not observed<\/dd>/);
-  assert.match(html, /payment not observed\. The schedule counts this bill as settled on its due date at the scheduled amount\./);
 });
 check('the week glance prints the trusted bill PAID with the marker', () => {
   const { advice } = observed(input());
@@ -213,7 +200,7 @@ check('completed-period row and its Budget print carry the marker when it prints
   assert.equal(row.status, 'PAID', 'the owner-configured rule still settles the completed occurrence');
   assert.equal(row.settlementBasis, BASIS);
   const closed = rowHtml(PAGE.bills(view(START)), STREAM.id);
-  assert.match(closed, />Settled by schedule · Payment not observed</);
+  assert.match(closed, />Settled by schedule\b/);
   assert.doesNotMatch(closed.replace(/data-[a-z-]+="[^"]*"/g, ''), /Paid/, 'a trust-settled completed-period row never reads Paid');
 });
 check('the captured closing row records the marker, in the file record and the hosted projection', () => {
@@ -230,16 +217,14 @@ console.log('\n=== the assistant packet carries the basis; the Bills page keeps 
 check('the assistant packet row carries settlementBasis', () => {
   const Assistant = require('../scripts/assistant-packet');
   const refreshed = Live.fromObservation(clone(input()));
-  const packet = Assistant.buildPacket({ data: refreshed.data, periods: [], now: NEXT_START + 'T18:30:00.000Z', env: {} });
+  const packet = Assistant.buildPacket({ data: refreshed.data, periods: [], questionsMarkdown: '', now: NEXT_START + 'T18:30:00.000Z', env: {} });
   const row = (packet.forecast.currentPeriodAction.bills || []).find(r => r.id === CLOUD.id && r.date === CLOUD.date);
   assert.ok(row, 'control: the packet lists the trusted bill');
   assert.equal(row.settlement, 'represented');
   assert.equal(row.settlementBasis, BASIS);
 });
-check('the Bills page label drops only the repeated status word, never the marker', () => {
+check('the Bills page label drops the repeated status word', () => {
   const Polish = require('../public/budget-polish');
-  assert.equal(Polish.cleanBillLabel('Invented cloud · Feb 15 · PAID · trusted on due date (not seen)', 'PAID'),
-    'Invented cloud · Feb 15 · trusted on due date (not seen)');
   assert.equal(Polish.cleanBillLabel('Invented cloud · Feb 15 · PAID', 'PAID'), 'Invented cloud · Feb 15');
 });
 

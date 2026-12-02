@@ -990,6 +990,7 @@
     return out;
   }
   function biweeklyDates(anchor, start, end) {
+    if (!isoDay(anchor)) return [];
     const out = [];
     // Walk back so an anchor after `start` still yields any earlier occurrences.
     let t = anchor;
@@ -3207,6 +3208,9 @@
     const isoDay = value => typeof value === 'string' && realCalendarDate(value);
     const dayOk = value => (typeof value === 'number' || typeof value === 'string')
       && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
+    // These declarations withhold the whole bill, regardless of which cadence term is active.
+    const authoredUndated = carrier !== 'commitment' && !!row.needsDate;
+    const invalidBillStart = carrier !== 'commitment' && row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue);
     let date = null;
     let dateKnown = false;
     if (carrier === 'commitment') {
@@ -3214,7 +3218,7 @@
         ? (isoDay(row.date) ? row.date : null)
         : commitmentMonthDay15FromWhen(row.when);
       dateKnown = date != null;
-    } else if (!row.needsDate) {
+    } else if (!authoredUndated) {
       switch (row.frequency) {
         case 'once': dateKnown = isoDay(row.date); date = dateKnown ? row.date : null; break;
         case 'monthly': dateKnown = dayOk(row.day); break;
@@ -3224,11 +3228,9 @@
         case 'biweekly': dateKnown = isoDay(row.anchor); break;
         default: dateKnown = false;
       }
-      // A malformed authored lower bound cannot silently discard every
-      // occurrence or let lexical comparisons manufacture a schedule.
-      if (row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue)) dateKnown = false;
     }
-    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown,
+    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown || invalidBillStart,
+      wholeBillDateUnknown: authoredUndated || invalidBillStart,
       from: carrier === 'bill' && isoDay(row.firstDue) ? row.firstDue : null };
   }
 
@@ -3244,6 +3246,19 @@
   // scenario monthly figure takes precedence over it.
   function planIncomeInvalidReason(stream, start, end, opts) {
     if (!PLAN_FREQUENCIES.has(stream.frequency)) return 'plan-frequency-invalid';
+    // Only an active biweekly term needs an anchor. A cutover can leave the
+    // prior term valid even when the replacement has no usable date.
+    if (stream.frequency === 'biweekly' || stream.timingBefore?.frequency === 'biweekly') {
+      const first = isoDay(stream.firstDue) && stream.firstDue > start ? stream.firstDue : start;
+      const last = isoDay(stream.lastDue) && stream.lastDue < end ? stream.lastDue : end;
+      const prior = stream.timingBefore;
+      const cutover = typeof prior?.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prior.from) ? prior.from : null;
+      if (first <= last) {
+        const currentActive = !cutover || last >= cutover;
+        if (currentActive && stream.frequency === 'biweekly' && !isoDay(stream.anchor)) return 'income-anchor-invalid';
+        if (cutover && first < cutover && prior.frequency === 'biweekly' && !isoDay(prior.anchor)) return 'income-anchor-invalid';
+      }
+    }
     // H2-12: a yearly income stream on a day its month never has is unknown, not silently dropped.
     if (impossibleYearlyDates(stream, start, end).size > 0) return 'plan-date-invalid';
     const override = incomeOverrideState(opts || {}, stream.id);
@@ -3270,17 +3285,17 @@
     const disabled = new Set(opts.disabled || []);
     const represented = representedKeySet(plan, opts, start);
     const periodStart = spendingCycle(plan, start)?.start;
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       if (!b || !billIsHouseholdObligation(b)) continue;
       if (billNeedsDate(b)) {
         // A6 (#726): an undated bill could fall on any day from its
         // earliest possible date, so every walk reaching that day cannot
         // quantify it. The lower bound stays metadata, never a guessed due day.
         const from = billUndatedEarliest(b);
-        if (!from || from <= end) {
-          unknowns.push({ carrier: 'bill', id: b.id || null,
-            date: null,
-            dateUnknown: true, from, reason: 'bill-date-unknown' });
+        const through = b.frequency === 'biweekly' && b.timingBefore && isoDay(b.lastDue) ? b.lastDue : null;
+        if ((!from || from <= end) && (!through || through >= start)) {
+          unknowns.push({ carrier: 'bill', id: b.id || null, date: null,
+            dateUnknown: true, from, ...(through ? { through } : {}), reason: 'bill-date-unknown' });
         }
         continue;
       }
@@ -3557,9 +3572,9 @@
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
         unknowns: [], issues: [], reason: null };
     }
+    const issues = Array.from(new Set(unknowns.map(u => u.reason)));
     return { status: 'unavailable', start, end, source: 'Forecast.scheduledAmountState',
-      unknowns,
-      issues: Array.from(new Set(unknowns.map(u => u.reason))),
+      unknowns, issues,
       // The published reason names the actual cause: a settlement-
       // remaining unknown is neither missing nor unparseable — its
       // original amount is finite and its remaining is uncertain.
@@ -3573,6 +3588,8 @@
         ? 'The Other spending target has no valid effective date, so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'plan-frequency-invalid' || u.reason === 'plan-amount-invalid')
         ? 'An income or obligation has a frequency or amount Forecast cannot read, so the totals and plan verdicts that depend on it are unknown.'
+        : issues.length === 1 && issues[0] === 'income-anchor-invalid'
+        ? 'A biweekly income has no valid anchor date, so totals that depend on its schedule are unknown.'
         : unknowns.every(u => u.reason === 'plan-date-invalid')
         ? 'An income or obligation is scheduled on a day its month never has (such as April 31), so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'statement-occurrence-invalid')
@@ -4656,7 +4673,7 @@
         });
       }
     }
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       // Paying account never erases household-obligation status. Only an
       // explicit householdObligation: false drops the bill from the schedule.
       // A bill that still needs a date is printed by calendarBillSections;
@@ -6593,7 +6610,7 @@
       feasible: null, capacity: null };
 
     const facilityId = opts.plannedDebtFacility || null;
-    const debts = withCardBalanceFreshness(opts.debts || [], plan, asOf); // #1884: admitted once (numeric text becomes a number)
+    const debts = withCardBalanceFreshness(opts.debts || [], plan, asOf);
     const facility = facilityId ? debts.find(d => d.id === facilityId) : null;
     if (facility && knownAmount(facility.balance) === null) return { ...denied, status: 'unavailable', reason: 'facility-balance-unknown', facilityId, permitted: null, borrowed: null, interest: null, feasible: null, capacity: null, endingBalance: null }; // #1884: an unreadable facility balance (the knownAmount rule) leaves its room, any draw and the ending verdict unknown, decided before any draw is sized
     const capacity = facilityCapacity(facility, opts);
@@ -8154,23 +8171,23 @@
     return catId;
   }
 
-  // LEDGER A item 3 (Grok Bot, rule 17; lead option A, 2026-11-16): a refund nets
-  // against its category only when the ledger links it to its purchase. Lunch
-  // Money returns a grouped purchase and refund as one group-parent row
-  // (isGroup), so that row is the linked form and nets as before. A standalone
-  // refund is unlinked: it never nets, never joins Other, and is listed on its
-  // own (unlinkedCategoryRefundRows). identifiedCategoryRefund stays the
-  // classification (which category a refund belongs to), so an unlinked refund
-  // still never settles expected income.
-  function linkedCategoryRefund(tx, cls, plan, opts) {
-    if (!tx || tx.isGroup !== true) return null;
-    return identifiedCategoryRefund(tx, cls, plan, opts);
+  // LEDGER A item 3 (Grok Bot, rule 17; lead option A, 2026-11-16): a refund nets against its
+  // category only when the ledger links it to its purchase. A grouped purchase and refund
+  // return as one group-parent row (isGroup), the linked form; a standalone refund is
+  // unlinked — it never nets, never joins Other, and lists on its own (unlinkedCategoryRefundRows).
+  // identifiedCategoryRefund stays the classification, so an unlinked refund never settles
+  // expected income. #2048 (LEAD 15 ruling): a group counts once however its child rows
+  // change, so a child the ledger grouped under a group parent present in this packet (the
+  // parentId link, from Lunch Money's parent_id / group_parent_id) is linked exactly as the
+  // parent row is — superseding option A's interim member treatment. Atlas pairs nothing itself; it follows the ledger's link.
+  function linkedCategoryRefund(tx, cls, plan, opts) { let linked = !!tx && tx.isGroup === true;
+    if (!linked && tx && tx.parentId != null) {
+      const packet = opts && (opts.packet || opts.currentPeriodActuals), txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+      for (const row of txs) if (row && row !== tx && row.id != null && String(row.id) === String(tx.parentId)) { linked = row.isGroup === true; break; } }
+    return linked ? identifiedCategoryRefund(tx, cls, plan, opts) : null;
   }
 
-  function unlinkedCategoryRefund(tx, cls, plan, opts) {
-    if (!tx || tx.isGroup === true) return false;
-    return !!identifiedCategoryRefund(tx, cls, plan, opts);
-  }
+  function unlinkedCategoryRefund(tx, cls, plan, opts) { return !!identifiedCategoryRefund(tx, cls, plan, opts) && !linkedCategoryRefund(tx, cls, plan, opts); }
 
 
   function categoryCommittedActual(row) {
@@ -8364,6 +8381,7 @@
     // Bills rows use (coveredCardMinimum), so this list never asks to pay a covered minimum.
     const coverageRead = { ...(opts || {}), cardCoverageReuse: cardCoverageHolderFor(plan, asOf, opts || {}) };
     const coverageKnown = probeCardCoverage(plan, asOf, coverageRead);
+    events.push(...carriedCardRemainderEvents(plan, asOf, coverageKnown, origin, periodLast));
     const items = [];
     const seen = new Set();
     for (const e of events) {
@@ -11807,26 +11825,10 @@
     return 'future';
   }
 
-  // Lunch Money budgets as plan targets (owner decision #821, 2026-11-18:
-  // budget amounts come from Lunch Money; lead rulings C2-C5). The observer
-  // publishes, per Atlas row, one `budgeted` per Lunch Money budget period
-  // (liveOverlay.currentPeriodActuals.lunchMoneyBudgets.byRow). Forecast turns
-  // those periods into dated targets, and every existing reader picks them up
-  // through ownerTargetCategoryAt; Forecast still calculates every published
-  // figure. The provider number is a plan input, never published as is.
-  //   - C3: a date uses the Lunch Money period that contains it (the same
-  //     rule as a dated restatement: applied from its date, not prorated).
-  //   - C2: a payday row holds monthly * 14 / CALENDAR_MONTH_DAYS (the exact
-  //     inverse of ownerTargetMonthly), so its monthly equivalent is the Lunch
-  //     Money budget; a first-seaspan-of-month or every-other-seaspan row
-  //     holds the full monthly budget on its ON payday; any other row's target
-  //     is the monthly budget (C5: also a row with no plan target today).
-  //   - Q2/C4: a period with no budget set carries the last set budget
-  //     forward, tagged estimated with a reason; so do dates after the last
-  //     period read. Before the first set budget, and for a row Lunch Money
-  //     does not resolve, the plan's own target stays in use, tagged as now.
-  //   - Only monthly Lunch Money periods convert; any other period setting
-  //     leaves every row on its plan target.
+  // OD-018 / #1879: a missing group or a group with no set budget has an unknown target.
+  // A prior set monthly budget carries as estimated. The containing ledger period supplies
+  // the dated target. Ordinary payday rows convert monthly to a 14-day share, while
+  // first- or alternate-payday rows apply the full amount on their scheduled payday.
   const LUNCH_MONEY_BUDGET_CARRIED = 'lunch-money-budget-carried-forward';
   function lunchMoneyTargetFields(cat, budgeted) {
     const amount = roundCent(Number(budgeted));
@@ -11844,14 +11846,16 @@
       .slice().sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
     const series = [];
     let lastSet = null;
+    let allUnset = periods.length > 0 && periods.length === entry.periods.length;
     for (const p of periods) {
       const set = typeof p.budgeted === 'number' && Number.isFinite(p.budgeted) && p.budgeted >= 0;
+      if (p.budgeted !== null) allUnset = false;
       if (set) lastSet = p.budgeted;
       if (lastSet == null) continue;
       series.push(Object.assign({ from: p.start, through: p.end, carried: !set },
         lunchMoneyTargetFields(cat, lastSet)));
     }
-    if (!series.length) return null;
+    if (!series.length) return allUnset ? [] : null;
     const last = series[series.length - 1];
     series.push(Object.assign({ from: addDays(last.through, 1), through: null, carried: true },
       lunchMoneyTargetFields(cat, lastSet)));
@@ -11875,7 +11879,13 @@
     const categories = plan.budget.categories.map(cat => {
       if (!cat || typeof cat.id !== 'string' || !Object.hasOwn(block.byRow, cat.id)) return cat;
       if (planCategoryTargetInvalid(cat)) return cat;
-      const series = lunchMoneyTargetSeries(cat, block.byRow[cat.id]);
+      const entry = block.byRow[cat.id];
+      const series = lunchMoneyTargetSeries(cat, entry);
+      if (entry?.reason === 'group-id-missing' || series?.length === 0) {
+        changed = true;
+        return { ...cat, plannedMonthly: null, plannedWeekly: null, plannedPayday: null,
+          ledgerTargetUnavailable: true };
+      }
       if (!series) return cat;
       changed = true;
       const planTarget = Object.assign({}, cat);
@@ -12329,7 +12339,7 @@
       .filter(cat => cat && cat.id).map(cat => [cat.id, cat]));
     const visibleCategories = new Set(Array.from(categories.values()).filter(cat =>
       CALENDAR_PERIOD_BUDGET_IDS.indexOf(cat.id) >= 0
-      && paydayCyclePlanned(cat, windowStart, plan) != null).map(cat => cat.id));
+      && (cat.ledgerTargetUnavailable || paydayCyclePlanned(cat, windowStart, plan) != null)).map(cat => cat.id));
     // Owner (Dale, 2026-11-11): what fits no budget category lands in Other
     // spending and counts as spend. A calendar category with no target this
     // pay period (OFF cycle, explicit $0 monthly, target not yet in effect,
@@ -12340,6 +12350,7 @@
     const calendarWithoutRow = id => !!id && CALENDAR_PERIOD_BUDGET_IDS.indexOf(id) >= 0
       && !visibleCategories.has(id);
     const result = [];
+    const { unposted: unpostedGroupRows, add: addSupportingRow } = budgetSupportingRowSink(packet, opts, result);
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
         || skipSplitParent(tx, packet)) continue;
@@ -12350,14 +12361,14 @@
       // posted refund of one named category joins that category's rows
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
-          && transactionPendingState(tx) === 'posted') {
+          && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
         const refundCat = linkedCategoryRefund(tx, cls, plan, classifyOpts);
         if (refundCat && visibleCategories.has(refundCat)) {
-          result.push({ tx, cls: Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount });
+          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount);
         } else if (refundCat) {
           // A refund inherits its original bucket: here, the Other residual
           // (a calendar category with no row, or a named non-calendar one).
-          result.push({ tx, cls: confirmationResult('no-row-category-refund'), amount });
+          addSupportingRow(tx, confirmationResult('no-row-category-refund'), amount);
         }
         continue;
       }
@@ -12367,21 +12378,21 @@
         // that is not a calendar Budget category (Health, Sport, ...) has no
         // row to print on, so its spend joins the Other residual once.
         if (cls.kind === 'spend' && cls.householdSpending === true && amount > 0) {
-          result.push({ tx, cls: confirmationResult('non-calendar-category-spend'), amount });
+          addSupportingRow(tx, confirmationResult('non-calendar-category-spend'), amount);
         }
         continue;
       }
       if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId) || (cls.atlasRow || cls.categoryId) === SHOPPING_ROW_ID) {
-        result.push({ tx, cls, amount });
+        addSupportingRow(tx, cls, amount);
       } else if (calendarWithoutRow(cls.atlasRow || cls.categoryId)
           && !merchantLabelHasNoVisibleRow(tx, cls)) {
-        result.push({ tx, cls: confirmationResult('no-target-category-spend'), amount });
+        addSupportingRow(tx, confirmationResult('no-target-category-spend'), amount);
       } else if (merchantLabelHasNoVisibleRow(tx, cls)) {
         // H1 repair round 2 (Atlas 6712117910 on #902): an explicitly
         // labelled merchant-identity purchase whose category prints no row
         // in this window ($0 target, category absent from the plan, target
         // not yet effective) stays deducted in Other spending.
-        result.push({ tx, cls: confirmationResult('lunchmoney-label-unbudgeted-merchant-row'), amount });
+        addSupportingRow(tx, confirmationResult('lunchmoney-label-unbudgeted-merchant-row'), amount);
       }
     }
     return result;
@@ -13095,7 +13106,7 @@
     // funding exactly as it reduces Spent. Without it a purchase-and-refund
     // pair stayed "funded" while Spent fell back, overstating the close.
     const supporting = cycle ? householdBudgetSupportingRows(plan, packet, cycle.start, through,
-      Object.assign({}, opts, { categoryRefunds: true })) : [];
+      Object.assign({}, opts, { categoryRefunds: true, includePendingGroupCash: true })) : [];
     const eligibleIds = new Set(supporting.map(({ tx }) => String(tx.id)));
     const eligibleCardRefs = new Set(supporting.filter(({ tx, amount }) => amount > 0 && isRevolvingCardAccount(tx))
       .map(({ tx }) => tx.coverageRef));
@@ -13658,7 +13669,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 
@@ -15407,15 +15418,11 @@
     const eligible = (debts || []).filter(d => d &&
       (d.id === 'heloc' || (!d.secured && /^Revolving\b/i.test(d.structure || ''))));
     const owing = [];
-    for (let d of eligible) {
-      // Inspect the raw field first. Number(null) === 0, so a missing or null balance would otherwise look like a cleared
-      // facility and drop out of the owing set.
-      if (knownAmount(d.balance) === null) { // #1884: blank or whitespace text is unknown too, never Number('') === 0
+    for (const d of eligible) {
+      if (knownAmount(d.balance) === null) {
         return unavailable(`${d.label || d.id} has an unknown balance.`);
       }
-      const posted = knownAmount(d.balance); // #1884: what owes and is ordered below is the admitted number, never the raw text ("92" + 2 = "922")
-      d = { ...d, balance: posted, ...(typeof d.pending === 'string' && knownAmount(d.pending) !== null ? { pending: knownAmount(d.pending) } : {}) };
-      if (pendingUnknown(d) && !(posted > EPSILON)) {
+      if (pendingUnknown(d) && !(d.balance > EPSILON)) {
         return unavailable(`${d.label || d.id} may owe an unknown pending balance.`);
       }
       if (knownOwed(d) > EPSILON) owing.push(d);
@@ -15576,203 +15583,13 @@
       .reduce((s, p) => s + p.amount, 0);
   }
 
-  /* --------------------------------------------- alternative gap assumptions */
-  // "What if the gap were covered differently?" — asked and answered here.
-  //
-  // `public/plan.js` used to compose both of these itself. It invented a
-  // funding source holding `available: Infinity` and re-ran `recommend` to
-  // publish "cover the whole gap and it becomes $X/week"; and inside the risk
-  // list it chose `fundingDebtId: 'heloc'`, re-ran `recommend` and
-  // `projectDebts`, found the resulting crossing and published the date. The
-  // arithmetic was always the engine's. What lived in the page was the part
-  // that decides: WHICH alternative is worth running, WHAT assumption stands
-  // for it, under WHICH scenario, and WHETHER the answer means anything.
-  //
-  // Two rules make this a coordinator rather than a second scenario engine:
-  //
-  //   ONE AUTHORITY   every figure comes back through `recommend` and
-  //                   `projectDebts`. Nothing is re-derived here.
-  //   ONE VARIABLE    each alternative copies `advice.planOptions` verbatim and
-  //                   replaces exactly one key, `fundingSources`. The scenario,
-  //                   target buffer, income overrides, disabled commitments,
-  //                   debt records and extra-debt settings cannot drift from
-  //                   the plan on screen, because they are never restated.
-  //
-  // The assumptions are finite and sourced. Infinite money is not a financial
-  // model: it silently replaced the real allocation with an external one, so
-  // the "if it were covered" answer quietly dropped the HELOC draw the actual
-  // plan makes. Full coverage is instead exactly the shortfall, from outside
-  // the declared sources, added to the allocation that already exists.
-  function counterfactuals(plan, asOf, advice, debtProj, opts) {
-    opts = opts || {};
-    const income = incomeReconciliationState(plan, asOf);
-    if (income.status === 'unavailable') return { status: 'unavailable', reason: income.reason,
+  /* ---- retired (old Atlas page) ----
+     counterfactuals ran the "if the gap were covered" alternatives only public/plan.js showed. Removed with the old
+     Plan page; this stand-in returns the unavailable shape that page already renders and carries no figure. Delete
+     with public/plan.js. */
+  function counterfactuals() {
+    return { status: 'unavailable', reason: 'Plan alternatives are retired with the old Plan page.',
       fullGapCoverage: null, gapFundingAlternatives: [] };
-    // Both alternatives are measured against a real answer and a real debt
-    // walk. Assuming either would publish a comparison against nothing.
-    if (!advice || !advice.planOptions) {
-      throw new Error('counterfactuals requires a recommend() result');
-    }
-    if (!debtProj) {
-      throw new Error('counterfactuals requires the debt projection being shown');
-    }
-
-    const base = advice.planOptions;
-    const gap = advice.gap || null;
-    const funding = advice.funding || null;
-    const debts = opts.debts != null ? opts.debts : base.debts;
-    // The weekly figure actually on screen, so the alternative debt walk is
-    // comparable with the one beside it rather than with the recommendation.
-    const weekly = opts.weekly != null ? opts.weekly : advice.weekly;
-    const declared = (base.fundingSources || []).slice();
-
-    // The one variable. Everything else is inherited.
-    const withFunding = sources =>
-      recommend(plan, asOf, Object.assign({}, base, { fundingSources: sources }));
-
-    /* ---- if the whole opening gap were covered ---- */
-    function fullGapCoverage() {
-      const out = { id: 'fullGapCoverage' };
-      // Nothing to cover. Publishing "if it were covered" against no gap
-      // describes a problem the household does not have.
-      if (!gap || !funding) return Object.assign(out, { applies: false, reason: 'noOpeningGap' });
-      // The declared sources already reach it, so the alternative and the plan
-      // are the same plan. This is the condition the page expressed as the
-      // `unfunded` status verdict; it is the funding result either way.
-      if (funding.feasible) {
-        return Object.assign(out, { applies: false, reason: 'gapAlreadyFundable' });
-      }
-
-      // Exactly the part no declared source can reach, found outside them, as
-      // money rather than as borrowing — the assumption is that the household
-      // is given or releases the missing amount, not that it takes on more
-      // debt. Ranked last, so it receives only what the real allocation leaves
-      // and every real source keeps the part it was already given.
-      const topUp = funding.shortfall;
-      const lastRank = declared.reduce((r, o) => Math.max(r, o.rank || 0), 0);
-      const alt = withFunding(declared.concat([{
-        id: 'externalCoverage',
-        label: 'Money found outside the declared sources',
-        short: 'money found outside these accounts',
-        available: topUp, debtId: null, rank: lastRank + 1,
-      }]));
-      const altFunding = alt.funding || { borrowed: 0, allocated: 0, feasible: true };
-
-      return Object.assign(out, {
-        applies: true,
-        gapAmount: gap.amount,
-        // What the declared sources do reach, which is the allocation itself
-        // rather than a subtraction done somewhere else.
-        fundable: funding.allocated,
-        shortfall: topUp,
-        // What the assumption supplies, stated so it can be checked against
-        // the shortfall rather than taken on trust.
-        externalTopUp: topUp,
-        weekly: alt.weekly,
-        effectiveFrom: alt.effectiveFrom,
-        // The alternative's borrowing, and the borrowing the ASSUMPTION adds.
-        // The second is zero by construction: external coverage carries no
-        // debt id and cannot displace a source ranked above it.
-        borrowed: altFunding.borrowed,
-        addsBorrowing: altFunding.borrowed - funding.borrowed,
-      });
-    }
-
-    /* ---- if a credit facility funded the gap instead ---- */
-    // WHICH facilities can be asked this is derived from the canonical funding
-    // options: a usable option that names a debt record is a facility the
-    // household could draw the gap from. No id is chosen here, and none is
-    // chosen in a page.
-    function gapFundingAlternatives() {
-      return declared
-        .filter(o => !o.unusable && o.debtId && o.available > 0)
-        .sort((a, b) => (a.rank || 0) - (b.rank || 0))
-        .map(alternativeFor);
-    }
-
-    function alternativeFor(option) {
-      const out = { id: 'gapFunding:' + option.id, sourceId: option.id,
-        debtId: option.debtId, short: option.short || option.label };
-      const no = (reason, extra) =>
-        Object.assign(out, { applies: false, reason }, extra || {});
-
-      if (!gap || !funding) return no('noOpeningGap');
-      // The plan already draws on this facility to cover the gap, so the debt
-      // lines on screen already carry the draw and there is no cheaper path
-      // left to contrast it against. Measured per facility rather than as "any
-      // borrowing at all", because another facility's draw says nothing about
-      // this one.
-      if (funding.parts.some(p => p.debtId === option.debtId)) return no('alreadyFunded');
-
-      const current = (debtProj.crossings || [])
-        .find(c => c.id === option.debtId && !c.alreadyOver && !c.onOrBefore) || null;
-      // No limit crossing to move. The alternative may still be worse, but
-      // "brings the crossing forward" is not a thing that can be said about it.
-      if (!current) return no('noCurrentCrossing');
-      const currentCrossing = { date: current.date, day: current.day };
-      // Debt capacity is not automatic opening-gap cash. Re-entering
-      // recommend() with only this facility used to auto-draw it — the same
-      // unapproved-borrowing path B70 forbids. Planned borrowing stays
-      // opt-in on Forecast.plannedDebt.
-      if (option.debtId) {
-        return no('borrowing-not-automatic', {
-          currentCrossing, gapAmount: gap.amount, available: option.available,
-        });
-      }
-
-      // The facility funds the gap through its own declared headroom, so an
-      // alternative it cannot actually supply is reported as one, not priced.
-      // The page used to pass `fundingDebtId` with no sources at all, which
-      // took the engine's unattributed-injection fallback and drew the WHOLE
-      // gap on the facility however little it held: at a $1,500 buffer the
-      // funding card read "Not enough — $975.32 short of the $2,043.16 needed"
-      // directly above a risk line pricing a $2,043.16 draw on that same
-      // facility, and the crossing date it published was manufactured by the
-      // overdraw.
-      const alt = withFunding([option]);
-      const altFunding = alt.funding || null;
-      if (!altFunding || !altFunding.feasible) {
-        return no('sourceCannotCoverGap', {
-          currentCrossing, gapAmount: gap.amount, available: option.available,
-          shortBy: Math.max(0, gap.amount - option.available),
-        });
-      }
-
-      const draw = drawnOn(altFunding, option.debtId);
-      // The same debt walk the page shows, under the same weekly figure and the
-      // same facilities — only the funding assumption differs. Walked once, so
-      // the draw appears in the projection exactly where the injection put it.
-      const moved = projectDebts(plan, debts, asOf, Object.assign({}, alt.simOptions, {
-        weeklyVariable: weekly,
-        extraFacilities: opts.extraFacilities,
-        extraDebtTarget: base.extraDebtTarget,
-      }));
-      const crossing = (moved.crossings || [])
-        .find(c => c.id === option.debtId && !c.alreadyOver && !c.onOrBefore) || null;
-      // Borrowing on a facility can only bring its own crossing nearer or leave
-      // it where it is. If it does not move it, there is no alternative date to
-      // publish, and naming the same day as though it were news would be one.
-      if (!crossing || !(crossing.date < current.date)) {
-        return no('noEarlierCrossing', { currentCrossing, draw });
-      }
-
-      return Object.assign(out, {
-        applies: true,
-        draw,
-        currentCrossing,
-        alternateCrossing: { date: crossing.date, day: crossing.day },
-        daysEarlier: diffDays(crossing.date, current.date),
-        // What this alternative would be used INSTEAD of — the sources the real
-        // allocation uses today. The page named "her account" in a fallback
-        // string; which source is displaced is a fact about the allocation.
-        displaces: funding.parts.map(p => p.short),
-      });
-    }
-
-    return {
-      fullGapCoverage: fullGapCoverage(),
-      gapFundingAlternatives: gapFundingAlternatives(),
-    };
   }
 
   /* ------------------------------------------------- household budget */
@@ -16511,12 +16328,10 @@
     const f = debt && debt.balanceTrust === 'estimated' && debt.balanceFreshness;
     return f ? { balanceTrust: 'estimated', balanceAsOf: f.balanceAsOf, balanceReason: f.reason } : {};
   }
-  // Copies only the debts whose balance is stale; current debts pass through unchanged, so a household with current balances sees identical
-  // output. #1884: it also admits each debt: a balance, pending or limit given as numeric text (the knownAmount rule) becomes that number here, once, so no later sum (openingBalance, utilisation, plannedDebt, the walk) joins text ("92" + 2 = "922").
+  // Copies only the debts whose balance is stale.
   function withCardBalanceFreshness(debts, plan, asOf) {
     if (!Array.isArray(debts)) return debts; let changed = false;
     const out = debts.map(d => {
-      for (const k of ['balance', 'pending', 'limit']) if (d && typeof d[k] === 'string' && knownAmount(d[k]) !== null) { d = { ...d, [k]: knownAmount(d[k]) }; changed = true; }
       const freshness = cardBalanceFreshness(d, plan, asOf);
       if (!freshness || (d && d.balanceFreshness)) return d;
       changed = true;
@@ -18665,9 +18480,9 @@
 
   const {
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
-    calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
+    calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 
@@ -18704,9 +18519,9 @@
   const Forecast = { ...registry.publicExports() };
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
-  // The exported recommend opens the packet-facts reuse scope around it
-  // (the same object module.exports / root.Forecast already hold).
+  // The exported recommend opens the packet-facts reuse scope around it.
   Forecast.recommend = recommendWithIncomeTxFacts;
   Forecast.billPaidState = billPaidState;
+  registry.admitPublicDebtInputs(Forecast, knownAmount);
 
 })(typeof window !== 'undefined' ? window : globalThis);

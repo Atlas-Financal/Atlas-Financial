@@ -311,7 +311,7 @@ console.log('\n=== 5. trusted control keeps the normal This payday waterfall ===
 
 console.log('\n=== 6. page remains a renderer; Forecast is unchanged ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const { readForecastEngineSource } = require('./lib/engine-source');
   const forecastSrc = sourceText(readForecastEngineSource());
   const surfaceFn = /function budgetSurfaceParts\([\s\S]*?\n\}/.exec(planSrc);

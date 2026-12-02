@@ -96,35 +96,15 @@ ok(nb && nb.items.length === 1 && nb.items[0].id === 'hydro'
 ok(nb && near(nb.total, BILL),
   'the exposed total is that same $900, derived from the items, not stored twice');
 
-const mission = F.mission(rec, EMPTY_WALK, { weeklyOverride: null });
-ok(ids(mission) === 'holdSpending → nearBoundary → surplusToCard',
-  'mission exposes the obligation before surplus-use guidance',
-  ids(mission));
-ok(part(mission, 'nearBoundary').total === nb.total
-  && part(mission, 'nearBoundary').payday === PAYDAY
-  && part(mission, 'nearBoundary').items
-  && part(mission, 'nearBoundary').items[0].label === 'Hydro',
-  'the mission part carries the recommend total, payday and item names');
-ok(part(mission, 'holdSpending').weekly === rec.weekly,
-  'the spending instruction is still the unchanged weekly cap');
-
 console.log('\n=== B. same-day payday bill is at the boundary; three days later is not ===');
 const sameDay = F.recommend(fixture(PAYDAY), AS_OF, { targetBuffer: BUFFER });
 ok(sameDay.nearBoundary.items.length === 1
   && sameDay.nearBoundary.items[0].date === PAYDAY
   && near(sameDay.nearBoundary.total, BILL),
   'a bill on payday itself is near-boundary (after deposits, same calendar day)');
-ok(ids(F.mission(sameDay, EMPTY_WALK, { weeklyOverride: null }))
-  === 'holdSpending → nearBoundary → surplusToCard',
-  'and the mission still names it before surplus use');
-
 const later = F.recommend(fixture(LATER), AS_OF, { targetBuffer: BUFFER });
 ok(later.nearBoundary.items.length === 0 && later.nearBoundary.total === 0,
   'a bill three days after payday is not immediately after, and is not exposed');
-ok(ids(F.mission(later, EMPTY_WALK, { weeklyOverride: null }))
-  === 'holdSpending → surplusToCard',
-  'without a near-boundary item the surplus instruction is unchanged',
-  ids(F.mission(later, EMPTY_WALK, { weeklyOverride: null })));
 ok(later.zero.events.some(e => e.id === 'hydro' && e.date === LATER),
   'the later bill remains in the 21-day Forecast; this slice only changes visibility');
 
@@ -229,57 +209,17 @@ ok(recIds === handIds,
   'the named ids are the plan-row set, not a second schedule',
   recIds);
 
-const liveWalk = F.projectDebts(live.plan, live.debts, live.meta.asOf, Object.assign({},
-  liveRec.simOptions, { weeklyVariable: liveRec.weekly }));
-const liveMission = F.mission(liveRec, liveWalk, { weeklyOverride: null, sim: liveRec.sim });
-const nbIdx = liveMission.parts.findIndex(p => p.id === 'nearBoundary');
-const surplusIdx = liveMission.parts.findIndex(p => p.id === 'surplusToCard' || p.id === 'helocLimit');
-ok(nbIdx >= 0 && surplusIdx >= 0 && nbIdx < surplusIdx,
-  'live mission names the Aug 28–29 obligations before surplus-use guidance',
-  ids(liveMission));
-ok(near(part(liveMission, 'nearBoundary').total, 1611.54),
-  'the live mission total is the independent $1,611.54');
-const handLabels = handItems.map(i => i.label).sort().join(',');
-const missionLabels = (part(liveMission, 'nearBoundary').items || [])
-  .map(i => i.label).sort().join(',');
-ok(handLabels === missionLabels,
-  'the live mission carries the independent plan-row labels',
-  missionLabels);
-ok(!/\$600/.test(JSON.stringify(liveRec.nearBoundary))
-  && !/\$600/.test(ids(liveMission)),
+ok(!/\$600/.test(JSON.stringify(liveRec.nearBoundary)),
   '$600/week is not encoded as payday or surplus policy');
 
-console.log('\n=== G. page renders the engine part; mutation drops the exposure ===');
+console.log('\n=== G. pages do not recompute the boundary; mutation drops the exposure ===');
 const planSrc = read('public/plan.js');
 const { pageScriptsMatching } = require('./lib/page-scripts');
 // Positive "the classic page reads Forecast.X" assertions stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md);
 // the "never" assertions read every page script, the Stack page included (test/lib/page-scripts.js).
 const never = (...res) => pageScriptsMatching(...res);
-ok(/nearBoundary:\s*p\s*=>/.test(planSrc),
-  'the Plan page has wording for the near-boundary instruction');
-ok(/p\.items\.map\(\s*x\s*=>\s*x\.label\s*\)/.test(planSrc),
-  'that wording renders the item names the engine carried');
-ok(/Forecast\.mission\(/.test(planSrc),
-  'the page still reads the mission from Forecast');
 ok(never(/nearBoundaryObligations/).length === 0,
   'the page does not compute the boundary list itself (no page script, classic or Stack)', never(/nearBoundaryObligations/).join(', ') || 'none');
-
-const appSrc = read('public/app.js');
-const grab = (src, re) => (re.exec(src) || [''])[0];
-const FORMATTERS = [
-  grab(appSrc, /^const money = .*$/m),
-  grab(appSrc, /^const money2 = .*$/m),
-  grab(appSrc, /^const fmtDateLong = .*$/m),
-  grab(planSrc, /^const fmtMonth = .*$/m),
-].join('\n');
-const MAP_SRC = grab(planSrc, /^const MISSION_PART = \{[\s\S]*?^\};$/m);
-const MISSION_PART = vm.runInNewContext(`${FORMATTERS}\n${MAP_SRC}\nMISSION_PART;`);
-const liveSentence = liveMission.parts.map(p => MISSION_PART[p.id](p)).join(', ')
-  .replace(/^./, c => c.toUpperCase()) + '.';
-ok(handItems.every(item => item.label && liveSentence.includes(item.label)),
-  'the live Plan sentence names every independent 14–15 Aug obligation',
-  handItems.filter(item => !liveSentence.includes(item.label)).map(i => i.label).join(', ')
-    || liveSentence);
 
 const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
@@ -300,10 +240,6 @@ ok(mutant && broken && broken.weekly === rec.weekly
   && near(broken.sim.ending, rec.sim.ending)
   && broken.nearBoundary.items.length === 0,
   'dropping the attachment leaves weekly/ending unchanged and hides the obligation');
-ok(mutant && ids(mutant.mission(broken, EMPTY_WALK, { weeklyOverride: null }))
-  === 'holdSpending → surplusToCard',
-  'and the mutant mission skips straight to surplus use');
-
 console.log('\n=== H. no $600/week, no second horizon, no live write ===');
 const src = FORECAST_SRC + planSrc;
 ok(!/600\s*\/\s*week/.test(src) && !/weekly:\s*600/.test(src),

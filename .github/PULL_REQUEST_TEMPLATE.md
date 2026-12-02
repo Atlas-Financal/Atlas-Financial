@@ -77,8 +77,8 @@
   The reviewer posts factual findings as a PR comment (Reviewed head /
   Findings) per CLAUDE.md. Outcome is BLOCKERS FOUND, NO BLOCKERS FOUND, or
   INCOMPLETE (PENDING until findings exist). Findings are not PR approval or
-  merge authorization; a non-builder merger other than Atlas (Muse by
-  default, unless Muse reviewed the PR) makes and records the merge decision.
+  merge authorization; a merger other than Atlas (the builder only under
+  OD-083; Muse by default, unless Muse reviewed the PR) makes and records the merge decision.
 
   When no high-risk trigger fires, it is NOT REQUIRED.
 

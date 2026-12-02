@@ -22,6 +22,8 @@ html.stack-view .sc-f{grid-area:f;font-size:24px;font-weight:800;letter-spacing:
 html.stack-view .sc-f i{font-style:normal;font-size:.6em;font-weight:600;opacity:.68}
 html.stack-view .sc-card[open] .sc-f{font-size:52px;line-height:1.05;margin-top:6px}
 html.stack-view .sc-card[open] .sc-f i{font-size:.5em}
+/* Keep both Savings totals inside the available grid column on narrow screens. */
+html.stack-view .sc-savings[open] .sc-f{min-width:0;white-space:normal;overflow-wrap:anywhere}
 html.stack-view .sc-card[open] .sc-s{margin-top:2px}
 html.stack-view .sc-go{grid-area:g;width:42px;height:42px;border-radius:50%;background:var(--sc-ink);color:var(--sc-k);display:grid;place-items:center}
 html.stack-view .sc-chev{flex:none;width:14px;height:14px;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
@@ -32,6 +34,7 @@ html.stack-view .sc-card[open] .sc-bar{height:12px;margin-top:14px}
 html.stack-view .sc-list{list-style:none;margin:14px 0 0;padding:0}
 html.stack-view .sc-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;min-height:54px;
 padding:8px 0;border-top:1.5px solid var(--sc-line)}
+html.stack-view .sc-savings .sc-paid{color:#075d35}
 html.stack-view .sc-n{font-size:17px;font-weight:600;display:block}
 html.stack-view .sc-a{font-size:18px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 html.stack-view .sc-a i{font-style:normal;font-weight:500;opacity:.68}

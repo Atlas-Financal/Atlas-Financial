@@ -1,12 +1,12 @@
 'use strict';
 /* Forecast's Budget page input adapters (A3 step 6a): the Forecast inputs the page and the server read from a served
-   document. Moved from public/forecast.js unchanged; Forecast supplies the two helpers they use. */
+   document. */
 (function (root, factory) {
   factory.publicExports = ['budgetKnobInputs', 'budgetRecommendInputs', 'budgetTrajectoryInputs', 'budgetBreakdownInputs'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastBudgetInputs = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastBudgetInputs({
-  debtPriority, liveOperatingPlanUnavailable,
+  budgetIncomeHoldWithoutPicture, debtPriority, liveOperatingPlanUnavailable,
 }) {
   function budgetKnobInputs(data, opts) {
     opts = opts || {};
@@ -44,6 +44,8 @@
       fundingSources: plan.funding && plan.funding.options,
       periods: opts.periods,
       currentPeriodActuals: budgetCurrentActuals(data),
+      ...(overlay?.applied === true && !overlay.retainedRefresh && !liveOperatingPlanUnavailable(null, overlay)
+        && overlay.fetchedAt ? { paydayTransferReadAt: overlay.fetchedAt } : {}),
       ...(overlay?.applied === true && overlay.paydayViewAsOf ? { paydayViewAsOf: overlay.paydayViewAsOf } : {}),
       // The card-target publication's own evidence (desk ruling (E)): the inputs the Credit tile read for itself.
       cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,
@@ -56,6 +58,7 @@
         ? 'unavailable' : overlay.operatingPlan),
       observedCash: overlay && overlay.observedCash,
       operatingPlanNote: overlay && overlay.operatingPlanNote,
+      ...(budgetIncomeHoldWithoutPicture(data) ? { coldIncomeHold: true } : {}),
       ...(overlay?.retainedRefresh?.figureTrust === 'estimated' ? { retainedFigureTrust: 'estimated' } : {}),
       periodHistory: Array.isArray(data && data.periodHistory) ? data.periodHistory : null,
       periodHistoryStatus: data && data.periodHistoryStatus && typeof data.periodHistoryStatus === 'object'

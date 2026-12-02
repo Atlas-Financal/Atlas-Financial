@@ -10,7 +10,7 @@
  *
  * Every figure is invented and hand-calculated in the comments below,
  * through the published path (Forecast.expandEvents, scheduledAmountState,
- * planPhases, savingsDailyFunding). No household value is used.
+ * savingsDailyFunding). No household value is used.
  *
  * `node test/test-obligation-amount-schedule.js`
  */
@@ -188,22 +188,6 @@ console.log('\n=== 6. represented events still win inside a term ===');
   ok(unk.length === 0, 'a represented occurrence inside an unknown term is not unknown', show(unk));
 }
 
-console.log('\n=== 7. HELOC risk names the resolved cycle amount ===');
-{
-  // Line limit 1000, balance 950; capitalised interest Feb 28 crosses the limit.
-  const debts = [{ id: 'heloc', label: 'Invented line', balance: 950, pending: 0, rate: 0, secured: true, limit: 1000 }];
-  const helocRow = extra => line(Object.assign({ id: 'heloc', debtId: 'heloc', cashPayment: 0 }, extra));
-  const risk = p => {
-    const proj = F.projectDebts(p, debts, START, {});
-    const advice = F.recommend(p, START, {});
-    return (F.planPhases(p, advice, proj, { sim: advice.sim }).risks || []).find(r => r.id === 'helocDrawn' || r.id === 'helocNoDraw');
-  };
-  const regular = risk(plan([helocRow()]));
-  ok(regular && regular.monthlyInterest === 80, 'regular row: 80 (incumbent)', show(regular && regular.monthlyInterest));
-  const termed = risk(plan([helocRow({ amountSchedule: [{ from: '2027-02-01', until: '2027-03-01', amount: 95 }] })]));
-  ok(termed && termed.monthlyInterest === 95, 'the cycle named (Feb 28) takes its term amount 95', show(termed && termed.monthlyInterest));
-}
-
 console.log('\n=== 7b. a posted sent payment still wins inside a term ===');
 {
   // Card day 14, regular 40. A confirmed, posted minimum-intent debit of 25 on Feb 12.
@@ -261,27 +245,6 @@ console.log('\n=== 9. a valid schedule with unknown evidence outside the answer 
   ok(inside.status === 'unavailable', 'the same unknown moved inside the window withholds it');
   const bad = run([{ from: '2026-10-01', until: '2026-09-01', amount: 1 }]);
   ok(bad.status === 'unavailable', 'a malformed schedule withholds it');
-}
-
-console.log('\n=== 10. HELOC risk names the crossing cycle, with its date and confidence ===');
-{
-  // Limit 1000, balance 850. Terms: Feb cycle 60 (confirmed), Mar cycle 130 (estimated).
-  // Feb 28: 850 + 60 = 910 (under). Mar 28: 910 + 130 = 1040 crosses. The risk must carry
-  // the Mar 28 cycle (130, estimated), not the first cycle after opening (60).
-  const debts = [{ id: 'heloc', label: 'Invented line', balance: 850, pending: 0, rate: 0, secured: true, limit: 1000 }];
-  const p = plan([line({ id: 'heloc', debtId: 'heloc', cashPayment: 0, amountSchedule: [
-    { from: '2027-02-01', until: '2027-03-01', amount: 60 },
-    { from: '2027-03-01', until: '2027-04-01', amount: 130, confidence: 'estimated' }] })]);
-  const proj = F.projectDebts(p, debts, START, {});
-  const advice = F.recommend(p, START, {});
-  const r = (F.planPhases(p, advice, proj, { sim: advice.sim }).risks || []).find(x => x.id === 'helocDrawn' || x.id === 'helocNoDraw');
-  ok(r && r.monthlyInterest === 130 && r.monthlyInterestCycleDate === '2027-03-28' && r.monthlyInterestConfidence === 'estimated',
-    'the crossing cycle (Mar 28) supplies 130, estimated', show(r && [r.date, r.monthlyInterest, r.monthlyInterestCycleDate, r.monthlyInterestConfidence]));
-  const regular = (F.planPhases(plan([line({ id: 'heloc', debtId: 'heloc', cashPayment: 0 })]), F.recommend(plan([line({ id: 'heloc', debtId: 'heloc', cashPayment: 0 })]), START, {}),
-    F.projectDebts(plan([line({ id: 'heloc', debtId: 'heloc', cashPayment: 0 })]), debts, START, {}), { sim: advice.sim }).risks || [])
-    .find(x => x.id === 'helocDrawn' || x.id === 'helocNoDraw');
-  ok(regular && regular.monthlyInterest === 80 && !('monthlyInterestConfidence' in regular),
-    'a row without a schedule keeps the incumbent record exactly', show(regular));
 }
 
 console.log('\n=== 11. term values follow the strict cents contract: null / exact zero / a cent / a sub-cent ===');

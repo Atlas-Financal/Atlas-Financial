@@ -94,7 +94,7 @@ check('A4: estimated income keeps the funding path estimated for a confirmed cos
 });
 
 // Source guards: the page must not rank, score, sort, or compute.
-const planSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'));
+const planSource = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8')));
 
 const slice5Region = (() => {
   const start = planSource.indexOf('AMANDA SLICE 5');

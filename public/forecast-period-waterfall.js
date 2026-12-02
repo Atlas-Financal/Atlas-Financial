@@ -58,6 +58,8 @@
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
+  // Backing checks for pending card purchases that no longer enter Budget Spent.
+  const budgetGroupFundingChecks = new WeakMap();
   function calendarHouseholdBudget(plan, asOf, start, end, role, opts) {
     opts = opts || {};
     const lookback = role === 'lookback';
@@ -83,7 +85,7 @@
       .filter(cat => cat && cat.id).map(cat => [cat.id, cat]));
     const printedCategoryIds = new Set(cycle && cycle.start ? CALENDAR_PERIOD_BUDGET_IDS.filter(id => {
       const cat = ownerTargetCategoryAt(planCategories.get(id), cycle.start);
-      return !!cat && paydayCyclePlanned(cat, cycle.start, plan) != null;
+      return !!cat && (cat.ledgerTargetUnavailable || paydayCyclePlanned(cat, cycle.start, plan) != null);
     }) : []);
     let coverage = useActuals
       ? (lookback
@@ -118,6 +120,20 @@
     const cardCoverage = useActuals && packet
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const reconById = new Map();
+    const groupsToConfirmByRow = new Map();
+    const pendingGroupCardsByRow = new Map();
+    const recordBudgetGroupToConfirm = (parent, cls, tx, unposted) => {
+      const category = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : cls.atlasRow || cls.categoryId;
+      for (const rowId of [category, cls.alsoListedIn]) {
+        if (!rowId) continue;
+        if (!groupsToConfirmByRow.has(rowId)) groupsToConfirmByRow.set(rowId, new Map());
+        groupsToConfirmByRow.get(rowId).set(parent.id, { date: parent.date });
+      }
+      if (category && unposted && tx.pending === true && tx.amount > 0 && isRevolvingCardAccount(tx)) {
+        if (!pendingGroupCardsByRow.has(category)) pendingGroupCardsByRow.set(category, []);
+        pendingGroupCardsByRow.get(category).push({ id: tx.id, date: tx.date });
+      }
+    };
     const confirmationRecon = [];
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
     // id, the purchases that row shows in its Spent while the household counts them once, in another row.
@@ -136,7 +152,7 @@
     const lookbackUnproven = useActuals && lookback && !!packet && !actualsReady;
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       for (const { tx, cls, amount: amt } of householdBudgetSupportingRows(plan, packet, windowStart, through,
-        Object.assign({}, opts, { categoryRefunds: true }))) {
+        Object.assign({}, opts, { categoryRefunds: true, recordBudgetGroupToConfirm: role === 'active' ? recordBudgetGroupToConfirm : null }))) {
         const catId = cls.atlasRow || cls.categoryId;
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
           const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
@@ -276,7 +292,7 @@
       ? (!declaredPlanAmountOk(otherCat.plannedPayday) ? 'target-invalid'
         : otherSpendTargetUndated(otherCat) ? 'target-undated' : null) : null;
     const targetsInvalid = Array.from(byId.values()).some(planCategoryTargetInvalid)
-      || otherWithheldReason != null;
+      || Array.from(byId.values()).some(cat => cat.ledgerTargetUnavailable) || otherWithheldReason != null;
     for (const id of CALENDAR_PERIOD_BUDGET_IDS) {
       if (planCategoryTargetInvalid(byId.get(id))) {
         items.push({
@@ -291,8 +307,8 @@
       }
       const cat = ownerTargetCategoryAt(byId.get(id), windowStart);
       if (!cat) continue;
-      const planned = paydayCyclePlanned(cat, windowStart, plan);
-      if (planned == null) continue;
+      const planned = cat.ledgerTargetUnavailable ? null : paydayCyclePlanned(cat, windowStart, plan);
+      if (planned == null && !cat.ledgerTargetUnavailable) continue;
       // A Lunch Money budget carried forward from an earlier period is an
       // estimate, and says why (Q2).
       const budgetCarried = lunchMoneyTargetCarried(byId.get(id), windowStart);
@@ -305,7 +321,7 @@
       const withheld = withheldCategories.has(id);
       const spent = actualsReady && !withheld ? spentFromRecon(recon) : null;
       const knownSpent = coverageLost || withheld ? spentFromRecon(recon) : null;
-      const overspend = lookback || withheld ? null
+      const overspend = planned == null || lookback || withheld ? null
         : (spent != null ? roundCent(Math.max(0, spent - planned)) : 0);
       // Owner 2026-09-04: a planned category reserves at least its
       // planned amount. Actuals fulfill that reserve up to plan;
@@ -315,14 +331,14 @@
       // planned + spent (that double-counts).
       // Completed lookback is disclosure, not a reserve: hold is
       // observed spent only. Unproven spent stays omitted.
-      const hold = lookback
+      const hold = planned == null ? null : lookback
         ? (spent != null ? roundCent(spent) : 0)
         : (spent != null
           ? roundCent(Math.max(planned, spent))
           : roundCent(knownSpent != null ? Math.max(planned, knownSpent) : planned));
       // The printed Remaining is the hold's own remainder (budgetRowRemaining), so the Budget page and the
       // from-today household allowance read one rule. No spent evidence leaves the plan unspent.
-      const remaining = lookback || withheld ? null
+      const remaining = planned == null || lookback || withheld ? null
         : (spent != null ? budgetRowRemaining({ planned, spent, hold }) : planned);
       const pendingRecon = actualsReady ? recon.filter(r => r.pending === true) : [];
       items.push({
@@ -337,7 +353,8 @@
         overspend,
         hold,
         projected: role === 'future',
-        ...(withheld ? { withheldReason: unresolvedCashReplacementCategories.has(id)
+        ...(cat.ledgerTargetUnavailable ? { withheldReason: 'ledger-budget-unavailable' }
+          : withheld ? { withheldReason: unresolvedCashReplacementCategories.has(id)
           ? 'pending-replacement-unresolved' : 'dropped-row' } : {}),
         // A carried budget keeps its plan estimated even when Spent is a
         // possible duplicate too: both amounts stay marked (spentTrust), and
@@ -351,7 +368,7 @@
         pendingRecon,
       });
     }
-    if (shoppingRecon.length || alsoById.has(SHOPPING_ROW_ID)) {
+    if (shoppingRecon.length || alsoById.has(SHOPPING_ROW_ID) || groupsToConfirmByRow.has(SHOPPING_ROW_ID)) {
       const also = alsoById.get(SHOPPING_ROW_ID) || [];
       const withheld = withheldCategories.has(SHOPPING_ROW_ID);
       const spent = actualsReady && !withheld ? spentFromRecon(shoppingRecon) : null;
@@ -407,7 +424,8 @@
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
-    } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null) {
+    } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null
+      || groupsToConfirmByRow.has(OTHER_SPENDING_ID)) {
       const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
         && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true);
@@ -438,6 +456,12 @@
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
+    }
+    for (const item of items) {
+      const groups = groupsToConfirmByRow.get(item.id);
+      if (groups) item.groupsToConfirm = Array.from(groups.values());
+      const pendingCards = pendingGroupCardsByRow.get(item.id);
+      if (pendingCards) budgetGroupFundingChecks.set(item, pendingCards);
     }
     // Retired future-only policy, before the new dated target. The current
     // owner target already entered its same reconciliation row once above.
@@ -1004,13 +1028,12 @@
         if (!adj || adj.omit || adj.amount == null) return false;
         return !(typeof adj.amount === 'number' && Number.isFinite(adj.amount) && adj.amount >= 0);
       };
+      const invalidIncomeReasons = planUnavailable ? [] : (plan.income || [])
+        .filter(stream => stream && !(opts.disabled || []).includes(stream.id))
+        .map(stream => planIncomeInvalidReason(stream, window.start, window.end, opts))
+        .filter(Boolean);
       const incomeLoadUnknown = !planUnavailable && (
-        // #821 finding 17 (slice 2): an income stream with a frequency the
-        // engine cannot expand, or an amount that is not a real amount,
-        // makes this period's income unknown, never the other streams' sum.
-        (plan.income || []).some(stream => stream
-          && !(opts.disabled || []).includes(stream.id)
-          && planIncomeInvalidReason(stream, window.start, window.end, opts) != null)
+        invalidIncomeReasons.length > 0
         // #823: a refused one-off replacement is unknown even when its id@date
         // collides with a known modelled row (an owner row named like it).
         || (plan.income || []).some(stream => stream
@@ -1128,7 +1151,7 @@
           : !(row.planned != null && Number.isFinite(Number(row.planned)))
             && !(row.amount != null && Number.isFinite(Number(row.amount)))));
       const windowLoadUnknowns = scheduledLoadUnknowns.filter(u => u.dateUnknown
-        ? !u.from || u.from <= window.end
+        ? (!u.from || u.from <= window.end) && (!u.through || u.through >= window.start)
         : u.date >= window.start && u.date <= window.end);
       // A completed period reads the same dated scheduled unknowns its total
       // and unconfirmedBills already withhold on (scheduledBillAmountUnknown
@@ -1187,7 +1210,9 @@
       // Null whenever period income is published. Consumers read the trust
       // fields for qualification; this string is the explanation, and no
       // renderer change is required (or claimed) for it.
-      const incomeUnavailableReason = incomeLoadUnknown
+      const incomeUnavailableReason = invalidIncomeReasons.includes('income-anchor-invalid')
+        ? 'A biweekly income has no valid anchor date (income-unavailable), so period income is not published.'
+        : incomeLoadUnknown
         ? 'A scheduled receipt in this period has an unknown amount (income-unavailable), so period income is not published.'
         : null;
       const periodBillLoadTrust = periodWaterfallTotalTrust(
@@ -2137,6 +2162,7 @@
         if (!finite(row.hold) || !finite(row.spent)) issues.push(failure('budget-category-amount-unavailable',
           'The household allowance or observed spending is unavailable for this category.', { categoryLabel: safeLabel(row.label) }));
         for (const pending of row.pendingRecon || []) issues.push(...pendingSpendFailures(pending, row.label));
+        for (const pending of budgetGroupFundingChecks.get(row) || []) issues.push(...pendingSpendFailures(pending, row.label));
       }
       if ((!strict || p.start < asOf)
           && Math.abs(roundCent(items.reduce((sum, row) => sum + row.hold, 0)) - p.budgetHold) > 0.01) {

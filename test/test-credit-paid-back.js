@@ -230,13 +230,15 @@ const mainPage = render(show, oldAdvice);
 const creditLine = html => (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [''])[0];
 // The revised Credit line reads the paid total beside the same published deduction.
 const deductionCell = html => (/<span class="n[^"]*" data-source="stackSummary\.surplus\.terms\.credit">[^<]*<\/span>/.exec(creditLine(html)) || [''])[0];
-ok(creditLine(live.wf) !== '' && text(creditLine(live.wf)) === '− Credit $350 / $6' && deductionCell(live.wf) !== ''
-  && deductionCell(live.wf) === deductionCell(mainPage.wf),
-  'the Credit line reads paid back / deduction ($350 / $6), and the deduction prints exactly as on main', text(creditLine(live.wf)));
+ok(text(creditLine(live.wf)) === '− Credit $350 / $6.25' && text(deductionCell(live.wf)) === '$6.25'
+  && text(deductionCell(mainPage.wf)) === '$6',
+  'the Credit line reads paid back / deduction and preserves the full published $6.25 deduction', text(creditLine(live.wf)));
 ok(/Already counted above −\$344/.test(text(mainPage.wf)) && /\$136\b/.test(text(mainPage.wf)),
   'control: main\'s dropdown printed Travel\'s 136 and "Already counted above −$344", the row this change removes', text(mainPage.wf).slice(0, 240));
-ok(dropRows.length === 3 && /\$100 \/ \$236.*Left \$136/.test(travelRow) && dropRows.some(row => /\$250 \/ \$114.*Left \$0/.test(row)),
-  'the dropdown adds the published payments and targets to the two existing card remainders', JSON.stringify(dropRows));
+// The other cards' targets are dashes in the stack (new charges unknown): each keeps a dash row, never $0.
+ok(dropRows.length === 5 && /\$100 \/ \$236.*Left \$136/.test(travelRow) && dropRows.some(row => /\$250 \/ \$114.*Left \$0/.test(row))
+  && dropRows.filter(row => /\$0 \/ —.*Left —/.test(row)).length === 2,
+  'the dropdown adds the published payments and targets to the two existing card remainders, and a dash row for each card whose target is unknown', JSON.stringify(dropRows));
 
 console.log('2a. Through recommend and the real page: beyond-minimum netting, the Credit line unchanged and no counted row');
 // The invented card-coverage world (fixtures/card-coverage-aggregate-world): a manual pay-down-only card, 200.00 over its

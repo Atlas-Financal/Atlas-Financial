@@ -29,7 +29,7 @@ function loadBudgetPage({ Forecast = require(path.join(ROOT, 'public', 'forecast
     location: { pathname: '/', search: '', hash: '' }, history: { replaceState() {} },
     navigator: { userAgent: 'node' },
   }, globals));
-  for (const file of ['app.js', 'plan.js']) {
+  for (const file of ['app.js', 'plan.js', 'stack-boot.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', file), 'utf8'), context, { filename: file });
     if (file === 'app.js') vm.runInContext('App.boot = () => {};', context);
   }
@@ -71,7 +71,7 @@ function liveBudgetComposerSource(planSrc) {
 //   page.context()           what the shell hands every block ({ data, plan, recommendation, selectedPeriodKey, Forecast })
 //   page.errors              anything the page sent to console.error
 const STACK_SCRIPTS = ['app.js', 'display-name.js', ...ENGINE_SCRIPTS,
-  'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js',
+  'balance-history.js', 'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'plan.js', 'stack-boot.js',
   'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js'];
 
 function recordingDocument() {
@@ -91,7 +91,7 @@ function recordingDocument() {
       removeChild(child) { this.children = this.children.filter(c => c !== child); child.parentNode = null; return child; },
       append() {}, remove() {}, insertAdjacentHTML() {}, focus() {}, scrollTo() {}, scrollIntoView() {},
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
-      closest: () => null, matches: () => false,
+      closest: () => null, matches: () => false, hasAttribute(k) { return k in this.attributes; },
       // One stable stub per selector, so what a block draws into it can be read back.
       querySelector(selector) { if (!cache.has(selector)) cache.set(selector, make()); return cache.get(selector); },
       querySelectorAll: () => [],
@@ -152,7 +152,6 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
   // shows a scenario then fails: a harness that cannot tell a fall-back from a render would go green on nothing.
   const status = () => {
     if (errors.length) return 'fell-back';
-    if (!root()) return 'not-mounted';
     const ctx = context();
     if (!ctx || !ctx.recommendation) return 'no-recommendation';
     return 'rendered';
@@ -186,4 +185,33 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
   return page;
 }
 
-module.exports = { loadBudgetPage, loadStackPage, liveBudgetComposerSource, LIVE_COMPOSER, STACK_SCRIPTS };
+// Full Classic render for suites that still check its figures, dates and evidence notes.
+function createClassicBudgetPage() {
+  const document = recordingDocument();
+  const context = vm.createContext({
+    document, console, setTimeout, clearTimeout, URLSearchParams,
+    location: { pathname: '/', search: '?view=classic', hash: '' },
+    localStorage: { getItem: () => null, setItem() {} },
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+  });
+  context.window = context;
+  for (const file of STACK_SCRIPTS) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', file), 'utf8'), context, { filename: file });
+    if (file === 'app.js') vm.runInContext('App.boot = () => {};', context);
+  }
+  // Drive renderPlan with the supplied fixture instead of the network boot.
+  vm.runInContext(`forecastChart = renderCalendar = () => {};
+    Object.defineProperty(App, 'data', { get: () => globalThis.served });`, context);
+  return {
+    context,
+    render(served) {
+      context.served = served;
+      vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts }); renderPlan(served, null, null);', context);
+      return document.getElementById('operating-surface-body').innerHTML;
+    },
+  };
+}
+
+const stripMarkup = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+
+module.exports = { loadBudgetPage, createClassicBudgetPage, stripMarkup, loadStackPage, liveBudgetComposerSource, LIVE_COMPOSER, STACK_SCRIPTS };

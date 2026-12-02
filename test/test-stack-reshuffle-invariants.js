@@ -372,11 +372,11 @@ function cell(html, source) {
   assert.match(plain(span), /^[+\u2212-]?\$[\d,]+(?:\.\d{2})?$/);
   return Number(plain(span).replace('\u2212', '-').replace(/[$,]/g, ''));
 }
-function waterfall(view, html, roundingDifference = 0) {
+function waterfall(view, html) {
   const s = view.stackSummary,
     t = s.surplus.terms;
   const surplus = cell(html, 'stackSummary.surplus.amount');
-  assert.equal(surplus, s.surplus.amount === null ? null : Math.round(s.surplus.amount));
+  assert.equal(surplus, s.surplus.amount);
   if (!t) {
     assert.equal(s.surplus.amount, null);
     return;
@@ -389,19 +389,18 @@ function waterfall(view, html, roundingDifference = 0) {
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
+  if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
   const printed = terms.map(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
     const value = cell(html, key);
-    assert.equal(value, Math.round(raw), key);
-    return value;
+    assert.equal(cents(value), cents(raw), key);
+    return cents(value);
   });
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
   assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
-  const delta = surplus - subtract(printed);
-  if (roundingDifference) defect(12, 'independent half-dollar rounding', delta, roundingDifference);
-  else assert.equal(delta, 0, 'printed dollars add up');
+  assert.equal(cents(surplus), subtract(printed), 'printed amounts add up to the cent');
 }
 function cardTile(html, line) {
   const card = capture(
@@ -420,11 +419,11 @@ function cardTile(html, line) {
   assert.equal(card.includes('aria-label="Minimum covered'), line.minimumCovered.value === true, 'tile tick');
   assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
 }
-function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
+function surfaces(r, ids = ['travelvisa']) {
   const box = { innerHTML: '', addEventListener() {} };
   renderers.credit(box, r.ctx);
   const html = renderer.StackWaterfall.html(r.ctx, { creditOpen: true });
-  waterfall(r.view, html, roundingDifference);
+  waterfall(r.view, html);
   const breakdown = r.s.creditBreakdown;
   const cards = { innerHTML: '' };
   renderers.cards(cards, r.ctx);
@@ -432,7 +431,7 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   const paidBills = plain(capture(summary, /<span class="sc-f[^"]*">([\s\S]*?)<\/span>/, 'Bills head'));
   assert.equal(
     paidBills,
-    r.s.bills.paid === null ? shown(null) : shown(r.s.bills.paid) + ' / ' + shown(r.s.bills.other)
+    shown(r.s.bills.paid) + (r.s.bills.other === null ? '' : ' / ' + shown(r.s.bills.other))
   );
   // OD-052 (BUILD 7): the head is Σ Paid back / Σ target over the displayed lines with something to pay back, worked
   // here from those lines (a withheld figure withholds its side; a reversal is read from Forecast's published side).
@@ -446,8 +445,12 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
   assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
   // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
-  const rowsSum = breakdown.rows.some((row) => row.amount === null) ? null
-    : breakdown.rows.reduce((a, row) => a + cents(row.amount), 0) / 100;
+  // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
+  const openIds = new Set(open.map((l) => l.id));
+  for (const row of breakdown.rows) if (!openIds.has(row.debtId) && r.s.credit.lines.some((l) => l.id === row.debtId)) assert.equal(row.amount, null, 'a dash-only dropdown row is unpublished');
+  const counted = breakdown.rows.filter((row) => openIds.has(row.debtId) || !r.s.credit.lines.some((l) => l.id === row.debtId));
+  const rowsSum = counted.some((row) => row.amount === null) ? null
+    : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
   assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'),
     r.s.credit.totals.paidBack.amount === null ? null : Math.round(r.s.credit.totals.paidBack.amount));
@@ -602,8 +605,8 @@ function generated(p) {
     const r = observe(p, name),
       l = r.l;
     // The known subtotal still disappears. An unpaid portion of the $25
-    // minimum is a lower bound. Paying the minimum gives no exact remainder.
-    const unpaidMinimum = paid < 2500 ? 2500 - paid : null;
+    // minimum is a lower bound. Paying the minimum gives an exact $0 remainder.
+    const unpaidMinimum = paid < 2500 ? 2500 - paid : 0;
     defect(
       6,
       name + ' loses supported spend',
@@ -617,7 +620,7 @@ function generated(p) {
       // #1980: a debit that may be a card payment holds the card coverage: no surplus amount is published.
       ['unavailable', 'estimated', 'estimated', HELD_RESHUFFLE.has(name) ? 'unavailable' : 'estimated']
     );
-    assert.equal(l.stillToPayBack.trust, unpaidMinimum === null ? 'unavailable' : 'estimated', name + ' remainder trust');
+    assert.equal(l.stillToPayBack.trust, 'estimated', name + ' remainder trust');
     assert.equal(cents(r.view.budgetHold), hold);
     // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row, so the
     // Credit deduction is bounded by it under desk ruling (E): max(0, minimum - known charges), not the whole minimum.
@@ -785,7 +788,7 @@ async function compact(p) {
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }
-  surfaces(observe({ ...p, bill: 16.5 }, 'mapped'), ['travelvisa'], 1);
+  surfaces(observe({ ...p, bill: 16.5 }, 'mapped'));
 }
 function retention(p) {
   for (const next of ['manual', 'stale', 'duplicateExact']) {
@@ -888,7 +891,7 @@ async function main() {
   assert.deepEqual(
     [...ids].sort((a, b) => a - b),
     // 9 (completed-period minimum in the dropdown) is fixed by BUILD 7 and is a hard assertion in compact().
-    [2, 4, 5, 6, 7, 10, 11, 12]
+    [2, 4, 5, 6, 7, 10, 11]
   );
   for (const label of defects) console.log('KNOWN-DEFECT ' + label);
   console.log(

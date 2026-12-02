@@ -85,7 +85,7 @@ function bootPage(data, servedPeriods = periods) {
       return r;
     };
   }
-  for (const f of ['public/budget-surface.js', 'public/plan.js', 'public/stack-shell.js']) vm.runInContext(read(f), sb, { filename: f });
+  for (const f of ['public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js', 'public/stack-shell.js']) vm.runInContext(read(f), sb, { filename: f });
   return new Promise(resolve => setTimeout(() => resolve({ calls, sb, errors }), 60));
 }
 
@@ -131,7 +131,6 @@ const CEILING = {
   'forecast.recommendation': 'calculated',
   'forecast.predictedEndingBalance': 'calculated',
   'current.debts.facilities[]': 'calculated',
-  'planning.trajectory.normalSpending': 'calculated',
 };
 function packetTags(packet) {
   const out = [];
@@ -192,6 +191,25 @@ function invented(extra) {
       const facility = packet.current.debts.facilities.find(row => row.id === id);
       ok(facility && facility.overLimit === expected, 'card limit verdict — ' + id);
     }
+  }
+
+  {
+    const repayments = name => {
+      const { data } = require('./fixtures/figures-inputs/' + name + '.json');
+      const packet = require('../scripts/assistant-packet').buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+      return packet.current.creditRepayments.lines;
+    };
+    const released = repayments('card-hold-release');
+    const card = released.find(line => line.id === 'travelvisa');
+    ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
+      'the packet copies the current Credit payment and published nonzero target');
+    const unknown = released.find(line => line.id === 'cashback');
+    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
+      'a known zero payment survives beside an unavailable Credit target');
+    const heloc = released.find(line => line.id === 'heloc');
+    ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
+    const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
+    ok(held?.paidBack === null && held.target === null, 'withheld Credit figures stay unavailable');
   }
 
   const cases = [
@@ -318,6 +336,25 @@ function invented(extra) {
       'the packet does not publish the committed opening as current, status ok', cash ? String(cash.status) : 'none');
   }
 
+  {
+    const { data } = require('./fixtures/figures-inputs/savings-live-ready.json');
+    const build = (served, history) => require('../scripts/assistant-packet').buildPacket({
+      data: served, periods: history, env: {}, questionsMarkdown: '',
+    });
+    for (const [history, reason] of [[null, 'periods-unavailable'], [{ periods: {} }, 'actuals-window-unavailable']]) {
+      const actuals = build(data, history).actuals;
+      ok(actuals.status === 'unavailable' && actuals.reason === reason && !('spendingTotal' in actuals),
+        'historical totals stay unavailable — ' + reason);
+      const row = actuals.currentPeriodCategories.find(item => item.id === 'groceries');
+      ok(row?.planned === 80 && row.remaining === 60, 'current budget survives missing history — ' + reason);
+      const held = build({ ...data, settlementEvidenceStatus: {
+        status: 'unavailable', reason: 'invalid-configuration',
+      } }, history).actuals.currentPeriodCategories;
+      ok(held.status === 'unavailable' && held.reason === 'invalid-configuration',
+        'settlement withholding survives missing history — ' + reason);
+    }
+  }
+
   console.log('\n=== a withheld settlement outcome publishes no plan on the Stack page and none in the packet (ATLAS-080) ===');
   {
     const d = invented();
@@ -332,6 +369,27 @@ function invented(extra) {
     const f = pkt.packet.forecast;
     ok(f && f.status === 'unavailable' && f.recommendation && f.recommendation.status === 'unavailable',
       'the packet prints the recommendation as unavailable', f ? String(f.status) : 'none');
+  }
+
+  {
+    const assert = require('node:assert/strict');
+    const { data } = require('./fixtures/figures-inputs/stack-card-summary.json');
+    const { loadStackPage } = require('./lib/budget-page-harness');
+    const page = await loadStackPage({ data });
+    const view = page.context().recommendation.payPeriodViews.find(period => period.role === 'active');
+    const ids = Array.from(page.blockHtml('cards').matchAll(/data-stack-sheet="budget:([^"]+)"/g), match => match[1]);
+    assert.deepEqual(ids, ['groceries', 'other-spending']);
+    const amounts = row => [row.id, row.planned, row.spent, row.remaining];
+    const expected = ids.map(id => amounts(view.householdBudget.find(row => row.id === id)));
+    assert.deepEqual(expected, [['groceries', 450, 827.8, -377.8], ['other-spending', null, 135.94, null]]);
+    const packet = require('../scripts/assistant-packet').buildPacket({
+      data, periods: { periods: { all: { months: 1, spending: [] } } }, questionsMarkdown: '',
+    });
+    const checkRows = rows => assert.deepEqual(rows.map(amounts), expected);
+    checkRows(packet.actuals.currentPeriodCategories);
+    // Restore the old action-list source: the comparator must reject its different membership.
+    assert.throws(() => checkRows(page.context().recommendation.currentPeriodAction.categories), assert.AssertionError);
+    ok(true, 'packet budget membership and amounts match Stack, and the old row source fails parity');
   }
 
   console.log(`\n${checks} checks, ${failures} failed`);

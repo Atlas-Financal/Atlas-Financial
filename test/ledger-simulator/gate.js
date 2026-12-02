@@ -40,6 +40,13 @@ const fail = (message) => {
   throw new LedgerError(message);
 };
 const text = (v) => typeof v === 'string' && v.trim().length > 0 && !v.includes('|');
+const DAY_MS = 24 * 60 * 60 * 1000;
+function utcDay(value, where) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(where + ' must be a UTC date (YYYY-MM-DD)');
+  const ms = Date.parse(value + 'T00:00:00.000Z');
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== value) fail(where + ' must be a real UTC date');
+  return ms;
+}
 const exactKeys = (obj, keys, where) => {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail(where + ' must be an object');
   const extra = Object.keys(obj).filter((k) => !keys.includes(k));
@@ -50,7 +57,9 @@ const exactKeys = (obj, keys, where) => {
 
 const keyOf = (e) => [e.invariant, e.cause, e.figure, e.habit, e.effect].join('|');
 
-function validateLedger(ledger) {
+function validateLedger(ledger, { now = new Date() } = {}) {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) fail('ledger clock must be a valid date');
+  const today = utcDay(now.toISOString().slice(0, 10), 'ledger clock');
   exactKeys(ledger, ['schema', 'note', 'run', 'entries'], 'ledger');
   if (ledger.schema !== 1) fail('ledger schema must be 1');
   if (!text(ledger.note)) fail('ledger note must be a non-empty string');
@@ -73,7 +82,7 @@ function validateLedger(ledger) {
     const where = 'entry ' + (e && typeof e.id === 'string' ? e.id : '#' + i);
     exactKeys(
       e,
-      ['id', 'invariant', 'cause', 'figure', 'habit', 'effect', 'rootCause', 'witness', 'clearedBy'],
+      ['id', 'invariant', 'cause', 'figure', 'habit', 'effect', 'rootCause', 'witness', 'clearedBy', 'approval'],
       where
     );
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(e.id)) fail(where + ': id must be lower-case words joined by hyphens');
@@ -87,6 +96,14 @@ function validateLedger(ledger) {
     exactKeys(e.clearedBy, ['status', 'ref'], where + ' clearedBy');
     if (!STATUSES.includes(e.clearedBy.status)) fail(where + ': clearedBy status must be one of ' + STATUSES.join(', '));
     if (!text(e.clearedBy.ref)) fail(where + ': clearedBy ref must name the issue, PR or backlog item');
+    exactKeys(e.approval, ['owner', 'approvedOn', 'expiresOn', 'reason'], where + ' approval');
+    if (!text(e.approval.owner)) fail(where + ': approval owner must name the accountable role');
+    if (!text(e.approval.reason) || /[\r\n]/.test(e.approval.reason)) fail(where + ': approval reason must be one non-empty line');
+    const approved = utcDay(e.approval.approvedOn, where + ' approval date');
+    const expires = utcDay(e.approval.expiresOn, where + ' expiry date');
+    if (approved > today) fail(where + ': approval date is in the future');
+    if (expires <= approved || expires - approved > 14 * DAY_MS) fail(where + ': expiry must be after approval and within 14 days');
+    if (today >= expires) fail(where + ': exception expired on ' + e.approval.expiresOn + ' UTC');
     if (ids.has(e.id)) fail('duplicate entry id ' + e.id);
     if (keys.has(keyOf(e))) fail('duplicate entry for ' + keyOf(e));
     ids.add(e.id);

@@ -15,6 +15,9 @@
 //   remaining household hold = max(0, 150 - funded, uncovered card purchases),
 //   funded = Bills-to-Weekly transfers (less Weekly card payments' non-
 //   household share) + Bills card payments' household share.
+// #1916 (Grok Bot, rule 17): only a debit from Bills meets the Bills minimum, so a
+// Weekly payment covers the purchase first and the rest is prior debt; the 25
+// minimum stays due from Bills (remaining bills 25).
 const assert = require('node:assert/strict');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
 
@@ -28,27 +31,28 @@ const go = rows => run(world(rows, { edit: weeklyOpening }));
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 const issues = s => (s.coverage.issues || []).map(i => i.code);
-const figures = (s, avail, billsEnd, why) => {
+const figures = (s, avail, billsEnd, why, fromBills = false) => {
   check(s.coverage.status === 'ready', why + ': ready ' + JSON.stringify(s.coverage.issues));
   check(s.coverage.reservedCash === 0, why + ': reserve 0');
   check(s.coverage.payments.length === 1, why + ': one payment (got ' + s.coverage.payments.length + ')');
   const p = s.coverage.payments[0];
-  check(p.minimumPayment === 25 && p.backfill === 80 && p.cardPayment === 0, why + ': minimum 25 first, then the 80 purchase');
+  if (fromBills) check(p.minimumPayment === 25 && p.backfill === 80 && p.cardPayment === 0, why + ': minimum 25 first, then the 80 purchase');
+  else check(p.minimumPayment === 0 && p.backfill === 80 && p.cardPayment === 25, why + ': the 80 purchase, then 25 prior debt, no minimum');
   check(s.period.fromTodayFunding.availableNow === avail, why + ': available now ' + avail + ' (got '
     + s.period.fromTodayFunding.availableNow + ')');
   const b = s.period.billsAccountPeriodBalance;
   check(b.status === 'ready' && b.amount === billsEnd, why + ': Bills period end ' + billsEnd + ' (got ' + b.amount + ')');
-  check(b.remainingBills === 0, why + ': the covered minimum is no longer a Bills requirement');
+  check(b.remainingBills === (fromBills ? 0 : 25), why + (fromBills ? ': the covered minimum is no longer a Bills requirement' : ': the minimum is still a Bills requirement'));
   return b;
 };
 const orders = rows => [['in order', rows], ['reversed', rows.slice().reverse()]];
 
-// 1. Weekly-funded pair, no transfer this period. Weekly pays 105: the 25
-// minimum, then the 80 purchase. Bills stays 500 (no fictitious debit).
-// Available now: Bills 500 + Weekly 195 - 0 - 70 groceries left - 0 = 625.
-// Bills end: 500 - 0 - max(0, 150 - 0, 0) = 350.
+// 1. Weekly-funded pair, no transfer this period. Weekly pays 105: the 80
+// purchase, then 25 prior debt (never the Bills minimum). Bills stays 500 (no fictitious debit).
+// Available now: Bills 500 + Weekly 195 - 25 minimum - 70 groceries left - 0 = 600.
+// Bills end: 500 - 25 - max(0, 150 - 0, 0) = 325.
 for (const [name, rows] of orders([purchase, ...pay('weekly', 105)])) {
-  const b = figures(go(rows), 625, 350, 'Weekly-funded, ' + name);
+  const b = figures(go(rows), 600, 325, 'Weekly-funded, ' + name);
   check(b.observedCash === 500, 'Weekly-funded, ' + name + ': Bills cash 500, untouched by the Weekly payment');
   check(!issues(go(rows)).includes('coverage-weekly-funded-payment-unmodeled'), 'Weekly-funded, ' + name + ': no Weekly hold');
 }
@@ -56,17 +60,16 @@ for (const [name, rows] of orders([purchase, ...pay('weekly', 105)])) {
 // Available now: Bills 395 + Weekly 300 - 0 - 70 - 0 = 625 (the same household money).
 // Bills end: 395 - 0 - max(0, 150 - 80, 0) = 325.
 for (const [name, rows] of orders([purchase, ...pay('bills', 105)])) {
-  const b = figures(go(rows), 625, 325, 'Bills-funded control, ' + name);
+  const b = figures(go(rows), 625, 325, 'Bills-funded control, ' + name, true);
   check(b.observedCash === 395, 'Bills-funded control, ' + name + ': Bills cash 395');
 }
 // 3. Bills sends 150 to Weekly, then Weekly pays the card 105. Its non-
-// household share is 105 - 80 = 25 (the minimum), so funded = 150 - 25 = 125.
-// Available now: Bills 350 + Weekly 345 - 0 - 70 - 0 = 625.
-// Bills end: 350 - 0 - max(0, 150 - 125, 0) = 325. Without the reconciliation
-// it would read 350: the 25 released once as household funding and again as
-// the paid minimum.
+// household share is 105 - 80 = 25 (prior debt), so funded = 150 - 25 = 125.
+// Available now: Bills 350 + Weekly 345 - 25 minimum - 70 - 0 = 600.
+// Bills end: 350 - 25 - max(0, 150 - 125, 0) = 300. Without the reconciliation
+// it would read 325: the 25 released once as household funding and again.
 for (const [name, rows] of orders([purchase, ...xfer(150), ...pay('weekly', 105)])) {
-  figures(go(rows), 625, 325, 'transfer then Weekly payment, ' + name);
+  figures(go(rows), 600, 300, 'transfer then Weekly payment, ' + name);
 }
 // 4. An unpaired Weekly debit (no card credit) still holds, as today.
 for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash']])) {
@@ -91,10 +94,10 @@ for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash']])) {
 // 6. A noted Weekly debit with no credit (#1298's note path, combined with this
 // change): a TD "TFR-TO C/C" from Weekly whose note names Travel Visa pays the
 // card once, exactly as the paired Weekly payment in case 1 does.
-// Available now 625; Bills end 350; Bills cash 500.
+// Available now 600; Bills end 325; Bills cash 500.
 for (const [name, rows] of orders([purchase, ['weekly', 105, null, 'cash', { payee: 'AB123 TFR-TO C/C',
   original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa ...9999' }]])) {
-  const b = figures(go(rows), 625, 350, 'noted Weekly debit, ' + name);
+  const b = figures(go(rows), 600, 325, 'noted Weekly debit, ' + name);
   check(b.observedCash === 500, 'noted Weekly debit, ' + name + ': Bills cash 500');
 }
 

@@ -25,8 +25,8 @@ let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â€” ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 
 (async () => {
-  ok(STACK_SCRIPTS.filter(f => /^stack-/.test(f)).length === 5 && STACK_SCRIPTS.includes('plan.js'),
-    'the harness loads the shell, its four blocks, and plan.js (which holds the settlement gate until C1 S5)');
+  ok(STACK_SCRIPTS.filter(f => /^stack-(?!boot)/.test(f)).length === 5 && STACK_SCRIPTS.includes('stack-boot.js'),
+    'the harness loads the shell, its four blocks, and stack-boot.js (the settlement gate and boot; plan.js stays loaded until C1 S7)');
   const pageFiles = pageScripts().map(s => s.file.replace('public/', ''));
   ok(pageFiles.filter(f => /^stack-/.test(f)).every(f => STACK_SCRIPTS.includes(f)),
     'every Stack script the page loads is one the harness loads');
@@ -34,7 +34,7 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
   const data = fixture();
   const page = await loadStackPage({ data });
   ok(page.status() === 'rendered', 'the Stack page renders the invented household', page.status());
-  ok(page.errors.length === 0, 'the shell did not fall back to the classic page', String(page.errors.length));
+  ok(page.errors.length === 0, 'the shell did not show its retry state', String(page.errors.length));
   for (const name of ['waterfall', 'cards', 'credit']) ok(page.blockHtml(name).length > 200, 'the ' + name + ' block drew into its container');
   const keys = page.periodKeys();
   ok(keys.length >= 4, 'the page offers several pay periods', String(keys.length));
@@ -72,16 +72,13 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
   // Each status() line has a scenario that reaches it. A scenario returns the status and a few reads taken from it.
   const F2 = require('../public/forecast.js');
   const scenarios = {
-    // The page fell back: Forecast throws when the shell asks for the plan.
+    // The page showed its retry state: Forecast throws when the shell asks for the plan.
     'fell-back': lib => lib.loadStackPage({ data: fixture(),
       Forecast: Object.assign({}, F2, { recommend: (...args) => {
-        // Only the shell's own call throws (the classic page, which runs first, would stop the shell being reached).
+        // Only the shell's own call throws (plan.js, which runs first, would stop the shell being reached).
         if (/stack-shell\.js/.test(new Error().stack)) throw new Error('forced');
         return F2.recommend(...args);
       } }) }),
-    // The shell stays inert on the classic route: nothing is mounted.
-    'not-mounted': lib => lib.loadStackPage({ data: fixture(),
-      globals: { location: { pathname: '/', search: '?view=classic', hash: '', href: 'http://stack-page.test/?view=classic', reload() {} } } }),
     // ATLAS-080: a withheld settlement outcome publishes no plan, so the shell has no recommendation.
     'no-recommendation': lib => lib.loadStackPage({ data: Object.assign(fixture(), { settlementEvidenceStatus: { status: 'unavailable', reason: 'invalid-configuration' } }) }),
     'rendered': lib => lib.loadStackPage({ data: fixture() }),
@@ -91,11 +88,11 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
     for (const [name, make] of Object.entries(scenarios)) out[name] = (await make(lib)).status();
     return out;
   };
-  const expectedStatuses = { 'fell-back': 'fell-back', 'not-mounted': 'not-mounted', 'no-recommendation': 'no-recommendation', rendered: 'rendered' };
+  const expectedStatuses = { 'fell-back': 'fell-back', 'no-recommendation': 'no-recommendation', rendered: 'rendered' };
   const real = await statusesOf(require('./lib/budget-page-harness'));
   ok(JSON.stringify(real) === JSON.stringify(expectedStatuses),
-    'each scenario reaches its own status: fell-back, not-mounted, no-recommendation and rendered', JSON.stringify(real));
-  for (const name of ['fell-back', 'not-mounted', 'no-recommendation']) {
+    'each scenario reaches its own status: fell-back, no-recommendation and rendered', JSON.stringify(real));
+  for (const name of ['fell-back', 'no-recommendation']) {
     const p = await scenarios[name](require('./lib/budget-page-harness'));
     ok(p.blockHtml('waterfall') === '' && p.context() === null && p.periodKeys().length === 0 && p.selectedKey() === null,
       'a page that is ' + name + ' returns no block HTML, context, periods or selection');
@@ -130,7 +127,7 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
   ok(await handlerErrorRecorded(require('./lib/budget-page-harness')),
     'an error out of the click handler is recorded as one page error, does not throw, and the page reads fell-back');
 
-  // A fall-back on a later draw: the page rendered, then a later draw throws and the shell hands back the classic page.
+  // A fall-back on a later draw: the page rendered, then a later draw throws and the shell shows its retry state.
   const later = await loadStackPage({ data: fixture() });
   const laterKeys = later.periodKeys();
   ok(later.status() === 'rendered' && later.blockHtml('waterfall').length > 200, 'the page rendered before the later draw');
@@ -146,7 +143,6 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
   const source = fs.readFileSync(path.join(__dirname, 'lib', 'budget-page-harness.js'), 'utf8');
   const mutants = [
     ['the errors line', "    if (errors.length) return 'fell-back';\n", ''],
-    ['the not-mounted line', "    if (!root()) return 'not-mounted';\n", ''],
     ['the no-recommendation line', "    if (!ctx || !ctx.recommendation) return 'no-recommendation';\n", ''],
     ['the gate on blockHtml', "blockHtml: name => (live() && block(name)", "blockHtml: name => ((true) && block(name)"],
     ['the gate on selectPeriod', "      if (!live()) return null;\n      const handlers", "      const handlers"],

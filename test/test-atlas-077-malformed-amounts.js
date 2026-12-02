@@ -1,13 +1,12 @@
 'use strict';
-/* ATLAS-077 (#726) — Supplementary VM renderer and Assistant-packet
+/* ATLAS-077 (#726) — Supplementary Stack renderer and Assistant-packet
  * regression suite for malformed scheduled bill, commitment, and obligation
  * amounts (companion to the real-browser Playwright acceptance suite in
  * `test/browser-malformed-scheduled-amounts-acceptance.js`).
  *
  * Exercises the merged PR #637 (`a6cdd394`) `Forecast.scheduledAmountState`
  * fail-closed contract in Node/VM and packet helpers:
- *   1. Active Budget surface (`public/budget-surface.js` + `public/plan.js`)
- *      in both Pay Period and Month (Road Ahead / `baselineTrajectory`) views.
+ *   1. Forecast figures and the default Stack page for the current pay period.
  *   2. Assistant / Talk context packet (`scripts/assistant-packet.js`).
  *   3. Transition & recovery lifecycle: valid numeric schedule -> malformed
  *      scheduled amounts (`null`, `NaN`, `"1,900"`, `""`, `"$85"`, `Infinity`,
@@ -20,20 +19,12 @@
  *
  * `node test/test-atlas-077-malformed-amounts.js`
  */
-const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
+const { loadStackPage } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const F = require('../public/forecast.js');
 const fx = require('./fixtures/budget-surface-data.js');
 const Assistant = require('../scripts/assistant-packet.js');
-const { sourceText } = require('./test-source-text.js');
-
-const ROOT = path.join(__dirname, '..');
-const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
-const strip = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-
 let failures = 0;
 function ok(cond, label, detail = '') {
   if (!cond) failures++;
@@ -77,56 +68,32 @@ assert.equal(EXPECT.finalValid, 1632.01);
 assert.equal(EXPECT.finalZeroInternet, 1717.01);
 assert.equal(EXPECT.simBillsTotal91d, 4935);
 
-function stubEl() {
-  return {
-    innerHTML: '', textContent: '', hidden: false, value: '',
-    style: { setProperty() {}, getPropertyValue() { return ''; } }, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
-    appendChild() {}, insertAdjacentHTML() {}, closest() { return null; }, children: [],
-  };
+const stackCases = [];
+function recommendation(data) {
+  return F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data, {}));
 }
 
-function createBudgetPage() {
-  const els = new Map();
-  const context = vm.createContext({ escapeHtml: require('./app-escape-html'),
-    Forecast: F, console, addEventListener() {}, setTimeout, clearTimeout,
-    document: {
-      addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { if (!els.has(id)) els.set(id, stubEl()); return els.get(id); },
-      documentElement: { dataset: {}, style: {} }, createElement: stubEl, createElementNS: stubEl, body: stubEl(),
-    },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} },
-    location: { pathname: '/', search: '' },
-  });
-  context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
-  vm.runInContext(read('public/app.js'), context);
-  vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js']) {
-    vm.runInContext(read(path.join('public', f)), context);
+async function checkStackCases() {
+  const page = await loadStackPage({ data: fx.served() });
+  const app = vm.runInContext('App', page.sandbox);
+  const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const [label, data, available] of stackCases) {
+    // Redraw the same mounted page so stale values and a failure to recover are observable.
+    app.data.plan = data.plan;
+    app.rerender();
+    assert.equal(page.status(), 'rendered', label + ': Stack page rendered');
+    assert.equal(page.selectedKey(), '2026-08-14', label + ': current period selected');
+    const waterfall = page.blockHtml('waterfall');
+    // Check the visible rows, including the dash for withheld surplus. Bills contains
+    // 1,400 + 120 + 85 here; the 60 minimum is a separate Credit deduction.
+    const bills = /data-row="bills">([\s\S]*?)<\/li>/.exec(waterfall);
+    const surplus = /data-row="surplus">([\s\S]*?)<\/section>/.exec(waterfall);
+    assert.ok(bills && surplus, label + ': waterfall contains Bills and Surplus');
+    assert.equal(text(bills[1]), available ? '− Bills $1,605' : '− Bills', label + ': Bills');
+    assert.equal(text(surplus[1]), available ? '= Surplus after deductions +$1,632.01' : '= Surplus after deductions —',
+      label + ': Surplus');
   }
-  vm.runInContext('forecastChart = () => {}; renderCalendar = () => {};', context);
-  vm.runInContext('const __active = budgetSurfaceHtml; budgetSurfaceHtml = function (ctx) { globalThis.__ctx = ctx; return __active(ctx); };', context);
-  return {
-    context,
-    render(served) {
-      context.served = served;
-      vm.runInContext("Object.defineProperty(App, 'data', { get: () => served, configurable: true });", context);
-      vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts }); renderPlan(served, null, null);', context);
-      return els.get('operating-surface-body').innerHTML;
-    },
-  };
 }
-
-function heroText(html) {
-  const m = /data-budget-period-result(?:=|>|\s)[\s\S]*?<\/div>/.exec(html);
-  return m ? strip(m[0]) : '';
-}
-
-const budgetPage = createBudgetPage();
 
 const MALFORMED_SHAPES = [
   ['null', null],
@@ -142,8 +109,7 @@ const MALFORMED_SHAPES = [
 console.log('=== 1. Baseline valid household state across all consumer surfaces ===');
 {
   const valid = fx.served();
-  const html = budgetPage.render(valid);
-  const adv = budgetPage.context.__ctx.advice;
+  const adv = recommendation(valid);
   const cur = adv.payPeriodViews.find(r => r.timelineRole === 'current');
   const state = F.scheduledAmountState(valid.plan, valid.meta.asOf, adv.knowledge.end, {});
 
@@ -155,16 +121,14 @@ console.log('=== 1. Baseline valid household state across all consumer surfaces 
     && typeof adv.weekly === 'number' && adv.weekly > 0,
     'baseline valid schedule: Budget period bill load (1,665), Balance After Deductions (1,632.01), and weekly cap publish',
     `load=${cur.periodBillLoad} bad=${cur.balanceAfterDeductions} weekly=${adv.weekly}`);
-  ok(heroText(html).includes('$1,632.01') && !/Unavailable/.test(heroText(html)),
-    'baseline valid schedule: active Budget hero prints $1,632.01');
+  stackCases.push(['baseline', valid, true]);
 }
 
 console.log('\n=== 2. Malformed scheduled BILL amounts fail closed without fabricating $0 ===');
 for (const [label, badAmount] of MALFORMED_SHAPES) {
   const data = fx.served();
   data.plan.bills.find(b => b.id === 'internet').amount = badAmount;
-  const html = budgetPage.render(data);
-  const adv = budgetPage.context.__ctx.advice;
+  const adv = recommendation(data);
   const cur = adv.payPeriodViews.find(r => r.timelineRole === 'current');
 
   ok(adv.scheduledAmounts && adv.scheduledAmounts.status === 'unavailable'
@@ -177,8 +141,7 @@ for (const [label, badAmount] of MALFORMED_SHAPES) {
   ok(cur.periodBillLoad === null && cur.periodBillLoadTrust === 'unavailable'
     && cur.balanceAfterDeductions === null && cur.predictedEndingBalance === null,
     `malformed bill (${label}): current-period bill load and Balance After Deductions are withheld, never $1,717.01 (fabricated $0 internet)`);
-  ok(/Unavailable/.test(heroText(html)) && !html.includes('$1,632.01') && !html.includes('$1,717.01'),
-    `malformed bill (${label}): active Budget hero renders Unavailable and prints neither stale $1,632.01 nor zero-coerced $1,717.01`);
+  stackCases.push([`malformed bill (${label})`, data, false]);
 
   // Independent stocks and unaffected carriers stay preserved:
   ok(cur.currentBalance === EXPECT.canonicalChequing
@@ -192,7 +155,6 @@ for (const [label, badAmount] of MALFORMED_SHAPES) {
   // Assistant packet consumer check on malformed bill:
   const data = fx.served();
   data.plan.bills.find(b => b.id === 'internet').amount = '1,900';
-  budgetPage.render(data);
 
   // The published reason text (formerly printed only by the retired Planning page).
   ok(F.scheduledAmountState(data.plan, data.meta.asOf, '2026-11-19', {}).reason
@@ -213,17 +175,16 @@ console.log('\n=== 3. Malformed scheduled OBLIGATION amounts & Ruling C statemen
 for (const [label, badAmount] of MALFORMED_SHAPES) {
   const data = fx.served();
   data.plan.obligations.find(o => o.id === 'card-minimum').amount = badAmount;
-  const html = budgetPage.render(data);
-  const adv = budgetPage.context.__ctx.advice;
+  const adv = recommendation(data);
   const cur = adv.payPeriodViews.find(r => r.timelineRole === 'current');
 
   ok(adv.scheduledAmounts && adv.scheduledAmounts.status === 'unavailable'
     && adv.scheduledAmounts.unknowns.some(u => u.carrier === 'obligation' && u.id === 'card-minimum' && u.date === '2026-08-22'),
     `malformed obligation (${label}): scheduledAmounts names card-minimum on 2026-08-22`);
   ok(adv.weekly === null && adv.sim.totals.obligations === null
-    && cur.periodBillLoad === null && cur.balanceAfterDeductions === null
-    && /Unavailable/.test(heroText(html)),
-    `malformed obligation (${label}): weekly cap, obligations total, periodBillLoad, and Budget hero Balance After Deductions withhold`);
+    && cur.periodBillLoad === null && cur.balanceAfterDeductions === null,
+    `malformed obligation (${label}): weekly cap, obligations total, periodBillLoad, and Balance After Deductions withhold`);
+  stackCases.push([`malformed obligation (${label})`, data, false]);
   ok(cur.currentBalance === EXPECT.canonicalChequing && adv.sim.totals.bills === EXPECT.simBillsTotal91d,
     `malformed obligation (${label}): independent cash stock (619.49) and known 91-day bill total (4,935) stay intact`,
     `curBal=${cur.currentBalance} sim.totals.bills=${adv.sim.totals.bills}`);
@@ -247,8 +208,7 @@ for (const [label, badAmount] of MALFORMED_SHAPES) {
   }];
   const curWindowState = F.scheduledAmountState(statementReplaced.plan, '2026-08-14', '2026-08-27', {});
   const fullWindowState = F.scheduledAmountState(statementReplaced.plan, '2026-08-20', '2026-10-31', {});
-  budgetPage.render(statementReplaced);
-  const advReplaced = budgetPage.context.__ctx.advice;
+  const advReplaced = recommendation(statementReplaced);
   const curReplaced = advReplaced.payPeriodViews.find(r => r.timelineRole === 'current');
 
   ok(curWindowState.status === 'ready' && curReplaced.periodBillLoad === EXPECT.billsTotal,
@@ -264,8 +224,7 @@ console.log('\n=== 4. Malformed scheduled COMMITMENT amounts & dependency precis
 for (const [label, badAmount] of MALFORMED_SHAPES) {
   const data = fx.served();
   data.plan.commitments.find(c => c.id === 'school-trip').amount = badAmount;
-  const html = budgetPage.render(data);
-  const adv = budgetPage.context.__ctx.advice;
+  const adv = recommendation(data);
   const cur = adv.payPeriodViews.find(r => r.timelineRole === 'current');
 
   ok(adv.scheduledAmounts && adv.scheduledAmounts.status === 'unavailable'
@@ -278,9 +237,9 @@ for (const [label, badAmount] of MALFORMED_SHAPES) {
   // Dependency precision: a September commitment never enters the Aug 14-27
   // pay-period bill load or current-period Balance After Deductions!
   ok(cur.periodBillLoad === EXPECT.billsTotal
-    && cur.balanceAfterDeductions === EXPECT.finalValid
-    && heroText(html).includes('$1,632.01'),
+    && cur.balanceAfterDeductions === EXPECT.finalValid,
     `malformed commitment (${label}): current-period bill load ($1,665.00) and Balance After Deductions ($1,632.01) do not depend on Sept commitment and remain published`);
+  stackCases.push([`later malformed commitment (${label})`, data, true]);
 }
 
 {
@@ -314,46 +273,48 @@ console.log('\n=== 5. Transition lifecycle: malformed -> invalid authored bill z
   broken.plan.bills.find(b => b.id === 'internet').amount = '$85';
   broken.plan.obligations.find(o => o.id === 'card-minimum').amount = NaN;
   broken.plan.commitments.find(c => c.id === 'school-trip').amount = '';
-  const brokenHtml = budgetPage.render(broken);
-  const brokenAdv = budgetPage.context.__ctx.advice;
+  const brokenAdv = recommendation(broken);
   const brokenCur = brokenAdv.payPeriodViews.find(r => r.timelineRole === 'current');
   const brokenCarriers = new Set((brokenAdv.scheduledAmounts?.unknowns || []).map(u => u.carrier));
 
   ok(brokenAdv.scheduledAmounts?.status === 'unavailable'
     && brokenCarriers.has('bill') && brokenCarriers.has('obligation') && brokenCarriers.has('commitment')
-    && brokenCur.balanceAfterDeductions === null && /Unavailable/.test(heroText(brokenHtml)),
-    'transition step A (all 3 carriers malformed): scheduledAmounts names bill, obligation, and commitment; Budget hero is Unavailable');
+    && brokenCur.balanceAfterDeductions === null,
+    'transition step A (all 3 carriers malformed): scheduledAmounts names bill, obligation, and commitment; Balance After Deductions is unavailable');
+  stackCases.push(['all three carriers malformed', broken, false]);
 
   // Step B: an authored zero bill is invalid, even after a malformed value.
   // Explicit no-payment evidence is exercised independently in the A6 suite.
   const zeroBill = fx.served();
   zeroBill.plan.bills.find(b => b.id === 'internet').amount = 0;
-  const zeroHtml = budgetPage.render(zeroBill);
-  const zeroAdv = budgetPage.context.__ctx.advice;
+  const zeroAdv = recommendation(zeroBill);
   const zeroCur = zeroAdv.payPeriodViews.find(r => r.timelineRole === 'current');
 
   ok(zeroAdv.scheduledAmounts?.status === 'unavailable'
     && zeroCur.periodBillLoad === null
-    && zeroCur.balanceAfterDeductions === null
-    && /Unavailable/.test(heroText(zeroHtml))
-    && !heroText(zeroHtml).includes('$1,717.01'),
+    && zeroCur.balanceAfterDeductions === null,
     'transition step B (authored zero bill): dependent totals stay unknown, never the zero-coerced $1,717.01',
     `load=${zeroCur.periodBillLoad} bad=${zeroCur.balanceAfterDeductions}`);
+  stackCases.push(['authored zero bill', zeroBill, false]);
 
   // Step C: Restore internet bill to 85 -> exact original figures return with no stale taint
   const restored = fx.served();
-  const restoredHtml = budgetPage.render(restored);
-  const restoredAdv = budgetPage.context.__ctx.advice;
+  const restoredAdv = recommendation(restored);
   const restoredCur = restoredAdv.payPeriodViews.find(r => r.timelineRole === 'current');
 
   ok(restoredAdv.scheduledAmounts === undefined
     && restoredCur.periodBillLoad === EXPECT.billsTotal
     && restoredCur.balanceAfterDeductions === EXPECT.finalValid
-    && heroText(restoredHtml).includes('$1,632.01')
     && typeof restoredAdv.weekly === 'number' && restoredAdv.weekly === 1045,
     'transition step C (restored 85 bill): all household figures recover to exact baseline ($1,665 load, $1,632.01 BAD, $1,045 weekly)',
     `load=${restoredCur.periodBillLoad} bad=${restoredCur.balanceAfterDeductions} weekly=${restoredAdv.weekly}`);
+  stackCases.push(['restored bill', restored, true]);
 }
 
-console.log('\n' + (failures ? `${failures} failure(s)` : 'All ATLAS-077 supplementary VM regression checks passed'));
-process.exit(failures === 0 ? 0 : 1);
+checkStackCases().then(() => {
+  console.log('\n' + (failures ? `${failures} failure(s)` : `All Forecast and packet checks and ${stackCases.length} Stack cases passed`));
+  process.exitCode = failures ? 1 : 0;
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

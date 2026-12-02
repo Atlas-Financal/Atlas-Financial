@@ -891,7 +891,7 @@ function fakeUnavailable(head) {
 // ... and moved past K1-K5: no planning key but the binding and the
 // trajectory's (K2, K3), every current group flagged (K4), no weekly cap (K5).
 function pastK(head) {
-  const out = withoutKeys(fakeUnavailable(head), k => k.startsWith('planning.') && k !== 'planning.operatingPlan' && !k.startsWith('planning.trajectory.'));
+  const out = withoutKeys(fakeUnavailable(head), k => k.startsWith('planning.') && k !== 'planning.operatingPlan');
   for (const d of startsOf(head, 'current')) out['period.' + d + '.operatingPlanUnavailable'] = true;
   out['plan.weeklyCap'] = null;
   return out;

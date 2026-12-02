@@ -482,8 +482,10 @@
     }
     const trust = opening.trust === 'estimated' || spend.pendingAmount > 0 || spend.pendingRefundAmount > 0
       ? 'estimated' : 'calculated';
+    const remainingCents = cents - spent;
     return { funded: { amount: cents / 100, trust: opening.trust, asOf: opening.asOf },
-      remaining: { amount: (cents - spent) / 100, trust } };
+      remaining: { amount: Math.max(0, remainingCents) / 100, trust },
+      ...(remainingCents < 0 ? { overspend: { amount: -remainingCents / 100, trust } } : {}) };
   };
   // A4a: the single resolution of one transaction's matched links. Every
   // matched link must be linked. A unique tag decides, provided any category

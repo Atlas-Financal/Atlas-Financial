@@ -567,6 +567,9 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     plaidPendingTransactionId: plaidPendingTransactionIdFromRaw(raw),
     isGroup: raw.is_group === true || raw.is_group_parent === true
       || raw.has_children === true,
+    // isGroup also covers the older split-parent shape. These explicit
+    // Lunch Money group fields qualify Budget's group-posting rule.
+    ...(raw.is_group === true || raw.is_group_parent === true ? { isLedgerGroup: true } : {}),
     // v1 parent_id, or v2 group_parent_id (spec 2.11.2) for a row grouped
     // into a group parent.
     parentId: raw.parent_id != null ? String(raw.parent_id)
@@ -7214,6 +7217,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // The ledger's own tag or note naming one person (#1760); the raw tags and notes never leave this reader.
       ...(explicitOwner === 'dale' || explicitOwner === 'amanda' ? { ownerTag: explicitOwner } : {}),
       isGroup: tx.isGroup === true,
+      ...(tx.isLedgerGroup === true ? { isLedgerGroup: true } : {}),
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,
@@ -7431,6 +7435,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && present.every(id => id != null && expected.includes(id))
       && children.every(child => child.accountRole && child.accountRole !== 'unmapped');
   };
+  // A parent-only response can already represent a group. When members are
+  // returned as rows, carry the existing membership check to Budget so an
+  // incomplete group can be identified without sending raw provider IDs.
+  const parentsWithChildRows = new Set(txs.filter(row => row?.parentId != null).map(row => String(row.parentId)));
+  for (const parent of txs) {
+    if (parent?.isGroup !== true || parent.id == null) continue;
+    const id = String(parent.id);
+    if (parentsWithChildRows.has(id) && groupChildIds.has(id) && !completeGroupParent(parent)) {
+      parent.groupMembersIncomplete = true;
+    }
+  }
   const splitUnreconciled = txs.some(parent => {
     if (!parent || parent.isGroup !== true || !COVERAGE_ACCOUNT_ROLES.has(parent.accountRole)) return false;
     const children = txs.filter(child => child && child !== parent && child.parentId != null
@@ -7502,6 +7517,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
     absentPendingIds: transactionCoverage === 'complete' ? opts.absentPendingIds : null,
   });
+  // The one hold/posted-final pairing Forecast already resolves (pendingHoldReleases, rank 3: the bank's identical
+  // description, an exactly equal amount, one candidate each side) needs both bank descriptions, and the loop below
+  // redacts the held row's. So the resolved pair crosses the boundary as the posted row's local id on the held row
+  // (supersededByPostedId), with the held row's id back on the posted row (supersedesPendingId): no description, no new
+  // matching. The page reader counts the pair once only when both pointers agree.
+  for (const pair of Forecast.pendingHoldReleases(classifyPacket).superseded) {
+    const held = txs.find(tx => tx && tx.id === pair.pendingId);
+    const posted = txs.find(tx => tx && tx.id === pair.postedId);
+    if (held && posted) { held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId; }
+  }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
   // posted without the purchase's tag or category). Atlas cannot tell which

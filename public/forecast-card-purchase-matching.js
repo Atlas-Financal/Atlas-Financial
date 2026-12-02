@@ -332,7 +332,7 @@
         // A payee destination its note contradicts pays no card (obs 4 b): it
         // falls through as an ordinary cash leg, pairs with nothing (matches),
         // and is listed To confirm with the conflict named.
-        if (!card && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
+        if (!card && tx.isGroup !== true && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
           const cents = money(tx), cashLoc = householdCashLocationId(tx);
           if (!counted) continue;
           if (typeof tx.pending !== 'boolean') { issue('coverage-pending-status-unconfirmed', tx.coverageRef); continue; }
@@ -411,8 +411,7 @@
       // BACKLOG obs 4 (a) (lead ruling, 2026-11-19): the note is the bank-side
       // identity, so no card credit pairs with a debit whose note names a
       // different contract card, and a debit whose payee and note disagree
-      // pairs with no credit at all (obs 4 b). Such a near leg is contradicting
-      // evidence: the credit withholds, as below.
+      // pairs with no credit at all (obs 4 b).
       const notedElsewhere = (cash, card) => {
         const noted = definiteNotedCard(cash.tx);
         return !!(noted && noted !== card.account);
@@ -460,12 +459,15 @@
             if (!notedBesidePending) cash[0].paired = true;
             if (counted && leg.tx.pending === false && cash[0].tx.pending === false) pairs.push({ card: leg, cash: cash[0], date });
           } else if (leg.tx.date < origin || leg.tx.pending === true) continue;
-          // A near cash leg that cannot pair (another card's note, a non-TD
-          // debit) is contradicting evidence, not a missing source: it still
-          // withholds. Only a credit with no near household cash leg at all
-          // goes to onMissing.
           else if (!cash.length) {
-            if (onMissing && ![...cashLegs, ...reserveLegs].some(other => near(leg, other))) onMissing(leg);
+            // A posted debit that pays another card by its own note cannot be
+            // this receipt's source. Other contradictory near legs still withhold.
+            const conflictingCash = [...cashLegs, ...reserveLegs].some(other => {
+              if (!near(leg, other)) return false;
+              const destination = notePays(other);
+              return other.tx.date < origin || !destination || destination === leg.account;
+            });
+            if (onMissing && !conflictingCash) onMissing(leg);
             else issue(missing, leg.tx.coverageRef);
           }
           else issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
@@ -751,7 +753,15 @@
             let amount = effective.get(pair), toMinimum = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
+            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, and only a debit
+            // from the Bills account releases the Bills row. A payment any other household account funded (the
+            // reserve, the weekly account) never meets a minimum assigned to Bills: it stays out of `covered`.
+            // A noted one still counts toward the card's own minimum in the card section, so it is tracked apart
+            // (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
+            const reserveFunded = householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID;
+            let reserveTaken = 0;
             for (const minimum of minimums) {
+              if (reserveFunded && !confirmedNote) continue;
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
               if (minimum.carriedFrom && !confirmedNote) continue;
@@ -759,6 +769,12 @@
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
                 && (pair.cash?.tx?.date || pair.date || pair.card.tx.date) <= minimum.reflectedThrough) continue;
+              if (reserveFunded) {
+                const reserveTake = Math.min(amount - reserveTaken, minimum.cents - minimum.covered - (minimum.reserveCovered || 0));
+                if (reserveTake <= 0) continue;
+                minimum.reserveCovered = (minimum.reserveCovered || 0) + reserveTake; reserveTaken += reserveTake;
+                continue;
+              }
               const take = Math.min(amount - toMinimum, minimum.cents - minimum.covered);
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
@@ -819,7 +835,8 @@
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
           if (issuerRows?.length && minimums.some(minimum => minimum.reflectedThrough)) {
             issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
-              cutoff: minimum.reflectedThrough || null, remaining: minimum.cents - minimum.covered
+              cutoff: minimum.reflectedThrough || null,
+              remaining: Math.max(0, minimum.cents - minimum.covered - (minimum.reserveCovered || 0))
             })));
           }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);

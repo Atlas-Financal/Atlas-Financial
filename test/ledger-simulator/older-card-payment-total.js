@@ -35,7 +35,8 @@ async function proveOlderCardPaymentTotal() {
     'the issuer shows one receipt for the payment');
   assert.equal(credit.totals.target.amount, 25);
   assert.equal(credit.totals.targetCovered.value, false, 'the other card still needs its minimum');
-  assert.equal(credit.totals.paidBack.amount, 19, 'Credit includes the payment toward the older balance exactly once');
+  assert.equal(credit.totals.paidBack.amount, 0,
+    'Credit header totals cover open-target cards only, excluding the zero-target card paid toward an older balance');
 }
 
 module.exports = { proveOlderCardPaymentTotal };

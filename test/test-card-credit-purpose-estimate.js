@@ -325,7 +325,6 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   const p = packetOf([purchase, unknown()]);
   const est = o => o && o.cardCoverageEstimate && o.cardCoverageEstimate.basis === BASIS
     && o.cardCoverageEstimate.toConfirmCount === 1 && /neither/.test(o.cardCoverageEstimate.reason);
-  check(p.planning.trajectory.status === 'unavailable' && est(p.planning.trajectory), 'the monthly trajectory is withheld, disclosed');
   check(p.forecast.horizon.minBalance === null && p.forecast.horizon.minDate === null, 'the projected low point is withheld');
   check(p.forecast.facilityCrossings.status === 'unavailable' && est(p.forecast.facilityCrossings), 'facility crossings are withheld');
   check(p.forecast.trust === 'estimated' && est(p.forecast), 'the forecast block is estimated, this basis named');
@@ -342,12 +341,24 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
     else { graded++; check(v === 'estimated', `packet ${k}: today ${fw[k]}, now ${v} (estimated at most)`); }
   }
   check(graded >= 3, `the packet audit reached the newly published sections (${graded})`);
-  for (const truthRows of [[purchase, asRefund()], [purchase, asNonPayment()]]) {
-    const ft = flat(packetOf(truthRows));
+  const grocerySpent = packet => packet.actuals.currentPeriodCategories.find(row => row.id === 'groceries')?.spent;
+  assert.equal(grocerySpent(p), 80, 'the unresolved credit does not reduce grocery spending');
+  for (const [truthRows, expectedSpent] of [
+    [[purchase, asRefund()], 50],
+    [[purchase, asNonPayment()], 80],
+  ]) {
+    const truth = packetOf(truthRows);
+    assert.equal(grocerySpent(truth), expectedSpent, 'the grocery row reflects the resolved ledger');
+    const ft = flat(truth);
     for (const [k, v] of Object.entries(fd)) {
       if (typeof v !== 'number' || typeof ft[k] !== 'number' || /At$|asOf|Count$|days|Days/i.test(k)) continue;
       // What a bill row still owes may only be overstated (H2-9: a covered minimum owes 0 in the truth).
       if (/^forecast\.currentPeriodAction\.bills\.\d+\.remaining$/.test(k)) { check(v >= ft[k] - 0.005, `packet ${k}: ${v} >= truth ${ft[k]}`); continue; }
+      // A confirmed refund can lower net spending. The unresolved row keeps the purchase counted.
+      if (/^actuals\.currentPeriodCategories\.\d+\.spent$/.test(k)) {
+        check(v >= ft[k] - 0.005, `packet ${k}: ${v} >= truth ${ft[k]}`);
+        continue;
+      }
       check(v <= ft[k] + 0.005, `packet ${k}: ${v} <= truth ${ft[k]}`);
     }
   }

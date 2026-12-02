@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const F=require('../public/forecast'),UI=require('../public/budget-polish');
 const fx=require('./fixtures/budget-surface-data');
-const source=fs.readFileSync(path.join(__dirname,'../public/plan.js'),'utf8');
+const source=require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname,'../public/plan.js'),'utf8'));
 const grab=name=>{const m=new RegExp('^function '+name+'\\([\\s\\S]*?\\n\\}','m').exec(source);assert.ok(m,name);return m[0];};
 const known=/^const budgetBrowseKnown = .*$/m.exec(source)[0];
 const functions=vm.runInNewContext(known+'\n'+['isValidIsoCalendarDate','budgetBrowseMoney','budgetCategoryPresentation','budgetCategoryBarHtml','budgetBillPresentation'].map(grab).join('\n')+

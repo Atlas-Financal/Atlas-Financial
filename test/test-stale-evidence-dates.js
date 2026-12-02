@@ -11,6 +11,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const test = require('node:test');
+const { loadStackPage } = require('./lib/budget-page-harness');
 const F = require('../public/forecast');
 const fx = require('./fixtures/budget-surface-data');
 
@@ -43,7 +45,7 @@ function page() {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
   for (const f of [CHEQUING_SCRIPT, 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-    'budget-surface.js', 'plan.js']) {
+    'budget-surface.js', 'plan.js', 'stack-boot.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), context);
   }
   // Charts need a real SVG DOM; they are not part of this surface.
@@ -77,8 +79,12 @@ console.log('\n=== (i) a dated view marks its evidence day; a fresh one does not
     checkedAt: '2026-08-20T18:00:00.000Z', reason: 'stale-live-cash-evidence' };
   const staleHtml = page().render(stale);
   ok(/data-budget-evidence-dated="2026-08-20"/.test(staleHtml), 'a retained/dated answer marks its evidence day for the chip', (staleHtml.match(/data-budget-evidence-dated[^>]*/) || [''])[0]);
-  ok(/Last updated[^<]*Aug(ust)? 17/.test(text(staleHtml)) && !/Last updated[^<]*Aug(ust)? 20/.test(text(staleHtml)),
-    'Last updated is the older sync day, never the observation day', (text(staleHtml).match(/Last updated[^.]{0,40}/) || [''])[0]);
+  test('Stack dates a retained Budget by its last successful sync', async () => {
+    const stack = await loadStackPage({ data: stale });
+    assert.equal(stack.status(), 'rendered');
+    const header = stack.document.getElementById('stack-root').querySelector('[data-stack-updated]');
+    assert.match(header.textContent, /^as of Aug 17,/);
+  });
   // The blend script reads the marker; assert it is wired to the chip and to nothing else.
   const blend = fs.readFileSync(path.join(ROOT, 'public/budget-blend.js'), 'utf8');
   ok(/data-budget-evidence-dated/.test(blend) && /'As of '/.test(blend) && /: 'Now'/.test(blend),
@@ -234,4 +240,4 @@ console.log('\n=== (iii-b) with no plan opening date, a mismatched observation n
 }
 
 if (failures) { console.log(`\n${failures} CHECK(S) FAILED`); process.exit(1); }
-console.log('\nALL CHECKS PASSED');
+console.log('\nSynchronous evidence-date checks passed');

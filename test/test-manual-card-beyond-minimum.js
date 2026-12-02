@@ -87,9 +87,12 @@ console.log('\n=== household chequing only: a Savings-funded payment is not this
   const reserve = { reserveSavings: true, savingsOpening: 1000 };
   for (const [name, payee] of [['mbna', 'MBNA PAYMENT'], ['triangle', 'CAN TIRE MC']]) {
     const fromSavings = run(card(name, [['savings', 60, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS' }]], reserve));
-    ok(fromSavings.coverage.payments.some(row => row.minimumPayment === 25 && row.cardPayment === 35) && term(fromSavings) === undefined
-      && !(fromSavings.coverage.payDownBeyondMinimum || []).length,
-      name + ' paid 60 from Savings: the ledger still pays the 25 minimum, but the 35 never left household chequing, so no term',
+    // #1916 (Grok Bot, rule 17): only the debit's own account shows who paid, so the Savings-funded payment never meets
+    // the Bills minimum: the whole 60 is prior debt, and no part of it left household chequing, so there is no term.
+    ok(fromSavings.coverage.payments.some(row => row.minimumPayment === 0 && row.cardPayment === 60) && term(fromSavings) === undefined
+      && !(fromSavings.coverage.payDownBeyondMinimum || []).length
+      && fromSavings.coverage.minimumCoverage.every(row => row.covered === 0),
+      name + ' paid 60 from Savings: the Bills minimum is not met by it, and none of it left household chequing, so no term',
       JSON.stringify(fromSavings.coverage.payDownBeyondMinimum));
     const fromBills = run(card(name, [['bills', 60, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS' }]], reserve));
     ok(term(fromBills) === 35, name + ' control: the same payment from Bills is the 35 term');
@@ -131,7 +134,7 @@ console.log('\n=== the Budget page prints the term once ===');
   context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
   const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
   vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan']) vm.runInContext(script(name), context);
+  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
   const render = r => { context.period = r.period; context.plan = r.observed.data.plan; return vm.runInContext('calendarWaterfallHtml(period,null,null,plan,false)', context); };
   const html = render(over);
   const row = (html.match(/data-bad-term="manualCardPaymentBeyondMinimum"[^]*?<span data-bad-term-amount>([^<]*)<\/span>/) || [])[1];

@@ -150,7 +150,7 @@ function capturePlanTiles(d) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'), ctx);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), ctx);
   try { ctx.renderPlanSettlementUnavailable(d, 'invented'); } catch (e) { if (e !== stop) throw e; }
   assert.notEqual(html, null, 'the Plan page reached its snapshot tiles');
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -291,7 +291,7 @@ function renderScoreboard(cards) {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), ctx);
   vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'), ctx);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), ctx);
   const pagePlan = { ...plan, defaults: { targetBuffer: 200, extraDebtMonthly: 0, scenario: 'expected' },
     income: [{ id: 'payroll', label: 'Invented payroll', frequency: 'biweekly', anchor: '2026-06-12', amount: 2000,
       confidence: 'estimated' }] };
@@ -470,11 +470,11 @@ const textOpts = (b, p, l) => ({ ...drawOpts(0), debts: textDebts(b, p, l) });
 
 console.log('\n=== 13. mutant: without admission, text joins instead of adding ===');
 {
-  const FROM = "      for (const k of ['balance', 'pending', 'limit']) if (d && typeof d[k] === 'string'";
+  const FROM = '  registry.admitPublicDebtInputs(Forecast, knownAmount);';
   const src = readForecastSource();
   eq(src.split(FROM).length - 1, 1, 'the admission rule appears once, so the mutant is aimed');
   const box = { module: { exports: {} } };
-  runForecastSource(src.replace(FROM, "      for (const k of []) if (d && typeof d[k] === 'string'"), box,
+  runForecastSource(src.replace(FROM, ''), box,
     { filename: 'forecast-mutant.js' });
   const row = box.module.exports.utilisation(textDebts('92', 2, 1000), [], plan).rows[0];
   eq([row.used, row.available], ['922', 78], 'mutant joins "92" and 2 into "922" and publishes 78 of room (the Sol defect)');
@@ -497,11 +497,11 @@ const priorityCard = (balance, pending) => ({ ...budgetCard(balance), pending })
     eq(F.debtPriority(priorityPlan, [priorityCard(value, 2)]).status, 'unavailable',
       `posted ${label}: debtPriority is unavailable (the balance is unknown), never owing 2`);
   }
-  const FROM = "      d = { ...d, balance: posted, ...(typeof d.pending === 'string'";
+  const FROM = '  registry.admitPublicDebtInputs(Forecast, knownAmount);';
   const src = readForecastSource();
   eq(src.split(FROM).length - 1, 1, 'the pay-down admission appears once, so the mutant is aimed');
   const box = { module: { exports: {} } };
-  runForecastSource(src.replace(FROM, "      d = { ...d, ...(false && typeof d.pending === 'string'"), box,
+  runForecastSource(src.replace(FROM, ''), box,
     { filename: 'forecast-mutant.js' });
   eq(box.module.exports.debtPriority(priorityPlan, [priorityCard('92', 2)]).target.balance, 922,
     'mutant reads the raw text and orders the card as owing 922 again (the Sol defect), so this section would fail');

@@ -8,7 +8,7 @@ authority and the bounded review protocol.
 
 | Label | Meaning | Owner action |
 |---|---|---|
-| `auto-safe` | No published figure moves and no fact changes home. | None. Merge on green when no systems-review trigger fired. A high-risk trigger still waits for Atlas Contract / Systems Review `NO BLOCKERS FOUND` on the current head; a non-builder merger decides. |
+| `auto-safe` | No published figure moves and no fact changes home. | None. Merge on green when no systems-review trigger fired. A high-risk trigger still waits for Atlas Contract / Systems Review `NO BLOCKERS FOUND` on the current head; a merger other than Atlas decides, never one who reviewed the PR (the builder only under OD-083). |
 | `figures-moved` | A figure the household reads changes. | Read the figures diff and reconcile it with the card. |
 | `owner-decision` | A household fact or owner-reserved decision is outstanding. | Answer the exact question. |
 | `blocked` | A hard gate failed or a real blocker remains. | Do not merge. |
@@ -436,8 +436,8 @@ This review is required governance when a high-risk trigger in `CLAUDE.md`
 fires, and it is not required otherwise. A reviewer of record — ChatGPT
 (Atlas) or Muse, whichever did not build the PR (OD-027) — performs it on the current exact PR head and records
 factual findings: `BLOCKERS FOUND`, `NO BLOCKERS FOUND`, or `INCOMPLETE`. The
-findings are not merge authorization; a non-builder merger other than Atlas
-decides. The active builder cannot satisfy it.
+findings are not merge authorization; a merger other than Atlas
+decides (the builder only under OD-083). The active builder cannot satisfy it.
 
 It is **not** a GitHub status check. `merge-card-check` does not parse or
 enforce reviewer identity, the outcome value, or review-SHA equality.
