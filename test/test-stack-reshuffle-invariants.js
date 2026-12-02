@@ -410,9 +410,9 @@ function cardTile(html, line) {
   const figure = plain(
     capture(card, /<span class="stack-credit-fig stack-n">([\s\S]*?)<\/button>/, 'card figures')
   ).replace(/[\s\u203a]+$/g, '');
-  // #1979: a target published with new-charges-unavailable is a lower bound (≥), and a bound of zero is no known target (a dash).
-  const bound = line.target.reasons.includes('new-charges-unavailable');
-  const target = line.target.amount === 0 ? (bound ? ' / —' : '') : ' / ' + (bound ? '≥ ' : '') + shown(line.target.amount);
+  // #1979: the plain published target; a target of 0 only because new charges are unknown is the dash.
+  const unknownZero = line.target.reasons.includes('new-charges-unavailable');
+  const target = line.target.amount === 0 ? (unknownZero ? ' / —' : '') : ' / ' + shown(line.target.amount);
   const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
   assert.equal(figure, paid + target, 'rendered paid / target');
   assert.equal(card.includes('aria-label="Minimum covered'), line.minimumCovered.value === true, 'tile tick');

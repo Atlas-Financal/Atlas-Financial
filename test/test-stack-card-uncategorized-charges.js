@@ -76,7 +76,7 @@ function assertPublishedRemainder(page, amount, displayed) {
 function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, paid, target = 25) {
   assert.equal(line.minimumCovered.value, true);
   assert.match(tile, /stack-credit-tick is-on"[^>]*aria-label="Minimum covered"/);
-  assert.match(tile, new RegExp(`>\\+\\$${paid}</span><i class="stack-credit-of"> / ≥ \\$${target}</i>`));
+  assert.match(tile, new RegExp(`>\\+\\$${paid}</span><i class="stack-credit-of"> / \\$${target}</i>`));
   assert.match(sheet, /<dt>Minimum<\/dt><dd[^>]*><span[^>]*>\$25<\/span> <span[^>]*>✓<\/span>/);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
   assert.equal(summary.credit.totals.minimumsCoveredCount, 1);
@@ -213,8 +213,8 @@ function withOldChargeWithhold() {
   assert.equal(aboveMinimum.line.target.amount, 117, 'the over-limit lower bound stays available to Forecast');
   assertPublishedRemainder(aboveMinimum, 76, 76);
   assertPaidMinimum(aboveMinimum, 41, 117);
-  assert.match(aboveMinimum.sheet, /<dt>Target<\/dt><dd[^>]*><span[^>]*>≥ \$117<\/span>/, 'the lower-bound target keeps its ≥ (#1979)');
-  const shownTarget = Number(aboveMinimum.tile.match(/<i class="stack-credit-of"> \/ ≥ \$(\d+)<\/i>/)[1]);
+  assert.match(aboveMinimum.sheet, /<dt>Target<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the sheet prints the plain published target');
+  const shownTarget = Number(aboveMinimum.tile.match(/<i class="stack-credit-of"> \/ \$(\d+)<\/i>/)[1]);
   const shownRemainder = Number(aboveMinimum.waterfall.match(/data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$(\d+)<\/span>/)[1]);
   assert.equal(shownTarget, shownRemainder + aboveMinimum.line.paidBack.amount,
     'the Credit row target uses the same basis as the waterfall remainder on an over-limit card');

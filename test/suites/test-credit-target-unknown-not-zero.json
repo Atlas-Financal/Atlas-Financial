@@ -1,1 +1,1 @@
-["#1979: the Credit card sheet and row show a lower-bound repayment target with ≥, and a zero bound shows a dash instead of a false $0 on the sheet, row and head, when new card charges are unknown"]
+["#1979: the Credit sheet, row and head print the plain published target with no ≥, and a target that is zero only because new card charges are unknown shows a dash instead of a false $0"]
