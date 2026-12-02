@@ -45,10 +45,13 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01): only each such view's stackSummary.surplus
-    // changes, to the period's recorded snapshot or unavailable. Restoring the previous surplus objects of those views
-    // reproduces the previous digest exactly; data is unchanged.
-    forecast: 'f43254c160066317164a0802ecef6a1081578a370346a4dbc2b71762d535ed86',
+    // Re-pinned for #1837: a whole-document diff against main 08daba2d shows only six coverage reasons lists (stillToPayBack and
+    // targetCovered on over-limit cards with unproven payments) gaining over-limit-payments-unproven; no amount, value or trust moved.
+    // Removing that one reason from those lists reproduces the previous digest exactly. The data publication is unchanged.
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 78c3100d: a whole-document diff
+    // shows only stackSummary.surplus differing, on the completed periods' views, now the period's recorded snapshot or unavailable.
+    // Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
+    forecast: '73553ca1dbdba06860cda4206b6e16b9e6db1611d18737d9adbe603b93026ab9',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -73,9 +76,9 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01): only each such view's stackSummary.surplus
-    // changes, to the period's recorded snapshot or unavailable. Restoring the previous surplus objects of those views
-    // reproduces the previous digest exactly; data is unchanged.
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 78c3100d: a whole-document diff
+    // shows only stackSummary.surplus differing, on the completed periods' views, now the period's recorded snapshot or unavailable.
+    // Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
     forecast: '0eef1e16fcbdf4023083b75bcb140b098e58661e99c4b99c0bf1b29c358dc4eb',
   },
   history: {
@@ -101,9 +104,9 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01): only each such view's stackSummary.surplus
-    // changes, to the period's recorded snapshot or unavailable. Restoring the previous surplus objects of those views
-    // reproduces the previous digest exactly; data is unchanged.
+    // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 78c3100d: a whole-document diff
+    // shows only stackSummary.surplus differing, on the completed periods' views, now the period's recorded snapshot or unavailable.
+    // Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
     forecast: '9f3646b1d846d8185eb04cbfee3acdb49a3b52ad69aafc3f7cc2edfa63f740fd',
   },
 };
