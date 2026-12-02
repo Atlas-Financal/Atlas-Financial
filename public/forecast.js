@@ -8162,13 +8162,38 @@
   // own (unlinkedCategoryRefundRows). identifiedCategoryRefund stays the
   // classification (which category a refund belongs to), so an unlinked refund
   // still never settles expected income.
+  // The ledger's own grouping, read from the packet: the group parent a
+  // child row names through its parentId (the observer reads it from Lunch
+  // Money's v1 parent_id / v2 group_parent_id: "a row grouped into a group
+  // parent"), or null. Atlas never pairs rows itself; this only follows
+  // the link the ledger published. #2048 (LEAD 15 ruling on the issue): a
+  // group counts once, consistently, however its child rows change — so a
+  // grouped member nets exactly as the group-parent row does. That ruling
+  // supersedes option A's interim member treatment above (members listed
+  // unlinked "until option B links members"); the parentId link IS the
+  // ledger's own membership statement option B waited for.
+  function groupParentRow(tx, opts) {
+    if (!tx || tx.parentId == null) return null;
+    const packet = opts && (opts.packet || opts.currentPeriodActuals);
+    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const parent = txs.find(row => row && row !== tx && row.id != null
+      && String(row.id) === String(tx.parentId));
+    return parent && parent.isGroup === true ? parent : null;
+  }
+
   function linkedCategoryRefund(tx, cls, plan, opts) {
-    if (!tx || tx.isGroup !== true) return null;
+    if (!tx) return null;
+    // The linked form is the group-parent row itself, or a child row the
+    // ledger grouped under a group parent present in this packet: when the
+    // provider also returns the child rows, the parent is suppressed
+    // (skipSplitParent) and the children carry the group, so a grouped
+    // refund child nets exactly as the parent row does (#2048).
+    if (tx.isGroup !== true && !groupParentRow(tx, opts)) return null;
     return identifiedCategoryRefund(tx, cls, plan, opts);
   }
 
   function unlinkedCategoryRefund(tx, cls, plan, opts) {
-    if (!tx || tx.isGroup === true) return false;
+    if (!tx || tx.isGroup === true || groupParentRow(tx, opts)) return false;
     return !!identifiedCategoryRefund(tx, cls, plan, opts);
   }
 
