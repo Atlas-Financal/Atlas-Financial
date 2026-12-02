@@ -132,7 +132,8 @@ factual findings as a PR comment in the `CLAUDE.md` form (`Reviewed head:` /
 `Findings: BLOCKERS FOUND | NO BLOCKERS FOUND | INCOMPLETE`), never a PASS,
 GitHub APPROVE, or merge permission; it does not make merge decisions. The Merge
 Card mirrors the exact reviewed SHA, reviewer, outcome, and finding closure, and
-a non-builder merger decides. If
+a merger other than Atlas decides, never one who reviewed the PR (the builder
+only under OD-083). If
 the head moves, request review again on the new full SHA. Paid OpenAI reviewer
 workflows are retired; never wait for them and do not add API spend to perform
 this manual review.

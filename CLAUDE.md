@@ -575,7 +575,8 @@ defect remains a blocker because the defect is real.
 
 > Amended 2026-10-30 (owner decision; #787 6531025470): formal PASS retired;
 > reviews are factual findings; Muse owns merge decisions. Extended 2026-10-30
-> (owner): any non-builder agent except Atlas may decide merges; any non-builder
+> (owner): any non-builder agent except Atlas may decide merges (the builder too, only under
+> OD-083); any non-builder
 > may review; Atlas reviews figures-moved PRs. Historical PASS records remain as
 > history.
 
