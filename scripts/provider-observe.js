@@ -249,8 +249,11 @@ function assertSavingsLinks(mapDoc) {
       || !Number.isSafeInteger(block.anchorRevision) || block.anchorRevision < 1
       || !Array.isArray(block.links)) fail('savings-links-invalid');
   for (const link of block.links) {
-    if (!keys(link, ['categoryId', 'tagId', 'goalRef', 'occurrenceDate', 'effectiveFrom', 'effectiveThrough'])
+    if (!keys(link, ['categoryId', 'tagId', 'goalRef', 'occurrenceDate', 'effectiveFrom', 'effectiveThrough', 'savingsPair'])
         || Object.hasOwn(link, 'categoryId') === Object.hasOwn(link, 'tagId')
+        // The designation is only ever the literal true, and only on an exact-tag link (#1798):
+        // a category, a recurring item or a name alone never moves a payment out of Bills.
+        || Object.hasOwn(link, 'savingsPair') && (link.savingsPair !== true || !Object.hasOwn(link, 'tagId'))
         || !identity(link.categoryId ?? link.tagId)
         || !keys(link.goalRef, ['kind', 'id'])
         || !['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(link.goalRef.kind)
@@ -258,6 +261,23 @@ function assertSavingsLinks(mapDoc) {
         || !savingsLinkDate(link.occurrenceDate) || !savingsLinkDate(link.effectiveFrom) || !savingsLinkDate(link.effectiveThrough)
         || link.effectiveThrough < link.effectiveFrom) fail('savings-links-invalid');
   }
+}
+
+// #1798 (Dale and Grok Bot, 2026-12-02): a posted payment that carries the exact tag of a link the private
+// settings designate (`savingsPair: true`) counts once against its Savings item and is kept out of every Bills
+// matcher, so the same payment can never also settle a recurring Bills occurrence. Only the exact tag ID inside
+// the link's own window decides; a name, a category or a recurring item alone never does. A link that is not
+// designated keeps the incumbent behaviour. Returns the same array when nothing is designated.
+function savingsPairKeepsOutOfBills(tx, mapDoc) {
+  const links = mapDoc?.savingsLinks?.links;
+  if (!Array.isArray(links) || !tx || !Array.isArray(tx.tagIds) || !tx.tagIds.length || !savingsLinkDate(tx.date)) return false;
+  return links.some(link => link && link.savingsPair === true && Object.hasOwn(link, 'tagId')
+    && tx.date >= link.effectiveFrom && tx.date <= link.effectiveThrough && tx.tagIds.includes(String(link.tagId)));
+}
+function withoutSavingsPairRows(transactions, mapDoc) {
+  if (!Array.isArray(transactions) || !mapDoc?.savingsLinks?.links?.some(link => link && link.savingsPair === true)) return transactions;
+  const kept = transactions.filter(tx => !savingsPairKeepsOutOfBills(tx, mapDoc));
+  return kept.length === transactions.length ? transactions : kept;
 }
 
 function parseAccountMapJson(raw) {
@@ -1931,8 +1951,9 @@ const LM_FOUND_ITEM = new WeakMap();
 // A posted row a complete read lists ambiguously (twice under one item, or under two items): no tie, as above, and for
 // the above-range bill tie a conflict, never the same as no listing (ChatGPT (Atlas) P1 on #1740 7251190889).
 const LM_FOUND_AMBIGUOUS = new WeakSet();
-function stampRecurringFoundTransactions(transactions, rawRecurring) {
+function stampRecurringFoundTransactions(transactions, rawRecurring, accountMap) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') { LM_FOUND_ITEM.delete(tx); LM_FOUND_AMBIGUOUS.delete(tx); }
+  transactions = withoutSavingsPairRows(transactions, accountMap);
   const read = rawRecurring && rawRecurring.status === 'read' ? rawRecurring.read : null;
   if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false) return;
   const owners = new Map();
@@ -3719,6 +3740,7 @@ function lmMatchedCardMinimum(tx, rule) {
 //     actual, so no scheduled-amount guard is asked (Q1, lead 2026-11-18).
 function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow, recurringSchedules = []) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_MATCHED.delete(tx);
+  transactions = withoutSavingsPairRows(transactions, accountMap);
   const rules = (identityRules || []).filter(rule => rule && rule.settlementFrom === SETTLEMENT_FROM_LM_MATCHED
     && rule.eventId && (rule.direction === 'debit' || rule.direction === 'credit')
     // A rule with its own salary-receipt matcher never takes LM's pairing: two matchers could then settle one
@@ -3941,6 +3963,9 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
 }
 
 function representedEventHitGroups(input) {
+  // #1798: a designated Savings pair's payment is never a Bills occurrence's payment.
+  const billsRows = withoutSavingsPairRows(input.transactions, input.accountMap);
+  if (billsRows !== input.transactions) input = { ...input, transactions: billsRows };
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [] };
   if (input.transactionWindow && input.transactionWindow.complete === false) {
@@ -5408,7 +5433,7 @@ function observeCore(input, capture) {
   claimProvedPayerReceipts(collapsed.transactions, input.provedPayerReceipts, mapDoc, input.data && input.data.plan);
   stampLunchMoneyMatched(collapsed.transactions, identityRules, planForIdentity, mapDoc,
     input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules);
-  stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
+  stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems, mapDoc);
   stampPendingReplacementHits(normalized.transactions, collapsed.transactions, {
     accountMap: mapDoc,
     plan: planForIdentity,
@@ -7267,6 +7292,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   }
   const representedActuals = [];
   const linkedLocalIds = new Set();
+  // #1798: the Bills-side readers below never see a designated Savings pair's payment.
+  const billsCollapsed = withoutSavingsPairRows(collapsed, mapDoc);
   for (const candidate of (report && report.representedEventCandidates) || []) {
     if (!candidate || !candidate.id || !candidate.date) continue;
     const amt = Number(candidate.observedAmount);
@@ -7309,7 +7336,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
     representedActuals.push(row);
   }
-  for (const row of pendingOnlyBillActuals(collapsed, {
+  for (const row of pendingOnlyBillActuals(billsCollapsed, {
     transactionWindow: window,
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
@@ -7319,7 +7346,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     representedActuals.push(row);
     if (row.transactionId) linkedLocalIds.add(row.transactionId);
   }
-  const pendingCardPaid = pendingCardPaidBillLocalIds(collapsed, {
+  const pendingCardPaid = pendingCardPaidBillLocalIds(billsCollapsed, {
     transactionWindow: window,
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
@@ -7327,7 +7354,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     accountMap: mapDoc,
   }, existingLocalId, representedActuals);
   const pendingCardPaidIds = new Set(pendingCardPaid.ids);
-  const nearDueBills = nearDueBillCandidateIds(collapsed, {
+  const nearDueBills = nearDueBillCandidateIds(billsCollapsed, {
     transactionWindow: window,
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
@@ -7336,7 +7363,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     asOf,
     ambiguousGroups: opts.ambiguousBillGroups,
   }, linkedLocalIds, existingLocalId, representedActuals);
-  const pendingBillCopies = pendingBillCopyIds(collapsed, {
+  const pendingBillCopies = pendingBillCopyIds(billsCollapsed, {
     transactionWindow: window,
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
@@ -7344,7 +7371,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     accountMap: mapDoc,
     asOf,
   }, linkedLocalIds, existingLocalId, representedActuals, nearDueBills);
-  const linkedMisfits = linkedBillMisfitIds(collapsed, {
+  const linkedMisfits = linkedBillMisfitIds(billsCollapsed, {
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
     plan: opts.plan,

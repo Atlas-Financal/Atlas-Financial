@@ -50,6 +50,19 @@ Neither source records nor confirmed anchors are modified. No-link packets
 retain their old shape. Enabled foundation packets preserve all prior
 financial outputs, compared against the independent pre-change engine.
 
+**Pair designation (#1798).** A tag link, and only a tag link, may carry
+`"savingsPair": true` (the literal `true`; any other value or a category link is
+refused as invalid). It is the settings-side statement that the item is a
+Savings item paid from savings (Dale, 2026-12-02; Grok Bot ruling the same day).
+A payment carrying that link's exact tag ID inside the link's window counts once
+against its item and is kept out of every Bills matcher, so it can never also
+settle a recurring Bills occurrence. A link without the flag, a category, a
+recurring item or a name alone never does this; those overlaps behave exactly as
+before. The flag stays in the private map and never reaches the packet. Setting
+it on the deployed map is a separate step that waits for Dale. Proof:
+`node test/test-savings-pair-designation.js` and the Ledger simulator case
+`test/ledger-simulator/savings-pair-designation.js`, with invented items only.
+
 Proof commands: `node test/test-savings-link-foundation.js` and
 `node test/test-savings-link-capture.js` (both registered in `npm test`), plus
 `node test/browser-savings-link-foundation.js` with the
