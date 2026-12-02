@@ -64,7 +64,7 @@ Each batch is one PR, one outcome, in the lane stated, reviewed by a reviewer of
 | `test-bill-partial-remainder.js` | plan.js | Fixed bills reserve the unpaid remainder | 3/36 | `REPOINT` | B3/B4 partial. The Stack period proves the reserve, load and Paid verdict. Keep the classic partial-payment disclosure OPEN below. |
 | `test-bill-payment-history.js` | bill-detail.js | The bill sheet's Last 6 months box shows each bill's identified posted payments per month with average and ran | 7/44 | `REPOINT` | engine test: the classic page is only the vehicle for a Forecast figure; call forecast.js / Forecast.budgetRecommendInputs directly and keep the Forecast-side assertions; drop the page-markup assertions |
 | `test-bill-settlement-identities.js` | plan.js | standing Fortis / Shaw / Netflix / TD / YouTube / Spotify / ChatGPT Plus Dale / ChatGPT Plus Amanda / iCloud s | 3/235 | `REPOINTED` | B3 pilot: the "no page script does X" guard now scans every page script (`test/lib/page-scripts.js`), the Stack page included, instead of `plan.js` alone; a mutant in a Stack script fails it. Loses nothing when `plan.js` goes. |
-| `test-bills-total-unknown-load.js` | plan.js | an open period's bill total and remainder are withheld over an unknown bill load | 2/24 | `REPOINT` | engine test: the classic page is only the vehicle for a Forecast figure; call forecast.js / Forecast.budgetRecommendInputs directly and keep the Forecast-side assertions; drop the page-markup assertions |
+| `test-bills-total-unknown-load.js` | Forecast | an open period's bill total and remainder are withheld over an unknown bill load | 0 | `SPLIT-DONE` | Forecast assertions retain the open total and remainder, closed load and downstream amounts, unaffected periods, and saved-close coverage. The classic total and deduction markup checks are retired against those direct Forecast assertions; separate published-zero mutants for the open total and closed load fail the named checks. No Stack rendering coverage is claimed. |
 | `test-commitment-month-day15.js` | plan.js | commitment month-only day-15 dating | 0/37 | `REPOINTED` | B3 pilot: the "no page script does X" guard now scans every page script (`test/lib/page-scripts.js`), the Stack page included, instead of `plan.js` alone; a mutant in a Stack script fails it. Loses nothing when `plan.js` goes. |
 | `test-dale-gated-represented-settles.js` | plan.js | Dale-gated Noble / HELOC / TDCC represented settles | 2/69 | `REPOINTED` | B3 pilot: the "no page script does X" guard now scans every page script (`test/lib/page-scripts.js`), the Stack page included, instead of `plan.js` alone; a mutant in a Stack script fails it. Loses nothing when `plan.js` goes. |
 | `test-dale-payday-current-balance.js` | plan.js | Dale payday Current Balance assumption | 3/33 | `REPOINT` | engine test: the classic page is only the vehicle for a Forecast figure; call forecast.js / Forecast.budgetRecommendInputs directly and keep the Forecast-side assertions; drop the page-markup assertions |
@@ -455,14 +455,16 @@ Not run by `npm test` (`test.js` lists the `browser-` prefix as not a node suite
 
 ## Helpers and fixtures that move with their suites (8)
 
-- `budget-page-harness.js`
-- `figures-coverage-cases.js`
-- `harness.js`
-- `hostile-page-text.js`
-- `proof-savings-latest-known-allocation.js`
-- `savings-consumer-contract.js`
-- `test-local.js`
-- `test-savings-consumer-contract.js`
+| File retained in place | Consumer or entry point | Retirement dependency |
+|---|---|---|
+| `test/lib/budget-page-harness.js` | Stack and classic suites both import this harness, including `test-stack-saved-history.js`. | Preserve shared setup while individual suites are repointed. |
+| `test/lib/figures-coverage-cases.js` | The four figures coverage parts run the shared cases. | Keep with the figures checks. |
+| `test/acceptance/harness.js` | The acceptance checks and Stack suites such as `test-stack-cards.js` use it. | Keep the acceptance and Stack callers working. |
+| `test/fixtures/hostile-page-text.js` | The Forecast text escaping suite and browser escaping checks share the fixture. | Keep the fixture when retiring classic renderer assertions. |
+| `test/proof-savings-latest-known-allocation.js` | Standalone Savings comparison taking an explicit baseline SHA. | Preserve the manual proof entry point. |
+| `test/lib/savings-consumer-contract.js` | Savings contract and guard machinery reference this module. | Keep its pinned path with the consumer checks. |
+| `test/test-local.js` | Standalone auth and data endpoint smoke test against a running server. | Preserve the manual smoke entry point. |
+| `test/test-savings-consumer-contract.js` | The five numbered Savings contract parts execute this cases module. | Keep its pinned path with those suites. |
 
 ## B3/B4 ledger — posted bill evidence on Stack
 
