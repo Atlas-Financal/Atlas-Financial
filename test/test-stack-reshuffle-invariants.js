@@ -595,8 +595,8 @@ function generated(p) {
     const r = observe(p, name),
       l = r.l;
     // The known subtotal still disappears. An unpaid portion of the $25
-    // minimum is a lower bound. Paying the minimum gives no exact remainder.
-    const unpaidMinimum = paid < 2500 ? 2500 - paid : null;
+    // minimum is a lower bound. Paying the minimum gives an exact $0 remainder.
+    const unpaidMinimum = paid < 2500 ? 2500 - paid : 0;
     defect(
       6,
       name + ' loses supported spend',
@@ -609,7 +609,7 @@ function generated(p) {
       [l.spent.trust, l.target.trust, l.deduction.trust, r.s.surplus.trust],
       ['unavailable', 'estimated', 'estimated', 'estimated']
     );
-    assert.equal(l.stillToPayBack.trust, unpaidMinimum === null ? 'unavailable' : 'estimated', name + ' remainder trust');
+    assert.equal(l.stillToPayBack.trust, 'estimated', name + ' remainder trust');
     assert.equal(cents(r.view.budgetHold), hold);
     // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row, so the
     // Credit deduction is bounded by it under desk ruling (E): max(0, minimum - known charges), not the whole minimum.

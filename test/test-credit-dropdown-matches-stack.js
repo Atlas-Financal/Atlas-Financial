@@ -13,9 +13,13 @@ const vm = require('node:vm');
 // Replace periods.json with an empty one before Live loads so no household history is read.
 const periodsPath = path.resolve(__dirname, '../public/periods.json');
 const readFileOriginal = fs.readFileSync;
+let Live;
 fs.readFileSync = (file, ...args) => (file === periodsPath ? JSON.stringify({ monthly: [] }) : readFileOriginal(file, ...args));
-
-const Live = require('../scripts/live-plan');
+try {
+  Live = require('../scripts/live-plan');
+} finally {
+  fs.readFileSync = readFileOriginal;
+}
 const agg = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
 const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');

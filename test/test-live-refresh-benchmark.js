@@ -45,7 +45,9 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: 'b6064900fe40be99c1c424f1b47dcda7bf9f4cfdf1ee78bcb5c11f583d7d4190',
+    // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
+    // data is unchanged.
+    forecast: '85afcc1c021ffe34bfe987219682a92161300685bd7fd53e2b10afd8b35baa16',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -70,7 +72,9 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: '02bafe2d1428a0f591e04ec9fa3da300e93a3b79ba1a5f371c4dbf3729fb7869',
+    // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
+    // data is unchanged.
+    forecast: '561b2e0b9a5ce48a7256f60ce07198ef0d8fcaba3d2a4f6cd451072c854802a0',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -95,7 +99,9 @@ const snapshots = {
     // creditBreakdown adds basis and stillToPayBack, and completed views now publish a creditBreakdown (basis minimums) where
     // main published null. Stripping exactly those from the output reproduces the pre-BUILD 7 digest (main 55512aea)
     // byte for byte; data is unchanged.
-    forecast: 'b49c21085bfc0d587cedd7e76a1e1a5c011898854c872df04552ff2082ebeb99',
+    // Re-pinned for #2006 (#2004 same-card-set header totals and exact $0 remainder on lower-bound targets):
+    // data is unchanged.
+    forecast: '3a487b802691b73205f60135ad79fb16e9d5ef56faf55ea789009d8766d8bb2f',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

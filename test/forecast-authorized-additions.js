@@ -181,13 +181,14 @@ function proveStackCredit(view, credit, breakdown, surplus) {
       const t = line.target.amount, w = line.paidBack.amount;
       assert.ok(line.stillToPayBack && line.targetCovered, 'authorized addition: each Credit line carries stillToPayBack and targetCovered');
       const chargesWithheld = line.id !== 'heloc' && t !== null && line.spent.amount === null;
+      const overLimitUnknown = line.target.reasons.includes('over-limit-unknown');
       const remainder = t === null || w === null ? null : Math.max(0, cents(t) - cents(w));
-      const displaysZero = chargesWithheld && remainder !== null && Math.round(remainder / 100) === 0;
-      if (remainder === null || displaysZero) {
-        assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side or a zero-displaying lower bound leaves Still to pay back unknown');
-        if (chargesWithheld) {
+      const subDollarLowerBound = (chargesWithheld || overLimitUnknown) && remainder !== null && remainder > 0 && remainder < 50;
+      if (remainder === null || subDollarLowerBound) {
+        assert.equal(line.stillToPayBack.amount, null, 'authorized addition: an unknown side or a positive sub-dollar lower-bound remainder leaves Still to pay back unknown');
+        if (subDollarLowerBound) {
           assert.equal(line.stillToPayBack.trust, 'unavailable', 'authorized addition: an unknown remainder has unavailable trust');
-          assert.ok(line.stillToPayBack.reasons.includes('new-charges-unavailable'), 'authorized addition: a withheld remainder names the missing charges');
+          assert.ok(line.stillToPayBack.reasons.includes(chargesWithheld ? 'new-charges-unavailable' : 'over-limit-unknown'), 'authorized addition: a withheld remainder names the missing charges');
         }
       } else {
         assert.equal(line.stillToPayBack.amount, remainder / 100, 'authorized addition: Still to pay back is target − paid back, floored at 0');

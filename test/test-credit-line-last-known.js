@@ -153,9 +153,11 @@ function membersAgree(r, label) {
     && /data-debt-id="travelvisa"[\s\S]*?stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$92</.test(wf),
     'the page\'s Credit line shows $25 paid and the Travel row shows $92 left');
 
-  console.log('2. Cold: never known, so withheld');
-  ok(cold.line.stillToPayBack.amount === null && cold.s.creditBreakdown.stillToPayBack.amount === null
-    && cold.s.creditBreakdown.stillToPayBack.trust === 'unavailable', 'the row and the Credit line are withheld, never $0');
+  console.log('2. Cold: never known, so new charges and coverage are withheld');
+  ok(cold.line.spent.amount === null && cold.line.target.newCharges === null
+    && cold.line.targetCovered.value === 'unknown' && cold.line.targetCovered.trust === 'unavailable'
+    && cold.line.stillToPayBack.amount === 0 && cold.s.creditBreakdown.stillToPayBack.amount === 0,
+    'with an exact minimum payment and no warm reading, new charges and coverage stay withheld while the exact remainder is $0');
   membersAgree(cold, 'cold');
 
   console.log('3. Genuinely newer evidence wins');
@@ -256,8 +258,8 @@ function membersAgree(r, label) {
   const ownLines = fsrc.replace('    const lines = displayCredit.lines;\n', '    const lines = entry.credit.lines;\n');
   const F2 = engine(file => (file === publicationPath ? ownLines : read2(file)));
   const m = read(thinCase.data, F2);
-  ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === null,
-    'MUTANT: the Credit line goes to a dash while the Travel line still shows 92, which section 1 rejects');
+  ok(ownLines !== fsrc && m.line.stillToPayBack.amount === 92 && m.s.creditBreakdown.stillToPayBack.amount === 0,
+    'MUTANT: the Credit line drops to $0 while the Travel line still shows 92, which section 1 rejects');
 
   console.log('8. Mutants: each restores the payer-gap dash');
   const noSwap = fsrc.replace('    if (line.spent.amount !== null) return heldCardLineCoversPayerGap(line, held);', '    if (line.spent.amount !== null) return false;');

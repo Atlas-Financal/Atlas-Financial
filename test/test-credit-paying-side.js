@@ -296,6 +296,7 @@ test('a named reversal on a zero-target card stays on that card without withhold
   const line = page.credit.lines.find(row => row.id === 'cashback');
   assert.equal(line.target.amount, 0);
   assert.equal(line.paidBack.amount, null);
+  assert.equal(line.paidBack.trust, 'unavailable');
   assert.ok(line.paidBack.reasons.includes('payment-direction-unresolved'));
   const { paidBack, target } = page.credit.totals;
   assert.equal(paidBack.amount, 0, 'the zero-target card is outside the header set');
@@ -308,6 +309,8 @@ test('a non-due card keeps its named payment when a separate debit has no destin
     payment('card payment: TD Cash Back Visa'), payment(undefined, { id: 'unassigned', amount: 71 }),
   ]);
   assert.equal(page.credit.totals.paidBack.amount, 0);
+  assert.equal(page.credit.totals.paidBack.trust, 'estimated');
+  assert.ok(page.credit.totals.paidBack.reasons.includes('card-payment-destination-unconfirmed'));
   assert.equal(page.credit.totals.target.amount, 20);
   assert.equal(page.credit.totals.minimumsDueCount, 1);
   const line = page.credit.lines.find(item => item.id === 'cashback');
