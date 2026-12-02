@@ -1230,6 +1230,25 @@ function facilityBalanceFields(row, balance, creditUnavailable) {
   };
 }
 
+function currentCreditRepayments(lines) {
+  if (!Array.isArray(lines)) return unavailable('current-credit-lines-unavailable');
+  return {
+    status: 'ok',
+    source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
+    lines: lines.map(({ id, label, paidBack, target }) => {
+      // Stack withholds a zero target when Forecast could not establish new charges.
+      const chargesUnknown = target?.reasons?.includes('new-charges-unavailable') === true;
+      return {
+        id, label,
+        paidBack: money(paidBack?.amount),
+        paidBackIncludesPending: paidBack?.reasons?.includes('includes-pending') === true,
+        target: chargesUnknown && target.amount === 0 ? null : money(target?.amount),
+        newChargesUnavailable: chargesUnknown,
+      };
+    }),
+  };
+}
+
 function currentBlock(data, asOf, advice, used, settlement) {
   const plan = data && data.plan;
   if (!plan || !asOf) {
@@ -1237,6 +1256,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
       spendableHouseholdCash: unavailable('missing-opening'),
       pending: unavailable('missing-opening'),
       debts: unavailable('missing-opening'),
+      creditRepayments: unavailable('missing-opening'),
       nextSignificantObligations: unavailable('missing-opening'),
     };
   }
@@ -1345,6 +1365,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
           source: 'Forecast.spendableHouseholdCash',
         })
       : unavailable('starting-cash-not-finite'),
+    creditRepayments: currentCreditRepayments(creditLines),
     pending: used
       ? {
         status: 'ok',

@@ -47,7 +47,7 @@ const ok = (cond, label, detail = '') => {
 };
 const SPIED = ['recommend', 'budgetBreakdown'];
 
-function bootPage(data) {
+function bootPage(data, servedPeriods = periods) {
   const els = new Map();
   const mk = id => {
     const el = { id, textContent: '', value: '', children: [], style: {}, attributes: {}, hidden: false, checked: false,
@@ -69,7 +69,7 @@ function bootPage(data) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }), requestAnimationFrame() {},
     innerWidth: 1200, innerHeight: 800, scrollY: 0,
     console: { log() {}, warn() {}, error: (...a) => errors.push(a), info() {} },
-    fetch: url => Promise.resolve({ status: 200, ok: true, json: () => (String(url).includes('periods') ? periods
+    fetch: url => Promise.resolve({ status: 200, ok: true, json: () => (String(url).includes('periods') ? servedPeriods
       : String(url).includes('balance-history') ? null : data) }),
   };
   sb.window = sb; sb.globalThis = sb;
@@ -89,7 +89,7 @@ function bootPage(data) {
   return new Promise(resolve => setTimeout(() => resolve({ calls, sb, errors }), 60));
 }
 
-function buildPacket(data) {
+function buildPacket(data, servedPeriods = periods) {
   // A fresh module graph per case so the spy wraps the Forecast the packet uses.
   for (const k of Object.keys(require.cache)) {
     if (k.startsWith(path.join(ROOT, 'public')) || k.startsWith(path.join(ROOT, 'scripts'))) delete require.cache[k];
@@ -101,7 +101,7 @@ function buildPacket(data) {
     F[fn] = function (...args) { const r = orig.apply(this, args); (calls[fn] = calls[fn] || []).push({ args, r }); return r; };
   }
   const A = require('../scripts/assistant-packet.js');
-  const packet = A.buildPacket({ data: JSON.parse(JSON.stringify(data)), periods, questionsMarkdown: '', env: {}, now: '2026-11-11T00:00:00Z' });
+  const packet = A.buildPacket({ data: JSON.parse(JSON.stringify(data)), periods: servedPeriods, questionsMarkdown: '', env: {}, now: '2026-11-11T00:00:00Z' });
   return { calls, packet };
 }
 
@@ -162,6 +162,21 @@ function invented(extra) {
 
 (async () => {
   {
+    const { data } = require('./fixtures/figures-inputs/card-hold-release.json');
+    const history = { periods: { all: { months: 1, spending: [] } } };
+    const page = await bootPage(data, history);
+    vm.runInContext(read('public/stack-sheet.js'), page.sb);
+    const sheet = page.sb.StackSheet.html(page.sb.StackBlocks.context(), 'budget:groceries');
+    const { packet } = buildPacket(data, history);
+    const row = packet.actuals.currentPeriodCategories.find(item => item.id === 'groceries');
+    // The invented plan is 150, with 80 posted and one pending grocery charge of 38.
+    ok(row?.planned === 150 && row.posted === 80 && row.pending === 38 && row.remaining === 32,
+      'the packet counts the pending grocery charge once');
+    ok(/<dt[^>]*>Left<\/dt><dd[^>]*>\$32<\/dd>/.test(sheet),
+      'the current Budget sheet prints the same invented remainder');
+  }
+
+  {
     const data = invented();
     const cases = [
       { id: 'under', balance: 980, pending: 0, expected: false },
@@ -177,6 +192,25 @@ function invented(extra) {
       const facility = packet.current.debts.facilities.find(row => row.id === id);
       ok(facility && facility.overLimit === expected, 'card limit verdict — ' + id);
     }
+  }
+
+  {
+    const repayments = name => {
+      const { data } = require('./fixtures/figures-inputs/' + name + '.json');
+      const packet = require('../scripts/assistant-packet').buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+      return packet.current.creditRepayments.lines;
+    };
+    const released = repayments('card-hold-release');
+    const card = released.find(line => line.id === 'travelvisa');
+    ok(card?.paidBack === 105 && card.target === 25 && card.newChargesUnavailable,
+      'the packet copies the current Credit payment and published nonzero target');
+    const unknown = released.find(line => line.id === 'cashback');
+    ok(unknown?.paidBack === 0 && unknown.target === null && unknown.newChargesUnavailable,
+      'a known zero payment survives beside an unavailable Credit target');
+    const heloc = released.find(line => line.id === 'heloc');
+    ok(heloc?.target === 0 && !heloc.newChargesUnavailable, 'a known zero target stays zero');
+    const held = repayments('card-paid-held').find(line => line.id === 'travelvisa');
+    ok(held?.paidBack === null && held.target === null, 'withheld Credit figures stay unavailable');
   }
 
   const cases = [
