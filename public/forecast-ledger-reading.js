@@ -235,14 +235,18 @@
     }
     charges.sort(order);
     credits.sort(order);
+    const fuel = tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx);
+    const assignedCharges = new Set();
     const legs = new Set(), pairs = [];
     for (const credit of credits) {
-      if (legs.has(credit.id)) continue;
       const uncategorized = lunchMoneyLeftUncategorised(credit.category);
-      const charge = charges.find(c => !legs.has(c.id) && c.account === credit.account && c.cents === -credit.cents
+      const charge = charges.find(c => !assignedCharges.has(c.id) && c.account === credit.account && c.cents === -credit.cents
         && Math.abs(c.at - credit.at) <= HOLD_RELEASE_WINDOW_DAYS
         && (uncategorized || c.category === credit.category));
       if (!charge) continue;
+      // Keep the existing choice even when fuel vetoes it. Reassigning either row could hide another purchase.
+      assignedCharges.add(charge.id);
+      if (fuel(charge.tx) || fuel(credit.tx)) continue;
       legs.add(charge.id);
       legs.add(credit.id);
       pairs.push(Object.freeze({ chargeId: charge.id, creditId: credit.id, account: credit.account,
@@ -252,7 +256,6 @@
     // Grok Bot's rank-3 boundary): the bank's own original description, identical on both rows; no fuel row.
     const descriptionOf = tx => tx.originalDescriptionKnown === true && typeof tx.originalMerchant === 'string'
       ? tx.originalMerchant.trim() : '';
-    const fuel = tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx);
     const posted = [];
     for (const tx of txs) {
       // The replacement must be posted by the ledger itself, with native posted evidence (pending false and posting
@@ -272,10 +275,10 @@
         supersedes: typeof tx.supersedesPendingId === 'string' ? tx.supersedesPendingId : '' });
     }
     // Every candidate on both sides, before any pairing: a hold or a posted charge with more than one candidate is in
-    // doubt, so neither is paired and both count. A hold already consumed by (A) is never a candidate.
+    // doubt, so neither is paired and both count. A charge already selected by (A) is never a candidate.
     const candidates = [];
     for (const hold of charges) {
-      if (legs.has(hold.id) || fuel(hold.tx)) continue;
+      if (assignedCharges.has(hold.id) || fuel(hold.tx)) continue;
       const description = descriptionOf(hold.tx);
       // The observer's own resolved pair, carried because it redacts the held row's bank description: the held row
       // names its posted row (supersededByPostedId) and that posted row names the held row back (supersedesPendingId).

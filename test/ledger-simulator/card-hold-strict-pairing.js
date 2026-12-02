@@ -31,7 +31,8 @@ async function cardSpent(list) {
   assert.equal(reading.exception, null, '#1711: the refresh itself succeeds');
   assert.ok(reading.qualified, '#1711: the reading is a full picture');
   const view = publish(reading).view;
-  return { spent: view.amounts.cardSpent, superseded: F.pendingHoldReleases(reading.data.liveOverlay.currentPeriodActuals).superseded };
+  const { pairs, superseded } = F.pendingHoldReleases(reading.data.liveOverlay.currentPeriodActuals);
+  return { spent: view.amounts.cardSpent, pairs, superseded };
 }
 
 // Exercise the observer packet after the same JSON boundary used for delivery,
@@ -107,6 +108,11 @@ async function proveCardHoldStrictPairing() {
     [711022, 'Fuel', 'Invented fuel bar', 'INVENTED FUEL 7', 6240, 4, false]]);
   assert.deepEqual(fuel.superseded, [], '#1711 control: the fuel hold is not paired');
   assert.equal(fuel.spent, control + 7500 + 6240, '#1711 control: both fuel rows count (control + 75.00 + 62.40)');
+
+  const fuelRelease = await cardSpent([[711041, 'Fuel', 'Invented pump', 'INVENTED PUMP', 7500, 3, true],
+    [711042, null, 'Invented credit', 'INVENTED CREDIT', -7500, 4, true]]);
+  assert.deepEqual(fuelRelease.pairs, [], 'an unlinked pending credit never releases the fuel hold');
+  assert.equal(fuelRelease.spent, null, 'the unresolved credit withholds Spent instead of erasing both rows');
 
   // Control: the window is 0 to 3 days. The same amount posted 4 days after the hold is not provably the same.
   const late = await cardSpent([[711031, 'Groceries', 'Invented bakery', 'INVENTED BAKERY 12', 4110, 0, true],
