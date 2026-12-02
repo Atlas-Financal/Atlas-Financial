@@ -60,8 +60,54 @@ function readTrajectory(world, rows, postedPayment) {
   return { due, coverage: advice.cardPurchaseCoverage };
 }
 
+function proveCarriedMinimumClose(world) {
+  const posted = (amount, date) => [
+    ['bills', amount, date, 'cash', { notes: 'card payment: Travel Visa' }],
+    ['card', -amount, date, 'credit'],
+  ];
+  // Prior payment, current payment, observation day, Bills remainders, cash close.
+  for (const [prior, current, asOf, remainders, close] of [
+    [20, 0, '2026-10-05', [5], 475],
+    [25, 0, '2026-10-05', [], 475],
+    [20, 2, '2026-10-05', [3], 475],
+    [20, 5, '2026-10-05', [0], 475],
+    [20, 0, '2026-10-20', [], 480],
+  ]) {
+    const rows = posted(prior, '2026-09-26');
+    if (current) rows.push(...posted(current, '2026-10-03'));
+    const input = world(rows, { asOf, minimumDate: '2026-09-25', identity: IDENTITY });
+    const plan = input.data.plan;
+    plan.income[0].amount = 0;
+    plan.budget.categories[0].plannedWeekly = 0;
+    plan.budget.categories[0].plannedPayday = 0;
+    plan.defaults.targetBuffer = 500;
+    for (const account of input.payload.accounts) account.last_fetch = asOf + 'T17:00:00Z';
+
+    const { data } = Live.fromObservation(input);
+    assert.equal(data.liveOverlay.applied, true);
+    const advice = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data, { periods: PERIODS }));
+    const active = advice.payPeriodViews.find(view => view.role === 'active');
+    assert.deepEqual(active.bills.filter(row => row.carriedRemainder).map(row => row.remaining), remainders);
+    const opts = Forecast.budgetTrajectoryInputs(data, advice, { periods: PERIODS, weekly: 0, weeklyOverride: 0 });
+    const trajectory = Forecast.baselineTrajectory(data.plan, data.debts, asOf, opts);
+    const [first, next] = trajectory.payPeriods;
+    const due = remainders[0] || 0;
+    assert.equal(first.stage1.obligations.amount, due);
+    assert.equal(first.stage1.result.amount, due ? -due : 0);
+    assert.equal(first.cash.amount, close);
+    assert.equal(next.stage1.obligations.amount, 0);
+    assert.equal(next.cash.amount, close);
+    const packet = Assistant.buildPacket({ data, periods: PERIODS, questionsMarkdown: '', env: {} });
+    for (const month of [trajectory.months[0], packet.planning.trajectory.months[0]]) {
+      assert.equal(month.cash.asOf, '2026-10-31');
+      assert.equal(month.cash.amount, close);
+    }
+  }
+}
+
 function proveRoadAheadPaidCardMinimum() {
   const world = inventedWorld();
+  proveCarriedMinimumClose(world);
   const normal = readTrajectory(world, [], 0);
   const proved = readTrajectory(world, payment(PAYMENT), PAYMENT);
   const partial = readTrajectory(world, payment(PARTIAL_PAYMENT), PARTIAL_PAYMENT);
