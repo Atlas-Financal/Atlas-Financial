@@ -29,9 +29,9 @@ Not covered by this table: whether each Forecast function a `REPOINT` suite call
 | `RETIRE-AT-S7` | Proves only the classic surface's layout, interaction or wording (rule 3). No replacement needed. | 11 |
 | `KEEP-ADAPT` | Shared shell, server or Stack page. Survives; drop the `?view=classic` harness or adapt `index.html` expectations at S5/S7. | 15 |
 | `ADAPT-AT-S7 (full lane)` | Guard and figures machinery. The consumer list, page capture and pins shrink when `plan.js` goes; re-pin with the reviewer on the pin diff. | 2 |
-| `RETARGETED` | Already given Stack proofs (S4 batch 1, #1515 and #1516, merged; S4 PR 2, #1518, merged); the classic coverage retires at S7. | 5 |
+| `RETARGETED` | Already given Stack proofs (S4 batch 1, #1515 and #1516, merged; S4 PR 2, #1518, merged); the classic coverage retires at S7. | 3 |
 | `REPOINTED` | A `REPOINT` suite already repointed. This includes the B3 pilot and renderer guards, and the bill payment evidence table below. | 36 |
-| `SPLIT-DONE` | A `SPLIT`, `RETIRE-AFTER-PROOF` or markup-bearing `REPOINT` suite whose classic markup assertions have retired in a batch PR with a named replacement (S4 batch B1: the Household Budget Spent family). Forecast-level assertions remain; a source-text check on `plan.js` may stay until S7. | 12 |
+| `SPLIT-DONE` | A `SPLIT`, `RETIRE-AFTER-PROOF` or markup-bearing `REPOINT` suite whose classic markup assertions have retired in a batch PR with a named replacement (S4 batch B1: the Household Budget Spent family). Forecast-level assertions remain; a source-text check on `plan.js` may stay until S7. | 14 |
 
 ## Execution order (batches after this table)
 
@@ -319,9 +319,19 @@ Scenario 6.19 remains OPEN in the [linked posted bill payment backlog entry](htt
 
 | Suite | Loads | Protects | Markup asserts | Disposition | Next action |
 |---|---|---|---|---|---|
-| `test-forecast-text-escaping.js` | plan.js,budget-surface.js,budget-card-movements.js,savings-inventory.js,bill-detail.js,balance-history.js | poisoned Forecast text never reaches the Budget or Plan page as markup (stored XSS) | 17/20 | `RETARGETED` | S4 batch 1 (#1515 and #1516, merged) added the Stack proofs; classic coverage retires at S7 |
-| `test-page-renderer-escape-static.js` | index.html | covered page renderers interpolate no unescaped data field into HTML (audit C2) | 6/8 | `RETARGETED` | S4 batch 1 (#1515 and #1516, merged) added the Stack proofs; classic coverage retires at S7 |
-| `test-page-renderer-escaping.js` | plan.js,index.html | page renderers show invented hostile text inert: no injected element or event attribute (audit C2) | 7/11 | `RETARGETED` | S4 batch 1 (#1515 and #1516, merged) added the Stack proofs; classic coverage retires at S7 |
+| `test-forecast-text-escaping.js` | Stack page (figures page capture) | poisoned Forecast and hostile household text never reach the Stack Budget page as markup (stored XSS) | Stack blocks + sheets | `SPLIT-DONE` | RETIRE OLD ATLAS step 1 (this PR): the classic `renderPlan` worlds and the two classic helper checks retired. The Stack proof remains: four worlds through the shell's waterfall, cards, credit and sheet blocks for every pay period and every sheet item, with seven mutants that each stop escaping in a block and fail it (ledger below). The static guard still scans the classic files until S7. |
+| `test-page-renderer-escape-static.js` | index.html | covered page renderers interpolate no unescaped data field into HTML (audit C2) | 6/8 | `RETARGETED` | The static guard scans every live script, classic and Stack, and proves each Stack file with a raw-read mutant, so its Stack coverage is not vacuous. It is not page-behaviour markup: its classic-file entries drop when S7 deletes those files, and its Stack entries, predicate self-test and script matcher stay. |
+| `test-page-renderer-escaping.js` | app.js | the shared escape covers text and both attribute quote styles | 1/1 | `SPLIT-DONE` | RETIRE OLD ATLAS step 1 (this PR): the classic `budgetWindowHeaderHtml` bounds check retired with the old page; the shared `escapeHtml` check remains. Stack escaping behaviour is proved by `test-forecast-text-escaping.js` and the browser twin. |
+
+### Escaping family — RETIRE OLD ATLAS step 1
+
+Dale's order of 2026-12-02 ("Throw the rules away... Get everybody on it") and LEAD 15's step-1 dispatch (02:20 UTC) retire old-page coverage pragmatically: keep the live page's proofs, delete assertions that only check the old page, and do not block on writing new replacement proofs. The Stack proofs these suites already carried (S4 batch 1, #1515/#1516) are the named replacements. No suite registration was removed: every suite keeps live coverage. No production file changed.
+
+| Suite | Retired in this PR | Named replacement that remains | Mutation proof |
+|---|---|---|---|
+| `test-forecast-text-escaping.js` | The classic `renderPlan` worlds (`debt policy`, `plan unavailable`, `leftover cash`, `no feasible cap`) and the two classic helper checks (the leftover note, the future-plan card). | The Stack proof: the hostile household and the poisoned Forecast through the Stack shell's waterfall, cards, credit and sheet blocks for every published pay period and every sheet item, four worlds, each named Stack area forced to print its escaped payload. | Seven mutants (waterfall, Credit card, Bills card, Savings card, sheet and the waterfall's debt-id attribute), each replacing the block's escape call with `String(...)`; each makes the proof go red with a raw payload. |
+| `test-page-renderer-escape-static.js` | Nothing. The guard scans every live script; its classic-file entries are not page behaviour and drop only when S7 deletes those files. | The Stack entries (`stack-shell`, `stack-waterfall`, `stack-cards`, `stack-credit`, `stack-sheet`) plus the predicate self-test and the script matcher. | A raw `${row.label}` appended to each Stack file is one more violation, so the coverage cannot be vacuous. |
+| `test-page-renderer-escaping.js` | The classic `budgetWindowHeaderHtml` numeric-bounds check. | The shared `escapeHtml` check (text and both attribute quote styles). | The shared escape is exercised directly; Stack escaping behaviour is proved by `test-forecast-text-escaping.js`. |
 
 ## CI suites — Stack page (2)
 
