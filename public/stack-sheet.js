@@ -107,6 +107,7 @@
     })).concat(earlier);
     return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
       + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`
+      + (bill.status === 'to confirm' ? plain('To confirm') : '')
       + (paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || ''))
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);

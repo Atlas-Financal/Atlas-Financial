@@ -16,7 +16,7 @@ function checkNoScheduleBills(ok, before, canonical, served, report) {
       if (Object.hasOwn(bill, field)) history[field] = bill[field];
     }
     history.dateConfidence = bill.dateConfidence === 'confirmed' ? 'confirmed' : 'estimated';
-    return { ...bill, dateConfidence: 'estimated', timingBefore: bill.timingBefore || history };
+    return { ...bill, dateConfidence: 'estimated', dateFallbackFrom: fromById.get(bill.id), timingBefore: bill.timingBefore || history };
   });
   ok(isDeepStrictEqual(served, expected),
     'served bill rows preserve every field except the expected fallback date evidence');
