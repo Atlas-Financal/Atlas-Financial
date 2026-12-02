@@ -8,7 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
     addDays, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
-    financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
+    expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
 }) {
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
@@ -143,8 +143,21 @@
         surplus.trust = 'unavailable';
         surplus.reason = STACK_SURPLUS_UNAVAILABLE;
       }
+      const income = stackIncome(stackIncomeView);
+      if (opts?.coldIncomeHold && view.role === 'active' && view.operatingPlanUnavailable === true
+        && result.incomeReconciliation?.issues.length) {
+        // #1713: publish the held occurrence's schedule for display beside
+        // the deposit notice. It stays outside received income and surplus.
+        const planned = result.incomeReconciliation.issues.map(({ id, date }) => {
+          const matches = expandEvents(plan, date, date, { keepRepresented: true })
+            .filter(event => event.kind === 'income' && event.id === id);
+          const amount = matches.length === 1 && isStackFigure(matches[0].amount) ? matches[0].amount : null;
+          return { date, amount, trust: amount === null ? 'unavailable' : 'estimated' };
+        });
+        income.earlyDeposit = { status: 'to-confirm', planned };
+      }
       view.stackSummary = Object.assign(view.stackSummary || {},
-        { income: stackIncome(stackIncomeView), bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
+        { income, bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
           billsAccount: stackBillsAccount(view), credit, creditBreakdown });
     }
     return result;

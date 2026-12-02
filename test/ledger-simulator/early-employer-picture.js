@@ -144,6 +144,16 @@ async function proveEarlyEmployerPicture() {
     const coldView = await render(cold);
     assert.equal(coldView.active.stackSummary.income.total.amount, null);
     assert.equal(coldView.active.stackSummary.income.total.trust, 'unavailable');
+    assert.deepEqual(structuredClone(coldView.active.stackSummary.income.earlyDeposit), {
+      status: 'to-confirm',
+      planned: [{ date: '2026-08-28', amount: 2600, trust: 'estimated' }],
+    });
+    assert.match(coldView.waterfall, /Planned income[^<]*to confirm/);
+    assert.match(coldView.waterfall, /data-source="stackSummary\.income\.earlyDeposit\.planned\.0\.amount"[^>]*>\$2,600</);
+    assert.match(coldView.waterfall, /Early deposit to confirm/);
+    assert.doesNotMatch(coldView.waterfall, /\$733(?:\.11)?\b/);
+    assert.ok(coldView.advice.payPeriodViews.filter(view => view !== coldView.active)
+      .every(view => !view.stackSummary.income.earlyDeposit));
     assert.match(coldView.classic, /data-budget-surface="unavailable"/);
 
     let replayed;
