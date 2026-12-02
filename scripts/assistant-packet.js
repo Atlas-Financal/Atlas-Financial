@@ -1657,10 +1657,7 @@ function historyWindowClaim(source, window) {
   return { complete, categoryClaim, malformedTransactions: reportsMalformed ? 0 : null };
 }
 
-function actualsBlock(data, periods, advice, settlement) {
-  const settlementWithheld = settlement && settlement.kind === 'unavailable'
-    ? { status: 'unavailable', reason: settlement.reason }
-    : null;
+function historicalActuals(data, periods, advice, settlementWithheld) {
   if (!periods || !periods.periods) {
     return unavailable('periods-unavailable');
   }
@@ -1711,6 +1708,22 @@ function actualsBlock(data, periods, advice, settlement) {
         ...(row.targetTrust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.targetEstimateReason || null } : {}),
       }))
       : unavailable('budget-breakdown-unavailable'),
+    exclusionsCoverageConfidence: {
+      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
+      remainingClaim: action ? action.remainingClaim : null,
+      categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
+      unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
+    },
+  };
+}
+
+function actualsBlock(data, periods, advice, settlement) {
+  const settlementWithheld = settlement && settlement.kind === 'unavailable'
+    ? { status: 'unavailable', reason: settlement.reason }
+    : null;
+  const action = advice && advice.currentPeriodAction;
+  return {
+    ...historicalActuals(data, periods, advice, settlementWithheld),
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
       : action && Array.isArray(action.categories)
@@ -1725,12 +1738,6 @@ function actualsBlock(data, periods, advice, settlement) {
         ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
       }))
       : unavailable('current-period-categories-unavailable'),
-    exclusionsCoverageConfidence: {
-      uncategorisedTotal: uncategorised ? money(uncategorised.total) : 0,
-      remainingClaim: action ? action.remainingClaim : null,
-      categoryRemainingClaim: action ? action.categoryRemainingClaim : null,
-      unclassifiedCount: action && action.unclassified ? action.unclassified.count : null,
-    },
   };
 }
 
