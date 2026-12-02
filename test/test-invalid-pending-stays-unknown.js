@@ -496,14 +496,14 @@ async function proveStaleAndLimitCases() {
   const aboveCovered = await stack([purchase(), twinRow()], { limit: 400, pay: 130, canonicalPending: 15 });
   unknownLowerBound(aboveCovered, 'over the limit on posted alone, paid past the lower bound');
   eq([aboveCovered.line.targetCovered.value, aboveCovered.line.targetCovered.trust, aboveCovered.line.stillToPayBack.amount, aboveCovered.line.paidBack.amount,
-    aboveCovered.line.minimumCovered.value], ['unknown', 'unavailable', null, 130, true],
+    aboveCovered.line.minimumCovered.value], ['unknown', 'unavailable', 0, 130, true],
     'paid past the lower bound is never published as covered; the payer and minimum facts stay');
   coherent(aboveCovered, 'over the limit on posted alone, paid past the lower bound');
 
   // Posted is under the limit but the unknown pending could push it over.
   const below = await stack([purchase(), twinRow()], { limit: 550, pay: 130, canonicalPending: 15 });
   unknownLowerBound(below, 'under the limit on posted alone');
-  eq([below.line.targetCovered.value, below.line.stillToPayBack.amount, below.line.paidBack.amount], ['unknown', null, 130],
+  eq([below.line.targetCovered.value, below.line.stillToPayBack.amount, below.line.paidBack.amount], ['unknown', 0, 130],
     'under the limit on posted alone: paid past the lower bound is not published as covered');
   coherent(below, 'under the limit on posted alone, paid past the lower bound');
   coherent(above, 'over the limit on posted alone, paid short');
@@ -559,18 +559,18 @@ async function proveStaleAndLimitCases() {
     eq([unresolved.card.pendingUnknown, unresolved.card.balance, line.spent.amount, line.target.minimum],
       [true, 473, 0, 0], why + ': the only unknown is the earlier pending exposure');
     eq([line.target.amount, line.target.overLimitBy, line.stillToPayBack.amount, line.targetCovered.value],
-      [0, null, null, 'unknown'], why + ': the card already withholds its remainder and coverage');
+      [0, null, 0, 'unknown'], why + ': the card withholds its coverage while publishing an exact $0 remainder');
     const coverage = unresolved.credit.totals.targetCovered;
     eq([coverage.value, coverage.trust, ...coverage.reasons],
       ['unknown', 'unavailable', 'over-limit-unknown'],
       why + ': the credit head cannot claim the zero lower bound is covered');
     const remainder = unresolved.creditBreakdown.stillToPayBack;
-    eq([remainder.amount, remainder.trust], [null, 'unavailable'],
-      why + ': the waterfall cannot publish a zero remainder');
+    eq([remainder.amount, remainder.trust], [0, line.stillToPayBack.trust],
+      why + ': the waterfall publishes the exact $0 remainder');
     const row = unresolved.creditBreakdown.rows.find(row => row.debtId === 'travelvisa');
-    eq([row?.amount, row?.trust], [null, 'unavailable'], why + ': the dropdown includes the unknown card');
-    yes(/data-unpublished="true"/.test(unresolved.dropdown) && /aria-label="not available"/.test(unresolved.dropdown),
-      why + ': the real waterfall renders a dash for the unknown card');
+    eq([row?.amount, row?.trust], [0, line.stillToPayBack.trust], why + ': the dropdown includes the unknown card');
+    yes(/\$0\b/.test(unresolved.dropdown) && !/data-unpublished="true"/.test(unresolved.dropdown),
+      why + ': the real waterfall renders $0 for the exact zero remainder');
     yes(unresolved.header.includes('data-stack-credit-total') && !unresolved.header.includes('stack-credit-x is-good'),
       why + ': the real Credit head never draws a covered total');
     eq(quiet.header.includes('stack-credit-x is-good'), sibling,
