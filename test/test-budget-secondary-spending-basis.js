@@ -2,8 +2,8 @@
 /* Forecast spending-basis regression for the secondary (month and pay-period)
  * trajectory. The Budget no longer renders a Month view, so the trajectory and
  * its funding walk are read here straight from Forecast.baselineTrajectory and
- * the Forecast funding chain, fed the same inputs the Budget page builds
- * (budgetMonthKnobOpts).
+ * the Forecast funding chain, fed the inputs Forecast.budgetTrajectoryInputs
+ * builds from the served document and the household's planning knobs.
  * Synthetic ledger: $70/week is $10/day. October's closing windows
  * contain 22 walk days and $100 income: $100 - $220 = -$120.
  * The full Oct 9-22 cycle contains 14 days: $100 - $140 = -$40.
@@ -12,11 +12,9 @@
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast');
 const AS_OF = '2026-10-01';
 const ROOT = path.join(__dirname, '..');
-const source = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8'));
 const dataBefore = fs.readFileSync(path.join(ROOT, 'data.json'));
 let checks = 0;
 const check = (name, run) => { run(); checks++; console.log('  PASS  ' + name); };
@@ -29,19 +27,25 @@ for (const name of ['simulate', 'fundingSequence', 'majorPlans', 'paydayAllocati
     return F[name](plan, asOf, opts);
   };
 }
-const P = vm.createContext({ escapeHtml: require('./app-escape-html'), Forecast: forecast, money2,
-  money: money2, fmtDate: s => s, fmtDateLong: s => s, fmtDateFull: s => s });
-vm.runInContext(source, P);
-const page = js => vm.runInContext(js, P);
+// The household's planning knobs, as the page held them: a knob the caller holds (even null) passes through.
+const state = { scenario: null, targetBuffer: null, extraDebtMonthly: null, weeklyVariable: null,
+  incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null };
 function reset() {
   calls.length = 0;
-  page(`state.weeklyVariable = null; state.scenario = null;
-    state.targetBuffer = null; state.extraDebtMonthly = null;
-    state.incomeOverrides = {}; state.disabled = []; state.debts = [];`);
+  Object.assign(state, { weeklyVariable: null, scenario: null, targetBuffer: null, extraDebtMonthly: null,
+    incomeOverrides: {}, disabled: [], debts: [] });
+}
+// The inputs Forecast builds for the selected plan's trajectory (the knobs, the selected weekly figure and its
+// override identity, the cap verdict).
+function budgetMonthKnobOpts(s) {
+  return F.budgetTrajectoryInputs(s, s.advice, {
+    knobs: state, periods: s.periods, weekly: s.weekly,
+    weeklyOverride: s.weeklyOverride, settlementEvidence: null,
+  });
 }
 // The trajectory exactly as the Budget's inputs describe it, read from Forecast.
 function traj(s) {
-  return F.baselineTrajectory(s.plan, s.debts, s.asOf, P.budgetMonthKnobOpts(s));
+  return F.baselineTrajectory(s.plan, s.debts, s.asOf, budgetMonthKnobOpts(s));
 }
 // The planned-cost funding walk at the trajectory's own resolved spending
 // basis, through the same Forecast chain the Budget uses for its funding
@@ -55,7 +59,7 @@ function secondarySchedule(s) {
       || (spending.status !== 'calculated' && spending.status !== 'estimated')) {
     return { status: 'unavailable', paydays: [], costs: [], gap: null };
   }
-  const opts = Object.assign({}, P.budgetMonthKnobOpts(s), {
+  const opts = Object.assign({}, budgetMonthKnobOpts(s), {
     weeklyVariable: spending.amount, weeklyVariableBasis: spending });
   const horizon = forecast.knowledgeHorizon(s.plan, AS_OF, opts);
   const walk = horizon && horizon.days > 0
@@ -138,7 +142,7 @@ check('a genuine failed Forecast cap cannot flip an earlier secondary month into
 check('explicit owner zero stays a valid setting in both secondary granularities', () => {
   reset();
   const s = fixture(); s.weeklyOverride = 0;
-  page('state.weeklyVariable = 0;');
+  state.weeklyVariable = 0;
   const t = traj(s), m = october(t), p = fullCycle(t);
   assert.equal(t.weeklyVariable.amount, 0);
   assert.equal(t.weeklyVariable.source, 'user-planning-setting');
@@ -223,17 +227,6 @@ check('estimated spending basis stays estimated in confirmed-cost funding projec
   assert.equal(cost.confidence, 'confirmed');
   assert.deepEqual(cost.nextContribution, { payday: '2026-10-09', amount: 50 });
   assert.equal(cost.projectedFullyFunded, '2026-10-09');
-  // The page no longer builds its own cap-based schedule: with no published
-  // schedule it is unavailable (never the secondary estimate, never zero).
-  const operating = P.budgetMonthPlanSpendSchedule(s);
-  assert.equal(operating.status, 'unavailable', 'no published schedule: the page does not compute one');
-  assert.notEqual(operating.fundingTrust, 'estimated', 'the main schedule does not inherit the secondary estimate');
-  assert(!Object.hasOwn(operating, 'weeklyVariableBasis'));
-  // With Forecast's published schedule on the current period, the page reprints that object.
-  const published = { status: 'ready', source: 'Forecast.planSpendPaydayFunding', fundingTrust: 'calculated',
-    paydays: [], costs: [], gap: null, asOf: s.asOf };
-  const withAdvice = Object.assign({}, s, { advice: { payPeriodViews: [{ timelineRole: 'current', paydaySchedule: published }] } });
-  assert.equal(P.budgetMonthPlanSpendSchedule(withAdvice), published, 'the page reprints the published schedule');
 });
 
 check('planned calculated basis and explicit zero keep calculated funding trust', () => {
@@ -277,16 +270,6 @@ check('unknown or mismatched spending-basis provenance fails funding closed', ()
   } finally { F.baselineTrajectory = original; }
 });
 
-check('main operating funding starts no funding walk and cannot reuse the secondary one', () => {
-  reset(); const s = fixture();
-  secondarySchedule(s);
-  const count = calls.length;
-  P.budgetMonthPlanSpendSchedule(s);
-  assert.equal(calls.length, count, 'the page runs no funding chain of its own for the main schedule');
-  secondarySchedule(s);
-  for (const call of calls.slice(count)) assert.equal(call.weekly, 70, call.name);
-});
-
 check('missing spending basis fails trajectory and funding detail closed, never zero', () => {
   reset(); const s = fixture(); s.periods = null;
   const t = traj(s);
@@ -309,17 +292,6 @@ check('main operating publication and financial inputs stay unchanged after seco
   assert.equal(current.periodBillLoad, 0);
   assert.equal(current.budgetHold, 140);
   assert.equal(current.balanceAfterDeductions, -40);
-  const ctx = Object.assign({}, s, { advice: main, planView: main.defaultView,
-    planLook: 'this-period' });
-  calls.length = 0;
-  // The live Budget composition (budgetSurfaceParts, as
-  // test/lib/budget-page-harness.js composes it) in this suite's sandbox,
-  // which wraps Forecast to watch the spending basis. The current payday
-  // instructions ride in the Today card's evidence panel.
-  const parts = P.budgetSurfaceParts();
-  const html = parts.planUnavailable(ctx) ? parts.unavailableHtml(ctx) : parts.todayHtml(ctx) + parts.periodHtml(ctx);
-  assert(html.includes('data-budget-today-evidence'));
-  for (const call of calls) assert.equal(call.weekly, 0, call.name);
 });
 
 assert(dataBefore.equals(fs.readFileSync(path.join(ROOT, 'data.json'))));

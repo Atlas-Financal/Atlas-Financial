@@ -1,5 +1,5 @@
 'use strict';
-// Escaping proof for the live Budget page's shared escape (external audit C2).
+// Escaping proof for the page's shared escape (external audit C2).
 //
 // This suite used to drive invented hostile strings through the real
 // renderBills, renderSubscriptions and renderCredit page renderers and
@@ -8,8 +8,8 @@
 // What guards the live renderers now: the static template guard
 // (test/test-page-renderer-escape-static.js, over every script index.html
 // loads), the browser twin (test/browser-page-renderer-escaping.js, which
-// pushes the hostile fixture through the Budget page at /), and the two
-// checks below.
+// pushes the hostile fixture through the Budget page at /), and the check
+// below. The old Budget page's window-arrow check went with that page.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -25,23 +25,4 @@ test('the shared escape covers text and both attribute quote styles', () => {
   assert.equal(ctx.escapeHtml(null), '');
   assert.equal(ctx.escapeHtml(undefined), '');
   assert.equal(ctx.escapeHtml(12.5), '12.5');
-});
-
-// Escaping must stay at the rendered value, never inside arithmetic: the
-// Budget window arrows compute their bounds from the numeric index
-// (a wrapped index made 2 + 1 the string "21" and disabled Next early).
-test('Budget window arrows keep numeric bounds after escaping', () => {
-  const planSrc = fs.readFileSync(path.join(root, 'public/plan.js'), 'utf8');
-  const fn = /^function budgetWindowHeaderHtml\([\s\S]*?\n\}$/m.exec(planSrc);
-  assert.ok(fn, 'budgetWindowHeaderHtml is readable');
-  const render = index => vm.runInNewContext(`${fn[0]}\nbudgetWindowHeaderHtml({});`, {
-    escapeHtml: require('./app-escape-html'),
-    budgetWindowModel: () => ({ kind: 'pay-period', index, rows: new Array(8).fill({}), period: null, label: 'Invented window' }),
-    budgetWindowProgressHtml: () => '', payPeriodNavigatorHtml: () => '',
-  });
-  const disabled = (html, label) => new RegExp(`aria-label="${label} pay period" aria-disabled="(true|false)"`).exec(html)[1];
-  assert.equal(disabled(render(2), 'Next'), 'false', 'index 2 of 8: Next is enabled');
-  assert.equal(disabled(render(2), 'Previous'), 'false', 'index 2 of 8: Previous is enabled');
-  assert.equal(disabled(render(7), 'Next'), 'true', 'last window: Next is disabled');
-  assert.equal(disabled(render(0), 'Previous'), 'true', 'first window: Previous is disabled');
 });

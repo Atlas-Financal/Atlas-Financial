@@ -161,14 +161,14 @@ const stored = storedCrossingClaims(plan);
 ok(stored.length === 0,
   'assumptions, nextDollar and actions do not store an exact HELOC crossing day',
   stored.join(' | ') || 'none');
-// Every page script, the Stack page included, not plan.js alone (C1 S4 B3, test/lib/page-scripts.js).
+// Every page script, the Stack page included (C1 S4 B3, test/lib/page-scripts.js).
 const { pageScripts } = require('./lib/page-scripts');
 const scannedPages = pageScripts();
 const pageSourceClaims = scannedPages.flatMap(s => findCrossingDateClaims(s.source).map(claim => s.file + ': ' + String(claim).slice(0, 120)));
-ok(scannedPages.some(s => s.file === 'public/plan.js') && scannedPages.some(s => s.file === 'public/stack-waterfall.js'),
-  'the page scan covers the classic page and the Stack page');
+ok(scannedPages.some(s => s.file === 'public/stack-waterfall.js'),
+  'the page scan covers the Stack page');
 ok(pageSourceClaims.length === 0,
-  'No page script (classic or Stack) hardcodes a HELOC crossing calendar day',
+  'No page script hardcodes a HELOC crossing calendar day',
   pageSourceClaims.join(' | ') || 'none');
 checkEngineSources(ok, prohibitions.crossingDate,
   'Forecast source does not hardcode a HELOC crossing calendar day');

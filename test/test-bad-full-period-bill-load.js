@@ -18,9 +18,8 @@
  *     opening date: a payday-morning snapshot still deducts bills dated
  *     after it, even when the plan's settlement date is later.
  *  4. A completed period keeps the full load.
- *  5. An 'opening' settlement never prints PAID: Budget page shows
- *     "To confirm · Inside opening balance"; the legacy calendar line says
- *     "in opening balance · to confirm".
+ *  5. An 'opening' settlement never counts as PAID in Forecast's rows or
+ *     paid total.
  *  6. The assistant packet's figure (assistant packet forecast.predictedEndingBalance)
  *     carries the corrected BAD.
  *
@@ -29,10 +28,7 @@
  *
  * `node test/test-bad-full-period-bill-load.js`
  */
-const fs = require('node:fs');
-const vm = require('node:vm');
 const F = require('../public/forecast.js');
-const Detail = require('../public/bill-detail');
 const Assistant = require('../scripts/assistant-packet');
 
 let failures = 0;
@@ -203,17 +199,6 @@ console.log('\n=== 4. A completed period keeps the full load ===');
 }
 
 console.log('\n=== 5. An opening settlement never prints PAID ===');
-const page = (() => {
-  const context = vm.createContext({ Forecast: F, BillDetail: Detail, console,
-    addEventListener() {}, document: { addEventListener() {}, querySelectorAll() { return []; },
-      getElementById() { return null; }, documentElement: { dataset: {}, style: {} } },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-  vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {};', context);
-  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8')), context);
-  return (fn, ...args) => { context.__args = args; return vm.runInContext(`${fn}(...__args)`, context); };
-})();
 {
   const asOf = '2026-09-06';
   const advice = advise(plan(SHAPES[0][1]), asOf);
@@ -225,29 +210,6 @@ const page = (() => {
   }
   ok(near(period.paidBills, 0) && near(period.remainingBills, BILLS),
     'no evidence: $0 confirmed paid; all $380 still to pay or confirm');
-  const view = advice.payPeriodViews.find(p => p.timelineRole === 'current');
-  const billsHtml = page('budgetBillsSectionHtml', view, { asOf, advice });
-  const internetRow = (billsHtml.match(/<button[^>]*data-budget-bill-open="internet"[\s\S]*?<\/button>/) || [''])[0];
-  ok(/To confirm · Inside opening balance/.test(internetRow) && !/>Paid</.test(internetRow)
-      && /is-check/.test(internetRow),
-    'Budget page: Internet reads "To confirm · Inside opening balance", not Paid');
-  ok(/data-budget-bill-bucket="check"[\s\S]*data-budget-bill-open="internet"/.test(billsHtml)
-      && !/data-budget-bill-bucket="paid"/.test(billsHtml),
-    'Budget page: no Paid bucket; Internet sits under To confirm');
-  ok(billsHtml.includes('$380.00'),
-    'Budget page: the plan deducts $380.00 (full assigned load)');
-  const waterfall = page('calendarWaterfallHtml', view, { applied: true, operatingPlan: 'live',
-    observedAsOf: asOf }, advice.paydayAllocation, plan(SHAPES[0][1]));
-  ok(waterfall.includes('$4,220.00') && !waterfall.includes('$4,400.00'),
-    'Budget page waterfall prints BAD $4,220.00, never $4,400.00');
-  const line = page('periodBillLine', row(period, 'phone'));
-  ok(/in opening balance · to confirm/.test(line) && !/PAID/.test(line.replace(/data-[a-z-]+="[^"]*"/g, '')),
-    'legacy calendar line: Phone reads "in opening balance · to confirm"');
-  // The calendar Bills note describes the same full-load rule the figure follows.
-  const note = page('calendarPeriodBillsHtml', period);
-  ok(/The Bills deduction uses the assigned amounts of every bill in this period, paid or not\./.test(note)
-      && !/excluding bills already settled in the opening/.test(note),
-    'legacy calendar Bills note states the full-load rule, not the old opening exclusion');
 }
 
 console.log('\n=== 6. The assistant packet carries the corrected figure ===');

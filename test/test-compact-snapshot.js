@@ -3,11 +3,10 @@
  * hand-computed from literal balances, annual-interest figures and HELOC
  * history points — not the function that now produces the answer.
  *
- * Until this move public/plan.js summed secured debt, divided annual interest
+ * Until this move a page script summed secured debt, divided annual interest
  * by 12, and took helocDelta >= 0 as "still growing", where no test could
  * reach it. B73 recorded the mutation: / 12 → / 6 left npm test green.
  */
-const fs = require('fs');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
@@ -18,7 +17,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
 };
 const same = (a, b) => a === b;
-const read = p => sourceText(fs.readFileSync(p, 'utf8'));
 const money = n => (n < 0 ? '−$' : '$') + Math.round(Math.abs(n)).toLocaleString('en-CA');
 
 /* Independent fixture. Amex is unsecured, so it is in the interest total and
@@ -145,35 +143,13 @@ ok(live && live.heloc && same(live.heloc.delta, LIVE_HELOC_DELTA)
   'live HELOC direction is current posted opening minus last monthly observation');
 
 console.log('\n=== page is a renderer ===');
-const page = read('public/plan.js');
-const pageCode = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-const { pageCodeMatching, pageScriptsMatching } = require('./lib/page-scripts');
-// Positive "the classic page reads Forecast.X" assertions stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md Q4);
-// the "never" assertions read every page script, the Stack page included.
+const { pageCodeMatching } = require('./lib/page-scripts');
+// The "never" assertions read every page script, the Stack page included.
 const never = (...res) => pageCodeMatching(...res);
-ok(/Forecast\.compactSnapshot\(d\.debts, d\.helocHistory\)/.test(page),
-  'the Plan page reads the snapshot from Forecast.compactSnapshot');
-ok(/HELOC_TREND/.test(page),
-  'the page looks the HELOC sentence and sign up from a wording map');
-ok(/still growing/.test(page) && /coming down/.test(page),
-  'the published growing / falling sentences are unchanged');
 ok(never(/helocDelta\s*>=\s*0/).length === 0,
   'the page no longer decides the HELOC direction from helocDelta >= 0 (no page script, classic or Stack)', never(/helocDelta\s*>=\s*0/).join(', ') || 'none');
 ok(never(/annualInterest[\s\S]{0,80}\/\s*12/, /\/\s*12[\s\S]{0,80}annualInterest/).length === 0,
   'the page no longer converts annual interest / 12 (no page script, classic or Stack)', never(/annualInterest[\s\S]{0,80}\/\s*12/, /\/\s*12[\s\S]{0,80}annualInterest/).join(', ') || 'none');
-const snapBlock = pageCode.slice(
-  pageCode.indexOf('Forecast.compactSnapshot'),
-  pageCode.indexOf('snapshot-tiles')
-);
-ok(!/\.reduce\(/.test(snapBlock) && !/filter\s*\(\s*x\s*=>\s*x\.secured/.test(snapBlock),
-  'the snapshot block no longer sums secured debt');
-// #1727 item 1: consumerReading(today) reads the same day-zero mark (its consumer, or the dated last known reading
-// Forecast publishes beside it); it sums nothing.
-ok(/const consumer = (?:today\.consumer|consumerReading\(today\));/.test(page)
-  && /function consumerReading\(mark\) \{[\s\S]{0,200}mark\.consumer[\s\S]{0,120}mark\.consumerLastKnown/.test(page)
-  && !/function consumerReading\(mark\) \{[^}]*\.reduce\(/.test(page),
-  'consumer debt on the same strip is still the projected day-zero figure');
-
 console.log('\n=== mutation: annual / 12 → / 6 now fails ===');
 const { readForecastEngineSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');

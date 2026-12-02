@@ -1,5 +1,6 @@
 'use strict';
-// Every figure the Budget page's Income drawer prints is what the Income
+// Every figure the saved-close Income drawer (public/stack-saved-close.js, the
+// drawing the Stack page uses for a closed period) prints is what the Income
 // headline (Forecast period.available) counted for that row, so the printed
 // lines tie to the headline; a received row with no qualifying receipt
 // evidence prints Unavailable, never a planned fallback. Invented data only; every expected figure is written by hand.
@@ -33,7 +34,7 @@ const fx = require('./fixtures/other-period-target');
 
 const ROOT = path.join(__dirname, '..');
 const script = name => fs.readFileSync(path.join(ROOT, 'public', name + '.js'), 'utf8');
-function pageContext(planSource) {
+function pageContext(drawerSource) {
   const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
   const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
@@ -41,8 +42,8 @@ function pageContext(planSource) {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
   context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
   vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface']) vm.runInContext(script(name), context);
-  vm.runInContext(planSource, context);
+  for (const name of ['bill-detail', 'stack-boot']) vm.runInContext(script(name), context);
+  vm.runInContext(drawerSource, context);
   return period => { context.p = period; return vm.runInContext('calendarIncomeHtml(p)', context); };
 }
 
@@ -138,7 +139,7 @@ function assertTies(incomeHtml, tag, printsActual) {
 }
 
 const DECISION = 'const PRINT_UNQUALIFIED_RECEIPT_ACTUAL = false;';
-const planSource = script('plan');
+const planSource = script('stack-saved-close');
 assert.ok(planSource.includes(DECISION), 'the unqualified-receipt switch exists and ships at main behaviour');
 checks++;
 const head = pageContext(planSource);

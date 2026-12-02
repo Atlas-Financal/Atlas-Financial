@@ -30,7 +30,8 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  // The drawing now lives in the saved-close script the Stack page loads (moved from the deleted classic page, C1 S7).
+  const planSrc = read('public/stack-saved-close.js');
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -323,7 +324,6 @@ console.log('\n=== 5. page prints structured Planned / Spent / Remaining and Oth
       && !/Personal spending — needs confirmation/.test(html)
       && !/needs confirmation/.test(html),
     'Other spending is labelled as unassigned, not as a total of spending outside the planned rows');
-  const planSrc = read('public/plan.js');
   const { checkEngineSources, prohibitions } = require('./lib/engine-source-guard');
   // Every page script, the Stack page included, and the engine.
   const { neverRaw } = require('./lib/page-scripts');

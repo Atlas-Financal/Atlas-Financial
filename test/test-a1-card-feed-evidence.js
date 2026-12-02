@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const F = require('../public/forecast'), View = require('../public/budget-card-movements');
+const F = require('../public/forecast');
 const fx = require('./fixtures/card-posted-period-movement-data');
 let checks = 0;
 const eq = (a, b, why) => { assert.deepEqual(a, b, why); checks++; };
@@ -8,8 +8,6 @@ const publish = x => F.cardPeriodMovements(x.plan, x.debts, x.asOf, x.window,
   { currentPeriodActuals: x.packet, liveOverlay: x.overlay });
 const row = (x, id = 'travelvisa') => publish(x).cards.find(c => c.id === id).postedMovement;
 const own = (x, id = 'travelvisa') => x.overlay.overlays.find(r => r.locator === 'debts:' + id);
-const face = (x, id = 'travelvisa') => View.html(publish(x), { money: n => '$' + n.toFixed(2), date: d => d })
-  .split('data-budget-card-toggle="' + id + '"')[1].split('</button>')[0];
 const x = fx.fixture();
 const missing = fx.copy(x); missing.overlay.overlays = missing.overlay.overlays.filter(r => r.locator !== 'debts:travelvisa');
 eq(row(missing).amount, null, 'A1: positive contact without own dated observation is unknown');
@@ -18,16 +16,13 @@ for (const day of ['2026-08-20', '2026-08-19', '2026-08-18', '2025-01-02']) {
   eq(row(y).amount, 107.40, 'age alone never withholds: ' + day);
   eq(row(y).trust, 'calculated', 'no trust promotion: ' + day);
   eq(row(y).observation, { kind: 'provider-balance', date: day, showDate: day < '2026-08-19' }, 'typed own balance date: ' + day);
-  eq(face(y).includes('balance as of ' + day), day < '2026-08-19', 'only older dates print: ' + day);
 }
 const idle = fx.copy(x); own(idle, 'tdcc').evidenceDate = '2025-01-02';
 eq(row(idle, 'tdcc').amount, 0, 'old known empty ledger retains calculated zero');
-eq(face(idle, 'tdcc').includes('No change this period · balance as of 2025-01-02'), true, 'known dated zero stays visible');
 const payments = fx.copy(x); own(payments).evidenceDate = '2026-08-01';
 payments.packet.transactions = payments.packet.transactions.filter(tx => tx.account !== 'travelvisa' || tx.amount < 0);
 eq(row(payments).amount, -135, 'both posted payment and refund remain counted after balance evidence day');
 eq(row(payments).observation.date, '2026-08-01', 'later credits do not renew date');
-eq(face(payments).includes('balance as of 2026-08-01'), true, 'date is explicitly balance evidence, never transaction-through');
 for (const [name, mutate] of [
   ['no overlay', y => { y.overlay = null; }],
   ['unapplied overlay', y => { y.overlay.applied = false; }],
