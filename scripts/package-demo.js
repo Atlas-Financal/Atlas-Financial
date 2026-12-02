@@ -55,14 +55,6 @@ function demoScript(name, text, fixture) {
   const masked = mask(text, literal);
   let stripped = text.split('').map((char, i) => masked[i] === ' ' && !literal[i] ? ' ' : char).join('');
   if (name === 'forecast.js') stripped = demoForecast(stripped);
-  if (name === 'plan.js') {
-    stripped = replaceRequired(stripped, /^(\s*telecomUnrouted: r => )`[^`]*`,/gm,
-      '$1`Telecommunications planned: ${money(r.planned)}`,');
-    stripped = replaceRequired(stripped, /`TELUS IS CLOSED\.[^`]*`/g,
-      '`This example uses the telecommunications amounts in the demo plan.`');
-    stripped = replaceRequired(stripped, /^(function budgetBillDisplayLabel\(row\) \{\n)[\s\S]*?(^  return String\(row\.label)/gm,
-      '$1$2');
-  }
   // Exact dated browser policy literals can carry observed household events.
   // Allocate fresh dates in chronological order after the invented fixture's horizon.
   // Repeated dates stay equal and comparisons between those dates keep order.

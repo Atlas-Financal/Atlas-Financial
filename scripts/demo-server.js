@@ -18,7 +18,7 @@ const DIGESTS_REL = 'scripts/demo-asset-digests';
 const DIGESTS_DIR = path.join(ROOT, DIGESTS_REL);
 const TEXT_ASSET = /\.(?:js|json|html|css|svg|webmanifest)$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
-const HASH_KEYED_ASSETS = new Set(['public/forecast.js', 'public/plan.js']);
+const HASH_KEYED_ASSETS = new Set(['public/forecast.js']);
 const HOUSEHOLD_PATHS = ['data.json', 'public/periods.json', 'raw', 'derived', 'snapshots'];
 const CREDENTIAL_PATHS = ['scripts/local-config.json', 'docs/connectivity/provider-account-map.local.json'];
 const DEMO_SCRIPT_MARKER = '/* Atlas demo asset */\n';
@@ -27,13 +27,10 @@ const DEMO_SCRIPT_MARKER = '/* Atlas demo asset */\n';
 const ASSETS = [
   'app.js', 'display-name.js', 'forecast-registry.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js',
   'forecast-page-publication.js', 'forecast-bills.js', 'forecast-ledger-reading.js', 'forecast-savings.js', 'forecast-budget-inputs.js', 'forecast-period-waterfall.js', 'forecast-recommend.js', 'forecast-trajectory.js', 'forecast.js',
-  'forecast-chequing.js', 'balance-history.js', 'bill-detail.js', 'savings-inventory.js',
-  'budget-surface.js', 'budget-card-movements.js', 'budget-sheet-motion.js', 'plan.js',
-  'household-view.js', 'budget-polish.js', 'aurora.js', 'budget-river.js', 'budget-blend.js',
-  'stack-boot.js', 'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
-  'fonts.css', 'styles.css', 'household-view.css', 'nav-glass.css', 'budget-polish.css',
-  'bill-detail.css', 'savings-inventory.css', 'running-build.css', 'budget-surface.css',
-  'budget-blend.css', 'budget-gface.css', 'budget-sheet-motion.css', 'atlas-toolbar.css',
+  'forecast-chequing.js', 'bill-detail.js',
+  'stack-boot.js', 'stack-saved-close.js', 'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
+  'fonts.css', 'styles.css', 'nav-glass.css',
+  'bill-detail.css', 'running-build.css', 'atlas-toolbar.css',
   'budget-stack-fonts.css', 'stack.css', 'stack-waterfall.css', 'stack-cards.css',
   'stack-credit.css', 'stack-sheet.css', 'fonts/Geist.woff2', 'fonts/GeistMono.woff2',
   'fonts/Outfit-latin.woff2', 'fonts/Outfit-latin-ext.woff2',
