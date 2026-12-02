@@ -427,7 +427,7 @@ for (const m of MUTATIONS) {
 
 console.log('\n=== 9. the page and the snapshot divide nothing ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const snapSrc = read('scripts/figures-snapshot.js');
   // Every page script, the Stack page included, and the snapshot script (test/lib/page-scripts.js).
   const scanned = [...require('./lib/page-scripts').pageScripts().map(s => [s.file, s.source]), ['scripts/figures-snapshot.js', snapSrc]];
@@ -463,7 +463,7 @@ console.log('\n=== 9b. the room-versus-budget sentence, rendered on all three si
  * amount: "the plan is −$48/wk short of it and something has to give" is what
  * the signed field published. */
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const appSrc = read('public/app.js');
   const grab = (src, re, what) => {
     const m = re.exec(src);

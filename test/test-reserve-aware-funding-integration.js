@@ -1,9 +1,7 @@
 'use strict';
-// The real observer/overlay, Forecast, Budget page script and authenticated server.
+// The real observer/overlay, Forecast, the shared savings renderer and authenticated server.
 // Transport, account identities, amounts and credentials are synthetic only.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const UI = require('../public/savings-inventory');
@@ -28,18 +26,6 @@ function input() {
   };
   return { data, map, payload };
 }
-function context(script, mounts = {}) {
-  const ctx = vm.createContext({ Forecast: F, SavingsInventory: UI, console, addEventListener() {},
-    document: { addEventListener() {}, querySelectorAll() { return []; }, getElementById(id) { return mounts[id] || null; },
-      documentElement: { dataset: {}, style: {} } },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' },
-  });
-  vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), ctx);
-  vm.runInContext('App.boot = () => {};', ctx);
-  vm.runInContext(fs.readFileSync(require.resolve('../public/' + script), 'utf8') + (script === 'plan.js' ? '\n' + require('./lib/plan-source').bootSource() : ''), ctx);
-  return ctx;
-}
 function proveServed(served) {
   assert.equal(served.liveOverlay.applied, true);
   const advice = F.recommend(served.plan, served.meta.asOf, { debts: served.debts,
@@ -51,21 +37,9 @@ function proveServed(served) {
   assert.equal(current.fromTodayFunding.contribution, 80.63);
   assert.equal(current.fromTodayFunding.items[0].actualSaved, 169.37);
   assert.equal(current.fromTodayFunding.items[0].remainingGap, 350);
-  const inventory = { innerHTML: '', textContent: '' };
-  const budget = context('plan.js', { 'savings-inventory': inventory });
-  Object.assign(budget, { row: current, overlay: served.liveOverlay, alloc: advice.paydayAllocation, plan: served.plan });
-  const html = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', budget);
-  assert.match(html, /data-from-today="2026-08-14"/);
-  assert.match(html, /Proposed to set aside now<\/span><span>\$80\.63/);
-  assert.match(html, /Actual saved: \$169\.37\. Destination account:/);
-  assert.match(html, /A new proposal dated/);
-  assert.doesNotMatch(html, /Backed assignments are included once/);
-  assert.doesNotMatch(html, /Additional contributions are withheld/);
-  // Focused mount only (as test-savings-earmarks-integration.js does): the Budget renderer
-  // prints the shared savings inventory, which keeps the backed-assignment disclosure.
-  vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts })', Object.assign(budget, { served }));
-  try { vm.runInContext('renderPlan(served, null, null)', budget); } catch (error) { assert.match(error.message, /null/); }
-  assert.match(inventory.innerHTML, /count backed assignments once/);
+  const inventory = advice.savingsFunding || advice.savingsInventory;
+  const html = UI.html(inventory, { asOf: served.meta.asOf, advice, plan: served.plan });
+  assert.match(html, /count backed assignments once/);
   return { advice, current, html };
 }
 function proveProjection() {
@@ -91,7 +65,7 @@ async function main() {
     assert.equal(advice.savingsInventory.pools[0].intent, null);
     assert.equal(advice.savingsInventory.pools[0].unallocated, null);
   });
-  console.log('PASS reserve-aware funding: authenticated GET -> observer -> overlay -> Forecast -> Budget From today and savings-inventory mount');
+  console.log('PASS reserve-aware funding: authenticated GET -> observer -> overlay -> Forecast -> From today facts and savings renderer');
 }
 module.exports = { input, proveProjection, proveServed };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

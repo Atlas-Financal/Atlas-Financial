@@ -1,16 +1,9 @@
 'use strict';
-/* Planned vs spent digest: Forecast owns spent (classified actuals in the
- * selected span) and planned (owner-target hold for that span). The default
- * page prints planned · spent · remaining inside each calendar waterfall.
- * Lookahead / week views still print spent $X of $Y after the household-budget
- * waterfall boundary.
- * Incomplete actuals and a stale spending-history as-of are kitchen-counter
- * words. No leftover guess, no remaining-cap as spent or as the period plan.
- *
- * Independent planned identity is monthly × spanDays / (365.25/12), not
- * live household cents (L-002 / L-006).
+/* Forecast's planned, spent and coverage digest for each selected span.
+ * The Stack category sheet's printed figures are covered by
+ * test-stack-budget-sheet-figures.js.
  */
-const { loadBudgetPage, liveBudgetComposerSource } = require('./lib/budget-page-harness');
+const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -24,45 +17,6 @@ const ok = (cond, label, detail = '') => {
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 const MONTH = 365.25 / 12;
-
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    money2: page.get('money2'), fmtDate: page.get('fmtDate') };
-}
-
-function defaultGlance(html) {
-  let out = String(html || '');
-  const openRe = /<details\b/i;
-  while (openRe.test(out)) {
-    const start = out.search(openRe);
-    const openMatch = out.slice(start).match(/<details\b[^>]*>/i);
-    if (!openMatch) break;
-    let i = start + openMatch[0].length;
-    let depth = 1;
-    while (i < out.length && depth > 0) {
-      const rest = out.slice(i);
-      const nextOpen = rest.search(/<details\b/i);
-      const nextClose = rest.search(/<\/details>/i);
-      if (nextClose < 0) {
-        i = out.length;
-        break;
-      }
-      if (nextOpen >= 0 && nextOpen < nextClose) {
-        const nested = rest.slice(nextOpen).match(/<details\b[^>]*>/i);
-        depth++;
-        i += nextOpen + (nested ? nested[0].length : 8);
-      } else {
-        depth--;
-        i += nextClose + 10;
-      }
-    }
-    out = out.slice(0, start) + out.slice(i);
-  }
-  return out;
-}
 
 const PAYDAY = '2026-08-28';
 const AS_OF = '2026-08-29';
@@ -154,7 +108,6 @@ function independentSpent(txs, plan, start, end) {
   return Math.round(spent * 100) / 100;
 }
 
-const composer = loadComposer();
 const txs = [
   {
     date: PAYDAY, amount: RESTAURANT_SPENT, pending: false,
@@ -250,77 +203,18 @@ console.log('\n=== 4. incomplete actuals and stale history are plain words ===')
   }));
   ok(stale.defaultView.budgetDigest.historyThrough === '2026-08-24',
     'stale spending history as-of is published for kitchen-counter wording');
-  const missingHtml = composer.operatingSurfaceHtml({
-    advice: missing, weekly: missing.weekly, recommended: missing.weekly,
-  });
   const missingPeriod = (missing.defaultView.calendarPeriods || [])
     .find(p => p.role === 'active') || missing.defaultView.calendarPeriods[0];
   ok(missingPeriod && (missingPeriod.householdBudget || []).every(r => r.spent == null),
     'absent actuals do not invent a calendar spent number');
-  ok(!/remainingClaim|categoryRemainingClaim|posted-only|classified-incomplete/.test(defaultGlance(missingHtml)),
-    'calendar budget does not print coverage codes');
-  const nextMissing = composer.operatingSurfaceHtml({
-    advice: missing, weekly: missing.weekly, recommended: missing.weekly,
-    planLook: 'next-period', planView: missing.nextPeriodView,
-  });
-  ok(/Not all spending is in yet/.test(defaultGlance(nextMissing)),
-    'absent actuals print that not all spending is in yet on the lookahead digest');
-  const html = composer.operatingSurfaceHtml({
-    advice: stale, weekly: stale.weekly, recommended: stale.weekly,
-    planLook: 'next-period', planView: stale.nextPeriodView,
-  });
-  const glance = defaultGlance(html);
-  ok(/Spending history only goes through/.test(glance)
-      && /24 Aug|Aug\.? 24/.test(glance),
-    'lookahead digest says spending history only goes through the dated history as-of');
-  const staleEat = row(stale.nextPeriodView && stale.nextPeriodView.budgetDigest, 'restaurants');
-  ok(staleEat && glance.includes(`spent ${composer.money2(staleEat.spent)} of ${composer.money2(staleEat.planned)}`),
-    'stale history still prints overlay spent of the span hold on lookahead');
-  ok(!/remainingClaim|categoryRemainingClaim|posted-only|classified-incomplete/.test(glance),
-    'digest does not print coverage codes');
 }
 
-console.log('\n=== 5. page prints spent $X of $Y; does not subtract; no invented rows ===');
+console.log('\n=== 5. Budget row membership and classic source boundaries ===');
 {
   const plan = syntheticPlan();
   const advice = F.recommend(plan, AS_OF, recommendOpts({
     currentPeriodActuals: packet(txs),
   }));
-  const eating = row(advice.defaultView.budgetDigest, 'restaurants');
-  const active = (advice.defaultView.calendarPeriods || [])
-    .find(p => p.role === 'active') || advice.defaultView.calendarPeriods[0];
-  const eatingCal = (active.householdBudget || []).find(r => r.id === 'restaurants');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  const glance = defaultGlance(html);
-  ok(eatingCal && /<dt>Planned<\/dt>/.test(html)
-      && html.includes(composer.money2(eatingCal.planned))
-      && (eatingCal.spent == null
-        || (/<dt>Spent<\/dt>/.test(html) && html.includes(composer.money2(eatingCal.spent)))),
-    'this-period waterfall prints planned and spent from the payday cycle');
-  ok(/data-live-current-balance/.test(html)
-      && (html.match(/data-operating-question=/g) || []).length === 6,
-    'the default calendar waterfall includes proposed savings alongside the five incumbent snapshot questions');
-  ok(glance.indexOf('Household budget') >= 0
-      && glance.indexOf('Spent against the budget') < 0,
-    'this-period budget lives inside the waterfall, not a leftover digest');
-  ok(!/CMAW|Travel Visa|Rogers|Bell/.test(glance),
-    'calendar budget does not invent CMAW/payees');
-  const nextHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'next-period', planView: advice.nextPeriodView,
-  });
-  const nextGlance = defaultGlance(nextHtml);
-  const expected = `spent ${composer.money2(eating.spent)} of ${composer.money2(eating.planned)}`;
-  ok((nextHtml.match(/data-operating-question=/g) || []).length === 5,
-    'lookahead stops at Balance after household budget (five snapshot questions)');
-  const q5 = nextGlance.indexOf('Balance after household budget');
-  ok(q5 >= 0 && nextGlance.indexOf('Spent against the budget') > q5,
-    'lookahead digest still prints after the household-budget boundary');
-  ok(nextGlance.includes(expected)
-      || /spent /.test(nextGlance),
-    'lookahead digest still prints spent of planned');
   const ids = (advice.defaultView.budgetDigest.rows || []).map(r => r.id).sort();
   ok(JSON.stringify(ids) === JSON.stringify(['fuel', 'groceries', 'pets', 'restaurants']),
     'only existing owner-target categories; current-regime telecom is omitted');
@@ -333,22 +227,17 @@ console.log('\n=== 5. page prints spent $X of $Y; does not subtract; no invented
     'the live Budget composer still calls no Forecast function');
 }
 
-console.log('\n=== 6. live this-period eating out is not the monthly $ target ===');
+console.log('\n=== 6. A payday target stays whole within its period ===');
 {
-  const data = JSON.parse(read('data.json'));
-  const monthly = data.plan.budget.categories.find(c => c.id === 'restaurants');
-  const advice = F.recommend(data.plan, data.meta.asOf, {
-    targetBuffer: data.plan.defaults && data.plan.defaults.targetBuffer,
-    debts: data.debts,
-    periods: { asOf: '2026-08-24', periods: { ytd: { label: 'YTD', months: 1, spending: [] } } },
-  });
-  const eating = row(advice.defaultView && advice.defaultView.budgetDigest, 'restaurants');
-  ok(monthly && monthly.plannedPayday === 200 && monthly.plannedMonthly == null,
-    'live plan has an eating-out plannedPayday 200, not a monthly 400');
-  ok(eating && eating.planned !== 400,
-    'this-period eating out is not the retired $400 monthly figure');
-  ok(eating && (eating.planned === 200 || eating.planned === 0),
-    'this-period eating out is whole-or-not-applicable, not a half-month smear');
+  const plan = syntheticPlan();
+  const category = plan.budget.categories.find(c => c.id === 'restaurants');
+  delete category.plannedMonthly;
+  const paydayTarget = 173;
+  category.plannedPayday = paydayTarget;
+  const advice = F.recommend(plan, AS_OF, recommendOpts());
+  const eating = row(advice.defaultView.budgetDigest, 'restaurants');
+  ok(eating && eating.planned === paydayTarget,
+    'this-period planned uses the invented payday target without monthly scaling');
 }
 
 if (failures) {

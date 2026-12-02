@@ -1,37 +1,18 @@
 'use strict';
-// Real server and Budget page mount. All accounts, evidence and credentials are synthetic.
+// Real server and Forecast/SavingsInventory mount. All accounts, evidence and credentials are synthetic.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
 const UI = require('../public/savings-inventory');
 const { withServer } = require('./test-savings-evidence-integration');
 const { AS_OF, fixture, propertyTaxFixture, clone } = require('./fixtures/savings-earmarks');
-const ROOT = path.join(__dirname, '..');
 function renderSurfaces(served) {
-  const build = script => {
-    const inventory = { innerHTML: '' };
-    let advice;
-    const context = vm.createContext({ console, addEventListener() {}, SavingsInventory: UI,
-      document: { addEventListener() {}, querySelectorAll() { return []; },
-        getElementById(id) { return id === 'savings-inventory' ? inventory : null; }, documentElement: { dataset: {}, style: {} } },
-      window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-      localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' },
-      Forecast: { ...F, recommend(plan, date, opts) { advice = F.recommend(plan, date, opts); return advice; } } });
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
-    vm.runInContext('App.boot = () => {};', context);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', script), 'utf8') + (script === 'plan.js' ? '\n' + require('./lib/plan-source').bootSource() : ''), context);
-    context.served = served;
-    vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', context);
-    // Focused mount only; a separate real browser run covers the full DOM.
-    try { vm.runInContext('renderPlan(served, null, null)', context); }
-    catch (error) { assert.match(error.message, /null/); }
-    assert.ok(inventory.innerHTML); assert.ok(advice);
-    return { html: inventory.innerHTML, advice };
-  };
-  return build('plan.js');
+  const advice = F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served));
+  const packet = advice.savingsFunding || (served.plan.savingsEarmarks?.allocationPolicy == null ? advice.savingsInventory : null);
+  const html = UI.html(packet, { asOf: served.meta.asOf, advice, plan: served.plan });
+  assert.ok(html);
+  return { html, advice };
 }
 function servedTrajectory(served) {
   const { currentPeriodActuals, observedCash, cardLiveOverlay } = served.liveOverlay;

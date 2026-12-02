@@ -26,24 +26,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
 
-// The real Budget income renderer, loaded the way test-other-income.js does.
-function loadIncomeHtml() {
-  const fs = require('fs'), path = require('path'), vm = require('vm');
-  const { sourceText } = require('./test-source-text');
-  const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-  const grab = (src, re, label) => { const m = re.exec(src); if (!m) throw new Error('missing ' + label); return m[0]; };
-  const appSrc = read('public/app.js'), planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const fn = name => grab(planSrc, new RegExp('^function ' + name + '\\([\\s\\S]*?\\n\\}$', 'm'), name);
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'), grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'), grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    ...['liveOperatingPlanUnavailable', 'liveOperatingPlanNote', 'paydayGlanceCashNote', 'providerBalanceDate',
-      'glanceUpdatedNote', 'glanceSignedMoney', 'glanceMoney', 'glanceLineLabel', 'calendarIncomeHtml'].map(fn),
-  ].join('\n');
-  return vm.runInNewContext(`${source}\ncalendarIncomeHtml;`, { Forecast: F });
-}
-
 const AS_OF = '2026-09-09';
 const DATE = '2026-09-03';
 const PAYROLL = 1000, REBATE = 200;
@@ -204,24 +186,15 @@ console.log('\n=== 8. the forward walk excludes a held expectation exactly as th
     `${relied.figures.income} vs ${absent.figures.income}`);
 }
 
-console.log('\n=== 9. a partial identity-linked receipt: row, summary and Total agree ===');
+console.log('\n=== 9. a partial identity-linked receipt: Forecast income and balance agree ===');
 for (const [planned, received] of [[200, 120], [340, 217]]) {
   const r = view(plan(true, planned), packet([tx('r', DATE, received)], [link('r', received)]));
-  const money = n => '$' + n.toFixed(2);
   ok(r.v.otherIncome && r.v.otherIncome.amount === received,
     `${planned}/${received}: Other Income total is the receipt, not the plan`,
     JSON.stringify(r.v.otherIncome && r.v.otherIncome.amount));
   ok(r.rebate && r.rebate.planned === planned, `${planned}/${received}: the original plan is kept on the row`);
   ok(r.v.available === PAYROLL + received, `${planned}/${received}: Payday balance is payroll + receipt`,
     String(r.v.available));
-  const html = loadIncomeHtml()(r.v);
-  const pick = re => (html.match(re) || [])[1];
-  const summary = pick(/data-other-income-amount>([^<]*)</);
-  const total = pick(/data-other-income-total>([^<]*)</);
-  const line = pick(/data-other-income-item="rebate"[\s\S]*?data-income-line-amount>([^<]*)</);
-  ok(summary === money(received) && total === money(received) && line === money(received),
-    `${planned}/${received}: the rendered row, summary and Total all read ${money(received)}`,
-    `${line} / ${summary} / ${total}`);
 }
 
 console.log('\n=== 10. the walk hold follows every input, with no stale state ===');

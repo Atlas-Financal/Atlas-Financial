@@ -43,7 +43,7 @@ const dollars = s => (s == null || s === '' ? null : Number(String(s).replace(/[
 // The real Stack page blocks, reading the selected view Forecast published.
 function page(rec, data, start) {
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('public/stack-shell.js'), c);
@@ -155,7 +155,7 @@ console.log('3. A completed period beside a retained current-period reading');
     ok(v.role === 'lookback' && !l.activityObservedAt && l.paidBack.amount === 20 && l.target.amount === 25 && l.stillToPayBack.amount === 5,
       `${label} a retained current reading: the completed Travel line is its own (paid back 20 of 25, 5 still), not retained`);
     ok(b.basis === 'minimums' && cents(b.total) === 2500 && b.rows.length === 1 && b.rows[0].amount === 5 && b.stillToPayBack.amount === 5
-      && cents(v.stackSummary.surplus.terms.credit) === 2500,
+      && cents(v.stackSummary.surplus.deductions.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
     ok(p.row('travelvisa') === 5 && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '$20 / $25',

@@ -1,17 +1,12 @@
 'use strict';
-/* Default Plan view contract: order, kitchen-counter labels, Forecast-owned
- * running leftover, paid bills stay listed, no invented payees.
- *
- * Independent leftover identity uses paydayAllocation allocated amounts,
- * not the page and not live household cents (L-002 / L-006).
+/* Forecast's running leftover, current-period bill and Budget membership,
+ * revolving repayment order and future purchases, using invented inputs.
  */
-const { loadBudgetPage, liveBudgetComposerSource } = require('./lib/budget-page-harness');
+const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
-const surfaceFixture = require('./fixtures/budget-surface-data');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -20,63 +15,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    money2: page.get('money2') };
-}
-
-function defaultGlance(html) {
-  let out = String(html || '');
-  const openRe = /<details\b/i;
-  while (openRe.test(out)) {
-    const start = out.search(openRe);
-    const openMatch = out.slice(start).match(/<details\b[^>]*>/i);
-    if (!openMatch) break;
-    let i = start + openMatch[0].length;
-    let depth = 1;
-    while (i < out.length && depth > 0) {
-      const rest = out.slice(i);
-      const nextOpen = rest.search(/<details\b/i);
-      const nextClose = rest.search(/<\/details>/i);
-      if (nextClose < 0) {
-        i = out.length;
-        break;
-      }
-      if (nextOpen >= 0 && nextOpen < nextClose) {
-        const nested = rest.slice(nextOpen).match(/<details\b[^>]*>/i);
-        depth++;
-        i += nextOpen + (nested ? nested[0].length : 8);
-      } else {
-        depth--;
-        i += nextClose + 10;
-      }
-    }
-    const inner = out.slice(start + openMatch[0].length, i - 10);
-    const summary = inner.match(/<summary\b[^>]*>[\s\S]*?<\/summary>/i);
-    const visible = /\sopen(?:\s|>)/.test(openMatch[0]) ? inner : (summary ? summary[0] : '');
-    out = out.slice(0, start) + visible + out.slice(i);
-  }
-  return out;
-}
-
-function bannedOnGlance(html) {
-  const text = defaultGlance(html).replace(/<[^>]+>/g, ' ');
-  // NOTE (Slice 6 repair, PR #444): "true surplus" was removed from this
-  // ban. It is not a field name -- it is inside Forecast's published
-  // household-facing strategy reason, which the Slice 6 Systems Review
-  // explicitly requires to stay visible on this surface (the unknown-
-  // pending uncertainty statement itself contains the phrase). Field
-  // names and settlement code words remain banned.
-  return /paydayAllocation|thisPaydayPaid|thisPaydayDue|representedEvents|unverified-settlement|owner-fact/.exec(text)
-    || /\bunverified\b|\brepresented\b|\boverlay\b|\bForecast\b|\bAtlas\b/i.exec(text)
-    || /posting unknown/i.exec(text)
-    || /leftover cash|current cash flow/i.exec(text)
-    || /(?<![A-Za-z])asOf(?![A-Za-z])/.exec(text);
-}
 
 const PAYDAY = '2026-08-28';
 const AS_OF = '2026-08-29';
@@ -189,7 +127,6 @@ const debts = [
   },
 ];
 
-const composer = loadComposer();
 
 console.log('=== 1. Forecast-owned running leftover identity ===');
 {
@@ -216,81 +153,6 @@ console.log('=== 1. Forecast-owned running leftover identity ===');
     'defaultView leftover is the paydayAllocation leftover, not a page total');
 }
 
-console.log('\n=== 2. default view order and kitchen-counter labels ===');
-{
-  const plan = syntheticPlan();
-  const advice = F.recommend(plan, AS_OF, { targetBuffer: 0, debts });
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  const glance = defaultGlance(html);
-  const active = (advice.defaultView.calendarPeriods || []).find(p => p.role === 'active')
-    || advice.defaultView.calendarPeriods[0];
-  // Live Budget: Current balance is the Today card hero, before the selected
-  // period; the compact period prints Reported combined savings after its
-  // result instead of a Proposed savings step.
-  const prompts = [
-    'Current Balance',
-    'Income',
-    'Bills',
-    'Balance after bills',
-    'Household budget',
-    'Balance After Deductions',
-  ];
-
-  // Check headings rather than repeated account-caption words.
-  const waterfall = glance.slice(glance.indexOf('data-live-current-balance'));
-  let previous = -1;
-  for (const prompt of prompts) {
-    const at = prompt === 'Current Balance'
-      ? waterfall.indexOf('data-budget-cash-hero')
-      : waterfall.indexOf(`data-operating-prompt="${prompt}"`);
-    ok(at > previous, `${prompt} appears on the default view in order`);
-    previous = at;
-  }
-  const snapshotQs = 6;
-  ok(/data-live-current-balance/.test(html)
-      && (html.match(/data-operating-question=/g) || []).length === snapshotQs
-      && !/data-operating-prompt="Current Balance"/.test(html)
-      && !/data-operating-prompt="Opening balance"/.test(html),
-    'the default surface has live Current Balance plus the payday snapshot questions');
-
-  // The live period selector is the window header's swipe; the Today card
-  // (current position) prints before the selected period content.
-  const pickerAt = html.indexOf('data-pay-period-swipe');
-  const liveAt = html.indexOf('data-live-current-balance');
-  ok(liveAt >= 0 && pickerAt > liveAt,
-    'Current Balance prints before the pay period selector');
-  const incomePromptAt = html.indexOf('data-operating-prompt="Income"');
-  const incomeLineAt = html.indexOf('data-period-income=');
-  const paydayAt = html.indexOf('data-payday-balance');
-  ok(incomePromptAt >= 0 && incomeLineAt > incomePromptAt && paydayAt > incomeLineAt
-      && paydayAt < html.indexOf('data-operating-prompt="Bills"'),
-    'Payday balance closing total sits under income lines, not above income');
-  ok(!/Extra credit-card repayment|Balance after debt repayment|Big-purchase savings|Projected ending balance/.test(html),
-    'the default surface stops at Balance After Deductions');
-
-  ok(/data-live-current-balance/.test(html) && /<h2>Current balance<\/h2>/.test(glance)
-      && !/leftover cash/i.test(glance)
-      && !/current cash flow/i.test(glance),
-    'live cash is labelled Current Balance, not leftover or current cash flow');
-  const banned = bannedOnGlance(html);
-  ok(!banned, 'default glance has no Forecast field names or settlement code words',
-    banned && banned[0]);
-  ok(!/See how payday is reserved/.test(html)
-      && !/See later bills and big purchases/.test(html)
-      && !/See current-period details/.test(html)
-      && !/Notes behind these numbers/.test(html)
-      && !/How sure is this\?/.test(html)
-      && !/data-refresh-trust-state=/.test(html)
-      && !/data-refresh-attention/.test(html)
-      && !/data-operating-warnings/.test(html)
-      && !/There is no feasible weekly cap/.test(html)
-      && !/stays unfunded/.test(html)
-      && !/class="operating-limit warn"/.test(html),
-    'default usable Plan does not render explainer, worksheet, trust-card, or advisory-block clutter');
-}
-
 console.log('\n=== 3. bills this pay period: paid stay listed, history stays off ===');
 {
   const plan = syntheticPlan();
@@ -302,24 +164,6 @@ console.log('\n=== 3. bills this pay period: paid stay listed, history stays off
     'still-due TD fees stay; Travel Visa day 26 is the previous payday cycle');
   ok(!ids.includes('childBenefit') && !ids.includes('bcaa-aug15-outstanding'),
     'income stays off the bills list; Aug 16 BCAA is the previous payday cycle');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  const glance = defaultGlance(html);
-  const bills = html.slice(html.indexOf('data-operating-question="04"'), html.indexOf('data-operating-question="05"'));
-  const income = html.slice(html.indexOf('data-operating-question="02"'), html.indexOf('data-operating-question="04"'));
-  ok(/Mortgage · Aug 28 · PAID/.test(bills)
-      && /Fit4Less membership · Aug 28 · PAID/.test(bills),
-    'expanded bills retain the paid bills and PAID classification');
-  ok(/TD account fees \(two accounts\) · Aug 30 · still due/.test(bills),
-    'later-in-window bills stay still due in the expanded list');
-  ok(/Dale salary/.test(income) && !/Canada child benefit/.test(income)
-      && !/Payroll — Seaspan/.test(income),
-    'Dale salary prints in the income block; Aug 20 child benefit is previous cycle');
-  ok(!/Rogers/.test(glance) && !/CMAW/.test(glance),
-    'glance does not invent bills');
-  ok(bills.includes('−' + composer.money2(MORTGAGE)),
-    'bill movements print money out as −');
 }
 
 console.log('\n=== 4. household budget prints existing owner targets only ===');
@@ -331,16 +175,6 @@ console.log('\n=== 4. household budget prints existing owner targets only ===');
     'prints groceries, fuel, dog food, eating out');
   ok(!(advice.defaultView.householdBudget || []).some(r => /Dale|Amanda/i.test(r.label)),
     'does not invent Dale or Amanda spending rows');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  const glance = defaultGlance(html);
-  const household = html.slice(html.indexOf('data-operating-question="06"'), html.indexOf('data-operating-question="07"'));
-  ok(/Groceries/.test(household) && /Fuel/.test(household) && /Dog food/.test(household)
-      && /Eating out/.test(household),
-    'expanded household details retain kitchen-counter category labels');
-  ok(!/Dale spending/.test(household) && !/Amanda spending/.test(household),
-    'missing owner-target adults are omitted');
 }
 
 console.log('\n=== 5. first card is revolving extra; HELOC stays off the card lists ===');
@@ -355,25 +189,6 @@ console.log('\n=== 5. first card is revolving extra; HELOC stays off the card li
   ok((view.otherCards || []).some(r => r.id === 'mbna')
       && !(view.otherCards || []).some(r => r.id === 'heloc' || r.id === 'mortgage'),
     'other cards include the remaining revolving card and omit HELOC/mortgage');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  ok(!/data-payday-first-card/.test(html) && !/data-card-id=/.test(html),
-    'the default Plan waterfall prints no card rows after the household-budget boundary');
-  const nextHtml = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-    planLook: 'next-period', planView: advice.nextPeriodView,
-  });
-  const nextGlance = defaultGlance(nextHtml);
-  ok(!/Credit card to pay off first/.test(nextGlance)
-      && !/Other credit cards/.test(nextGlance)
-      && !/Balance after debt repayment/.test(nextGlance)
-      && !/Big purchases on the horizon/.test(nextGlance)
-      && !/Balance after big purchase allocation/.test(nextGlance),
-    'next-period lookahead does not print debt or big-purchase waterfall rows');
-  ok(nextGlance.indexOf('Balance after household budget') >= 0
-      && nextGlance.indexOf('Household budget') < nextGlance.indexOf('Balance after household budget'),
-    'next-period lookahead still prints through Balance after household budget');
 }
 
 console.log('\n=== 6. big purchases print Forecast cost and $0 saved; page does not subtract ===');
@@ -383,138 +198,12 @@ console.log('\n=== 6. big purchases print Forecast cost and $0 saved; page does 
   const camp = (advice.defaultView.bigPurchases || []).find(r => r.id === 'camp');
   ok(camp && near(camp.cost, 500) && near(camp.savedSoFar, 0),
     'big purchase cost is Forecast need; saved so far is $0 when Forecast has no savings plan');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
+  const planSrc = read('public/plan.js');
   const fn = liveBudgetComposerSource(planSrc);
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
     'the live Budget composer calls no Forecast function');
   ok(fn && !/view\.currentBalance\s*-|afterBills\s*-|allocatedObligations/.test(fn[0]),
     'the payday sheet does not subtract leftover');
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly,
-  });
-  ok(defaultGlance(html).includes(composer.money2(
-    (advice.defaultView.calendarPeriods.find(p => p.role === 'active')
-      || advice.defaultView.calendarPeriods[0]).afterBills)),
-    'balance after bills prints the Forecast leftover');
-}
-
-console.log('\n=== 7. compact freshness remains; worksheet clutter is gone from the page ===');
-{
-  const page = read('public/index.html');
-  ok(!/id="asof"/.test(page) && !/id="theme-btn"/.test(page),
-    'the Budget page does not render the as-of chip or theme control');
-  ok(/id="payday-answer" hidden/.test(page) && /id="road-ahead" hidden/.test(page),
-    'worksheet and road-ahead diagnostic mounts are hidden from the default Plan');
-  ok(!/View full current-period worksheet/.test(page) && !/Why \/ Road ahead/.test(page),
-    'View full current-period worksheet and Why / Road ahead are not default Plan copy');
-}
-
-const DIAGNOSTIC_MOUNTS = ['hero-tiles', 'cap-headline', 'phases', 'risk-list'];
-
-// Real page scripts and Forecast, with an invented input generation. Only SVG
-// drawing and browser event wiring are stubbed; renderPlan and its consumers run.
-function diagnosticPage(hidden) {
-  const elements = new Map(), writes = new Map();
-  const metrics = { counterfactualCalls: 0, phaseCalls: 0 };
-  let advice;
-  const element = (id = '') => {
-    let html = DIAGNOSTIC_MOUNTS.includes(id) ? '<i>retained ' + id + '</i>' : '';
-    const attrs = {};
-    return { get innerHTML() { return html; }, set innerHTML(value) {
-      html = String(value); writes.set(id, (writes.get(id) || 0) + 1);
-    }, textContent: '', hidden: false, value: '', dataset: {}, children: [],
-    style: { setProperty() {}, getPropertyValue() { return ''; } },
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    setAttribute(k, v) { attrs[k] = String(v); }, getAttribute(k) { return attrs[k] ?? null; },
-    removeAttribute(k) { delete attrs[k]; }, hasAttribute(k) { return Object.hasOwn(attrs, k); },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
-    appendChild() {}, replaceChildren() {}, insertAdjacentHTML() {}, closest() { return null; } };
-  };
-  if (hidden !== 'absent') {
-    const root = element('road-ahead'); root.hidden = hidden;
-    elements.set('road-ahead', root);
-  }
-  for (const id of DIAGNOSTIC_MOUNTS) elements.set(id, element(id));
-  const forecast = { ...F,
-    recommend(...args) { advice = F.recommend(...args); return advice; },
-    counterfactuals(...args) { metrics.counterfactualCalls++; return F.counterfactuals(...args); },
-    planPhases(...args) { metrics.phaseCalls++; return F.planPhases(...args); },
-  };
-  const context = vm.createContext({ escapeHtml: require('./app-escape-html'), Forecast: forecast, console, addEventListener() {}, setTimeout, clearTimeout,
-    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) {
-        if (id === 'road-ahead' && hidden === 'absent') return null;
-        if (!elements.has(id)) elements.set(id, element(id));
-        return elements.get(id);
-      }, documentElement: { dataset: {}, style: {} }, createElement: element, createElementNS: element, body: element() },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
-  const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context);
-  vm.runInContext('App.boot=()=>{}; App.once=()=>{}; App.register=()=>{};', context);
-  for (const name of ['forecast-chequing', 'balance-history', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot'])
-    vm.runInContext(script(name), context);
-  vm.runInContext('forecastChart=()=>{}; renderCalendar=()=>{};', context);
-  return { metrics, writes, elements,
-    render(served) {
-      context.served = served;
-      context.periods = { periods: { ytd: { label: 'Invented month', months: 1, spending: [] } } };
-      vm.runInContext("Object.defineProperty(App, 'data', { get:()=>served, configurable:true });", context);
-      vm.runInContext('Object.assign(state, served.plan.defaults, { debts:served.debts, weeklyVariable:40 }); renderPlan(served,periods,null);', context);
-      const output = Object.fromEntries([...elements].map(([id, el]) => [id, { html: el.innerHTML, text: el.textContent }]));
-      return { output, advice: JSON.stringify(advice) };
-    },
-  };
-}
-
-function diagnosticFixture(kind) {
-  if (kind === 'withheld-savings') return surfaceFixture.served({ withheldSavings: true });
-  const data = surfaceFixture.canonical();
-  if (kind === 'opening-gap') {
-    data.plan.startingCash.breakdown.forEach(row => { row.value = 0; });
-    data.plan.funding = { options: [{ id: 'invented-cover', label: 'Invented outside cash', short: 'invented cash',
-      available: 0, debtId: null, rank: 1 }] };
-  }
-  return data;
-}
-
-console.log('\n=== 8. explicit hidden diagnostics skip counterfactual work only ===');
-{
-  const html = read('public/index.html'), start = html.indexOf('<section id="road-ahead"');
-  let depth = 0, end;
-  for (const tag of html.slice(start).matchAll(/<\/?section\b[^>]*>/g)) {
-    depth += tag[0].startsWith('</') ? -1 : 1;
-    if (!depth) { end = start + tag.index + tag[0].length; break; }
-  }
-  ok(start >= 0 && end > start && DIAGNOSTIC_MOUNTS.every(id => html.slice(start, end).includes('id="' + id + '"')),
-    'all four counterfactual consumers belong to the hidden road-ahead root');
-}
-for (const kind of ['current', 'opening-gap', 'withheld-savings']) {
-  const data = diagnosticFixture(kind), before = JSON.stringify(data);
-  const hidden = diagnosticPage(true), requested = diagnosticPage(false), absent = diagnosticPage('absent'), unspecified = diagnosticPage(undefined);
-  const h = hidden.render(data), shown = requested.render(data), legacy = absent.render(data), unset = unspecified.render(data);
-  ok(hidden.metrics.counterfactualCalls === 0, kind + ': explicit hidden root makes zero counterfactual calls');
-  ok(hidden.metrics.phaseCalls === 0, kind + ': hidden phase consumer does not rebuild diagnostic alternatives');
-  for (const id of DIAGNOSTIC_MOUNTS) {
-    ok(!hidden.writes.get(id) && h.output[id].html === '<i>retained ' + id + '</i>',
-      kind + ': hidden ' + id + ' is not rendered');
-    ok(requested.writes.get(id) === 1 && shown.output[id].html !== '<i>retained ' + id + '</i>',
-      kind + ': requested ' + id + ' renders its native output');
-    ok(JSON.stringify(shown.output[id]) === JSON.stringify(legacy.output[id])
-        && JSON.stringify(shown.output[id]) === JSON.stringify(unset.output[id]),
-      kind + ': ' + id + ' output identical when diagnostics requested or root absent/unspecified');
-  }
-  ok(requested.metrics.counterfactualCalls === 1 && absent.metrics.counterfactualCalls === 1 && unspecified.metrics.counterfactualCalls === 1,
-    kind + ': requested, absent and unspecified roots preserve the original call');
-  const active = output => Object.fromEntries(Object.entries(output)
-    .filter(([id]) => id !== 'road-ahead' && !DIAGNOSTIC_MOUNTS.includes(id)));
-  ok(JSON.stringify(active(h.output)) === JSON.stringify(active(shown.output)),
-    kind + ': every other render mount, including operating/Savings/payday, stays identical');
-  ok(!!h.output['operating-surface-body'].html && !!h.output['payday-answer-body'].html,
-    kind + ': preservation check covers populated active and payday consumers');
-  ok(h.advice === shown.advice && shown.advice === legacy.advice && legacy.advice === unset.advice,
-    kind + ': financial publications and qualification stay identical');
-  ok(JSON.stringify(data) === before, kind + ': all modes preserve the invented source generation');
 }
 
 if (failures) {

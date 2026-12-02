@@ -638,7 +638,7 @@ for (const m of MUTATIONS) {
 console.log('\n=== 11. the page renders, and has words for every verdict ===');
 /* The page's wording maps and the real formatters it uses, lifted from the
  * production sources rather than copied — a copy would prove the copy. */
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const appSrc = read('public/app.js');
 const grab = (src, re, what) => {
   const m = re.exec(src);
