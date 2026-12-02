@@ -534,6 +534,18 @@ Rule 2 proof on an isolated copy: increasing each published income line or Total
 
 ## Queued items (not in a batch yet; end of table)
 
+| Item | Current disposition |
+|---|---|
+| Q1 | DONE — test-packet-pay-period-total-terms.js compares the selected Stack waterfall with the assistant packet and hand-computed positive surplus on two invented inputs. The ledger simulator also exercises a deficit. |
+| Q2 | COVERED IN PART — test-stack-page-harness.js exercises mounting, chip selection and redraw; test-stack-shell.js covers shell rules. OPEN for an automated visual layout check if the browser-only drawing proof must run in CI. |
+| Q3 | OPEN — manual-file owners must identify any browser-only financial or trust assertion before retiring its suite; the inventory alone cannot establish equivalent coverage. |
+| Q4 | S7 — check the five families for live consumers when classic removal lands; disposition depends on the remaining Stack, packet and server callers. |
+| Q5 | IN PROGRESS — family PRs own individual renderer splits; their rows record the actual moves. |
+| Q6 | OPEN — each acceptance scenario needs an equivalent surviving Stack flow before changing its route or retiring it. |
+| Q7 | DONE — test-stack-page-harness.js injects a throwing click listener and mutates the handler catch. |
+| Q8 | RETIRE-AT-S7 — the owner closed the display question. The old cash-date note retires with the classic mount. |
+
+
 - **Q1 — printed-figure parity** (lead ruling): the packet's surplus against the waterfall's "Surplus after deductions". New proof, not a retarget.
 - **Q2 — the shell's own drawing** (the title, chips, mount and its listeners) is outside the figures capture (its DOM cannot hold it) and the browser tests are not run by CI. If the household-reading page needs a CI proof of the drawing, that is a separate item.
 - **Q3 — a manual browser file that proves a figure or trust claim** keeps its CI counterpart row's replacement; if a browser file is the only proof of a claim, the batch PR lists it here.
