@@ -262,10 +262,22 @@ console.log('8. The assistant packet and the operating answer name this basis');
   // 1625 as the estimate. They are skipped against that truth only.
   check(fd['current.debts.totalAvailableCredit'] === flat(packetOf([purchase, credit(), ['bills', -60, null, 'cash']]))['current.debts.totalAvailableCredit'],
     'available credit is the provider figure: the same under the withheld twin');
-  for (const [truthRows, skip] of [[[purchase], /^current\.debts\./], [[purchase, asRefund()], null]]) {
-    const ft = flat(packetOf(truthRows));
+  const grocerySpent = packet => packet.actuals.currentPeriodCategories.find(row => row.id === 'groceries')?.spent;
+  assert.equal(grocerySpent(p), 80, 'the unresolved credit does not reduce grocery spending');
+  for (const [truthRows, skip, expectedSpent] of [
+    [[purchase], /^current\.debts\./, 80],
+    [[purchase, asRefund()], null, -25],
+  ]) {
+    const truth = packetOf(truthRows);
+    assert.equal(grocerySpent(truth), expectedSpent, 'the grocery row reflects the resolved ledger');
+    const ft = flat(truth);
     for (const [k, v] of Object.entries(fd)) {
       if (typeof v !== 'number' || typeof ft[k] !== 'number' || /At$|asOf|Count$|days|Days/i.test(k) || (skip && skip.test(k))) continue;
+      // A confirmed refund can lower net spending. The unresolved row keeps the purchase counted.
+      if (/^actuals\.currentPeriodCategories\.\d+\.spent$/.test(k)) {
+        check(v >= ft[k] - 0.005, `packet ${k}: ${v} >= truth ${ft[k]}`);
+        continue;
+      }
       check(v <= ft[k] + 0.005, `packet ${k}: ${v} <= truth ${ft[k]}`);
     }
   }
