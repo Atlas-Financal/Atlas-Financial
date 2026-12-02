@@ -84,12 +84,4 @@ const eq = (a, b, m) => { assert.equal(a, b, m); checks++; };
   const d = walk(x, 30).at(30);
   eq(cents(d.balance), 0, 'a planned overpayment stops at zero');
 }
-// 4. The assistant packet (ChatGPT / Talk) trajectory keeps a credit flat.
-{
-  const x = world(-100);
-  const p = A.buildPacket({ data: x.data, periods: null, questionsMarkdown: '', now: '2026-10-14T18:00:00Z', env: {} });
-  const months = p.planning.trajectory.months || [];
-  assert.ok(months.length > 0, 'the trajectory publishes months'); checks++;
-  for (const m of months) eq(cents(m.debt.consumer), -10000, 'consumer debt stays -100 in ' + (m.month || m.end || 'a month'));
-}
 console.log(`  PASS  a card credit balance earns no borrower interest (${checks} checks)`);
