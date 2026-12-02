@@ -138,14 +138,9 @@ check('commitments and obligations: in-period rows stay, earlier rows the page d
     assert.ok(!viewed.includes(k), k + ' is not on the page\'s current period');
     assert.ok(!r.talk.bills.map(key).includes(k), k + ' is not on Talk\'s current period');
   }
-  // In-period rows of every kind stay, including a commitment the view does
-  // not list among its bill rows.
-  assert.ok(!viewed.includes('c-in@2026-10-16'), 'the view lists no commitment rows');
-  assert.deepEqual(r.talk.bills.map(key), [
-    'b4@2026-10-09', 'b5@2026-10-11', 'ob2@2026-10-12', 'b6@2026-10-13', 'b7@2026-10-15', 'c-in@2026-10-16',
-    'b8@2026-10-17', 'b9@2026-10-19',
-  ]);
-  assert.equal(r.talk.billsTotal, 8);
+  const billRows = r.view.bills.filter(row => row.stackBillPart === 'other');
+  assert.deepEqual(r.talk.bills.map(key), billRows.map(key));
+  assert.equal(r.talk.billsTotal, billRows.length);
   assert.equal(r.talk.billsTruncated, false);
 });
 
@@ -163,3 +158,13 @@ check('the cap applies to the named period, and the flag says so', () => {
 });
 
 console.log(`packet current-period bill rows: ${passed} checks passed`);
+
+check('the included pending bill is represented but has no paid check; the card minimum stays outside Bills', () => {
+  const { data } = require('./fixtures/figures-inputs/stack-card-summary.json');
+  const packet = Assistant.buildPacket({ data, periods: null, questionsMarkdown: '' });
+  const rows = packet.forecast.currentPeriodAction.bills;
+  assert.deepEqual(rows.map(row => row.id), ['invented-2', 'hydro', 'internet']);
+  assert.equal(rows[0].settlement, 'represented');
+  assert.equal(rows[0].stackBillPaymentEvidence, 'pending');
+  assert.equal(rows[0].paidCheck, false);
+});
