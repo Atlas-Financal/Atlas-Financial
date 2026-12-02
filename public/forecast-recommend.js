@@ -2655,6 +2655,8 @@
 
   function recommend(plan, asOf, opts) {
     const base = Object.assign({}, opts || {});
+    // Only the historical Stack publication compares the read time with its saved close.
+    delete base.paydayTransferReadAt;
     if (Array.isArray(base.debts)) base.debts = withCardBalanceFreshness(base.debts, plan, asOf);
     // One dated owner policy seeds the same native cash/funding publications.
     // The caller plan, observed balances and confirmation history stay immutable.

@@ -990,6 +990,7 @@
     return out;
   }
   function biweeklyDates(anchor, start, end) {
+    if (!isoDay(anchor)) return [];
     const out = [];
     // Walk back so an anchor after `start` still yields any earlier occurrences.
     let t = anchor;
@@ -3207,6 +3208,9 @@
     const isoDay = value => typeof value === 'string' && realCalendarDate(value);
     const dayOk = value => (typeof value === 'number' || typeof value === 'string')
       && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
+    // These declarations withhold the whole bill, regardless of which cadence term is active.
+    const authoredUndated = carrier !== 'commitment' && !!row.needsDate;
+    const invalidBillStart = carrier !== 'commitment' && row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue);
     let date = null;
     let dateKnown = false;
     if (carrier === 'commitment') {
@@ -3214,7 +3218,7 @@
         ? (isoDay(row.date) ? row.date : null)
         : commitmentMonthDay15FromWhen(row.when);
       dateKnown = date != null;
-    } else if (!row.needsDate) {
+    } else if (!authoredUndated) {
       switch (row.frequency) {
         case 'once': dateKnown = isoDay(row.date); date = dateKnown ? row.date : null; break;
         case 'monthly': dateKnown = dayOk(row.day); break;
@@ -3224,11 +3228,9 @@
         case 'biweekly': dateKnown = isoDay(row.anchor); break;
         default: dateKnown = false;
       }
-      // A malformed authored lower bound cannot silently discard every
-      // occurrence or let lexical comparisons manufacture a schedule.
-      if (row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue)) dateKnown = false;
     }
-    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown,
+    return { amount, amountUnknown: amount == null, date, dateUnknown: !dateKnown || invalidBillStart,
+      wholeBillDateUnknown: authoredUndated || invalidBillStart,
       from: carrier === 'bill' && isoDay(row.firstDue) ? row.firstDue : null };
   }
 
@@ -3244,6 +3246,19 @@
   // scenario monthly figure takes precedence over it.
   function planIncomeInvalidReason(stream, start, end, opts) {
     if (!PLAN_FREQUENCIES.has(stream.frequency)) return 'plan-frequency-invalid';
+    // Only an active biweekly term needs an anchor. A cutover can leave the
+    // prior term valid even when the replacement has no usable date.
+    if (stream.frequency === 'biweekly' || stream.timingBefore?.frequency === 'biweekly') {
+      const first = isoDay(stream.firstDue) && stream.firstDue > start ? stream.firstDue : start;
+      const last = isoDay(stream.lastDue) && stream.lastDue < end ? stream.lastDue : end;
+      const prior = stream.timingBefore;
+      const cutover = typeof prior?.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prior.from) ? prior.from : null;
+      if (first <= last) {
+        const currentActive = !cutover || last >= cutover;
+        if (currentActive && stream.frequency === 'biweekly' && !isoDay(stream.anchor)) return 'income-anchor-invalid';
+        if (cutover && first < cutover && prior.frequency === 'biweekly' && !isoDay(prior.anchor)) return 'income-anchor-invalid';
+      }
+    }
     // H2-12: a yearly income stream on a day its month never has is unknown, not silently dropped.
     if (impossibleYearlyDates(stream, start, end).size > 0) return 'plan-date-invalid';
     const override = incomeOverrideState(opts || {}, stream.id);
@@ -3270,17 +3285,17 @@
     const disabled = new Set(opts.disabled || []);
     const represented = representedKeySet(plan, opts, start);
     const periodStart = spendingCycle(plan, start)?.start;
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       if (!b || !billIsHouseholdObligation(b)) continue;
       if (billNeedsDate(b)) {
         // A6 (#726): an undated bill could fall on any day from its
         // earliest possible date, so every walk reaching that day cannot
         // quantify it. The lower bound stays metadata, never a guessed due day.
         const from = billUndatedEarliest(b);
-        if (!from || from <= end) {
-          unknowns.push({ carrier: 'bill', id: b.id || null,
-            date: null,
-            dateUnknown: true, from, reason: 'bill-date-unknown' });
+        const through = b.frequency === 'biweekly' && b.timingBefore && isoDay(b.lastDue) ? b.lastDue : null;
+        if ((!from || from <= end) && (!through || through >= start)) {
+          unknowns.push({ carrier: 'bill', id: b.id || null, date: null,
+            dateUnknown: true, from, ...(through ? { through } : {}), reason: 'bill-date-unknown' });
         }
         continue;
       }
@@ -3557,9 +3572,9 @@
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
         unknowns: [], issues: [], reason: null };
     }
+    const issues = Array.from(new Set(unknowns.map(u => u.reason)));
     return { status: 'unavailable', start, end, source: 'Forecast.scheduledAmountState',
-      unknowns,
-      issues: Array.from(new Set(unknowns.map(u => u.reason))),
+      unknowns, issues,
       // The published reason names the actual cause: a settlement-
       // remaining unknown is neither missing nor unparseable — its
       // original amount is finite and its remaining is uncertain.
@@ -3573,6 +3588,8 @@
         ? 'The Other spending target has no valid effective date, so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'plan-frequency-invalid' || u.reason === 'plan-amount-invalid')
         ? 'An income or obligation has a frequency or amount Forecast cannot read, so the totals and plan verdicts that depend on it are unknown.'
+        : issues.length === 1 && issues[0] === 'income-anchor-invalid'
+        ? 'A biweekly income has no valid anchor date, so totals that depend on its schedule are unknown.'
         : unknowns.every(u => u.reason === 'plan-date-invalid')
         ? 'An income or obligation is scheduled on a day its month never has (such as April 31), so the totals and plan verdicts that depend on it are unknown.'
         : unknowns.every(u => u.reason === 'statement-occurrence-invalid')
@@ -4656,7 +4673,7 @@
         });
       }
     }
-    for (const b of plan.bills || []) {
+    for (const b of qualifiedBillTerms(plan.bills, start, end, disabled)) {
       // Paying account never erases household-obligation status. Only an
       // explicit householdObligation: false drops the bill from the schedule.
       // A bill that still needs a date is printed by calendarBillSections;
@@ -18463,7 +18480,7 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 
