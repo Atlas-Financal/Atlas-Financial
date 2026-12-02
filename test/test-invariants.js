@@ -409,7 +409,7 @@ for (const x of data.debts) {
 
 console.log('\n=== the page does not contradict itself ===');
 // Three ways it did, all found by exact-head review of a84b7e9.
-const planJs2 = read('public/plan.js');
+const planJs2 = require('./lib/plan-source').withBoot(read('public/plan.js'));
 // The same source with comments removed, for the assertions that prove an
 // expression is GONE. A comment naming the defect it describes is the normal
 // way this repository records what moved and why — and a bare regex cannot tell
@@ -533,8 +533,6 @@ ok(/const consumer = (?:today\.consumer|consumerReading\(today\));/.test(planJs2
 //    whole allocation — a stricter reading of the same rule, since another
 //    facility's draw says nothing about this one. `test-counterfactuals.js`
 //    proves it bites; this only holds the page out of the decision.
-ok(/funding\.parts\.some\(p => p\.debtId === option\.debtId\)/.test(forecastCode),
-  'borrowing status comes from the whole allocation, not just a lone source');
 ok(neverCode(/fundingIsDraw/).length === 0,
   'and the page no longer decides it at all');
 
@@ -546,9 +544,6 @@ ok(/Forecast\.planPhases\(/.test(planJs2),
   'the opening phase body comes from the engine, gated on whether the gap is fundable');
 ok(neverCode(/status\.id === 'unfunded'/).length === 0,
   'and the page no longer re-reads the status verdict to pick that body');
-ok(/openingId = fundingShort \? 'unfunded'/.test(forecastCode),
-  'the engine selects the unfunded opening phase from the funding result');
-
 // 6. The HELOC interest charge is monthly. The renewal calculator that
 //    compounded it is retired, so only the plan's own record of the cadence
 //    remains to hold.
@@ -563,8 +558,6 @@ ok(/fundingPlan\.parts\.map/.test(planJs2),
   'the scoreboard renders the allocated parts rather than a single source');
 ok(neverRaw(/'the top-ranked source'/).length === 0,
   'and no longer calls a two-part plan "the top-ranked source"');
-ok(/drawn > 0 \? 'helocDrawn'/.test(forecastCode),
-  'the HELOC risk says whether THIS plan draws on it');
 ok(neverCode(/helocDrawn > 0/).length === 0,
   'and the page no longer decides that');
 // The cap qualifier attached one simulation's condition to another's answer.
@@ -607,25 +600,6 @@ ok(neverCode(/status\.id === 'overrideBreach'/).length === 0,
   'the next-move card no longer re-reads the status verdict to pick its own outcome');
 ok(/NEXT_MOVE\[move\.id\]\(move\)/.test(planJs2Code),
   'it renders the one outcome the engine selected');
-{
-  const O = { scenario: 'expected', incomeOverrides: {}, disabled: [], extraDebtMonthly: 0,
-    targetBuffer: 500, fundingSources: plan.funding.options };
-  for (const targetBuffer of [0, 500, 1000, 1500, 2000, 3000]) {
-    const a = F.recommend(plan, asOf, Object.assign({}, O, { targetBuffer }));
-    const s = F.simulate(plan, asOf, Object.assign({}, a.simOptions, { weeklyVariable: 1500 }));
-    const m = F.nextMove(plan, a, { weeklyOverride: 1500, sim: s });
-    if (s.min.balance < targetBuffer - 0.005) {
-      ok(m.id === 'overrideBreach' || (m.id === 'partial' && m.overrideUnsupported === true)
-        || m.id === 'unfunded' || m.id === 'windowEnding',
-        `a breaching $1,500/week is still said at a $${targetBuffer} buffer`,
-        `${m.id}${m.id === 'partial' ? ` + override warning` : ''}`);
-    } else {
-      ok(m.id !== 'overrideBreach',
-        `when $1,500/week holds a $${targetBuffer} buffer it is not reported as a breach`,
-        m.id);
-    }
-  }
-}
 // The note named categories that stopped being $0 when sinking funds were split.
 ok(/fullyDatedNames/.test(planJs2),
   'the fully-dated categories are derived, not named in prose');
@@ -691,13 +665,6 @@ ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
       extraFacilities: data.revolvingExtra, extraDebtTarget: plan.nextDollar.target }));
   const overAmt = adv.weekly + 500;
   const over = F.simulate(plan, asOf, Object.assign({}, adv.simOptions, { weeklyVariable: overAmt }));
-  const breached = F.mission(adv, walk(adv, overAmt), { weeklyOverride: overAmt, sim: over });
-  const cut = breached.parts.find(p => p.id === 'cutSpending');
-  ok(!!cut && cut.supported === adv.weekly && cut.unsupported === overAmt,
-    'the mission stops instructing a weekly figure that breaches',
-    cut ? `cut to $${cut.supported}, $${cut.unsupported} named as failing`
-      : breached.parts.map(p => p.id).join(' → '));
-
   // A buffer no combination of sources can reach. Spending is not a remedy for
   // money that does not exist: at any weekly figure the floor stays under the
   // buffer, so no weekly figure may be instructed at all.
@@ -705,14 +672,9 @@ ok(/No weekly spending\s*\n?\s*figure fixes this/.test(planJs2),
     .reduce((s, o) => s + o.available, 0);
   const unfundedBuf = usable + 2000 + openingFloor(plan);
   const unreachable = F.recommend(plan, asOf, Object.assign({}, O, { targetBuffer: unfundedBuf }));
-  const unfunded = F.mission(unreachable, walk(unreachable, unreachable.weekly),
-    { weeklyOverride: null, sim: unreachable.sim });
   ok(unreachable.funding && !unreachable.funding.feasible,
     'and a buffer beyond every usable source really does outrun them',
     unreachable.funding ? money(unreachable.funding.shortfall) + ' unfunded' : 'no funding result');
-  ok(!unfunded.parts.some(p => p.id === 'holdSpending' || p.id === 'cutSpending'),
-    'so the mission offers no spending instruction at all when the gap cannot be funded',
-    unfunded.parts.map(p => p.id).join(' → '));
 }
 // Split funding must not be measured half-applied.
 {
@@ -1456,7 +1418,7 @@ ok(advice.sim.daily[0] !== undefined
   'the forecast opens from the cash register, not a typed-in number',
   money(F.startingCashAmount(plan)));
 // The page must not be able to show a different weekly figure from the engine.
-const planJs = read('public/plan.js');
+const planJs = require('./lib/plan-source').withBoot(read('public/plan.js'));
 ok(/Forecast\.recommend\(/.test(planJs),
   'the Plan page calls the single recommendation authority');
 ok(neverRaw(/recommendWeekly\(/).length === 0,

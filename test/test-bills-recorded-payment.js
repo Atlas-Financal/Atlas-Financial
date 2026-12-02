@@ -58,7 +58,7 @@ function renderer() {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
   vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
   vm.runInContext('App.boot = () => {};', context);
-  vm.runInContext(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8'), context);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8')), context);
   return { presentation(row) { context.row = row; return JSON.parse(vm.runInContext('JSON.stringify(budgetBillPresentation(row))', context)); },
     html(row) { context.row = row; return vm.runInContext('budgetBillBrowseRowHtml(row)', context); } };
 }

@@ -1,9 +1,6 @@
 'use strict';
 // Hand arithmetic and explicit evidence counterexamples, never live cents.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
 const Live = require('../scripts/live-plan');
@@ -97,14 +94,6 @@ for (const kind of ['amanda', 'payroll']) {
   eq(debt.status, 'unavailable', kind + ': debt feasibility cannot use supplied affirmative plans');
   eq(debt.feasible, null, kind + ': debt feasibility unknown, not false/zero');
   const advice = F.recommend(plan, input.asOf, opts), debtProj = F.projectDebts(plan, out.data.debts, input.asOf, opts);
-  const pageSource = fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8');
-  for (const name of ['STATUS_BAND', 'NEXT_MOVE']) {
-    const source = pageSource.match(new RegExp('^const ' + name + ' = \\{[\\s\\S]*?^\\};$', 'm'))[0];
-    const render = vm.runInNewContext(source + ';' + name + '.unavailable', { escapeHtml: require('./app-escape-html') });
-    const text = name === 'STATUS_BAND' ? render.text({ reason }) : render({ reason });
-    eq(text.includes(reason), true, kind + ': real ' + name + ' printer retains native reason');
-    eq(/\$0|undefined|NaN|Infinity/.test(text), false, kind + ': real ' + name + ' printer does not invent money');
-  }
   const staleOpts = { ...opts, sim: conditionalSim, weeklyOverride: 0 };
   const actions = F.currentPeriodAction(plan, input.asOf, { ...opts, paydayAllocation: F.paydayAllocation(conditional, input.asOf, opts) });
   eq(actions.unavailable, true, kind + ': supplied conditional allocation cannot create action');
@@ -113,9 +102,6 @@ for (const kind of ['amanda', 'payroll']) {
   eq(actions.bills, F.currentPeriodObligationStates(plan, input.asOf, opts).bills, kind + ': direct bill evidence survives');
   eq(actions.categories, F.currentPeriodAction(conditional, input.asOf, opts).categories, kind + ': direct category evidence survives');
   for (const [name, result] of [
-    ['status', F.planStatus(advice, staleOpts)], ['mission', F.mission(advice, debtProj, staleOpts)],
-    ['phases', F.planPhases(plan, advice, debtProj, staleOpts)], ['next move', F.nextMove(plan, advice, staleOpts)],
-    ['counterfactuals', F.counterfactuals(plan, input.asOf, advice, debtProj, staleOpts)],
     ['daily savings', F.savingsDailyFunding(plan, out.data.debts, input.asOf, opts)],
     ['savings timeline', F.savingsFundingTimeline(plan, out.data.debts, input.asOf, opts)]]) {
     eq(result.status, 'unavailable', kind + ': direct ' + name + ' held');
@@ -236,8 +222,7 @@ for (const id of ['invented-employer-receipt', 'invented-transfer-debit', 'inven
   again.payload.transactions = [];
   eq(run(again).data.liveOverlay.operatingPlan, 'unavailable', 'missing row on same-date fetch does not resolve prior evidence');
 }
-// Exercise the real API projector and active renderer; pages print the same
-// Forecast reason and never calculate a second conflict or financial total.
+// Exercise the real API projector and verify it shares Forecast's reason.
 for (const [input, out] of retained) {
   const opts = OA.recommendOpts(out.data, {});
   const advice = F.recommend(out.data.plan, input.asOf, opts);
@@ -253,19 +238,7 @@ for (const [input, out] of retained) {
   const packet = Assistant.buildPacket({ data: out.data, asOf: input.asOf, periods: null, questionsMarkdown: '' });
   eq(packet.forecast.status, 'unavailable', 'assistant API forecast unavailable');
   eq(packet.forecast.reason, advice.operatingPlanNote, 'assistant reason agrees');
-  eq(packet.planning.trajectory.status, 'unavailable', 'assistant trajectory cannot leak conditional cash');
-  eq(packet.planning.trajectory.reason, advice.operatingPlanNote, 'trajectory shares income reason');
   eq(F.baselineTrajectory(out.data.plan, [], input.asOf).status, 'unavailable', 'standalone trajectory held');
-  const context = { Forecast: F, console, module: { exports: {} }, money2: n => '$' + n.toFixed(2),
-    fmtDateLong: x => x, fmtDate: x => x, escapeHtml: require('./app-escape-html'), $: () => null };
-  vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'), context);
-  const html = context.module.exports.unavailableOperatingSurfaceHtml({ advice, liveOverlay: out.data.liveOverlay,
-    planView: advice.defaultView, asOf: input.asOf, refreshTrust: null });
-  eq(html.includes(advice.operatingPlanNote), true, 'active Budget prints shared unavailable reason');
-  eq(html.includes('data-current-operating="unavailable"'), true, 'active Budget marks unavailable');
-  eq(html.includes('data-live-current-balance-amount'), true, 'Budget keeps known current stock');
-  eq(html.includes('Last trusted opening'), false, 'fresh posted stock is not mislabelled as an old opening');
   eq(Assistant.looksSanitized(packet), true, 'assistant publication sanitized');
 }
 {
@@ -283,4 +256,4 @@ for (const [input, out] of retained) {
   eq(out.sim.ending, null, 'A3: projected closing cash still withheld, not double-counted');
   eq(F.recommendWeekly(out.data.plan, input.asOf), null, 'A3: spend permission still held');
 }
-console.log('PASS early income uncertainty: ' + checks + ' independent assertions; observed cash preserved, no early settlement, native interval, API projector and active Budget unavailable contract');
+console.log('PASS early income uncertainty: ' + checks + ' assertions; observed cash preserved, no early settlement, native interval and API projector unavailable contract');

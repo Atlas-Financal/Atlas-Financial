@@ -26,7 +26,7 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' �
 
 function load(creditSrc) {
   const ctx = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('public/stack-shell.js'), ctx);
@@ -402,7 +402,7 @@ console.log('5. the sheet');
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
   ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$400 / $25 New charges $400 Minimum $25 ✓ Paid back $400 Target $25'
-    + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt · Excluded from Paid back +$400'
+    + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt +$400'
     + ' Mar 10 Pending Cafe $12.50', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
   ok(/class="is-pay"><span class="stack-sheet-txd">Mar 9/.test(tx) && /class=" is-pending"/.test(tx), 'a payment row is marked bold and a pending row dimmed');
@@ -419,9 +419,9 @@ console.log('5. the sheet');
   issuerOnly.Forecast.stackCreditLines = () => ({ lines: withTargets([issuerLine]), totals: TOTALS.complete });
   const issuerSheet = win.StackSheet.html(issuerOnly, 'card:travelvisa');
   ok(text(issuerSheet).includes('Paid back $0') && rowsOf(issuerSheet).map(text).join('\n') === [
-    'Mar 9 PAYMENT – THANK YOU Card-side receipt · Excluded from Paid back +$43',
-    'Mar 9 Debit adjustment Card-side entry · Excluded from Paid back $11',
-    'Mar 9 Processing Card-side entry · Excluded from Paid back +$43',
+    'Mar 9 PAYMENT – THANK YOU Card-side receipt +$43',
+    'Mar 9 Debit adjustment Card-side entry $11',
+    'Mar 9 Processing Card-side entry +$43',
     'Mar 9 Shop return −$43',
   ].join('\n'), 'the card-side receipt is identified beside zero Paid back; a debit, pending payment and refund keep their own meanings');
   const pendingRows = rows => rows.filter(r => /^<li class="[^"]*is-pending/.test(r));
@@ -703,6 +703,24 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ok(ordered(load(mutant).win.StackSheet.html(ctx, 'card:overlim')) === 'Paid back → New charges → Minimum → Over the limit by → Target',
     'the waterfall order oracle rejects the restored old order');
 
+}
+
+// A small published target stays visible on the heading, its card and the detail sheet.
+{
+  const { fns, win } = load();
+  for (const [amount, shown] of [[0.01, '$0.01'], [0.37, '$0.37'], [0.49, '$0.49'], [0.50, '$1']]) {
+    const totals = { ...TOTALS.complete, paidBack: fig(0), target: fig(amount) };
+    const ctx = context(totals);
+    const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), minimum: fig(amount), target: fig(amount),
+      minimumCovered: { value: false, trust: 'calculated', reasons: [] } };
+    ctx.Forecast.stackCreditLines = () => ({ lines: [line], totals });
+    const el = container();
+    fns.credit(el, ctx);
+    const card = text(el.innerHTML);
+    assert.ok(card.includes(`$0 / ${shown} Invented card $0 / ${shown}`), card);
+    const sheet = text(win.StackSheet.html(ctx, 'card:travelvisa'));
+    assert.ok(sheet.includes('Minimum ' + shown + ' Paid back $0 Target ' + shown + ' Transactions'), sheet);
+  }
 }
 
 console.log(`\nPASS Stack credit card and sheet (${checks})`);

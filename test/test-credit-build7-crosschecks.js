@@ -43,7 +43,7 @@ const dollars = s => (s == null || s === '' ? null : Number(String(s).replace(/[
 // The real Stack page blocks, reading the selected view Forecast published.
 function page(rec, data, start) {
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
-    location: { search: '?view=classic' }, document: { addEventListener: () => {}, getElementById: () => null } };
+    document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
   vm.createContext(c);
   vm.runInContext(read('public/stack-shell.js'), c);
@@ -101,7 +101,7 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   ok(open.length === 1 && open[0].id === 'travelvisa' && cents(t.paidBack.amount) === 10500 && cents(t.target.amount) === 8900
     && t.targetCovered.value === true, 'the head totals: Paid back 105 over target 89, over the one card with something to pay back, covered');
   const b = v1.stackSummary.creditBreakdown;
-  ok(b.basis === 'targets' && b.rows.length === 1 && b.rows[0].debtId === 'travelvisa' && b.rows[0].amount === 0
+  ok(b.basis === 'targets' && b.rows[0].debtId === 'travelvisa' && b.rows[0].amount === 0 && b.rows.slice(1).every(r => r.amount === null)
     && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
   const p = page(one.rec, one.data, v1.start);
   ok(p.head === '$105 / $89' && p.green, 'the page head reads $105 / $89, green (every target paid back)', p.head);
@@ -154,8 +154,8 @@ console.log('3. A completed period beside a retained current-period reading');
     const b = v.stackSummary.creditBreakdown;
     ok(v.role === 'lookback' && !l.activityObservedAt && l.paidBack.amount === 20 && l.target.amount === 25 && l.stillToPayBack.amount === 5,
       `${label} a retained current reading: the completed Travel line is its own (paid back 20 of 25, 5 still), not retained`);
-    ok(b.basis === 'minimums' && cents(b.total) === 2500 && b.rows.length === 1 && b.rows[0].amount === 5 && b.stillToPayBack.amount === 5
-      && cents(v.stackSummary.surplus.terms.credit) === 2500,
+    ok(b.basis === 'minimums' && cents(b.total) === 2500 && b.rows[0].amount === 5 && b.rows.slice(1).every(r => r.amount === null) && b.stillToPayBack.amount === 5
+      && cents(v.stackSummary.surplus.deductions.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
     ok(p.row('travelvisa') === 5 && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '$20 / $25',

@@ -1978,10 +1978,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   ok(!/\d+\s*\/\s*week/.test(JSON.stringify(packet.forecast.recommendation))
       && packet.forecast.recommendation.weekly == null,
     'assistant forecast recommendation does not carry a weekly spend permission');
-  ok(packet.planning && packet.planning.trajectory
-      && packet.planning.trajectory.status === 'ready'
-      && packet.planning.trajectory.source === 'Forecast.baselineTrajectory',
-    'stale operating plan still exposes baseline trajectory like Planning');
 
   ok((served.plan.income || []).some(row => row && row.id === 'amandaSalaryMonthEnd'),
     'canonical plan still counts Amanda month-end salary on the dated opening');
@@ -2162,7 +2158,7 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
     'Payday balance still publishes the period income identity');
 
   const fromFn = /function operatingPlanFromOverlay\([\s\S]*?\n\}/.exec(
-    fs.readFileSync(path.join(ROOT, 'scripts', 'live-plan.js'), 'utf8'));
+    require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'scripts', 'live-plan.js'), 'utf8')));
   ok(fromFn && /liveAsOf > historicalOpeningAsOf/.test(fromFn[0]) && !/Date\.now/.test(fromFn[0]),
     'operatingPlan unavailable is later observed as-of vs dated opening, not wall-clock');
   filesUnchanged('same-day inbound fail-closed stale cycle');

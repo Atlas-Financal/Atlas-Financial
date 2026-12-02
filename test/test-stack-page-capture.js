@@ -7,7 +7,7 @@
  * sheet) once per published pay period over the context the real shell built (StackBlocks.context, read-only), and
  * records every Forecast read the Stack page makes. This proves, on invented inputs only:
  *
- *   1. the capture's location is the default route (no ?view=classic), frozen;
+ *   1. the capture's location is the default route, frozen;
  *   2. it really ran the Stack page: status 'rendered', every block 'ok' for every published pay period, the periods
  *      are exactly those of the shell's own recommend result, and every sheet item the periods list opens;
  *   3. the Forecast reads recorded are the Stack page's: the shell's input builder and recommend at boot, then the Credit
@@ -38,8 +38,8 @@ const capture = (id, rootDir, options) => PageCapture.capturePages(input(id).doc
 console.log('1. the capture location');
 {
   const loc = PageCapture.CAPTURE_LOCATION;
-  ok(loc.pathname === '/' && loc.search === '' && new URL(loc.href).search === '' && !/classic/.test(JSON.stringify(loc)),
-    'the capture runs the default route /, not ?view=classic', JSON.stringify(loc));
+  ok(loc.pathname === '/' && loc.search === '' && new URL(loc.href).search === '',
+    'the capture runs the default route /', JSON.stringify(loc));
   ok(Object.isFrozen(loc), 'the location is frozen');
 }
 
@@ -100,7 +100,7 @@ function copyRoot(edit) {
   return dir;
 }
 const MUTANTS = [
-  ['the shell\'s routing turned off (as ?view=classic)', { 'stack-shell.js': ["new URLSearchParams(location.search).get('view') !== 'classic'", "new URLSearchParams(location.search).get('view') === 'stack'"] }, s => s === 'shell-off'],
+  ['the shell\'s routing turned off (as ?view=classic)', { 'stack-shell.js': ["if (typeof document === 'undefined') return;", 'return;'] }, s => s === 'shell-off'],
   ['the shell\'s context seam removed', { 'stack-shell.js': ['StackBlocks.context = context;', ''] }, s => s === 'shell-off'],
   ['the shell\'s input step failing', { 'stack-shell.js': ['const settlement = typeof planSettlementOutcome', "throw new Error('input step'); const settlement = typeof planSettlementOutcome"] }, s => s === 'no-recommendation'],
   ['the Credit block failing', { 'stack-credit.js': [
@@ -133,9 +133,9 @@ console.log('6. driving the Stack page leaves the previous page\'s evidence unch
 
 console.log('6b. the shell\'s own recommend is not one of the previous page\'s advices');
 {
-  // Baseline: a copy whose shell is off (as ?view=classic) makes no recommend of its own, so the previous page's evidence
+  // Baseline: a copy whose shell is off (it exits before mounting) makes no recommend of its own, so the previous page's evidence
   // is exactly what it was before the Stack page was the default. The default capture must equal it.
-  const dir = copyRoot({ 'stack-shell.js': ["new URLSearchParams(location.search).get('view') !== 'classic'", "new URLSearchParams(location.search).get('view') === 'stack'"] });
+  const dir = copyRoot({ 'stack-shell.js': ["if (typeof document === 'undefined') return;", 'return;'] });
   try {
     const base = {}, now = {};
     Snapshot.__putCaptureEvidence(base, '', capture('savings-fully-backed', dir));

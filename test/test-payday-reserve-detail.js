@@ -8,9 +8,6 @@
  *
  * `node test/test-payday-reserve-detail.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -22,44 +19,6 @@ const near = (a, b, eps = 0.02) => Math.abs(Number(a) - Number(b)) <= eps;
 const MONTH = 365.25 / 12;
 const AS_OF = '2026-09-10';
 const NEXT_PAY = '2026-09-24';
-
-function paydayComposer() {
-  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  const grab = (src, re, label) => {
-    const m = re.exec(src);
-    if (!m) throw new Error('missing ' + label);
-    return m[0];
-  };
-  return vm.runInNewContext(
-    [
-      grab(appSrc, /^const money = .*$/m, 'money'),
-      grab(appSrc, /^const money2 = .*$/m, 'money2'),
-      grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-      grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-      grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-      grab(planSrc, /^const fmtMonth = .*$/m, 'fmtMonth'),
-      grab(planSrc, /^const est = .*$/m, 'est'),
-      grab(planSrc, /^function weeklyCapView\([\s\S]*?\n\}$/m, 'weeklyCapView'),
-      grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-      grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-      grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
-      grab(planSrc, /^function paydayActionRows\([\s\S]*?\n\}$/m, 'paydayActionRows'),
-      grab(planSrc, /^function paydayOtherActionRows\([\s\S]*?\n\}$/m, 'paydayOtherActionRows'),
-      grab(planSrc, /^function paydayReservedIds\([\s\S]*?\n\}$/m, 'paydayReservedIds'),
-      grab(planSrc, /^function paydayComingRows\([\s\S]*?\n\}$/m, 'paydayComingRows'),
-      grab(planSrc, /^function paydaySheet\([\s\S]*?\n\}$/m, 'paydaySheet'),
-      grab(planSrc, /^function paydayCashNote\([\s\S]*?\n\}$/m, 'paydayCashNote'),
-      grab(planSrc, /^function paydayObligationNote\([\s\S]*?\n\}$/m, 'paydayObligationNote'),
-      grab(planSrc, /^function paydayCoverageNote\([\s\S]*?\n\}$/m, 'paydayCoverageNote'),
-      grab(planSrc, /^function paydayBillStatusNote\([\s\S]*?\n\}$/m, 'paydayBillStatusNote'),
-      grab(planSrc, /^function paydayAmountCell\([\s\S]*?\n\}$/m, 'paydayAmountCell'),
-      grab(planSrc, /^function paydayAnswerHtml\([\s\S]*?\n\}$/m, 'paydayAnswerHtml'),
-      '({ paydayAnswerHtml, paydayComingRows, paydayCashNote, money2 })',
-    ].join('\n'),
-    { Forecast: F }
-  );
-}
 
 function miniPeriods(spending) {
   return {
@@ -124,20 +83,6 @@ function dollarIdentity(alloc) {
   ) * 100) / 100;
 }
 
-function htmlOf(plan, alloc, extra) {
-  const composed = paydayComposer();
-  return {
-    composed,
-    html: composed.paydayAnswerHtml(Object.assign({
-      plan,
-      asOf: alloc.asOf,
-      advice: { weekly: alloc.weeklyCap, paydayAllocation: alloc, mode: 'normal' },
-      recommended: alloc.weeklyCap,
-      weekly: alloc.weeklyCap,
-    }, extra || {})),
-  };
-}
-
 console.log('=== A. itemized obligation reconciliation ===');
 {
   const plan = basePlan({
@@ -184,13 +129,6 @@ console.log('\n=== B. unverified past-due is reserved, not called unpaid ===');
     item && item.settlement);
   ok(item && item.settlement !== 'unpaid' && item.settlement !== 'due',
     'it is not labelled confirmed unpaid');
-  const { html } = htmlOf(plan, alloc);
-  ok(/settlement unverified/i.test(html),
-    'the page says settlement unverified');
-  ok(!/confirmed unpaid|definitely unpaid|unpaid bill/i.test(html),
-    'the page does not call it unpaid');
-  ok(!/\bBCAA insurance\b[\s\S]{0,80}\bunpaid\b/i.test(html),
-    'BCAA is not described as unpaid next to the amount');
 }
 
 console.log('\n=== C. represented / paid live event is not reserved again ===');
@@ -244,11 +182,6 @@ console.log('\n=== D. genuine upcoming bill ===');
     item && item.settlement + ' ' + item.date);
   ok(item && near(item.amount, 17),
     'with its modeled amount', item && String(item.amount));
-  const { html } = htmlOf(plan, alloc);
-  ok(/Travel Visa minimum/.test(html) && /Due/.test(html),
-    'the page names the upcoming bill and its due date');
-  ok(/settlement unverified/.test(html) === false,
-    'an upcoming bill is not described as settlement unverified');
 }
 
 console.log('\n=== E. essential breakdown reconciles; dated bills are not duplicated ===');
@@ -324,36 +257,8 @@ console.log('\n=== F. partial essential funding ===');
     'partial funding is unattributed — no invented category priority');
   ok((alloc.essentials.items || []).every(i => i.funded == null && i.unfunded == null),
     'no category is pretended to lose first');
-  const { html } = htmlOf(plan, alloc);
-  ok(/Required for period/.test(html) && /Cash available for essentials/.test(html),
-    'the page publishes the full required amount and the cash currently available');
-  ok(/Essential shortfall/.test(html) && /not the full amount needed/.test(html),
-    'and states the shortfall rather than implying allocated is the full need');
-  ok(/does not choose which essential category is underfunded/.test(html),
-    'and does not invent a category-level cut');
-  ok(!/≈/.test((/Essential shortfall[^<]*/.exec(html) || [''])[0]),
-    'positive control: a calculated shortfall carries no estimate mark');
-  // A carried-forward Lunch Money budget makes the essentials an estimate
-  // (#1372 Q2). The shortfall built from them is an estimate too, as are the
-  // required and available lines (lead follow-up on #1372).
-  const estimated = Object.assign({}, alloc, { essentials: Object.assign({}, alloc.essentials,
-    { trust: 'estimated', estimateReason: F.LUNCH_MONEY_BUDGET_CARRIED }) });
-  const estHtml = htmlOf(plan, estimated).html;
-  for (const line of ['Required for period', 'Cash available for essentials', 'Essential shortfall']) {
-    const text = (new RegExp(line + ':[^<]*<span class="est">≈ [^<]*</span>').exec(estHtml) || [null])[0];
-    ok(text != null, `with estimated essentials, "${line}" prints its amount with ≈`, text || '(no ≈)');
-  }
-  // A carried item names its reason through the one exported constant.
-  const itemEstimated = Object.assign({}, estimated, { essentials: Object.assign({}, estimated.essentials, {
-    items: estimated.essentials.items.map((item, i) => i === 0
-      ? Object.assign({}, item, { trust: 'estimated', estimateReason: F.LUNCH_MONEY_BUDGET_CARRIED }) : item) }) });
-  const itemHtml = htmlOf(plan, itemEstimated).html;
   ok(typeof F.LUNCH_MONEY_BUDGET_CARRIED === 'string' && F.LUNCH_MONEY_BUDGET_CARRIED.length > 0,
     'Forecast exports the carried-forward reason constant', String(F.LUNCH_MONEY_BUDGET_CARRIED));
-  ok(/Lunch Money has no budget set for this month yet/.test(itemHtml),
-    'a carried essential item prints its carried-forward note');
-  ok(!/Lunch Money has no budget set for this month yet/.test(estHtml),
-    'positive control: without a carried item, no carried-forward note');
 }
 
 console.log('\n=== G. reserve is not spend permission ===');
@@ -375,16 +280,6 @@ console.log('\n=== G. reserve is not spend permission ===');
   ok(near(alloc.supportedAllowance, alloc.spendPermission)
     && near(alloc.weeklyCap, WEEKLY),
     'supportedAllowance remains the weekly-cap permission');
-  const { html } = htmlOf(plan, alloc);
-  ok(/Household spending permission/.test(html) && html.includes(String(WEEKLY)),
-    'the page publishes Forecast.spendPermission / weekly cap as the spending instruction');
-  ok(/spending permission, not the essential cash reserve/.test(html),
-    'and says that instruction is not the essential reserve');
-  const spendCell = /Household spending permission[\s\S]*?(<div class="payday-spend">[\s\S]*?<\/div>)/.exec(html);
-  ok(spendCell && spendCell[1].includes(String(WEEKLY)),
-    'the spending cell carries the weekly cap');
-  ok(spendCell && !spendCell[1].includes(alloc.essentials.allocated.toFixed(2)),
-    'the spending cell does not publish the essential reserve as the permission');
 }
 
 console.log('\n=== H. freshness fails closed ===');
@@ -406,50 +301,9 @@ console.log('\n=== H. freshness fails closed ===');
     && alloc.cashBasis.liveAdvanced === false
     && alloc.cashBasis.representedCount === 0,
     'without live overlay evidence the cash basis is the dated opening');
-  const { html, composed } = htmlOf(plan, alloc, { liveOverlay: null });
-  ok(/dated opening/.test(html),
-    'the page identifies the dated opening');
-  ok(/settlement unverified/.test(html),
-    'and the unverified settlement state');
-  ok(!/live Lunch Money overlay/.test(html),
-    'it does not pretend bills are current from live evidence');
-  const failed = composed.paydayAnswerHtml({
-    plan, asOf: AS_OF,
-    advice: { weekly: 180, paydayAllocation: alloc, mode: 'normal' },
-    recommended: 180, weekly: 180,
-    liveOverlay: { applied: false, reason: 'stale-live-cash-evidence' },
-  });
-  ok(/dated opening/.test(failed) && /Live overlay not applied/.test(failed),
-    'a failed overlay is reported rather than faked');
-  const asOfLong = new Date(AS_OF + 'T00:00:00').toLocaleDateString('en-CA', {
-    day: 'numeric', month: 'long',
-  });
-  const asOfShort = new Date(AS_OF + 'T00:00:00').toLocaleDateString('en-CA', {
-    day: 'numeric', month: 'short',
-  });
-  const periodEndShort = new Date(alloc.periodEnd + 'T00:00:00').toLocaleDateString('en-CA', {
-    day: 'numeric', month: 'short',
-  });
-  ok(!/Now →/.test(html) && !/Now →/.test(failed),
-    'a dated opening is not labelled Now');
-  ok(html.includes(`As at ${asOfLong}`),
-    'the period line names the dated as-of', asOfLong);
-  ok(html.includes(`Essential costs from ${asOfShort} through ${periodEndShort}`),
-    'essential wording names the Forecast period, not wall-clock now',
-    `Essential costs from ${asOfShort} through ${periodEndShort}`);
-  const liveHtml = composed.paydayAnswerHtml({
-    plan, asOf: AS_OF,
-    advice: { weekly: 180, paydayAllocation: alloc, mode: 'normal' },
-    recommended: 180, weekly: 180,
-    liveOverlay: { applied: true },
-  });
-  ok(!/Now →/.test(liveHtml),
-    'a live overlay does not invent wall-clock Now');
-  ok(liveHtml.includes(`Live as at ${asOfLong}`),
-    'live overlay wording uses the authoritative financial date');
 }
 
-console.log('\n=== I. complete render — no truncation ===');
+console.log('\n=== I. complete published item lists ===');
 {
   const cats = [1, 2, 3, 4, 5, 6, 7].map(i => ({
     id: 'cat' + i, label: 'Essential ' + i, class: 'essential',
@@ -465,23 +319,7 @@ console.log('\n=== I. complete render — no truncation ===');
     budget: { categories: cats },
   });
   const alloc = F.paydayAllocation(plan, AS_OF, o({ periods: miniPeriods() }));
-  const { html } = htmlOf(plan, alloc);
-  for (const item of alloc.obligations.items) {
-    ok(html.includes(item.label), 'obligation ' + item.id + ' is rendered');
-  }
-  for (const item of alloc.essentials.items) {
-    ok(html.includes(item.label), 'essential ' + item.id + ' is rendered');
-  }
-  ok((alloc.obligations.items || []).length >= 6
-    && (html.match(/class="payday-obligation"/g) || []).length === alloc.obligations.items.length,
-    'no obligation item is truncated');
-  ok((alloc.essentials.items || []).length >= 7
-    && (html.match(/class="payday-essential"/g) || []).length === alloc.essentials.items.length,
-    'no essential requirement line is truncated');
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  const htmlFn = /function paydayAnswerHtml\([\s\S]*?\n\}$/m.exec(planSrc)[0];
-  ok(!/obligationItems\.slice\(/.test(htmlFn) && !/essentialItems\.slice\(/.test(htmlFn),
-    'paydayAnswerHtml does not slice obligation or essential rows');
+  ok(alloc.obligations.items.length === bills.length && alloc.essentials.items.length === cats.length, 'Forecast publishes every obligation and essential item');
 }
 
 console.log('\n=== J. dollar reconciliation — no dollar twice ===');
@@ -513,29 +351,6 @@ console.log('\n=== J. dollar reconciliation — no dollar twice ===');
     `${dollarIdentity(alloc)} vs ${alloc.available}`);
   ok(near(alloc.identity, alloc.available),
     'the waterfall identity still holds');
-  const coming = paydayComposer().paydayComingRows({
-    advice: {
-      nearBoundary: { items: alloc.obligations.items.map(i => ({
-        id: i.id, label: i.label, date: i.date, amount: i.amount,
-      })) },
-      paydayAllocation: alloc,
-    },
-    nextOut: alloc.obligations.items[0]
-      ? { id: alloc.obligations.items[0].id, label: alloc.obligations.items[0].label,
-          date: alloc.obligations.items[0].date, amount: alloc.obligations.items[0].amount }
-      : null,
-  });
-  ok(coming.length === 0,
-    'Coming before next payday does not repeat already-reserved obligation amounts');
-  const comingByLabel = paydayComposer().paydayComingRows({
-    advice: { nearBoundary: { items: [] }, paydayAllocation: alloc },
-    nextOut: alloc.obligations.items[0]
-      ? { label: alloc.obligations.items[0].label,
-          date: alloc.obligations.items[0].date, amount: alloc.obligations.items[0].amount }
-      : null,
-  });
-  ok(comingByLabel.length === 0,
-    'a nextPaymentOut without an id is still not a second reserve');
 }
 
 console.log('\n=== K. partial bill funding is unattributed — no invented priority ===');
@@ -578,15 +393,6 @@ console.log('\n=== K. partial bill funding is unattributed — no invented prior
   const firstRev = (reversed.alloc.obligations.items || []).find(i => i.id === 'first');
   ok(firstFwd && firstRev && firstFwd.allocated === firstRev.allocated,
     'the same bill does not receive different reserved cash because it appeared first');
-  const { html } = htmlOf(forward.plan, forward.alloc);
-  ok(/First bill/.test(html) && /Second bill/.test(html),
-    'both required bills remain visible as required amounts');
-  ok(/Bills currently reserved/.test(html) && /shortfall/.test(html),
-    'the page publishes the aggregate reserved cash and shortfall');
-  ok(/does not choose which required bill is underfunded/.test(html),
-    'and does not invent a bill-level cut');
-  ok(!/Reserved until current evidence confirms posting/.test(html),
-    'no row claims an individual bill is reserved when attribution is unattributed');
   const empty = run([first, second]);
   empty.alloc = F.paydayAllocation(basePlan({
     startingCash: { amount: 0 },
@@ -596,13 +402,6 @@ console.log('\n=== K. partial bill funding is unattributed — no invented prior
   ok(empty.alloc.obligations.fundingAttribution === 'none'
     && (empty.alloc.obligations.items || []).every(i => i.allocated === 0),
     'an unfunded bills bucket may mark every item zero without inventing order');
-  const { html: noneHtml } = htmlOf(basePlan({
-    startingCash: { amount: 0 },
-    bills: [first, second],
-    budget: { categories: [] },
-  }), empty.alloc);
-  ok(!/Reserved until current evidence confirms posting/.test(noneHtml),
-    'an unfunded bucket does not claim any bill is reserved');
 }
 
 console.log('\n=== live opening observation (not a specification) ===');
@@ -638,21 +437,6 @@ console.log('\n=== live opening observation (not a specification) ===');
   }
   ok(alloc.cashBasis && alloc.cashBasis.datedOpening === true,
     'canonical payload without a live overlay is a dated opening');
-  const { html } = htmlOf(live.plan, alloc, { liveOverlay: live.liveOverlay || null });
-  ok(/dated opening/.test(html),
-    'live composed HTML names the dated opening');
-  const liveAsOfLong = new Date(asOf + 'T00:00:00').toLocaleDateString('en-CA', {
-    day: 'numeric', month: 'long',
-  });
-  ok(!/Now →/.test(html) && html.includes(`As at ${liveAsOfLong}`),
-    'live dated opening is labelled from as-of, not Now');
-  // Labels are escaped text in the HTML: compare the escaped form.
-  const escapeHtml = require('./app-escape-html');
-  ok((alloc.obligations.items || []).every(i => html.includes(escapeHtml(i.label))),
-    'every live obligation item is rendered');
-  ok((alloc.essentials.items || []).filter(i => Number(i.required) > 0)
-      .every(i => html.includes(escapeHtml(i.label))),
-    'every live essential requirement is rendered');
   ok(alloc.essentials.wanted >= alloc.essentials.allocated - 0.02,
     'live essential wanted is at least the funded hold');
   console.log('    available', alloc.available.toFixed(2),

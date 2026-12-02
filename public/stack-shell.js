@@ -1,10 +1,9 @@
 /* Stack Wallet page shell (B1, lead dispatch 2026-11-19; design: the Stack Wallet artifact, invented data).
  *
- * The default Budget page (B7, switch-over; lead dispatch 2026-11-19). ?view=classic keeps the previous page as a
- * fallback until C1 retires it: with it, this file defines window.StackBlocks (so the block files can register) and does
- * nothing else: no stylesheet, no element, no render hook, no listener. ?view=stack is an alias of the default.
- * Fail-safe: if the shell itself throws while drawing, it removes itself and the previous page shows (never a blank
- * page). A failing block only empties its own container.
+ * The Budget page: every request to / is this page (C1 S6 removed the ?view=classic route; any ?view= value is
+ * ignored). Fail-safe: if the shell itself throws while drawing, or a stylesheet or block script fails to load, it
+ * shows its own retry state (a message and a Retry button that reloads the page). There is no other page to fall back
+ * to and never a blank page. A failing block only empties its own container.
  *
  * Otherwise it owns:
  *   - flag routing: <html class="stack-view">, the Stack stylesheets, and #stack-root in place of the current page;
@@ -18,12 +17,42 @@
  * L-001: this file prints what Forecast publishes and does no arithmetic on money. A chip prints its period's
  * published stackSummary.surplus amount, or nothing when Forecast has not published one (F8: never $0).
  */
-// B7 fail-safe, start-up: a throw anywhere in the shell's set-up is caught here, so the previous page shows (never
-// blank) and no uncaught error escapes; the class and stylesheets are applied only after set-up (applyChrome).
+// Fail-safe, start-up: a throw anywhere in the shell's set-up is caught here, so the page shows its retry state (never
+// blank) and no uncaught error escapes.
 (function () {
-// B7 fail-safe: one durable fail state for the whole shell. Every failure path (start-up, after the App hook, while
-// drawing) sets it, and a registered render never draws again once it is set.
+// One durable fail state for the whole shell. Every failure path (start-up, after the App hook, while drawing) sets
+// it, and a registered render never draws again once it is set.
 let failed = false;
+// The Stack page's own retry state. It is the only failure surface: the page never hands over to another page. It
+// needs no stylesheet and no block script (either may be what failed): it is plain text and one button, shown in
+// #stack-root with everything else in .wrap hidden inline, so a stylesheet that never loaded cannot let other markup
+// show beside it. Retry reloads the page (a fresh data request through the normal start-up).
+function showRetry(error) {
+  failed = true;
+  if (typeof console !== 'undefined') console.error('stack page failed', error);
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  try {
+    document.documentElement.classList.add('stack-view');
+    const wrap = document.querySelector('.wrap') || document.body;
+    let el = document.getElementById('stack-root');
+    if (!el) {
+      el = document.createElement('main');
+      el.id = 'stack-root';
+      el.className = 'stack-root';
+      wrap.appendChild(el);
+    }
+    for (const child of Array.from(wrap.children)) {
+      if (child !== el && child.id !== 'stack-root' && !child.hasAttribute('data-boot-notice')
+        && !(child.classList && child.classList.contains('running-build'))) child.style.display = 'none';
+    }
+    el.innerHTML = '<section class="stack-retry" data-stack-retry-state role="alert"><h1>Budget</h1>'
+      + '<p>The Budget page could not be shown. Nothing is out of date or wrong; it just did not draw.</p>'
+      + '<button type="button" data-stack-retry>Retry</button></section>';
+    el.querySelector('[data-stack-retry]').addEventListener('click', () => location.reload());
+  } catch (inner) {
+    if (typeof console !== 'undefined') console.error('stack retry state failed', inner);
+  }
+}
 try {
 (function () {
   'use strict';
@@ -75,9 +104,7 @@ try {
     // is rounded to the dollar for printing (half away from zero, so $2.50 prints $3 and −$2.50 prints −$3) and is
     // never used again; no sum, status or decision reads the printed text. A true minus sign; with signed, a plus on a
     // positive amount. An amount that prints as $0 carries no sign. '' for anything that is not a published number.
-    // With cents, as before: cents when the published amount has them ($12.50, but $150), only for a transaction line in
-    // a sheet, the ledger's own entry, which the household matches against the bank (the design shows no transaction
-    // list).
+    // Transaction lines and a surplus from posted transfers keep any published cents ($12.50, but $150).
     money(value, { signed = false, cents = false } = {}) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '';
       const fmt = cents && !Number.isInteger(value) ? CENTS : WHOLE;
@@ -131,18 +158,15 @@ try {
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
 
-  // Every view but ?view=classic is the Stack page (B7); a missing location (a test harness) is the classic page.
-  const on = typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') !== 'classic';
-  if (!on || typeof document === 'undefined') return;
+  // Every request is the Stack page. A script host with no document (a test harness) only defines StackBlocks.
+  if (typeof document === 'undefined') return;
 
   const root = document.documentElement;
-  // B7 fail-safe, start-up: the class and the stylesheets are applied only after every formatter and helper below is
-  // set up (applyChrome, just before the App hook), so a throw during set-up leaves the previous page showing.
+  // Start-up fail-safe: the class and the stylesheets are applied only after every formatter and helper below is
+  // set up (applyChrome, just before the App hook), so a throw during set-up shows the retry state.
 
   const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // A chip's surplus, signed, in the page's one money format.
-  const money = n => StackBlocks.money(n, { signed: true });
   const shortDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const dayLabel = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? shortDate.format(new Date(iso + 'T12:00:00Z')) : '');
@@ -211,7 +235,7 @@ try {
       // same type as every other figure (owner decision, Dale, 2026-11-23: no estimate styling).
       const value = amount == null
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(money(amount))}</span>`;
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: surplus.basis === 'posted-payday-transfer' }))}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`
@@ -376,14 +400,8 @@ try {
     if (chip) row.scrollLeft += (chip.getBoundingClientRect().left - row.getBoundingClientRect().left) - anchor.at;
   }
 
-  // B7 fail-safe: a throw in the shell's own drawing hands the page back to the previous page, never a blank one.
-  function fallBack(error) {
-    failed = true;
-    root.classList.remove('stack-view');
-    const el = document.getElementById('stack-root');
-    if (el && el.parentNode) el.parentNode.removeChild(el);
-    if (typeof console !== 'undefined') console.error('stack page failed; showing the classic page', error);
-  }
+  // A throw in the shell's own drawing shows the retry state, never a blank page.
+  function fallBack(error) { showRetry(error); }
   function renderAll(refreshCashEvidence = false) {
     if (failed) return;
     try { drawAll(refreshCashEvidence); } catch (error) { fallBack(error); }
@@ -699,8 +717,8 @@ try {
       link.rel = 'stylesheet';
       link.href = href;
       if (href === '/stack.css' || href === '/budget-stack-fonts.css') link.addEventListener('load', autoCentre);
-      // A Stack stylesheet that fails to load would leave both pages showing together: hand back to the previous page
-      // (reviewer, #1439). The font stylesheet is exempt: without it the page still reads, in the fallback fonts.
+      // A Stack stylesheet that fails to load would leave the page unstyled: show the retry state (reviewer, #1439).
+      // The font stylesheet is exempt: without it the page still reads, in the fallback fonts.
       if (href !== '/budget-stack-fonts.css') {
         link.addEventListener('error', () => fallBack(new Error('stack stylesheet failed to load: ' + href)));
       }
@@ -714,8 +732,8 @@ try {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('load', autoCentre);
 
   // A block script that fails to load would leave the Stack page without its waterfall, cards, Credit or sheets:
-  // once the document has parsed (every block script has run or failed), any block that never registered hands back
-  // to the previous page (reviewer, #1439). Checked only when the shell runs during parsing, as it does from
+  // once the document has parsed (every block script has run or failed), any block that never registered shows the
+  // retry state (reviewer, #1439). Checked only when the shell runs during parsing, as it does from
   // index.html; a harness that loads it otherwise draws what registered.
   if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {
     document.addEventListener('DOMContentLoaded', () => {
@@ -732,12 +750,6 @@ try {
   }
 })();
 } catch (error) {
-  failed = true;
-  if (typeof document !== 'undefined' && document.documentElement) {
-    document.documentElement.classList.remove('stack-view');
-    const el = document.getElementById('stack-root');
-    if (el && el.parentNode) el.parentNode.removeChild(el);
-  }
-  if (typeof console !== 'undefined') console.error('stack page failed to start; showing the classic page', error);
+  showRetry(error);
 }
 })();

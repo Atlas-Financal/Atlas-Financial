@@ -7491,6 +7491,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
     absentPendingIds: transactionCoverage === 'complete' ? opts.absentPendingIds : null,
   });
+  // The one hold/posted-final pairing Forecast already resolves (pendingHoldReleases, rank 3: the bank's identical
+  // description, an exactly equal amount, one candidate each side) needs both bank descriptions, and the loop below
+  // redacts the held row's. So the resolved pair crosses the boundary as the posted row's local id on the held row
+  // (supersededByPostedId), with the held row's id back on the posted row (supersedesPendingId): no description, no new
+  // matching. The page reader counts the pair once only when both pointers agree.
+  for (const pair of Forecast.pendingHoldReleases(classifyPacket).superseded) {
+    const held = txs.find(tx => tx && tx.id === pair.pendingId);
+    const posted = txs.find(tx => tx && tx.id === pair.postedId);
+    if (held && posted) { held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId; }
+  }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
   // posted without the purchase's tag or category). Atlas cannot tell which
