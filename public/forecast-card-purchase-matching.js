@@ -411,8 +411,7 @@
       // BACKLOG obs 4 (a) (lead ruling, 2026-11-19): the note is the bank-side
       // identity, so no card credit pairs with a debit whose note names a
       // different contract card, and a debit whose payee and note disagree
-      // pairs with no credit at all (obs 4 b). Such a near leg is contradicting
-      // evidence: the credit withholds, as below.
+      // pairs with no credit at all (obs 4 b).
       const notedElsewhere = (cash, card) => {
         const noted = definiteNotedCard(cash.tx);
         return !!(noted && noted !== card.account);
@@ -460,12 +459,15 @@
             if (!notedBesidePending) cash[0].paired = true;
             if (counted && leg.tx.pending === false && cash[0].tx.pending === false) pairs.push({ card: leg, cash: cash[0], date });
           } else if (leg.tx.date < origin || leg.tx.pending === true) continue;
-          // A near cash leg that cannot pair (another card's note, a non-TD
-          // debit) is contradicting evidence, not a missing source: it still
-          // withholds. Only a credit with no near household cash leg at all
-          // goes to onMissing.
           else if (!cash.length) {
-            if (onMissing && ![...cashLegs, ...reserveLegs].some(other => near(leg, other))) onMissing(leg);
+            // A posted debit that pays another card by its own note cannot be
+            // this receipt's source. Other contradictory near legs still withhold.
+            const conflictingCash = [...cashLegs, ...reserveLegs].some(other => {
+              if (!near(leg, other)) return false;
+              const destination = notePays(other);
+              return other.tx.date < origin || !destination || destination === leg.account;
+            });
+            if (onMissing && !conflictingCash) onMissing(leg);
             else issue(missing, leg.tx.coverageRef);
           }
           else issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
