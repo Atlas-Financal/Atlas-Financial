@@ -25,7 +25,13 @@
       },
       "clearedBy": {
         "status": "backlog",
-        "ref": "BACKLOG.md work list, Bills: 'The rest of the bills audit' (#1611 7224156180; list added by #1689)"
+        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2097"
+      },
+      "approval": {
+        "owner": "LEAD 15 (lead)",
+        "approvedOn": "2026-12-02",
+        "expiresOn": "2026-12-16",
+        "reason": "Consensus 4. A bill paid above its planned amount is not tied to its occurrence, so the bill stays due and the same debit also counts in Other spending."
       }
     },
     {
@@ -44,7 +50,13 @@
       },
       "clearedBy": {
         "status": "backlog",
-        "ref": "BACKLOG.md work list, Bills: 'The rest of the bills audit' (#1611 7224156180; list added by #1689)"
+        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2098"
+      },
+      "approval": {
+        "owner": "LEAD 15 (lead)",
+        "approvedOn": "2026-12-02",
+        "expiresOn": "2026-12-16",
+        "reason": "Consensus 4. A bill paid under a new payee name stays due and the same debit also counts in Other spending."
       }
     },
     {
@@ -63,7 +75,13 @@
       },
       "clearedBy": {
         "status": "backlog",
-        "ref": "BACKLOG.md work list, Bills: 'The rest of the bills audit' (#1611 7224156180; list added by #1689)"
+        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2099"
+      },
+      "approval": {
+        "owner": "LEAD 15 (lead)",
+        "approvedOn": "2026-12-02",
+        "expiresOn": "2026-12-16",
+        "reason": "Consensus 4. A bill paid from the Weekly account instead of Bills stays due and the same debit also counts in Other spending."
       }
     },
     {
@@ -82,7 +100,13 @@
       },
       "clearedBy": {
         "status": "backlog",
-        "ref": "BACKLOG.md work list, Bills: 'The rest of the bills audit' (#1611 7224156180; list added by #1689)"
+        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2100"
+      },
+      "approval": {
+        "owner": "LEAD 15 (lead)",
+        "approvedOn": "2026-12-02",
+        "expiresOn": "2026-12-16",
+        "reason": "Consensus 4. A subscription settled by its schedule reads Paid while its processor-named debit also counts in Other spending."
       }
     }
   ]

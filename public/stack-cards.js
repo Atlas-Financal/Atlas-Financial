@@ -229,7 +229,7 @@
     var saved = money(t.saved), needed = money(t.needed);
     var known = saved != null && needed != null;
     var headEst = known && isEst(t.trust);
-    var row = function (label, f, n, trust, width, target) {
+    var row = function (label, f, n, trust, width, target, isPaid) {
       var est = estCls(isEst(trust));
       var right = f == null ? '<span class="sc-a">' + DASH + '</span>'
         : '<span class="sc-a' + est + '">' + esc(f) + (n == null ? '' : '<i> / ' + esc(n) + '</i>') + '</span>';
@@ -237,11 +237,11 @@
       var open = target ? ' sc-go-row' : '';
       var name = bar ? '<span class="sc-n">' + esc(label) + '</span>' : '<span><b class="sc-n">' + esc(label) + '</b></span>';
       var control = sheetAttrs(target) + '>' + name + right + (target ? RCV : '');
-      return '<li class="sc-row' + open + (bar ? ' sc-own' : '') + '"' + control + bar + '</li>';
+      return '<li class="sc-row' + open + (bar ? ' sc-own' : '') + (isPaid ? ' sc-paid' : '') + '"' + control + bar + '</li>';
     };
     var paidRows = paid.map(function (i) {
       var amount = money(i.commitmentCost.paid?.amount);
-      return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key);
+      return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key, true);
     }).join('');
     if (!items.length && !paidRows) {
       if (!t.balanceHeadTrust) return ''; // no goals in this period's pour
