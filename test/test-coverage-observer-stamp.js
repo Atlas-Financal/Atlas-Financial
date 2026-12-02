@@ -9,6 +9,7 @@
  *
  * `node test/test-coverage-observer-stamp.js`
  */
+const { createClassicBudgetPage } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
 const O = require('../scripts/provider-observe.js');
@@ -346,18 +347,11 @@ console.log('\n=== 7. complete pagination does not make downstream evidence fail
     && Number.isFinite(control.payPeriodViews.find(row => row.timelineRole === 'current').balanceAfterDeductions),
   'a complete control keeps precise figures and no failure reason');
   // Reuse the active Budget VM renderer; the page consumes Forecast's reason.
-  const Module = require('node:module');
-  const rendererFile = path.join(__dirname, 'test-atlas-077-malformed-amounts.js');
-  const source = fs.readFileSync(rendererFile, 'utf8').split('const budgetPage = createBudgetPage();')[0];
-  const renderer = new Module(rendererFile, module);
-  renderer.filename = rendererFile;
-  renderer.paths = Module._nodeModulePaths(__dirname);
-  renderer._compile(source + '\nmodule.exports = { createBudgetPage };', rendererFile);
   const displayed = structuredClone(served);
   displayed.liveOverlay.currentPeriodActuals = observe(p => {
     p.accounts[0].status = 'error';
   }).currentPeriodActuals;
-  const html = renderer.exports.createBudgetPage().render(displayed);
+  const html = createClassicBudgetPage().render(displayed);
   ok(html.includes(incompleteCurrent) && !html.includes('Posted transaction coverage is truncated.'),
     'the active Budget renderer displays the incomplete-evidence reason without inventing truncation');
 }

@@ -233,3 +233,19 @@ assert.equal(overAction.categories.find(c => c.id === 'groceries').remaining, 50
 assert.equal(overAction.currentShortfall, true, 'real current-cycle overspending remains a shortfall');
 
 console.log('PASS current-cycle actuals use the same 14-day window as payday targets');
+
+// #2037: the assistant and the rendered Stack use the same current category rows.
+async function checkStackRows() {
+  const { data } = require('./fixtures/figures-inputs/stack-card-summary.json');
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const page = await loadStackPage({ data });
+  const ids = Array.from(page.blockHtml('cards').matchAll(/data-stack-sheet="budget:([^"]+)"/g), m => m[1]);
+  assert.deepEqual(ids, ['groceries', 'other-spending']);
+  const rows = page.context().recommendation.payPeriodViews.find(v => v.role === 'active').householdBudget;
+  const packet = Assistant.buildPacket({ data, periods: { periods: { all: { months: 1, spending: [] } } }, questionsMarkdown: '' });
+  assert.deepEqual(packet.actuals.currentPeriodCategories.map(c => c.id), ids);
+  for (const row of packet.actuals.currentPeriodCategories) {
+    assert.equal(row.remaining, rows.find(c => c.id === row.id).remaining);
+  }
+}
+checkStackRows().catch(error => { console.error(error); process.exitCode = 1; });

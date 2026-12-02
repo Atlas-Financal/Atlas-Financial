@@ -2,6 +2,7 @@
 // The live fetch's provider GETs: me, plaid and manual accounts, categories, tags,
 // the windowed and pending transactions, and the recurring-items read (S1).
 // Seven reads, the recurring-items read, the two budget reads and the 200-day fixed-amount history read (#1355).
+const { createClassicBudgetPage, stripMarkup } = require('./lib/budget-page-harness');
 const PROVIDER_GETS = 11;
 // OD-2 (#821, owner 2026-11-11): the same provider evidence gives the same
 // Budget whatever the request clock or a restart. Invented household only
@@ -14,9 +15,6 @@ const PROVIDER_GETS = 11;
 // retained cohort, never with itself. Non-vacuous: valid views are kept and
 // invalid answers are still refused in the same run.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 const threads = require('node:worker_threads');
 const Fixture = require('./fixtures/budget-surface-data');
 const F = require('../public/forecast');
@@ -26,19 +24,13 @@ const RealWorker = threads.Worker, exits = [];
 threads.Worker = class extends RealWorker {
   constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
 };
-// Reuse the existing active Budget VM harness, not a replacement renderer.
-const rendererFile = path.join(__dirname, 'test-atlas-077-malformed-amounts.js');
-const renderer = new Module(rendererFile, module); renderer.filename = rendererFile;
-renderer.paths = Module._nodeModulePaths(__dirname);
-renderer._compile(fs.readFileSync(rendererFile, 'utf8').split('const budgetPage = createBudgetPage();')[0]
-  + '\nmodule.exports = { createBudgetPage, strip };', rendererFile);
 
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
-const page = renderer.exports.createBudgetPage();
-const render = data => quiet(() => renderer.exports.strip(page.render(data)));
+const page = createClassicBudgetPage();
+const render = data => quiet(() => stripMarkup(page.render(data)));
 const withoutNote = text => text.replace(/Latest complete refresh:[^.]*\.[^.]*\./, '');
 const money = (text, label) => (text.match(new RegExp(label + '[^$]{0,24}(\\$[\\d,]+\\.\\d\\d)')) || [])[1] || null;
 const figures = text => ({ cashNeeded: money(text, 'Cash needed'),

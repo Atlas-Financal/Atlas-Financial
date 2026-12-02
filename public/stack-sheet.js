@@ -132,7 +132,9 @@
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
-      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + transactionList(spend.recon, displayName);
+      const overspend = funding?.overspend?.amount;
+      const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
+      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(spend.recon, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
