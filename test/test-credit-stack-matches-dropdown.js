@@ -69,21 +69,28 @@ function read2(card, wf) {
     const [paid, target] = fig.split(' / ');
     tiles.set(m[1], { paid: paid === '—' ? null : dollars(paid), target: target == null ? 0 : target === '—' ? null : dollars(target) });
   }
-  const drop = new Map();
+  const drop = new Map(), dropIds = [];
   for (const m of wf.matchAll(/<li class="wf-card" data-row="card" data-debt-id="([^"]+)">([\s\S]*?)<\/li>/g)) {
     // A breakdown row, or main's completed-period fallback row (the card's minimum), whichever the page printed.
     const amount = (/data-source="stackSummary\.(?:creditBreakdown\.rows|bills\.cardMinimums)\.\d+\.amount">([^<]*)</.exec(m[2]) || [])[1];
     drop.set(m[1], amount == null ? null : dollars(amount));
+    dropIds.push(m[1]);
   }
   const line = (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(wf) || [''])[0];
   const linePaid = (/data-source="stackSummary\.credit\.totals\.paidBack\.amount">([^<]*)</.exec(line) || [])[1];
   const lineCredit = (/data-source="stackSummary\.surplus\.(?:terms|deductions)\.credit">([^<]*)</.exec(line) || [])[1];
   return { card, wf, head: text(headHtml), headPaid: headPaid === '—' ? null : dollars(headPaid), headTarget: dollars(headTarget),
-    headGreen: /data-stack-credit-total><span class="stack-credit-x is-good"/.test(card), tiles, drop,
+    headGreen: /data-stack-credit-total><span class="stack-credit-x is-good"/.test(card), tiles, drop, dropIds,
     caption: /Paid back \/ Target/.test(wf), line: text(line), linePaid: dollars(linePaid), lineCredit: dollars(lineCredit) };
 }
 // Section 4's agreement, read from the rendered page only (whole dollars, as printed).
-function agree(p, label) {
+function agree(p, label, expectedDropdownIds) {
+  // Expected membership is stated by each invented fixture, not inferred from
+  // the tiles under test. Keep duplicates so an extra repeated row also fails.
+  ok(Array.isArray(expectedDropdownIds), `${label}: the fixture states the expected dropdown membership`);
+  const actualIds = [...(p.dropIds || p.drop.keys())].sort();
+  ok(JSON.stringify(actualIds) === JSON.stringify([...expectedDropdownIds].sort()),
+    `${label}: dropdown card membership matches the fixture`, JSON.stringify(actualIds));
   // A published bound of zero (new-charges-unavailable, amount 0, #1979) is a dash tile with no dropdown row. Every other dash
   // tile stays open: it must have its dropdown row and stays in the head-target sum, whatever the page rendered.
   const unknownZero = id => p.unknownZero && p.unknownZero.has(id);
@@ -125,7 +132,7 @@ console.log('1. A completed pay period: the dropdown prints the remainder Foreca
   ok(p.head === '$20 / $25' && !p.headGreen, 'the head reads $20 / $25, plain (the target is not paid back)', p.head);
   ok(v.stackSummary.surplus.terms === null && v.stackSummary.surplus.deductions.credit === 25,
     'the unavailable surplus has no formula and preserves the independent 25.00 Credit deduction');
-  agree(p, 'completed');
+  agree(p, 'completed', ['travelvisa']);
 }
 
 // 2. A current pay period (the invented card week, test/fixtures/stack-card-week, worked in test-credit-paid-back.js):
@@ -153,7 +160,7 @@ console.log('2. A current pay period: the head is Σ paid back / Σ target; the 
     'the rows read +$100 / $236 and +$250 / $114', JSON.stringify([...p.tiles]));
   ok(p.drop.get('travelvisa') === 136 && p.drop.get('cashback') === 0 && p.drop.size === 2 && p.caption, 'the dropdown: its caption, Travel 136 and Cash Back 0', JSON.stringify([...p.drop]));
   ok(p.line === '− Credit $350 / $6' && p.lineCredit === 6, 'the Credit line reads $350 / $6 (the deduction unchanged)', p.line);
-  agree(p, 'current');
+  agree(p, 'current', ['travelvisa', 'cashback']);
 }
 
 // 3. A card over its limit (the invented card-coverage world, as in test-credit-paid-back.js 2a): a manual pay-down card 200.00
@@ -173,7 +180,7 @@ console.log('3. A card over its limit');
   const p = page(read, rec, { debts: o.debts, asOf: w.asOf, plan: o.plan }, v.start);
   ok(p.drop.get('mbna') === 200 && p.line === '− Credit $0 / $165' && p.headTarget === 200,
     'the dropdown prints 200, the Credit line $0 / $165, and the head\'s target is 200', JSON.stringify([[...p.drop], p.line, p.head]));
-  agree(p, 'over limit');
+  agree(p, 'over limit', ['mbna']);
 }
 
 console.log('4. A card with nothing to pay back and no payment evidence does not blank the head');
@@ -208,9 +215,27 @@ console.log('5. Mutants: each must fail a check above');
   const tiles = new Map([['travelvisa', { paid: 0, target: null }]]);
   const base = { tiles, drop: new Map(), unknownZero: new Set(), linePaid: 0, headPaid: 0, headTarget: 0, line: '' };
   let caught = false;
-  try { agree(base, 'mutant'); } catch (e) { caught = e instanceof assert.AssertionError; }
+  try { agree(base, 'mutant', ['travelvisa']); } catch (e) { caught = e instanceof assert.AssertionError; }
   ok(caught, 'MUTANT: a dash-target card with no published bound that loses its dropdown row is caught');
-  agree({ ...base, unknownZero: new Set(['travelvisa']) }, 'bound');
+  agree({ ...base, unknownZero: new Set(['travelvisa']) }, 'bound', []);
+}
+{
+  // Add a real extra parsed dropdown row to the rendered completed-period
+  // control. The existing tile remains correct; only membership is wrong.
+  const control = completed();
+  const extra = '<li class="wf-card" data-row="card" data-debt-id="invented-extra"><span data-source="stackSummary.creditBreakdown.rows.9.amount">$90</span></li>';
+  const inserted = { ...control, ...read2(control.card, control.wf + extra) };
+  assert.equal(inserted.drop.get('invented-extra'), 90, 'the added row is actually parsed');
+  let caught = false;
+  try { agree(inserted, 'extra-card mutant', ['travelvisa']); }
+  catch (e) { caught = e instanceof assert.AssertionError && /dropdown card membership/.test(e.message); }
+  ok(caught, 'MUTANT: an extra dropdown-only card fails the membership check');
+  // Duplicate IDs must not disappear behind the Map used for amount lookup.
+  const duplicate = { ...control, ...read2(control.card, control.wf + extra + extra) };
+  caught = false;
+  try { agree(duplicate, 'duplicate-card mutant', ['travelvisa', 'invented-extra']); }
+  catch (e) { caught = e instanceof assert.AssertionError && /dropdown card membership/.test(e.message); }
+  ok(caught, 'MUTANT: a duplicate dropdown card fails the membership check');
 }
 console.log('6. Review observations on 8125066b: a withheld deduction, and a reversal with nothing to pay back');
 {
