@@ -332,7 +332,7 @@
         // A payee destination its note contradicts pays no card (obs 4 b): it
         // falls through as an ordinary cash leg, pairs with nothing (matches),
         // and is listed To confirm with the conflict named.
-        if (!card && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
+        if (!card && tx.isGroup !== true && payDownOnly.has(tx.cardPaymentDestination) && !cardPaymentDestinationConflict(tx)) {
           const cents = money(tx), cashLoc = householdCashLocationId(tx);
           if (!counted) continue;
           if (typeof tx.pending !== 'boolean') { issue('coverage-pending-status-unconfirmed', tx.coverageRef); continue; }

@@ -46,7 +46,7 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -597,7 +597,7 @@ console.log('=== 12. Plan renders Forecast leftovers; it does not recalculate th
   ok(html && html.includes(composer.money2(active.afterHouseholdBudget))
       && html.includes(composer.money2(active.afterBills)),
     'page prints Forecast afterBills and afterHouseholdBudget');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const waterfallFn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(planSrc);
   const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(waterfallFn && /period\.afterHouseholdBudget/.test(waterfallFn[0])
@@ -663,7 +663,7 @@ console.log('=== 13. Protective spending reserve is Forecast budgetHold, not a p
       && waterfall.includes(composer.money2(active.afterBills))
       && waterfall.includes(composer.money2(active.afterHouseholdBudget)),
     'waterfall prints afterBills, Household Budget Total, and afterHouseholdBudget from Forecast');
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(budgetFn && /period\.budgetHold/.test(budgetFn[0])
       && /Protective spending reserve/.test(budgetFn[0])

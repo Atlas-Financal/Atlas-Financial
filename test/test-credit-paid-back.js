@@ -28,7 +28,7 @@ const vm = require('node:vm');
 const F = require('../public/forecast');
 const M = require('../public/forecast-card-period');
 const fx = require('./fixtures/stack-card-week');
-const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
+const { unreceivedOverdueStackPayroll, historicalStackSurplusExpected } = require('./forecast-authorized-additions');
 
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -165,7 +165,7 @@ ok(cents(b.total) === 625 && b.total === oldView.stackSummary.creditBreakdown.to
 const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodViews.length && rec.payPeriodViews.every((v, i) => {
   const o = old.payPeriodViews[i];
   const prior = o.stackSummary?.surplus;
-  let expected = prior;
+  let expected = historicalStackSurplusExpected(v, prior);
   if (unreceivedOverdueStackPayroll(v) && prior?.terms) {
     const { income: _income, ...deductions } = prior.terms;
     expected = { amount: null, terms: deductions, trust: 'unavailable', projected: prior.projected,
@@ -182,7 +182,7 @@ const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodView
     === JSON.stringify(o.stackSummary && o.stackSummary.credit && o.stackSummary.credit.totals.deduction);
 });
 ok(sameAsMain(advice, oldAdvice),
-  `Credit and Balance After Deductions are byte-equal to main and only overdue payroll withholds Stack Surplus on ${advice.payPeriodViews.length} views`);
+  `Credit and BAD match main, with exact overdue-payroll and historical surplus expectations on ${advice.payPeriodViews.length} views`);
 
 // The page: the real Stack shell, the real Credit card and the real waterfall, reading the view Forecast published (no stub,
 // no stand-in publication).
@@ -235,8 +235,10 @@ ok(creditLine(live.wf) !== '' && text(creditLine(live.wf)) === '− Credit $350 
   'the Credit line reads paid back / deduction ($350 / $6), and the deduction prints exactly as on main', text(creditLine(live.wf)));
 ok(/Already counted above −\$344/.test(text(mainPage.wf)) && /\$136\b/.test(text(mainPage.wf)),
   'control: main\'s dropdown printed Travel\'s 136 and "Already counted above −$344", the row this change removes', text(mainPage.wf).slice(0, 240));
-ok(dropRows.length === 3 && /\$100 \/ \$236.*Left \$136/.test(travelRow) && dropRows.some(row => /\$250 \/ \$114.*Left \$0/.test(row)),
-  'the dropdown adds the published payments and targets to the two existing card remainders', JSON.stringify(dropRows));
+// The other cards' targets are dashes in the stack (new charges unknown): each keeps a dash row, never $0.
+ok(dropRows.length === 5 && /\$100 \/ \$236.*Left \$136/.test(travelRow) && dropRows.some(row => /\$250 \/ \$114.*Left \$0/.test(row))
+  && dropRows.filter(row => /\$0 \/ —.*Left —/.test(row)).length === 2,
+  'the dropdown adds the published payments and targets to the two existing card remainders, and a dash row for each card whose target is unknown', JSON.stringify(dropRows));
 
 console.log('2a. Through recommend and the real page: beyond-minimum netting, the Credit line unchanged and no counted row');
 // The invented card-coverage world (fixtures/card-coverage-aggregate-world): a manual pay-down-only card, 200.00 over its

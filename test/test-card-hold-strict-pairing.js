@@ -77,7 +77,8 @@ const FUEL = { payee: 'Synthetic fuel bar', original_name: 'SYNTH FUEL 7', categ
       const { cardRows, shown } = await serve([card(94011, '2026-08-18', 41.10, true), card(94012, '2026-08-19', 41.10, false)]);
       const pending = cardRows.find(tx => tx.pending && tx.amount === 41.10);
       check(pending && pending.originalMerchant == null, 'the 41.10 pending row is the hold of the posted 41.10: served as a hold');
-      check(pendingName(shown, '41.10') === 'Card transaction', 'and shown as the authorization of that purchase, as before');
+      check(pendingName(shown, '41.10') === null && (shown.match(/Card purchase · Synthetic card · \$41\.10/g) || []).length === 1,
+        'and the page lists that purchase once, its posting, with the superseded hold no longer listed beside it (#2005: the pair crosses to the page)');
       const posted = cardRows.find(tx => !tx.pending && tx.amount === 41.10);
       check(posted && posted.originalDescriptionKnown === true, 'the posted row carries the bank description flag');
     }

@@ -393,7 +393,7 @@ console.log('\n=== live overlay cannot be authorized from committed git state ==
 
 console.log('\n=== the composed page remains a renderer ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const fn = liveBudgetComposerSource(planSrc);
   ok(!!fn, 'the live Budget composer remains a set of bounded formatters');
   ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),

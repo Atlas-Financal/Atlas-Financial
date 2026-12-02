@@ -116,7 +116,7 @@ assert.equal(unknownAdvice.paydayAllocation.available,null);
 assert.equal(unknownAdvice.paydayAllocation.paydayShellTrust.available,'unknown');
 assert.equal(run(noIntent).period.extraDebt.status,'unavailable');
 assert.equal(run(noIntent).period.extraDebt.allocated,null);
-const printerSource=require('fs').readFileSync(require.resolve('../public/plan.js'),'utf8');
+const printerSource=require('./lib/plan-source').withBoot(require('fs').readFileSync(require.resolve('../public/plan.js'),'utf8'));
 const extraPrinter=require('vm').runInNewContext('('+printerSource.match(/^function extraRepaymentHtml\([\s\S]*?\n\}/m)[0]+')');
 const unknownPrint=extraPrinter(run(noIntent).period);
 assert(unknownPrint.includes('data-extra-debt="unavailable"'));
@@ -183,7 +183,7 @@ for (const width of [1440,390]) for (const expected of fundingCases) {
     localStorage:{getItem(){return null;},setItem(){}},location:{pathname:'/'}});
   vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'),'utf8'),context);
   vm.runInContext('App.boot=()=>{};',context);
-  vm.runInContext(fs.readFileSync(require.resolve('../public/plan.js'),'utf8'),context);
+  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'),'utf8')),context);
   context.ctx={advice:state.advice,plan:state.data.plan,liveOverlay:state.data.liveOverlay,
     planPayPeriodId:state.period.id};
   const html=vm.runInContext('budgetTodayCashCardHtml(ctx)',context);

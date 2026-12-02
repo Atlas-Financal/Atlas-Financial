@@ -2,7 +2,9 @@
 /* LEDGER A item 3 (Grok Bot, rule 17; lead option A, 2026-11-16): a refund nets
  * against its purchase's category only when the ledger links them. Lunch Money
  * returns a grouped purchase and refund as one group-parent row, which nets as
- * before. A standalone refund is unlinked: it never nets into its category or
+ * before; member rows the ledger groups under that parent (parent_id) net the
+ * same way since #2048 (LEAD 15 ruling — see the grouped-pair case below).
+ * A standalone refund is unlinked: it never nets into its category or
  * into Other spending, and it is listed on its own ("Refunds not linked").
  * A refund in a hidden category stays hidden with its category, a pending
  * refund is not listed, and an unlinked refund still never settles expected
@@ -28,7 +30,7 @@ const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
 
 const read = rel => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 const grab = (src, re, name) => { const m = src.match(re); if (!m) throw new Error('printer ' + name + ' not found'); return m[0]; };
-const appSrc = read('public/app.js'), planSrc = read('public/plan.js');
+const appSrc = read('public/app.js'), planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const printer = vm.runInNewContext([
   grab(appSrc, /^const money2 = .*$/m, 'money2'),
   grab(planSrc, /^const budgetBrowseKnown = .*$/m, 'budgetBrowseKnown'),
@@ -89,16 +91,19 @@ test('A grouped pair counts once, as the group-parent row, never parent plus chi
   ok(near(parentOnly.category('restaurants') && parentOnly.category('restaurants').spent, -25) && !parentOnly.period.unlinkedRefunds,
     'the group-parent row alone nets once, -25, and is not listed as unlinked',
     String(parentOnly.category('restaurants') && parentOnly.category('restaurants').spent));
-  // If the pair's member rows ever arrive beside their parent (the default fetch does not return them), the
-  // parent is never counted alongside them (the incumbent split-parent skip). Until option B links members,
-  // they follow option A: the purchase counts and the refund member is listed as unlinked. Net once: 60 − 25.
+  // If the pair's member rows arrive beside their parent, the parent is never counted alongside them
+  // (the incumbent split-parent skip) and the members carry the group. Option A's interim treatment
+  // (refund member listed as unlinked "until option B links members") is superseded by #2048
+  // (LEAD 15 ruling on the issue): a group counts once, consistently, however its child rows
+  // change — the members' parent_id IS the ledger's own membership statement, so the refund
+  // member nets exactly as the group-parent row does. Net once: 60 − 25 = 35, nothing unlinked.
   const both = await run([H.lm({ date: '2026-10-12', amount: 35, category: 'Restaurants', payee: 'Invented diner', raw: { is_group_parent: true, id: 880200 } }),
     H.lm({ date: '2026-10-12', amount: 60, category: 'Restaurants', payee: 'Invented diner', raw: { id: 880201, parent_id: 880200 } }),
     H.lm({ date: '2026-10-12', amount: -25, category: 'Restaurants', payee: 'Invented diner', raw: { id: 880202, parent_id: 880200 } })]);
   ok(both.packet.transactionCoverage === 'complete', 'positive control: a consistent parent and members keep coverage complete');
-  ok(near(both.category('restaurants') && both.category('restaurants').spent, 60)
-    && near(both.period.unlinkedRefunds && both.period.unlinkedRefunds.total, 25),
-  'parent plus members: the parent (35) is not counted; the purchase counts 60 and the refund member is listed once (25)',
+  ok(near(both.category('restaurants') && both.category('restaurants').spent, 35)
+    && !both.period.unlinkedRefunds,
+  'parent plus members: the parent (35) is not counted; the members count once, net 35, and the refund member is not listed as unlinked',
   JSON.stringify({ spent: both.category('restaurants') && both.category('restaurants').spent, unlinked: both.period.unlinkedRefunds && both.period.unlinkedRefunds.total }));
 });
 
