@@ -8940,6 +8940,9 @@
       if (!isJointCashOutflow(e) && !e.cardPaid) continue;
       if (e.kind !== 'obligation' && e.kind !== 'bill' && e.kind !== 'commitment') continue;
       if (e.id && skipOnce.has(e.id)) continue;
+      // A savings-funded yearly cost (home insurance) is a savings item only,
+      // never a Bills occurrence in a pay-period or week view.
+      if (isSavingsFundedPaydayBillEvent(e, plan)) continue;
       const amt = -operatingEventAmount(e);
       if (amt > EPSILON) sum += amt;
     }
@@ -8991,6 +8994,9 @@
       if (!isJointCashOutflow(e) && !e.cardPaid) continue;
       if (e.kind !== 'obligation' && e.kind !== 'bill' && e.kind !== 'commitment') continue;
       if (e.id && skipOnce.has(e.id)) continue;
+      // Same rule as unpaidJointCashInRange above: a savings-funded yearly
+      // cost is not a Bills row, so these rows and that total agree.
+      if (isSavingsFundedPaydayBillEvent(e, plan)) continue;
       const amt = -e.amount;
       if (!(amt > EPSILON)) continue;
       const paid = !!(e.id && represented.has(e.id + '@' + e.date));
