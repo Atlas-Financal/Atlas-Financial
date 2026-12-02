@@ -98,9 +98,10 @@ model.
 
 Before anyone merges, the pull request needs:
 
-- all five required checks green on its latest version (`standard`,
+- all six required checks green on its latest version (`standard`,
   `refresh-isolation`, `Merge card mechanical fields`,
-  `Exactly one primary risk label`, `Incumbent privacy guard`);
+  `Exactly one primary risk label`, `Incumbent privacy guard`,
+  `Ledger simulator gate`);
 - the reviewer's `NO BLOCKERS FOUND` on that same version;
 - if the card says `figures-moved`: your own private look at which figures
   moved ([`docs/PRIVATE_FIGURES_REVIEW.md`](PRIVATE_FIGURES_REVIEW.md)),
@@ -139,7 +140,9 @@ Render deploys automatically a few minutes after a merge.
   version back within minutes. It is temporary: the next merge deploys again.
 - **Lasting:** on GitHub, open the merged pull request and press **Revert**.
   That makes a new pull request that undoes it. It goes through the same
-  three-model review and merge.
+  rule as any repair (section 4): a builder may merge only after a different
+  exact model cleared that exact head and every other gate passes; nobody
+  merges a pull request they reviewed.
 - Tell the builder what you saw, in plain words, with no figures.
 
 ## Quick summary
@@ -147,5 +150,7 @@ Render deploys automatically a few minutes after a merge.
 Look at Budget, press Refresh, and match what you see to one of the five
 problems. Ask Grok Bot first, since many problems are ledger problems and
 need no code. If code is needed, paste the message above into a fresh
-session, then have a different model review it and a third merge it; check
-the live page afterwards, and roll back in Render if it got worse.
+session, then have a different model review it. A builder may merge only
+after that review cleared the exact head and every other gate passed; nobody
+merges what they reviewed. Check the live page afterwards, and roll back in
+Render if it got worse.

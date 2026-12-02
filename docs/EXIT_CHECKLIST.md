@@ -20,7 +20,7 @@ rows or account details on GitHub.
 
 ## 1. The money checks catch known mistakes
 
-- [ ] The five required checks pass on the exact version being released and in
+- [ ] The six required checks (including the Ledger simulator gate) pass on the exact version being released and in
       the merge queue.
 - [ ] The six known problem families the simulator found (#1683) each have a
       small pass/fail test, with the expected answer worked out separately, or

@@ -459,9 +459,8 @@ The builder works on an owner-approved surface and follows the applicable
 dispatch and platform approvals.
 
 All builders follow the branch rules, one-outcome rule, verification gate,
-review contract, and owner-reserved stops. The builder, reviewer of record,
-and merger use three distinct models under Roles, "Review and merge
-eligibility".
+review contract, and owner-reserved stops. Who may review and merge is set
+only by Roles, "Review and merge eligibility".
 
 The agent selects the work, verifies current state before editing, implements
 one independently provable outcome on a fresh `agent/<outcome>` branch from
