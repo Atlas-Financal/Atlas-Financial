@@ -469,7 +469,7 @@ async function unexplainedCashProof() {
     `${label}: Stack publishes the independent ledger result`, JSON.stringify(view.stackSummary.surplus));
     const stackText = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'))?.[1];
     const shownAmount = text => Number(text?.replace(/−/g, '-').replace(/[^\d.-]/g, ''));
-    ok(shownAmount(stackText) === Math.round(expected), `${label}: the Stack row renders the signed, rounded result`, stackText);
+    ok(shownAmount(stackText) === expected, `${label}: the Stack row renders the published result to the cent`, stackText);
     ok(view.balanceAfterDeductions === badExpected,
       `${label}: Balance After Deductions stays at its existing independent amount`, String(view.balanceAfterDeductions));
     if (label === 'e-transfer explained as groceries') {

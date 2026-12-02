@@ -14,9 +14,6 @@
  *
  * `node test/test-other-spend-calendar-hold.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 // Preserve these retired-policy regression assertions against the explicitly
 // dated historical policy. The active 450 policy has its own independent suite.
@@ -28,7 +25,6 @@ if (!historicalOther) throw new Error('missing dated retired Other policy');
 Object.assign(retiredOther, historicalOther);
 delete retiredOther.plannedPayday; delete retiredOther.targetEffectiveFrom; delete retiredOther.targetHistory;
 if (!(live.meta.asOf <= historicalOther.effectiveThrough)) throw new Error('retired policy cannot stand in for an active-period assertion');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -37,7 +33,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs((Number(a) || 0) - (Number(b) || 0)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const OTHER_MONTHLY = 800;
 const OTHER_ID = 'other-spend';
@@ -48,33 +43,6 @@ const INDEPENDENT_CYCLE = roundCent(OTHER_MONTHLY * 14 / CALENDAR_MONTH_DAYS);
 const PAYDAY = '2026-08-28';
 const AS_OF = '2026-09-04';
 const GIFT = 42.00;
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarBudgetHtml, money2 });`,
-    { Forecast: F }
-  );
-}
 
 function cats(plan) {
   return (plan && plan.budget && plan.budget.categories) || [];
@@ -165,7 +133,6 @@ function recommend(plan, txs) {
   });
 }
 
-const composer = loadComposer();
 ok(near(INDEPENDENT_CYCLE, 367.97),
   'independent: $800/month × 14 / calendar-month days is $367.97 per cycle (the excluded hold)');
 
@@ -174,17 +141,7 @@ console.log('\n=== 1. Allowlist / labels / glance membership ===');
   require('./lib/calendar-budget-source-guard').checkCalendarBudgetSource();
 }
 
-console.log('\n=== 2. Dale Budget → Household budget is the calendar waterfall ===');
-{
-  const planSrc = read('public/stack-saved-close.js');
-  const waterfall = grab(planSrc, /function calendarWaterfallHtml\([\s\S]*?\n\}/,
-    'calendarWaterfallHtml');
-  ok(/q\('06', 'Household budget'/.test(waterfall)
-      && /calendarBudgetHtml\(period/.test(waterfall),
-    'Budget Household budget Q06 consumes calendarBudgetHtml(period.householdBudget)');
-}
-
-console.log('\n=== 3. Live JSON home is still plannedMonthly 800 with empty from ===');
+console.log('\n=== 2. Live JSON home is still plannedMonthly 800 with empty from ===');
 {
   const row = byId(live.plan, OTHER_ID);
   ok(row && row.plannedMonthly === OTHER_MONTHLY
@@ -194,7 +151,7 @@ console.log('\n=== 3. Live JSON home is still plannedMonthly 800 with empty from
     'live other-spend is still $800/month with empty from: []');
 }
 
-console.log('\n=== 4. Calendar items omit other-spend Planned / hold ===');
+console.log('\n=== 3. Calendar items omit other-spend Planned / hold ===');
 {
   const advice = recommend(syntheticPlan(), [groceryTx()]);
   const active = period(advice.defaultView, 'this-pay-period');
@@ -217,7 +174,7 @@ console.log('\n=== 4. Calendar items omit other-spend Planned / hold ===');
     'kitchen-counter glance still omits Other spend');
 }
 
-console.log('\n=== 5. Confirmation other-spending remains available when recon exists ===');
+console.log('\n=== 4. Confirmation other-spending remains available when recon exists ===');
 {
   const advice = recommend(syntheticPlan(), [groceryTx(), giftTx()]);
   const active = period(advice.defaultView, 'this-pay-period');
@@ -242,7 +199,7 @@ console.log('\n=== 5. Confirmation other-spending remains available when recon e
     'no transaction appears on two Household Budget rows');
 }
 
-console.log('\n=== 6. The $800/month category does not move calendar budgetHold ===');
+console.log('\n=== 5. The $800/month category does not move calendar budgetHold ===');
 {
   const withRow = recommend(syntheticPlan(), []);
   const withoutPlan = syntheticPlan();
@@ -259,29 +216,7 @@ console.log('\n=== 6. The $800/month category does not move calendar budgetHold 
     a && b ? `${a.budgetHold} vs ${b.budgetHold}` : 'missing');
 }
 
-console.log('\n=== 7. Page prints confirmation Other spending, not planned Other spend ===');
-{
-  const advice = recommend(syntheticPlan(), [giftTx()]);
-  const active = period(advice.defaultView, 'this-pay-period');
-  const html = composer.calendarBudgetHtml(active);
-  const block = html.split(/data-budget-category="/).slice(1)
-    .map(chunk => 'data-budget-category="' + chunk)
-    .find(chunk => chunk.startsWith('data-budget-category="other-spend"'));
-  const confirmBlock = html.split(/data-budget-category="/).slice(1)
-    .map(chunk => 'data-budget-category="' + chunk)
-    .find(chunk => chunk.startsWith('data-budget-category="other-spending"'));
-  ok(!block,
-    'calendar HTML does not print a planned Other spend row',
-    block ? block.slice(0, 280) : 'absent');
-  ok(confirmBlock && /data-other-spending/.test(confirmBlock)
-      && /<h3 class="household-budget-name">Other spending<\/h3>/.test(confirmBlock)
-      && /Not yet assigned to a budget category/.test(confirmBlock)
-      && !/<dt>Planned<\/dt>/.test(confirmBlock)
-      && confirmBlock.includes(`>${composer.money2(GIFT)}<`),
-    'confirmation Other spending still prints spent-only');
-}
-
-console.log('\n=== 8. Live calendar waterfall omits Other spend Planned; planning 800 remains ===');
+console.log('\n=== 6. Live calendar waterfall omits Other spend Planned; planning 800 remains ===');
 {
   const rec = F.recommend(live.plan, live.meta.asOf, {
     debts: live.debts || [],

@@ -102,7 +102,8 @@ const captureMemo = new Map();
 function captureFor(data, periods) {
   const key = PageCapture.perturbed() ? null : sha256(canonicalJson({ data, periods }));
   if (key && captureMemo.has(key)) return captureMemo.get(key);
-  const capture = PageCapture.capturePages(data, periods);
+  // The Stack page is driven; the previous page's Savings state matrix, advice anchors and gate facts are not observed.
+  const capture = PageCapture.capturePages(data, periods, undefined, { states: [{ id: 'default', set: {} }], anchors: false, gates: false });
   if (key) captureMemo.set(key, capture);
   return capture;
 }
@@ -799,7 +800,7 @@ function putAllocations(put, prefix, allocations) {
 // Forecast.savingsFundingPublication the Budget page makes (one per selectable
 // pay period, in roster order), the selected result is encoded BEFORE any
 // rounding, truthiness filtering, projection or JSON serialization, and its
-// SHA-256 is stored as compared Savings evidence. The encoding keeps scalar
+// SHA-256 is stored as compared evidence. The encoding keeps scalar
 // type and value, absent versus own-undefined versus null, empty versus
 // populated objects and arrays, key presence and order, and array length and
 // order. It rejects what it cannot represent faithfully instead of
@@ -907,172 +908,12 @@ function encodePublication(value, label) {
 
 // The itemized map's publications: one selector call per selectable period
 // with the Budget page's default options. These feed the itemized Savings
-// fields only. The compared Savings evidence is the observed page capture
-// (putCaptureEvidence below), never this roster.
+// fields only.
 function selectPublications(advice, asOf) {
   const has = Object.prototype.hasOwnProperty.call(advice, 'savingsFunding') && advice.savingsFunding !== undefined;
   const funding = has ? advice.savingsFunding : undefined;
   const views = funding && Array.isArray(advice.payPeriodViews) ? advice.payPeriodViews : [];
   return views.map(view => ({ view, packet: F.savingsFundingPublication(funding, { asOf, advice, periodId: view.id }) }));
-}
-
-/* ---- Savings capture evidence (G1 v3: Atlas 6550418629, Muse 6550491885) */
-// The compared Savings evidence is what the real pages actually did:
-// scripts/figures-page-capture.js runs the registered entries on this input
-// over the page state matrix and observes every selector call. Keys:
-//   savings.capture.version          capture and encoding versions
-//   savings.capture.states / .state.<i>  page|state|calls|error|unfinished|load errors
-//   savings.capture.count  / .o<n>   page|state|route|source|context|result|error, in call order
-//   savings.capture.results / .r<k>.{digest,keys,part.<j>}  each distinct encoded result
-// Results are shared by exact encoding equality only; part identities are
-// positional (keys lists the names), so no two parts can collide.
-const CAPTURE_EVIDENCE = 'atlas-savings-page-capture/v4+' + PUBLICATION_ENCODING;
-// v2 evidence (Atlas 6552087494 items 2-3). Each observation line is
-// page|state|route|source|context|ref|type|error, where type is the result's
-// kind and ref is r<k>, 'null' or 'none' accordingly. Each distinct result
-// r<k> carries a shape (object, null-object, array or scalar), its manifest
-// (keys: the own keys of an object, the indexes of an array, absent for a
-// scalar), one digest per part (each key's or element's full encoding, or
-// the scalar's encoding), and a digest computed FROM the shape, manifest and
-// parts, so a validator recomputes it: a deleted, replaced or reordered part
-// or manifest is detected, and a legitimate empty object or array is valid
-// with no parts.
-const resultKind = v => (v === null ? 'null' : v === undefined ? 'undefined' : Array.isArray(v) ? 'array' : typeof v);
-// v3 identity subparts (design 6554987596 §3, 6555018088 §1, §3). The
-// result's own period is classified POSITIVELY by its exact own key list (in
-// producer order) and its constant values; anything else is unsupported,
-// which the validators read as UNKNOWN (INCOMPLETE). The class, a digest of
-// the period's own key list and digests of period.kind/start/end/status are
-// recorded; the validators hold the expected key-list digests as constants.
-// periodOrigin (the class) is capture-written evidence, not an authenticated
-// origin: the reconstruction test proves its fidelity.
-const PERIOD_CLASS_KEYS = Object.freeze({
-  'v1-ready': ['status', 'basis', 'start', 'end', 'entitlement', 'transferred', 'nativePeriodSurplus', 'alreadySavedIncome',
-    'remainingEntitlement', 'availableNow', 'proposal', 'unassigned', 'projectedRemainingCapacity', 'currentCash', 'futureIncome',
-    'cashCapacity', 'trust', 'cashThrough', 'incomeAuthorityThrough', 'completeness', 'allocations', 'cycleAllocations',
-    'actualSaved', 'originalPaydayPlan'],
-  'v1-ready-withheld': null, // v1-ready's keys plus reason (public/forecast.js:14940)
-  'v1-unknown': ['status', 'reason', 'entitlement', 'transferred', 'remainingEntitlement', 'availableNow', 'proposal', 'unassigned', 'actualSaved'],
-  'v2-packet': ['status', 'kind', 'basis', 'start', 'end', 'trust', 'proposal', 'actualSaved', 'allocations', 'cycleAllocations', 'reason'],
-});
-const PERIOD_BASIS = 'operating-surplus-before-proposals';
-function periodClass(period) {
-  const keys = Object.keys(period);
-  const is = list => list.length === keys.length && list.every((k, i) => k === keys[i]);
-  const ready = PERIOD_CLASS_KEYS['v1-ready'];
-  if (is(ready) && period.status === 'ready' && period.basis === PERIOD_BASIS && period.completeness === 'bounded') return 'v1-ready';
-  if (is([...ready, 'reason']) && period.status === 'unavailable' && period.basis === PERIOD_BASIS && period.completeness === 'bounded'
-    && period.proposal === null && period.availableNow === null && period.actualSaved === null) return 'v1-ready-withheld';
-  if (is(PERIOD_CLASS_KEYS['v1-unknown']) && period.status === 'unavailable'
-    && keys.every(k => k === 'status' || k === 'reason' || period[k] === null)) return 'v1-unknown';
-  if (is(PERIOD_CLASS_KEYS['v2-packet']) && period.basis === PERIOD_BASIS && ['historical', 'projected'].includes(period.kind)) return 'v2-packet';
-  return 'unsupported';
-}
-function captureIdentity(result, where) {
-  const sha = text => crypto.createHash('sha256').update(text).digest('hex');
-  const d = Object.getOwnPropertyDescriptor(result, 'period');
-  const period = d && 'value' in d && d.enumerable ? d.value : undefined;
-  if (!period || typeof period !== 'object' || Array.isArray(period) || Object.getPrototypeOf(period) === null
-    || !isIntrinsicProto(Object.getPrototypeOf(period), 'Object')) return ['unsupported', 'absent', 'absent', 'absent', 'absent', 'absent'].join('|');
-  const sub = key => {
-    const pd = Object.getOwnPropertyDescriptor(period, key);
-    return pd && 'value' in pd ? sha(encodePublication(pd.value, where + '.period.' + key)) : 'absent';
-  };
-  return [periodClass(period), sha(JSON.stringify(Object.keys(period))), sub('kind'), sub('start'), sub('end'), sub('status')].join('|');
-}
-function captureResultParts(result, where) {
-  const sha = text => crypto.createHash('sha256').update(text).digest('hex');
-  let shape, names = null, parts;
-  // A top-level symbol key is refused before enumeration, so Object.keys can
-  // never erase it (design 6554987596 §7). Nested symbols stay encoded by
-  // description inside their part.
-  if (result && typeof result === 'object' && Object.getOwnPropertySymbols(result).length > 0) {
-    throw new Error('unencodable savings publication (top-level symbol key): ' + where);
-  }
-  if (Array.isArray(result)) {
-    shape = 'array'; names = result.map((_, j) => String(j));
-    parts = result.map((v, j) => sha(encodePublication(v, where + '[' + j + ']')));
-  } else if (result && typeof result === 'object') {
-    shape = Object.getPrototypeOf(result) === null ? 'null-object' : 'object';
-    names = Object.keys(result);
-    parts = names.map(key => sha(encodePublication(result[key], where + '.' + key)));
-  } else {
-    shape = 'scalar'; parts = [sha(encodePublication(result, where))];
-  }
-  const keys = names ? JSON.stringify(names) : '';
-  const identity = shape === 'object' || shape === 'null-object' ? captureIdentity(result, where) : undefined;
-  return { shape, keys: names ? keys : undefined, parts, identity, digest: sha(shape + '\n' + keys + '\n' + parts.join('\n')) };
-}
-// One anchor value as recorded: a verdict word, or a digest of a view date.
-const ANCHOR_VERDICTS = ['object', 'null', 'error', 'none', 'n/a'];
-function anchorWord(value, where) {
-  if (!ANCHOR_VERDICTS.includes(value)) throw new Error('capture anchor: unexpected verdict at ' + where);
-  return value;
-}
-const anchorText = (value, where) => {
-  if (typeof value !== 'string' || !value || /[|\n]/.test(value)) throw new Error('capture anchor: unsupported identifier at ' + where);
-  return value;
-};
-function putCaptureEvidence(out, prefix, capture) {
-  const set = (key, value) => { out[prefix + 'savings.capture.' + key] = value; };
-  set('version', CAPTURE_EVIDENCE);
-  const states = capture.runs.flatMap(run => run.states.map(state => [run.page, state.id,
-    'calls=' + state.calls, 'error=' + (state.error ? 'yes' : ''), 'unfinished=' + state.unfinished,
-    'load=' + run.loadErrors.length].join('|')));
-  set('states', states.length);
-  states.forEach((line, i) => set('state.' + i, line));
-  const results = new Map();
-  set('count', capture.observations.length);
-  capture.observations.forEach((o, n) => {
-    const type = resultKind(o.result);
-    let ref = type === 'null' ? 'null' : type === 'undefined' ? 'none' : null;
-    if (ref === null) {
-      // The whole-result encoding first: it refuses what it cannot represent
-      // (a Proxy, a foreign prototype, a non-enumerable, symbol-keyed or
-      // accessor property), as v1 did (pre-review 6553590628 S-2).
-      encodePublication(o.result, 'capture o' + n);
-      const r = captureResultParts(o.result, 'capture o' + n);
-      if (!results.has(r.digest)) {
-        const k = 'r' + results.size;
-        results.set(r.digest, k);
-        set(k + '.shape', r.shape);
-        if (r.keys !== undefined) set(k + '.keys', r.keys);
-        r.parts.forEach((part, j) => set(k + '.part.' + j, part));
-        set(k + '.digest', r.digest);
-        if (r.identity !== undefined) set(k + '.identity', r.identity);
-      }
-      ref = results.get(r.digest);
-    }
-    set('o' + n, [o.page, o.state, o.route, o.source, o.context, ref, type, o.error ? 'error' : ''].join('|'));
-  });
-  set('results', results.size);
-  // The per-advice anchors (design 6554987596 §1, 6555018088 §2,
-  // 6555036724): one line per advice and one per pay-period view, with view
-  // dates as publication-encoding digests, never plaintext.
-  const digestOf = (value, where) => crypto.createHash('sha256').update(encodePublication(value, where)).digest('hex');
-  // Same-execution gate facts per Budget state (adopted table r4.1 §1-§2):
-  // fixed vocabulary only (y/n/u, - or none, pub/fallback/other).
-  const gates = Array.isArray(capture.gates) ? capture.gates : [];
-  set('gates', gates.length);
-  gates.forEach((g, i) => {
-    const where = 'capture gate ' + i;
-    const word = v => { if (typeof v !== 'string' || !/^[a-z-]{1,8}$/.test(v)) throw new Error('capture gate: unexpected value at ' + where); return v; };
-    set('gate.' + i, [anchorText(g.page, where), anchorText(g.state, where), word(g.calendar), word(g.dailyAsOf), word(g.inventory),
-      word(g.month), word(g.monthPayday), word(g.monthId), word(g.drilldown)].join('|'));
-  });
-  const advices = Array.isArray(capture.advices) ? capture.advices : [];
-  set('advices', advices.length);
-  advices.forEach((a, i) => {
-    const where = 'capture advice ' + i;
-    set('advice.' + i, [anchorText(a.label, where), anchorText(a.page, where), anchorText(a.state, where),
-      anchorText(a.funding, where), a.current == null ? 'none' : anchorText(a.current, where), String(a.views.length),
-      anchorWord(a.top, where), anchorWord(a.topNull, where), anchorWord(a.topPlan, where)].join('|'));
-    a.views.forEach((v, j) => {
-      const at = where + ' view ' + j;
-      set('advice.' + i + '.view.' + j, [anchorText(v.id, at), anchorText(v.role, at), digestOf(v.start, at + ' start'),
-        digestOf(v.end, at + ' end'), anchorWord(v.byId, at), anchorWord(v.byView, at), anchorWord(v.rawPacket, at)].join('|'));
-    });
-  });
 }
 
 /* ---- Stack page capture evidence (C1 S1) */
@@ -1095,8 +936,11 @@ function putStackCaptureEvidence(out, prefix, capture) {
   };
   set('version', STACK_CAPTURE_EVIDENCE);
   const stack = capture && capture.stack;
+  // A page script that failed to load (a refused runtime code generation) moves a status that would otherwise read
+  // `rendered`, so the comparison reads it; a more specific reason the page could not be driven is kept.
+  const loadErrors = ((capture && capture.runs) || []).reduce((n, run) => n + run.loadErrors.length, 0);
   if (!stack) { set('status', 'not-run'); set('states', 0); set('count', 0); return; }
-  set('status', word(stack.status, 'status'));
+  set('status', loadErrors && stack.status === 'rendered' ? 'load-errors:' + loadErrors : word(stack.status, 'status'));
   set('states', stack.states.length);
   stack.states.forEach((s, i) => {
     const where = 'stack state ' + i;
@@ -1261,7 +1105,7 @@ function buildCheckSnapshot(canonicalInputs, inputs) {
     if (/^(check|coverage|fixture)\./.test(key)) throw new Error('reserved household snapshot key: ' + key);
     if (value !== undefined) out[key] = value;
   }
-  { const capture = captureFor(canonicalInputs.data, canonicalInputs.periods); putCaptureEvidence(out, '', capture); putStackCaptureEvidence(out, '', capture); }
+  { const capture = captureFor(canonicalInputs.data, canonicalInputs.periods); putStackCaptureEvidence(out, '', capture); }
   const invented = [];
   for (const input of inputs) {
     const snapshot = buildFiguresSnapshot(input.doc.data, input.doc.periods);
@@ -1271,7 +1115,7 @@ function buildCheckSnapshot(canonicalInputs, inputs) {
       if (key.startsWith('input.')) throw new Error('reserved input snapshot key: ' + key);
       if (value !== undefined) out[prefix + key] = value;
     }
-    { const capture = captureFor(input.doc.data, input.doc.periods); putCaptureEvidence(out, prefix, capture); putStackCaptureEvidence(out, prefix, capture); }
+    { const capture = captureFor(input.doc.data, input.doc.periods); putStackCaptureEvidence(out, prefix, capture); }
     invented.push(snapshot);
   }
   for (const cls of FIELD_CLASSES) {
@@ -1320,13 +1164,8 @@ module.exports = {
   canonicalJson,
   encodePublication,
   PUBLICATION_ENCODING,
-  // One input's capture evidence (unprefixed keys), for tests.
-  __putCaptureEvidence: putCaptureEvidence,
-  PERIOD_CLASS_KEYS,
-  captureEvidence: (data, periods) => { const out = {}; putCaptureEvidence(out, '', captureFor(data, periods)); return out; },
   stackCaptureEvidence: (data, periods) => { const out = {}; putStackCaptureEvidence(out, '', captureFor(data, periods)); return out; },
   __putStackCaptureEvidence: putStackCaptureEvidence,
-  CAPTURE_EVIDENCE,
   INPUT_DIR,
   INPUT_SCHEMA,
   main,

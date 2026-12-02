@@ -87,9 +87,12 @@ console.log('\n=== household chequing only: a Savings-funded payment is not this
   const reserve = { reserveSavings: true, savingsOpening: 1000 };
   for (const [name, payee] of [['mbna', 'MBNA PAYMENT'], ['triangle', 'CAN TIRE MC']]) {
     const fromSavings = run(card(name, [['savings', 60, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS' }]], reserve));
-    ok(fromSavings.coverage.payments.some(row => row.minimumPayment === 25 && row.cardPayment === 35) && term(fromSavings) === undefined
-      && !(fromSavings.coverage.payDownBeyondMinimum || []).length,
-      name + ' paid 60 from Savings: the ledger still pays the 25 minimum, but the 35 never left household chequing, so no term',
+    // #1916 (Grok Bot, rule 17): only the debit's own account shows who paid, so the Savings-funded payment never meets
+    // the Bills minimum: the whole 60 is prior debt, and no part of it left household chequing, so there is no term.
+    ok(fromSavings.coverage.payments.some(row => row.minimumPayment === 0 && row.cardPayment === 60) && term(fromSavings) === undefined
+      && !(fromSavings.coverage.payDownBeyondMinimum || []).length
+      && fromSavings.coverage.minimumCoverage.every(row => row.covered === 0),
+      name + ' paid 60 from Savings: the Bills minimum is not met by it, and none of it left household chequing, so no term',
       JSON.stringify(fromSavings.coverage.payDownBeyondMinimum));
     const fromBills = run(card(name, [['bills', 60, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS' }]], reserve));
     ok(term(fromBills) === 35, name + ' control: the same payment from Bills is the 35 term');

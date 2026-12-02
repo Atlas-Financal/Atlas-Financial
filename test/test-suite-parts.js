@@ -140,7 +140,7 @@ check('the real Savings consumer contract split: every case in one part, every p
   assert.strictEqual(listed.status, 0, listed.err);
   const { parts, registered, assignment } = JSON.parse(listed.out);
   assert.deepStrictEqual([...registered].sort(), Object.keys(assignment).sort(), 'assignment is exactly the registered cases');
-  assert.ok(registered.length >= 18, 'no case was lost from the contract file');
+  assert.ok(registered.length >= 13, 'no case was lost from the contract file');
   const manifest = suites.map(([, file]) => file);
   const partFiles = fs.readdirSync(__dirname).filter(file => /^test-savings-consumer-contract-part-\d+\.js$/.test(file)).sort();
   assert.deepStrictEqual(partFiles, Array.from({ length: parts }, (_, i) => `test-savings-consumer-contract-part-${i + 1}.js`));

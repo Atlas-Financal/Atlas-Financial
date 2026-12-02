@@ -9,13 +9,8 @@
  * `node test/test-pay-period-residual-identity.js`
  */
 const { readForecastSource } = require('./lib/engine-source');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
-
-const ROOT = path.join(__dirname, '..');
-const read = file => sourceText(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -142,11 +137,8 @@ console.log('\n=== 2. Budget keeps full-cycle This Pay Period ===');
   ok(budgetHead(active) === 'This Pay Period · Sep 11–Sep 24',
     'Budget print identity is This Pay Period with the full-cycle dates');
 
-  const planSrc = read('public/stack-saved-close.js');
-  ok(/\$\{escapeHtml\(period\.label\)\}/.test(planSrc)
-      && /period\.rangeLabel \? ` · \$\{escapeHtml\(period\.rangeLabel\)\}`/.test(planSrc)
-      && /label: 'This Pay Period'/.test(sourceText(readForecastSource())),
-    'Budget page still prints Forecast This Pay Period · rangeLabel');
+  ok(/label: 'This Pay Period'/.test(sourceText(readForecastSource())),
+    'Forecast names the full-cycle period This Pay Period');
 }
 
 console.log('\n=== 3. Forecast residual is distinctly identified ===');

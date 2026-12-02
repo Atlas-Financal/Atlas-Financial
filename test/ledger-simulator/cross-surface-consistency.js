@@ -61,9 +61,8 @@ function dollarsToCents(value, label) {
 }
 
 // Text parsing is deliberately separate from the production money formatters.
-// Stack shows dollars, Classic panels show cents; fixtures use whole dollars
-// so rounding cannot hide a difference, and exact publications are compared
-// separately in cents.
+// Read the digits as printed. A renderer that drops cents cannot pass using
+// a correct publication behind the displayed number.
 function printedCents(value, label) {
   assert.equal(typeof value, 'string', label + ': an amount was rendered');
   const match = /^([+−-]?)\$([\d,]+)(?:\.(\d{2}))?$/.exec(value.trim());
@@ -74,6 +73,37 @@ function printedCents(value, label) {
 
 function readAmount(html, re, label) {
   return printedCents(re.exec(html || '')?.[1], label);
+}
+
+const WATERFALL_DEDUCTIONS = {
+  bills: 'stackSummary.bills.other',
+  household: 'budgetHold',
+  mortgage: 'stackSummary.bills.mortgage',
+  credit: 'stackSummary.surplus.terms.credit',
+  savingsItemSpending: 'stackSummary.surplus.terms.savingsItemSpending',
+  unexplainedPostedCash: 'stackSummary.surplus.terms.unexplainedPostedCash',
+};
+
+function reconcileWaterfall(html, surplus) {
+  const deductions = [...html.matchAll(/<li class="wf-line[^"]*" data-row="[^"]+">([\s\S]*?)<\/li>/g)]
+    .map(([, row]) => row)
+    .filter(row => row.includes('<span class="op" aria-hidden="true">−</span>'));
+  const terms = Object.entries(surplus.terms).filter(([term]) => term !== 'income');
+  const printed = terms.map(([term, value]) => {
+    const source = WATERFALL_DEDUCTIONS[term];
+    assert.ok(source, 'the waterfall names the published term ' + term);
+    const cell = `data-source="${source}">`;
+    const rows = deductions.filter(row => row.includes(cell));
+    assert.equal(rows.length, 1, 'one printed deduction for ' + term);
+    const amount = printedCents(rows[0].split(cell)[1].split('<')[0], term);
+    assert.equal(amount, dollarsToCents(value, term), 'printed ' + term + ' equals its published amount');
+    return amount;
+  });
+  assert.equal(deductions.length, terms.length, 'there are no deductions without a published term');
+  const income = readAmount(html, /data-source="stackSummary\.income\.total\.amount">([^<]+)</, 'Stack total income');
+  const shown = readAmount(html, /data-source="stackSummary\.surplus\.amount">([^<]+)</, 'Stack surplus');
+  assert.equal(income - printed.reduce((sum, amount) => sum + amount, 0), shown,
+    'the printed deductions reconcile to the printed surplus');
 }
 
 async function observe(world, paid, held = 0) {
@@ -100,6 +130,7 @@ async function observe(world, paid, held = 0) {
   const view = advice.payPeriodViews.find(period => period.role === 'active');
   assert.ok(view, 'Stack selected an active pay-period publication');
   const waterfall = stack.blockHtml('waterfall');
+  reconcileWaterfall(waterfall, view.stackSummary.surplus);
   const creditHtml = stack.blockHtml('credit');
   const cardButton = /<button\b[^>]*data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/.exec(creditHtml)?.[0];
   const sheet = stack.sandbox.StackSheet.html(ctx, 'card:' + CARD);
@@ -224,7 +255,7 @@ async function proveCrossSurfaceConsistency() {
   agree(await observe(world, 2500), expected(2500));
   // The held posted outflow behind #1758 changes the deficit once and is
   // already absent from observed Bills cash, not a second remaining bill.
-  agree(await observe(world, 2500, 5000), expected(2500, 5000));
+  agree(await observe(world, 2500, 5013), expected(2500, 5013));
   // The fallback still applies where the card's movement is unconfirmed (no
   // card-side receipt at all, so none of the purchases are counted above): the
   // minimum is the whole deduction, and the same surfaces agree on it.

@@ -1,4 +1,3 @@
-'use strict';
 // LOW (trust vocabulary): a bill or income row whose trust word is outside
 // the published vocabulary makes its period term unknown, never estimated.
 // `node test/test-waterfall-trust-unknown-word.js`
@@ -9,20 +8,16 @@
 // or a missing word leaves the bill-load term estimated as before; an
 // unrecognised word ('guessed', 'inferred', 'possible', a number) makes the
 // bill-load term and every term built on it unavailable, exactly as an
-// explicit 'unknown' already does. (The previous page's hero that printed Unavailable was deleted with it, C1 S7;
-// the published period terms it printed are what is asserted.)
+// explicit 'unknown' already does. The advice is Forecast's own, called
+// directly through Forecast.budgetRecommendInputs (the classic page only
+// reprinted it; its hero and bills-list markup assertions are dropped).
 const assert = require('node:assert/strict');
 const F = require('../public/forecast.js');
 const fx = require('./fixtures/budget-surface-data.js');
 
-const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-// The advice the Budget page's own Forecast call produces for a served document (the one input builder the page and
-// the assistant packet share), with the planning knobs the page held at load.
-function render(served) {
-  const knobs = Object.assign({ scenario: null, targetBuffer: null, extraDebtMonthly: null, weeklyVariable: null,
-    incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null }, served.plan.defaults, { debts: served.debts });
-  return { advice: F.recommend(served.plan, served.meta.asOf,
-    F.budgetRecommendInputs(served, { knobs, periods: null, settlementEvidence: null })) };
+// The Forecast advice for a served fixture world, with no page involved.
+function render(data) {
+  return { advice: F.recommend(data.plan, data.meta.asOf, F.budgetRecommendInputs(data)) };
 }
 
 function run(word, target = 'bill') {

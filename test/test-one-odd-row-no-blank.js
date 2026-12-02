@@ -95,7 +95,7 @@ const line = (cards, label, next) => {
         ['Hydro', 'Internet'], ['Internet', 'Budget']]) {
         eq(line(coldPage.cards, label, next), line(cleanPage.cards, label, next), name + ': ' + label + ' shows the clean figure');
       }
-      for (const label of ['Bills $1,605', 'Budget $2,153']) {
+      for (const label of ['Bills $1,605', 'Budget $2,152.99']) {
         eq(coldPage.waterfall.includes('− ' + label), true, name + ': ' + label + ' plan total shows');
       }
       // The row's own category shows the existing dash (no spent figure), and no new word appears.

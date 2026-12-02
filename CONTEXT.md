@@ -56,8 +56,8 @@ lives in [`ARCHITECTURE.md`](ARCHITECTURE.md). Known major future costs
 already live on `plan.commitments` (`B95` / PR #82). The published Forecast
 opening is 2026-08-19. The 2026-08-16 opening remains dated evidence
 (`B91` / `AF-RECON-01`). Forecast is the one
-master plan (`B94` / `AF-PLAN-01`): the 91-day Plan display is a view
-of a ≥12-month knowledge horizon. The household payday answer is
+master plan (`B94` / `AF-PLAN-01`), with a knowledge horizon of at least twelve
+months. Its former 91-day Plan display is retired. The household payday answer is
 composed from that Forecast (`B96` / `AF-PLAN-02`). Read-only assistant
 access to Atlas is the incumbent `GET /assistant/current` packet (`B97`);
 ChatGPT reaches that same projection through the one-tool OAuth-protected
@@ -279,19 +279,14 @@ has to read it and its HTML has to have somewhere to put it. Six keys once sat
 in `data.json` unrendered — including the entire income section — because that
 step was skipped.
 
-The household uses only the main app at `/` (Budget). The other eight pages
-below are **switched off**: one list, `SWITCHED_OFF_PATHS` in `server.js`,
-answers each page and its page-only script (and their HTTP aliases) with an
-authenticated 302 to `/` (owner decisions #787 6709716878 and #821
-6786692208; proof `test/test-legacy-pages-switched-off.js`). Their files stay on
-disk: suites read them directly, and the figures capture and the Savings
-consumer guard still render `plan-spend.*` from the files. To switch a page
-back on, delete its two lines from that list. `public/app.js` is the shared
-core (helpers, charts, theme, boot). The table records what each file holds:
+The household Budget opens on Stack at `/`. `public/index.html` loads
+`stack-shell.js` and its blocks. They display figures from Forecast for the
+selected pay period. `public/app.js` supplies shared boot and UI helpers.
 
-| Page | HTML | Script | What it shows |
-|---|---|---|---|
-| Budget (homepage `/`) | `index.html` | `plan.js` + `forecast.js` | The payday waterfall through Balance After Deductions; forecast diagnostics below |
+**Retired (old Atlas, Dec 2; #822).** Classic Budget (`?view=classic`), its river
+and blend views, the 90-day Plan, Road Ahead, the year projection and the old
+on-page scoreboard are historical surfaces. The retirement decision precedes
+code removal. The CI acceptance scoreboard still checks the product.
 
 The Planning, Bills, Subscriptions, Credit, Plan spend and Modellers pages were deleted on 2026-11-16 (Dale's direction); their paths still redirect to `/` (`SWITCHED_OFF_PATHS` in `server.js`). The Forecast functions only they used were retired under #822; see the After 1.0 list in `BACKLOG.md` for what is still open.
 

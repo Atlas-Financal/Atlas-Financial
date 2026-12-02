@@ -6610,7 +6610,7 @@
       feasible: null, capacity: null };
 
     const facilityId = opts.plannedDebtFacility || null;
-    const debts = withCardBalanceFreshness(opts.debts || [], plan, asOf); // #1884: admitted once (numeric text becomes a number)
+    const debts = withCardBalanceFreshness(opts.debts || [], plan, asOf);
     const facility = facilityId ? debts.find(d => d.id === facilityId) : null;
     if (facility && knownAmount(facility.balance) === null) return { ...denied, status: 'unavailable', reason: 'facility-balance-unknown', facilityId, permitted: null, borrowed: null, interest: null, feasible: null, capacity: null, endingBalance: null }; // #1884: an unreadable facility balance (the knownAmount rule) leaves its room, any draw and the ending verdict unknown, decided before any draw is sized
     const capacity = facilityCapacity(facility, opts);
@@ -8381,6 +8381,7 @@
     // Bills rows use (coveredCardMinimum), so this list never asks to pay a covered minimum.
     const coverageRead = { ...(opts || {}), cardCoverageReuse: cardCoverageHolderFor(plan, asOf, opts || {}) };
     const coverageKnown = probeCardCoverage(plan, asOf, coverageRead);
+    events.push(...carriedCardRemainderEvents(plan, asOf, coverageKnown, origin, periodLast));
     const items = [];
     const seen = new Set();
     for (const e of events) {
@@ -12336,6 +12337,7 @@
     const calendarWithoutRow = id => !!id && CALENDAR_PERIOD_BUDGET_IDS.indexOf(id) >= 0
       && !visibleCategories.has(id);
     const result = [];
+    const { unposted: unpostedGroupRows, add: addSupportingRow } = budgetSupportingRowSink(packet, opts, result);
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
         || skipSplitParent(tx, packet)) continue;
@@ -12346,14 +12348,14 @@
       // posted refund of one named category joins that category's rows
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
-          && transactionPendingState(tx) === 'posted') {
+          && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
         const refundCat = linkedCategoryRefund(tx, cls, plan, classifyOpts);
         if (refundCat && visibleCategories.has(refundCat)) {
-          result.push({ tx, cls: Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount });
+          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount);
         } else if (refundCat) {
           // A refund inherits its original bucket: here, the Other residual
           // (a calendar category with no row, or a named non-calendar one).
-          result.push({ tx, cls: confirmationResult('no-row-category-refund'), amount });
+          addSupportingRow(tx, confirmationResult('no-row-category-refund'), amount);
         }
         continue;
       }
@@ -12363,21 +12365,21 @@
         // that is not a calendar Budget category (Health, Sport, ...) has no
         // row to print on, so its spend joins the Other residual once.
         if (cls.kind === 'spend' && cls.householdSpending === true && amount > 0) {
-          result.push({ tx, cls: confirmationResult('non-calendar-category-spend'), amount });
+          addSupportingRow(tx, confirmationResult('non-calendar-category-spend'), amount);
         }
         continue;
       }
       if (otherSpendingEvidenceEligible(cls) || visibleCategories.has(cls.atlasRow || cls.categoryId) || (cls.atlasRow || cls.categoryId) === SHOPPING_ROW_ID) {
-        result.push({ tx, cls, amount });
+        addSupportingRow(tx, cls, amount);
       } else if (calendarWithoutRow(cls.atlasRow || cls.categoryId)
           && !merchantLabelHasNoVisibleRow(tx, cls)) {
-        result.push({ tx, cls: confirmationResult('no-target-category-spend'), amount });
+        addSupportingRow(tx, confirmationResult('no-target-category-spend'), amount);
       } else if (merchantLabelHasNoVisibleRow(tx, cls)) {
         // H1 repair round 2 (Atlas 6712117910 on #902): an explicitly
         // labelled merchant-identity purchase whose category prints no row
         // in this window ($0 target, category absent from the plan, target
         // not yet effective) stays deducted in Other spending.
-        result.push({ tx, cls: confirmationResult('lunchmoney-label-unbudgeted-merchant-row'), amount });
+        addSupportingRow(tx, confirmationResult('lunchmoney-label-unbudgeted-merchant-row'), amount);
       }
     }
     return result;
@@ -13091,7 +13093,7 @@
     // funding exactly as it reduces Spent. Without it a purchase-and-refund
     // pair stayed "funded" while Spent fell back, overstating the close.
     const supporting = cycle ? householdBudgetSupportingRows(plan, packet, cycle.start, through,
-      Object.assign({}, opts, { categoryRefunds: true })) : [];
+      Object.assign({}, opts, { categoryRefunds: true, includePendingGroupCash: true })) : [];
     const eligibleIds = new Set(supporting.map(({ tx }) => String(tx.id)));
     const eligibleCardRefs = new Set(supporting.filter(({ tx, amount }) => amount > 0 && isRevolvingCardAccount(tx))
       .map(({ tx }) => tx.coverageRef));
@@ -13654,7 +13656,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 
@@ -15402,15 +15404,11 @@
     const eligible = (debts || []).filter(d => d &&
       (d.id === 'heloc' || (!d.secured && /^Revolving\b/i.test(d.structure || ''))));
     const owing = [];
-    for (let d of eligible) {
-      // Inspect the raw field first. Number(null) === 0, so a missing or null balance would otherwise look like a cleared
-      // facility and drop out of the owing set.
-      if (knownAmount(d.balance) === null) { // #1884: blank or whitespace text is unknown too, never Number('') === 0
+    for (const d of eligible) {
+      if (knownAmount(d.balance) === null) {
         return unavailable(`${d.label || d.id} has an unknown balance.`);
       }
-      const posted = knownAmount(d.balance); // #1884: what owes and is ordered below is the admitted number, never the raw text ("92" + 2 = "922")
-      d = { ...d, balance: posted, ...(typeof d.pending === 'string' && knownAmount(d.pending) !== null ? { pending: knownAmount(d.pending) } : {}) };
-      if (pendingUnknown(d) && !(posted > EPSILON)) {
+      if (pendingUnknown(d) && !(d.balance > EPSILON)) {
         return unavailable(`${d.label || d.id} may owe an unknown pending balance.`);
       }
       if (knownOwed(d) > EPSILON) owing.push(d);
@@ -16316,12 +16314,10 @@
     const f = debt && debt.balanceTrust === 'estimated' && debt.balanceFreshness;
     return f ? { balanceTrust: 'estimated', balanceAsOf: f.balanceAsOf, balanceReason: f.reason } : {};
   }
-  // Copies only the debts whose balance is stale; current debts pass through unchanged, so a household with current balances sees identical
-  // output. #1884: it also admits each debt: a balance, pending or limit given as numeric text (the knownAmount rule) becomes that number here, once, so no later sum (openingBalance, utilisation, plannedDebt, the walk) joins text ("92" + 2 = "922").
+  // Copies only the debts whose balance is stale.
   function withCardBalanceFreshness(debts, plan, asOf) {
     if (!Array.isArray(debts)) return debts; let changed = false;
     const out = debts.map(d => {
-      for (const k of ['balance', 'pending', 'limit']) if (d && typeof d[k] === 'string' && knownAmount(d[k]) !== null) { d = { ...d, [k]: knownAmount(d[k]) }; changed = true; }
       const freshness = cardBalanceFreshness(d, plan, asOf);
       if (!freshness || (d && d.balanceFreshness)) return d;
       changed = true;
@@ -18470,7 +18466,7 @@
 
   const {
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
-    calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
+    calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
     qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
@@ -18509,9 +18505,9 @@
   const Forecast = { ...registry.publicExports() };
   if (typeof module !== 'undefined' && module.exports) module.exports = Forecast;
   else root.Forecast = Forecast;
-  // The exported recommend opens the packet-facts reuse scope around it
-  // (the same object module.exports / root.Forecast already hold).
+  // The exported recommend opens the packet-facts reuse scope around it.
   Forecast.recommend = recommendWithIncomeTxFacts;
   Forecast.billPaidState = billPaidState;
+  registry.admitPublicDebtInputs(Forecast, knownAmount);
 
 })(typeof window !== 'undefined' ? window : globalThis);

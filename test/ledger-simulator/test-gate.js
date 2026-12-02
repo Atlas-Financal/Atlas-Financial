@@ -41,6 +41,9 @@ const fixedA = { ...brokenA, published: 2500 };
 const brokenB = { cause: 'dropped-row', habit: 'invented-late', rows: [{ cents: 700 }, { cents: 300 }], published: 700 };
 
 const RUN = { mode: 'advisory', seeds: [11], days: 3 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+const todayMs = Date.parse(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+const day = offset => new Date(todayMs + offset * DAY_MS).toISOString().slice(0, 10);
 function report(worlds, { seed = 11, day = '2026-10-02', panel = 'stand-in', sample = RUN } = {}) {
   const failures = worlds.flatMap(totalMatchesRows);
   const contents = {
@@ -67,6 +70,7 @@ function entry(world, extra = {}) {
     rootCause: 'Invented stand-in defect for the gate tests.',
     witness: { seed: 11, day: '2026-10-02', panel: 'stand-in', fault: null },
     clearedBy: { status: 'unplaced', ref: 'Invented stand-in; nothing to clear' },
+    approval: { owner: 'invented-role', reason: 'invented temporary exception', approvedOn: day(0), expiresOn: day(7) },
     ...extra,
   };
 }
@@ -95,6 +99,33 @@ function test(name, fn) {
 test('stand-in invariant detects a wrong total and passes a right one', () => {
   assert.equal(totalMatchesRows(brokenA).length, 1);
   assert.equal(totalMatchesRows(fixedA).length, 0);
+});
+
+test('a temporary exception is valid before expiry, and fails on and after the UTC expiry date', () => {
+  const e = entry(brokenA, { approval: { owner: 'invented-role', reason: 'invented temporary exception', approvedOn: '2030-12-01', expiresOn: '2030-12-15' } });
+  const l = ledger([e]);
+  assert.equal(validateLedger(l, { now: new Date('2030-12-14T23:59:59Z') }), l);
+  assert.throws(() => validateLedger(l, { now: new Date('2030-12-15T00:00:00Z') }), /expired/);
+  assert.throws(() => validateLedger(l, { now: new Date('2030-12-16T12:00:00Z') }), /expired/);
+});
+
+test('owner and real bounded approval dates are required', () => {
+  const valid = { owner: 'invented-role', reason: 'invented temporary exception', approvedOn: '2032-02-28', expiresOn: '2032-03-13' };
+  const check = approval => validateLedger(ledger([entry(brokenA, { approval })]), { now: new Date('2032-03-01T12:00:00Z') });
+  assert.doesNotThrow(() => check(valid)); // Leap day is included in the 14-day window.
+  for (const approval of [
+    { ...valid, owner: '' }, { ...valid, owner: '   ' },
+    { ...valid, reason: '' }, { ...valid, reason: 'two\nlines' },
+    { ...valid, approvedOn: '2032-02-30' }, { ...valid, expiresOn: '2032-03-14' },
+    { ...valid, approvedOn: '2032-03-02' }, { ...valid, expiresOn: '2032-02-28' },
+  ]) assert.throws(() => check(approval));
+});
+
+test('the actual gate exits closed for an exception expiring today', () => {
+  const expired = entry(brokenA, { approval: { owner: 'invented-role', reason: 'invented temporary exception', approvedOn: day(-1), expiresOn: day(0) } });
+  const r = gate(ledger([expired]), report([brokenA]));
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /exception expired/);
 });
 
 test('an unrecorded invariant failure exits non-zero', () => {
@@ -143,6 +174,8 @@ const closed = [
   ['ledger with entries missing', { ledger: { schema: 1, note: 'x', run: RUN } }],
   ['ledger with the wrong schema', { ledger: ledger([entry(brokenA)], { schema: 2 }) }],
   ['entry with no clearing item', { ledger: ledger([{ ...entry(brokenA), clearedBy: undefined }]) }],
+  ['entry with no approval', { ledger: ledger([{ ...entry(brokenA), approval: undefined }]) }],
+  ['entry with a blank accountable role', { ledger: ledger([entry(brokenA, { approval: { owner: '', reason: 'invented temporary exception', approvedOn: day(0), expiresOn: day(7) } })]) }],
   ['entry with a blank clearing ref', { ledger: ledger([entry(brokenA, { clearedBy: { status: 'backlog', ref: ' ' } })]) }],
   ['entry with an unknown clearing status', { ledger: ledger([entry(brokenA, { clearedBy: { status: 'soon', ref: 'x' } })]) }],
   ['entry with an extra field', { ledger: ledger([{ ...entry(brokenA), extra: 1 }]) }],

@@ -242,16 +242,15 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
   // observed by the household and one invented input. Unchanged and complete
   // posts green; one moved invented field withholds acceptance.
   // Both sides carry the collector's own output for one committed invented
-  // input (its itemized snapshot and its real page-capture evidence, read as
-  // the household and as the invented input `synthetic`), so the record is
-  // coherent under both validators' itemized, roster and gate rules. A class
+  // input (its itemized snapshot, read as the household and as the invented
+  // input `synthetic`), so the record is coherent under both validators'
+  // itemized Savings rules. A class
   // that input does not observe gets one invented value at the key the
   // collector would use (a period field under the input's own current pay
   // period, every other wildcard as `synthetic`), replacing a null there.
   const sample = Snapshot.loadInventedInputs().find(input => input.id === 'savings-deficit-cover').doc;
   const household = {};
-  for (const [key, value] of Object.entries({ ...Snapshot.buildFiguresSnapshot(sample.data, sample.periods),
-    ...Snapshot.captureEvidence(sample.data, sample.periods) })) if (value !== undefined) household[key] = value;
+  for (const [key, value] of Object.entries(Snapshot.buildFiguresSnapshot(sample.data, sample.periods))) if (value !== undefined) household[key] = value;
   const currentPeriod = Object.keys(household).map(k => /^period\.([^.]+)\.timelineRole$/.exec(k))
     .find(m => m && household[m[0]] === 'current')[1];
   for (const cls of Figures.FIELD_CLASSES) {
@@ -268,9 +267,8 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
     assert.ok(Figures.snapshotObserves(household, cls), 'every declared class is observed');
     complete['coverage.' + cls.id + '.household'] = 1; complete['coverage.' + cls.id + '.invented'] = 1;
   }
-  assert.strictEqual(Figures.captureEvidenceProblems(complete, ['', 'fixture.synthetic.']), 0, 'the synthetic capture evidence is valid');
-  // Compared keys: the manifest (two per class) and every itemized and
-  // evidence key on both sides; the check identity and the input digest are not compared.
+  assert.strictEqual(Figures.itemizedSavingsProblems(complete, ['', 'fixture.synthetic.']), 0, 'the synthetic itemized Savings record is valid');
+  // Compared keys: the manifest (two per class) and every itemized key on both sides; the check identity and the input digest are not compared.
   const comparedKeys = Figures.FIELD_CLASSES.length * 2 + 2 * Object.keys(household).length;
   const completeMoved = { ...complete, 'fixture.synthetic.plan.weeklyCap': 1 };
   const green = await posting(Figures.formatPublicFiguresComment(complete, complete), false, complete, complete);

@@ -185,15 +185,7 @@ console.log('7. Replay memory reproduces the refusals: the replayed served data 
   ok(isDeepStrictEqual(live.data, replayed.data), 'the replayed served data is deep-equal (memory would be stored)');
 }
 
-console.log('8. Nothing on the page or in the figures snapshot reads it');
-{
-  const hits = require('./lib/page-scripts').neverRaw(/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/);
-  ok(hits.length === 0, 'no page script reads the refusals', hits.join(', '));
-  const text = fs.readFileSync(path.join(__dirname, '..', 'scripts/figures-snapshot.js'), 'utf8');
-  ok(!/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/.test(text), 'scripts/figures-snapshot.js never reads the refusals');
-}
-
-console.log('9. One bad plan id fails only its own entry, never the whole block (lead follow-up to #1300)');
+console.log('8. One bad plan id fails only its own entry, never the whole block (lead follow-up to #1300)');
 {
   // A plan id outside the served plan-id shape (capitals, an underscore).
   const odd = serve(read([item({ granularity: 'week', quantity: 1, anchorDate: '2026-10-06', expected: ['2026-10-06', '2026-10-13'] })]),
@@ -214,7 +206,7 @@ console.log('9. One bad plan id fails only its own entry, never the whole block 
   'a served entry with that id is still rejected');
 }
 
-console.log('10. The observer\'s codes and the packet\'s sentences are one closed list (#1300 follow-up)');
+console.log('9. The observer\'s codes and the packet\'s sentences are one closed list (#1300 follow-up)');
 {
   const codes = [...O.RECURRING_REFUSAL_CODES].sort();
   const sentences = Object.keys(Assistant.RECURRING_REFUSALS).sort();
@@ -225,7 +217,7 @@ console.log('10. The observer\'s codes and the packet\'s sentences are one close
     'each sentence is non-empty and distinct');
 }
 
-console.log('11. An entry without a closed code is left out; the rest of the block is served (#1311 follow-up)');
+console.log('10. An entry without a closed code is left out; the rest of the block is served (#1311 follow-up)');
 {
   const raw = read([item()]);
   const block = O.sanitizedRecurringEvidence(raw, { identityRules: [rule('band', [ID])], accountMap: { provider: 'lunchmoney', mappings: [] },
@@ -237,6 +229,17 @@ console.log('11. An entry without a closed code is left out; the rest of the blo
   ok(same(block.refused, [{ billId: 'band', obligationId: null, reasonCode: 'cadence-unmapped' }]),
     'only the entry with a closed code is served', JSON.stringify(block.refused));
   ok(!JSON.stringify(block).includes('PLANTED'), 'nothing from the dropped entry is served');
+}
+
+console.log('11. The figures snapshot generator never reads the served refusal block');
+{
+  // Boundary gate, not a page guard: scripts/figures-snapshot.js builds a
+  // git-bound artifact, so it must never read the served refusal block.
+  // (The matching page source-text guards for plan.js, app.js and
+  // budget-surface.js were dropped with the classic-page repoint.)
+  const text = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'figures-snapshot.js'), 'utf8');
+  ok(!/lunchMoneyRecurring|recurringScheduleRefusals|reasonCode/.test(text),
+    'scripts/figures-snapshot.js never reads the refusals');
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

@@ -1,5 +1,10 @@
 # Backlog
 
+**Retired (old Atlas, Dec 2; #822).** Classic Budget (`?view=classic`), its
+river and blend views, the 90-day Plan, Road Ahead, the year projection and the
+old on-page scoreboard are historical here. Stack Budget, shared Forecast
+calculations and the CI acceptance scoreboard remain current.
+
 **Confirmed savings inventory - 2026-10-02 owner instruction - IN PROGRESS.**
 One outcome: show confirmed goal intent backed by observed cash in two explicit
 reserve pools, with unallocated cash, pool deficits and honest unknown/stale/
@@ -154,6 +159,9 @@ the repository are used; no household figures.
 
 ### 5. Root causes not yet covered by a pull request
 
+The twelve-month debt series below belonged to the retired year projection.
+The OD-045 question about the posted balance remains open for current consumers.
+
 | Item | Source | Owner | Next action |
 |---|---|---|---|
 | One cash balance a day behind refuses the whole refresh | #1620 7224662833; #1611 7224186247 | Lead to place | Top of the twelve ranked whole-refresh refusals. Also §9a (the overlay is all or nothing) and §9d's second blank-page situation |
@@ -237,7 +245,6 @@ stop printing "infeasible" on that basis) are #1696. Not repeated here.
 | A new day is all or nothing: one required account without a reading dated that day, or one card without fresh pending, discards the whole overlay; the code `stale-live-cash-evidence` also covers unknown or conflicting rows | 7247610236 (overlay 1) | Full lane | Lead to assign | Extends §5 "One cash balance a day behind refuses the whole refresh". Decide whether the overlay can keep the accounts that did read, and give unknown and conflicting rows their own code |
 | An unknown card pending total is not carried forward, the opposite of OD-045 at the overlay | 7247610236 (overlay 3) | Full lane | Lead to assign | Same root as §5 "The twelve-month consumer-debt series disappeared…"; decide both together |
 | A scheduled amount or date that cannot be read blanks all eight outputs while the block still reads `ok` | 7247554630 (gate 6); 7247596049 (a) | Light lane if it only adds a block-level reason | Lead to assign | Give the Forecast block a block-level reason when gate 6 fires |
-| A total card hold keeps the trajectory, a milder estimate removes it | 7247554630; 7247596049 (c) | Lead or desk ruling. Publishing more is owner stop 2 | Lead | Rule which is intended. Withholding it under a full hold too is the cautious direction |
 | The one-twin relief has a blind spot: a card whose balance matches the plan has no overlay row, so a twin on it stays a full hold | 7247610236 (overlay 6) | Full lane | With the pending-twin repair (§1) | The pending-twin builder checks this case |
 | `contradictoryEvidence` is read from the raw row but never written, so one duplicate test has no source | 7247610236 (observer) | Light lane (dead input) | Lead to assign | Either write the flag through or remove the test, with a test |
 | The coverage stamp is one bare word, so the packet cannot say why `coverage-history-incomplete` fired | 7247610236 (observer) | Light lane | Lead to assign | Publish a sanitized cause beside the stamp |
@@ -271,17 +278,15 @@ F1 and F6 are repaired on #1696's head `159ae2b1`. Everything below is not.
 |---|---|---|---|---|
 | F2. When the shortfall clears, two older checks measure against the bare buffer, not the full cash floor: a weekly setting reads "On plan" and a buffer gap reads as a smaller timing gap | 7249564949 | Full lane, its own PR. Pre-existing | Lead to assign | Measure both against the walk's full cash floor |
 | F3. The last payday step the packet prints is above the cash actually free (the card amount is not taken off) | 7249564949 | Lead's call (the owner approved the payday leftover) | Lead | Decide whether the packet prints only the first two steps in this state |
-| F4. Classic "Money available" prints full pooled cash with no estimate mark under a card estimate | 7249564949 | Full lane. Pre-existing (#1678) | Lead to assign | Same guard at `public/plan.js` where it prints `alloc.available` |
-| F5. Trajectory month cells keep `calculated` inside a section tagged estimated; hidden-page figures print with no estimate mark | 7249567455 | Light (cosmetic while hidden) | Lead to assign | Tag the month cells; the hidden page only if it is ever shown (see "If #payday-answer … is ever shown again" below) |
 | F7. The packet and the operating answer disagree on the trip verdict and on "nothing moves today" | 7249567455 | Light | With #1696's builder | Re-check on `159ae2b1`, since the verdict basis changed |
-| F8. Two older one-minimum disagreements: Balance After Deductions and the Stack surplus count the minimum inside the card amount; the trajectory takes a minimum again after a payment covered it | 7249567455 | Full lane, figures moved. Pre-existing | Lead to assign | One PR each |
+| F8. Balance After Deductions and the Stack surplus count the minimum inside the card amount | 7249567455 | Full lane, figures moved. Pre-existing | Lead to assign | Check both current figures for a second deduction |
 | F9. "Infeasible" is printed with no reached verdict for an unresolved twin and for an unreadable income amount | 7249567455 | Full lane (cautious direction, not an owner stop) | Lead to assign | The twin case is #1696's own NEXT PR; the income case is its own |
 | Test gaps: page assertions read mounts the served page hides; "no available cash is invented" passes because its fixture has no cash; one configuration only; 11 page-side breaks unnoticed | 7249572577 | Light (tests only) | Lead to assign | Assert the served view, add a fixture with cash in the second account, add one more configuration |
-| Classic "Money available", the payday step and the two older disagreements are pre-existing on main | 7249564949, 7249567455 | As above | As above | Kept above so they are not lost when #1696 merges |
+
 
 #### 9d. Budget page truth audit (7249956600 to 7249972178)
 
-The 14 items no open pull request covers, in the analyst's ranked order. Item
+The surviving entries keep the analyst's original ranks. Item
 numbers are the audit's own. Covered in part elsewhere: item 3 by #1694
 (payment tagged `bill verified`), item 10 by #1695 (changed, not removed),
 item 15 by #1681 and #1679.
@@ -298,8 +303,6 @@ item 15 by #1681 and #1679.
 | 8 | Item 2. A bill paid on a different day than its schedule still shows unpaid (totals stay right) | 7249962603 | Rule 17 (identity rules) | Grok Bot; lead | Part of §4 "The rest of the bills audit": widen the window on the rules that need it |
 | 9 | Item 8. A refund the ledger has not grouped with its purchase is ignored | 7249962603 | Rule 17 | Grok Bot; lead | The existing "NEXT PR (LEDGER A item 3, option B)" entry below. Grok Bot groups refunds meanwhile |
 | 10 | Item 11. A card whose feed is days old shows on the Credit card with no date | 7249965616 | Light lane if it only prints an existing date | Lead to assign | Print the card's own reading date on the Credit card |
-| 11 | Item 16. The sum printed on the classic page does not add up (the card adjustment is not shown) | 7249965616 | Light lane (display) | Lead to assign | Print the missing term |
-| 12 | Item 17. Classic "left" counts a bill settled by schedule as paid with no payment seen | 7249965616 | Full lane | Lead to assign | Count only observed payments in "left", or say so |
 | 13 | Item 13. A savings-item purchase whose tag is lost when it posts is counted twice | 7249965616 | Rule 17 | Grok Bot | Ledger side first; rare |
 | 14 | Item 14. One purchase delivered twice under a new id is counted twice | 7249965616 | Rule 17 (Atlas does not dedupe by itself) | Grok Bot | Ledger side; rare |
 | Extra | The word "now" on the Bills account card when the reading is not dated today | 7249969782 | Light lane; the lead confirms | Lead to assign | Drop the word when the reading is not today's (`public/stack-cards.js`) |
@@ -718,7 +721,7 @@ Closure would need invented replays of one candidate, competing candidates, a co
 
 The defect is in Forecast. The observer links the posted debit to its bill occurrence and marks the posted member of the duplicate pair. In `public/forecast.js`, `budgetBillPostedLink` rejects that member on `pendingPostedDuplicate`. Forecast then publishes pending evidence and `stackBillPaid: false`; the Bills card renders that verdict. In the invented scenario, removing only the duplicate flag on the posted debit restores `posted-equal`, the Paid check and the posted amount in the paid total.
 
-The occurrence stays settled once. Collapse a pending copy into the posted payment. If the extra debit is a distinct charge in the already-settled cycle, send that charge to To confirm. Keep the classic Paid-row and settlement totals until Stack proves both cases. The lead owns the ledger-side disposition under OD-021.
+The occurrence stays settled once. Collapse a pending copy into the posted payment. If the extra debit is a distinct charge in the already-settled cycle, send that charge to To confirm. Keep the Paid-row and settlement-total tests from the retired Classic page until Stack proves both cases. The lead owns the ledger-side disposition under OD-021.
 
 **Item notes split on ";" only, so an `item:` note followed by an appended line is misread** · *latent; ATLAS REVIEWER observation on #1497 (7053019186), lead 2026-11-20; ledger-side, rule 17*
 
@@ -781,6 +784,11 @@ A pending identity debit within a still-due bill's near-due reach, with nothing 
 **B97 · Read-only assistant access to Atlas** · **IN PROGRESS 2026-08-29** · *owner instruction; OAuth MCP connection slice*
 
 Owner instruction 2026-08-24: expose one secure, read-only, sanitized assistant data surface backed by the incumbent live Atlas/Forecast authorities. First slice earned: `GET /assistant/current` via `scripts/assistant-packet.js`, dedicated `ATLAS_ASSISTANT_TOKEN` Bearer secret. Owner decision 2026-08-29 authorises the OAuth infrastructure specifically required for ChatGPT. `POST /assistant/mcp` exposes that packet as `get_atlas_current` behind OAuth issuer/JWKS, exact-resource, expiry, and `atlas.current.read` validation. PR #476 adds four separately scoped Lunch Money tools for catalog, transaction lookup, preview and explicitly confirmed category/notes/split corrections under the 2026-10-02 owner addendum in `ARCHITECTURE.md`. Atlas is only the resource server; the external issuer owns login, consent, PKCE, client registration and tokens. Browser, static-assistant, and OAuth credentials remain separate. No second planner, transaction store, money movement or canonical Atlas write. Owner request 2026-10-02 now extends the existing catalog to all provider-returned synced/manual account balances, including savings, with exact signed decimals, currency, balance date and separate sync metadata. Missing values stay unavailable, provider-reported trust stays unknown, and no combined cash/debt or spendable total is invented. Implemented/tested in the account-balance PR; merge awaits exact-head systems review, then deployment and read-only catalog verification. Existing tool count and OAuth scopes are unchanged.
+
+**Retired (old Atlas, Dec 2; #822) — B98 and B105 through B105o.** The entries below
+record how the old Plan, Road Ahead and its year projection were built.
+Their page and packet descriptions are historical. Shared Forecast functions
+remain in use wherever a current consumer reads them.
 
 **B98 · Lookahead ten-block still prints debt and big-purchase rows** · **DONE 2026-09-22** · *Plan presentation only; found 2026-09-03; PR #404*
 
@@ -1166,12 +1174,13 @@ Cash-payment VEVENTs are derived from the Plan via `Forecast.expandEvents`.
 
 New ideas that are not a #821 item 1–7 blocker go here until Atlas 1.0 is frozen.
 
-**The figures page capture should also observe the Stack page's reads** · DONE by C1 S1 (`agent/c1-s1-capture-stack`, ATLAS LEAD 11, 2026-11-21; `docs/RISK_LABELS.md`, `test/test-stack-page-capture.js`; the previous-page keys stay until C1 S7) · was QUEUED (ATLAS LEAD 11, 2026-11-19): a named limit of option A (`agent/figures-capture-classic-view`), not a blocker. Full lane: figures hard-gate machinery, Atlas reviews.
-- **Why:** `scripts/figures-page-capture.js` now runs the previous Budget page by its explicit route (`?view=classic`), so making the Stack page the default (B7, #1439) does not shift its Savings observations. Once the Stack page is the page the household reads, the capture covers only the fallback page's Savings consumers, not the Stack page's own reads (the shell's `Forecast.recommend`, the Credit card's `cardPeriodMovements` / `stackCreditLines`).
-- **Closure:** at C1, when the previous page retires, retarget the capture at the Stack page (remove `CAPTURE_LOCATION`'s `?view=classic`) and make its observations stable across the Stack page's states, so the page the household reads stays covered. `test/test-figures-capture-classic-view.js` retires with it.
+**Capture Stack Budget's figures** · DONE by C1 S1 (#1513). The capture covers
+Stack's reads from Forecast. Classic Budget (`?view=classic`) is retired.
+Its capture keys and tests remain subject to the C1 replacement-proof gates.
 - Source: lead ruling on #1439's figures report, 2026-11-19.
 
 **The Stack page should say why its figures are withheld when settlement evidence is unavailable** · QUEUED (ATLAS LEAD 11, 2026-11-20): to settle before ATLAS-080 is ever activated. Owner: the lead assigns (display). Full lane: it decides what the default Budget page says when figures are withheld.
+- **Current scope:** prove the withholding explanation on Stack before activation. The two bullets below are the historical review and its proposed Classic fallback.
 - **Why:** with `settlementEvidenceStatus` unavailable, the Stack page (the default route once B7, #1439, lands) shows only its title, "Last updated" and "Now". `?view=classic` on the same input says settlement evidence is unavailable and that the dependent figures are withheld. No figure is shown wrongly; the reason is missing, and there is no link to the previous page. It is the same class as Atlas's retained-refresh finding on #1439, which was settled by keeping that case on the previous page. The settlement seam is unconfigured today, so the reviewer reached it only with a malformed status.
 - **Closure:** decide, before ATLAS-080 activation, whether this case stays on the previous page (the retained-refresh precedent) or the Stack page states it, within Dale's no-explanatory-text rule. Then prove the default route on that input in a browser.
 - Source: ATLAS REVIEWER's non-blocking observation on #1439 at 966b5d1e (comment 7048345776); #1439 Additional finding 7, ADDED TO BACKLOG by ATLAS LEAD 11, 2026-11-20.
@@ -1332,6 +1341,10 @@ A late-posting bill can be deducted twice in the cash projection until its payme
 
 ~~`Forecast.hypotheticalExtraPayment` and `Forecast.hypotheticalExtraPaymentComparison` have no live consumer since Talk was removed (#1048); decide whether to retire them (engine change, full lane). Source: item-8 prune record, #821 comment 6787577449.~~ Retired with their helpers and suites (agent/retire-hypothetical-extra-payment).
 
+**November dependency record.** Road Ahead and the year projection are retired.
+#2015 tracks removal of the old packet output. The dependencies listed below
+describe the earlier #822 decision.
+
 Deleting the six legacy pages (2026-11-16) left Forecast functions with no live page consumer. #822 retired `householdBills`, `householdSubscriptions`, `creditAccounts`, `renewal`, `payoffDebts` / `payoffModel` / `paymentForMonths`, `planSpendCards` and `billIsSubscription`, with the helpers only they used, and the tests that called them. `utilisation` and `capitalisingCashMinimumOccurrences` stay (the engine and scripts still use them), and `baselineTrajectory` stays (the assistant packet and the figures snapshot call it); its page-only reprint: `pressure` (with attribution) and `debtDirection` were retired (agent/trajectory-unread-sections); `payPeriods`, `savingsFundingTimeline` and `additionalCashRequired` on the trajectory output stay: no page reads them, but `scripts/assistant-cleanup-effects.js` hashes the whole `baselineTrajectory` result as its metadata-neutrality digest for Lunch Money cleanup edits, so they are read by that digest; keep (lead ruling 2026-11-17). Narrowing that digest is a hard-gate change and a Grok Bot question (rule 17). Also lost with the pages and not re-homed: the printed Credit-card wording ("OVERDUE · TO CONFIRM vs CONFIRMED", and the rendered stock in the qualified vs unqualified credit-date case, both invented fixture values), the Plan spend per-member facts and "Funding requirement" label, the Forecast Road Ahead window and income-total print, and pre-boot focus restoration to a shell control. Source: the delete-switched-off-pages PR card. ~~`.github/labeler.yml` still maps `public/modellers.*` to `evidence-only`; drop that glob when `docs/RISK_LABELS.md` is next touched.~~ Dropped by `agent/labeler-drop-modellers`; `evidence-only` stays a manual category label.
 
 **Clean main view; explanations on tap** · **DONE 2026-11-11** · *PR #1036* (owner direction, Dale, 2026-11-09). #1036 delivered the Savings goals card. Dale withdrew the app-wide extension (#821 comment 6786578829); no other card is in scope. Original item, kept as history: every card in the app should be clean by default, with explanations moved behind a tap that opens a small window. The first target is the Savings goals card. Each row shows only the goal name, a progress bar, and how much is saved against the total needed. The status line, "Still to fund", and the "Estimate: Needed minus Saved… planning gap" sentence move into the tap-to-explain window. The trust contract still holds: a figure that is an estimate keeps a compact marker (for example ≈) on the main view, and its wording is in the window. Do the Savings goals card first, then apply the same pattern app-wide. Dale ranks it below the 1.0 money items. Source: Dale, lead session 2026-11-09.
@@ -1359,6 +1372,8 @@ After December 31 of the last payroll-authorised year (2026 when `plan.payrollPl
 ~~A zero regular-payroll override hides an already-received payroll row in the Budget/default view. Display only; received cash is correct. Pre-existing. Source: PR #921 (observation 13).~~ Struck 2026-11-16 (STALE-SUPERSEDED): no page control can set it. The only income-override inputs are for streams with `scenarioMonthly`, and no plan stream has one; the zero override that `incomeDeadline` passes stays inside its own walk and prints no Budget rows.
 
 ~~Netting refunds into Other spending understates it (G3a kept as a recorded limitation). Source: PR #927.~~ Done (LEDGER A item 3, option A): only a ledger-linked refund (a Lunch Money group parent) nets; a standalone refund is listed as Refunds not linked.
+
+**Scope after retirement.** Road Ahead was the original reader. Check for surviving consumers before changing the shared spending label.
 
 `spendPublication.historicalActuals` still publishes `'recent-two-period-baseline'`, and two comments in `public/forecast.js` still say "two-period", although Road Ahead normal spending now averages up to six covered closed pay periods plus the current-period estimate (#1307). Rename the machine label once every reader of it is checked (it may be keyed on by a page, the packet or a snapshot), and fix the comments. Source: #1307 independent pre-review, non-blocking.
 
@@ -1423,6 +1438,10 @@ serves them to a signed-in browser. `test-invariants.js` pins the exact list.
 Decide whether to delete them from `data.json` (and stop producing them) or
 keep them as a record. `test-question-status.js` still checks
 `data.json.questions` against `docs/01_OPEN_QUESTIONS.md`.
+
+The scoreboard key in the historical snapshot note below identifies an observed
+figure. The old scoreboard display is retired. The CI acceptance scoreboard
+continues to run its scenarios.
 
 ~~**Precondition for #822 slice 10: the snapshot still calls `Forecast.deepDive`** · *small*~~ Done 2026-11-18: `heloc.currentOpening` is dropped from the snapshot. Its only publisher was the removed Deep Dive page, and the same posted HELOC opening stays observed as `revolving.heloc.posted` (`Forecast.utilisation`) and `scoreboard.today.heloc`. `test-figures-snapshot-credit-planning` section 6 asserts the snapshot calls `deepDive` 0 times. Outside dead-page code and its own tests, nothing now calls `deepDive`; deleting it is slice 10. The original entry:
 `scripts/figures-snapshot.js` reads `heloc.currentOpening` from
@@ -1503,9 +1522,7 @@ Merchant names in the test suites: revisit with the repo-private decision.
 
 ~~Card-to-card refunds are not exercised in the harness, and there is no label for `refund-unlinked`. Source: #880 follow-up.~~ Done: the label reads "Refund not linked", and the harness exercises same-card and other-card refunds (Grok Bot, rule 17). Reserving a pending look-alike charge is not built: pending never counts.
 
-If #road-ahead is ever shown again: first give its forward-walk mounts a withheld path on sim.cardPurchaseCoverage unavailable/estimated (reuse renderPlanSettlementUnavailable). Today `#plan-window`, `#c-forecast`, `#hero-ledger`, `#wk-table`, `#wk-cards`, `#cal-months` and `#cal-agenda` print the raw forward walk even when card coverage is withheld; they are safe only because the section ships `hidden inert aria-hidden="true"`, which `test/test-operating-surface.js` pins. Source: GUARDS on #1358; lead ruling (B) 2026-11-18.
-
-If #payday-answer (the current-period worksheet, `paydayAnswerHtml` in `public/plan.js`) is ever shown again, first make every figure it prints carry its own Forecast trust tag. Today these print without it: (1) "Money available" (`paydayAllocation.available`), which ignores `paydayShellTrust.available`; (3) "Bills currently reserved", its shortfall and the required total (`obligations.allocated`, `shortfall`, `wanted`), which ignore `paydayShellTrust.obligations`; (5) `essMoney`, covering "Required for period", "Cash available for essentials" and "Essential shortfall", which reads `essentials.trust` only (a carried Lunch Money budget) and misses `paydayShellTrust.household` (estimated with an estimated available; unknown when coverage is lost); (6) the weekly permission (`recommended`), "What else this paycheque funds" rows, "Coming before next payday" rows and the Funding-risk gaps, whose sources are not yet traced; and, between paydays, "Already done" (`r.planned`) and "Verify" (`r.remaining`), which ignore `r.confidence`, plus the category, posted and `essentialRemaining` figures, not yet traced. The bill rows and essential rows are already tagged. Today the card is safe only because the section ships `hidden inert aria-hidden="true"` and no script unhides it, which `test/test-payday-answer-stays-hidden.js` pins on the markup and on the real page at 1280 and 390. Source: the payday-answer trust sweep; lead ruling (A) 2026-11-19.
+**Retired (old Atlas, Dec 2; #822).** The hidden Road Ahead and payday worksheets have no restoration task. The earlier visibility and trust rulings date to Nov 18 and 19.
 
 **Owner decision (Dale):** the savings pools inventory (assigned to goals, backed, unallocated) is only in the legacy "Savings accounts & evidence" disclosure. The Budget face clips that off-screen, so nobody can see it, and it is no longer a Tab stop. Show it on the face, or retire it? Source: TESTS triage 2026-11-16, lead answer H.
 
@@ -1529,6 +1546,7 @@ Triaged 2026-11-16 (TESTS builder): 38 of 114 browser suites failed on main `cae
 - `browser-a9-unknown-operation`: a settlement Postgres environment.
 - `browser-card-purchase-coverage` and `browser-payday-bank-eod-anchor`: a local DevTools endpoint.
 - `browser-payday-gap-cash-identity`: `ATLAS_GAP_BASE_APP_ROOT` naming a frozen base checkout.
+- The river and blend proofs below exercise retired Classic views. Retain coverage of shared figures until their replacements are proved.
 - `browser-budget-blend-proof`, `browser-budget-signed-cents`, `browser-river-geometry-proof`, `browser-savings-latest-known-allocation`, `browser-budget-river-readability`: a clean checkout and an evidence directory outside it. A `node_modules` symlink makes the checkout dirty, because `.gitignore`'s `node_modules/` does not match a symlink.
 - ~~`browser-tile-separation`: a one-off proof generator. It needs `--label before|after` and overwrites `docs/proof/tile-separation-2026-10-10/`.~~ Retired 2026-11-20 with `browser-household-total-delta`: both were one-off before/after proofs pinned to old baselines (a 2026-10-10 tile capture; base `c1d8c155`), so their result could change no decision. Their evidence stays in `docs/proof/tile-separation-2026-10-10/` and `test/proofs/household-total-delta/`.
 

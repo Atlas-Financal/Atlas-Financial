@@ -45,8 +45,11 @@ function inventedWorld() {
 const redemption = (extra = {}) => ['card', -REDEMPTION, null, 'credit',
   { payee: 'REWARDS REDEMPTION', original_name: 'REWARDS REDEMPTION', ...extra }];
 
-function read(world, extraRows) {
-  const x = world([['card', PURCHASE, null, 'purchase'], ...extraRows], { edit(example) {
+const purchase = ['card', PURCHASE, null, 'purchase'];
+
+function read(world, rows, cardBalance) {
+  const x = world(rows, { edit(example) {
+    if (cardBalance != null) example.payload.accounts.find(account => account.id === 3004).balance = cardBalance;
     example.identity = IDENTITY;
     for (const account of example.payload.accounts) {
       account.last_fetch = example.asOf + 'T17:00:00Z';
@@ -58,14 +61,14 @@ function read(world, extraRows) {
   const advice = Forecast.recommend(data.plan, x.asOf, { debts: data.debts, currentPeriodActuals: ov.currentPeriodActuals,
     cardPeriodBalanceEvidence: ov.cardPeriodBalanceEvidence, cardLiveOverlay: { applied: true, overlays: ov.overlays } });
   const view = advice.payPeriodViews.find(row => row.role === 'active');
-  return { view, line: view.stackSummary.credit.lines.find(row => row.id === 'travelvisa') };
+  return { view, packet: ov.currentPeriodActuals, line: view.stackSummary.credit.lines.find(row => row.id === 'travelvisa') };
 }
 
 function proveRewardsRedemptionCardTarget() {
   const world = inventedWorld();
   const bad = INCOME - MINIMUM - GROCERIES - (Math.max(0, Math.max(MINIMUM, PURCHASE) - PURCHASE) - MINIMUM);
   for (const [name, rows] of [['no redemption (control)', []], ['a posted 20.00 rewards redemption', [redemption()]]]) {
-    const { view, line } = read(world, rows);
+    const { view, line } = read(world, [purchase, ...rows]);
     assert.equal(line.spent.amount, PURCHASE, name + ': Spent is the purchase only');
     assert.equal(line.paid.amount, 0, name + ': nothing was paid onto the card');
     assert.equal(line.target.amount, Math.max(MINIMUM, PURCHASE), name + ': the target is max(minimum, new charges)');
@@ -74,17 +77,47 @@ function proveRewardsRedemptionCardTarget() {
     assert.equal(view.cardPurchaseCoverage.reservedCash, PURCHASE, name + ': the purchase stays reserved');
     assert.equal(view.balanceAfterDeductions, bad, name + ': Balance After Deductions (hand arithmetic)');
   }
-  const posted = read(world, [redemption()]).line;
+  const posted = read(world, [purchase, redemption()]).line;
   assert.deepEqual(posted.transactions.map(row => row.kind), ['charge', 'rewards-redemption'],
     'the redemption is listed as itself, not as an unconfirmed credit');
   for (const [name, row] of [
     ['a pending redemption', redemption({ is_pending: true, status: 'pending' })],
     ['a credit without the redemption description', redemption({ payee: 'Invented credit', original_name: 'Invented credit' })],
   ]) {
-    const { line } = read(world, [row]);
+    const { line } = read(world, [purchase, row]);
     assert.equal(line.spent.amount, null, name + ': Spent stays withheld');
     assert.ok(line.spent.reasons.includes('card-credit-purpose-unconfirmed'), name + ': withheld as purpose-unconfirmed');
   }
+
+  // The later Rule 17 ruling leaves a recognized standalone credit in its ledger category.
+  const reward = redemption({ category_name: 'Groceries' });
+  const unrelatedDebit = ['bills', REDEMPTION, null, 'cash',
+    { original_name: 'Invented unrelated debit', payee: 'Invented unrelated debit', category_name: 'Transfer' }];
+  const standalone = read(world, [purchase, reward, unrelatedDebit]);
+  const observedReward = standalone.packet.transactions.find(row => row.tdRewardsRedemptionCredit === true);
+  assert.equal(observedReward.categoryLabel, 'Groceries', 'the observer keeps the rewards credit’s own category');
+  assert.equal(standalone.view.unlinkedRefunds, undefined, 'a known rewards credit is not an unlinked refund');
+  assert.equal(standalone.line.spent.amount, PURCHASE, 'the reward does not reduce the grocery purchase');
+  assert.equal(standalone.line.target.amount, PURCHASE, 'the reward does not reduce the repayment target');
+  assert.equal(standalone.line.paidBack.amount, 0, 'the equal Bills debit does not pair with the reward');
+  assert.equal(standalone.line.minimumCovered.value, false, 'the reward does not cover the minimum');
+  assert.equal(standalone.view.heldOutflowsToConfirm.recon.some(row => row.amount === REDEMPTION), true,
+    'the unrelated Bills debit stays on its existing hold');
+
+  const ordinary = ['card', -REDEMPTION, null, 'refund'];
+  assert.equal(read(world, [purchase, ordinary]).view.unlinkedRefunds.total, REDEMPTION,
+    'an ordinary standalone refund remains listed once');
+
+  const parent = ['card', PURCHASE - REDEMPTION, null, 'purchase', { id: 881000, is_group_parent: true }];
+  const child = [...purchase, { id: 881001, parent_id: 881000 }];
+  const groupedReward = redemption({ id: 881002, parent_id: 881000, category_name: 'Groceries' });
+  const grocerySpent = result => result.view.householdBudget.find(row => row.id === 'groceries').spent;
+  assert.equal(grocerySpent(read(world, [parent])), PURCHASE - REDEMPTION, 'the parent alone records the group net');
+  const withMembers = read(world, [parent, child, groupedReward], 400 + PURCHASE - REDEMPTION);
+  assert.ok(withMembers.packet.transactions.some(row => row.tdRewardsRedemptionCredit === true && row.parentId != null),
+    'the observer recognized the grouped rewards credit and kept its ledger parent link');
+  assert.equal(grocerySpent(withMembers), PURCHASE - REDEMPTION, 'the ledger-linked group nets once with its members');
+  assert.equal(withMembers.view.unlinkedRefunds, undefined, 'a linked group member is not listed as a standalone refund');
 }
 
 module.exports = { proveRewardsRedemptionCardTarget };

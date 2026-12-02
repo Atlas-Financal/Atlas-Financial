@@ -12,7 +12,6 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const vm = require('vm');
 const O = require('../scripts/provider-observe.js');
 const C = require('../scripts/canonical-refresh.js');
 const Live = require('../scripts/live-plan.js');
@@ -20,7 +19,6 @@ const OA = require('../scripts/operating-answer.js');
 const Assistant = require('../scripts/assistant-packet.js');
 const Forecast = require('../public/forecast.js');
 const Chequing = require('../public/forecast-chequing.js');
-const { sourceText } = require('./test-source-text');
 const { independentSpendableOpening } = require('./test-helpers');
 
 const ROOT = path.join(__dirname, '..');
@@ -1821,55 +1819,10 @@ function independentChequingCash(plan) {
   return Math.round(independentSpendableOpening(plan) * 100) / 100;
 }
 
-function money2en(n) {
-  return '$' + Math.abs(Number(n)).toLocaleString('en-CA', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
 function observedCashNet(packet) {
   const accounts = packet && packet.accounts;
   if (!Array.isArray(accounts) || !accounts.length) return null;
   return Math.round(accounts.reduce((s, r) => s + (Number(r && r.value) || 0), 0) * 100) / 100;
-}
-
-function calendarWaterfallComposer() {
-  const appSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8'));
-  const planSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), 'utf8'));
-  const bootSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-boot.js'), 'utf8'));
-  const grab = (src, re, label) => {
-    const m = re.exec(src);
-    if (!m) throw new Error('missing ' + label);
-    return m[0];
-  };
-  return vm.runInNewContext([
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function paydayBucketRow\([\s\S]*?\n\}$/m, 'paydayBucketRow'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    '({ calendarWaterfallHtml, glanceUpdatedNote, cashGlanceHtml, money2 })',
-  ].join('\n'), { Forecast, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
 }
 
 console.log('\n=== 20. incomplete current cash still withholds a stale cycle as current ===');
@@ -1997,41 +1950,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
         || !near(active.currentBalance, observedNet)),
     'Forecast does not mix live observedCash into the dated opening');
 
-  const waterfall = calendarWaterfallComposer();
-  const glanceNote = waterfall.glanceUpdatedNote(openingAsOf, served.liveOverlay);
-  ok(!/Updated Aug 31/.test(glanceNote)
-      && !/5:11/.test(glanceNote)
-      && !/12:11/.test(glanceNote),
-    'Current Balance glance does not stamp unapplied overlay fetchedAt as Updated now');
-  ok(/Aug 19/.test(glanceNote) || /unavailable/.test(glanceNote) || /stale/.test(glanceNote)
-      || /Current Balance/.test(glanceNote),
-    'unapplied glance stays on the dated opening, not wall-clock freshness');
-  const waterfallHtml = waterfall.calendarWaterfallHtml(
-    active, served.liveOverlay, staleAdvice.paydayAllocation);
-  ok(/data-operating-plan="unavailable"/.test(waterfallHtml)
-      && /data-current-waterfall="unavailable"/.test(waterfallHtml)
-      && /unavailable/.test(waterfallHtml)
-      && /stale/.test(waterfallHtml),
-    'active calendar waterfall copy is explicit unavailable/stale');
-  ok(!/Updated Aug 31/.test(waterfallHtml) && !/5:11/.test(waterfallHtml),
-    'Current Balance glance on the active waterfall does not stamp fetchedAt onto dated-opening cash');
-  ok(!/arriving/.test(waterfallHtml)
-      && !/Still arriving/.test(waterfallHtml)
-      && !/data-income-status="arriving"/.test(waterfallHtml)
-      && !/Child benefit/.test(waterfallHtml)
-      && !/Payroll — Seaspan/.test(waterfallHtml)
-      && !/Amanda salary/.test(waterfallHtml),
-    'already-dated later income is not listed as arriving on the current waterfall');
-  ok(!waterfallHtml.includes(money2en(mixedAvailable))
-      && !waterfallHtml.includes(waterfall.money2(mixedAvailable)),
-    'Available is not published as dated cash plus arriving Aug 20/28/31 paychecks');
-  ok(waterfallHtml.includes(waterfall.money2(datedChequing)),
-    'dated opening cash may still print as lookback Current Balance');
-  ok(!/Spending cycle:/.test(waterfallHtml)
-      && !/planned this period/.test(waterfallHtml)
-      && !/plannedPayday/.test(waterfallHtml),
-    'Household Budget planned payday dollars are not printed as the current operating waterfall');
-
   const operating = OA.fromRefreshedState(served, { mode: 'live-overlay' });
   ok(operating.provenance.operatingPlan === Live.OPERATING_PLAN_UNAVAILABLE,
     'operating-answer provenance records operatingPlan unavailable');
@@ -2072,6 +1990,7 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
     || staleDebt.marks[staleDebt.marks.length - 1];
   ok(staleToday && staleToday.consumer != null && Number(staleToday.consumer) !== 0,
     'stale Aug 19 walk still has a numeric consumer-debt figure to withhold');
+
   const mixed = Forecast.recommend(served.plan, served.meta.asOf, {
     debts: served.debts,
     revolvingExtra: served.revolvingExtra,
@@ -2197,16 +2116,22 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
       && (b1Empty.simOptions.injections || []).length === 0
       && b1Empty.weekly === 0,
     'synthetic empty-source control: same 50 gap fails closed (full shortfall, no parts, no injection, weekly zero)');
-  const trustedGlance = waterfall.glanceUpdatedNote(
-    trustedServed.meta.asOf, trustedServed.liveOverlay);
-  ok(/As of August 31/.test(trustedGlance) && !/fetchedAt/.test(trustedGlance),
-    'trusted applied overlay stamps Current Balance from provider observedAsOf, not fetchedAt');
-  const trustedWaterfallHtml = waterfall.calendarWaterfallHtml(
-    trustedActive, trustedServed.liveOverlay, trustedAdvice.paydayAllocation);
-  ok(!/data-current-waterfall="unavailable"/.test(trustedWaterfallHtml)
-      && trustedActive.operatingPlanUnavailable !== true
-      && trustedAdvice.defaultView.liveCurrentBalance != null,
-    'trusted control still publishes live Current Balance and a current (non-stale) payday card');
+  const trustedDeadline = Forecast.amandaHouseholdIncomeDeadline(
+    trustedServed.plan, trustedServed.meta.asOf, {
+      debts: trustedServed.debts,
+      revolvingExtra: trustedServed.revolvingExtra,
+      targetBuffer: trustedServed.plan.defaults.targetBuffer,
+      weeklyVariable: trustedAdvice.weekly,
+      notBefore: trustedServed.meta.asOf,
+    });
+  const trustedDebtProj = Forecast.projectDebts(
+    trustedServed.plan, trustedServed.debts, trustedServed.meta.asOf, {
+      revolvingExtra: trustedServed.revolvingExtra,
+      targetBuffer: trustedServed.plan.defaults.targetBuffer,
+      weeklyVariable: trustedAdvice.weekly,
+    });
+  const trustedTodayMark = (trustedDebtProj.marks || []).find(m => m.day === 0)
+    || trustedDebtProj.marks[trustedDebtProj.marks.length - 1];
   const snap = trustedServed.plan.opening && trustedServed.plan.opening.paydaySnapshot;
   const datedPlan = trusted.plan;
   const datedAsOf = datedPlan.opening && datedPlan.opening.asOf;
@@ -2232,34 +2157,6 @@ console.log('\n=== 20. incomplete current cash still withholds a stale cycle as 
   ok(trustedActive.available != null && near(trustedActive.available, trustedActive.incomeTotal),
     'Payday balance still publishes the period income identity');
 
-  // The drawing the Budget page uses for these states lives in the Stack page's saved-close script (moved from plan.js).
-  const planSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), 'utf8'));
-  const bootSrc = sourceText(fs.readFileSync(path.join(ROOT, 'public', 'stack-boot.js'), 'utf8'));
-  const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
-  const unavailableFn = /function calendarCurrentUnavailableHtml\([\s\S]*?\n\}/.exec(planSrc);
-  const waterfallFn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(planSrc);
-  const glanceFn = /function glanceUpdatedNote\([\s\S]*?\n\}/.exec(planSrc);
-  ok(budgetFn && /operatingPlanUnavailable/.test(budgetFn[0])
-      && /calendarCurrentUnavailableHtml/.test(budgetFn[0])
-      && !/Date\.now/.test(budgetFn[0]),
-    'the saved-close drawing prints Forecast operatingPlanUnavailable; it does not invent a cycle or wall-clock as-of');
-  ok(unavailableFn && /data-current-waterfall="unavailable"/.test(unavailableFn[0])
-      && /stale/.test(unavailableFn[0]),
-    'calendarCurrentUnavailableHtml is the current-waterfall unavailable copy');
-  ok(waterfallFn && /planUnavailable/.test(waterfallFn[0])
-      && /calendarCurrentUnavailableHtml/.test(waterfallFn[0])
-      && !/Date\.now/.test(waterfallFn[0]),
-    'calendarWaterfallHtml withholds arriving / Available / leftover as current when unavailable');
-  const providerDateFn = /function providerBalanceDate\([\s\S]*?\n\}/.exec(bootSrc);
-  ok(glanceFn && /providerBalanceDate/.test(glanceFn[0])
-      && !/fetchedAt/.test(glanceFn[0])
-      && !/Date\.now/.test(glanceFn[0]),
-    'glanceUpdatedNote reads providerBalanceDate and does not use fetchedAt or the browser clock');
-  ok(providerDateFn && /observedAsOf/.test(providerDateFn[0])
-      && /evidenceDate/.test(providerDateFn[0])
-      && !/fetchedAt/.test(providerDateFn[0])
-      && !/Date\.now/.test(providerDateFn[0]),
-    'providerBalanceDate uses cash evidenceDate / observedAsOf, not fetchedAt');
   const fromFn = /function operatingPlanFromOverlay\([\s\S]*?\n\}/.exec(
     require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'scripts', 'live-plan.js'), 'utf8')));
   ok(fromFn && /liveAsOf > historicalOpeningAsOf/.test(fromFn[0]) && !/Date\.now/.test(fromFn[0]),

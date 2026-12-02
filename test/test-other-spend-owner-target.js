@@ -376,27 +376,7 @@ console.log('\n=== 8. Live trajectory Household Budget path includes the $800 mo
     'without the owner target, September does not publish an Other spend Household Budget line');
 }
 
-console.log('\n=== 9. Forecast budgetBreakdown publishes the target-only Other spend row ===');
-(async () => {
-  const SYNTHETIC_MONTHLY = 250;
-  const SYNTHETIC_LABEL = 'Synthetic other';
-  const synthPlan = syntheticPlan();
-  synthPlan.budget.categories[0].label = SYNTHETIC_LABEL;
-  synthPlan.budget.categories[0].ownerLine = SYNTHETIC_LABEL;
-  synthPlan.budget.categories[0].plannedMonthly = SYNTHETIC_MONTHLY;
-  const synthBd = F.budgetBreakdown(synthPlan, periodsFixture(), { asOf: START });
-  const synthEngine = (synthBd.categories || []).find(c => c && c.id === OTHER_ID);
-  ok(synthEngine && near(synthEngine.historical, 0) && near(synthEngine.dated, 0)
-      && near(synthEngine.target, SYNTHETIC_MONTHLY) && near(synthEngine.planned, SYNTHETIC_MONTHLY),
-    'synthetic target-only row has no historical/dated actuals and planned 250');
-
-  const liveBd = F.budgetBreakdown(live.plan, periods, { paypalPerMonth: live.paypal.perMonth });
-  const liveEngine = (liveBd.categories || []).find(c => c && c.id === OTHER_ID);
-  ok(liveEngine && near(liveEngine.target, OTHER_MONTHLY) && near(liveEngine.planned, OTHER_MONTHLY)
-      && near(liveEngine.historical, 0) && near(liveEngine.dated, 0),
-    'live Other spend remains target-only $800 with no historical/dated actuals');
-
-  console.log('\n=== 10. Derived essentials reporting is dated no earlier than the owner target ===');
+console.log('\n=== 9. Derived essentials reporting is dated no earlier than the owner target ===');
   {
     const csv = read('docs/positions.csv').split(/\r?\n/).filter(Boolean).map(line => {
       const out = []; let cur = '', q = false;
@@ -428,9 +408,5 @@ console.log('\n=== 9. Forecast budgetBreakdown publishes the target-only Other s
       'derived essentials notes name the latest owner-target date');
   }
 
-  console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
-  process.exit(failures === 0 ? 0 : 1);
-})().catch(err => {
-  console.error(err);
-  process.exit(1);
-});
+console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
+process.exit(failures === 0 ? 0 : 1);

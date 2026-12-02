@@ -107,6 +107,7 @@
     })).concat(earlier);
     return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
       + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`
+      + (bill.status === 'to confirm' ? plain('To confirm') : '')
       + (paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || ''))
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);
@@ -131,7 +132,9 @@
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
-      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + transactionList(spend.recon, displayName);
+      const overspend = funding?.overspend?.amount;
+      const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
+      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(spend.recon, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
@@ -158,11 +161,16 @@
     const spentClass = spent.trim(), plannedClass = planned.trim();
     // Spent and planned each carry their own treatment, side by side (never nested, so neither inherits the other's).
     // The headline carries Spent and the budget; the list below carries one row, Left (Over when over budget).
+    const groupNotices = !v?.capturedClose && Array.isArray(item.groupsToConfirm)
+      ? item.groupsToConfirm.map(group => row('Transaction group · ' + date(group.date), 'To confirm')).join('')
+      : '';
     return head('Budget', item.label || '')
-      + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${esc(money(item.spent))}</span>`
+      + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${groupNotices && !num(item.spent) ? '—' : esc(money(item.spent))}</span>`
       + `${num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       + '<dl>' + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
-      + budgetTransactionsHtml(item, v) + budgetAlsoCountedHtml(item, v);
+      + budgetTransactionsHtml(item, v)
+      + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '')
+      + budgetAlsoCountedHtml(item, v);
   }
 
   // Purchases the ledger files under this category that Forecast counts toward a person's allowance instead (an owner

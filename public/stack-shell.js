@@ -104,7 +104,7 @@ try {
     // is rounded to the dollar for printing (half away from zero, so $2.50 prints $3 and −$2.50 prints −$3) and is
     // never used again; no sum, status or decision reads the printed text. A true minus sign; with signed, a plus on a
     // positive amount. An amount that prints as $0 carries no sign. '' for anything that is not a published number.
-    // Transaction lines and a surplus from posted transfers keep any published cents ($12.50, but $150).
+    // With cents, print any published fractional amount to the cent ($12.50, but $150 for a whole amount).
     money(value, { signed = false, cents = false } = {}) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '';
       const fmt = cents && !Number.isInteger(value) ? CENTS : WHOLE;
@@ -235,7 +235,7 @@ try {
       // same type as every other figure (owner decision, Dale, 2026-11-23: no estimate styling).
       const value = amount == null
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: surplus.basis === 'posted-payday-transfer' }))}</span>`;
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(StackBlocks.money(amount, { signed: true, cents: surplus.basis === 'posted-payday-transfer' || surplus.basis === 'last-recorded-snapshot' }))}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`

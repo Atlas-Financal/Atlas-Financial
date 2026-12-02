@@ -433,9 +433,14 @@
     const partlyPaid = payment && payment.state === 'underpaid' && excessTrust && !tiedInFull ? {
       paymentState: 'partly-paid', shortfall: (payment.plannedCents - payment.paidCents) / 100,
       shortfallTrust: scheduledFee ? 'estimated' : excessTrust, shortfallSource: 'Forecast.billPaymentState' } : null;
+    // A fallback date carries no payment confirmation. Use the recorded link cutover, not date confidence alone.
+    const unconfirmedFallback = !paid && !pendingLinked && !event.partlyPaidRemainder && event.kind === 'bill'
+      && event.dateConfidence === 'estimated' && (plan.bills || []).some(bill => bill?.id === event.id
+        && savingsDate(bill.dateFallbackFrom) && event.date >= bill.dateFallbackFrom);
     const status = partPaid ? 'still due'
       : paid ? 'PAID'
       : pendingLinked ? 'pending'
+      : unconfirmedFallback ? 'to confirm'
       : inside ? OPENING_BILL_STATUS
       : glanceBillStatus(settlement, asOf, due);
     const payingAccount = event.payingAccount || null;
@@ -459,7 +464,7 @@
       date: due,
       planned: roundCent(amt),
       amount: roundCent(amt),
-      actual,
+      actual: unconfirmedFallback ? null : actual,
       remaining,
       settlement,
       status,
@@ -868,7 +873,7 @@
 
   return {
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
-    calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
+    calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
     qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   };

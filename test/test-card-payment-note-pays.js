@@ -134,10 +134,26 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
     check(cashback && cashback.amount === 40 && cashback.minimumPayment === 0 && cashback.backfill === 40 && cashback.cardPayment === 0,
       why + ': Cash Back takes the 40: its 40 purchase, no minimum');
   }
-  // The Cash Back note on a debit whose credit landed on Travel Visa: the debit
-  // pays Cash Back by its note; the Travel Visa credit has no source and withholds.
-  withheld(run(world([purchase, cashLeg(105, { notes: CASHBACK }), cardCredit(105)], { edit: addCashback })),
-    'coverage-payment-source-unconfirmed', 'note names another card than the credit: the credit stays unsourced');
+  // The note pays its named card, not the card on the unrelated receipt. Grok
+  // Bot's #1976 ruling keeps that receipt unpaired and the other card reserved.
+  {
+    const s = run(world([purchase, cashLeg(105, { notes: CASHBACK }), cardCredit(105)], { edit: addCashback }));
+    const why = 'note names another card than the credit';
+    ready(s, why);
+    check(s.coverage.trust === 'estimated' && s.coverage.estimateBasis === 'card-payment-source-unconfirmed',
+      why + ': the unrelated receipt has no confirmed source');
+    check(s.coverage.payments.length === 1 && s.coverage.payments[0].accountLabel === 'Invented Cash Back'
+      && s.coverage.payments[0].amount === 105 && s.coverage.payments[0].status === 'reconciled',
+      why + ': the debit pays only its named card, exactly once');
+    check(s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].basis === 'card-payment-source-unconfirmed'
+      && s.coverage.toConfirm[0].onCard === 'Invented card' && s.coverage.toConfirm[0].amount === 105,
+      why + ': the other card receipt remains to confirm');
+    check(s.coverage.minimumCoverage.length === 1 && s.coverage.minimumCoverage[0].covered === 0
+      && s.coverage.minimumCoverage[0].status === 'to-confirm' && s.coverage.reservedCash === 80,
+      why + ': the other card minimum is not paid and its purchase stays reserved');
+    check(s.period.fromTodayFunding.availableNow === 220 && s.period.fromTodayFunding.trust === 'estimated',
+      why + ': available cash remains on the cautious side');
+  }
 }
 // 8. Opening rollover (#1298 review). A noted debit pays its card on the
 // debit's own date, so its credit arriving after the opening rolls cannot
