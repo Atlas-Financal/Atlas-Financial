@@ -395,6 +395,8 @@ function waterfall(view, html, roundingDifference = 0) {
     assert.equal(value, Math.round(raw), key);
     return value;
   });
+  // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
+  if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
   assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
   const delta = surplus - subtract(printed);
@@ -444,8 +446,12 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
   const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
   assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
   // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
-  const rowsSum = breakdown.rows.some((row) => row.amount === null) ? null
-    : breakdown.rows.reduce((a, row) => a + cents(row.amount), 0) / 100;
+  // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
+  const openIds = new Set(open.map((l) => l.id));
+  for (const row of breakdown.rows) if (!openIds.has(row.debtId) && r.s.credit.lines.some((l) => l.id === row.debtId)) assert.equal(row.amount, null, 'a dash-only dropdown row is unpublished');
+  const counted = breakdown.rows.filter((row) => openIds.has(row.debtId) || !r.s.credit.lines.some((l) => l.id === row.debtId));
+  const rowsSum = counted.some((row) => row.amount === null) ? null
+    : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
   assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'),
     r.s.credit.totals.paidBack.amount === null ? null : Math.round(r.s.credit.totals.paidBack.amount));
@@ -524,6 +530,7 @@ function knownSubtotal(line, known) {
 function unreadFeed(line) {
   assert.deepEqual([line.spent.amount, line.spent.trust], [null, 'unavailable'], 'unread card spend stays unavailable');
 }
+const HELD_RESHUFFLE = new Set(['asTransfer', 'asPayment']);
 function generated(p) {
   // Independent economic events, in cents. The two card purchases remain two
   // events whether a provider sends a split parent, two children or a new ID.
@@ -549,7 +556,8 @@ function generated(p) {
     );
     assert.deepEqual(
       [cents(r.s.bills.paid), cents(r.view.budgetHold), cents(r.s.surplus.amount)],
-      [bill, hold, surplus],
+      // #1980: the unlinked twins hold the card coverage (they may be two purchases), so no surplus amount is published.
+      [bill, hold, name === 'twins' ? null : surplus],
       name
     );
     if (name === 'twins') {
@@ -560,7 +568,7 @@ function generated(p) {
         [l.spent.trust, l.paidBack.trust, l.target.trust, [...l.target.reasons], l.target.overLimitBy,
           l.stillToPayBack.trust, l.deduction.trust, l.targetCovered.trust, r.s.surplus.trust],
         ['calculated', 'calculated', 'estimated', ['over-limit-unknown'], null,
-          'estimated', 'estimated', 'estimated', 'estimated'],
+          'estimated', 'estimated', 'estimated', 'unavailable'],
         name + ' trust'
       );
     } else {
@@ -598,8 +606,8 @@ function generated(p) {
     const r = observe(p, name),
       l = r.l;
     // The known subtotal still disappears. An unpaid portion of the $25
-    // minimum is a lower bound. Paying the minimum gives no exact remainder.
-    const unpaidMinimum = paid < 2500 ? 2500 - paid : null;
+    // minimum is a lower bound. Paying the minimum gives an exact $0 remainder.
+    const unpaidMinimum = paid < 2500 ? 2500 - paid : 0;
     defect(
       6,
       name + ' loses supported spend',
@@ -610,14 +618,16 @@ function generated(p) {
     assert.equal(cents(r.s.bills.paid), bill);
     assert.deepEqual(
       [l.spent.trust, l.target.trust, l.deduction.trust, r.s.surplus.trust],
-      ['unavailable', 'estimated', 'estimated', 'estimated']
+      // #1980: a debit that may be a card payment holds the card coverage: no surplus amount is published.
+      ['unavailable', 'estimated', 'estimated', HELD_RESHUFFLE.has(name) ? 'unavailable' : 'estimated']
     );
-    assert.equal(l.stillToPayBack.trust, unpaidMinimum === null ? 'unavailable' : 'estimated', name + ' remainder trust');
+    assert.equal(l.stillToPayBack.trust, 'estimated', name + ' remainder trust');
     assert.equal(cents(r.view.budgetHold), hold);
     // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row, so the
     // Credit deduction is bounded by it under desk ruling (E): max(0, minimum - known charges), not the whole minimum.
     // A reshuffle that loses the counted charges themselves (as a transfer or payment) still deducts the minimum.
-    assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - purchases[0]) : 2500), name + ' surplus');
+    if (HELD_RESHUFFLE.has(name)) assert.equal(r.s.surplus.amount, null, name + ' surplus withheld');
+    else assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - purchases[0]) : 2500), name + ' surplus');
     surfaces(r);
   }
   for (const name of ['payerRecategorized', 'plainRecategorized']) {
@@ -775,8 +785,9 @@ async function compact(p) {
     assert.equal(cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'), 5, name + ': completed dropdown shows the remainder');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
-    assert.equal(cell(html, 'stackSummary.surplus.terms.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
-    assert.equal(historical.stackSummary.surplus.terms.credit, 25, name + ': completed Surplus still takes the minimum');
+    assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
+    assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
+    assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }
   surfaces(observe({ ...p, bill: 16.5 }, 'mapped'), ['travelvisa'], 1);
 }

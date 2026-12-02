@@ -15,7 +15,7 @@ const candidate = (label, extra = {}) => ['card', 37, null, 'purchase', {
   payee: 'Invented merchant', category_name: label, ...extra,
 }];
 
-async function render(rows, { Forecast, kindHint, editObservation, paymentAmount = 25, periodStart } = {}) {
+async function render(rows, { Forecast, kindHint, editObservation, paymentAmount = 25, periodStart, mutateView } = {}) {
   const x = world([grocery, ...rows, ['bills', paymentAmount, null, 'cash', { notes: 'card payment: Travel Visa' }]], {
     edit(x) {
       x.data.plan.budget.excluded = [{ from: 'Invented business' }];
@@ -31,6 +31,7 @@ async function render(rows, { Forecast, kindHint, editObservation, paymentAmount
   if (periodStart) assert.equal(page.selectPeriod(periodStart), periodStart);
   const ctx = page.context();
   const { stackSummary, role } = ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey());
+  if (mutateView) mutateView(ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey()));
   const credit = page.blockHtml('credit');
   const waterfall = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
   return {
@@ -98,7 +99,26 @@ function assertUnknownRemainderWithPaidMinimum({ summary, waterfall }) {
   assert.doesNotMatch(waterfall, /\$0\b/);
 }
 
-function assertCharge({ summary, line, sheet, tile }, inOther = true) {
+function assertZeroRemainderWithPaidMinimum({ summary, line, waterfall }) {
+  assert.equal(line.stillToPayBack.amount, 0);
+  assert.equal(summary.creditBreakdown.rows.find(row => row.debtId === cardId).amount, 0);
+  assert.match(waterfall, /Minimum <span[^>]*>\$25<\/span><span class="wf-check"[^>]*aria-label="Minimum paid">✓<\/span>/);
+  assert.match(waterfall, /Left <span[^>]*>\$0<\/span>/);
+}
+
+// One published stillToPayBack feeds the stack's sheet and the dropdown: an unknown amount is a dash in both, never $0.
+function assertUnknownStillOwing({ line, sheet, summary, waterfall }) {
+  assert.equal(line.stillToPayBack.amount, null);
+  assert.match(sheet, /Repayment coverage<\/dt><dd[^>]*>Not yet known/, 'the stack sheet says the amount still owing is not known');
+  const row = summary.creditBreakdown.rows.find(r => r.debtId === cardId);
+  assert.ok(row, 'the card keeps its row in the dropdown');
+  assert.equal(row.amount, null, 'the dropdown row reads the same unknown amount');
+  assert.ok(waterfall, 'the dropdown lists the card');
+  assert.match(waterfall, /Left .*aria-label="not available"/, 'the dropdown shows a dash');
+  assert.doesNotMatch(waterfall, /Left <span[^>]*>\$0/, 'the dropdown never shows $0');
+}
+
+function assertCharge({ summary, line, sheet, tile }, inOther = true, held = false) {
   assert.match(sheet, /<dt>New charges<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the card sheet shows both charges');
   assert.match(tile, /class="stack-credit-of"> \/ \$117<\/i>/, 'the card row shows the full target');
   assert.equal(line.spent.amount, 117);
@@ -118,17 +138,22 @@ function assertCharge({ summary, line, sheet, tile }, inOther = true) {
   assert.equal(line.deduction.amount, inOther ? 0 : 37);
   assert.equal(summary.surplus.terms.credit, inOther ? 0 : 37);
   assert.equal(summary.surplus.terms.household, inOther ? 187 : 150);
-  assert.equal(summary.surplus.amount, 813, 'invented income $1,000 less the $150 grocery hold and one $37 charge');
+  // #1980: a pending twin of a posted purchase holds the card coverage. If the two were separate purchases the surplus
+  // would be lower than 813, so no surplus amount is published; every term above still reads as before.
+  if (held) {
+    assert.equal(summary.surplus.amount, null, 'a pending twin holds the card coverage: no surplus amount');
+    assert.equal(summary.surplus.trust, 'unavailable');
+  } else assert.equal(summary.surplus.amount, 813, 'invented income $1,000 less the $150 grocery hold and one $37 charge');
 }
 
-function withOldChargeWithhold() {
+function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', 'if (false) {']) {
   const read = file => fs.readFileSync(path.join(__dirname, '..', 'public', file), 'utf8');
   const context = vm.createContext({ console });
   context.window = context;
   vm.runInContext(read('display-name.js'), context);
   const source = read('forecast-card-period.js');
-  const mutant = source.replace('if (row.chargeCategoryUnconfirmed) {', 'if (false) {');
-  assert.notEqual(mutant, source, 'the mutant removes estimated charges from Spent');
+  const mutant = source.replace(swap[0], swap[1]);
+  assert.notEqual(mutant, source, 'the mutant changes the card publication');
   vm.runInContext(mutant, context);
   runForecastSource(read('forecast.js'), context);
   return context.Forecast;
@@ -149,7 +174,7 @@ function withOldChargeWithhold() {
   const copies = pair.transactions.filter(tx => tx.displayedPayee === 'Invented merchant');
   assert.equal(new Set(copies.map(tx => tx.id)).size, 2, 'both distinct provider IDs reach Forecast');
   assert.equal(copies.filter(tx => tx.pending).length, 1);
-  assertCharge(pair);
+  assertCharge(pair, true, true);
   assert.ok(!pair.line.spent.reasons.includes('includes-pending'), 'the pending copy adds nothing');
 
   // A native payment receipt is a credit and stays out of new charges.
@@ -160,7 +185,8 @@ function withOldChargeWithhold() {
   const refund = await render([candidate(null), ['card', -12, null, 'refund', { kind: 'refund' }]]);
   assert.equal(refund.line.spent.amount, null);
   assert.ok(refund.line.spent.reasons.includes('card-credit-purpose-unconfirmed'));
-  assertUnknownRepayment(refund);
+  assertChargesWithheld(refund);
+  assert.equal(refund.line.stillToPayBack.amount, 0);
 
   for (const [scenario, reason, editObservation] of [
     ['stale coverage', 'posted-coverage-incomplete', payload => {
@@ -178,12 +204,13 @@ function withOldChargeWithhold() {
     assert.equal(line.spent.amount, null, scenario);
     assert.equal(line.spent.trust, 'unavailable', scenario);
     assert.ok(line.spent.reasons.includes(reason), `${scenario}: ${line.spent.reasons.join(', ')}`);
-    assertUnknownRepayment(page);
     if (scenario === 'manual balance update') {
+      assertChargesWithheld(page);
       assert.equal(line.paidBack.amount, 25, 'the Bills payment remains visible');
       assertPaidMinimum(page, 25);
-      assertUnknownRemainderWithPaidMinimum(page);
+      assertZeroRemainderWithPaidMinimum(page);
     } else {
+      assertUnknownRepayment(page);
       assert.doesNotMatch(tile, /stack-credit-tick is-on/, 'the stale coverage leaves the payment unconfirmed too');
     }
   }
@@ -200,9 +227,9 @@ function withOldChargeWithhold() {
     assert.equal(line.paidBack.amount, 25);
     assert.equal(line.target.amount, 25, 'the known lower bound is still available');
     assert.equal(line.target.newCharges, null);
-    assertUnknownRepayment(page);
+    assertChargesWithheld(page);
     assertPaidMinimum(page, 25);
-    assertUnknownRemainderWithPaidMinimum(page);
+    assertZeroRemainderWithPaidMinimum(page);
   }
 
   function useOverLimitCard(payload, data) {
@@ -224,6 +251,7 @@ function withOldChargeWithhold() {
   assertUnknownRepayment(nearlyCovered);
   assertPaidMinimum(nearlyCovered, 117, 117);
   assertUnknownRemainderWithPaidMinimum(nearlyCovered);
+  assertUnknownStillOwing(nearlyCovered);
 
   const belowMinimum = await render([candidate('Transfer')], { paymentAmount: 12 });
   assertPublishedRemainder(belowMinimum, 13, 13);
@@ -248,8 +276,12 @@ function withOldChargeWithhold() {
   assert.equal(noFutureMinimum.role, 'future');
   assert.equal(noFutureMinimum.line.target.amount, 0);
   assert.ok(noFutureMinimum.line.minimum.reasons.includes('no-minimum-due-in-period'));
-  assertUnknownRepayment(noFutureMinimum);
-  assert.equal(noFutureMinimum.waterfall, undefined, 'the dropdown omits cards with no scheduled amount');
+  assertChargesWithheld(noFutureMinimum);
+  // The target is only a lower bound of $0 (the stack prints a dash), so the amount still owing is unknown: no $0, no trust tag.
+  assert.equal(noFutureMinimum.line.stillToPayBack.amount, null);
+  assert.equal(noFutureMinimum.line.stillToPayBack.trust, 'unavailable');
+  assertUnknownStillOwing(noFutureMinimum);
+  // The card keeps its dropdown row, with a dash (asserted above): an unknown target is not a card with no scheduled amount.
   assert.doesNotMatch(noFutureMinimum.tile, /stack-credit-tick is-on/);
 
   const futureMinimum = await render([], { periodStart, editObservation(_payload, data) {
@@ -261,6 +293,26 @@ function withOldChargeWithhold() {
   assertPublishedRemainder(futureMinimum, 32, 32);
   assert.doesNotMatch(futureMinimum.waterfall, /Minimum paid/);
   assert.doesNotMatch(futureMinimum.tile, /stack-credit-tick is-on/);
+
+  // Mutant: publish a $0 estimated remainder for the unknown-amount card. The dash assertions must fail.
+  const falseZero = await render([], { periodStart, Forecast: withOldChargeWithhold(['const unknownZeroTarget = chargesUnavailable && targetCents === 0;', 'const unknownZeroTarget = false;']) });
+  assert.equal(falseZero.line.stillToPayBack.amount, 0, 'the mutant publishes the false $0');
+  assert.throws(() => assertUnknownStillOwing(falseZero));
+  const falseZeroDropdown = await render([candidate('Transfer')], { paymentAmount: 116.60, editObservation: useOverLimitCard,
+    Forecast: withOldChargeWithhold([
+      `? { amount: null, trust: 'unavailable', reasons: coverageReasons }
+        : { amount: remainderCents`,
+      `? { amount: 0, trust: 'estimated', reasons: [] }
+        : { amount: remainderCents`]) });
+  assert.equal(falseZeroDropdown.line.stillToPayBack.amount, 0);
+  assert.throws(() => assertUnknownStillOwing(falseZeroDropdown));
+
+  // Mutant: the dropdown drops the unknown-amount card's row. The row assertions must fail.
+  const dropped = await render([], { periodStart, mutateView: view => {
+    view.stackSummary.creditBreakdown.rows = view.stackSummary.creditBreakdown.rows.filter(row => row.debtId !== cardId);
+  } });
+  assert.equal(dropped.waterfall, undefined, 'the mutant drops the row');
+  assert.throws(() => assertUnknownStillOwing(dropped));
 
   const mutant = await render([candidate(null)], { Forecast: withOldChargeWithhold() });
   assert.throws(() => assertCharge(mutant), /the card sheet shows both charges/);

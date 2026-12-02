@@ -698,9 +698,31 @@ function metadata(row) {
 // Rows need only captureId, capturedAt, contentKey, revisionId and
 // content.{period,kind}; the file backend's full revisions and a sanitized
 // projection both qualify. Returns a duplicate or the chain fields to append.
+const PAYDAY_TRANSFER_CORRECTION = 'period-surplus-revision';
+function paydayTransferAmount(content) {
+  const pub = content.publication;
+  if (!pub || !/^\d{4}-\d{2}-\d{2}$/.test(pub.paydayTransferDate) || !Number.isFinite(Date.parse(pub.paydayTransferDate))
+      || pub.paydayTransferDate < '2026-09-01'
+      || dayBefore(pub.paydayTransferDate) !== content.period.end || !(pub.balanceAfterDeductions > 0)
+      || !Number.isFinite(pub.balanceAfterDeductions) || pub.balanceAfterDeductionsTrust !== 'calculated') return null;
+  return pub.balanceAfterDeductions;
+}
+function paydayCorrection(content) {
+  return content.kind === 'actual-correction' && content.reason === PAYDAY_TRANSFER_CORRECTION
+    && paydayTransferAmount(content) !== null;
+}
 function planAppend(rows, candidate) {
   const key = contentKey(candidate);
   const samePeriod = rows.filter(row => periodKey(row.content.period) === periodKey(candidate.content.period));
+  if (paydayCorrection(candidate.content)) {
+    // Under the store lock, compare the latest surplus revision, including a sweep
+    // already on the first close. Unrelated account changes cannot create a revision.
+    const latest = samePeriod.filter(row => row.content.kind === 'closing' || paydayCorrection(row.content)).at(-1);
+    if (latest && (paydayTransferAmount(latest.content) === paydayTransferAmount(candidate.content)
+        || latest.content.provenance.fetchedAt >= candidate.content.provenance.fetchedAt)) {
+      return { status: 'duplicate', row: latest };
+    }
+  }
   const identicalCapture = samePeriod.find(row => row.captureId === candidate.captureId);
   if (identicalCapture) return { status: 'duplicate', row: identicalCapture };
   const kind = candidate.content.kind;
@@ -783,7 +805,7 @@ function replayPublication(row) {
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
 }
-module.exports = { SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
+module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
   read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
   contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

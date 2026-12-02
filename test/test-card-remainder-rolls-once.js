@@ -63,6 +63,12 @@ const partial = run(world(pay(20, '2026-09-26'), OPTS));
     && rows[0].confidence === 'estimated', 'the Bills row: "carried from 2026-09-25", 5.00 still due, estimated',
     J(rows.map(r => [r.label, r.remaining, r.status, r.confidence])));
   ok(walked(partial) === 500, 'the cash walk takes the 5.00 out once (it was dropped at payday before)', J(walked(partial)));
+  const { data } = partial.observed;
+  const opts = F.budgetTrajectoryInputs(data, partial.advice, { weekly: 0, weeklyOverride: 0 });
+  const trajectory = F.baselineTrajectory(data.plan, data.debts, OPTS.asOf, opts);
+  const [first, next] = trajectory.payPeriods;
+  ok(first.stage1.obligations.amount === 5 && next.stage1.obligations.amount === 0,
+    'Road Ahead counts the known carry in the first period only');
 }
 
 console.log('2. Paid this period: the carry is paid first, and cash counts it once');

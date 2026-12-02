@@ -228,7 +228,7 @@ jobs:
               ['savings-projected-this-period-trust', 'savings.period.*.topup.row.*.thisPeriodTrust', 'tag'],
               ['savings-close-row-needed-trust', 'savings.period.*.close.row.*.neededTrust', 'tag'],
               ['savings-planned-row-needed-trust', 'savings.period.*.planned.row.*.neededTrust', 'tag'],
-              ['planning-verdict', 'planning.*.verdict', 'tag'], ['planning-trajectory-cash', 'planning.trajectory.*.cash.amount', 'money'],
+              ['planning-verdict', 'planning.*.verdict', 'tag'],
             ].map(([id, pattern, kind]) => ({ id, segments: pattern.split('.'), kind }));
             const FAMILIES = ['Plan', 'Budget', 'Savings', 'Planning', 'Trust', 'Coverage', 'Other'];
             const role = key => {
@@ -729,11 +729,11 @@ jobs:
               }
               // R-unavail's own record (K1-K5): the withheld operating plan is
               // published as such, with no horizon, no plan keys beyond the
-              // trajectory, every current pay period flagged and no weekly cap.
+              // operating-plan mark, every current pay period flagged and no weekly cap.
               if (unavail) {
                 if (item('planning.operatingPlan') !== 'unavailable') invalid++;
                 if (owns('planning.horizonEnd')) invalid++;
-                if (!ownKeys.every(key => key.indexOf('planning.') !== 0 || key === 'planning.operatingPlan' || key.indexOf('planning.trajectory.') === 0)) invalid++;
+                if (!ownKeys.every(key => key.indexOf('planning.') !== 0 || key === 'planning.operatingPlan')) invalid++;
                 if (!curGroups.every(gr => item('period.' + gr.seg + '.operatingPlanUnavailable') === true)) invalid++;
                 // K5: unavailable implies an explicit null cap; an absent key does not satisfy it.
                 if (!owns('plan.weeklyCap') || item('plan.weeklyCap') !== null) invalid++;

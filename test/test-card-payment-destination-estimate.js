@@ -265,8 +265,6 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
   const p = packetOf([purchase, cashLeg(105)]);
   const est = o => o && o.cardCoverageEstimate && o.cardCoverageEstimate.basis === 'card-payment-destination-unconfirmed'
     && o.cardCoverageEstimate.toConfirmCount === 1;
-  check(p.planning.trajectory.status === 'unavailable' && est(p.planning.trajectory),
-    'the monthly trajectory (walked at the cap) is withheld, with the estimate disclosure');
   check(p.forecast.horizon.minBalance === null && p.forecast.horizon.minDate === null, 'the projected low point is withheld');
   check(p.forecast.facilityCrossings.status === 'unavailable' && est(p.forecast.facilityCrossings), 'facility crossings are withheld');
   check(p.forecast.trust === 'estimated' && est(p.forecast), 'the forecast block is estimated, basis and To-confirm count named');

@@ -61,7 +61,9 @@ const {
 } = require('./lib/engine-source');
 const SOURCE = readForecastPageProbe();
 const compile = (sources, name) => compileForecastPageProbe(sources, module, name);
-const CENTS = "      - stackCents(mortgage) - creditCents - stackCents(item);";
+const CENTS = '    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);';
+const BILL_CENTS = '    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;';
+const SURPLUS_TRUST = "      trust: view.balanceAfterDeductionsTrust || 'calculated',";
 const MORTGAGE_IDS = "      mortgageIds: new Set(obligations.filter(o => o.debtId === 'mortgage' || o.id === 'mortgage').map(o => String(o.id))),";
 const CARD_OF = "        && isStackCreditLine(o.debtId)).map(o => [String(o.id), String(o.debtId)])),";
 const OTHER = '    const otherCents = totalCents - mortgageCents - minimumsCents;';
@@ -73,14 +75,15 @@ const copies = {
   without: compile(replaceOnce(SOURCE, 'publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts)', 'recommend(plan, asOf, opts)', 'pass off'), 'without'),
   subtractsHeld: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(';', ' - stackCents((view.heldOutflowsToConfirm && view.heldOutflowsToConfirm.total) || 0);'), 'subtracts held'), 'subtracts-held'),
   noItem: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(' - stackCents(item);', ';'), 'no item'), 'no-item'),
-  noCredit: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(' - creditCents', ''), 'no credit'), 'no-credit'),
-  noMortgageTerm: compile(replaceOnce(SOURCE, CENTS, CENTS.replace('      - stackCents(mortgage)', '     '), 'no mortgage term'), 'no-mortgage-term'),
+  noCredit: compile(replaceOnce(SOURCE, BILL_CENTS, BILL_CENTS.replace(' + creditCents', ''), 'no credit'), 'no-credit'),
+  noMortgageTerm: compile(replaceOnce(SOURCE, BILL_CENTS, BILL_CENTS.replace(' + stackCents(mortgage)', ''), 'no mortgage term'), 'no-mortgage-term'),
   mortgageInOther: compile(replaceOnce(SOURCE, MORTGAGE_IDS, '      mortgageIds: new Set(),', 'mortgage in other'), 'mortgage-in-other'),
   minimumsInOther: compile(replaceOnce(SOURCE, CARD_OF, CARD_OF.replace('isStackCreditLine(o.debtId)', 'false'), 'minimums in other'), 'minimums-in-other'),
   helocInOther: compile(replaceOnce(SOURCE, HELOC_LINE, '    const line = context.cardOf.get(id);', 'heloc in other'), 'heloc-in-other'),
   otherIsTotal: compile(replaceOnce(SOURCE, OTHER, '    const otherCents = totalCents;', 'other is total'), 'other-is-total'),
-  ignoresWithheld: compile(replaceOnce(SOURCE, '    if (!known) {\n      return { amount: null,', '    if (false) {\n      return { amount: null,', 'ignores withheld'), 'ignores-withheld'),
-  fixedTrust: compile(replaceOnce(SOURCE, "      trust: view.balanceAfterDeductionsTrust || 'calculated',", "      trust: 'calculated',", 'fixed trust'), 'fixed-trust'),
+  ignoresWithheld: compile(replaceOnce(SOURCE, '    if (!known) {\n      return historical ?', '    if (false) {\n      return historical ?', 'ignores withheld'), 'ignores-withheld'),
+  fixedTrust: compile(replaceOnce(SOURCE, SURPLUS_TRUST, SURPLUS_TRUST.replace("view.balanceAfterDeductionsTrust || 'calculated'", "'calculated'"), 'fixed trust'), 'fixed-trust'),
+  ignoresHistory: compile(replaceOnce(SOURCE, '!historicalStackSurplusKnown(view, billCents)', 'false', 'ignores historical qualification'), 'ignores-history'),
   projectedFromRole: compile(replaceOnce(SOURCE, "    const projected = view.evidenceState === 'projected';", "    const projected = view.timelineRole === 'future';", 'projected role'), 'projected-role'),
 };
 
@@ -307,7 +310,8 @@ function audit(F) {
   const r = { periods: 0, known: 0, withheld: 0, identity: 0, identityFail: 0, nullRule: 0, trustFail: 0, projectedFail: 0, heldOrBeyond: 0,
     split: 0, splitFail: 0, splitNullRule: 0, withMortgage: 0, withMinimums: 0, termsFail: 0 };
   for (const args of corpus) {
-    for (const v of F.recommend(...args(F)).payPeriodViews || []) {
+    const rec = F.recommend(...args(F));
+    for (const v of rec.payPeriodViews || []) {
       r.periods++;
       const s = surplusOf(v), b = billsOf(v);
       if (!b || (b.other === null) === finite(v.periodBillLoad)) r.splitNullRule++;
@@ -319,9 +323,21 @@ function audit(F) {
         if (sum !== cents(v.periodBillLoad) || b.trust !== (v.periodBillLoadTrust || 'calculated')
           || b.cardMinimums.some(c => !(c.amount > 0) || typeof c.debtId !== 'string')) r.splitFail++;
       }
-      const termsKnown = !unreceivedOverdueStackPayroll(v)
+      // #1980: an unmatched card purchase holds every non-lookback view, so no surplus is published beside it.
+      const termsKnown = !unreceivedOverdueStackPayroll(v) && (rec.cardCoverageUnavailable !== true || v.role === 'lookback')
         && finite(v.incomeTotal) && finite(v.periodBillLoad) && finite(v.budgetHold) && finite(v.balanceAfterDeductions);
-      if (!s || (s.amount === null) === termsKnown) r.nullRule++;
+      const progress = v.budgetProgress;
+      const needsCloseEvidence = v.timelineRole === 'past' && !v.capturedClose;
+      const coveredClose = progress?.source === 'Forecast.budgetPeriodProgress'
+        && progress.start === v.start && progress.end === v.end
+        && [
+          [progress.income.actual, v.incomeTotal],
+          [progress.bills.actual, v.periodBillLoad],
+          [progress.household.actual, v.budgetHold],
+        ].every(([actual, total]) => actual.completeness === 'complete' && finite(actual.amount)
+          && ['calculated', 'estimated'].includes(actual.trust) && cents(actual.amount) === cents(total));
+      const publishable = termsKnown && (!needsCloseEvidence || coveredClose);
+      if (!s || (s.amount === null) === publishable) r.nullRule++;
       if (s && s.projected !== (v.evidenceState === 'projected')) r.projectedFail++;
       if (!s || s.amount === null) { r.withheld++; continue; }
       r.known++;
@@ -351,7 +367,8 @@ ok(shippedAudit.splitNullRule === 0, 'the split is null exactly when the load is
 ok(shippedAudit.periods > 100 && shippedAudit.known > 100 && shippedAudit.identityFail === 0 && shippedAudit.heldOrBeyond > 0,
   `surplus = BAD + other held outflows + beyond on all ${shippedAudit.known} published periods`, JSON.stringify(shippedAudit));
 ok(shippedAudit.termsFail === 0, 'the surplus\'s bills, mortgage and credit terms are the published split', String(shippedAudit.termsFail));
-ok(shippedAudit.nullRule === 0, 'surplus is null exactly when Stack income, bills, the hold or BAD is withheld', String(shippedAudit.nullRule));
+ok(shippedAudit.nullRule === 0, 'surplus requires its Stack terms and, for an uncaptured past period, matching complete actuals',
+  String(shippedAudit.nullRule));
 ok(shippedAudit.trustFail === 0 && shippedAudit.projectedFail === 0, 'its trust is BAD\'s and projected follows the period\'s evidence state',
   JSON.stringify({ trust: shippedAudit.trustFail, projected: shippedAudit.projectedFail }));
 
@@ -387,6 +404,15 @@ ok(billsOf(hand(copies.helocInOther, { heloc: true })).other === 50 && billsOf(h
 ok(billsOf(hand(copies.otherIsTotal, { bills: true })).other === null, 'an other part that double-counts fails the sum and is withheld, never published');
 ok(surplusOf(hand(copies.ignoresWithheld, {}, { incomeOverrides: { payroll: 'not a number' } })).amount !== null,
   'ignoring a withheld term is caught (a figure is published without income)');
+{
+  const unsupported = H.baseWorld();
+  const { data } = H.dataOf(unsupported);
+  const results = [copies.shipped, copies.ignoresHistory].map(F =>
+    F.recommend(data.plan, data.meta.asOf, F.budgetRecommendInputs(data, {})).payPeriodViews
+      .find(view => view.timelineRole === 'past' && finite(view.incomeTotal)));
+  ok(results[0]?.stackSummary.surplus.amount === null && finite(results[1]?.stackSummary.surplus.amount),
+    'ignoring historical qualification publishes an unproved closing surplus');
+}
 {
   const a = audit(copies.fixedTrust);
   ok(a.trustFail > 0, 'a fixed calculated trust is caught where BAD is estimated or unavailable', String(a.trustFail));

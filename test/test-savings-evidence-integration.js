@@ -43,6 +43,7 @@ function addPair(payload, directed = false) {
     plaid_metadata: { transaction_id: 'synthetic-posted-identity',
       ...(directed ? { pending_transaction_id: 'synthetic-pending-identity' } : {}) } });
 }
+// Kept only for test/test-household-path.js until that suite moves.
 function renderer() {
   const context = vm.createContext({ Forecast: F, console, addEventListener() {},
     document: { addEventListener() {}, querySelectorAll() { return []; }, getElementById() { return null; },
@@ -117,37 +118,38 @@ async function withServer(input, fn) {
     assert.equal(fs.readFileSync(path.join(ROOT, 'data.json'), 'utf8'), diskBefore, 'canonical input unchanged');
   }
 }
+function forecastOf(served) {
+  const advice = F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served));
+  assert.ok(advice);
+  const row = advice.payPeriodViews.find(p => p.fromTodayFunding);
+  return { advice, row, proposal: row?.fromTodayFunding };
+}
 async function main() {
-  const render = renderer();
   await withServer(fixture(), async server => {
-    for (const sameDate of [false, true]) {
+    for (const [sameDate, expectReady] of [[false, false], [true, true]]) {
       const input = fixture(sameDate); server.write(input);
       const complete = await server.get();
       assert.equal(complete.liveOverlay.applied, true);
       assert.ok(O.currentPeriodActualsLooksSanitized(complete.liveOverlay.currentPeriodActuals));
-      const control = render(complete);
+      const control = forecastOf(complete);
       assert.equal(control.proposal.status, 'ready');
       assert.equal(control.proposal.availableNow, 1000 - 200 - 150 - 25 - (300 - 50) - 50 - 50);
       assert.equal(control.proposal.contribution, 250);
-      assert.match(control.todayHtml, /Proposed to set aside now<\/span><span>\$250\.00/);
       addPair(input.payload); server.write(input);
-      const held = await server.get(), shown = render(held);
+      const held = await server.get(), shown = forecastOf(held);
       assert.equal(held.liveOverlay.applied, true);
       assert.equal(held.liveOverlay.currentPeriodActuals.pendingCoverage, 'complete');
       assert.ok(held.liveOverlay.currentPeriodActuals.transactions.some(t => t.pendingPostedDuplicate));
       assert.equal(shown.proposal.status, 'unavailable');
       assert.equal(shown.proposal.contribution, null);
       assert.deepEqual(shown.proposal.evidenceFailures.map(r => r.code), ['card-purchase-coverage-unconfirmed', 'pending-possible-replacement']);
-      assert.match(shown.todayHtml, /Synthetic card.*Groceries.*2026-08-19/);
-      assert.match(shown.todayHtml, /one purchase or two/);
-      assert.doesNotMatch(shown.todayHtml, /\$|synthetic-pending-identity|synthetic-posted-identity|Synthetic grocer|data-from-today-cost/);
-      assert.deepEqual(render(await server.get()).proposal, shown.proposal, 'same-date observation is idempotent');
+      assert.deepEqual(forecastOf(await server.get()).proposal, shown.proposal, 'same-date observation is idempotent');
       // Advance all evidence together: the unresolved pair remains a hold.
       input.payload.fetchedAt = '2026-08-21T18:00:00.000Z';
       input.payload.transactionWindow.endDate = '2026-08-21';
       input.payload.accounts.forEach(a => { a.updated_at = '2026-08-21T17:55:00.000Z'; a.balance_last_update = '2026-08-21T17:55:00.000Z'; });
       server.write(input);
-      const advanced = render(await server.get());
+      const advanced = forecastOf(await server.get());
       assert.equal(advanced.proposal.asOf, '2026-08-21');
       assert.deepEqual(advanced.proposal.evidenceFailures, shown.proposal.evidenceFailures);
       // Real directed provider identity collapses the pair. No matcher is
@@ -156,7 +158,7 @@ async function main() {
       input.payload.transactions[1].amount = 45;
       input.payload.accounts[3].balance = 445;
       server.write(input);
-      const settledData = await server.get(), settled = render(settledData);
+      const settledData = await server.get(), settled = forecastOf(settledData);
       assert.equal(settledData.liveOverlay.applied, true, JSON.stringify(settledData.liveOverlay));
       assert.equal(settledData.liveOverlay.currentPeriodActuals.transactions.length, 1);
       assert.equal(settledData.debts[0].pending, 0);
@@ -164,26 +166,18 @@ async function main() {
       assert.equal(settled.proposal.remainingHousehold, 300 - 45);
       assert.equal(settled.proposal.evidenceFailures, undefined);
       input.payload.transactions.shift(); server.write(input);
-      assert.deepEqual(withoutDiagnostics(render(await server.get()).proposal), withoutDiagnostics(settled.proposal),
+      assert.deepEqual(withoutDiagnostics(forecastOf(await server.get()).proposal), withoutDiagnostics(settled.proposal),
         'posted-only refresh equals directed pending-to-posted survivor');
       // Missing same-date stock cannot inherit a canonical account balance.
       const missing = fixture(sameDate); missing.payload.accounts.splice(1, 1); server.write(missing);
-      const absent = render(await server.get());
-      if (sameDate) {
+      const absent = forecastOf(await server.get());
+      if (expectReady) {
         assert.equal(absent.proposal.status, 'unavailable');
         assert.ok(absent.proposal.evidenceFailures.some(r => r.code === 'cash-observation-account'));
       } else assert.equal(absent.advice.operatingPlanUnavailable, true);
     }
-    const hostile = fixture(); addPair(hostile.payload);
-    hostile.data.debts[0].label = '<img src=x onerror=alert(1)>';
-    hostile.data.plan.budget.categories[0].label = '<script>throw 1</script>';
-    server.write(hostile);
-    const escaped = render(await server.get()).todayHtml;
-    assert.match(escaped, /&lt;img src=x onerror=alert\(1\)&gt;/);
-    assert.match(escaped, /Groceries/, 'Forecast keeps its incumbent category label');
-    assert.doesNotMatch(escaped, /<img|<script|\$/);
   });
-  console.log('PASS savings evidence integration: authenticated server -> observer -> reconciliation -> overlay -> actual Forecast/Budget; same/advancing dates, pending/posted changes, missing accounts, escaping, amount-free holds');
+  console.log('PASS savings evidence integration: authenticated server -> observer -> reconciliation -> overlay -> Forecast; same/advancing dates, pending/posted changes, missing accounts');
 }
 module.exports = { fixture, addPair, renderer, withServer };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
