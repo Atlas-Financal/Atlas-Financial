@@ -7420,6 +7420,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && present.every(id => id != null && expected.includes(id))
       && children.every(child => child.accountRole && child.accountRole !== 'unmapped');
   };
+  // A parent-only response can already represent a group. When members are
+  // returned as rows, carry the existing membership check to Budget so an
+  // incomplete group can be identified without sending raw provider IDs.
+  const parentsWithChildRows = new Set(txs.filter(row => row?.parentId != null).map(row => String(row.parentId)));
+  for (const parent of txs) {
+    if (parent?.isGroup !== true || parent.id == null) continue;
+    const id = String(parent.id);
+    if (parentsWithChildRows.has(id) && groupChildIds.has(id) && !completeGroupParent(parent)) {
+      parent.groupMembersIncomplete = true;
+    }
+  }
   const splitUnreconciled = txs.some(parent => {
     if (!parent || parent.isGroup !== true || !COVERAGE_ACCOUNT_ROLES.has(parent.accountRole)) return false;
     const children = txs.filter(child => child && child !== parent && child.parentId != null

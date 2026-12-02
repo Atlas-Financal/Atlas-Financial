@@ -118,6 +118,15 @@
     const cardCoverage = useActuals && packet
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const reconById = new Map();
+    const groupsToConfirmByRow = new Map();
+    const recordBudgetGroupToConfirm = (parent, cls) => {
+      const category = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : cls.atlasRow || cls.categoryId;
+      for (const rowId of [category, cls.alsoListedIn]) {
+        if (!rowId) continue;
+        if (!groupsToConfirmByRow.has(rowId)) groupsToConfirmByRow.set(rowId, new Map());
+        groupsToConfirmByRow.get(rowId).set(parent.id, { date: parent.date });
+      }
+    };
     const confirmationRecon = [];
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
     // id, the purchases that row shows in its Spent while the household counts them once, in another row.
@@ -136,7 +145,7 @@
     const lookbackUnproven = useActuals && lookback && !!packet && !actualsReady;
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       for (const { tx, cls, amount: amt } of householdBudgetSupportingRows(plan, packet, windowStart, through,
-        Object.assign({}, opts, { categoryRefunds: true }))) {
+        Object.assign({}, opts, { categoryRefunds: true, recordBudgetGroupToConfirm: role === 'active' ? recordBudgetGroupToConfirm : null }))) {
         const catId = cls.atlasRow || cls.categoryId;
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
           const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
@@ -352,7 +361,7 @@
         pendingRecon,
       });
     }
-    if (shoppingRecon.length || alsoById.has(SHOPPING_ROW_ID)) {
+    if (shoppingRecon.length || alsoById.has(SHOPPING_ROW_ID) || groupsToConfirmByRow.has(SHOPPING_ROW_ID)) {
       const also = alsoById.get(SHOPPING_ROW_ID) || [];
       const withheld = withheldCategories.has(SHOPPING_ROW_ID);
       const spent = actualsReady && !withheld ? spentFromRecon(shoppingRecon) : null;
@@ -408,7 +417,8 @@
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
-    } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null) {
+    } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null
+      || groupsToConfirmByRow.has(OTHER_SPENDING_ID)) {
       const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
         && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true);
@@ -439,6 +449,10 @@
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
+    }
+    for (const item of items) {
+      const groups = groupsToConfirmByRow.get(item.id);
+      if (groups) item.groupsToConfirm = Array.from(groups.values());
     }
     // Retired future-only policy, before the new dated target. The current
     // owner target already entered its same reconciliation row once above.
