@@ -66,7 +66,7 @@ async function provePaydayTransferSurplus() {
   assert.match(cents.chip, /data-stack-chip-amount>\+\$0\.49<\/span>/);
   const current = await view(small.data, date(14));
   assert.equal(current.surplus.amount, 1833.03);
-  assert.match(current.html, /data-source="stackSummary\.surplus\.amount">\+\$1,833<\/span>/);
+  assert.match(current.html, /data-source="stackSummary\.surplus\.amount">\+\$1,833\.03<\/span>/);
   assert.match(current.chip, /data-stack-chip-amount>\+\$1,833<\/span>/);
   const early = await view(pending.data);
   assert.notEqual(early.surplus.basis, 'posted-payday-transfer');

@@ -9,10 +9,11 @@ const sources = {
   surplus: 'stackSummary.surplus.amount',
 };
 
-function dollars(amount, signed = false) {
-  const whole = Math.round(Math.abs(amount));
-  const sign = whole && amount < 0 ? '−' : whole && signed ? '+' : '';
-  return sign + '$' + whole.toLocaleString('en-CA');
+function dollars(amount, signed = false, exact = false) {
+  const shown = exact ? Math.abs(amount) : Math.round(Math.abs(amount));
+  const sign = shown && amount < 0 ? '−' : shown && signed ? '+' : '';
+  const digits = Number.isInteger(shown) ? 0 : 2;
+  return sign + '$' + shown.toLocaleString('en-CA', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 // Each expected occurrence is a bill from the invented input together with its
@@ -43,7 +44,7 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
     } else {
       assert.equal(published, expected, `${row} published to the cent`);
       assert.doesNotMatch(cell[2], /data-unpublished/, `${row} available`);
-      assert.equal(cell[3], dollars(expected, row === 'surplus'), `${row} displayed amount`);
+      assert.equal(cell[3], dollars(expected, row === 'surplus', true), `${row} displayed amount`);
     }
   }
 

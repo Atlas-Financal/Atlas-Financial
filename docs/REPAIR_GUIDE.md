@@ -67,13 +67,16 @@ current period works":
 > current rules. Forecast stays the only calculator. Keep rule 17, the
 > verified/estimated tags, history and every existing check. Add no new labels
 > or explanatory words to Atlas pages. No money movement, no production
-> writes, no setting changes, no weakened tests, and never merge your own
-> work. Tell me the passing checks, what I should check privately, and the
+> writes, no setting changes, no weakened tests, and never merge a pull
+> request you reviewed (you may merge your own work only when a different model
+> reviewed that exact head with no blockers and every other Merge gate check
+> passes, OD-083). Tell me the passing checks, what I should check privately,
+> and the
 > rollback point. Keep all household information out of GitHub.
 
 ## 4. Review and merge with your lineup
 
-Three different models, every time:
+A different model reviews, every time (a merger may share the builder's model, and a builder may merge its own work, OD-082, OD-083):
 
 1. **Builder** — the model you started above.
 2. **Reviewer** — a different model reads the pull request at its exact
@@ -81,10 +84,13 @@ Three different models, every time:
    (Muse Code or Meta Muse) is the usual pick. Ask it: "Review Atlas pull
    request #[number] at head [the long code shown on the pull request] under
    CLAUDE.md's review contract."
-3. **Merger** — neither the builder's model nor the reviewer's. Muse cannot
+3. **Merger** — not the reviewer, and not the reviewer's model; it may be
+   the builder's model or the builder itself (OD-082, OD-083) once the
+   different-model review of the exact head found no blockers. Muse cannot
    merge a pull request it reviewed. Atlas never merges. A Grok coding model
-   can be the merger when it neither built nor reviewed (the lead assigned
-   one on #1686). You may always merge yourself.
+   can be the merger when it did not review (the lead assigned
+   one on #1686). You, the owner, may always merge. For any other session, nobody merges a
+   pull request they reviewed.
 
 Grok Bot, the ledger app, is never a reviewer or a merger. Grok Build and
 other Grok coding models are separate from it and may build like any other
@@ -92,9 +98,10 @@ model.
 
 Before anyone merges, the pull request needs:
 
-- all five required checks green on its latest version (`standard`,
+- all six required checks green on its latest version (`standard`,
   `refresh-isolation`, `Merge card mechanical fields`,
-  `Exactly one primary risk label`, `Incumbent privacy guard`);
+  `Exactly one primary risk label`, `Incumbent privacy guard`,
+  `Ledger simulator gate`);
 - the reviewer's `NO BLOCKERS FOUND` on that same version;
 - if the card says `figures-moved`: your own private look at which figures
   moved ([`docs/PRIVATE_FIGURES_REVIEW.md`](PRIVATE_FIGURES_REVIEW.md)),
@@ -133,7 +140,9 @@ Render deploys automatically a few minutes after a merge.
   version back within minutes. It is temporary: the next merge deploys again.
 - **Lasting:** on GitHub, open the merged pull request and press **Revert**.
   That makes a new pull request that undoes it. It goes through the same
-  three-model review and merge.
+  rule as any repair (section 4): a builder may merge only after a different
+  exact model cleared that exact head and every other gate passes; nobody
+  merges a pull request they reviewed.
 - Tell the builder what you saw, in plain words, with no figures.
 
 ## Quick summary
@@ -141,5 +150,7 @@ Render deploys automatically a few minutes after a merge.
 Look at Budget, press Refresh, and match what you see to one of the five
 problems. Ask Grok Bot first, since many problems are ledger problems and
 need no code. If code is needed, paste the message above into a fresh
-session, then have a different model review it and a third merge it; check
-the live page afterwards, and roll back in Render if it got worse.
+session, then have a different model review it. A builder may merge only
+after that review cleared the exact head and every other gate passed; nobody
+merges what they reviewed. Check the live page afterwards, and roll back in
+Render if it got worse.

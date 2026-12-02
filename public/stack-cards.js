@@ -99,9 +99,9 @@
     return o;
   }
 
-  // The rows Forecast placed in one part of the bills split (stackBillPart), in published order.
-  function partRows(view, part) {
-    return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) { return r && r.stackBillPart === part; });
+  // The Bills card's published rows, in Forecast order.
+  function stackBillRows(view) {
+    return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) { return r && r.stackBillPart === 'other'; });
   }
 
   function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar) {
@@ -143,8 +143,7 @@
     return !!h && isNum(h.amount) && isNum(r.stackBillAmount) && Math.round(h.amount * 100) === Math.round(r.stackBillAmount * 100)
       && sb.isEstimated(h.trust, estView);
   }
-  function stateRow(label, r, target) {
-    var amountText = money(r.stackBillAmount);
+  function billPaymentMark(r) {
     var evidence = r.stackBillPaymentEvidence;
     // Forecast's one paid rule (stackBillPaidEvidence): a posted payment of exactly the plan, or one Grok Bot verified
     // with a "bill verified" note (counted at its own amount). The same rows stackSummary.bills.paid sums.
@@ -152,6 +151,14 @@
     // A tied payment that is still pending counts in Bills paid (estimated) but is not yet paid: the row reads pending,
     // never Paid, and the check gives way to a pending mark until the payment posts.
     var pending = exact && evidence === 'pending-tied';
+    return pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;
+  }
+
+  function stateRow(label, r, target) {
+    var amountText = money(r.stackBillAmount);
+    var evidence = r.stackBillPaymentEvidence;
+    var mark = billPaymentMark(r);
+    var pending = mark === 'pending', exact = mark === 'paid';
     // A pending or unmatched payment counts the plan; a differing posted payment may count above it (the Bills total
     // rule), so it is named from what it is, never "Planned".
     var name = amountText == null ? null : pending ? 'Bill ' + amountText + ', payment pending' : exact ? 'Paid ' + amountText
@@ -170,7 +177,7 @@
 
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
-    var rows = partRows(view, 'other');
+    var rows = stackBillRows(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
@@ -342,6 +349,9 @@
     }
   }
 
-  if (root.StackBlocks && typeof root.StackBlocks.register === 'function') root.StackBlocks.register('cards', render);
-  if (typeof module !== 'undefined' && module.exports) module.exports = { render: render, buildCardsHTML: buildCardsHTML };
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { render, buildCardsHTML, stackBillRows, billPaymentMark };
+  } else if (root.StackBlocks && typeof root.StackBlocks.register === 'function') {
+    root.StackBlocks.register('cards', render);
+  }
 })(typeof window !== 'undefined' ? window : globalThis);
