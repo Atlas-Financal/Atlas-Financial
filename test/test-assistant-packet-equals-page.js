@@ -28,8 +28,7 @@
  * ruling: both stay until then). plan.js is loaded because it is the classic
  * page and holds planSettlementOutcome, the settlement gate the shell calls
  * (it moves out of plan.js at C1 S5, and this load line changes with it).
- * Whether the packet's printed surplus equals the waterfall's "Surplus after
- * deductions" is a separate, queued proof (Q1 in that file), not this one.
+ * The printed Stack surplus is compared with the packet in test-packet-pay-period-total-terms.js.
  */
 const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
 const fs = require('fs');
