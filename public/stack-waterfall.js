@@ -56,6 +56,12 @@
     savingsItem: 'stackSummary.surplus.terms.savingsItemSpending',
     surplus: 'stackSummary.surplus.amount',
   });
+  // A period with no closing surplus formula publishes its supported Credit and Savings deductions apart (#1704).
+  const DEDUCTION_SOURCES = Object.freeze({
+    credit: 'stackSummary.surplus.deductions.credit',
+    savingsItem: 'stackSummary.surplus.deductions.savingsItemSpending',
+  });
+  const lineSource = (view, key) => view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
   // B5: the published trust of each row's figure, for the shell's one trust treatment (StackBlocks.estClass).
   const TRUST_SOURCES = Object.freeze({
     dale: 'stackSummary.income.dale.trust',
@@ -98,12 +104,15 @@
   };
 
   // The Credit line's trust is its breakdown's where Forecast publishes one (the targets), else the bills split's.
-  const trustSource = (view, key) => key === 'credit' && view.stackSummary && view.stackSummary.creditBreakdown
-    ? 'stackSummary.creditBreakdown.trust' : TRUST_SOURCES[key];
+  function trustSource(view, key) {
+    if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
+    if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
+    return TRUST_SOURCES[key];
+  }
   // One amount cell: the published value, or nothing (F8).
   function amountCell(view, key, { sign = false } = {}) {
     // A fixed internal path from the table above (the keys are literals in this file; a key not in it prints no source).
-    const source = LINE_SOURCES[key];
+    const source = lineSource(view, key);
     const value = readPath(view, source);
     return isAmount(value)
       ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(sign ? signed(value) : money(value))}</span>`
@@ -239,7 +248,7 @@
     if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
     const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust');
     // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
-    const deduction = isAmount(readPath(view, LINE_SOURCES.credit)) ? '' : DASH;
+    const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
     return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
   }
 
@@ -254,43 +263,51 @@
   }
 
   function html(ctx, state) {
-    const view = selectedView(ctx);
-    if (!view) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
-    const surplus = view.stackSummary && view.stackSummary.surplus;
+    const selected = selectedView(ctx);
+    if (!selected) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
+    const surplus = selected.stackSummary && selected.stackSummary.surplus;
     const amount = surplus && isAmount(surplus.amount) ? surplus.amount : null;
+    // A last recorded snapshot is the period's one figure. Today's rebuild never sits beside it: every row reads a dash, so
+    // nothing printed for that period adds up to something else (CLAUDE.md: a contradiction between two figures is a stop).
+    const snapshot = amount !== null && surplus.basis === 'last-recorded-snapshot';
+    const view = snapshot ? { start: selected.start, stackSummary: { surplus: { ...surplus, deductions: undefined } } } : selected;
+    const cell = (key, opts) => amountCell(view, key, opts) + (snapshot ? DASH : '');
     // A label chosen by the published sign; no figure is derived from it.
     const deficit = amount !== null && amount < 0;
     const word = deficit ? 'Deficit after deductions' : 'Surplus after deductions';
     const open = state.creditOpen === true;
-    const cards = creditRows(ctx, view);
+    const cards = snapshot ? '' : creditRows(ctx, view);
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
       <button type="button" class="wf-toggle" data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
-        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${creditFigure(view)}</button>
+        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${snapshot ? amountCell(view, 'credit') + DASH : creditFigure(view)}</button>
       <ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
     const sheetKey = mortgageSheetKey(view);
     const mortgage = sheetKey
       ? `<li class="wf-line wf-tap" data-row="mortgage"><button type="button" class="wf-toggle" data-stack-sheet="${escape(sheetKey)}">
-        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('mortgage')}Mortgage</span>${amountCell(view, 'mortgage')}</button></li>`
-      : line('−', 'Mortgage', amountCell(view, 'mortgage'), '', 'mortgage');
+        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('mortgage')}Mortgage</span>${cell('mortgage')}</button></li>`
+      : line('−', 'Mortgage', cell('mortgage'), '', 'mortgage');
     // A withheld surplus shows its name and a dash, no sentence (owner, 2026-11-20: no explanatory text on the page).
     const dash = amount === null ? DASH : '';
+    // A last recorded snapshot says when it was recorded (Dale 2026-12-01); it is never presented as a close.
+    const asOf = amount !== null && surplus.basis === 'last-recorded-snapshot' && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+      ? `<span class="wf-asof" data-source="stackSummary.surplus.asOf">As of ${escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z')))}</span>` : '';
     // Surplus subtracts linked savings-item spending, so the rows show it: its own line, the published term as is, only when
     // Forecast published it and it is not zero. A zero or absent term adds nothing, so the markup is exactly what it was.
-    const itemTerm = readPath(view, LINE_SOURCES.savingsItem);
+    const itemTerm = readPath(view, lineSource(view, 'savingsItem'));
     const savingsItem = isAmount(itemTerm) && itemTerm !== 0
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
     return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start || '')}"${surplus && surplus.projected ? ' data-projected="true"' : ''}>
   <ul class="wf-math">
-    ${line('', 'Dale’s income', amountCell(view, 'dale'), '', 'dale')}
-    ${line('+', 'Amanda’s income', amountCell(view, 'amanda'), '', 'amanda')}
-    ${line('+', 'Other income', amountCell(view, 'other'), '', 'other')}
-    ${line('=', 'Total income', amountCell(view, 'total'), 'tot', 'total')}
-    ${line('−', 'Bills', amountCell(view, 'bills'), '', 'bills')}
-    ${line('−', 'Budget', amountCell(view, 'budget'), '', 'budget')}
+    ${line('', 'Dale’s income', cell('dale'), '', 'dale')}
+    ${line('+', 'Amanda’s income', cell('amanda'), '', 'amanda')}
+    ${line('+', 'Other income', cell('other'), '', 'other')}
+    ${line('=', 'Total income', cell('total'), 'tot', 'total')}
+    ${line('−', 'Bills', cell('bills'), '', 'bills')}
+    ${line('−', 'Budget', cell('budget'), '', 'budget')}
     ${mortgage}
     ${credit}${savingsItem}
   </ul>
-  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { sign: true })}${dash}</div>
+  <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { sign: true })}${dash}${asOf}</div>
 </section>`;
   }
 

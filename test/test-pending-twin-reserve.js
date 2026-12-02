@@ -173,7 +173,7 @@ try {
     assert.deepEqual(packet.forecast.currentPeriodAction.todayActions ?? [], []);
 
     // The page prints nothing new.
-    const page = { URLSearchParams, location: { search: '?view=classic' },
+    const page = { URLSearchParams,
       document: { addEventListener() {}, getElementById() { return null; } } };
     page.window = page;
     vm.createContext(page);

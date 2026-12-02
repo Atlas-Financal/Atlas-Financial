@@ -22,6 +22,7 @@ const path = require('node:path');
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const fx = require('./fixtures/stack-card-week');
+const { historicalStackSurplusExpected } = require('./forecast-authorized-additions');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 
 let checks = 0;
@@ -173,8 +174,9 @@ const active = r => r.payPeriodViews.find(p => p.role === 'active') || r.payPeri
   const past = r.payPeriodViews.filter(p => p.role === 'lookback' || p.evidenceState === 'historical');
   const pastOld = old.payPeriodViews.filter(p => p.role === 'lookback' || p.evidenceState === 'historical');
   ok(past.length > 0 && past.length === pastOld.length && past.every((v, i) => JSON.stringify([v.balanceAfterDeductions, v.predictedEndingBalanceTerms,
-    v.stackSummary.surplus]) === JSON.stringify([pastOld[i].balanceAfterDeductions, pastOld[i].predictedEndingBalanceTerms, pastOld[i].stackSummary.surplus])),
-  'a past view\'s Balance After Deductions, terms and Surplus are byte-equal to main', `${past.length} past views`);
+    v.stackSummary.surplus]) === JSON.stringify([pastOld[i].balanceAfterDeductions, pastOld[i].predictedEndingBalanceTerms,
+    historicalStackSurplusExpected(v, pastOld[i].stackSummary.surplus)])),
+  'past BAD and its terms stay byte-equal, and Stack surplus follows exact historical evidence', `${past.length} past views`);
 }
 {
   // A manual-card payment of 60 against the 25 minimum (35 beyond, its own term): target 25, deduction 25, so the card

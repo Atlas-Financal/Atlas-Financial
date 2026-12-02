@@ -525,6 +525,36 @@
     return { basis, rows, stillToPayBack, total: totalCents / 100, trust };
   }
   const STACK_SURPLUS_UNAVAILABLE = 'Surplus after deductions is unavailable: a term it sums (income, a bills part or the Household budget) is withheld for this period.';
+  // A completed period with no saved close publishes a closing surplus only when its own dates' actuals are complete and
+  // reconcile to the terms in cents; a scheduled amount or an unobserved zero cannot close it (#1704).
+  function historicalStackSurplusKnown(view, billCents) {
+    const progress = view.budgetProgress;
+    if (progress?.source !== 'Forecast.budgetPeriodProgress' || progress.start !== view.start || progress.end !== view.end) return false;
+    return [
+      [progress.income?.actual, stackCents(view.incomeTotal)],
+      [progress.bills?.actual, billCents],
+      [progress.household?.actual, stackCents(view.budgetHold)],
+    ].every(([actual, cents]) => actual?.completeness === 'complete'
+      && (actual.trust === 'calculated' || actual.trust === 'estimated')
+      && isStackFigure(actual.amount) && stackCents(actual.amount) === cents);
+  }
+  // A completed period with no saved close: its latest recorded baseline snapshot (Dale 2026-12-01, OD-045). A baseline
+  // record of that exact period whose Balance After Deductions is a figure tagged calculated, estimated or untagged; the
+  // latest by capture time wins. Shown dated and no stronger than estimated; never today's rebuild. Kept beside the view
+  // (never saved into the archive).
+  const periodRecordedSnapshotByPeriod = new WeakMap();
+  function recordPeriodSnapshot(view, records, baselineKinds) {
+    let snapshot = null;
+    for (const record of records) {
+      const pub = record.content.publication, amount = pub.balanceAfterDeductions, kept = pub.balanceAfterDeductionsTrust;
+      if (baselineKinds.includes(record.content.kind) && typeof amount === 'number' && Number.isFinite(amount)
+        && (kept == null || kept === 'calculated' || kept === 'estimated')
+        && (!snapshot || String(record.capturedAt) > snapshot.capturedAt)) {
+        snapshot = { amount, trust: 'estimated', capturedAt: record.capturedAt, asOf: financialDate(record.capturedAt) };
+      }
+    }
+    if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
+  }
   const STACK_SURPLUS_CARD_HOLD = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
@@ -536,16 +566,31 @@
       && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
       && isStackFigure(view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
       && !!terms && view.operatingPlanUnavailable !== true;
+    const historical = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose;
+    const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;
+    // A completed period's latest recorded snapshot: dated, at most estimated, no formula (Dale 2026-12-01, OD-045).
+    const recorded = extra => ({ amount: snapshot ? snapshot.amount : null, terms: null,
+      trust: snapshot ? snapshot.trust : 'unavailable', projected,
+      ...(snapshot ? { basis: 'last-recorded-snapshot', asOf: snapshot.asOf, capturedAt: snapshot.capturedAt }
+        : { reason: STACK_SURPLUS_UNAVAILABLE }), ...extra });
     if (!known) {
-      return { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
+      return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
     }
     // Credit uses the same deduction as Balance After Deductions when the
     // period uses card targets (desk ruling (E)). Other periods use minimums.
     const own = periodCardCreditByPeriod.get(view);
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
-    const cents = stackCents(view.incomeTotal) - stackCents(other) - stackCents(view.budgetHold)
-      - stackCents(mortgage) - creditCents - stackCents(item);
+    const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
+    if (historical && !historicalStackSurplusKnown(view, billCents)) {
+      // Unsupported rebuild: never today's plan as history (#1704), never blank when something was recorded. The
+      // separately supported deductions stay published for the waterfall's Credit and Savings lines.
+      return recorded({ deductions: {
+        credit: creditCents / 100,
+        ...(item > 0 ? { savingsItemSpending: roundCent(item), savingsItemSpendingTrust: view.balanceAfterDeductionsTrust || 'calculated' } : {}),
+      } });
+    }
+    const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
       amount: (cents - stackCents(unexplained)) / 100,
       terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
@@ -802,6 +847,6 @@
 
   return {
     billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
-    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });
