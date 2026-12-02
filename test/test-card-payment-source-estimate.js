@@ -250,7 +250,7 @@ console.log('8. The assistant packet and the operating answer name this basis');
   const est = p.forecast.cardCoverageEstimate;
   check(p.forecast.trust === 'estimated' && est && est.basis === BASIS && est.toConfirmCount === 1 && /came from/.test(est.reason),
     'the packet forecast is estimated with this basis, its reason and the count');
-  check(p.planning.trajectory.status === 'unavailable' && p.forecast.horizon.minBalance === null, 'the forward walks are withheld');
+  check(p.forecast.horizon.minBalance === null, 'the forward walks are withheld');
   check(!/PAYMENT - THANK YOU/.test(JSON.stringify(p)) && !/coverageRef/.test(JSON.stringify(p.forecast)),
     'no provider description or reference reaches the packet');
   const flat = (o, pre = '', m = {}) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {

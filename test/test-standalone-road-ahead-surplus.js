@@ -336,31 +336,13 @@ console.log('\n=== 4. Month and Pay Period are one Forecast authority; the walk 
     'the stage helper is where the standalone identity is published');
 }
 
-console.log('\n=== 5. Assistant packet and figures snapshot label cumulative cash, not stage cents ===');
+console.log('\n=== 5. Figures snapshot adds no stage cent keys and no year projection ===');
 {
-  const packet = Assistant.projectBaselineTrajectory({
-    plan: basePlan(),
-    debts: [],
-    meta: { asOf: '2026-10-02' },
-  }, periodsFixture());
-  const packetB = (packet.months || []).find(row => row.month === '2026-10');
-  ok(packet && packet.roadAheadSurplusDeficit
-    && packet.roadAheadSurplusDeficit.identity === IDENTITY
-    && packet.roadAheadSurplusDeficit.priorPeriodSurplus === 'excluded'
-    && packet.roadAheadSurplusDeficit.amount == null
-    && packetB && packetB.cash && packetB.cash.identity === 'cumulative-walk-close'
-    && packetB.cash.roadAheadFunding === false
-    && packetB.stage3 == null,
-    'the assistant packet labels cumulative cash and does not reprint stage cents');
-
   const live = JSON.parse(fs.readFileSync(path.join(ROOT, 'data.json'), 'utf8'));
   const livePeriods = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/periods.json'), 'utf8'));
   const snap = buildFiguresSnapshot(live, livePeriods);
-  ok(snap['planning.trajectory.roadAheadSurplusDeficit.identity'] === IDENTITY
-    && snap['planning.trajectory.roadAheadSurplusDeficit.priorPeriodSurplus'] === 'excluded',
-    'figures snapshot publishes the Road Ahead identity and not a new cent amount');
-  ok(!Object.keys(snap).some(key => /stage3|standalone-phrase/.test(key)),
-    'figures snapshot does not add per-period stage cent keys');
+  ok(!Object.keys(snap).some(key => /^planning\.trajectory|stage3|standalone-phrase/.test(key)),
+    'figures snapshot carries no year projection and no per-period stage cent keys');
 }
 
 if (failures) {

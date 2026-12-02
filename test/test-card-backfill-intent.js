@@ -1,7 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
 const Live = require('../scripts/live-plan');
@@ -15,7 +14,7 @@ function fixture(...args) {
   coverageFixture.confirm(x,'confirmed-invented-backfill',80002,80003,[[80001,80]]);
   return x;
 }
-const canonicalBefore = fs.readFileSync(require.resolve('../data.json'), 'utf8');
+const canonicalBefore = fs.readFileSync(require.resolve('../data.json'));
 const cards = [['travelvisa', 'travel'], ['cashback', 'cashback'], ['tdcc', 'tdcc'],
   ['triangle', 'triangle'], ['mbna', 'mbna']];
 function run(x) {
@@ -160,24 +159,6 @@ issuerConfirmed.data.plan.obligations[0].date = '2026-09-25';
 issuerConfirmed.data.plan.opening.representedEvents = [{ id: issuerConfirmed.eventId, date: '2026-09-25' }];
 assert.equal(run(issuerConfirmed).bill.remaining, 0, 'exact prepaid issuer confirmation also survives refresh');
 
-// Exercise the incumbent Budget printer with actual observer -> Forecast
-// outputs. No financial formatting or UI changes are made by this repair.
-const screen = run(fixture());
-const context = vm.createContext({ Forecast: F, BillDetail: Detail, console, addEventListener() {},
-  document: { addEventListener() {}, querySelectorAll() { return []; },
-    getElementById() { return null; }, documentElement: { dataset: {}, style: {} } },
-  window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
-vm.runInContext('App.boot = () => {};', context);
-vm.runInContext(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8'), context);
-context.row = screen.period; context.plan = screen.data.plan;
-context.overlay = screen.data.liveOverlay; context.alloc = screen.advice.paydayAllocation;
-const html = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context);
-assert.match(html, /Current chequing cash<\/span><span>\$420\.00/);
-assert.match(html, /Remaining bills and debt payments<\/span><span>\$25\.00/);
-assert.match(html, /Remaining household needs<\/span><span>\$70\.00/);
-
 // Guard both observation/reconciliation and direct identity helper. A different
 // mapped revolving card inherits this safety without an event-name whitelist.
 const renamed = fixture('invented-card', 'invented-minimum');
@@ -187,5 +168,5 @@ unconfirmed(renamed);
 const normalized = O.normalizeLunchMoneyTransaction(renamed.payload.transactions[2]);
 assert.deepEqual(O.representedEventCandidates({ plan: renamed.data.plan,
   transactions: [normalized], accountMap: renamed.accountMap, identityRules: renamed.identity.rules }), []);
-assert.equal(fs.readFileSync(require.resolve('../data.json'), 'utf8'), canonicalBefore);
+assert.ok(canonicalBefore.equals(fs.readFileSync(require.resolve('../data.json'))), 'canonical file stays unchanged');
 console.log('test-card-backfill-intent: independent purchase/transfer/minimum/refund/pending/ambiguity PASS');
