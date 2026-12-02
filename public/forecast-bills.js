@@ -873,7 +873,7 @@
 
   return {
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
-    calendarOccurrenceRepresented, coveredCardMinimum, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
+    calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
     qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
   };

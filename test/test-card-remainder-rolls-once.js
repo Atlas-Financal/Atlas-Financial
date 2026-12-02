@@ -84,6 +84,11 @@ console.log('2. Paid this period: the carry is paid first, and cash counts it on
   const rows = carriedRows(part);
   ok(rows.length === 1 && cents(rows[0].planned) === 500 && cents(rows[0].actual) === 200 && cents(rows[0].remaining) === 300,
     'a 2.00 payment: 5.00 planned, 2.00 paid, 3.00 still due', J(rows.map(r => [r.planned, r.actual, r.remaining])));
+  for (const [state, expected] of [[partial, 5], [part, 3], [cleared, 0]]) {
+    const actions = state.advice.currentPeriodAction.bills.filter(row => row.id.includes('#carried@'));
+    ok(actions.length === 1 && actions[0].remaining === expected,
+      'current-period action publishes the carried minimum once with remaining ' + expected, J(actions));
+  }
   // Paying a bill during the period never puts its cash back (ARCHITECTURE.md, Balance After Deductions): the
   // period's bill load stays the 5.00 carry, and Balance After Deductions (1,000 income − 5.00 − 150 hold = 845.00)
   // and the next period's opening are the same unpaid, part paid and paid.
