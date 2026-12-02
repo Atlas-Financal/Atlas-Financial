@@ -6,17 +6,13 @@
  * planning-hub cash (canonical chequing-a / BILLS ACCOUNT). BILLS cash
  * is the same hub row. Proven household-internal movements may describe a
  * BILLS-location effect without becoming leftover income, leftover
- * spending, or a BILLS cash walk. Forecast owns the packet; the page
- * helper reprints it as a diagnostic.
+ * spending, or a BILLS cash walk. Forecast owns the packet.
  *
  * Independent reconstruction does not call the producing helper (L-002).
  * Synthetic amounts only (L-006).
  *
  * `node test/test-leftover-bills-cash-explanation.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const { sourceText } = require('./test-source-text');
 
@@ -27,28 +23,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(planSrc, /^function operatingCashExplanationHtml\([\s\S]*?\n\}$/m, 'operatingCashExplanationHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ operatingCashExplanationHtml, money2 });`,
-    { Forecast: F }
-  );
-}
-
 const PAYDAY = '2026-09-11';
 const BILLS_TO_SAVINGS = 80;
 const BILLS_TO_WEEKLY = 25;
@@ -278,8 +252,6 @@ function forbiddenGapKeys(obj) {
     && k !== 'leftoverIdentity');
 }
 
-const composer = loadComposer();
-const planSrc = read('public/plan.js');
 const { readForecastSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 
@@ -473,12 +445,11 @@ console.log('=== C. Non-BILLS and unproven movements get no BILLS-location meani
     'unpaired BILLS TFR and grocery spend receive no BILLS-location meaning');
 }
 
-console.log('=== D. Page reprints Forecast BILLS identities and does not subtract ===');
+console.log('=== D. Forecast retains separate BILLS cash and leftover identities ===');
 {
   const plan = paydayPlan();
   const advice = recommend(plan, billsToWeekly);
   const expl = advice.defaultView.operatingCashExplanation;
-  const html = composer.operatingCashExplanationHtml(expl);
   const independentLeft = independentLeftover(plan, period(advice.defaultView, 'this-pay-period'));
   const independentCash = independentOperatingCash(plan);
   const independentBills = independentBillsCash(plan);
@@ -489,28 +460,6 @@ console.log('=== D. Page reprints Forecast BILLS identities and does not subtrac
       && near(expl.billsCash, independentBills)
       && !near(expl.operatingCash, independentCash),
     'leftover (income-led Dale+Amanda minus hold) differs from hub cash 700; Current Balance and BILLS cash are the same hub row');
-  ok(html && /data-operating-cash-explanation/.test(html)
-      && /data-same-contract="false"/.test(html)
-      && /data-leftover-same-as-bills-cash="false"/.test(html)
-      && html.includes(`data-leftover="${expl.leftover}"`)
-      && html.includes(`data-operating-cash="${expl.operatingCash}"`)
-      && html.includes(`data-bills-cash="${expl.billsCash}"`)
-      && html.includes(composer.money2(independentLeft))
-      && html.includes(composer.money2(independentBills))
-      && html.includes(expl.leftoverNote)
-      && html.includes(expl.operatingCashNote)
-      && html.includes(expl.billsCashNote)
-      && /data-bills-location-effect="leaves-bills"/.test(html)
-      && html.includes(expl.movements[0].billsLocationEffectNote)
-      && html.includes(expl.movements[0].operatingCashEffectNote),
-    'page reprints leftover and hub/BILLS cash; helper may print the same hub money2 twice');
-  const htmlFn = grab(planSrc, /^function operatingCashExplanationHtml\([\s\S]*?\n\}$/m,
-    'operatingCashExplanationHtml');
-  ok(!/explanation\.leftover\s*-/.test(htmlFn)
-      && !/explanation\.operatingCash\s*-/.test(htmlFn)
-      && !/explanation\.billsCash\s*-/.test(htmlFn)
-      && !/TFR-/.test(htmlFn) && !/householdInternalMovements/.test(htmlFn),
-    'page helper does not subtract leftover from BILLS or pair transfers');
   ok(/billsCashIdentity: 'posted-bills-account'/.test(forecastSrc)
       && /leftoverIdentity: 'balance-after-deductions'/.test(forecastSrc)
       && /'posted-planning-hub'/.test(forecastSrc)
@@ -553,11 +502,9 @@ console.log('=== E. C5: an owner-estimated BILLS row is never described as poste
   row.confidence = 'estimated';
   const independentBills = independentBillsCash(plan);
   const expl = recommend(plan, []).defaultView.operatingCashExplanation;
-  const html = composer.operatingCashExplanationHtml(expl);
   ok(expl && near(expl.billsCash, independentBills)
-      && /Not provider-confirmed/.test(expl.billsCashNote) && !/^Posted/.test(expl.billsCashNote)
-      && html.includes(expl.billsCashNote) && !html.includes('Posted cash currently in BILLS ACCOUNT'),
-    'estimated BILLS row: amount unchanged, note and page say estimate, never posted cash');
+      && /Not provider-confirmed/.test(expl.billsCashNote) && !/^Posted/.test(expl.billsCashNote),
+    'estimated BILLS row: amount unchanged, Forecast note says estimate, never posted cash');
   const control = paydayPlan();
   const controlExpl = recommend(control, []).defaultView.operatingCashExplanation;
   ok(controlExpl && /^Posted cash currently in BILLS ACCOUNT/.test(controlExpl.billsCashNote),
