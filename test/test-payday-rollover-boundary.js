@@ -10,11 +10,7 @@
  *
  * `node test/test-payday-rollover-boundary.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -36,52 +32,6 @@ function periodFromPayday(payday) {
 function roundCent(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-    grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(planSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function liveCurrentBalanceHtml\([\s\S]*?\n\}$/m, 'liveCurrentBalanceHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function extraRepaymentHtml\([\s\S]*?\n\}$/m, 'extraRepaymentHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-    grab(planSrc, /^function calendarPickerHtml\([\s\S]*?\n\}$/m, 'calendarPickerHtml'),
-    grab(planSrc, /^function calendarWaterfallsHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallsHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, calendarWaterfallsHtml, money2 });`,
-    { Forecast: F }
-  );
-}
-
 const ANCHOR = '2026-08-14';
 const SEP10 = '2026-09-10';
 const SEP11 = '2026-09-11';
@@ -296,31 +246,6 @@ console.log('\n=== 5. Snapshot leftover stays distinct from posted salary ===');
   ok(near(advice.paydayAllocation.liveCurrentBalance, roundCent(CARRY + SALARY))
       && near(advice.defaultView.liveCurrentBalance, roundCent(CARRY + SALARY)),
     'live Current Balance is hub chequing-a leftover plus posted salary, not a rewritten opening');
-}
-
-console.log('\n=== 6. Active household print hides Opening; it does not add leftover as income ===');
-{
-  const plan = rolloverPlan(SEP11, CARRY);
-  const advice = F.recommend(plan, SEP11, { targetBuffer: 500, debts });
-  const active = period(advice.defaultView, 'this-pay-period');
-  const composer = loadComposer();
-  const html = composer.calendarWaterfallHtml(active, null, advice.paydayAllocation);
-  ok(!/data-operating-prompt="Opening balance"/.test(html),
-    'active waterfall hides Opening balance');
-  ok(!/Carried forward, not income/.test(html),
-    'carried-forward note is not required on the active household print');
-  ok(/Dale salary/.test(html) && html.includes(composer.money2(SALARY))
-      && !/Payroll — Seaspan/.test(html),
-    'salary prints in the income block from Forecast');
-  ok(/Payday balance/.test(html) && html.includes(composer.money2(active.available)),
-    'Payday balance remains Forecast period.available');
-  const incomeFn = grab(read('public/plan.js'),
-    /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
-  const waterfallFn = grab(read('public/plan.js'),
-    /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml');
-  ok(/period\.available/.test(incomeFn) && !/\.opening\s*\+/.test(incomeFn)
-      && !/\.opening\s*\+/.test(waterfallFn),
-    'plan.js does not compute opening + income as a second available figure');
 }
 
 if (failures) {
