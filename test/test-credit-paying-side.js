@@ -119,6 +119,42 @@ test('a ledger-named paying transfer pays its own card before the issuer posts a
   checkPayment(await render(THIRD, [issuer]), 0, 'estimated', 'no-confirmed-paying-side-payments');
 });
 
+test('card-side entries do not claim an included payment is excluded', async () => {
+  async function verify() {
+    const paired = await render(THIRD, [payment(EXACT), issuer]);
+    checkPayment(paired, 43, 'calculated');
+    const sheet = paired.sheet(issuer.atlasAccountId);
+    assert.match(sheet, /Card-side receipt/);
+    assert.doesNotMatch(sheet, /Excluded from Paid back/,
+      'the receipt for a counted payment must not claim that payment is excluded');
+
+    const issuerOnly = await render(THIRD, [issuer]);
+    checkPayment(issuerOnly, 0, 'estimated', 'no-confirmed-paying-side-payments');
+    assert.match(issuerOnly.sheet(issuer.atlasAccountId), /Card-side receipt/);
+    assert.doesNotMatch(issuerOnly.sheet(issuer.atlasAccountId), /Excluded from Paid back/,
+      'a card-side receipt alone cannot establish the paying-side result');
+  }
+
+  await verify();
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const file = path.join(__dirname, '..', 'public', 'stack-credit.js');
+  const original = fs.readFileSync(file, 'utf8');
+  const from = '${paymentLabel}</small>';
+  assert.equal(original.split(from).length, 2, 'the display mutation has one target');
+  const mutant = original.replace(from, '${paymentLabel} · Excluded from Paid back</small>');
+  const read = fs.readFileSync;
+  fs.readFileSync = function (target, ...rest) {
+    return path.resolve(String(target)) === file ? mutant : read.call(this, target, ...rest);
+  };
+  try {
+    await assert.rejects(verify(), /must not claim that payment is excluded/,
+      'restoring the old subtitle must fail the Stack-page assertion');
+  } finally {
+    fs.readFileSync = read;
+  }
+});
+
 test('the by-amount note can cover a minimum but retains estimated trust', async () => {
   const page = await render(FIRST, [payment(EXACT + ' (by amount)')]);
   checkPayment(page, 43, 'estimated', 'card-payment-by-amount');

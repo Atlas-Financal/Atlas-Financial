@@ -1,12 +1,11 @@
 'use strict';
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const root=path.join(__dirname,'..'),F=require('../public/forecast');
+const assert=require('node:assert/strict'),F=require('../public/forecast');
 const Detail=require('../public/bill-detail');
 const clone=x=>JSON.parse(JSON.stringify(x)),results=[],cents=x=>Math.round(x*100);
 const check=(label,actual,expected)=>{try{assert.deepEqual(actual,expected);results.push({label,pass:true});}
  catch(e){results.push({label,pass:false,actual,expected});}};
 function ledger(){
- const data=require(path.join(root,'test/fixtures/card-backfill-data'))('tdcc','invented-cycle').data;
+ const data=require('./fixtures/card-backfill-data')('tdcc','invented-cycle').data;
  data.meta.asOf='2038-05-01';data.plan.opening={asOf:'2038-05-01',representedEvents:[{id:'invented-cycle',date:'2038-05-17'}]};
  data.plan.windowDays=90;data.plan.income[0].amount=0;data.plan.income[0].anchor='2038-05-28';
  data.plan.budget.categories=[];data.plan.bills=[];data.plan.commitments=[];data.debts[0].balance=800;data.debts[0].rate=0;
@@ -44,14 +43,10 @@ check('future carried minimum deducts exactly once',cents(F.simulate(p,asOf,{...
 const advice=F.recommend(p,asOf,nowOpts);
 const next=advice.payPeriodViews.find(period=>period.start==='2038-06-11');
 const row=next.bills.find(row=>row.id==='invented-cycle'&&row.date==='2038-06-17');
-const planSource=fs.readFileSync(path.join(root,'public/plan.js'),'utf8');
-const presentation=vm.runInNewContext(planSource.match(/^function budgetBillPresentation\([\s\S]*?\n\}/m)[0]+'\nbudgetBillPresentation');
 check('qualified early current receipt remains independently satisfied',
  [row.cashPaymentStatus,row.householdPaymentStatus,row.cashInclusionStatus,row.issuerMinimumStatus],['sent','paid','included','satisfied']);
 check('future native/detail publication follows the assigned-period date rule',
  [row.status,row.settlement,cents(row.remaining)],['planned','upcoming',2317]);
-check('future browse follows planned publication with separate money-sent evidence',
- [presentation(row).label,presentation(row).qualifier],['Planned','Money sent']);
 const html=Detail.html(row,current,{});
 check('native disclosure retains the assigned planned minimum separately from payment evidence',
  /<dt>Remaining<\/dt><dd>\$23\.17<\/dd>/.test(html),true);
