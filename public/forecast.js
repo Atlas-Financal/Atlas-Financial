@@ -12336,16 +12336,7 @@
     const calendarWithoutRow = id => !!id && CALENDAR_PERIOD_BUDGET_IDS.indexOf(id) >= 0
       && !visibleCategories.has(id);
     const result = [];
-    const groupPosting = budgetGroupPosting(packet);
-    const addSupportingRow = (tx, cls, amount) => {
-      const group = groupPosting.byRow.get(tx);
-      if (group?.toConfirm) opts?.recordBudgetGroupToConfirm?.(group.parent, cls);
-      // The Bills stock projection also uses this reader for independent
-      // pending cash encumbrance. Those rows are excluded from Budget Spent.
-      const pendingCash = opts?.includePendingGroupCash === true && tx.pending === true
-        && tx.accountRole === 'household-cash' && amount > 0;
-      if (!groupPosting.unposted.has(tx) || pendingCash) result.push({ tx, cls, amount });
-    };
+    const { unposted: unpostedGroupRows, add: addSupportingRow } = budgetSupportingRowSink(packet, opts, result);
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
         || skipSplitParent(tx, packet)) continue;
@@ -12356,7 +12347,7 @@
       // posted refund of one named category joins that category's rows
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
-          && (transactionPendingState(tx) === 'posted' || groupPosting.unposted.has(tx))) {
+          && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
         const refundCat = linkedCategoryRefund(tx, cls, plan, classifyOpts);
         if (refundCat && visibleCategories.has(refundCat)) {
           addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount);
@@ -13664,7 +13655,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetGroupPosting, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
 

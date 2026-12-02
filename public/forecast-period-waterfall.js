@@ -58,6 +58,8 @@
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
+  // Backing checks for pending card purchases that no longer enter Budget Spent.
+  const budgetGroupFundingChecks = new WeakMap();
   function calendarHouseholdBudget(plan, asOf, start, end, role, opts) {
     opts = opts || {};
     const lookback = role === 'lookback';
@@ -119,12 +121,17 @@
       ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     const reconById = new Map();
     const groupsToConfirmByRow = new Map();
-    const recordBudgetGroupToConfirm = (parent, cls) => {
+    const pendingGroupCardsByRow = new Map();
+    const recordBudgetGroupToConfirm = (parent, cls, tx, unposted) => {
       const category = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : cls.atlasRow || cls.categoryId;
       for (const rowId of [category, cls.alsoListedIn]) {
         if (!rowId) continue;
         if (!groupsToConfirmByRow.has(rowId)) groupsToConfirmByRow.set(rowId, new Map());
         groupsToConfirmByRow.get(rowId).set(parent.id, { date: parent.date });
+      }
+      if (category && unposted && tx.pending === true && tx.amount > 0 && isRevolvingCardAccount(tx)) {
+        if (!pendingGroupCardsByRow.has(category)) pendingGroupCardsByRow.set(category, []);
+        pendingGroupCardsByRow.get(category).push({ id: tx.id, date: tx.date });
       }
     };
     const confirmationRecon = [];
@@ -453,6 +460,8 @@
     for (const item of items) {
       const groups = groupsToConfirmByRow.get(item.id);
       if (groups) item.groupsToConfirm = Array.from(groups.values());
+      const pendingCards = pendingGroupCardsByRow.get(item.id);
+      if (pendingCards) budgetGroupFundingChecks.set(item, pendingCards);
     }
     // Retired future-only policy, before the new dated target. The current
     // owner target already entered its same reconciliation row once above.
@@ -2153,6 +2162,7 @@
         if (!finite(row.hold) || !finite(row.spent)) issues.push(failure('budget-category-amount-unavailable',
           'The household allowance or observed spending is unavailable for this category.', { categoryLabel: safeLabel(row.label) }));
         for (const pending of row.pendingRecon || []) issues.push(...pendingSpendFailures(pending, row.label));
+        for (const pending of budgetGroupFundingChecks.get(row) || []) issues.push(...pendingSpendFailures(pending, row.label));
       }
       if ((!strict || p.start < asOf)
           && Math.abs(roundCent(items.reduce((sum, row) => sum + row.hold, 0)) - p.budgetHold) > 0.01) {

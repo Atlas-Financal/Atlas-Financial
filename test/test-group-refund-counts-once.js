@@ -31,14 +31,15 @@ const { loadStackPage } = require('./lib/budget-page-harness');
 let checks = 0;
 const eq = (actual, expected, why) => { assert.deepEqual(actual, expected, why); checks++; };
 
-async function run(parentAmount, kids, { includeChildren, includeParent = true, omitChildId = null }) {
+async function run(parentAmount, kids, { includeChildren, includeParent = true, omitChildId = null, legacySplit = false }) {
   const w = H.baseWorld('2026-10-14');
   w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   H.productionOpening(w);
-  const row = (id, amount, pending) => ({ ...H.lm({ id, date: '2026-10-11', amount, pending, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }), group_parent_id: 7001 });
+  const row = (id, amount, pending) => ({ ...H.lm({ id, date: '2026-10-11', amount, pending, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }),
+    [legacySplit ? 'parent_id' : 'group_parent_id']: 7001 });
   const childRows = kids.map(([id, amt, pending]) => row(id, amt, pending));
   const parent = { ...H.lm({ id: 7001, date: '2026-10-11', amount: parentAmount, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }),
-    is_group_parent: true, plaid_account_id: null, manual_account_id: null,
+    ...(legacySplit ? { has_children: true } : { is_group_parent: true, plaid_account_id: null, manual_account_id: null }),
     children: childRows.map(k => ({ id: k.id, plaid_account_id: childRows[0].plaid_account_id, manual_account_id: null, group_parent_id: 7001 })) };
   const payload = H.rawPayload(w);
   if (includeParent) payload.transactions.push(parent);
@@ -129,6 +130,10 @@ async function plainRun(rows) {
 
   const ungroupedPending = await plainRun([{ ...plain(7008, 40), is_pending: true, status: 'pending' }]);
   eq(ungroupedPending.spent, 40, 'ungrouped pending purchases still use the existing Budget rule');
+
+  const legacy = await run(15, [[7002, 40, true], [7003, -25]], { includeChildren: true, legacySplit: true });
+  eq(legacy.spent, 15, 'a legacy split keeps its existing pending spend');
+  eq(legacy.groupsToConfirm, 0, 'a legacy split carries no explicit-ledger group status');
 
   // Batch 10: use the proven posted children while a pending child contributes no amount.
   const pendingPurchase = await run(15, [[7002, 40, true], [7003, -25]], { includeChildren: true });

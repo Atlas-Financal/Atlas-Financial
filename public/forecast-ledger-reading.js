@@ -1049,7 +1049,7 @@
     const lacksPosting = row => row.pending === true
       || (Object.hasOwn(row, 'savingsPostingEvidence') && row.savingsPostingEvidence !== 'posted');
     for (const parent of rows) {
-      if (parent?.isGroup !== true || parent.id == null) continue;
+      if (parent?.isLedgerGroup !== true || parent.isGroup !== true || parent.id == null) continue;
       const group = { parent, hasChildRows: false, toConfirm: parent.groupMembersIncomplete === true };
       groups.set(String(parent.id), group);
       byRow.set(parent, group);
@@ -1073,6 +1073,20 @@
       }
     }
     return { byRow, unposted };
+  }
+
+  function budgetSupportingRowSink(packet, opts, rows) {
+    const { byRow, unposted } = budgetGroupPosting(packet);
+    function addSupportingRow(tx, cls, amount) {
+      const group = byRow.get(tx);
+      if (group?.toConfirm) opts?.recordBudgetGroupToConfirm?.(group.parent, cls, tx, unposted.has(tx));
+      // The Bills stock projection also reads independent pending cash
+      // encumbrance. Those rows stay out of Budget Spent.
+      const pendingCash = opts?.includePendingGroupCash === true && tx.pending === true
+        && tx.accountRole === 'household-cash' && amount > 0;
+      if (!unposted.has(tx) || pendingCash) rows.push({ tx, cls, amount });
+    }
+    return { unposted, add: addSupportingRow };
   }
 
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
@@ -1462,6 +1476,6 @@
 
   return {
     heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetGroupPosting, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   };
 });

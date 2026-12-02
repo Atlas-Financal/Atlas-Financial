@@ -567,6 +567,9 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     plaidPendingTransactionId: plaidPendingTransactionIdFromRaw(raw),
     isGroup: raw.is_group === true || raw.is_group_parent === true
       || raw.has_children === true,
+    // isGroup also covers the older split-parent shape. These explicit
+    // Lunch Money group fields qualify Budget's group-posting rule.
+    ...(raw.is_group === true || raw.is_group_parent === true ? { isLedgerGroup: true } : {}),
     // v1 parent_id, or v2 group_parent_id (spec 2.11.2) for a row grouped
     // into a group parent.
     parentId: raw.parent_id != null ? String(raw.parent_id)
@@ -7203,6 +7206,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // The ledger's own tag or note naming one person (#1760); the raw tags and notes never leave this reader.
       ...(explicitOwner === 'dale' || explicitOwner === 'amanda' ? { ownerTag: explicitOwner } : {}),
       isGroup: tx.isGroup === true,
+      ...(tx.isLedgerGroup === true ? { isLedgerGroup: true } : {}),
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,
