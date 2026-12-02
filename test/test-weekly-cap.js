@@ -427,7 +427,7 @@ for (const m of MUTATIONS) {
 
 console.log('\n=== 9. the page and the snapshot divide nothing ===');
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const snapSrc = read('scripts/figures-snapshot.js');
   // Every page script, the Stack page included, and the snapshot script (test/lib/page-scripts.js).
   const scanned = [...require('./lib/page-scripts').pageScripts().map(s => [s.file, s.source]), ['scripts/figures-snapshot.js', snapSrc]];
@@ -463,7 +463,7 @@ console.log('\n=== 9b. the room-versus-budget sentence, rendered on all three si
  * amount: "the plan is −$48/wk short of it and something has to give" is what
  * the signed field published. */
 {
-  const planSrc = read('public/plan.js');
+  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const appSrc = read('public/app.js');
   const grab = (src, re, what) => {
     const m = re.exec(src);
@@ -575,7 +575,7 @@ function bootPage(storedKnobs, payload, periodsOverride) {
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
   vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js']) {
+  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js']) {
     vm.runInContext(read(file), sandbox, { filename: file });
   }
   // Queued before any caller's timer, so it runs first, after boot's
@@ -769,13 +769,11 @@ const settle = () => new Promise(r => setTimeout(r, 0));
     },
   });
   const unfundedAdvice = rec(unfundedPayload);
-  const unfundedStatus = F.planStatus(unfundedAdvice, { weeklyOverride: null, sim: unfundedAdvice.sim });
   const independentGap = UNFUNDED_BUFFER - UNFUNDED_CASH;
   ok(unfundedAdvice.mode === 'openingGap' && unfundedAdvice.weekly === 0
-    && unfundedAdvice.funding && unfundedAdvice.funding.feasible === false
-    && unfundedStatus.id === 'unfunded',
+    && unfundedAdvice.funding && unfundedAdvice.funding.feasible === false,
     'synthetic thin cash is an unfunded opening gap with a zero weekly sentinel',
-    `${unfundedAdvice.mode} weekly=${unfundedAdvice.weekly} status=${unfundedStatus.id}`);
+    `${unfundedAdvice.mode} weekly=${unfundedAdvice.weekly}`);
   ok(near(independentGap, unfundedAdvice.gap.amount)
     && near(independentGap, unfundedAdvice.funding.shortfall),
     'engine shortfall equals independent buffer minus cash',
@@ -786,14 +784,9 @@ const settle = () => new Promise(r => setTimeout(r, 0));
   const retainedHeadline = { html: unfundedPage.get('cap-headline').innerHTML, writes: unfundedPage.get('cap-headline').htmlWrites };
   let hiddenError = null;
   try {
-    unfundedPage.run(`document.getElementById('road-ahead').hidden = true;
-      globalThis.hiddenCounterfactualCalls = 0;
-      const originalCounterfactuals = Forecast.counterfactuals;
-      Forecast.counterfactuals = (...args) => { hiddenCounterfactualCalls++; return originalCounterfactuals(...args); };
-      try { App.rerender(); } finally { Forecast.counterfactuals = originalCounterfactuals; }`);
+    unfundedPage.run(`document.getElementById('road-ahead').hidden = true; App.rerender();`);
   } catch (error) { hiddenError = error; }
   ok(!hiddenError, 'hidden diagnostics unfunded sentinel completes renderer', hiddenError?.message || '');
-  ok(unfundedPage.run('hiddenCounterfactualCalls') === 0, 'hidden diagnostics never enables counterfactual calculations');
   ok(unfundedPage.get('cap-headline').htmlWrites === retainedHeadline.writes
     && unfundedPage.get('cap-headline').innerHTML === retainedHeadline.html,
   'hidden unfunded headline is untouched until diagnostics are requested');

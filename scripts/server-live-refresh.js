@@ -121,17 +121,20 @@ if (!isMainThread) {
         onObservation: value => { check = value; },
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
-      let cardActivity = null, savingsDisplay = null;
+      let cardActivity = null, savingsDisplay = null, transferPeriods = [];
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
         if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
           const forecast = require('../public/forecast');
           let advice;
-          if (data.liveOverlay.currentPeriodActuals?.savingsLinks) {
+          if (data.liveOverlay.currentPeriodActuals?.savingsLinks || process.env.ATLAS_PERIOD_HISTORY_CAPTURE === 'on') {
             try {
               advice = StageTiming.sync('forecastMs', () => forecast.recommend(data.plan, forecast.budgetAsOf(data),
                 forecast.budgetRecommendInputs(data)));
-              savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
+              transferPeriods = advice.payPeriodViews.filter(view => !view.capturedClose
+                && view.stackSummary?.surplus?.basis === 'posted-payday-transfer')
+                .map(view => ({ start: view.start, amount: view.stackSummary.surplus.amount }));
+              if (data.liveOverlay.currentPeriodActuals?.savingsLinks) savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
             } catch (_) { /* A display projection cannot refuse current source evidence. */ }
           }
           try {
@@ -141,7 +144,7 @@ if (!isMainThread) {
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay };
+      return { data, cardActivity, savingsDisplay, transferPeriods };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -751,7 +754,7 @@ if (!isMainThread) {
             replayHeld = false;
             // Fire-and-forget period-history capture of this same qualified
             // evidence; nothing served waits on it or depends on its result.
-            periodCapture.offer({ canonical, evidence: result.check.evidence, env, day: job.day });
+            periodCapture.offer({ canonical, evidence: result.check.evidence, env, day: job.day, transferPeriods: result.transferPeriods });
             // Save the last good picture when this publication made a newer one. Nothing served waits on it.
             retainedPictures.offer(env);
           } else if (typeof result.check?.checkedAt === 'string') {

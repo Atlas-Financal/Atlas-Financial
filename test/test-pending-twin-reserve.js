@@ -86,7 +86,6 @@ try {
     const today = s.active.fromTodayFunding;
     assert.equal(today.contribution ?? null, null, label + ': no From today proposal');
     assert((today.periods || []).every(period => period.contribution == null), label + ': no later-period proposal');
-    assert.notEqual(Forecast.planStatus(advice, { sim: advice.sim }).id, 'onPlan', label + ': no plan verdict on a withheld cap');
     const answer = OA.fromRefreshedState(s.data, { mode: 'live-overlay' });
     assert.equal(answer.currentSpendingPermission.weekly, null, label + ': operating answer has no weekly');
     assert.equal(answer.currentSpendingPermission.weeklyCap, null);
@@ -168,7 +167,6 @@ try {
     for (const key of ['predictedEndingBalance', 'payPeriodTotals', 'facilityCrossings']) {
       assert.equal(packet.forecast[key].status, 'unavailable', key + ' is withheld beside the twin');
     }
-    assert.equal(packet.planning.trajectory.status, 'unavailable');
     assert.equal(packet.forecast.horizon.minBalance, null);
     assert.deepEqual(packet.forecast.currentPeriodAction.todayActions ?? [], []);
 

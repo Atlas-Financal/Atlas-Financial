@@ -98,7 +98,7 @@ function incomeRow(p, id) {
   return ((p && p.income) || []).find(r => r && r.id === id) || null;
 }
 
-const planSrc = read('public/plan.js');
+const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
 const { readForecastSource, readProviderObserveSources } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 const observeSrc = sourceText(readProviderObserveSources());

@@ -166,7 +166,6 @@ const FIELD_CLASSES = Object.freeze([
   ['savings-close-row-needed-trust', 'Trust', 'savings.period.*.close.row.*.neededTrust', 'tag'],
   ['savings-planned-row-needed-trust', 'Trust', 'savings.period.*.planned.row.*.neededTrust', 'tag'],
   ['planning-verdict', 'Planning', 'planning.*.verdict', 'tag'],
-  ['planning-trajectory-cash', 'Planning', 'planning.trajectory.*.cash.amount', 'money'],
 ].map(([id, family, pattern, kind]) => Object.freeze({ id, family, pattern, kind })));
 
 // Public families are fixed labels, never interpolated snapshot keys.
@@ -727,7 +726,7 @@ function captureEvidenceProblems(head, prefixes) {
     if (unavail) {
       if (item('planning.operatingPlan') !== 'unavailable') problems++;
       if (own(head, prefix + 'planning.horizonEnd')) problems++;
-      if (itemKeys.some(k => k.startsWith('planning.') && k !== 'planning.operatingPlan' && !k.startsWith('planning.trajectory.'))) problems++;
+      if (itemKeys.some(k => k.startsWith('planning.') && k !== 'planning.operatingPlan')) problems++;
       if (curGroups.some(g => item('period.' + g.seg + '.operatingPlanUnavailable') !== true)) problems++;
       // K5: unavailable implies an explicit null cap (figures-snapshot.js:252;
       // fc:14903); an absent key does not satisfy it (Atlas 6562644400 §1).
