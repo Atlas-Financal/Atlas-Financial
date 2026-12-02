@@ -116,8 +116,10 @@ async function proveZeroFloorWithCoveredSibling() {
     const head = page.blockHtml('credit').match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1];
     assert.equal(head.includes('stack-credit-x is-good'), quiet);
     const secondRow = view.stackSummary.creditBreakdown.rows.find(row => row.debtId === 'cashback');
-    if (quiet) assert.equal(secondRow, undefined);
-    else assert.equal(secondRow.amount, null);
+    // Its target is a zero only because new charges are unknown (a dash in the stack): the card keeps a dash row either way.
+    assert.ok(second.target.reasons.includes('new-charges-unavailable'));
+    assert.ok(secondRow, 'the card keeps its dropdown row');
+    assert.equal(secondRow.amount, null);
   }
 }
 
