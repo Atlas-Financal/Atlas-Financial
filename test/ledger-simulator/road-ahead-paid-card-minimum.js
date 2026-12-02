@@ -7,6 +7,7 @@ const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 
 const DAY = '2026-09-20';
+const MONTH_END = '2026-09-30';
 const MINIMUM = 25;
 const PURCHASES = 300;
 const PAYMENT = 100;
@@ -14,6 +15,8 @@ const PARTIAL_PAYMENT = 15;
 const CARD_BEFORE_PURCHASES = 400;
 const BILLS_BEFORE = 2000;
 const WEEKLY_CASH = 100;
+const WEEKLY_SPEND = 70;
+const SPENDING_THROUGH_MONTH_END = 11 * 10;
 const PERIODS = { monthly: [] };
 const IDENTITY_FILE = path.resolve(__dirname, '../../docs/connectivity/transaction-identity.json');
 const IDENTITY = { rules: [], billPaymentPayees: [] };
@@ -56,8 +59,12 @@ function readTrajectory(world, rows, postedPayment) {
   });
   const { data } = Live.fromObservation(input);
   const advice = Forecast.recommend(data.plan, DAY, Forecast.budgetRecommendInputs(data, { periods: PERIODS }));
+  const opts = Forecast.budgetTrajectoryInputs(data, advice, {
+    periods: PERIODS, weekly: WEEKLY_SPEND, weeklyOverride: WEEKLY_SPEND,
+  });
   const due = advice.payPeriodViews.find(view => view.role === 'active').bills.find(row => row.id === 'travel');
-  return { due, coverage: advice.cardPurchaseCoverage };
+  const trajectory = Forecast.baselineTrajectory(data.plan, data.debts, DAY, opts);
+  return { due, coverage: advice.cardPurchaseCoverage, trajectory };
 }
 
 function proveCarriedMinimumClose(world) {
@@ -119,11 +126,35 @@ function proveRoadAheadPaidCardMinimum() {
   assert.equal(pending.due.remaining, MINIMUM);
   assert.equal(unproved.due.remaining, MINIMUM);
   assert.equal(pending.coverage.status, 'unavailable', 'the pending payment leaves card coverage on full hold');
+  for (const projection of [pending.trajectory]) {
+    assert.equal(projection.status, 'unavailable', 'a full card hold withholds the monthly trajectory');
+    assert.equal(projection.months?.length || 0, 0);
+  }
+
+  // The cash read already includes the posted debit. Through month-end, the
+  // eleven days of variable spending use 110, and there is no other cash flow.
+  const normalClose = BILLS_BEFORE + WEEKLY_CASH - MINIMUM - SPENDING_THROUGH_MONTH_END;
+  const paidClose = BILLS_BEFORE - PAYMENT + WEEKLY_CASH - SPENDING_THROUGH_MONTH_END;
+  const unprovedClose = BILLS_BEFORE - PAYMENT + WEEKLY_CASH - MINIMUM - SPENDING_THROUGH_MONTH_END;
+  for (const [name, result, expected, cardCredit, remaining] of [
+    ['normal', normal, normalClose, 0, MINIMUM],
+    ['proved posted payment', proved, paidClose, PAYMENT, 0],
+    ['partial posted payment', partial, normalClose, PARTIAL_PAYMENT, MINIMUM - PARTIAL_PAYMENT],
+    ['unproved posted credit', unproved, unprovedClose, PAYMENT, MINIMUM],
+  ]) {
+    assert.equal(result.trajectory.status, 'ready');
+    const month = result.trajectory.months[0];
+    assert.equal(month.cash.asOf, MONTH_END);
+    assert.equal(month.cash.amount, expected, name + ': Forecast cash closes to the hand walk');
+    assert.equal(result.trajectory.payPeriods[0].stage1.obligations.amount, remaining, name + ': period costs use the same remaining obligation');
+    assert.equal(month.debt.debts.find(debt => debt.id === 'travelvisa').balance,
+      CARD_BEFORE_PURCHASES + PURCHASES - cardCredit - remaining, name + ': debt applies only the remaining minimum');
+  }
 }
 
 module.exports = { proveRoadAheadPaidCardMinimum };
 
 if (require.main === module) {
   proveRoadAheadPaidCardMinimum();
-  console.log('PASS #1723 paid card minimum');
+  console.log('PASS #1723 Road Ahead paid card minimum');
 }
