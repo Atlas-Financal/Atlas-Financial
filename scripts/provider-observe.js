@@ -7235,7 +7235,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && Forecast.cardPaymentDestinationConflict({ ...emittedRow, cardPaymentDestination: payeeDestination })) {
       emittedRow.cardPaymentDestination = payeeDestination;
     }
-    // Owner rule (Dale, #2126): a qualifying interest charge on a pay-down-only card counts on that card only, never in the Budget.
+    // Owner rule (#2126): a qualifying interest charge on a pay-down-only card counts on that card only, never in the Budget.
     // The card matcher's own marker decides; it is carried as the existing finance-charge flag so every later reading (the Budget
     // classifier, and the matcher after the description text is dropped) sees the same row as interest.
     if (emittedRow.cardFinanceChargeIdentity !== true
