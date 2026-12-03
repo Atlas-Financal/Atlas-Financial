@@ -11887,6 +11887,10 @@
       if (planCategoryTargetInvalid(cat)) return cat;
       const entry = block.byRow[cat.id];
       const series = lunchMoneyTargetSeries(cat, entry);
+      // A mapped group with no Lunch Money budget ever set (series []) is not
+      // evidence of no budget: the owner sets budgets in Atlas, so the row keeps
+      // its plan target. Only a row with no plan target either is unavailable.
+      if (series?.length === 0 && (cat.plannedWeekly != null || cat.plannedPayday != null || cat.plannedMonthly != null)) return cat;
       if (entry?.reason === 'group-id-missing' || series?.length === 0) {
         changed = true;
         return { ...cat, plannedMonthly: null, plannedWeekly: null, plannedPayday: null,
