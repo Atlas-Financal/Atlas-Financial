@@ -47,7 +47,7 @@ function unavailable(reason, env) {
   return { skip: 'UNRUN: ' + reason };
 }
 
-async function startLocalPg(env = process.env) {
+async function startLocalPg(env = process.env, { tcpAdmin = false } = {}) {
   const bin = env.ATLAS_PERIOD_HISTORY_LOCAL_PG_BIN;
   if (!bin) return unavailable('set ATLAS_PERIOD_HISTORY_LOCAL_PG_BIN to a PostgreSQL bin directory to run against a real server', env);
   for (const tool of ['initdb', 'pg_ctl', 'postgres']) if (!fs.existsSync(path.join(bin, tool))) return unavailable(tool + ' not found', env);
@@ -65,19 +65,28 @@ async function startLocalPg(env = process.env) {
   fs.writeFileSync(path.join(certs, 'ext.cnf'), 'subjectAltName=DNS:' + HOST + '\n');
   ssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'server.crt', '-days', '2', '-extfile', 'ext.cnf');
   fs.chmodSync(path.join(certs, 'server.key'), 0o600);
+  // Some isolated runners permit loopback TCP but cannot bind Unix sockets.
+  // The TCP admin uses the fixture CA and a new disposable cluster password.
+  const adminPassword = tcpAdmin ? require('node:crypto').randomBytes(24).toString('hex') : null;
+  const pwfile = path.join(dir, 'init-password');
+  if (tcpAdmin) fs.writeFileSync(pwfile, adminPassword + '\n', { mode: 0o600 });
   if (runAs) execFileSync('chown', ['-R', runAs, dir]);
-  run(path.join(bin, 'initdb'), ['-D', data, '-U', 'atlas_admin', '--auth-local=trust', '--auth-host=scram-sha-256', '-E', 'UTF8']);
-  // Loopback TCP only over TLS with a password; the admin uses the private socket.
+  run(path.join(bin, 'initdb'), ['-D', data, '-U', 'atlas_admin', '--auth-local=trust', '--auth-host=scram-sha-256', '-E', 'UTF8',
+    ...(tcpAdmin ? ['--pwfile', pwfile] : [])]);
+  if (tcpAdmin) fs.unlinkSync(pwfile);
+  // Loopback TCP always requires TLS and a password. The default admin uses a private socket.
   fs.writeFileSync(path.join(data, 'pg_hba.conf'), 'local all all trust\nhostssl all all 127.0.0.1/32 scram-sha-256\n');
   if (runAs) execFileSync('chown', [runAs, path.join(data, 'pg_hba.conf')]);
   const port = await freePort();
-  const options = ['-c port=' + port, '-c listen_addresses=127.0.0.1', '-c unix_socket_directories=' + sock, '-c ssl=on',
+  const options = ['-c port=' + port, '-c listen_addresses=127.0.0.1', '-c unix_socket_directories=' + (tcpAdmin ? '' : sock), '-c ssl=on',
     '-c ssl_cert_file=' + path.join(certs, 'server.crt'), '-c ssl_key_file=' + path.join(certs, 'server.key')].join(' ');
   const ctl = action => run(path.join(bin, 'pg_ctl'), ['-D', data, '-l', path.join(dir, 'log'), '-w', '-o', options, action]);
   ctl('start');
   const ca = fs.readFileSync(path.join(certs, 'ca.crt'));
   async function admin(sql, values, database = 'neondb') {
-    const client = new pg.Client({ host: sock, port, user: 'atlas_admin', database });
+    const transport = tcpAdmin ? { host: '127.0.0.1', password: adminPassword,
+      ssl: { ca, servername: HOST, rejectUnauthorized: true } } : { host: sock };
+    const client = new pg.Client({ ...transport, port, user: 'atlas_admin', database });
     await client.connect();
     try { return await client.query(sql, values); } finally { await client.end(); }
   }

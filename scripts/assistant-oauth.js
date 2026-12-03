@@ -154,13 +154,20 @@ function createTokenVerifier(config, deps) {
         const clientId = typeof payload.client_id === 'string' && payload.client_id
           ? payload.client_id
           : (typeof payload.azp === 'string' && payload.azp ? payload.azp : 'oauth-client');
+        // The evidence channel also requires an issuer-asserted invocation path.
+        // A shared client, missing client claim or conflicting azp cannot attest it.
+        const evidenceCaller = clientId !== 'oauth-client' && typeof payload.sub === 'string' && payload.sub
+          && (!payload.azp || payload.azp === clientId) && typeof payload.atlas_evidence_caller === 'string'
+          ? payload.atlas_evidence_caller : undefined;
         return {
           token,
           clientId,
           scopes: parseScopes(payload),
           expiresAt: payload.exp,
           resource: config.resource,
-          extra: typeof payload.sub === 'string' ? { subject: payload.sub } : {},
+          extra: typeof payload.sub === 'string' ? {
+            subject: payload.sub, ...(evidenceCaller ? { evidenceCaller } : {}),
+          } : {},
         };
       } catch {
         throw new InvalidTokenError('Invalid or expired access token');

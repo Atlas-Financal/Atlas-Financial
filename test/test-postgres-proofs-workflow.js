@@ -25,7 +25,7 @@ const { startLocalPg } = require('./fixtures/period-history-local-pg');
 const ROOT = path.join(__dirname, '..');
 const WORKFLOW = fs.readFileSync(path.join(ROOT, '.github/workflows/postgres-proofs.yml'), 'utf8');
 const PROOFS = ['test-private-period-history-postgres-local.js',
-  'test-private-period-history-store-contract.js', 'test-period-history-refresh-capture.js'];
+  'test-private-period-history-store-contract.js', 'test-record-evidence-store.js', 'test-period-history-refresh-capture.js'];
 let failures = 0, checks = 0;
 async function check(label, fn) {
   checks++;
