@@ -99,6 +99,21 @@ async function provePastPeriodSurplusLastKnown() {
   assert.doesNotMatch(rows, /savings-item|Savings items/, 'Savings items has no term on a snapshot period, so it prints no line');
   assert.equal((rows.match(/data-unpublished="true"/g) || []).length, (rows.match(/data-source=/g) || []).length, 'every row is unpublished');
 
+  for (const [amount, printed, label] of [
+    [0.49, '+$0.49', 'Surplus after deductions'],
+    [-0.49, '−$0.49', 'Deficit after deductions'],
+    [0, '$0', 'Surplus after deductions'],
+  ]) {
+    const { loaded } = await archiveResponses(data, [baseline('2030-01-25T18:00:00Z', amount, 'estimated')]);
+    const shown = await read(loaded, OLDER);
+    assert.equal(shown.view.stackSummary.surplus.amount, amount, 'the snapshot keeps its published amount');
+    assert.ok(shown.waterfall.includes(`${label}</div><span`), 'the waterfall uses the published sign');
+    assert.ok(shown.waterfall.includes(`data-source="stackSummary.surplus.amount">${printed}</span>`),
+      'the waterfall prints the exact snapshot amount');
+    assert.match(shown.waterfall, /data-source="stackSummary\.surplus\.asOf">As of Jan 25<\/span>/);
+    assert.ok(shown.chip.includes(`data-stack-chip-amount>${printed}</span>`), 'the timeline prints the same snapshot amount');
+  }
+
   // A record without a usable figure is no snapshot.
   for (const record of [baseline('2030-01-18T18:00:00Z', 75, 'unknown'), baseline('2030-01-18T18:00:00Z', 75, 'unavailable'),
     baseline('2030-01-18T18:00:00Z', null, 'estimated')]) {
@@ -142,7 +157,7 @@ async function provePastPeriodSurplusLastKnown() {
   const dated = await read(withSnapshot.loaded, '2026-07-31');
   assert.equal(dated.view.stackSummary.surplus.amount, 321, 'unsupported actuals show the recorded snapshot');
   assert.doesNotMatch(dated.waterfall, /stackSummary\.surplus\.deductions\.credit">\$/, 'a snapshot period prints no deduction beside it');
-  for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428'], [171.75, 0, '$0']]) {
+  for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428.25'], [171.75, 0, '$0']]) {
     const complete = structuredClone(withSnapshot.loaded);
     const actuals = complete.liveOverlay.currentPeriodActuals;
     actuals.representedActuals.push({ id: 'payroll', date: '2026-07-31', actual: -received, postedOn: '2026-07-31', transactionId: 'history-payroll' });

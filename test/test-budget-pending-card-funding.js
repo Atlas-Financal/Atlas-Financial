@@ -322,6 +322,21 @@ split.packet.transactions.push({ ...split.packet.transactions[0], id: 'synthetic
 assert.equal(nextFunding(run(split)).contribution, 325, 'incumbent split-parent exclusion counts only the children');
 split.debts[0].pending = 124.99;
 assert.equal(nextFunding(run(split)).contribution, null, 'split children still need all 125 backing');
+
+// A native group excludes its pending child from Spent but the card still needs the full backing.
+const ledgerGroup = structuredClone(split);
+ledgerGroup.packet.transactions.find(row => row.id === 'synthetic-pending-group').isLedgerGroup = true;
+ledgerGroup.debts[0].pending = 125;
+const ledgerGroupAdvice = run(ledgerGroup);
+assert.equal(period(ledgerGroupAdvice, '2026-08-14').householdBudget[0].spent, 0,
+  'the unposted native group contributes nothing to Budget Spent');
+assert.equal(nextFunding(ledgerGroupAdvice).contribution, 325, 'a fully backed native group retains the proposal');
+ledgerGroup.debts[0].pending = 124.99;
+const underbackedLedgerGroup = run(ledgerGroup);
+assert.equal(nextFunding(underbackedLedgerGroup).contribution, null, 'an unposted native group still needs full card backing');
+const ledgerGroupDay = period(underbackedLedgerGroup, '2026-08-14');
+assert.ok(ledgerGroupDay.fromTodayFunding.evidenceFailures.some(issue => issue.code === 'pending-card-exposure-insufficient'));
+
 const repeatedPurchase = excludedDebit(125, interestFields);
 repeatedPurchase.packet.transactions.push({ ...repeatedPurchase.packet.transactions[1], id: 'synthetic-second-issuer-charge' });
 assert.equal(nextFunding(run(repeatedPurchase)).contribution, null,

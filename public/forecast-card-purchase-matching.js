@@ -86,6 +86,21 @@
       purchases: [], active: [], payments: [], issues: [] }, annotations: new Map(), paymentAllocations };
     const issues = [];
     const issue = (code, ref) => issues.push({ code, ...(ref ? { ref } : {}) });
+    // Owner rule (Dale): never blank. New activity on a pay-down-only card is that one card's own
+    // problem. It is recorded against the card, so only that card's rows and Credit row are To
+    // confirm, and the coverage as a whole stays ready: budget targets, Surplus, payday allocation
+    // and Savings keep publishing. The row is classified exactly as before (unexpected, left out of
+    // coverage, still held in the reserve). A failure that names no card has no scope and still
+    // withholds the whole coverage through issue().
+    // Each card's unexpected rows carry the pay period (its start date) they fall in, so a settled earlier-period row is told
+    // apart from a still-unresolved carry (see unconfirmedCards below). An undated row has no period: null, held cautiously.
+    const cardIssues = new Map();
+    const cardIssue = (account, code, period, ref) => {
+      if (!account) { issue(code, ref); return; }
+      if (!cardIssues.has(account)) cardIssues.set(account, { codes: new Set(), periods: new Set() });
+      cardIssues.get(account).codes.add(code);
+      cardIssues.get(account).periods.add(period || null);
+    };
     // Posted debits out of a household account whose destination card is
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
@@ -112,6 +127,24 @@
     const unit = tx => tx.coverageCurrencyConflict !== true
       && typeof tx.currency === 'string' && tx.currency.trim().toLowerCase() === 'cad';
     const money = tx => savingsCents(tx.amount, true);
+    // Interest marker (Grok Bot, D1; #1965 7360891606). A posted debit on a
+    // pay-down-only card is expected interest for that card only when its
+    // original bank description states interest or a finance charge (whole
+    // words), or its category is an existing interest category. Nothing else
+    // marks it: no amount test, no payee, no other signal. It is interest, not
+    // a purchase: it is never reserved as one and is never unexpected activity.
+    // Only an explicitly posted row qualifies (savingsPostingEvidence 'posted'): a row with no
+    // posting evidence also reads pending === false.
+    const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
+    const payDownInterest = tx => !!tx && aggregate && Array.isArray(policy.payDownOnly)
+      && policy.payDownOnly.includes(cardId(tx)) && money(tx) != null && money(tx) > 0
+      && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+      && ((tx.originalDescriptionKnown === true
+        // The packet drops the description text when the issuer finance-charge
+        // identity was derived from it, and keeps only that flag.
+        && (tx.cardFinanceChargeIdentity === true
+          || (typeof tx.originalMerchant === 'string' && INTEREST_DESCRIPTION.test(tx.originalMerchant))))
+        || isRevolvingCardFinanceCharge({ accountRole: 'revolving-credit', categoryLabel: tx.categoryLabel }));
     const debtRows = (opts.debts || plan.debts || []).filter(d => d && /^Revolving\b/i.test(d.structure || ''));
     const label = account => debtRows.find(d => d.id === account)?.label || 'Credit card';
     if (Array.isArray(packet.cardCoverageUnconfirmed) && packet.cardCoverageUnconfirmed.length) {
@@ -219,6 +252,7 @@
       const account = cardId(tx), amount = money(tx);
       if (!unit(tx) || amount == null) continue;
       if (!account || !(amount > 0) || paymentLike(tx)) continue;
+      if (payDownInterest(tx)) continue;
       const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
       const pendingMatchingCardPaidBill = tx.pending === true
         && (tx.pendingMatchingCardPaidBill === true
@@ -279,10 +313,11 @@
     // pay-down (manual) card payment above that card's minimum in its pay
     // period, or the whole payment when no minimum is due, left household
     // cash and pays existing debt. This walk is its one authority: the same
-    // minimum-first allocation that settles the minimum. MBNA counts it only
-    // in a pay period whose manual account holds no posted purchase (one
-    // source per card per period); Triangle always.
-    const payDownBeyond = [], payDownActivity = new Map();
+    // minimum-first allocation that settles the minimum. It is counted in every
+    // pay period, including one whose manual account holds a posted purchase: an
+    // unexpected row holds only its own card To confirm, and the payment that
+    // left Bills is still deducted (LEAD 15 ruling 4, #1965 7363360899).
+    const payDownBeyond = [];
     // Lead blocker on #1394: an early payment (no minimum in its own pay
     // period) first meets the card's next minimum occurrence, which the next
     // period still reserves; only the rest is beyond it. Each next occurrence
@@ -344,14 +379,11 @@
           continue;
         }
         if (card && payDownOnly.has(cardId(tx)) && counted && !payDownCredit) {
-          // A posted purchase on the manual account (by account and posting
-          // state only, never a merchant): that card's period has its own source.
-          const activityCents = money(tx), activityStart = periodOf(tx.date);
-          if (tx.pending === false && activityCents != null && activityCents > 0 && activityStart) {
-            if (!payDownActivity.has(cardId(tx))) payDownActivity.set(cardId(tx), new Set());
-            payDownActivity.get(cardId(tx)).add(activityStart);
-          }
-          issue('coverage-pay-down-card-activity-unexpected', tx.coverageRef); continue;
+          // A posted purchase on the manual account (by account and posting state only, never a merchant) is that card's own
+          // To confirm; the card's payments are still counted (see payDownBeyond below). Interest is classified first: a
+          // qualifying interest debit is never purchase activity (payDownInterest), so it is not an issue here.
+          if (!payDownInterest(tx)) cardIssue(cardId(tx), 'coverage-pay-down-card-activity-unexpected', periodOf(tx.date), tx.coverageRef);
+          continue;
         }
         if (!card && !pay) continue;
         const cents = money(tx);
@@ -411,8 +443,7 @@
       // BACKLOG obs 4 (a) (lead ruling, 2026-11-19): the note is the bank-side
       // identity, so no card credit pairs with a debit whose note names a
       // different contract card, and a debit whose payee and note disagree
-      // pairs with no credit at all (obs 4 b). Such a near leg is contradicting
-      // evidence: the credit withholds, as below.
+      // pairs with no credit at all (obs 4 b).
       const notedElsewhere = (cash, card) => {
         const noted = definiteNotedCard(cash.tx);
         return !!(noted && noted !== card.account);
@@ -460,12 +491,15 @@
             if (!notedBesidePending) cash[0].paired = true;
             if (counted && leg.tx.pending === false && cash[0].tx.pending === false) pairs.push({ card: leg, cash: cash[0], date });
           } else if (leg.tx.date < origin || leg.tx.pending === true) continue;
-          // A near cash leg that cannot pair (another card's note, a non-TD
-          // debit) is contradicting evidence, not a missing source: it still
-          // withholds. Only a credit with no near household cash leg at all
-          // goes to onMissing.
           else if (!cash.length) {
-            if (onMissing && ![...cashLegs, ...reserveLegs].some(other => near(leg, other))) onMissing(leg);
+            // A posted debit that pays another card by its own note cannot be
+            // this receipt's source. Other contradictory near legs still withhold.
+            const conflictingCash = [...cashLegs, ...reserveLegs].some(other => {
+              if (!near(leg, other)) return false;
+              const destination = notePays(other);
+              return other.tx.date < origin || !destination || destination === leg.account;
+            });
+            if (onMissing && !conflictingCash) onMissing(leg);
             else issue(missing, leg.tx.coverageRef);
           }
           else issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
@@ -639,7 +673,7 @@
       const ordered = Array.from(purchases.values())
         .sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
       for (const row of ordered) {
-        if (payDownOnly.has(row.accountId)) { issue('coverage-pay-down-card-activity-unexpected'); continue; }
+        if (payDownOnly.has(row.accountId)) { cardIssue(row.accountId, 'coverage-pay-down-card-activity-unexpected', periodOf(row.date)); continue; }
         if (row.audit.some(entry => entry.kind === 'confirmed-opening')) cardState(row.accountId).queue.push(row);
         else if (!row.pending) bucket(row.accountId, row.date)?.purchases.push(row);
       }
@@ -751,7 +785,15 @@
             let amount = effective.get(pair), toMinimum = 0;
             const minimumParts = [];
             const confirmedNote = confirmedCardPaymentNote(pair, account);
+            // #1916 (Grok Bot, rule 17, 2026-12-02): only the debit's own account shows who paid, and only a debit
+            // from the Bills account releases the Bills row. A payment any other household account funded (the
+            // reserve, the weekly account) never meets a minimum assigned to Bills: it stays out of `covered`.
+            // A noted one still counts toward the card's own minimum in the card section, so it is tracked apart
+            // (`reserveCovered`) and only the issuer-minimum export Credit reads adds it back.
+            const reserveFunded = householdCashLocationId(pair.cash.tx) !== BILLS_ACCOUNT_ID;
+            let reserveTaken = 0;
             for (const minimum of minimums) {
+              if (reserveFunded && !confirmedNote) continue;
               // A carried line is paid down only by a payment noted to this card (Grok Bot, rule 17): an unnamed
               // transfer-to-card is often purchase backfill, so it pays the period's own minimum and purchases instead.
               if (minimum.carriedFrom && !confirmedNote) continue;
@@ -759,6 +801,12 @@
               // cutoff reads the household debit's own date, as the other two readers do.
               if (minimum.reflectedThrough
                 && (pair.cash?.tx?.date || pair.date || pair.card.tx.date) <= minimum.reflectedThrough) continue;
+              if (reserveFunded) {
+                const reserveTake = Math.min(amount - reserveTaken, minimum.cents - minimum.covered - (minimum.reserveCovered || 0));
+                if (reserveTake <= 0) continue;
+                minimum.reserveCovered = (minimum.reserveCovered || 0) + reserveTake; reserveTaken += reserveTake;
+                continue;
+              }
               const take = Math.min(amount - toMinimum, minimum.cents - minimum.covered);
               if (take <= 0) continue;
               minimum.covered += take; toMinimum += take;
@@ -788,8 +836,9 @@
             }
             if (payDownOnly.has(account) && beyond > 0
               && HOUSEHOLD_CHEQUING_IDS.indexOf(householdCashLocationId(pair.cash.tx)) !== -1
-              && pair.cash.tx.accountRole === 'household-cash'
-              && !(account === 'mbna' && payDownActivity.get(account)?.has(start))) {
+              && pair.cash.tx.accountRole === 'household-cash') {
+              // Never blank: cash that left Bills above the minimum is gone whether or not the card also holds an unexpected
+              // row this period. That row holds only its own effect (cardIssue); it never hides this payment.
               payDownBeyond.push({ account, accountLabel: label(account), date: pair.cash.tx.date, cents: beyond });
             }
             // #843 finding 11: purchase cents a Savings leg paid. Those cents
@@ -819,7 +868,8 @@
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
           if (issuerRows?.length && minimums.some(minimum => minimum.reflectedThrough)) {
             issuerMinimumsByPeriod.set(account + '@' + start, minimums.map(minimum => ({
-              cutoff: minimum.reflectedThrough || null, remaining: minimum.cents - minimum.covered
+              cutoff: minimum.reflectedThrough || null,
+              remaining: Math.max(0, minimum.cents - minimum.covered - (minimum.reserveCovered || 0))
             })));
           }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
@@ -1211,7 +1261,8 @@
       group.purchases.push({ date: row.date, categoryLabel: row.categoryLabel, remaining: row.remaining });
     }
     const carryRows = Array.from(carryCards.values());
-    const earlierPeriods = issues.length ? { status: 'unconfirmed', remaining: null, cards: [] }
+    // Carried purchases on a card that has its own unconfirmed activity are not published as a sum.
+    const earlierPeriods = issues.length || Array.from(carryCards.keys()).some(id => cardIssues.has(id)) ? { status: 'unconfirmed', remaining: null, cards: [] }
       : carryRows.length ? { status: 'ready',
         remaining: carryRows.reduce((sum,row) => sum + savingsCents(row.remaining), 0) / 100,
         cards: carryRows } : null;
@@ -1235,6 +1286,11 @@
         payDownBeyondMinimum: payDownBeyond.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
         minimumCoverage: minimumCoverage.map(({ paymentRefs, paymentIndexes, ...row }) => ({ ...row,
           paymentIds: paymentIndexes.filter(index => index != null).map(index => 'coverage-payment-' + (index + 1)) })) } : {}),
+      // The cards whose own activity is To confirm (see cardIssue): the coverage stays ready for every other card. `periods` are
+      // the pay-period starts the unexpected rows fall in (null: undated); `carried` is true when the card also has a purchase
+      // carried unresolved from an earlier period. They are a record only: nothing here releases a hold.
+      ...(cardIssues.size ? { unconfirmedCards: Array.from(cardIssues, ([id, entry]) => ({ cardId: id, codes: Array.from(entry.codes),
+        periods: Array.from(entry.periods).sort((a, b) => String(a).localeCompare(String(b))), carried: carryCards.has(id) })) } : {}),
       reservedCash: issues.length ? null : knownReserve, knownObservedReserve: knownReserve,
       // Dale's direction (lead dispatch 2026-11-18): the payment is applied to
       // no card, so every figure built on this coverage is an ESTIMATE (it
@@ -1270,10 +1326,12 @@
     // Each twin copy keeps its withheld marker: neither is shown as a purchase still to cover.
     const twinCopy = row => boundedTwin && twinRefs.includes(row.ref);
     const annotations = new Map(ledger.map(row => [row.ref, {
-      status: issues.length || twinCopy(row) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+      status: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? 'unconfirmed' : row.remaining > 0 ? 'awaiting-coverage' : 'resolved',
+      // A row on a card with its own unconfirmed activity is listed To confirm but is still held in full as owed (the cautious side),
+      // so the Bills close that reads it keeps publishing.
       remaining: issues.length || twinCopy(row) ? null : row.remaining,
       accountLabel: row.accountLabel,
-      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
+      ...(aggregate ? { savingsFunded: issues.length || twinCopy(row) || cardIssues.has(row.accountId) ? null : (savingsFundedByRef.get(row.ref) || 0) / 100 } : {}),
     }]));
     // A payment that a reversal cut (wholly or partly) is not a receipt (Codex P1, #1316).
     const noteReceipts = notedCreditPairs.filter(pair => !reversedPairs.has(pair))

@@ -85,8 +85,9 @@ creditToConfirm(run(world([...grouped, ['bills', 10, null, 'cash', { ...generic,
 withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...group }],
   ['card', -105, null, 'credit', { ...generic, ...group, is_pending: true }]])), 'grouped, pending credit');
 // 4b. A grouped Savings debit (lead ruling, ATLAS LEAD 11, 2026-11-19; owner rule: money onto the card counts from
-// Savings) pays the card exactly as a grouped Bills debit: the 25 minimum first, then the 80 purchase, once. Bills is
-// untouched (500), so available now = 500 - 0 - 70 (groceries left) - 0 = 430.
+// Savings) pays the card once, but never the Bills minimum (#1916, Grok Bot, rule 17: only the debit's own account shows
+// who paid): the 80 purchase first, then 25 of prior debt. Bills is untouched (500) and still owes its 25 minimum, so
+// available now = 500 - 25 - 70 (groceries left) - 0 = 405.
 {
   const savings = x => ['savings', 105, null, 'cash', { ...generic, ...x }];
   // paidOnce above is written for a Bills payment (available 325); a Savings payment leaves Bills at 500.
@@ -94,12 +95,12 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
     check(s.coverage.status === 'ready' && s.coverage.reservedCash === 0 && s.coverage.payments.length === 1,
       why + ': ready, reserve 0, one payment ' + JSON.stringify(s.coverage.issues));
     const p = s.coverage.payments[0] || {};
-    check(p.minimumPayment === 25 && p.backfill === 80 && p.cardPayment === 0, why + ': minimum 25 first, then the 80 purchase');
+    check(p.minimumPayment === 0 && p.backfill === 80 && p.cardPayment === 25, why + ': the 80 purchase, then 25 prior debt, no minimum');
   };
   const credit = x => ['card', -105, null, 'credit', { ...generic, ...x }];
   const grouped = run(world([purchase, savings(group), credit(group)], { savingsOpening: 1000 }));
   paidOnceFromSavings(grouped, 'grouped Savings debit');
-  check(grouped.period.fromTodayFunding.availableNow === 430, 'grouped Savings debit: available 430 (Bills untouched)');
+  check(grouped.period.fromTodayFunding.availableNow === 405, 'grouped Savings debit: available 405 (Bills untouched, its minimum still due)');
   // The same with Savings mapped as the household reserve (household-reserve role).
   paidOnceFromSavings(run(world([purchase, savings(group), credit(group)], { savingsOpening: 1000, reserveSavings: true })),
     'grouped Savings debit, household-reserve role');
@@ -109,12 +110,12 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
   check(ungrouped.coverage.payments.length === 0 && ungrouped.coverage.reservedCash === 80
     && ungrouped.period.fromTodayFunding.availableNow === 325, 'ungrouped Savings pair: as today (no payment, 80 reserved, 325)');
   // No double count with the ungrouped Savings pairing: an extra equal, payment-like Savings debit outside the group
-  // pays nothing; it is listed To confirm (which card?), and the group still pays once (available 430).
+  // pays nothing; it is listed To confirm (which card?), and the group still pays once (available 405).
   const extra = run(world([purchase, savings(group), credit(group),
     ['savings', 105, null, 'cash', { payee: 'Invented card payment', original_name: 'Invented card payment', category_name: 'Credit Card Payment' }]],
   { savingsOpening: 1000 }));
   paidOnceFromSavings(extra, 'grouped Savings debit plus an outside equal Savings payment');
-  check(extra.period.fromTodayFunding.availableNow === 430
+  check(extra.period.fromTodayFunding.availableNow === 405
     && JSON.stringify(extra.coverage.toConfirm.map(r => [r.basis, r.amount])) === '[["card-payment-destination-unconfirmed",105]]',
   'the outside Savings payment pays nothing and is listed To confirm once');
   // The #1407 conflict still applies: a grouped Savings debit whose payee and note name different cards pays no card.
@@ -123,10 +124,17 @@ withheld(run(world([purchase, ['bills', 105, null, 'cash', { ...generic, ...grou
   'grouped Savings debit whose payee and note disagree', 'coverage-payment-group-unconfirmed');
 }
 // 5. A Weekly household-cash debit in a group is a Weekly-funded payment (#1304):
-// it covers the card once. Weekly is -105 in this world, so pooled cash is
-// 500 - 105 = 395 and available now is 325, as for Bills.
-paidOnce(run(world([purchase, ['weekly', 105, null, 'cash', { ...generic, ...group }], ['card', -105, null, 'credit', { ...generic, ...group }]])),
-  'grouped Weekly debit');
+// it covers the card once, but (#1916, Grok Bot, rule 17: only a debit from Bills meets
+// the Bills minimum) never the Bills minimum: the 80 purchase first, then 25 prior debt.
+// Weekly is -105 in this world, so pooled cash is 500 - 105 = 395; the 25 minimum is still
+// due from Bills, so available now = 395 - 25 - 70 (groceries left) = 300.
+{
+  const s = run(world([purchase, ['weekly', 105, null, 'cash', { ...generic, ...group }], ['card', -105, null, 'credit', { ...generic, ...group }]]));
+  check(s.coverage.status === 'ready' && s.coverage.reservedCash === 0 && s.coverage.payments.length === 1, 'grouped Weekly debit: ready, reserve 0, one payment');
+  const p = s.coverage.payments[0] || {};
+  check(p.minimumPayment === 0 && p.backfill === 80 && p.cardPayment === 25, 'grouped Weekly debit: the 80 purchase, then 25 prior debt, no minimum');
+  check(s.period.fromTodayFunding.availableNow === 300, 'grouped Weekly debit: available now 395 - 25 - 70 = 300');
+}
 // 6. A same-account group is an LM split: it reads exactly as the same rows ungrouped.
 {
   const split = run(world([purchase, ['bills', 60, null, 'cash', { ...generic, ...group }], ['bills', 45, null, 'cash', { ...generic, ...group }]]));

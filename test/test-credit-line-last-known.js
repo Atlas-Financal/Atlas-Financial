@@ -154,8 +154,9 @@ function membersAgree(r, label) {
   ok(/data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/.test(page.blockHtml('credit')), 'the page head reads $25 / $117');
   const wf = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
   ok(/data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$25</.test(wf)
-    && /data-debt-id="travelvisa"[\s\S]*?stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$92</.test(wf),
-    'the page\'s Credit line shows $25 paid and the Travel row shows $92 left');
+    && /data-debt-id="travelvisa"[\s\S]*?lines\.\d+\.paidBack\.amount">\$25<[\s\S]*?lines\.\d+\.target\.amount">\$117</.test(wf)
+    && !/Left/.test(wf),
+    'the page\'s Credit line shows $25 paid and the Travel row shows $25 / $117, with no "Left"');
 
   console.log('2. Cold: never known, so new charges and coverage are withheld');
   ok(cold.line.spent.amount === null && cold.line.target.newCharges === null

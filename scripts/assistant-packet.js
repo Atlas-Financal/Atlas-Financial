@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const Forecast = require('../public/forecast.js');
+const { stackBillRows, billPaymentMark } = require('../public/stack-cards.js');
 const SalaryDiagnostic = require('./salary-match-diagnostic.js');
 const { transactionCoverageCauses } = require('./transaction-coverage-causes.js');
 
@@ -490,6 +491,25 @@ function selectCurrentPeriodBills(action, advice) {
     if (!item || typeof item !== 'object' || typeof item.date !== 'string') return false;
     if (item.date > end) return false;
     return item.date >= start || listed.has(billOccurrenceKey(item));
+  });
+}
+
+// The Stack Bills card has a different membership from the action's obligations.
+function projectStackBills(advice) {
+  const view = advice.payPeriodViews?.find(period => period?.timelineRole === 'current');
+  if (!Array.isArray(view?.bills)) return null;
+  return stackBillRows(view).map(row => {
+    const mark = billPaymentMark(row);
+    return {
+      id: clipPacketText(row.id, 80),
+      label: clipPacketText(row.label || row.name, 120),
+      date: clipPacketText(row.date, 40),
+      amount: Number.isFinite(row.stackBillAmount) ? row.stackBillAmount : null,
+      amountTrust: row.stackBillAmountTrust ?? null,
+      stackBillPaid: typeof row.stackBillPaid === 'boolean' ? row.stackBillPaid : null,
+      stackBillPaymentEvidence: row.stackBillPaymentEvidence ?? null,
+      paidCheck: mark === null ? null : mark === 'paid',
+    };
   });
 }
 
@@ -1497,6 +1517,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
         noMovementToday: action.noMovementToday ?? null,
         currentShortfall: action.currentShortfall ?? null,
         ...currentPeriodBillsSection(action, advice),
+        stackBills: projectStackBills(advice),
       }
       : unavailable('current-period-action-unavailable'),
     paydayAllocation: projectPaydayAllocation(advice),
@@ -1550,6 +1571,23 @@ function historyWindowClaim(source, window) {
     categoryClaim = 'precise';
   }
   return { complete, categoryClaim, malformedTransactions: reportsMalformed ? 0 : null };
+}
+
+function currentStackBudgetCategories(advice, action) {
+  const rows = advice?.payPeriodViews?.find(view => view.role === 'active')?.householdBudget;
+  if (!Array.isArray(rows)) return unavailable('current-period-categories-unavailable');
+  const details = new Map((action?.categories || []).map(row => [row.id, row]));
+  return rows.filter(row => row && row.label && !row.informational).map(row => {
+    const detail = details.get(row.id);
+    return {
+      id: row.id, label: row.label, class: detail?.class || null,
+      planned: money(row.planned), spent: money(row.spent),
+      posted: money(detail?.posted), pending: money(detail?.pending),
+      remaining: money(row.remaining),
+      ...(row.plannedTrust === 'estimated' || (!row.plannedTrust && row.trust === 'estimated')
+        ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
+    };
+  });
 }
 
 function actualsBlock(data, periods, advice, settlement) {
@@ -1606,18 +1644,7 @@ function actualsBlock(data, periods, advice, settlement) {
     ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
-      : action && Array.isArray(action.categories)
-      ? action.categories.map(row => ({
-        id: row.id,
-        label: row.label,
-        class: row.class || null,
-        planned: money(row.planned),
-        posted: money(row.posted),
-        pending: money(row.pending),
-        remaining: money(row.remaining),
-        ...(row.trust === 'estimated' ? { plannedTrust: 'estimated', estimateReason: row.estimateReason || null } : {}),
-      }))
-      : unavailable('current-period-categories-unavailable'),
+      : currentStackBudgetCategories(advice, action),
     exclusionsCoverageConfidence: {
       uncategorisedTotal: uncategorised ? money(uncategorised.total) : (window ? 0 : null),
       remainingClaim: action ? action.remainingClaim : null,

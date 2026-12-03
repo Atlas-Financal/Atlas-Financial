@@ -359,6 +359,10 @@ function checkDigestScriptAndGitMerges() {
     const tree = path.join(tmp, 'repo');
     fs.mkdirSync(tree);
     copyDemoSourceTree(tree);
+    // These copies stand in for the trusted main history in the invented repository.
+    for (const name of ['demo-asset-digests', 'package-demo', 'js-scan', 'privacy-guard']) {
+      fs.copyFileSync(path.join(ROOT, 'scripts', name + '.js'), path.join(tree, 'scripts', name + '.js'));
+    }
     const gitEnv = cleanGitEnv();
     const git = (...args) => spawnSync('git', [
       '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false',
@@ -366,6 +370,18 @@ function checkDigestScriptAndGitMerges() {
       '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main',
       ...args,
     ], { cwd: tree, env: gitEnv, encoding: 'utf8' });
+    const preflight = (main, head, expected, cwd = tree) => {
+      const rev = ref => {
+        const result = spawnSync('git', ['rev-parse', ref], { cwd, env: gitEnv, encoding: 'utf8' });
+        assert.equal(result.status, 0);
+        return result.stdout.trim();
+      };
+      const args = [path.join(ROOT, 'scripts/demo-digest-preflight.js'), rev(main), rev(head)];
+      const result = spawnSync(process.execPath, args,
+        { cwd, env: gitEnv, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stdout || String(result.error));
+      assert.match(result.stdout, expected);
+    };
     assert.equal(git('init', '-q').status, 0);
     assert.equal(git('add', '-A').status, 0);
     assert.equal(git('commit', '-q', '-m', 'base').status, 0);
@@ -379,6 +395,9 @@ function checkDigestScriptAndGitMerges() {
     const unapprovedCheck = runDemoDigests(tree, ['--check']);
     assert.equal(unapprovedCheck.code, 1, 'unapproved edit must fail --check');
     assert.match(unapprovedCheck.out, /CHANGED {2}public\/display-name\.js/);
+    const unapprovedHead = git('stash', 'create');
+    assert.equal(unapprovedHead.status, 0);
+    preflight('main', unapprovedHead.stdout.trim(), /::warning::.*PR head already fails/);
     assert.equal(fs.readFileSync(path.join(tree, DIGESTS_REL, 'public/display-name.js.sha256'), 'utf8'),
       digestBefore, '--check must not write');
     assert.throws(() => packageDemo(path.join(tmp, 'pkg-unapproved'), tree),
@@ -412,6 +431,7 @@ function checkDigestScriptAndGitMerges() {
     assert.equal(git('commit', '-q', '-m', 'diff-b').status, 0);
 
     assert.equal(git('checkout', '-q', 'diff-a').status, 0);
+    preflight('diff-a', 'diff-b', /::notice::.*Head and combined tree [0-9a-f]{40} pass/);
     const mergeDiff = git('merge', '-q', '--no-edit', 'diff-b');
     assert.equal(mergeDiff.status, 0, 'different demo assets must merge cleanly: ' + mergeDiff.stderr);
     assert.equal(runDemoDigests(tree, ['--check']).code, 0);
@@ -448,6 +468,7 @@ function checkDigestScriptAndGitMerges() {
     const oldMerge = gitOld('merge', '-q', '--no-edit', 'b');
     assert.notEqual(oldMerge.status, 0, 'control: old single-file manifest conflicts on adjacent asset edits');
     assert.equal(gitOld('diff', '--name-only', '--diff-filter=U').stdout.trim(), 'demo-asset-digests.json');
+    preflight('a', 'b', /::warning::.*Git merge conflict/, control);
 
     // 3. Both approvals survive a conflict-free Git merge. Whole-file approval
     // must still refuse the combined asset until it has been reviewed.
@@ -486,6 +507,12 @@ function checkDigestScriptAndGitMerges() {
       }
 
       assert.equal(git('checkout', '-q', `same-${branchName}-a`).status, 0);
+      if (asset === 'public/forecast.js') {
+        preflight(`same-${branchName}-a`, `same-${branchName}-b`,
+          /::warning::.*Head passes\. Combined tree [0-9a-f]{40} has stale or missing approvals/);
+        assert.deepEqual(records(), [parentHashes[0] + '.sha256'], 'preflight preserves the original head approval');
+        assert.equal(git('status', '--porcelain').stdout, '', 'preflight leaves the source checkout untouched');
+      }
       const merge = git('merge', '-q', '--no-edit', `same-${branchName}-b`);
       assert.equal(merge.status, 0, 'same-asset digest records must merge cleanly: ' + merge.stderr);
       assert.equal(git('diff', '--name-only', '--diff-filter=U').stdout.trim(), '');

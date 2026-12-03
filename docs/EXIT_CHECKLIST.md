@@ -20,7 +20,7 @@ rows or account details on GitHub.
 
 ## 1. The money checks catch known mistakes
 
-- [ ] The five required checks pass on the exact version being released and in
+- [ ] The six required checks (including the Ledger simulator gate) pass on the exact version being released and in
       the merge queue.
 - [ ] The six known problem families the simulator found (#1683) each have a
       small pass/fail test, with the expected answer worked out separately, or
@@ -103,9 +103,10 @@ These boxes are how it gets checked.
 
 - [ ] You have approved, by a direct decision, the rules for occasional
       repairs. Until then the current rules apply, and they expect a lead.
-- [ ] Your lineup gives three different models for each repair: a builder, a
-      reviewer on a different model, and a merger different from both. For
-      example: Muse reviews; you, or a model that neither built nor reviewed
+- [ ] Your lineup gives each repair a builder, a reviewer on a different
+      model, and a merger whose model differs from the reviewer's (it may
+      match the builder's, or be the builder, OD-082, OD-083). For
+      example: Muse reviews; you, or a model that did not review
       (such as a Grok coding model), merges. Grok Bot, the ledger app, is not
       in this lineup.
 - [ ] Drill: using [`docs/REPAIR_GUIDE.md`](REPAIR_GUIDE.md) and only your normal

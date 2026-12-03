@@ -372,11 +372,11 @@ function cell(html, source) {
   assert.match(plain(span), /^[+\u2212-]?\$[\d,]+(?:\.\d{2})?$/);
   return Number(plain(span).replace('\u2212', '-').replace(/[$,]/g, ''));
 }
-function waterfall(view, html, roundingDifference = 0) {
+function waterfall(view, html) {
   const s = view.stackSummary,
     t = s.surplus.terms;
   const surplus = cell(html, 'stackSummary.surplus.amount');
-  assert.equal(surplus, s.surplus.amount === null ? null : Math.round(s.surplus.amount));
+  assert.equal(surplus, s.surplus.amount);
   if (!t) {
     assert.equal(s.surplus.amount, null);
     return;
@@ -389,19 +389,18 @@ function waterfall(view, html, roundingDifference = 0) {
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
+  if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
   const printed = terms.map(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
     const value = cell(html, key);
-    assert.equal(value, Math.round(raw), key);
-    return value;
+    assert.equal(cents(value), cents(raw), key);
+    return cents(value);
   });
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
   assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
-  const delta = surplus - subtract(printed);
-  if (roundingDifference) defect(12, 'independent half-dollar rounding', delta, roundingDifference);
-  else assert.equal(delta, 0, 'printed dollars add up');
+  assert.equal(cents(surplus), subtract(printed), 'printed amounts add up to the cent');
 }
 function cardTile(html, line) {
   const card = capture(
@@ -417,14 +416,14 @@ function cardTile(html, line) {
   const target = line.target.amount === 0 ? (unknownZero ? ' / —' : '') : ' / ' + shown(line.target.amount);
   const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
   assert.equal(figure, paid + target, 'rendered paid / target');
-  assert.equal(card.includes('aria-label="Minimum covered'), line.minimumCovered.value === true, 'tile tick');
+  assert.equal(/Minimum covered|stack-credit-tick/.test(card), false, 'the tile prints no check (owner, Dale, 2026-12-02)');
   assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
 }
-function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
+function surfaces(r, ids = ['travelvisa']) {
   const box = { innerHTML: '', addEventListener() {} };
   renderers.credit(box, r.ctx);
   const html = renderer.StackWaterfall.html(r.ctx, { creditOpen: true });
-  waterfall(r.view, html, roundingDifference);
+  waterfall(r.view, html);
   const breakdown = r.s.creditBreakdown;
   const cards = { innerHTML: '' };
   renderers.cards(cards, r.ctx);
@@ -473,15 +472,13 @@ function surfaces(r, ids = ['travelvisa'], roundingDifference = 0) {
       new RegExp('(<li[^>]*data-debt-id="' + id + '"[^>]*>[\\s\\S]*?</li>)'),
       id + ' dropdown'
     );
-    assert.equal(drop.includes('aria-label="Minimum paid'), line.minimumCovered.value === true, id + ' dropdown tick');
+    assert.equal(/Minimum|Left|✓|wf-check|wf-due/.test(drop), false, id + ' dropdown prints no check, descriptor or date');
     const index = breakdown.rows.findIndex((row) => row.debtId === id);
     assert.ok(index >= 0, id + ' breakdown');
     const row = breakdown.rows[index];
     assert.deepEqual([row.amount, row.trust], [line.stillToPayBack.amount, line.stillToPayBack.trust]);
-    assert.equal(
-      cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'),
-      row.amount === null ? null : Math.round(row.amount)
-    );
+    // The remainder stays published for the Credit line; the dropdown row no longer prints it.
+    assert.equal(drop.includes('creditBreakdown.rows'), false, id + ' dropdown prints no remainder');
     const d = line.deduction;
     if (d.amount !== null) {
       // The deduction's parts add up on the target it used. That is the line's target, except where only an unconfirmed
@@ -782,14 +779,15 @@ async function compact(p) {
     // Credit line reads the 20 paid back over the historical cash deduction, the 25 minimum.
     const index = historical.stackSummary.creditBreakdown.rows.findIndex((row) => row.debtId === 'travelvisa');
     assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums', name + ': completed period keeps the minimums basis');
-    assert.equal(cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'), 5, name + ': completed dropdown shows the remainder');
+    assert.equal(historical.stackSummary.creditBreakdown.rows[index].amount, 5, name + ': Forecast still publishes the completed period remainder (25 − 20 = 5)');
+    assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
     assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }
-  surfaces(observe({ ...p, bill: 16.5 }, 'mapped'), ['travelvisa'], 1);
+  surfaces(observe({ ...p, bill: 16.5 }, 'mapped'));
 }
 function retention(p) {
   for (const next of ['manual', 'stale', 'duplicateExact']) {
@@ -892,7 +890,7 @@ async function main() {
   assert.deepEqual(
     [...ids].sort((a, b) => a - b),
     // 9 (completed-period minimum in the dropdown) is fixed by BUILD 7 and is a hard assertion in compact().
-    [2, 4, 5, 6, 7, 10, 11, 12]
+    [2, 4, 5, 6, 7, 10, 11]
   );
   for (const label of defects) console.log('KNOWN-DEFECT ' + label);
   console.log(

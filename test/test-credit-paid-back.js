@@ -213,10 +213,11 @@ function render(sources, rec, world = x) {
 const live = render(read, advice);
 const items = html => (html.match(/<li class="wf-card[^"]*"[^>]*>[\s\S]*?<\/li>/g) || []).map(text);
 const dropRows = items(live.wf);
-ok(dropRows[0] === 'Paid back / Target', 'the dropdown opens with its plain caption (lead, 2026-11-24)', JSON.stringify(dropRows));
-const travelRow = dropRows.find(r => /\$136\b/.test(r));
-ok(!!travelRow && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf) && !/\$344\b/.test(live.wf),
-  'the dropdown prints the caption and Travel\'s 136 still to pay back, and no "Already counted above" row (Dale, 7121410691)', JSON.stringify(dropRows));
+ok(dropRows.length > 0 && dropRows.every(r => !/Paid back|Target|Left|Minimum|Owed|✓/.test(r)) && !/wf-caption|paid-caption/.test(live.wf),
+  'the dropdown opens with its first card: no caption, no header label and no descriptor (owner, Dale, 2026-12-02; supersedes the 2026-11-24 caption)', JSON.stringify(dropRows));
+const travelRow = dropRows.find(r => /\$100 \/ \$236\b/.test(r));
+ok(!!travelRow && !/Already counted above/.test(text(live.wf)) && !/data-row="already-counted"/.test(live.wf) && !/\$344\b/.test(live.wf) && !/\$136\b/.test(travelRow),
+  'the dropdown prints Travel as "$100 / $236" and no still-to-pay-back figure, and no "Already counted above" row (Dale, 7121410691)', JSON.stringify(dropRows));
 const cardRows = (live.card.match(/<li>[\s\S]*?<\/li>/g) || []).map(text);
 const travelCard = cardRows.find(r => /\/ \$236\b/.test(r)), cashCard = cardRows.find(r => /\/ \$114\b/.test(r));
 ok(!!travelCard && /\+\$100 \/ \$236/.test(travelCard) && !!cashCard && /\+\$250 \/ \$114/.test(cashCard),
@@ -230,15 +231,15 @@ const mainPage = render(show, oldAdvice);
 const creditLine = html => (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [''])[0];
 // The revised Credit line reads the paid total beside the same published deduction.
 const deductionCell = html => (/<span class="n[^"]*" data-source="stackSummary\.surplus\.terms\.credit">[^<]*<\/span>/.exec(creditLine(html)) || [''])[0];
-ok(creditLine(live.wf) !== '' && text(creditLine(live.wf)) === '− Credit $350 / $6' && deductionCell(live.wf) !== ''
-  && deductionCell(live.wf) === deductionCell(mainPage.wf),
-  'the Credit line reads paid back / deduction ($350 / $6), and the deduction prints exactly as on main', text(creditLine(live.wf)));
+ok(text(creditLine(live.wf)) === '− Credit $350 / $6.25' && text(deductionCell(live.wf)) === '$6.25'
+  && text(deductionCell(mainPage.wf)) === '$6',
+  'the Credit line reads paid back / deduction and preserves the full published $6.25 deduction', text(creditLine(live.wf)));
 ok(/Already counted above −\$344/.test(text(mainPage.wf)) && /\$136\b/.test(text(mainPage.wf)),
   'control: main\'s dropdown printed Travel\'s 136 and "Already counted above −$344", the row this change removes', text(mainPage.wf).slice(0, 240));
 // The other cards' targets are dashes in the stack (new charges unknown): each keeps a dash row, never $0.
-ok(dropRows.length === 5 && /\$100 \/ \$236.*Left \$136/.test(travelRow) && dropRows.some(row => /\$250 \/ \$114.*Left \$0/.test(row))
-  && dropRows.filter(row => /\$0 \/ —.*Left —/.test(row)).length === 2,
-  'the dropdown adds the published payments and targets to the two existing card remainders, and a dash row for each card whose target is unknown', JSON.stringify(dropRows));
+ok(dropRows.length === 4 && /\$100 \/ \$236$/.test(travelRow) && dropRows.some(row => /\$250 \/ \$114$/.test(row))
+  && dropRows.filter(row => /\$0 \/ —$/.test(row)).length === 2,
+  'the dropdown prints the published paid back over the target for each card, and a dash target for each card whose target is unknown, with nothing else', JSON.stringify(dropRows));
 
 console.log('2a. Through recommend and the real page: beyond-minimum netting, the Credit line unchanged and no counted row');
 // The invented card-coverage world (fixtures/card-coverage-aggregate-world): a manual pay-down-only card, 200.00 over its
@@ -272,9 +273,9 @@ let overAdvice;
   ok(!Object.hasOwn(v.stackSummary.creditBreakdown, 'alreadyCounted'), 'no "Already counted above" figure is published', JSON.stringify(Object.keys(v.stackSummary.creditBreakdown)));
   ok(cents(v.stackSummary.creditBreakdown.total) === 16500 && sameAsMain(overAdvice, oldOver), 'Credit 165.00, with the same Credit, BAD and scoped Surplus comparison on every view');
   const pg = render(read, overAdvice, OVER.world), mpg = render(show, oldOver, OVER.world);
-  ok(!/Already counted above|Not yet known|At least|As of/i.test(text(pg.wf)) && /Paid back \/ Target.*\$200\b/.test(text(pg.wf))
+  ok(!/Already counted above|Not yet known|At least|As of|Paid back \/ Target|Left/i.test(text(pg.wf))
     && deductionCell(pg.wf) !== '' && deductionCell(pg.wf) === deductionCell(mpg.wf) && /^− Credit \$0 \/ \$165$/.test(text(creditLine(pg.wf))),
-    'the page: the caption and the card\'s positive remainder, the Credit line $0 / $165 with main\'s deduction',
+    'the page: no caption and no remainder in the dropdown, the Credit line $0 / $165 with main\'s deduction',
     JSON.stringify(items(pg.wf)));
 }
 
@@ -298,7 +299,7 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
   ok(sameAsMain(yr, yOld), 'the same Credit, Balance After Deductions and scoped Surplus comparison holds with the debit too');
   const pg = render(read, yr);
   const row = (pg.card.match(/<li><button class="stack-credit-line" type="button" data-stack-sheet="card:travelvisa">[\s\S]*?<\/li>/) || [''])[0];
-  ok(/\+\$100 \/ \$236/.test(text(row)) && items(pg.wf).some(r => /\$136\b/.test(r)),
+  ok(/\+\$100 \/ \$236/.test(text(row)) && items(pg.wf).some(r => /\$100 \/ \$236$/.test(r)),
     'both views continue to show the payer-derived amounts');
 }
 
@@ -355,8 +356,8 @@ console.log('3. Mutants: each must fail a check above');
   const src = readForecastPagePublicationSource();
   // The removed row restored on the page (main's waterfall row, read from main's breakdown): section 2 rejects it.
   const wsrcRow = read('public/stack-waterfall.js');
-  const rowBack = wsrcRow.replace('    return caption + cards;',
-    "    return caption + cards + '<li class=\"wf-card\" data-row=\"already-counted\"><span class=\"wf-name\"><b>Already counted above</b></span><span class=\"wf-amt\">−$344</span></li>';");
+  const rowBack = wsrcRow.replace("    }).join('');\n  }\n\n  // The published repayment sits",
+    "    }).join('') + '<li class=\"wf-card\" data-row=\"already-counted\"><span class=\"wf-name\"><b>Already counted above</b></span><span class=\"wf-amt\">−$344</span></li>';\n  }\n\n  // The published repayment sits");
   ok(rowBack !== wsrcRow, 'the row mutant targets the dropdown');
   const rb = render(file => (file === 'public/stack-waterfall.js' ? rowBack : read(file)), advice);
   ok(/Already counted above/.test(text(rb.wf)), 'MUTANT: the "Already counted above" row restored is printed, which section 2 rejects');
@@ -392,10 +393,10 @@ console.log('3. Mutants: each must fail a check above');
   ok(leak !== cp2 && Object.keys(realm(file => (file === 'public/forecast-card-period.js' ? leak : read(file))).Forecast
     .stackCardSummary(pub([['a', []]]))[0]).includes('paidPosted'), 'MUTANT (internal amount not stripped): the summary leaks paidPosted, which section 2c rejects');
   const wsrc = read('public/stack-waterfall.js');
-  const noCaption = wsrc.replace("const caption = cards ?", "const caption = false ?");
-  ok(noCaption !== wsrc, 'the caption mutant targets the caption');
-  const nc = render(file => (file === 'public/stack-waterfall.js' ? noCaption : read(file)), advice);
-  ok(items(nc.wf)[0] !== 'Paid back / Target', 'MUTANT: the dropdown without its caption is caught');
+  const withCaption = wsrc.replace('    return rows.map(row => {', "    return '<li class=\"wf-card wf-caption\" data-row=\"paid-caption\"><span class=\"wf-name\">Paid back / Target</span></li>' + rows.map(row => {");
+  ok(withCaption !== wsrc, 'the caption mutant targets the dropdown rows');
+  const nc = render(file => (file === 'public/stack-waterfall.js' ? withCaption : read(file)), advice);
+  ok(items(nc.wf)[0] === 'Paid back / Target', 'MUTANT: the dropdown with its old caption restored is caught by the no-caption check above');
 }
 
 console.log(`\nPASS Credit rows: Paid back / Total to pay back and Still to pay back (${checks})`);

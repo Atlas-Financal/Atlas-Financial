@@ -388,6 +388,9 @@ function trip() {
 // Bills audit of 57cb421: the shared helper proves the full-load BAD family
 // on the current engine, then restores the incumbent values exactly.
 const restoreLegacyBadFamily = require('./bad-full-load-legacy');
+// Home insurance is a savings item only, never a Bills row (owner direction, #2121):
+// the frozen engine still lists this fixture's yearly home cost as a bill.
+const SAVINGS_ONLY = ['home-cost'];
 const BASE = '9440e6a17df4571db24a7e6d5a074e671d37589d';
 function baseEngine() {
   const source = execFileSync('git', ['show', BASE + ':public/forecast.js'], { cwd: root, encoding: 'utf8', maxBuffer: 4000000 });
@@ -397,6 +400,7 @@ function baseEngine() {
 }
 const base = baseEngine();
 {
+  restoreLegacyBadFamily.savingsOnlyShifts.charged = restoreLegacyBadFamily.savingsOnlyShifts.listedOnly = 0;
   const evidence = (assigned, extra = {}) => ({ commitments: [{ goalId: 'commitment:near',
     links: [{ effectiveDate: '2026-10-03', assignedCents: assigned, ...extra }] }] });
   const shapes = [];
@@ -415,9 +419,15 @@ const base = baseEngine();
       assert.equal(now.savingsFunding.period.proposal, null);
       assert.ok(now.savingsFunding.backing.items.every(item => item.saved === null), 'no sibling share is released');
     } else {
-      assert.deepEqual(restoreLegacyBadFamily(now), restoreLegacyBadFamily.frozen(then), 'relief adapter parity: ' + JSON.stringify({ amount, assigned, extra }));
+      const cur = restoreLegacyBadFamily(now);
+      assert.deepEqual(cur, restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(then), cur, SAVINGS_ONLY), 'relief adapter parity: ' + JSON.stringify({ amount, assigned, extra }));
+      // Control: an ordinary bill is still a Bills row in the next period and every week it falls in.
+      assert.ok(cur.nextPeriodView.bills.some(row => row.id === 'routine' && row.kind === 'bill'), 'an ordinary bill is still a Bills row');
     }
   }
+  // Both classes ran: views where the old total charged the unsaved cost, and where it was fully saved.
+  assert.ok(restoreLegacyBadFamily.savingsOnlyShifts.charged > 0 && restoreLegacyBadFamily.savingsOnlyShifts.listedOnly > 0,
+    'savings-only adapter exercised both the charged and the fully-saved view: ' + JSON.stringify(restoreLegacyBadFamily.savingsOnlyShifts));
 }
 
 // ---------------------------------------- savingsStillToFund ledger adapter
@@ -476,8 +486,9 @@ for (const [mutate, items, unknown, label] of [
   delete x.map.savingsLinks;
   const plain = observe(x);
   assert.deepEqual(withoutLinks(enabled), plain, label + ': every existing observer field is unchanged');
-  assert.deepEqual(restoreLegacyBadFamily(stripPaydaySchedule(stripUnconfirmedBills(JSON.parse(JSON.stringify(live(x, plain)))).advice).advice), restoreLegacyBadFamily.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(base.recommend(x.plan, x.asOf,
-    { ...x.opts, currentPeriodActuals: plain, debts: [] }))))))), label + ': no-link publication equals the pre-A4a engine');
+  const cur = restoreLegacyBadFamily(stripPaydaySchedule(stripUnconfirmedBills(JSON.parse(JSON.stringify(live(x, plain)))).advice).advice);
+  assert.deepEqual(cur, restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(base.recommend(x.plan, x.asOf,
+    { ...x.opts, currentPeriodActuals: plain, debts: [] }))))))), cur, SAVINGS_ONLY), label + ': no-link publication equals the pre-A4a engine');
 }
 assert(O.currentPeriodActualsLooksSanitized((() => { const x = fixture(); return observe(x); })()));
 console.log('Savings item ledger: edge cases, traps, adapter parity, A4b live effects and no-link parity passed.');

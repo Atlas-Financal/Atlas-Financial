@@ -1,0 +1,38 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const H = require('./acceptance/harness');
+
+async function run() {
+  const world = H.baseWorld();
+  world.accounts.find(account => account.id === 'savings').value = 200;
+  world.savingsPool = {};
+  const goal = { date: '2026-11-20', amount: 100, confidence: 'confirmed', sinkingFund: true };
+  world.commitments = [
+    { ...goal, id: 'settled', label: 'Invented settled goal', settledOn: '2026-10-12' },
+    { ...goal, id: 'funded', label: 'Invented funded goal' },
+  ];
+  world.tags = [{ id: 701, name: 'Invented goal tag' }];
+  world.links = [{ tagId: 701, goalRef: { kind: 'commitment', id: 'settled' },
+    occurrenceDate: goal.date, effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+  world.transactions.push(H.lm({ date: '2026-10-12', amount: 100, category: 'Trip', tagIds: [701],
+    account: 'savings', payee: 'Invented shop' }));
+  await H.withBudget(world, async ({ page }) => {
+    const card = page.locator('#stack-root [data-stack-card="savings"]');
+    await card.locator('summary').click();
+    const row = id => card.locator('[data-stack-sheet="savings:commitment:' + id + '"]');
+    const paid = row('settled'), funded = row('funded');
+    assert.equal(await paid.isVisible(), true);
+    assert.equal(await funded.isVisible(), true);
+    assert.equal(await paid.locator('.sc-a').innerText(), 'Paid $100');
+    assert.match(await funded.innerText(), /\$100\s*\/\s*\$100/, 'fully funded without a settlement');
+    assert.doesNotMatch(await funded.innerText(), /Paid\b/);
+    const color = node => getComputedStyle(node).color;
+    for (const part of ['.sc-n', '.sc-a']) {
+      assert.equal(await paid.locator(part).evaluate(color), 'rgb(7, 93, 53)', 'confirmed row is green');
+      assert.equal(await funded.locator(part).evaluate(color), await card.evaluate(color), 'funding alone keeps ordinary ink');
+    }
+  });
+}
+
+run().finally(H.closeBrowser).catch(error => { console.error(error); process.exitCode = 1; });

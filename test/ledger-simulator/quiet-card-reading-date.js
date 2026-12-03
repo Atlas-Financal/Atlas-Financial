@@ -51,8 +51,8 @@ async function proveQuietCardReadingDate() {
   const stale = await show('2026-10-13');
   assert.equal(stale.line.balance.asOf, '2026-10-13', 'the matched stock takes the actual older balance reading date');
   assert.equal(stale.line.balance.trust, 'estimated', 'a reading before the statement cycle remains estimated');
-  assert.match(stale.html, /<time datetime="2026-10-13" data-stack-credit-as-of>as of Oct\.? 13<\/time>/,
-    'the Credit row shows the dated stock using the existing wording');
+  assert.doesNotMatch(stale.html, /data-stack-credit-as-of|\bas of\b/i,
+    'the Credit row prints no reading date (owner, Dale, 2026-12-02: a card row is its name and paid / total only)');
   assert.doesNotMatch(stale.sibling, READING_DATE, 'the active card with a current reading stays unmarked');
 
   const current = await show('2026-11-03', '2026-10-09');
@@ -72,7 +72,7 @@ async function proveQuietCardReadingDate() {
   const newerStored = await show('2026-10-13', '2026-10-17');
   assert.equal(newerStored.line.balance.asOf, '2026-10-17', 'an older repeat cannot replace the stock’s newer known date');
   assert.equal(newerStored.line.balance.trust, 'calculated');
-  assert.match(newerStored.html, /<time datetime="2026-10-17" data-stack-credit-as-of>/);
+  assert.doesNotMatch(newerStored.html, READING_DATE);
 }
 
 module.exports = { proveQuietCardReadingDate };

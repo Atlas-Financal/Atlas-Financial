@@ -87,9 +87,12 @@ console.log('\n=== household chequing only: a Savings-funded payment is not this
   const reserve = { reserveSavings: true, savingsOpening: 1000 };
   for (const [name, payee] of [['mbna', 'MBNA PAYMENT'], ['triangle', 'CAN TIRE MC']]) {
     const fromSavings = run(card(name, [['savings', 60, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS' }]], reserve));
-    ok(fromSavings.coverage.payments.some(row => row.minimumPayment === 25 && row.cardPayment === 35) && term(fromSavings) === undefined
-      && !(fromSavings.coverage.payDownBeyondMinimum || []).length,
-      name + ' paid 60 from Savings: the ledger still pays the 25 minimum, but the 35 never left household chequing, so no term',
+    // #1916 (Grok Bot, rule 17): only the debit's own account shows who paid, so the Savings-funded payment never meets
+    // the Bills minimum: the whole 60 is prior debt, and no part of it left household chequing, so there is no term.
+    ok(fromSavings.coverage.payments.some(row => row.minimumPayment === 0 && row.cardPayment === 60) && term(fromSavings) === undefined
+      && !(fromSavings.coverage.payDownBeyondMinimum || []).length
+      && fromSavings.coverage.minimumCoverage.every(row => row.covered === 0),
+      name + ' paid 60 from Savings: the Bills minimum is not met by it, and none of it left household chequing, so no term',
       JSON.stringify(fromSavings.coverage.payDownBeyondMinimum));
     const fromBills = run(card(name, [['bills', 60, null, 'cash', { payee, category_name: 'DEBT&PAYMENTS' }]], reserve));
     ok(term(fromBills) === 35, name + ' control: the same payment from Bills is the 35 term');
@@ -106,6 +109,49 @@ console.log('\n=== the term\'s cycle is the card ledger\'s pay period ===');
   ok(first && first.predictedEndingBalanceTerms && first.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum === 35
     && term(r) === undefined, 'a payment on the period\'s last day counts in that period only',
   JSON.stringify([first && first.predictedEndingBalanceTerms, term(r)]));
+}
+
+console.log('\n=== interest is not purchase activity (CHATGPT2 finding on #2122) ===');
+{
+  // Invented rows. A posted interest debit on the manual card (the bank's own description says
+  // interest) is classified as interest first: it is never purchase activity, so it must not
+  // suppress the paired payment above the minimum. Every figure is the 60 - 25 = 35 above.
+  const interest = ['card', 12.34, null, 'purchase', { original_name: 'Interest charged', category_name: 'Uncategorized' }];
+  const withInterest = run(card('mbna', [pay(60), interest]));
+  // Same interest with a payment equal to the minimum: the baseline already carrying the interest row's own budget effect (unchanged here), so the 35 is the only difference.
+  const interestAtMinimum = run(card('mbna', [pay(25), interest]));
+  ok(withInterest.coverage.status === 'ready', 'interest beside the payment: coverage stays ready', JSON.stringify(withInterest.coverage.issues));
+  ok(term(withInterest) === 35 && cents(withInterest.period.balanceAfterDeductions) === cents(interestAtMinimum.period.balanceAfterDeductions - 35),
+    'interest beside a 60 payment: the 35 beyond the minimum stays deducted ',
+    JSON.stringify([term(withInterest), withInterest.period.balanceAfterDeductions]));
+  const interestClose = withInterest.period.plannedPeriodCloseTerms;
+  ok(interestClose && interestClose.manualCardPaymentBeyondMinimum === 35
+    && cents(withInterest.period.plannedPeriodClose) === cents(interestAtMinimum.period.plannedPeriodClose - 35),
+    'the planned close carries the same term as without interest', JSON.stringify([interestClose, withInterest.period.plannedPeriodClose]));
+  ok(withInterest.coverage.purchases.length === 0 && (withInterest.coverage.payDownBeyondMinimum || []).length === 1,
+    'interest stays outside purchases', JSON.stringify(withInterest.coverage.purchases));
+  const byCategory = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase', { original_name: 'Invented bank', category_name: 'Interest Charge' }]]));
+  ok(term(byCategory) === 35, 'an interest category (neutral description) is interest too: 35 stays deducted');
+  // CHATGPT2 blocker on #2125: only an explicitly posted interest row qualifies. A raw row with no posting evidence (no
+  // is_pending value) does not qualify as interest, so it gets no term. OPEN for LEAD 15: today such a row holds the whole
+  // coverage (issue coverage-history-incomplete) rather than only its own card. This records that present behaviour; it does
+  // not endorse it as the final scope of an unknown-posting row.
+  const noEvidence = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase',
+    { original_name: 'Interest charged', category_name: 'Uncategorized', is_pending: undefined }]]));
+  ok(term(noEvidence) == null && noEvidence.coverage.status === 'unavailable',
+    'an interest row with no posting evidence does not qualify: no term, coverage held (present behaviour, open for LEAD 15)',
+    JSON.stringify([term(noEvidence), noEvidence.coverage.status, noEvidence.coverage.issues]));
+  const explicitPosted = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase',
+    { original_name: 'Interest charged', category_name: 'Uncategorized', is_pending: false }]]));
+  ok(term(explicitPosted) === 35, 'the same row explicitly posted qualifies: the 35 stays deducted');
+  // Control (Grok Bot / LEAD 15 ruling 4, #1965 7363360899): a positive row with no interest marker is unexpected activity on its
+  // own card only. The payment that left Bills above the minimum is still deducted (35 stays), coverage stays ready, and that
+  // card alone is To confirm.
+  const plain = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase', { original_name: 'Invented merchant', category_name: 'Uncategorized' }]]));
+  ok(term(plain) === 35 && plain.coverage.status === 'ready' && plain.coverage.issues.length === 0
+    && (plain.coverage.unconfirmedCards || []).some(c => c.cardId === 'mbna' && c.codes.includes('coverage-pay-down-card-activity-unexpected')),
+    'control: an unmarked positive row holds only its own card To confirm; the 35 payment stays deducted, coverage ready',
+    JSON.stringify([term(plain), plain.coverage.status, plain.coverage.issues, plain.coverage.unconfirmedCards]));
 }
 
 console.log('\n=== what is not this term ===');

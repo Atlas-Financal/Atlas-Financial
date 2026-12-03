@@ -567,6 +567,9 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     plaidPendingTransactionId: plaidPendingTransactionIdFromRaw(raw),
     isGroup: raw.is_group === true || raw.is_group_parent === true
       || raw.has_children === true,
+    // isGroup also covers the older split-parent shape. These explicit
+    // Lunch Money group fields qualify Budget's group-posting rule.
+    ...(raw.is_group === true || raw.is_group_parent === true ? { isLedgerGroup: true } : {}),
     // v1 parent_id, or v2 group_parent_id (spec 2.11.2) for a row grouped
     // into a group parent.
     parentId: raw.parent_id != null ? String(raw.parent_id)
@@ -3615,6 +3618,7 @@ const {
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
   salaryReceiptTransferHits,
+  salarySourceReceipts,
 } = require('./provider-observe-income.js')({
   EXTERNAL_LIVE_ROLE,
   Forecast,
@@ -5752,6 +5756,16 @@ function currentPeriodActualsLooksSanitized(packet) {
   const blob = JSON.stringify(packet);
   if (RAW_TX_METADATA_KEY_RE.test(blob)) return false;
   if (/Bearer\s+\S+/.test(blob)) return false;
+  if (Object.hasOwn(packet, 'salarySourceReceipts')) {
+    const receipts = packet.salarySourceReceipts;
+    if (!receipts || typeof receipts !== 'object' || Array.isArray(receipts)) return false;
+    for (const [key, receipt] of Object.entries(receipts)) {
+      const parts = /^([a-zA-Z][a-zA-Z0-9_-]*)@(\d{4}-\d{2}-\d{2})$/.exec(key);
+      if (!parts || dateOnly(parts[2]) !== parts[2] || !receipt || Object.keys(receipt).length !== 2
+        || !Number.isFinite(receipt.actual) || receipt.actual >= 0 || typeof receipt.postedOn !== 'string'
+        || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.postedOn) || dateOnly(receipt.postedOn) !== receipt.postedOn) return false;
+    }
+  }
   const txs = packet.transactions;
   if (Array.isArray(txs) && txs.some(tx => tx && !transactionLooksSanitized(tx))) {
     return false;
@@ -7203,6 +7217,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // The ledger's own tag or note naming one person (#1760); the raw tags and notes never leave this reader.
       ...(explicitOwner === 'dale' || explicitOwner === 'amanda' ? { ownerTag: explicitOwner } : {}),
       isGroup: tx.isGroup === true,
+      ...(tx.isLedgerGroup === true ? { isLedgerGroup: true } : {}),
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,
@@ -7420,6 +7435,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && present.every(id => id != null && expected.includes(id))
       && children.every(child => child.accountRole && child.accountRole !== 'unmapped');
   };
+  // A parent-only response can already represent a group. When members are
+  // returned as rows, carry the existing membership check to Budget so an
+  // incomplete group can be identified without sending raw provider IDs.
+  const parentsWithChildRows = new Set(txs.filter(row => row?.parentId != null).map(row => String(row.parentId)));
+  for (const parent of txs) {
+    if (parent?.isGroup !== true || parent.id == null) continue;
+    const id = String(parent.id);
+    if (parentsWithChildRows.has(id) && groupChildIds.has(id) && !completeGroupParent(parent)) {
+      parent.groupMembersIncomplete = true;
+    }
+  }
   const splitUnreconciled = txs.some(parent => {
     if (!parent || parent.isGroup !== true || !COVERAGE_ACCOUNT_ROLES.has(parent.accountRole)) return false;
     const children = txs.filter(child => child && child !== parent && child.parentId != null
@@ -7626,6 +7652,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   if (lunchMoneyBudgets && !budgetEvidenceLooksSanitized(lunchMoneyBudgets)) {
     lunchMoneyBudgets = { source: 'provider-observe:lunchmoney', status: 'unavailable', reason: 'budget-read-failed' };
   }
+  const sourceReceipts = salarySourceReceipts({ transactions: sourceTransactions, transactionWindow: window,
+    accountMap: mapDoc, plan: opts.planForIdentity || opts.plan, asOf }, opts.identityRules);
   const packet = {
     schema: 'atlas-current-period-actuals/v1',
     observationAsOf: asOf,
@@ -7662,6 +7690,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       pendingCoverage,
       accountMap: mapDoc,
     }),
+    ...(Object.keys(sourceReceipts).length ? { salarySourceReceipts: sourceReceipts } : {}),
     representedActuals,
     transactions: txs,
     cardMinimumOwnership: minimumOwnership.status,
@@ -7686,6 +7715,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         'transaction-evidence-sanitization-failed');
     }
     packet.transactions = [];
+    delete packet.salarySourceReceipts;
     packet.representedActuals = representedActuals.map(row => ({
       id: row.id,
       date: row.date,
