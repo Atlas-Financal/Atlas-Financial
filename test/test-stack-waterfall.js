@@ -109,8 +109,8 @@ console.log('1–2. Every amount is a named published value');
   const c = fakeContainer();
   W.render(c, ctxOf([view]));
   const closed = proveSourced(c.innerHTML, view, 'Credit closed');
-  ok(closed.length === 11 && closed.every(x => !x.unpublished) && closed.filter(x => /cardMinimums/.test(x.source)).length === 2,
-    'nine lines plus the two (hidden) card rows, all published: three income lines, total, bills, budget, mortgage, credit, surplus',
+  ok(closed.length === 9 && closed.every(x => !x.unpublished) && closed.filter(x => /cardMinimums/.test(x.source)).length === 0,
+    'nine lines, all published, and no card-minimum cell (the Bills minimum is never a Credit figure): three income lines, total, bills, budget, mortgage, credit, surplus',
     closed.map(x => x.source).join(', '));
   ok(/data-source="stackSummary.income.total.amount">\$3,000\.50</.test(c.innerHTML)
     && /data-source="stackSummary.surplus.terms.credit">\$35\.25</.test(c.innerHTML)
@@ -120,13 +120,13 @@ console.log('1–2. Every amount is a named published value');
   c.clickCredit();
   const open = proveSourced(c.innerHTML, view, 'Credit open');
   const cardCells = open.filter(x => /cardMinimums/.test(x.source));
-  ok(cardCells.length === 2 && cardCells[0].text === '$25' && cardCells[1].text === '$10',
-    'opened, Credit lists one row per card with its published minimum', JSON.stringify(cardCells));
+  ok(cardCells.length === 0 && !/\$\s*(?:25|10)\b/.test(c.innerHTML.slice(c.innerHTML.indexOf('<ul class="wf-cards"'))),
+    'opened, Credit lists one row per card but prints no Bills minimum: no published paid back or total exists here', JSON.stringify(cardCells));
   ok(/<b>Invented card A<\/b>/.test(c.innerHTML) && /<b>triangle<\/b>/.test(c.innerHTML),
     'each card row is named by its debt label, else its id');
   const cardRows = [...c.innerHTML.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
-  ok(cardRows.join('|') === 'Invented card A $25|triangle $10' && !/<small/.test(c.innerHTML),
-    'each card row is its name and its minimum, no descriptor word (owner, 2026-11-20)', cardRows.join('|'));
+  ok(cardRows.join('|') === 'Invented card A — / —|triangle — / —' && !/<small/.test(c.innerHTML),
+    'each card row is its name and unavailable paid / total, never the minimum, no descriptor word (owner, 2026-12-02)', cardRows.join('|'));
   ok(/aria-expanded="true"/.test(c.innerHTML) && !/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'the toggle reports itself open');
   c.clickCredit();
   ok(/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'a second click closes it');
@@ -158,17 +158,20 @@ console.log('3. Unpublished values print nothing (F8)');
     'a withheld surplus shows its name and a dash: no reason sentence, no amount', slab && slab[1]);
   const shown = fakeContainer();
   W.render(shown, ctxOf([fullView()]));
-  ok(!/wf-dash/.test(shown.innerHTML), 'a published surplus has no dash');
-  // A card whose minimum is not published: its row shows the name and a dash (read as "not available"), never $0.
+  const shownSlab = /<div class="wf-slab[^"]*" data-row="surplus">([\s\S]*?)<\/div>\s*<\/section>/.exec(shown.innerHTML);
+  ok(shownSlab && !/wf-dash/.test(shownSlab[1]), 'a published surplus has no dash');
+  // The Bills minimums are never a Credit figure: whether a card's minimum is published (mbna) or not (triangle), with no
+  // published Credit row each card shows its name and unavailable paid / total (two dashes), never $0 and never the minimum.
   const gap = fullView();
   gap.stackSummary.bills.cardMinimums = [{ debtId: 'mbna', amount: 25 }, { debtId: 'triangle', amount: null }];
   const g = fakeContainer();
   W.render(g, ctxOf([gap]));
   proveSourced(g.innerHTML, gap, 'unpublished card minimum');
   const gapRows = [...g.innerHTML.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => m[1]);
-  ok(gapRows.length === 2 && /data-unpublished="true"><\/span><span class="wf-dash" role="img" aria-label="not available">—<\/span><\/span>$/.test(gapRows[1])
-    && !/wf-dash/.test(gapRows[0]) && !/\$0(?![\d.,])/.test(gapRows[1]),
-    'an unpublished card minimum: a dash in its row, never $0; a published one has no dash', gapRows[1]);
+  const gapText = gapRows.map(r => r.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+  ok(gapRows.length === 2 && gapText.join('|') === 'Invented card A — / —|triangle — / —' && gapRows.every(r => (r.match(/class="wf-dash"/g) || []).length === 2)
+    && !/\$0(?![\d.,])/.test(gapRows.join('')) && !/\$\s*25\b/.test(gapRows.join('')),
+    'a card with no published Credit row shows two dashes, never $0 and never its Bills minimum (published or not)', gapText.join('|'));
   const none = fakeContainer();
   W.render(none, ctxOf([{ id: 'x', start: '2026-10-09', timelineRole: 'current' }]));
   ok(cells(none.innerHTML).every(x => x.unpublished) && !MONEY.test(none.innerHTML), 'a period with no stackSummary prints no amount at all');
