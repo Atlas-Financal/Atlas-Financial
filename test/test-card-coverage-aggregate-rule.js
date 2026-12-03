@@ -758,14 +758,29 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   const read = (rows, covered) => run(world(rows, { ...base, ...(covered === undefined ? {} : { policy: policyWith(covered) }) }));
   const entry = state => state.coverage.unconfirmedCards;
 
-  // A purchase of 30 in an earlier period, covered in full: settled. Still listed with its own period, never the current one.
-  const settled = read([], 30);
+  // Grok Bot (rule 17, #2124): "settled" comes from evidence, never arithmetic. A purchase of 30 in an earlier period, covered in
+  // full, settles only when the card's own reading shows nothing owing from a dated sync that is not stale (#1769). Otherwise it
+  // is a carry and still holds the card. The balance edit sets the card's reading and its sync date.
+  const balanceEdit = (balance, updated) => x => {
+    const d = x.data.debts.find(d => d.id === 'mbna'); if (d) d.balance = balance;
+    const a = x.payload.accounts.find(a => a.id === 3004);
+    if (a) { a.balance = balance; a.updated_at = a.balance_last_update = updated ? updated + 'T17:00:00Z' : null; }
+  };
+  const readWith = (rows, covered, edit) => run(world(rows, { ...base, ...(covered === undefined ? {} : { policy: policyWith(covered) }), edit }));
+
+  // A fresh sync reading nothing owing: the earlier purchase is settled. Listed with its own period, never the current one.
+  const settled = readWith([], 30, balanceEdit(0, '2026-10-05'));
   assert.deepEqual(entry(settled), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
     periods: ['2026-09-04'], carried: false }], 'settled: listed against its own earlier period, not carried');
-  assert.equal(toConfirm(settled), false, 'settled: a settled earlier-period charge does not hold the current card');
+  assert.equal(toConfirm(settled), false, 'settled: a fresh nothing-owing reading releases the current card');
   assert.equal(settled.coverage.status, 'ready', 'settled: coverage ready');
-  assert.deepEqual(line(settled).stillToPayBack, line(read([])).stillToPayBack,
+  assert.deepEqual(line(settled).stillToPayBack, line(readWith([], undefined, balanceEdit(0, '2026-10-05'))).stillToPayBack,
     'settled: the card row reads exactly as an untouched pay-down card');
+  // Arithmetic alone does not settle it: the same covered row holds while the card reads owing (the fixture default is 400),
+  // while the reading is stale, or while it is unclear.
+  assert.equal(toConfirm(read([], 30)), true, 'covered but the card reads owing: still held as a carry');
+  assert.equal(toConfirm(readWith([], 30, balanceEdit(0, '2026-08-01'))), true, 'nothing owing from a stale sync: still held');
+  assert.equal(toConfirm(readWith([], 30, balanceEdit(null, '2026-10-05'))), true, 'an unclear reading: still held');
   assert.equal(settled.coverage.earlierPeriods, null, 'settled: nothing is carried');
 
   // The same purchase only partly covered (10 of 30): an unresolved carry on the same card holds the current card.
