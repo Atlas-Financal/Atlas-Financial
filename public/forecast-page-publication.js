@@ -66,6 +66,11 @@
       /trust$/i.test(k) && (v === 'calculated' || v === 'verified') ? 'estimated' : estimateStackCredit(v)]));
   }
 
+  // Never blank (owner rule): a Credit line whose card's own activity is To confirm (built in card-period's stackCreditLines) is
+  // never swapped for an earlier reading of that card.
+  const cardLineUnconfirmed = line => !!line && Array.isArray(line.stillToPayBack && line.stillToPayBack.reasons)
+    && line.stillToPayBack.reasons.includes('card-activity-unexpected');
+
   function publishStackSummary(result, plan, asOf, opts) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view || typeof view !== 'object') continue;
@@ -76,7 +81,9 @@
       // saved close) gets its lines here, from its own bills split, for display only (its remainder is the saved one).
       if (!periodCardCreditByPeriod.has(view) && opts && view.start && view.end && view.operatingPlanUnavailable !== true) {
         const own = periodCardCredit(plan, opts.debts, asOf, { start: view.start, end: view.end }, opts,
-          bills && Array.isArray(bills.cardMinimums) ? bills.cardMinimums : null, bills && bills.trust, null);
+          bills && Array.isArray(bills.cardMinimums) ? bills.cardMinimums : null, bills && bills.trust, null, undefined,
+          result && result.cardPurchaseCoverage && Array.isArray(result.cardPurchaseCoverage.unconfirmedCards)
+            ? result.cardPurchaseCoverage.unconfirmedCards : []);
         if (own) periodCardCreditByPeriod.set(view, { credit: own.credit, displayOnly: true });
       }
       let cardCredit = periodCardCreditByPeriod.get(view) || null;
@@ -99,7 +106,7 @@
         credit = { ...credit, lines: credit.lines.map(line => {
           const candidate = activity.cards.find(card => card.id === line.id);
           // #1669's thin card feed and BUILD 7's payer gap, under one rule (heldCardLineStandsIn above).
-          const held = candidate && heldCardLineStandsIn(line, candidate, credit.unconfirmedPayments) ? candidate : null;
+          const held = candidate && !cardLineUnconfirmed(line) && heldCardLineStandsIn(line, candidate, credit.unconfirmedPayments) ? candidate : null;
           if (!held) return line;
           const { observedAt, asOf: _asOf, ...datedLine } = held;
           return { ...estimateStackCredit(datedLine), deduction: line.deduction, activityObservedAt: observedAt };
