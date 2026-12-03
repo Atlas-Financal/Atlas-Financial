@@ -231,9 +231,9 @@ const mainPage = render(show, oldAdvice);
 const creditLine = html => (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [''])[0];
 // The revised Credit line reads the paid total beside the same published deduction.
 const deductionCell = html => (/<span class="n[^"]*" data-source="stackSummary\.surplus\.terms\.credit">[^<]*<\/span>/.exec(creditLine(html)) || [''])[0];
-ok(text(creditLine(live.wf)) === '− Credit $350 / $6.25' && text(deductionCell(live.wf)) === '$6.25'
+ok(text(creditLine(live.wf)) === '− Credit $350 / —' && cents(b.total) === 625
   && text(deductionCell(mainPage.wf)) === '$6',
-  'the Credit line reads paid back / deduction and preserves the full published $6.25 deduction', text(creditLine(live.wf)));
+  'shown unknown rows hold the Credit line; the published deduction stays 6.25, and main still prints its own deduction', text(creditLine(live.wf)));
 ok(/Already counted above −\$344/.test(text(mainPage.wf)) && /\$136\b/.test(text(mainPage.wf)),
   'control: main\'s dropdown printed Travel\'s 136 and "Already counted above −$344", the row this change removes', text(mainPage.wf).slice(0, 240));
 // The other cards' targets are dashes in the stack (new charges unknown): each keeps a dash row, never $0.
@@ -274,8 +274,9 @@ let overAdvice;
   ok(cents(v.stackSummary.creditBreakdown.total) === 16500 && sameAsMain(overAdvice, oldOver), 'Credit 165.00, with the same Credit, BAD and scoped Surplus comparison on every view');
   const pg = render(read, overAdvice, OVER.world), mpg = render(show, oldOver, OVER.world);
   ok(!/Already counted above|Not yet known|At least|As of|Paid back \/ Target|Left/i.test(text(pg.wf))
-    && deductionCell(pg.wf) !== '' && deductionCell(pg.wf) === deductionCell(mpg.wf) && /^− Credit \$0 \/ \$165$/.test(text(creditLine(pg.wf))),
-    'the page: no caption and no remainder in the dropdown, the Credit line $0 / $165 with main\'s deduction',
+    && /^− Credit \$0 \/ —$/.test(text(creditLine(pg.wf))) && deductionCell(pg.wf) === ''
+    && text(deductionCell(mpg.wf)) === '$165',
+    'the page: no caption and no remainder; sibling dashes hold the Credit line, and main still prints the $165 deduction',
     JSON.stringify(items(pg.wf)));
 }
 
@@ -356,8 +357,8 @@ console.log('3. Mutants: each must fail a check above');
   const src = readForecastPagePublicationSource();
   // The removed row restored on the page (main's waterfall row, read from main's breakdown): section 2 rejects it.
   const wsrcRow = read('public/stack-waterfall.js');
-  const rowBack = wsrcRow.replace("    }).join('');\n  }\n\n  // The published repayment sits",
-    "    }).join('') + '<li class=\"wf-card\" data-row=\"already-counted\"><span class=\"wf-name\"><b>Already counted above</b></span><span class=\"wf-amt\">−$344</span></li>';\n  }\n\n  // The published repayment sits");
+  const rowBack = wsrcRow.replace("    }).join('');\n  }\n\n  // The right side is always the published total",
+    "    }).join('') + '<li class=\"wf-card\" data-row=\"already-counted\"><span class=\"wf-name\"><b>Already counted above</b></span><span class=\"wf-amt\">−$344</span></li>';\n  }\n\n  // The right side is always the published total");
   ok(rowBack !== wsrcRow, 'the row mutant targets the dropdown');
   const rb = render(file => (file === 'public/stack-waterfall.js' ? rowBack : read(file)), advice);
   ok(/Already counted above/.test(text(rb.wf)), 'MUTANT: the "Already counted above" row restored is printed, which section 2 rejects');

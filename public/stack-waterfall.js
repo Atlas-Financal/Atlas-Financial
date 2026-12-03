@@ -10,8 +10,8 @@
  * Every amount is read from one named published value and printed as is
  * (L-001): no sum, difference or allocation of money happens here. The Total
  * is stackSummary.income.total, the Surplus is stackSummary.surplus.amount and
- * the Credit line is stackSummary.surplus.terms.credit, never added up on the
- * page. A value Forecast did not publish prints nothing for its row (F8),
+ * the Credit line's right side is the published total of the rows under it, never the Surplus
+ * deduction and never added up on the page. A value Forecast did not publish prints nothing for its row (F8),
  * never $0, so a saved close's withheld lines read blank.
  *
  * Sources, per row (see LINE_SOURCES):
@@ -19,8 +19,9 @@
  *   Bills          stackSummary.bills.other
  *   Budget         budgetHold (the Household budget hold the surplus deducts)
  *   Mortgage       stackSummary.bills.mortgage
- *   Credit         stackSummary.credit.totals.paidBack / stackSummary.surplus.terms.credit.
- *                  Each dropdown row reads its payment, target, minimum and remainder from the selected period.
+ *   Credit         stackSummary.credit.totals.paidBack / stackSummary.credit.totals.target.
+ *                  The Surplus keeps its own Credit term. Each dropdown row reads its payment and target
+ *                  from the selected period.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
  *   Unassigned cash debits  stackSummary.surplus.terms.unexplainedPostedCash, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
@@ -160,21 +161,32 @@
   }
 
   const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';
-  const cardCell = (view, amount, source, trust, format = repaymentMoney) => isAmount(amount)
+  // held marks a published number the row withholds because a shown card is a dash. The cell stays blank.
+  const cardCell = (view, amount, source, trust, format = repaymentMoney, held = false) => isAmount(amount)
     ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(format(amount))}</span>`
-    : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
+    : `<span class="n" data-source="${source}" data-unpublished="true"${held ? ' data-held="row-dash"' : ''}></span>${DASH}`;
   // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
   const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
     && target.reasons.includes('new-charges-unavailable');
 
   // Each figure can be known independently, read directly from the Credit stack's published values.
+  // Rows the Credit stack lists: a breakdown entry with no credit line is a Bills minimum the stack omits, so the
+  // dropdown omits it too. A line the breakdown names is listed even when its target is a dash.
+  const lineShown = line => !!(line && (line.paidBack?.amount > 0 || line.minimum?.amount > 0 || line.target?.amount > 0));
+  function visibleCreditLines(lines, breakdownRows) {
+    const seen = new Set();
+    const visible = [];
+    const add = line => {
+      if (!line || seen.has(line.id)) return;
+      seen.add(line.id);
+      visible.push(line);
+    };
+    for (const row of breakdownRows) add(lines.find(line => line && line.id === row?.debtId));
+    for (const line of lines) if (lineShown(line)) add(line);
+    return visible;
+  }
   function targetRows(ctx, view, breakdownRows, lines) {
-    const rows = [...breakdownRows];
-    for (const line of lines) {
-      if (line && (line.paidBack?.amount > 0 || line.minimum?.amount > 0 || line.target?.amount > 0)
-        && !rows.some(row => row?.debtId === line.id))
-        rows.push({ debtId: line.id });
-    }
+    const rows = visibleCreditLines(lines, breakdownRows).map(line => ({ debtId: line.id }));
     // Each row is the card's name and "paid / total" and nothing else (owner, Dale, 2026-12-02: no descriptors, no header
     // label, no Minimum, no Left, no check, no date). A card with no published line has no paid or total to print: two dashes.
     return rows.map(row => {
@@ -195,26 +207,38 @@
     }).join('');
   }
 
-  // The published repayment sits beside the Credit deduction that the surplus subtracts. Where that deduction is withheld
-  // (no Surplus term to print), the right side is the published total of the rows listed below it
-  // (stackSummary.credit.totals.target, the figure the Credit card's head prints), never a dash beside rows that all show
-  // a total. A total of zero beside a card whose own target is an unknown zero is no known total: a dash, as in the Credit
-  // card. Nothing is added up here.
+  // The right side is always the published total of the rows listed below (stackSummary.credit.totals.target),
+  // whether or not the Surplus deduction is published. The Surplus keeps its own Credit term; this line does not print it.
+  // A shown row whose target is a dash holds that total, so a positive published total never sits over a dash. Both
+  // unavailable kinds hold it: a numeric new-charges-unavailable placeholder (a published $0 the row prints as a dash)
+  // and an explicitly unavailable target. The Bills-minimum fallback rows are dashes too (they are not the minimum),
+  // so they hold the total. A total of zero beside a card whose own target is an unknown zero is no known total: a dash,
+  // as in the Credit card. Nothing is added up here.
   const TARGET_SOURCE = 'stackSummary.credit.totals.target';
+  const targetPrintsDash = line => !line || !line.target || !isAmount(line.target.amount) || isUnknownZero(line.target);
+  function shownRowsHoldTotal(view) {
+    const lines = Array.isArray(view.stackSummary?.credit?.lines) ? view.stackSummary.credit.lines : [];
+    const breakdownRows = Array.isArray(view.stackSummary?.creditBreakdown?.rows) ? view.stackSummary.creditBreakdown.rows : [];
+    const visible = visibleCreditLines(lines, breakdownRows);
+    if (visible.length > 0) return visible.some(targetPrintsDash);
+    const minimums = view.stackSummary?.bills?.cardMinimums;
+    return Array.isArray(minimums) && minimums.some(card => card && card.debtId != null);
+  }
   function rowsTotalCell(view) {
     const target = readPath(view, TARGET_SOURCE);
     const lines = Array.isArray(view.stackSummary?.credit?.lines) ? view.stackSummary.credit.lines : [];
     const unknownZero = isUnknownZero(target)
       || (!!target && target.amount === 0 && lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
-    const total = target && typeof target === 'object' && !unknownZero ? target.amount : null;
-    return cardCell(view, total, TARGET_SOURCE + '.amount', TARGET_SOURCE + '.trust');
+    const published = target && typeof target === 'object' && isAmount(target.amount) ? target.amount : null;
+    const suppress = unknownZero || shownRowsHoldTotal(view);
+    const total = published != null && !suppress ? published : null;
+    return cardCell(view, total, TARGET_SOURCE + '.amount', TARGET_SOURCE + '.trust', repaymentMoney, suppress && published != null);
   }
   function creditFigure(view) {
     const paid = readPath(view, PAID_SOURCE);
-    if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
-    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
-    const right = isAmount(readPath(view, lineSource(view, 'credit'))) ? amountCell(view, 'credit') : rowsTotalCell(view);
-    return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${right}</span>`;
+    const paidAmount = paid && typeof paid === 'object' ? paid.amount : null;
+    const paidCell = cardCell(view, paidAmount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
+    return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${rowsTotalCell(view)}</span>`;
   }
 
   // The waterfall's Mortgage line opens the mortgage sheet (owner, Dale, 2026-11-20: no Mortgage card; the line stays

@@ -36,14 +36,22 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
       .filter(cell => cell[1] !== 'stackSummary.credit.totals.paidBack.amount');
     assert.equal(cells.length, 1, `one ${row} amount cell`);
     const [cell] = cells;
-    // D3 (#2131): when the Surplus withholds its Credit deduction, the Credit line shows the
-    // published total of the cards listed under it instead, never a sum made on the page.
-    if (row === 'credit' && expected === null && cell[1] === 'stackSummary.credit.totals.target.amount') {
-      assert.ok(published == null, 'credit deduction withheld by Forecast');
+    // D3 (#2131): the Credit line's right side is the rows total. A shown dash holds it. The Surplus
+    // term stays the caller's expected figure, published or withheld, and is not what the line prints.
+    if (row === 'credit' && cell[1] === 'stackSummary.credit.totals.target.amount') {
+      const term = view.stackSummary?.surplus?.terms?.credit
+        ?? view.stackSummary?.surplus?.deductions?.credit
+        ?? null;
+      if (expected === null) assert.equal(term, null, 'credit deduction withheld by Forecast');
+      else assert.equal(term, expected, 'credit deduction published to the cent');
       const total = view.stackSummary?.credit?.totals?.target?.amount;
-      if (total == null) assert.equal(cell[3], '', 'credit total withheld too: no invented amount');
-      else assert.ok(cell[3] === dollars(total, false, true) || cell[3] === dollars(total),
-        `credit line shows the published card total (${cell[3]})`);
+      const held = /data-held="row-dash"/.test(cell[2]) || /data-unpublished="true"/.test(cell[2]);
+      if (held || total == null) {
+        assert.equal(cell[3], '', 'credit total withheld: the line shows no invented amount');
+      } else {
+        assert.ok(cell[3] === dollars(total, false, true) || cell[3] === dollars(total),
+          `credit line shows the published card total (${cell[3]})`);
+      }
       continue;
     }
     assert.equal(cell[1], source, `${row} source`);

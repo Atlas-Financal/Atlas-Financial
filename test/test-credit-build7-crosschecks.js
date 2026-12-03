@@ -104,9 +104,9 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   ok(b.basis === 'targets' && b.rows[0].debtId === 'travelvisa' && b.rows[0].amount === 0 && b.rows.slice(1).every(r => r.amount === null)
     && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
   const p = page(one.rec, one.data, v1.start);
-  ok(p.head === '$105 / $89' && p.green, 'the page head reads $105 / $89, green (every target paid back)', p.head);
-  ok(p.line === '− Credit $105 / $9' && p.row('travelvisa') === '$105 / $89' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
-    'the page Credit line reads $105 / $9 and the dropdown row $105 / $89, with no caption or descriptor', p.line);
+  ok(p.head === '$105 / —' && p.green, 'the page head withholds the partial target over a shown unknown row; paid back stays $105, green', p.head);
+  ok(p.line === '− Credit $105 / —' && p.row('travelvisa') === '$105 / $89' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
+    'a shown unknown row holds the rows total, so the Credit line does not print the partial total or the $9 deduction; the dropdown row stays $105 / $89', p.line);
 }
 
 console.log('2. A real Budget offset, reconciled independently against the deduction and the Surplus');
@@ -127,10 +127,12 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
   ok(cents(v1.balanceAfterDeductions) === 84100 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
     'Balance After Deductions agrees: the bills hold the 25 minimum, so the card term is 9 - 25 = -16');
   const p = page(one.rec, one.data, v1.start);
-  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'budgetHold', 'stackSummary.bills.mortgage',
-    'stackSummary.surplus.terms.credit'].map(p.cell);
-  ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0)
-    && p.cell('stackSummary.surplus.amount') === 841, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and Credit is the printed Surplus 841',
+  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'budgetHold', 'stackSummary.bills.mortgage'].map(p.cell);
+  const creditTerm = cents(terms.credit) / 100;
+  ok(printed.every(Number.isFinite) && creditTerm === 9
+    && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0) - creditTerm
+    && p.cell('stackSummary.surplus.amount') === 841 && p.line === '− Credit $105 / —',
+    'the printed rows plus the published Credit term of 9 are the Surplus 841; the line withholds the partial rows total',
     JSON.stringify(printed));
 }
 
@@ -158,8 +160,8 @@ console.log('3. A completed period beside a retained current-period reading');
       && cents(v.stackSummary.surplus.deductions.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
-    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '$20 / $25',
-      `${label}: the page prints the dropdown row $20 / $25 (no remainder, no minimum), the Credit line $20 / $25 and the head $20 / $25`, p.line);
+    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / —' && p.head === '$20 / —',
+      `${label}: the dropdown row stays $20 / $25; a shown unknown row holds both headlines`, p.line + ' | ' + p.head);
   }
   // Control: the retained reading did reach the current view, so the completed view's refusal is not vacuous.
   const cur = withHeld.rec.payPeriodViews.find(v => v.role === 'active');

@@ -61,8 +61,8 @@ const fmtCell = (source, v) => equationSources.has(source) || source.startsWith(
   ? fmtExact(v, source === W.LINE_SOURCES.surplus) : fmt(v);
 const readPath = (obj, p) => p.split('.').reduce((n, k) => (n && typeof n === 'object' ? n[k] : undefined), obj);
 const unescape = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-const cells = html => [...html.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?>([^<]*)<\/span>/g)]
-  .map(m => ({ source: m[1], unpublished: !!m[2], text: unescape(m[3]) }));
+const cells = html => [...html.matchAll(/<span class="n" data-source="([^"]+)"( data-unpublished="true")?( data-held="row-dash")?>([^<]*)<\/span>/g)]
+  .map(m => ({ source: m[1], unpublished: !!m[2], held: !!m[3], text: unescape(m[4]) }));
 const MONEY = /[−+]?\$[\d,]+(?:\.\d+)?/g;
 
 function fakeContainer() {
@@ -96,8 +96,10 @@ function proveSourced(html, view, label) {
     return typeof v !== 'number' || c.text !== expect;
   });
   ok(wrong.length === 0, `${label}: every printed amount is its named published value`, JSON.stringify(wrong));
-  const blankWrong = cs.filter(c => c.unpublished && (c.text !== '' || typeof readPath(view, c.source) === 'number'));
+  const blankWrong = cs.filter(c => c.unpublished && !c.held && (c.text !== '' || typeof readPath(view, c.source) === 'number'));
   ok(blankWrong.length === 0, `${label}: a blank cell is exactly an unpublished value`, JSON.stringify(blankWrong));
+  const heldWrong = cs.filter(c => c.held && (!c.unpublished || c.text !== '' || typeof readPath(view, c.source) !== 'number'));
+  ok(heldWrong.length === 0, `${label}: a held cell is a blank over a published number`, JSON.stringify(heldWrong));
   const printed = (html.match(MONEY) || []).length;
   ok(printed === published.length, `${label}: no money is printed outside a sourced cell`, `${printed} amounts, ${published.length} sourced`);
   return cs;
@@ -109,13 +111,17 @@ console.log('1–2. Every amount is a named published value');
   const c = fakeContainer();
   W.render(c, ctxOf([view]));
   const closed = proveSourced(c.innerHTML, view, 'Credit closed');
-  ok(closed.length === 9 && closed.every(x => !x.unpublished) && closed.filter(x => /cardMinimums/.test(x.source)).length === 0,
-    'nine lines, all published, and no card-minimum cell (the Bills minimum is never a Credit figure): three income lines, total, bills, budget, mortgage, credit, surplus',
-    closed.map(x => x.source).join(', '));
+  ok(closed.length === 10 && closed.filter(x => !x.unpublished).length === 8
+    && closed.filter(x => /cardMinimums/.test(x.source)).length === 0
+    && closed.some(x => x.source === 'stackSummary.credit.totals.paidBack.amount' && x.unpublished)
+    && closed.some(x => x.source === 'stackSummary.credit.totals.target.amount' && x.unpublished),
+    'ten cells: eight published lines, and two withheld Credit cells because the Bills-minimum fallback rows are dashes; no card-minimum cell',
+    closed.map(x => x.source + (x.unpublished ? ' withheld' : '')).join(', '));
   ok(/data-source="stackSummary.income.total.amount">\$3,000\.50</.test(c.innerHTML)
-    && /data-source="stackSummary.surplus.terms.credit">\$35\.25</.test(c.innerHTML)
+    && !/stackSummary\.surplus\.terms\.credit"/.test(c.innerHTML)
+    && !/\$35\.25/.test(c.innerHTML)
     && /data-source="stackSummary.surplus.amount">\+\$865\.25</.test(c.innerHTML),
-    'the Total, the Credit deduction and the Surplus print their full published amounts');
+    'the Total and the Surplus print their full published amounts; the Credit deduction is not the header');
   ok(/<ul class="wf-cards" hidden>/.test(c.innerHTML), 'Credit starts closed');
   c.clickCredit();
   const open = proveSourced(c.innerHTML, view, 'Credit open');
@@ -147,7 +153,7 @@ console.log('3. Unpublished values print nothing (F8)');
   W.render(c, ctxOf([fullView(), saved], '2026-09-25'));
   const cs = proveSourced(c.innerHTML, saved, 'saved close');
   const blank = cs.filter(x => x.unpublished).map(x => x.source);
-  ok(blank.length === 7 && cs.find(x => x.source === W.LINE_SOURCES.total).text === '$2,900'
+  ok(blank.length === 8 && cs.find(x => x.source === W.LINE_SOURCES.total).text === '$2,900'
     && cs.find(x => x.source === W.LINE_SOURCES.budget).text === '$750',
     'its withheld lines are blank; its published total and budget still print', blank.join(', '));
   ok(!/\$0(?![\d.,])/.test(c.innerHTML), 'nothing reads $0');
@@ -343,7 +349,8 @@ console.log('11. A real Forecast recommendation whose operating plan is unavaila
     // A $0 target published only because new charges are unknown is a blank (dash) cell by design, like the Credit stack's.
     const unknownZeroTarget = x => /\.target\.amount$/.test(x.source) && (t => !!t && t.amount === 0 && Array.isArray(t.reasons)
       && t.reasons.includes('new-charges-unavailable'))(readPath(view, x.source.replace(/\.amount$/, '')));
-    const blankBad = cs.filter(x => x.unpublished && typeof readPath(view, x.source) === 'number' && !unknownZeroTarget(x));
+    const heldTotal = x => x.held && x.source === 'stackSummary.credit.totals.target.amount';
+    const blankBad = cs.filter(x => x.unpublished && typeof readPath(view, x.source) === 'number' && !unknownZeroTarget(x) && !heldTotal(x));
     if (!bad.length && !blankBad.length && (html.match(MONEY) || []).length === cs.filter(x => !x.unpublished).length) periods++;
   }
   ok(periods === unavailable.payPeriodViews.length, 'every period of the unavailable recommendation prints only its published values (' + periods + ' periods)');
@@ -368,8 +375,10 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   // The rows the page prints, read back out of the markup: data-row, operator, source and printed text of each line's first cell.
   const rowsOf = html => [...html.matchAll(/<li class="wf-line[^"]*" data-row="([^"]*)">([\s\S]*?)<\/li>/g)].map(m => {
     const op = /<span class="op" aria-hidden="true">([^<]*)<\/span>/.exec(m[2]);
-    const cell = /<span class="n[^"]*" data-source="([^"]+)"[^>]*>([^<]*)<\/span>/.exec(m[2]);
-    return { row: m[1], op: op ? op[1] : null, source: cell ? cell[1] : null, text: cell ? unescape(cell[2]) : null };
+    const spans = [...m[2].matchAll(/<span class="n[^"]*" data-source="([^"]+)"([^>]*)>([^<]*)<\/span>/g)];
+    const cell = spans.find(span => span[1] === 'stackSummary.credit.totals.target.amount') || spans[0];
+    const unpublished = cell && /data-unpublished/.test(cell[2]);
+    return { row: m[1], op: op ? op[1] : null, source: cell ? cell[1] : null, text: !cell || unpublished ? null : unescape(cell[3]) };
   });
   const slabOf = html => { const m = /data-row="surplus">[\s\S]*?data-source="([^"]+)"[^>]*>([^<]*)</.exec(html); return m ? { source: m[1], text: unescape(m[2]) } : null; };
   // Independent of the block: total income, less every printed row marked −, is the Surplus.
@@ -378,11 +387,17 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     const rows = rowsOf(html).filter(r => r.text !== null);
     const total = rows.find(r => r.row === 'total');
     const slab = slabOf(html);
-    return { total: total ? printedAmount(total.text) : null, minus: rows.filter(r => r.op === '−').map(r => printedAmount(r.text)), surplus: slab ? printedAmount(slab.text) : null };
+    const minusRows = rows.filter(r => r.op === '−');
+    const credit = minusRows.find(r => r.row === 'credit');
+    return { total: total ? printedAmount(total.text) : null,
+      minus: minusRows.filter(r => r.row !== 'credit').map(r => printedAmount(r.text)),
+      credit: credit && credit.text != null ? printedAmount(credit.text) : null,
+      surplus: slab ? printedAmount(slab.text) : null };
   };
   const cents = amount => Math.round(amount * 100);
-  const reconciles = s => [s.total, s.surplus, ...s.minus].every(Number.isFinite)
-    && cents(s.total) - s.minus.reduce((sum, amount) => sum + cents(amount), 0) === cents(s.surplus);
+  // The Credit line prints the rows total, or a dash when a shown row holds it. The Surplus still closes on its published Credit term.
+  const reconciles = (s, creditTerm) => [s.total, s.surplus, creditTerm, ...s.minus].every(Number.isFinite)
+    && cents(s.total) - s.minus.reduce((sum, amount) => sum + cents(amount), 0) - cents(creditTerm) === cents(s.surplus);
 
   // Invented: $1,400 income, $400 Budget, $200 linked savings item, nothing else, so Surplus is +$800.
   const withItem = () => {
@@ -413,8 +428,9 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   const order = rows.map(r => r.row).join(',');
   ok(order === 'dale,amanda,other,total,bills,budget,mortgage,credit,savings-item', 'it sits after Credit, before the Surplus slab', order);
   const sums = sumsOnScreen(out);
-  ok(JSON.stringify(sums) === JSON.stringify({ total: 1400, minus: [0, 400, 0, 0, 200], surplus: 800 }) && reconciles(sums),
-    'the repro: $1,400 − $0 − $400 − $0 − $0 − $200 = +$800, and the printed rows add up to the printed Surplus', JSON.stringify(sums));
+  ok(JSON.stringify(sums) === JSON.stringify({ total: 1400, minus: [0, 400, 0, 200], credit: null, surplus: 800 })
+    && view.stackSummary.surplus.terms.credit === 0 && reconciles(sums, 0),
+    'the repro: $1,400 − $0 − $400 − $0 − $200 = +$800; the Credit line has no rows total and its published term is 0', JSON.stringify(sums));
   // Money on the block is still only in sourced cells (nothing computed or printed outside a published value).
   proveSourced(out, view, 'with a savings-item term');
 
@@ -447,9 +463,11 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   withheld.stackSummary.surplus.deductions = { credit: 0, savingsItemSpending: 200, savingsItemSpendingTrust: 'calculated' };
   const independent = W.html(ctxOf([withheld]), {});
   ok(/data-source="stackSummary\.surplus\.deductions\.savingsItemSpending">\$200</.test(independent)
-    && /data-source="stackSummary\.surplus\.deductions\.credit">\$0</.test(independent)
+    && !/stackSummary\.surplus\.deductions\.credit"/.test(independent)
+    && /stackSummary\.credit\.totals\.target\.amount" data-unpublished="true"/.test(independent)
+    && withheld.stackSummary.surplus.deductions.credit === 0
     && sumsOnScreen(independent).surplus === null,
-  'an unavailable close keeps the independently published Savings item and Credit zero without a surplus');
+  'an unavailable close keeps the independently published Savings item; the Credit line prints no deduction and no rows total');
   // A last recorded snapshot prints no Savings items line even when a savings item is published beside it: the snapshot
   // carries no formula and no term, and today's deduction never sits beside it.
   const snapItem = withItem();
@@ -476,8 +494,8 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     const render = (v, mod) => (mod || W).html({ data, plan: data.plan, recommendation: rec, selectedPeriodKey: v.start, Forecast: F }, {});
     const s = sumsOnScreen(render(cur));
     ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === 200 && cur.stackSummary.surplus.amount === 800
-      && s.total === 1400 && s.surplus === 800 && s.minus.includes(200) && reconciles(s),
-    'on the real Forecast publication: the printed rows add up to the published +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
+      && s.total === 1400 && s.surplus === 800 && s.minus.includes(200) && reconciles(s, cur.stackSummary.surplus.terms.credit),
+    'on the real Forecast publication: the printed rows plus the published Credit term add up to the +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
     let checked = 0, withheld = 0;
     const broke = [];
     for (const v of rec.payPeriodViews) {
@@ -488,7 +506,8 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
         continue;
       }
       checked++;
-      if (!reconciles(t)) broke.push([v.start, t]);
+      const creditTerm = v.stackSummary.surplus.terms && v.stackSummary.surplus.terms.credit;
+      if (!reconciles(t, creditTerm)) broke.push([v.start, t]);
     }
     ok(checked > 0 && withheld > 0 && broke.length === 0,
       `published results reconcile (${checked}) and withheld results stay blank (${withheld})`, JSON.stringify(broke));
@@ -507,13 +526,13 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
   };
   const dropped = mutantOf('isAmount(itemTerm) && itemTerm !== 0', 'false');
   const droppedHtml = dropped.html(ctxOf([view]), {});
-  ok(!reconciles(sumsOnScreen(droppedHtml)) && !/savings-item/.test(droppedHtml),
+  ok(!reconciles(sumsOnScreen(droppedHtml), 0) && !/savings-item/.test(droppedHtml),
     'mutant: dropping the row leaves $1,400 − $0 − $400 − $0 − $0 ≠ +$800, and the reconciliation fails', JSON.stringify(sumsOnScreen(droppedHtml)));
   const zeroRow = mutantOf('isAmount(itemTerm) && itemTerm !== 0', 'isAmount(itemTerm)');
   ok(/savings-item/.test(zeroRow.html(ctxOf([zeroView]), {})) && zeroRow.html(ctxOf([zeroView]), {}) !== absent,
     'mutant: printing a zero term adds a row, which the byte-identical check above catches');
   const wrongSource = mutantOf("savingsItem: 'stackSummary.surplus.terms.savingsItemSpending'", "savingsItem: 'stackSummary.surplus.terms.household'");
-  ok(!reconciles(sumsOnScreen(wrongSource.html(ctxOf([view]), {}))), 'mutant: reading the wrong published term fails the reconciliation');
+  ok(!reconciles(sumsOnScreen(wrongSource.html(ctxOf([view]), {})), 0), 'mutant: reading the wrong published term fails the reconciliation');
 }
 
 async function proveOverduePayroll() {

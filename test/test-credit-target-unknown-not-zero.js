@@ -5,7 +5,8 @@
  * the reason new-charges-unavailable): that prints the dash, never a false "$0".
  *
  *   1. An invented card with a $47 purchase, an unlinked $16 merchant credit and no payment, with a $25 minimum: Forecast
- *      publishes a target of 25 (reason new-charges-unavailable). The sheet, the row and the head print the plain $25.
+ *      publishes a target of 25 (reason new-charges-unavailable). The sheet and that card's row print the plain $25.
+ *      A sibling row whose target is an unknown zero holds the Credit head, so the head does not print this partial $25.
  *   2. The same card with no minimum: the published target is 0 only because charges are unknown. The sheet, the row, the sheet
  *      headline and the head show the dash, never "$0", and the row keeps no bare "/ $0" divisor.
  *   3. Control: a published complete target prints plainly.
@@ -58,7 +59,7 @@ async function scenario(hasMinimum) {
   ok(a.card.target.amount === 25 && a.card.target.newCharges === null && a.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a target of 25 with new-charges-unavailable', JSON.stringify(a.card.target));
   ok(a.target === '$25', 'the card sheet Target reads the plain "$25"', a.target);
-  ok(/\/ \$25$/.test(a.head), 'the Credit head reads the plain "/ $25"', a.head);
+  ok(/\/ —$/.test(a.head) && !/\/ \$25$/.test(a.head), 'a visible unknown-zero row holds the Credit head, so it does not print this card\'s partial $25', a.head);
   ok(/\/ \$25$/.test(a.row), 'the Credit row reads the plain "/ $25"', a.row);
   ok(noBound(a.sheet) && noBound(a.credit), 'no "≥" anywhere on the sheet or the Credit block');
 

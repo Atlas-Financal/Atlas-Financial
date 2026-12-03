@@ -385,8 +385,7 @@ function waterfall(view, html) {
     ['stackSummary.income.total.amount', s.income.total.amount],
     ['stackSummary.bills.other', s.bills.other],
     ['budgetHold', view.budgetHold],
-    ['stackSummary.bills.mortgage', s.bills.mortgage],
-    ['stackSummary.surplus.terms.credit', t.credit]
+    ['stackSummary.bills.mortgage', s.bills.mortgage]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
   if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
@@ -396,11 +395,13 @@ function waterfall(view, html) {
     assert.equal(cents(value), cents(raw), key);
     return cents(value);
   });
+  assert.ok(Number.isFinite(t.credit), 'published Credit term');
+  const creditTerm = cents(t.credit);
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
-  assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
-  assert.equal(cents(surplus), subtract(printed), 'printed amounts add up to the cent');
+  assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw)).concat(creditTerm)), 'waterfall cents');
+  assert.equal(cents(surplus), subtract(printed.concat(creditTerm)), 'printed amounts plus the published Credit term add up to the cent');
 }
 function cardTile(html, line) {
   const card = capture(
@@ -442,7 +443,9 @@ function surfaces(r, ids = ['travelvisa']) {
   assert.equal(r.s.credit.totals.target.amount, headTarget, 'head target is the sum of the displayed lines');
   if (r.s.credit.totals.paidBack.amount !== null)
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
-  const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
+  // A visible unknown-zero row holds a positive published total too: that number would be only the other cards.
+  const shownUnknownDash = r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target && l.target.amount === 0 && l.target.reasons.includes('new-charges-unavailable'));
+  const unknownZero = shownUnknownDash || (headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable')));
   assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
   // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
   // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
@@ -783,7 +786,7 @@ async function compact(p) {
     assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
-    assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
+    assert.equal(cell(html, 'stackSummary.credit.totals.target.amount'), null, name + ': a shown unknown row holds the rows total');
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }

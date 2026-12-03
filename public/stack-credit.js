@@ -167,10 +167,16 @@
     const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;
     const paid = pb && num(pb.amount) ? pb.amount : null;
     const tg = t.target && typeof t.target === 'object' ? t.target : null;
-    // The published total is printed as Forecast publishes it, except that a total of zero beside a card whose own published
-    // target is an unknown zero is no known total: a dash, never "$0" (a presence check on the lines, never a sum).
-    const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
+    // The published total is printed as Forecast publishes it, except when it is not a known total of the rows below.
+    // A total of zero beside a card whose own published target is an unknown zero is a dash, never "$0". A positive
+    // total is the same dash when a visible row is that unknown-new-charges placeholder: the number would be only the
+    // other cards. A presence check on the lines, never a sum.
+    const shownUnknownDash = reading.lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target));
+    const unknownZero = isUnknownZero(tg) || (!!tg && num(tg.amount) && shownUnknownDash);
     const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
+    // A held total is still a published figure with one side blank. Paid withheld beside it stays "— / —",
+    // not the single dash that means Forecast published neither side.
+    const targetHeld = unknownZero && !!tg && num(tg.amount);
     const covered = t.targetCovered && t.targetCovered.value === true && COVERAGE_TRUST.includes(t.targetCovered.trust)
       && !reading.lines.some(line => line && line.status === 'upcoming');
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
@@ -178,7 +184,7 @@
       + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
       + '<span class="stack-credit-sr">paid back / total to pay back</span>'
-      + (paid != null || target != null
+      + (paid != null || target != null || targetHeld
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(money(paid))}</span>` : dash}`
           + (target != null ? `<i> / ${esc(repaymentMoney(target))}</i>` : `<i> / ${dash}</i>`) + '</span>'
         : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>—</span>')

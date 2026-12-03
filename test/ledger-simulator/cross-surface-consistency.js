@@ -90,6 +90,11 @@ function reconcileWaterfall(html, surplus) {
     .filter(row => row.includes('<span class="op" aria-hidden="true">−</span>'));
   const terms = Object.entries(surplus.terms).filter(([term]) => term !== 'income');
   const printed = terms.map(([term, value]) => {
+    if (term === 'credit') {
+      assert.ok(deductions.some(row => row.includes('data-source="stackSummary.credit.totals.target.amount"')),
+        'the Credit line names the rows total');
+      return dollarsToCents(value, term);
+    }
     const source = WATERFALL_DEDUCTIONS[term];
     assert.ok(source, 'the waterfall names the published term ' + term);
     const cell = `data-source="${source}">`;
