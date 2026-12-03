@@ -12757,7 +12757,6 @@
     }
     return worst;
   }
-  // Carry and settle rules for To confirm cards: see ForecastCardPeriod.cardsToConfirmIn (Grok Bot, rule 17).
   function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
     // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
     // this file alone publishes no card target and keeps the minimums, as before this ruling.
@@ -12778,7 +12777,7 @@
     }
     const util = utilisation(debts, opts.extraFacilities || opts.revolvingExtra, plan);
     const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond,
-      CardPeriodMovement.cardsToConfirmIn(unconfirmedCards, window.start, publication));
+      CardPeriodMovement.heldCardIds(unconfirmedCards));
     if (!credit) return null;
     if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable' };
     const lineIds = new Set(credit.lines.map(line => String(line.id)));
