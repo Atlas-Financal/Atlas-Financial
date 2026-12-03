@@ -63,9 +63,10 @@ async function proveCreditDropdownPaymentDetails() {
   nameAndFigures(partial.row);
   assert.equal(partial.paidGreen, false);
 
-  // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
+  // The closed period's own row is the paid amount over its target. A shown unknown row holds the
+  // Credit line, so the line does not print that row's total as if it were the whole.
   const complete = await render(await read(14, 20), date(0));
-  assert.match(complete.head, /Credit \$20 \/ \$25/);
+  assert.match(complete.head, /Credit \$20 \/ —/);
   assert.match(complete.row, /Invented card \$20 \/ \$25$/);
   nameAndFigures(complete.row);
 

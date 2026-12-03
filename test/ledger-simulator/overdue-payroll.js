@@ -52,7 +52,10 @@ async function proveOverduePayroll() {
   assert.match(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u);
   assert.equal(late.period.stackSummary.surplus.terms?.credit, late.period.stackSummary.creditBreakdown.total,
     'the overdue payroll hold keeps the independently published Credit deduction');
-  assert.match(late.html, /data-source="stackSummary\.surplus\.terms\.credit">\$122\.07</);
+  assert.equal(Math.round(late.period.stackSummary.surplus.terms.credit * 100), 12207);
+  // Shown unknown rows hold the Credit line. The deduction stays on the Surplus term and is not printed here.
+  assert.match(late.html, /data-source="stackSummary\.credit\.totals\.target\.amount" data-unpublished="true" data-held="row-dash"><\/span>/);
+  assert.doesNotMatch(late.html, /stackSummary\.surplus\.terms\.credit/);
 
   const short = await readStack(5, 200_000);
   assert.equal(short.payroll.actual, -2000);
