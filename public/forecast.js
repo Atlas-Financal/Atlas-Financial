@@ -13751,6 +13751,7 @@
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
   const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
+  classifyCurrentPeriodTransaction.payDownCardInterest = reconcileCardPurchases.payDownCardInterest;
 
   // The planned close's reason for each basis.
   const CARD_CLOSE_REASONS = Object.freeze({
