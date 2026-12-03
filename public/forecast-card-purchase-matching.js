@@ -313,9 +313,10 @@
     // pay-down (manual) card payment above that card's minimum in its pay
     // period, or the whole payment when no minimum is due, left household
     // cash and pays existing debt. This walk is its one authority: the same
-    // minimum-first allocation that settles the minimum. MBNA counts it only
-    // in a pay period whose manual account holds no posted purchase (one
-    // source per card per period); Triangle always.
+    // minimum-first allocation that settles the minimum. It is counted in every
+    // pay period, including one whose manual account holds a posted purchase: an
+    // unexpected row holds only its own card To confirm, and the payment that
+    // left Bills is still deducted (LEAD 15 ruling 4, #1965 7363360899).
     const payDownBeyond = [];
     // Lead blocker on #1394: an early payment (no minimum in its own pay
     // period) first meets the card's next minimum occurrence, which the next
