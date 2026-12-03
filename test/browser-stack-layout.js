@@ -220,26 +220,21 @@ const slabInk = (page, amount) => page.evaluate(value => {
       await page.close();
     }
 
-    console.log('the minimum\'s due date beside a waterfall Credit card name, at 390 (Dale, 2026-11-21)');
+    console.log('a waterfall Credit card row is its name and paid / total only, at 390 (Dale, 2026-12-02)');
     {
       const { page, errors } = await open(browser, 390);
       await openWaterfallCredit(page);
-      // Forecast marks the fixture's one card-minimum occurrence (a dated Travel card row): that row, and only that row, shows
-      // its date, small and grey, on the name's line, beside the name and clear of the amount.
-      const due = await page.$$eval('.stack-waterfall .wf-card', els => els.map(el => {
-        const d = el.querySelector('.wf-due'), b = el.querySelector('b'), a = el.querySelector('.wf-amt');
-        if (!d) return null;
-        const dr = d.getBoundingClientRect(), br = b.getBoundingClientRect(), ar = a.getBoundingClientRect();
-        const range = document.createRange(); range.selectNodeContents(d);
-        return { text: d.textContent, sameLine: Math.abs(dr.top + dr.height / 2 - (br.top + br.height / 2)) < 8, rightOfName: dr.left >= br.right - 0.5,
-          clear: dr.right <= ar.left, size: getComputedStyle(d).fontSize, grey: getComputedStyle(d).color !== getComputedStyle(b).color,
-          lines: new Set([...range.getClientRects()].map(x => Math.round(x.top))).size };
+      // Forecast still dates the fixture's card-minimum row, but the dropdown prints no date, check, caption or second line:
+      // each card row is the name and its paid / total, the name clear of the figure.
+      const rows = await page.$$eval('.stack-waterfall .wf-card', els => els.map(el => {
+        const b = el.querySelector('b'), a = el.querySelector('.wf-amt');
+        const br = b.getBoundingClientRect(), ar = a.getBoundingClientRect();
+        return { text: el.innerText.replace(/\s+/g, ' ').trim(), extras: el.querySelectorAll('.wf-due, .wf-check, .wf-card-detail, small').length,
+          clear: br.right <= ar.left };
       }));
-      const dated = due.filter(Boolean);
-      ok(due.length >= 1 && dated.length === 1 && /^[A-Z][a-z]{2} \d{1,2}$/.test(dated[0].text) && dated[0].sameLine && dated[0].rightOfName && dated[0].clear
-        && dated[0].lines === 1 && dated[0].size === '13px' && dated[0].grey,
-      'the one dated card shows its date beside the name on one line, small and grey, clear of the amount; no other card row shows one', JSON.stringify(due));
-      ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'no horizontal page scroll at 390 with the date shown');
+      ok(rows.length >= 1 && rows.every(r => r.extras === 0 && r.clear && !/Minimum|Left|Paid back|Target|[A-Z][a-z]{2} \d{1,2}\b|✓/.test(r.text)),
+        'every card row is the name and paid / total with no date, check, label or second line, clear of the amount', JSON.stringify(rows));
+      ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'no horizontal page scroll at 390');
       ok(errors.length === 0, 'no page errors', errors.join('; '));
       await page.close();
     }

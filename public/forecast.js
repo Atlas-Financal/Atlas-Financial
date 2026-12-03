@@ -500,11 +500,11 @@
   // `beyondMinimumPaid` (optional): the cash paid beyond each card's minimum, Map(card id -> cents), as periodCardCredit
   // passes it. One builder: given the same inputs this returns exactly the lines periodCardCredit publishes, so a card
   // cannot read two different deductions. No page reads this entry point; the page reads the view's stackSummary.credit.
-  function stackCreditLines(publication, bills, facilities, beyondMinimumPaid) {
+  function stackCreditLines(publication, bills, facilities, beyondMinimumPaid, unconfirmedCardIds) {
     const util = facilities && Array.isArray(facilities.debts)
       ? utilisation(facilities.debts, facilities.extra, facilities.plan) : null;
     return CardPeriodMovement.stackCreditLines(publication, bills, util ? util.rows : null,
-      beyondMinimumPaid instanceof Map ? beyondMinimumPaid : undefined);
+      beyondMinimumPaid instanceof Map ? beyondMinimumPaid : undefined, unconfirmedCardIds);
   }
   function expectedCreditLineMinimumCents(plan, from, to) {
     const out = new Map();
@@ -6833,8 +6833,10 @@
         if (withheldRow) {
           return { monthly: null, items, withheld: budgetTargetWithheldState(withheldRow.withheldReason) };
         }
-        if (((plan.budget && plan.budget.categories) || []).some(c => c && c.class === 'essential' && c.ledgerTargetUnavailable)) {
-          return { monthly: null, items, withheld: budgetTargetWithheldState('ledger-budget-unavailable') };
+        for (const c of (plan.budget && plan.budget.categories) || []) {
+          if (c && c.class === 'essential' && c.ledgerTargetUnavailable) {
+            return { monthly: null, items, withheld: budgetTargetWithheldState('ledger-budget-unavailable') };
+          }
         }
         return {
           monthly: Number(bd.essentialMonthly) || 0,
@@ -12763,7 +12765,7 @@
     }
     return worst;
   }
-  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges) {
+  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
     // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
     // this file alone publishes no card target and keeps the minimums, as before this ruling.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -12782,7 +12784,8 @@
       if (row && row.account != null && c != null && c > 0) beyond.set(String(row.account), (beyond.get(String(row.account)) || 0) + c);
     }
     const util = utilisation(debts, opts.extraFacilities || opts.revolvingExtra, plan);
-    const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond);
+    const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond,
+      CardPeriodMovement.heldCardIds(unconfirmedCards));
     if (!credit) return null;
     if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable' };
     const lineIds = new Set(credit.lines.map(line => String(line.id)));

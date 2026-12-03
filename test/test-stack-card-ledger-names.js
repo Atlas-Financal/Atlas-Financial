@@ -99,9 +99,9 @@ const text = html => html.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replac
   fns.waterfall(el, { data: { debts: [{ id: 'cardA', label: 'Plan A', ledgerName: 'Blue' }, { id: 'cardB', label: 'Plan B' }] }, plan: {},
     recommendation: { payPeriodViews: [view] }, selectedPeriodKey: view.start, Forecast: null });
   const t = text(el.innerHTML);
-  ok(/Blue \$25(?![\d.,])/.test(t) && !/Plan A/.test(t), 'waterfall: a credit row shows its ledger name', t);
-  ok(/Plan B \$10(?![\d.,])/.test(t), 'waterfall: no ledger name, the plan label');
-  ok(/cardZ \$5(?![\d.,])/.test(t), 'waterfall: no debt at all, the id (unchanged)');
+  ok(/Blue — \/ —/.test(t) && !/Plan A/.test(t), 'waterfall: a credit row shows its ledger name (and unavailable paid / total, never the Bills minimum)', t);
+  ok(/Plan B — \/ —/.test(t), 'waterfall: no ledger name, the plan label');
+  ok(/cardZ — \/ —/.test(t) && !/\$(?:25|10|5)(?![\d.,])/.test(t.slice(t.indexOf('Credit'))), 'waterfall: no debt at all, the id (unchanged name); no Bills minimum printed');
 }
 {
   const { fns } = load();

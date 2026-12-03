@@ -184,7 +184,8 @@ async function observe(world, paid, held = 0) {
       bills: dollarsToCents(minimumRow.planned, 'Bills scheduled minimum'),
       assistant: dollarsToCents(actionRow.planned, 'assistant scheduled minimum'),
       covered: credit.minimumCovered.value,
-      displayedCovered: cardButton.includes('aria-label="Minimum covered'),
+      // The row prints no check (owner, Dale, 2026-12-02); coverage is shown only by the sheet's Minimum row.
+      displayedCovered: /<dt>Minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(sheet) && !/Minimum covered|stack-credit-tick/.test(cardButton),
     },
     paidBack: {
       row: readAmount(cardButton, /aria-label="Paid back ([^"]+)"/, 'Credit row Paid back'),

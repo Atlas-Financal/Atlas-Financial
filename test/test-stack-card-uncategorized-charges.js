@@ -70,13 +70,14 @@ function assertPublishedRemainder(page, amount, displayed) {
   assert.equal(page.line.stillToPayBack.trust, 'estimated');
   assert.deepEqual(Array.from(page.line.stillToPayBack.reasons), []);
   assert.equal(page.summary.creditBreakdown.rows.find(row => row.debtId === cardId).amount, amount);
-  assert.match(page.waterfall, new RegExp(`data-source="stackSummary\\.creditBreakdown\\.rows\\.\\d+\\.amount">\\$${displayed}</span>`));
+  // The dropdown row is the card's name and paid / total only (owner, Dale, 2026-12-02): the published remainder is not printed there.
+  assert.doesNotMatch(page.waterfall, /Left|creditBreakdown\.rows/);
   assert.doesNotMatch(page.waterfall + page.sheet, /Not yet known|At least|As of/i);
 }
 
 function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, paid, target = 25) {
   assert.equal(line.minimumCovered.value, true);
-  assert.match(tile, /stack-credit-tick is-on"[^>]*aria-label="Minimum covered"/);
+  assert.doesNotMatch(tile, /stack-credit-tick|Minimum covered/, 'the row prints no check mark');
   assert.match(tile, new RegExp(`>\\+\\$${paid}</span><i class="stack-credit-of"> / \\$${target}</i>`));
   assert.match(sheet, /<dt>Minimum<\/dt><dd[^>]*><span[^>]*>\$25<\/span> <span[^>]*>✓<\/span>/);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
@@ -89,21 +90,19 @@ function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, pa
   assert.equal(total.amount, line.target.amount, 'the head target is this card\'s target');
   assert.match(credit, new RegExp(`data-stack-credit-total><span class="stack-credit-x[^"]*">\\$${paid}</span><i> / \\$${target}</i>`));
   assert.match(credit, new RegExp(`stack-credit-bar"[^>]*><i style="width:${(Math.min(1, paidBack.amount / total.amount) * 100).toFixed(1)}%">`));
-  assert.match(waterfall, /aria-label="Minimum paid">✓<\/span>/);
+  assert.doesNotMatch(waterfall, /wf-check|Minimum paid|✓/, 'the dropdown prints no check mark');
 }
 
 function assertUnknownRemainderWithPaidMinimum({ summary, waterfall }) {
   assert.equal(summary.creditBreakdown.rows.find(row => row.debtId === cardId).amount, null);
-  assert.match(waterfall, /Minimum <span[^>]*>\$25<\/span><span class="wf-check"[^>]*aria-label="Minimum paid">✓<\/span>/);
-  assert.match(waterfall, /Left .*aria-label="not available"/);
+  assert.doesNotMatch(waterfall, /Left|Minimum|wf-check/, 'the dropdown prints no Minimum, Left or check');
   assert.doesNotMatch(waterfall, /\$0\b/);
 }
 
 function assertZeroRemainderWithPaidMinimum({ summary, line, waterfall }) {
   assert.equal(line.stillToPayBack.amount, 0);
   assert.equal(summary.creditBreakdown.rows.find(row => row.debtId === cardId).amount, 0);
-  assert.match(waterfall, /Minimum <span[^>]*>\$25<\/span><span class="wf-check"[^>]*aria-label="Minimum paid">✓<\/span>/);
-  assert.match(waterfall, /Left <span[^>]*>\$0<\/span>/);
+  assert.doesNotMatch(waterfall, /Left|Minimum|wf-check/, 'the dropdown prints no Minimum, Left or check');
 }
 
 // One published stillToPayBack feeds the stack's sheet and the dropdown: an unknown amount is a dash in both, never $0.
@@ -114,8 +113,7 @@ function assertUnknownStillOwing({ line, sheet, summary, waterfall }) {
   assert.ok(row, 'the card keeps its row in the dropdown');
   assert.equal(row.amount, null, 'the dropdown row reads the same unknown amount');
   assert.ok(waterfall, 'the dropdown lists the card');
-  assert.match(waterfall, /Left .*aria-label="not available"/, 'the dropdown shows a dash');
-  assert.doesNotMatch(waterfall, /Left <span[^>]*>\$0/, 'the dropdown never shows $0');
+  assert.doesNotMatch(waterfall, /Left/, 'the dropdown prints no remainder at all, so never a $0 one');
 }
 
 function assertCharge({ summary, line, sheet, tile }, inOther = true, held = false) {
@@ -242,9 +240,9 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   assertPaidMinimum(aboveMinimum, 41, 117);
   assert.match(aboveMinimum.sheet, /<dt>Target<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the sheet prints the plain published target');
   const shownTarget = Number(aboveMinimum.tile.match(/<i class="stack-credit-of"> \/ \$(\d+)<\/i>/)[1]);
-  const shownRemainder = Number(aboveMinimum.waterfall.match(/data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$(\d+)<\/span>/)[1]);
-  assert.equal(shownTarget, shownRemainder + aboveMinimum.line.paidBack.amount,
-    'the Credit row target uses the same basis as the waterfall remainder on an over-limit card');
+  const publishedRemainder = aboveMinimum.line.stillToPayBack.amount;
+  assert.equal(shownTarget, publishedRemainder + aboveMinimum.line.paidBack.amount,
+    'the Credit row target uses the same basis as the published remainder on an over-limit card');
 
   const nearlyCovered = await render([candidate('Transfer')], { paymentAmount: 116.60, editObservation: useOverLimitCard });
   assert.equal(nearlyCovered.line.paidBack.amount, 116.60);
@@ -266,7 +264,7 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   assert.equal(roundsToZero.line.paidBack.amount, 24.51);
   assert.equal(roundsToZero.line.target.amount, 25);
   assertUnknownRepayment(roundsToZero);
-  assert.match(roundsToZero.waterfall, /Left .*aria-label="not available"/);
+  assert.doesNotMatch(roundsToZero.waterfall, /Left/);
   assert.doesNotMatch(roundsToZero.waterfall, /Minimum paid|\$0\b/);
   const halfDollar = await render([candidate('Transfer')], { paymentAmount: 24.50 });
   assertPublishedRemainder(halfDollar, 0.50, 1);

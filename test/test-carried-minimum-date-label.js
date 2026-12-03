@@ -1,8 +1,7 @@
 'use strict';
-// Invented provider -> Forecast -> Stack proof for #2033.
+// Invented provider -> Forecast -> Stack proof for #2033. Forecast keeps a carried minimum's original scheduled date; since
+// 2026-12-02 (owner, Dale: the Credit dropdown shows a card's name and paid / total only) the dropdown prints no date at all.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const Live = require('../scripts/live-plan');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -31,7 +30,7 @@ async function render(asOf, paid, { ordinary = false, both = false } = {}) {
   const begin = html.indexOf(`data-debt-id="${id}"`);
   assert.ok(begin >= 0, 'the card is present in the real Stack waterfall');
   const row = html.slice(begin, html.indexOf('</li>', begin));
-  const date = row.match(/class="wf-due">([^<]+)</)?.[1] || null;
+  const date = row.replace(/<[^>]*>/g, ' ').match(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}\b/)?.[0] || null;
   return { page, ctx, view, billRows, date, id };
 }
 
@@ -42,7 +41,7 @@ async function carriedControl(day) {
   assert.equal(carried[0].remaining, 5);
   assert.equal(carried[0].date, day, 'the cash-walk event stays on the observation day');
   assert.equal(carried[0].carriedRemainder.scheduledDate, '2026-09-25');
-  assert.equal(result.date, 'Sep 25', 'the display uses the original scheduled due date');
+  assert.equal(result.date, null, 'the dropdown prints no due date, carried or not');
   assert.equal(result.view.stackSummary.bills.cardMinimums.find(row => row.debtId === result.id).amount, 5);
   return result;
 }
@@ -52,37 +51,20 @@ async function main() {
   const later = await carriedControl('2026-10-06');
   const ordinary = await render('2026-10-05', null, { ordinary: true });
   assert.equal(ordinary.billRows.length, 1);
-  assert.equal(ordinary.date, 'Oct 7', 'an ordinary minimum keeps its own due date');
+  assert.equal(ordinary.date, null, 'an ordinary minimum prints no due date either');
   const both = await render('2026-10-05', 20, { both: true });
   assert.equal(both.billRows.length, 2, 'carry and ordinary minimum both remain');
-  assert.equal(both.date, null, 'two occurrences do not invent a single date');
+  assert.equal(both.date, null, 'two occurrences print no date');
   const paid = await render('2026-10-05', 25);
   assert.equal(paid.billRows.filter(row => row.carriedRemainder).length, 0, 'a fully paid minimum has no carry');
   assert.equal(paid.date, null);
 
-  // Missing carry dates fail closed rather than borrowing the walk date.
+  // A card whose carry has no scheduled date still prints no date and no date element.
   later.billRows[0].carriedRemainder.scheduledDate = null;
   const html = later.page.sandbox.StackWaterfall.html(later.ctx, { creditOpen: true });
   const start = html.indexOf(`data-debt-id="${later.id}"`);
-  assert.doesNotMatch(html.slice(start, html.indexOf('</li>', start)), /class="wf-due"/);
-
-  // Restore the old source in the real Stack loader and require the same
-  // invented two-day assertion to detect the regression.
-  const file = path.join(__dirname, '..', 'public', 'stack-waterfall.js');
-  const source = fs.readFileSync(file, 'utf8');
-  const fixed = 'rows[0].carriedRemainder ? rows[0].carriedRemainder.scheduledDate : rows[0].date';
-  assert.equal(source.split(fixed).length, 2, 'one mutation target');
-  const mutant = source.replace(fixed, 'rows[0].date');
-  const read = fs.readFileSync;
-  fs.readFileSync = function (target, ...rest) {
-    return path.resolve(String(target)) === file ? mutant : read.call(this, target, ...rest);
-  };
-  try {
-    await assert.rejects(carriedControl('2026-10-05'), /original scheduled due date/);
-  } finally {
-    fs.readFileSync = read;
-  }
-  console.log('Carried minimum date: Stack controls and old-source mutation passed.');
+  assert.doesNotMatch(html.slice(start, html.indexOf('</li>', start)), /wf-due/);
+  console.log('Carried minimum: Forecast keeps its scheduled date and the Stack dropdown prints none.');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
