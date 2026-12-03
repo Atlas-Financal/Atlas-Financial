@@ -120,7 +120,9 @@
     // a purchase: it is never reserved as one and is never unexpected activity.
     const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
     const payDownInterest = tx => !!tx && aggregate && Array.isArray(policy.payDownOnly)
-      && policy.payDownOnly.includes(cardId(tx)) && tx.pending === false && money(tx) != null && money(tx) > 0
+      && policy.payDownOnly.includes(cardId(tx)) && money(tx) != null && money(tx) > 0
+      // Only an explicitly posted row qualifies: a row with no posting evidence also reads pending === false.
+      && tx.pending === false && tx.savingsPostingEvidence === 'posted'
       && ((tx.originalDescriptionKnown === true
         // The packet drops the description text when the issuer finance-charge
         // identity was derived from it, and keeps only that flag.
