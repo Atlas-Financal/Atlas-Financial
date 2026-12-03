@@ -1,7 +1,7 @@
 'use strict';
 
-// #1879 / #2034 regression (Dale, 2026-12-03: "I don't think I've ever set a
-// budget in lunch money. I've always just set the budget with Atlas."). A
+// #1879 / #2034 regression. Precedence: a budget set in Lunch Money wins; where
+// the ledger never set one, the Atlas plan target is the owner's target. A
 // mapped Lunch Money group that has never had a budget is not evidence that
 // there is no budget: the row keeps its Atlas plan target and the household
 // budget total is published. A missing group stays unavailable (OD-018), and
