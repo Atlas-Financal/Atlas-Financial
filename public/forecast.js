@@ -11831,7 +11831,8 @@
     return 'future';
   }
 
-  // OD-018 / #1879: a missing group or a group with no set budget has an unknown target.
+  // OD-018 / #1879: a missing group has an unknown target. A group the ledger never set
+  // keeps the Atlas plan target (the owner's target); with no plan target, it is unknown.
   // A prior set monthly budget carries as estimated. The containing ledger period supplies
   // the dated target. Ordinary payday rows convert monthly to a 14-day share, while
   // first- or alternate-payday rows apply the full amount on their scheduled payday.
@@ -11887,6 +11888,10 @@
       if (planCategoryTargetInvalid(cat)) return cat;
       const entry = block.byRow[cat.id];
       const series = lunchMoneyTargetSeries(cat, entry);
+      // A mapped group with no Lunch Money budget ever set (series []) is not
+      // evidence of no budget: the owner sets budgets in Atlas, so the row keeps
+      // its plan target. Only a row with no plan target either is unavailable.
+      if (series?.length === 0 && (cat.plannedWeekly != null || cat.plannedPayday != null || cat.plannedMonthly != null)) return cat;
       if (entry?.reason === 'group-id-missing' || series?.length === 0) {
         changed = true;
         return { ...cat, plannedMonthly: null, plannedWeekly: null, plannedPayday: null,

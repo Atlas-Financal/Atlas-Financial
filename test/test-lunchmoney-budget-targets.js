@@ -91,9 +91,12 @@ console.log('1. Pay periods use the Lunch Money period containing their start (C
   }
   ok(near(row(oct9, 'pets').planned, 120), 'Oct 9 (first payday of October): pets holds the full 120');
   ok(near(row(oct23, 'pets').planned, 0), 'Oct 23: pets holds nothing (not the first payday of the month)');
-  for (const id of ['restaurants', 'dale-guilt-free']) {
-    const withheld = row(oct9, id);
-    ok(withheld.planned === null && withheld.hold === null, 'Missing ledger target withholds the row target and hold');
+  {
+    const withheld = row(oct9, 'restaurants');
+    ok(withheld.planned === null && withheld.hold === null, 'A missing budget group withholds the row target and hold (OD-018)');
+    const neverSet = row(oct9, 'dale-guilt-free');
+    ok(near(neverSet.planned, 150) && !neverSet.trust,
+      'dale-guilt-free (mapped group, no Lunch Money budget ever set) keeps its Atlas plan 150, untagged (never-set is not no-budget)');
   }
 }
 
@@ -290,6 +293,8 @@ console.log('10. The monthly Budget view tags a carried budget estimated too');
   ok(oct && near(oct.target, 1950) && oct.targetTrust === undefined, 'October: groceries reads its own 1950, untagged');
   const r = cat(nov, 'restaurants');
   ok(r && r.target === null, 'the monthly view also withholds an unresolved target');
+  const d = cat(nov, 'dale-guilt-free');
+  ok(d && d.target != null && d.targetTrust === undefined, 'the monthly view keeps the Atlas plan target for a never-set group');
 }
 
 console.log('11. A dated bill is netted from a monthly Lunch Money target exactly as from a plan target (lead blocker 1)');
