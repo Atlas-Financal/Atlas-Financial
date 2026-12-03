@@ -111,6 +111,37 @@ console.log('\n=== the term\'s cycle is the card ledger\'s pay period ===');
   JSON.stringify([first && first.predictedEndingBalanceTerms, term(r)]));
 }
 
+console.log('\n=== interest is not purchase activity (CHATGPT2 finding on #2122) ===');
+{
+  // Invented rows. A posted interest debit on the manual card (the bank's own description says
+  // interest) is classified as interest first: it is never purchase activity, so it must not
+  // suppress the paired payment above the minimum. Every figure is the 60 - 25 = 35 above.
+  const interest = ['card', 12.34, null, 'purchase', { original_name: 'Interest charged', category_name: 'Uncategorized' }];
+  const withInterest = run(card('mbna', [pay(60), interest]));
+  // Same interest with a payment equal to the minimum: the baseline already carrying the interest row's own budget effect (unchanged here), so the 35 is the only difference.
+  const interestAtMinimum = run(card('mbna', [pay(25), interest]));
+  ok(withInterest.coverage.status === 'ready', 'interest beside the payment: coverage stays ready', JSON.stringify(withInterest.coverage.issues));
+  ok(term(withInterest) === 35 && cents(withInterest.period.balanceAfterDeductions) === cents(interestAtMinimum.period.balanceAfterDeductions - 35),
+    'interest beside a 60 payment: the 35 beyond the minimum stays deducted ',
+    JSON.stringify([term(withInterest), withInterest.period.balanceAfterDeductions]));
+  const interestClose = withInterest.period.plannedPeriodCloseTerms;
+  ok(interestClose && interestClose.manualCardPaymentBeyondMinimum === 35
+    && cents(withInterest.period.plannedPeriodClose) === cents(interestAtMinimum.period.plannedPeriodClose - 35),
+    'the planned close carries the same term as without interest', JSON.stringify([interestClose, withInterest.period.plannedPeriodClose]));
+  ok(withInterest.coverage.purchases.length === 0 && (withInterest.coverage.payDownBeyondMinimum || []).length === 1,
+    'interest stays outside purchases', JSON.stringify(withInterest.coverage.purchases));
+  const byCategory = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase', { original_name: 'Invented bank', category_name: 'Interest Charge' }]]));
+  ok(term(byCategory) === 35, 'an interest category (neutral description) is interest too: 35 stays deducted');
+  // Control: a positive row with no interest marker is unchanged: it is purchase activity, the
+  // card's period has its own source, so no beyond-minimum term, and coverage stays To confirm
+  // (withheld as unexpected activity) on that card only.
+  const plain = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase', { original_name: 'Invented merchant', category_name: 'Uncategorized' }]]));
+  ok(term(plain) === undefined && plain.coverage.status === 'unavailable'
+    && plain.coverage.issues.some(i => i.code === 'coverage-pay-down-card-activity-unexpected'),
+    'control: an unmarked positive row is unexpected activity and suppresses the term, as before',
+    JSON.stringify([term(plain), plain.coverage.status, plain.coverage.issues]));
+}
+
 console.log('\n=== what is not this term ===');
 const pendingPay = run(card('mbna', [pay(60, 'MBNA M/C', { is_pending: true })]));
 ok(term(pendingPay) === undefined, 'a pending payment: unchanged (posted only)');

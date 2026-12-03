@@ -363,7 +363,8 @@
           // A posted purchase on the manual account (by account and posting
           // state only, never a merchant): that card's period has its own source.
           const activityCents = money(tx), activityStart = periodOf(tx.date);
-          if (tx.pending === false && activityCents != null && activityCents > 0 && activityStart) {
+          // Interest is classified first: a qualifying interest debit is never purchase activity.
+          if (tx.pending === false && activityCents != null && activityCents > 0 && activityStart && !payDownInterest(tx)) {
             if (!payDownActivity.has(cardId(tx))) payDownActivity.set(cardId(tx), new Set());
             payDownActivity.get(cardId(tx)).add(activityStart);
           }
