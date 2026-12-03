@@ -95,11 +95,14 @@
     // Each card's unexpected rows carry the pay period (its start date) they fall in, so a settled earlier-period row is told
     // apart from a still-unresolved carry (see unconfirmedCards below). An undated row has no period: null, held cautiously.
     const cardIssues = new Map();
-    const cardIssue = (account, code, period, ref) => {
+    // date: the unexpected row's own posting date. latestDate is the latest of those dates, so a settlement can only be
+    // proved by a balance observed after it (the card period checks this).
+    const cardIssue = (account, code, period, ref, date) => {
       if (!account) { issue(code, ref); return; }
-      if (!cardIssues.has(account)) cardIssues.set(account, { codes: new Set(), periods: new Set() });
+      if (!cardIssues.has(account)) cardIssues.set(account, { codes: new Set(), periods: new Set(), dates: new Set() });
       cardIssues.get(account).codes.add(code);
       cardIssues.get(account).periods.add(period || null);
+      if (typeof date === 'string' && date) cardIssues.get(account).dates.add(date);
     };
     // Posted debits out of a household account whose destination card is
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
@@ -382,7 +385,7 @@
           // A posted purchase on the manual account (by account and posting state only, never a merchant) is that card's own
           // To confirm; the card's payments are still counted (see payDownBeyond below). Interest is classified first: a
           // qualifying interest debit is never purchase activity (payDownInterest), so it is not an issue here.
-          if (!payDownInterest(tx)) cardIssue(cardId(tx), 'coverage-pay-down-card-activity-unexpected', periodOf(tx.date), tx.coverageRef);
+          if (!payDownInterest(tx)) cardIssue(cardId(tx), 'coverage-pay-down-card-activity-unexpected', periodOf(tx.date), tx.coverageRef, tx.date);
           continue;
         }
         if (!card && !pay) continue;
@@ -673,7 +676,7 @@
       const ordered = Array.from(purchases.values())
         .sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
       for (const row of ordered) {
-        if (payDownOnly.has(row.accountId)) { cardIssue(row.accountId, 'coverage-pay-down-card-activity-unexpected', periodOf(row.date)); continue; }
+        if (payDownOnly.has(row.accountId)) { cardIssue(row.accountId, 'coverage-pay-down-card-activity-unexpected', periodOf(row.date), undefined, row.date); continue; }
         if (row.audit.some(entry => entry.kind === 'confirmed-opening')) cardState(row.accountId).queue.push(row);
         else if (!row.pending) bucket(row.accountId, row.date)?.purchases.push(row);
       }
@@ -1290,7 +1293,8 @@
       // the pay-period starts the unexpected rows fall in (null: undated); `carried` is true when the card also has a purchase
       // carried unresolved from an earlier period. A period's card line is held only by a row in that period or a carry.
       ...(cardIssues.size ? { unconfirmedCards: Array.from(cardIssues, ([id, entry]) => ({ cardId: id, codes: Array.from(entry.codes),
-        periods: Array.from(entry.periods).sort((a, b) => String(a).localeCompare(String(b))), carried: carryCards.has(id) })) } : {}),
+        periods: Array.from(entry.periods).sort((a, b) => String(a).localeCompare(String(b))), carried: carryCards.has(id),
+        latestDate: entry.dates.size ? Array.from(entry.dates).sort().pop() : null })) } : {}),
       reservedCash: issues.length ? null : knownReserve, knownObservedReserve: knownReserve,
       // Dale's direction (lead dispatch 2026-11-18): the payment is applied to
       // no card, so every figure built on this coverage is an ESTIMATE (it

@@ -52,7 +52,9 @@ async function proveOneUnexpectedCardRowKeepsBudget() {
   const coverage = spent.advice.cardPurchaseCoverage;
   assert.equal(coverage.status, 'ready', 'A: the coverage is not withheld as a whole');
   assert.deepEqual(coverage.issues, [], 'A: no whole-coverage issue');
-  assert.deepEqual(coverage.unconfirmedCards, [{ cardId: 'mbna', codes: [UNEXPECTED], periods: ['2026-10-09'], carried: false }],
+  // latestDate is the charge date the settle rule reads; this assertion pins the card, code, period and carry only.
+  assert.deepEqual(coverage.unconfirmedCards.map(({ latestDate, ...card }) => card),
+    [{ cardId: 'mbna', codes: [UNEXPECTED], periods: ['2026-10-09'], carried: false }],
     'A: the row is still unexpected, only for its own card, and keyed to the current pay period');
   assert.equal(dollars(coverage.reservedCash), 1657, 'A: the card reserve still publishes (4.23 + the invented 12.34)');
   const mbna = line(spent, 'mbna');

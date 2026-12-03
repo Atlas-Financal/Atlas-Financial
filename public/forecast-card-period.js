@@ -437,7 +437,10 @@
       if (role === 'current' && debt && cents(debt.balance, true) !== null) card.reportedBalance = {
         amount: debt.balance, date: date(observed?.evidenceDate) ? observed.evidenceDate
           : date(debt.evidenceDate) ? debt.evidenceDate : null,
-        status: date(observed?.evidenceDate) || date(debt.evidenceDate) ? 'dated' : 'date-unavailable' };
+        status: date(observed?.evidenceDate) || date(debt.evidenceDate) ? 'dated' : 'date-unavailable',
+        // Only a qualified provider observation of this card's balance carries its own date here (the overlay row above);
+        // an opening or manual date never does, so it can never prove that the card owes nothing after a charge.
+        observedAt: date(observed?.evidenceDate) ? observed.evidenceDate : null };
       // Forecast's verdict on this snapshot's own published date rides with it:
       // 'stale', 'current', 'not-assessed', 'undated' or 'after-as-of' (never
       // decided here).
@@ -1272,17 +1275,25 @@
   function cardsToConfirmIn(unconfirmedCards, windowStart, publication) {
     return (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card && (card.carried === true
       || !Array.isArray(card.periods) || card.periods.some(period => period === null || period === windowStart)
-      || !cardSettledByBalance(publication, card.cardId)))
+      || !cardSettledByBalance(publication, card.cardId, card.latestDate)))
       .map(card => card.cardId);
   }
-  // A card's own reading shows nothing owing, dated, and not stale (the card period publication's freshness verdict).
-  function cardSettledByBalance(publication, cardId) {
+  // A card's own reading settles an earlier-period charge only when ALL of these hold (Grok Bot, rule 17; the ruling that
+  // settled comes from evidence): the reading is a qualified provider observation of this same card (observedAt, never an
+  // opening or manual date); that observation is dated strictly after the charge (latestDate, the latest unexpected row's date);
+  // it shows nothing owing; and Forecast's freshness verdict on it is current (not stale). Anything else fails closed to a carry.
+  const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+  function cardSettledByBalance(publication, cardId, latestDate) {
     const cards = publication && Array.isArray(publication.cards) ? publication.cards : [];
     const card = cards.find(c => c && String(c.id) === String(cardId));
     const reported = card && card.reportedBalance;
-    const amount = reported ? Number(reported.amount) : NaN;
-    return !!reported && reported.status === 'dated' && Number.isFinite(amount) && amount === 0
-      && !!reported.freshness && reported.freshness.status === 'current';
+    // Only a number or a numeric string is an amount: Number(null) is 0, and an unclear reading must never read as nothing owing.
+    const rawAmount = reported ? reported.amount : null;
+    const amount = typeof rawAmount === 'number' || (typeof rawAmount === 'string' && rawAmount.trim() !== '') ? Number(rawAmount) : NaN;
+    const observedAt = reported && typeof reported.observedAt === 'string' && ISO_DAY.test(reported.observedAt) ? reported.observedAt : null;
+    const charge = typeof latestDate === 'string' && ISO_DAY.test(latestDate) ? latestDate : null;
+    return !!reported && reported.status === 'dated' && observedAt !== null && charge !== null && observedAt > charge
+      && Number.isFinite(amount) && amount === 0 && !!reported.freshness && reported.freshness.status === 'current';
   }
   return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget, cardsToConfirmIn, cardSettledByBalance };
 });

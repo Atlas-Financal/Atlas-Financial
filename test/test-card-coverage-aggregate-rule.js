@@ -19,10 +19,12 @@ const withheld = (state, code, why) => {
 };
 // Never blank (owner rule): new activity on a pay-down-only card is that one card's problem. The coverage stays ready and its
 // reserve still publishes (the row is held in it, as before); only that card is listed To confirm.
+// latestDate is the charge date that the settle rule reads; the shape asserted here is the card, codes, periods and carry.
+const withoutDates = cards => (cards || []).map(({ latestDate, ...rest }) => rest);
 const cardScoped = (state, card, code, why, periods = ['2026-09-18'], carried = false) => {
   assert.equal(state.coverage.status, 'ready', why + ': not withheld as a whole: ' + JSON.stringify(state.coverage.issues));
   assert.deepEqual(state.coverage.issues, [], why + ': no whole-coverage issue');
-  assert.deepEqual(state.coverage.unconfirmedCards, [{ cardId: card, codes: [code], periods, carried }], why);
+  assert.deepEqual(withoutDates(state.coverage.unconfirmedCards), [{ cardId: card, codes: [code], periods, carried }], why);
   assert.notEqual(state.coverage.reservedCash, null, why + ': the reserve publishes');
   assert.notEqual(state.period.fromTodayFunding.availableNow, null, why + ': a usable cash claim');
 };
@@ -768,24 +770,23 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   };
   const readWith = (rows, covered, edit) => run(world(rows, { ...base, ...(covered === undefined ? {} : { policy: policyWith(covered) }), edit }));
 
-  // A fresh sync reading nothing owing: the earlier purchase is settled. Listed with its own period, never the current one.
-  const settled = readWith([], 30, balanceEdit(0, '2026-10-05'));
-  assert.deepEqual(entry(settled), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
-    periods: ['2026-09-04'], carried: false }], 'settled: listed against its own earlier period, not carried');
-  assert.equal(toConfirm(settled), false, 'settled: a fresh nothing-owing reading releases the current card');
-  assert.equal(settled.coverage.status, 'ready', 'settled: coverage ready');
-  assert.deepEqual(line(settled).stillToPayBack, line(readWith([], undefined, balanceEdit(0, '2026-10-05'))).stillToPayBack,
-    'settled: the card row reads exactly as an untouched pay-down card');
-  // Arithmetic alone does not settle it: the same covered row holds while the card reads owing (the fixture default is 400),
-  // while the reading is stale, or while it is unclear.
+  // A fresh sync reading nothing owing, with no charge row and no qualified observation after a charge. Old behaviour released
+  // the current card here; the new rule (Grok Bot, rule 17, OD-held repair) holds it: a settle needs an observation of this card
+  // made after the unexpected charge, and this purchase has none (a blocker found on the head, 02:29 UTC). It stays listed against
+  // its own earlier period, never carried.
+  const syncZero = readWith([], 30, balanceEdit(0, '2026-10-05'));
+  assert.deepEqual(withoutDates(entry(syncZero)), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
+    periods: ['2026-09-04'], carried: false }], 'sync zero: listed against its own earlier period, not carried');
+  assert.equal(toConfirm(syncZero), true, 'sync zero with no after-charge observation: the current card is held (old: released)');
+  assert.equal(syncZero.coverage.status, 'ready', 'sync zero: coverage ready');
+  // Owing, stale or unclear readings hold as well.
   assert.equal(toConfirm(read([], 30)), true, 'covered but the card reads owing: still held as a carry');
   assert.equal(toConfirm(readWith([], 30, balanceEdit(0, '2026-08-01'))), true, 'nothing owing from a stale sync: still held');
   assert.equal(toConfirm(readWith([], 30, balanceEdit(null, '2026-10-05'))), true, 'an unclear reading: still held');
-  assert.equal(settled.coverage.earlierPeriods, null, 'settled: nothing is carried');
 
   // The same purchase only partly covered (10 of 30): an unresolved carry on the same card holds the current card.
   const carried = read([], 10);
-  assert.deepEqual(entry(carried), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
+  assert.deepEqual(withoutDates(entry(carried)), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
     periods: ['2026-09-04'], carried: true }], 'carry: listed against its earlier period and carried');
   assert.equal(toConfirm(carried), true, 'carry: an unresolved carry from the same card holds the current card');
   assert.equal(carried.coverage.earlierPeriods.status, 'unconfirmed', 'carry: earlier periods are not published as a sum');
@@ -798,5 +799,35 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   }
   // A row dated in an earlier period, never covered, is an unresolved carry as well.
   assert.equal(toConfirm(read([['card', 30, '2026-09-22', 'purchase']])), true, 'an uncovered earlier-period row holds the card');
+}
+// Settle rule, module-level controls (invented data; each case says what the old rule did and what the new one does). A card's
+// earlier-period charge is released only by a qualified observation of the same card made after the charge, showing nothing
+// owing, dated, current. Old rule: any fresh nothing-owing reading released it. Fails closed to a carry otherwise.
+{
+  const CP = require('../public/forecast-card-period.js');
+  const charge = '2026-10-03';
+  const entryFor = (over = {}) => [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'], periods: ['2026-09-04'],
+    carried: false, latestDate: charge, ...over }];
+  const reading = (over = {}, id = 'mbna') => ({ id, reportedBalance: { status: 'dated', amount: 0, date: '2026-10-06',
+    observedAt: '2026-10-06', freshness: { status: 'current' }, ...over } });
+  // true = the card stays To confirm (held); false = released.
+  const held = (cards, entries = entryFor(), windowStart = '2026-10-02') =>
+    CP.cardsToConfirmIn(entries, windowStart, { cards }).includes('mbna');
+  assert.equal(held([reading()]), false, 'after-charge qualified zero observation, current, same card: released (old: released; new: released)');
+  assert.equal(held([reading({ observedAt: '2026-10-03' })]), true, 'observed on the charge day: held (strictly after; old released)');
+  assert.equal(held([reading({ observedAt: '2026-10-01' })]), true, 'observed before the charge: held (old released)');
+  assert.equal(held([reading({ observedAt: undefined })]), true, 'opening or manual date only, no observation: held (old released)');
+  assert.equal(held([reading({ observedAt: null, date: '2026-10-06' })]), true, 'dated reading without a qualified observation: held');
+  assert.equal(held([reading({ freshness: { status: 'stale' } })]), true, 'stale freshness: held (old: held)');
+  assert.equal(held([reading({ freshness: { status: 'not-assessed' } })]), true, 'freshness not assessed: held');
+  assert.equal(held([reading({ amount: 10 })]), true, 'owing after the charge: held (old: held)');
+  assert.equal(held([reading({ amount: null })]), true, 'unclear amount: held (old: held)');
+  assert.equal(held([reading({ status: 'date-unavailable' })]), true, 'date unavailable: held');
+  assert.equal(held([reading({}, 'triangle')]), true, 'only another card observed: held');
+  assert.equal(held([reading()], entryFor({ latestDate: null })), true, 'charge date unknown: held (fails closed)');
+  assert.equal(held([reading()], entryFor({ carried: true })), true, 'carried from an earlier period: held regardless');
+  assert.equal(held([reading()], entryFor({ periods: ['2026-10-02'] })), true, 'row in the current period: held regardless');
+  assert.equal(held([reading()], entryFor({ periods: [null] })), true, 'undated row: held regardless');
+  assert.equal(held([], entryFor()), true, 'no reading for the card at all: held');
 }
 console.log('card coverage aggregate rule: ok');
