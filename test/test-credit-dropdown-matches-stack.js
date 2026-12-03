@@ -1,8 +1,9 @@
 'use strict';
 /* #2004: Credit header paid-back and target cover the exact same set of cards,
- * exact minimum/target payment shows "Left $0" (never "Left —"), zero "≥" marks
- * appear anywhere in the Credit dropdown, and each dropdown card's paid, target,
- * and left match the Credit stack card by card with no second calculation.
+  * exact minimum/target payment keeps Forecast's published $0 still to pay back (never withheld), zero "≥" marks
+ * appear anywhere in the Credit dropdown, and each dropdown card's paid and target
+ * match the Credit stack card by card with no second calculation. Since 2026-12-02 (owner, Dale) a dropdown
+ * row is the card's name and paid / total only: it prints no "Left", "Minimum", caption, check or date.
  * All fixtures and figures are invented.
  */
 const assert = require('node:assert/strict');
@@ -46,12 +47,10 @@ function readWaterfallDropdown(wfHtml) {
     const body = m[2];
     const paid = (/data-source="stackSummary\.credit\.lines\.\d+\.paidBack\.amount">([^<]*)</.exec(body) || [])[1];
     const target = (/data-source="stackSummary\.credit\.lines\.\d+\.target\.amount">([^<]*)</.exec(body) || [])[1];
-    const left = (/data-source="stackSummary\.(?:creditBreakdown\.rows|credit\.lines\.\d+\.stillToPayBack)\.(?:\d+\.)?amount">([^<]*)</.exec(body) || [])[1];
     rows.set(m[1], {
       text: text(body),
       paid: paid == null ? null : dollars(paid),
       target: target == null ? null : dollars(target),
-      left: left == null ? null : dollars(left),
     });
   }
   return rows;
@@ -126,12 +125,12 @@ async function run() {
     const unknownZero = line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable');
     ok(row.paid === shown(line.paidBack.amount)
       && row.target === (unknownZero ? null : shown(line.target.amount))
-      && row.left === shown(line.stillToPayBack.amount),
-      `dropdown matches Credit stack card by card for ${line.id} (${row.paid}/${row.target}, Left ${row.left})`);
+      && !/Left|Minimum|Paid back|Target|✓/.test(row.text),
+      `dropdown matches Credit stack card by card for ${line.id} (${row.paid}/${row.target}) and prints no descriptor`);
   }
 
-  // 2. Exact minimum paid with unavailable new charges -> "Left $0", not "Left —", and zero "≥".
-  console.log('2. Exact minimum paid shows "Left $0", not "Left —", with zero "≥" marks');
+  // 2. Exact minimum paid with unavailable new charges -> Forecast still publishes $0 to pay back (not withheld), and zero "≥".
+  console.log('2. Exact minimum paid keeps a published $0 still to pay back, with zero "≥" marks');
   const exactWorld = agg.world([
     ['bills', 25, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
   ]);
@@ -145,11 +144,12 @@ async function run() {
   ok(!/≥/.test(wf2), 'zero ≥ marks in the Credit dropdown when charges are unavailable');
   const drop2 = readWaterfallDropdown(wf2);
   const tv2 = drop2.get('travelvisa');
-  ok(tv2 && /Left \$0/.test(tv2.text) && !/Left —/.test(tv2.text) && tv2.left === 0,
-    'exact minimum paid ($25 / $25) shows "Left $0", not "Left —"');
+  ok(tv2 && /\$25 \/ \$25/.test(tv2.text) && !/Left|Minimum/.test(tv2.text)
+    && ctx2.recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit.lines.find(l => l.id === 'travelvisa').stillToPayBack.amount === 0,
+    'exact minimum paid shows "$25 / $25" with no descriptor, and Forecast still publishes $0 to pay back, not a withheld value');
 
   // 3. Over-limit card with unproven payments -> zero "≥" marks (no "Left ≥ $0").
-  console.log('3. Overpaid over-limit card with unproven payments shows "Left $0" with zero "≥" marks');
+  console.log('3. Overpaid over-limit card with unproven payments prints no descriptor and zero "≥" marks');
   const overWorld = agg.world([
     ['bills', 250, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment' }],
     ['card', -250, null, 'credit', {}],
@@ -168,7 +168,7 @@ async function run() {
   const wf3 = page3.sandbox.StackWaterfall.html(page3.context(), { creditOpen: true });
   ok(!/≥/.test(wf3), 'zero ≥ marks on over-limit card with unproven payments');
   const tv3 = readWaterfallDropdown(wf3).get('travelvisa');
-  ok(tv3 && /Left \$0/.test(tv3.text), 'overpaid over-limit card shows plain "Left $0"');
+  ok(tv3 && !/Left|Minimum|≥/.test(tv3.text), 'overpaid over-limit card shows its name and paid / total with no "Left" and no "≥"');
 
   // 4. Card with no minimum, unavailable new charges, and a named $20 posted payment:
   // both the Credit stack and Credit dropdown display "—" for Target, never "$0".
@@ -222,8 +222,8 @@ async function run() {
   assert.notEqual(mutantBSrc, cpSrc, 'mutant B modifies remainderUnavailable');
   const mutantBForecast = compileEngine({ 'forecast-card-period.js': mutantBSrc });
   const mutantBPage = await loadStackPage({ data: exactData, Forecast: mutantBForecast });
-  const mutantBWf = mutantBPage.sandbox.StackWaterfall.html(mutantBPage.context(), { creditOpen: true });
-  ok(/Left —/.test(text(mutantBWf)), 'MUTANT B caught: old remainderCents < 50 shows "Left —" instead of "Left $0"');
+  const mutantBLine = mutantBPage.context().recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+  ok(mutantBLine.stillToPayBack.amount === null, 'MUTANT B caught: old remainderCents < 50 withholds the exact minimum\'s still-to-pay-back instead of publishing $0');
 
   // Mutant C: restore "≥ " prefix in stack-waterfall.js.
   const wfSrc = readPublic('stack-waterfall.js');

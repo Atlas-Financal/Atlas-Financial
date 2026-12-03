@@ -61,8 +61,8 @@ async function renderCard(pending) {
     'Credit row visible text shows the pending mark beside +$20 / $20', pend.rowText);
   ok(/aria-label="Payment pending"/.test(pend.row) && /aria-label="Paid back \$20, payment pending"/.test(pend.row),
     'Credit row accessible labels announce Payment pending and Paid back $20, payment pending');
-  ok(/aria-label="Minimum covered"/.test(pend.row) && pend.row.includes('stack-credit-tick is-on'),
-    'Credit row keeps the Minimum covered check');
+  ok(!/Minimum covered|stack-credit-tick/.test(pend.row),
+    'Credit row prints no Minimum covered check (owner, Dale, 2026-12-02); the pending mark and figure stay');
   ok(/aria-label="Payment pending"/.test(pend.sheet) && /aria-label="Paid back \$20, payment pending"/.test(pend.sheet)
     && /Paid back[\s\S]*stack-credit-pend/.test(pend.sheet),
     'Credit card detail sheet (StackSheet.html) marks both the big figure and Paid back row as pending');

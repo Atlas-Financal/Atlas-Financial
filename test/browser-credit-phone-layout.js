@@ -50,20 +50,20 @@ async function open(browser, large, multiple = false) {
 
 async function geometry(page) {
   return page.evaluate(() => {
-    const row = document.querySelector('#stack-root .wf-credit .wf-card[data-row="card"]:has(.wf-due)');
+    const row = document.querySelector('#stack-root .wf-credit .wf-card[data-row="card"]');
     if (!row) return { measured: false };
     const ink = el => { const r = document.createRange(); r.selectNodeContents(el); return [...r.getClientRects()].filter(x => x.width > 0 && x.height > 0); };
-    const name = row.querySelector('.wf-name b'), due = row.querySelector('.wf-due');
+    const name = row.querySelector('.wf-name b');
     const figures = [...row.querySelectorAll('.wf-card-figures .n:not([data-unpublished])')];
-    const nameRects = ink(name), dueRects = ink(due), figureRects = figures.flatMap(ink);
+    const nameRects = ink(name), figureRects = figures.flatMap(ink);
     const box = row.getBoundingClientRect();
     const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-    const all = [...nameRects, ...dueRects, ...figureRects];
-    return { measured: nameRects.length > 0 && dueRects.length > 0 && figures.length >= 2 && figureRects.length >= 2,
+    const all = [...nameRects, ...figureRects];
+    return { measured: nameRects.length > 0 && figures.length >= 2 && figureRects.length >= 2,
       nameLines: new Set(nameRects.map(x => Math.round(x.top))).size,
-      collision: [...nameRects, ...dueRects].some(a => figureRects.some(b => hit(a, b))),
+      collision: nameRects.some(a => figureRects.some(b => hit(a, b))),
       clipped: all.some(x => x.left < box.left - .5 || x.right > box.right + .5 || x.top < box.top - .5 || x.bottom > box.bottom + .5),
-      amounts: figures.map(x => x.textContent.trim()), due: due.textContent.trim(),
+      amounts: figures.map(x => x.textContent.trim()), extras: row.querySelectorAll('.wf-due, .wf-check, .wf-card-detail, small').length,
       scroll: document.documentElement.scrollWidth > document.documentElement.clientWidth };
   });
 }
@@ -74,20 +74,19 @@ async function geometry(page) {
     for (const large of [false, true]) {
       const { page, errors } = await open(browser, large);
       const got = await geometry(page);
-      assert.ok(got.measured, 'dated card and at least two published figures must draw');
-      assert.equal(got.collision, false, 'name and due date must not overlap figures');
+      assert.ok(got.measured, 'a card and its paid / total figures must draw');
+      assert.equal(got.collision, false, 'name must not overlap figures');
       assert.equal(got.clipped, false, 'card text must stay inside its row');
       assert.equal(got.scroll, false, 'no horizontal scroll');
       if (!large) assert.equal(got.nameLines, 1, 'short card name stays on one line');
       if (large) assert.ok(got.amounts.some(x => /1,000/.test(x)), 'the actual large published amount is printed');
-      assert.match(got.due, /^[A-Z][a-z]{2} \d{1,2}$/);
+      assert.equal(got.extras, 0, 'a card row is its name and paid / total only: no date, check or second line');
       assert.deepEqual(errors, []);
       if (large) {
         await page.addStyleTag({ content: 'html.stack-view .stack-waterfall .wf-card { flex-wrap: nowrap !important; } html.stack-view .stack-waterfall .wf-card .wf-name { flex: initial !important; flex-wrap: nowrap !important; max-width: none !important; }' });
         const mutant = await geometry(page);
         assert.ok(mutant.collision || mutant.clipped, 'restoring the old narrow layout must fail the geometry check');
         assert.deepEqual(mutant.amounts, got.amounts, 'layout must preserve every printed published figure');
-        assert.equal(mutant.due, got.due, 'layout must preserve the published due date');
       }
       await page.click('[data-stack-credit-toggle]');
       assert.equal(await page.getAttribute('[data-stack-credit-toggle]', 'aria-expanded'), 'true', 'neighbouring Credit card remains operable');
@@ -99,7 +98,7 @@ async function geometry(page) {
       return row ? { due: !!row.querySelector('.wf-due'), amounts: row.querySelectorAll('.wf-card-figures .n').length } : null;
     });
     assert.ok(noDate && noDate.amounts >= 2, 'multiple-minimum card is present with figures');
-    assert.equal(noDate.due, false, 'multiple minimum dates must not guess one');
+    assert.equal(noDate.due, false, 'no card row prints a date, whether it has one minimum or several');
     assert.deepEqual(multiple.errors, []);
     await multiple.page.close();
   } finally { await browser.close(); }
