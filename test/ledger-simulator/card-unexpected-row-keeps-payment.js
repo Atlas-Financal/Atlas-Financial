@@ -34,7 +34,7 @@ async function proveHeldCardStillDeductsItsPayment() {
   const debit = { id: 775001, key: 'bills', cents: PAYMENT, payee: 'ZZ123 TFR-TO C/C', label: 'Payment, Transfer' };
   const receipt = { id: 775002, key: 'manual', cents: -PAYMENT, payee: 'PAYMENT RECEIVED', label: 'Payment, Transfer',
     notes: 'card payment: MBNA; from Bills' };
-  const row = { id: 775003, key: 'manual', cents: ROW, payee: 'Invented interest charge' };
+  const row = { id: 775003, key: 'manual', cents: ROW, payee: 'Invented merchant' };
 
   const control = await read([]);
   const paid = await read([debit, receipt]);

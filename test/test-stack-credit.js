@@ -216,23 +216,24 @@ function states(creditSrc) {
   const rows = el.innerHTML.split('<li>').slice(1);
   const fig = r => (/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(r) || [])[1] || '';
   const out = {};
-  out.over = text(rows[0]) === 'Overpaid Card +$250 / $50' && /stack-credit-x is-good"[^>]*>\+\$250</.test(rows[0]) && /stack-credit-tick is-on"/.test(rows[0]);
+  out.over = text(rows[0]) === 'Overpaid Card +$250 / $50' && /stack-credit-x is-good"[^>]*>\+\$250</.test(rows[0]) && !/stack-credit-tick/.test(rows[0]);
   out.short = text(rows[1]) === 'Short Card +$100 / $170' && !/is-good|is-bad|is-on/.test(rows[1]);
   out.red = text(rows[2]) === 'Red Card +$100 / $260' && !/is-good|is-bad|is-on/.test(rows[2]);
   out.nothing = text(rows[3]) === 'Quiet Card $0 / $100' && !/is-good|is-bad|is-on/.test(rows[3]);
   out.nomin = text(rows[4]) === 'Free Card +$5' && !/ \/ |is-good|is-on/.test(fig(rows[4]));
   out.nopub = text(rows[5]) === 'Dark Card — / $50' && !/is-good|is-bad|is-on/.test(rows[5]);
   out.unk = text(rows[6]) === 'Unknown Card +$100 / $50' && /stack-credit-x is-good"/.test(rows[6]) && !/is-on/.test(rows[6]);
-  out.soonest = text(rows[7]) === 'Upcoming Card +$20 / $40' && !/is-good|is-bad/.test(rows[7]) && /stack-credit-tick is-on"/.test(rows[7]);
+  out.soonest = text(rows[7]) === 'Upcoming Card +$20 / $40' && !/is-good|is-bad/.test(rows[7]) && !/stack-credit-tick/.test(rows[7]);
   out.weak = text(rows[8]) === 'Weak Card +$100 / $50' && text(rows[9]) === 'Odd Card +$100 / $50' && !/is-on/.test(rows[8] + rows[9]);
   out.weakTarget = text(rows[14]) === 'Weak Target Card +$100 / $50' && !/is-good|is-on/.test(rows[14]);
   out.pend = text(rows[15]) === 'Pending Pay Card +$100 / $120' && !/is-good/.test(rows[15]);
   out.charged = text(rows[16]) === 'Charged Card $0 / $80' && !/is-good|is-bad|is-on|−|\u2212/.test(rows[16])
     && /aria-label="Paid back \$0"/.test(rows[16]);
-  out.redcov = text(rows[11]) === 'Covered Red Card +$100 / $260' && !/is-good|is-bad/.test(rows[11]) && /stack-credit-tick is-on/.test(rows[11]);
-  out.nothingcov = text(rows[12]) === 'Odd Quiet Card $0 / $100' && !/is-good|is-bad/.test(rows[12]) && /stack-credit-tick is-on/.test(rows[12]);
+  out.redcov = text(rows[11]) === 'Covered Red Card +$100 / $260' && !/is-good|is-bad/.test(rows[11]) && !/stack-credit-tick/.test(rows[11]);
+  out.nothingcov = text(rows[12]) === 'Odd Quiet Card $0 / $100' && !/is-good|is-bad/.test(rows[12]) && !/stack-credit-tick/.test(rows[12]);
   out.zero = text(rows[13]) === 'Zero Card +$100' && !/is-good|is-on| \/ /.test(rows[13].split('<svg class="stack-chev"')[0].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ')) && /Not due this period/.test(win.StackSheet.html(ctx, 'card:zero'));
   out.minoff = text(rows[10]) === 'Hidden Card +$100 / \u2014' && !/is-good|is-on/.test(rows[10]) && /<i class="stack-credit-of"> \/ <span class="stack-credit-dash"/.test(rows[10]);
+  out.sheetChecks = ['over','short','red','nothing','nomin','nopub','unk','soonest','weak1','weak2','minoff','redcov','nothingcov','zero','weaktgt','pend','charged'].filter(id => /✓/.test(text(win.StackSheet.html(ctx, 'card:' + id)))).join() === 'over,soonest,redcov,nothingcov,pend';
   out.sheetMinoff = /<dt>Minimum<\/dt><dd class="stack-n"><span class="stack-credit-dash"[^>]*>\u2014<\/span><\/dd>/.test(win.StackSheet.html(ctx, 'card:minoff')) && !/Not due this period/.test(win.StackSheet.html(ctx, 'card:minoff'));
   out.sheetOver = /<div class="stack-sheet-big stack-credit-big stack-n"><span class="stack-credit-x is-good"[^>]*>\+\$250<\/span><i class="stack-credit-of"> \/ \$50<\/i><\/div>/.test(win.StackSheet.html(ctx, 'card:over'));
   out.sheetRed = /<span class="stack-credit-x" role="img" aria-label="Paid back \$100">\+\$100<\/span><i class="stack-credit-of"> \/ \$260<\/i>/.test(win.StackSheet.html(ctx, 'card:red'));
@@ -336,6 +337,7 @@ console.log('3. the row states (OD-033: "Paid back / Total to pay back", green w
     soonest: "an upcoming line: no colour, and the ✓ only because its check is published covered",
     redcov: 'the minimum covered but not the target: the ✓ in plain ink, never green (Neon REPORT 4: green keys off the target)',
     nothingcov: 'a published covered check shows the ✓ even with nothing spent or paid, in plain ink (the row, the bar and the waterfall agree)',
+    sheetChecks: 'the minimum-covered ✓ is read only from the published check and its trust: it shows on the card sheet (never on the row) for exactly the covered cards',
     zero: 'a published $0 minimum is nothing owed: X alone, no ✓, "Not due this period" on the sheet',
     weak: 'a minimum check on trust unavailable or an unrecognised word shows no ✓ (the in-house reviewer\'s cross-check)',
     weakTarget: 'targetCovered on trust unavailable is no check: no green',
@@ -353,8 +355,7 @@ console.log('3. the row states (OD-033: "Paid back / Total to pay back", green w
   ok(rows[0] === 'Blue Visa +$400 / $25' && rows[1] === 'Green Card +$100 / $30'
     && rows[2] === 'Red Card $0 / $15' && rows[3] === 'Line of credit — / $210', 'the four invented lines read as designed', rows.join(' | '));
   ok(/data-stack-sheet="card:cashback"/.test(html) && (html.match(/data-stack-sheet="card:/g) || []).length === 4, 'every row opens the sheet');
-  ok(/<span class="stack-credit-tick is-on" role="img" aria-label="Minimum covered">/.test(html.split('<li>')[1]) && !/is-on|aria-label="Minimum/.test(html.split('<li>')[2].split('stack-credit-name')[0]),
-    'a filled tick is read as "Minimum covered"; an empty one is not named');
+  ok(!/stack-credit-tick|aria-label="Minimum|✓/.test(html), 'no check mark, filled or empty, on any row (owner, Dale, 2026-12-02: each row is the name and paid / total only)');
   ok(!/Paid back|to go|not yet|covered ✓|Minimum \$|Owes/.test(text(html)), 'no printed words on the rows: no "Paid back", "$X to go", "Owes" or "Minimum $X covered ✓ / not yet" (the name is for a screen reader only)');
   ok(!/stack-credit-status|stack-credit-pill/.test(html), 'the old status column and pill are gone');
 }
@@ -375,7 +376,7 @@ console.log('3b. an estimated field draws plain (owner decision, Dale, 2026-11-2
   const rows = el.innerHTML.split('<li>').slice(1);
   ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[0]) && /<i class="stack-credit-of"> \/ \$50<\/i>/.test(rows[0]), 'an estimated paid: X and "/ min" plain');
   ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[1]) && /<i class="stack-credit-of"> \/ \$50<\/i>/.test(rows[1]), 'an estimated minimum: "/ min" plain');
-  ok(/stack-credit-tick is-on"/.test(rows[2]) && /stack-credit-x is-good"[^>]*>\+\$100</.test(rows[2]), 'an estimated coverage check: the ✓ plain');
+  ok(!/stack-credit-tick/.test(rows[2]) && /stack-credit-x is-good"[^>]*>\+\$100</.test(rows[2]), 'an estimated coverage check draws no check mark on the row');
   ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(rows[3]) && !/is-bad|−/.test(rows[3]), 'an estimated toGo moves nothing: the row reads Paid back, plain, never a red net');
   ok(!/stack-est/.test(el.innerHTML), 'no estimate class on any row');
   const { win } = load();
@@ -602,11 +603,11 @@ console.log('5c. a card with no paid / spent shows its last balance (#1447; Dale
   const rows = el.innerHTML.split('<li>').slice(1);
   ok(text(rows[0]) === 'Both Card +$100 / $30' && !/1,234|data-stack-credit-balance/.test(rows[0]),
     'paid and spent published: the design\'s row, and no balance');
-  ok(text(rows[1]) === 'Fresh Card $812 \u2014 / $20' && /<small class="stack-credit-bal stack-n" data-stack-credit-balance role="img" aria-label="Last balance \$812">\$812</.test(rows[1]),
-    'no paid / spent: the last balance, plain when calculated', text(rows[1]));
-  ok(/<small class="stack-credit-bal stack-n" data-stack-credit-balance role="img" aria-label="Last balance \$305">\$305</.test(rows[2]),
-    'an estimated balance draws plain, and is named "Last balance" like a calculated one');
-  ok(text(rows[3]) === 'Half Card $77 +$50 / \u2014', 'only one of paid / spent published: the balance (no half "of"), and Paid back where it is published', text(rows[3]));
+  ok(text(rows[1]) === 'Fresh Card \u2014 / $20' && !/stack-credit-bal|data-stack-credit-balance|812/.test(rows[1]),
+    'no paid / spent: the row stays the name and "\u2014 / target"; the last balance is not printed on the row', text(rows[1]));
+  ok(!/stack-credit-bal|data-stack-credit-balance|305/.test(rows[2]),
+    'an estimated balance is not printed on the row either');
+  ok(text(rows[3]) === 'Half Card +$50 / \u2014', 'only one of paid / spent published: Paid back where it is published, and no balance', text(rows[3]));
   ok(text(rows[4]) === 'Blank Card \u2014 / \u2014' && !/\$0|data-stack-credit-balance/.test(rows[4]), 'no balance published: nothing, never $0');
   ok(text(rows[5]) === 'Line of credit \u2014 / $210' && !/9,000/.test(rows[5]), 'HELOC: its minimum only, never its balance');
   ok(!/2,429/.test(el.innerHTML) && /data-stack-credit-total><span class="stack-credit-x">\$120<\/span><i> \/ \$345<\/i>/.test(el.innerHTML),
@@ -617,8 +618,8 @@ console.log('5c. a card with no paid / spent shows its last balance (#1447; Dale
     'the sheet: a card with a minimum or a figure to print shows its "X / min"; only a card with nothing else to print shows the balance as its big figure, plain, with the same screen-reader name');
   // Announced once: the role="img" element's name replaces its text, and no other element repeats the amount.
   const named = html => (html.match(/aria-label="Last balance[^"]*"/g) || []).length;
-  ok(named(rows[1]) === 1 && named(rows[2]) === 1 && named(stale) === 1 && (rows[1].match(/\$812(?![\d.,])/g) || []).length === 2,
-    'each surface names its balance once (the label and the visible number, nothing else)');
+  ok(named(rows[1]) === 0 && named(rows[2]) === 0 && named(stale) === 1 && (rows[1].match(/\$812(?![\d.,])/g) || []).length === 0,
+    'the rows name no balance; the sheet names its balance once (the label and the visible number, nothing else)');
   ok(!/data-stack-credit-balance/.test(win.StackSheet.html(ctx, 'card:both')) && !/data-stack-credit-balance|\$0/.test(win.StackSheet.html(ctx, 'card:blank'))
     && !/9,000/.test(win.StackSheet.html(ctx, 'card:heloc')), 'the sheet: no balance beside paid / spent, none when unpublished, none for the HELOC');
   ok(!/balance|last|estimated|snapshot/i.test(text(el.innerHTML) + text(fresh) + text(stale)), 'no words');
@@ -640,8 +641,8 @@ console.log('7. row layout rules');
 {
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-credit.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = /html\.stack-view \.stack-root \.stack-credit-line \{([^}]*)\}/.exec(css);
-  ok(rule && /border-top: 1\.5px solid var\(--stack-on-line\)/.test(rule[1]) && /padding: 14px 0/.test(rule[1]) && /grid-template-columns: 24px minmax\(0, 1fr\) auto 14px/.test(rule[1]),
-    'the row rule sits under .stack-root (above the shell\'s button reset), so its divider and padding apply; the status column is auto beside a flexible middle');
+  ok(rule && /border-top: 1\.5px solid var\(--stack-on-line\)/.test(rule[1]) && /padding: 14px 0/.test(rule[1]) && /grid-template-columns: minmax\(0, 1fr\) auto 14px/.test(rule[1]),
+    'the row rule sits under .stack-root (above the shell\'s button reset), so its divider and padding apply; the name is flexible beside the auto figure and the chevron (no check column)');
 }
 
 console.log('8. sheet head: the date range in the kicker, the 64px figure, the small close mark');
@@ -682,8 +683,8 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   // Dale, 2026-11-23 (#1614): every figure draws the same whatever its trust, so an estimated target is not soft.
   ok(/stack-credit-of">\s*\/ \$363/.test(el.innerHTML) && /stack-credit-of">\s*\/ \$120/.test(el.innerHTML) && !/stack-est/.test(el.innerHTML),
     'the target draws in normal type whatever its trust (no estimate class)');
-  ok((el.innerHTML.match(/stack-credit-tick is-on/g) || []).length === 3,
-    'the ✓ still means only "minimum covered": all three minimums are covered though no target is paid in full');
+  ok(!/stack-credit-tick/.test(el.innerHTML),
+    'no check mark on any row, though all three minimums are covered');
   const sheet = text(win.StackSheet.html(ctx, 'card:overlim'));
   ok(sheet.includes('New charges $236 Minimum $25 ✓ Paid back $100 Over the limit by $127 Target $363'),
     'the sheet breaks the target down in plain words: new charges, minimum, over the limit by, target', sheet);

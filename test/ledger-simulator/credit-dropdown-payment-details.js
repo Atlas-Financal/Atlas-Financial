@@ -53,42 +53,44 @@ async function render(data, start) {
     coverage: selected.stackSummary.credit.totals.targetCovered.value };
 }
 
+// Owner, Dale, 2026-12-02: a dropdown row is the card's name and "paid / total" only. No Minimum, Left, check mark or date.
+const nameAndFigures = row => assert.doesNotMatch(row, /Minimum|Left|Paid back|Target|✓|≥|[A-Z][a-z]{2} \d{1,2}\b/);
+
 async function proveCreditDropdownPaymentDetails() {
-  // A confirmed minimum of 25 with a posted 24.63 payment still has 37 cents left.
+  // A confirmed minimum of 25 with a posted 24.63 payment: the row prints the paid figure over the total, and no remainder.
   const partial = await render(await read(5, 24.63), date(0));
-  assert.match(partial.row, /Minimum \$25 Left \$0\.37$/);
+  assert.match(partial.row, /Invented card \$25 \/ \$25$/);
+  nameAndFigures(partial.row);
   assert.equal(partial.paidGreen, false);
 
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
   assert.match(complete.head, /Credit \$20 \/ \$25/);
-  assert.match(complete.row, /\$20 \/ \$25/);
-  assert.match(complete.row, /Minimum \$25/);
-  assert.match(complete.row, /Left \$5/);
-  assert.doesNotMatch(complete.row, /≥/);
+  assert.match(complete.row, /Invented card \$20 \/ \$25$/);
+  nameAndFigures(complete.row);
 
   // Isolate the issuer-side evidence. The ledger-named Bills debit remains known.
   const incomplete = await read(13, 25);
   incomplete.liveOverlay.currentPeriodActuals.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   const uncertain = await render(incomplete, date(0));
-  assert.match(uncertain.row, /\$25 \/ \$25/);
-  assert.match(uncertain.row, /Minimum \$25/);
-  assert.match(uncertain.row, /Left \$0/);
-  assert.doesNotMatch(uncertain.row, /≥/);
+  assert.match(uncertain.row, /Invented card \$25 \/ \$25$/);
+  nameAndFigures(uncertain.row);
 
   // #1837: one posted 80 debit and its receipt, zero charges, no linked
   // balance endpoint. The 40 minimum is covered in both observations.
   const over = await render(await read(5, 80, 1105, 40), date(0)); // 1025 on a 1000 limit
-  assert.match(over.row, /\$80 \/ \$40 Minimum \$40 ✓ Left \$0/);
-  assert.doesNotMatch(over.row, /≥/);
+  assert.match(over.row, /Invented card \$80 \/ \$40$/);
+  nameAndFigures(over.row);
   assert.deepEqual([over.paidGreen, over.coverage], [false, 'unknown']);
   const under = await render(await read(5, 80, 980, 40), date(0)); // 900 on the same limit
-  assert.match(under.row, /\$80 \/ \$40 Minimum \$40 ✓ Left \$0/);
+  assert.match(under.row, /Invented card \$80 \/ \$40$/);
+  nameAndFigures(under.row);
   assert.deepEqual([under.paidGreen, under.coverage], [true, true]);
 
   // At the limit, a zero floor after the same posted payment is still open.
   const atLimit = await render(await read(5, 80, 1080, 0), date(0));
-  assert.match(atLimit.row, /Left \$0/);
+  assert.match(atLimit.row, /Invented card /);
+  nameAndFigures(atLimit.row);
   assert.equal(atLimit.coverage, 'unknown');
   await proveZeroFloorWithCoveredSibling();
 }

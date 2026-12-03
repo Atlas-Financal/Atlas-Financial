@@ -15,7 +15,7 @@ const F = require('../../public/forecast');
 // moves by exactly that amount against the control reading.
 const SEED = 73, DAY = 3;
 const UNEXPECTED = 'coverage-pay-down-card-activity-unexpected';
-const ROW = { id: 774001, key: 'manual', cents: 1234, payee: 'Invented interest charge' };
+const ROW = { id: 774001, key: 'manual', cents: 1234, payee: 'Invented merchant' };
 
 async function read(rows) {
   const shaped = rows.map(row => ({ ...row, when: DAY, sync: DAY }));
