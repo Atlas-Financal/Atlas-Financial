@@ -201,7 +201,7 @@
     });
     // Forecast withholds the original plan (household.planned.amount null) for a completed period
     // without a dated snapshot: then no category denominator and no progress geometry is shown.
-    var planPublished = isNum(planned) || (view.role === 'active' && cats.some(function (c) {
+    var planPublished = isNum(planned) || (view.role !== 'lookback' && view.timelineRole !== 'past' && cats.some(function (c) {
       return c.withheldReason === 'ledger-budget-unavailable';
     }));
     var hhEst = isEst(get(hh, ['actual', 'trust']), get(hh, ['planned', 'trust']));
@@ -217,8 +217,9 @@
           + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
+    var planText = money(planned) || (get(hh, ['planned', 'status']) === 'to-confirm' ? 'to confirm' : null);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
-    return strip('budget', 'Budget', '', head, money(planned), fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
+    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
   }
 
   // Savings (owner rule, Dale 2026-11-20): the savings balance poured into the goals, nearest due first. Forecast

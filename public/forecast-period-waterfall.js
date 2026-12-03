@@ -292,7 +292,7 @@
       ? (!declaredPlanAmountOk(otherCat.plannedPayday) ? 'target-invalid'
         : otherSpendTargetUndated(otherCat) ? 'target-undated' : null) : null;
     const targetsInvalid = Array.from(byId.values()).some(planCategoryTargetInvalid)
-      || Array.from(byId.values()).some(cat => cat.ledgerTargetUnavailable) || otherWithheldReason != null;
+      || otherWithheldReason != null;
     for (const id of CALENDAR_PERIOD_BUDGET_IDS) {
       if (planCategoryTargetInvalid(byId.get(id))) {
         items.push({
@@ -404,7 +404,9 @@
     // recon-visible at $0 confirmed spent rather than disappearing.
     const otherTarget = cycleResolved ? otherSpendPayPeriodTarget(plan, windowStart) : null;
     const otherReplacementUnresolved = withheldCategories.has(OTHER_SPENDING_ID);
-    if (otherWithheldReason) {
+    const otherRowWithheldReason = otherWithheldReason
+      || (otherCat && otherCat.ledgerTargetUnavailable ? 'ledger-budget-unavailable' : null);
+    if (otherRowWithheldReason) {
       items.push({
         id: OTHER_SPENDING_ID,
         label: 'Other spending',
@@ -413,7 +415,7 @@
         spent: actualsReady && !otherReplacementUnresolved ? confirmationSpent : null,
         remaining: null, overspend: null, hold: null,
         targetEffectiveFrom: null,
-        withheldReason: otherWithheldReason,
+        withheldReason: otherRowWithheldReason,
         // The observed actual keeps its possible-duplicate caution; withholding
         // the target never makes the spent figure read as more certain.
         ...(actualsReady && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true)
@@ -524,13 +526,18 @@
       const reason = coverage.reason || 'Current-period spending is not complete, so what is left is unavailable.';
       for (const row of items) Object.assign(row, { remaining: null, overspend: null, remainingTrust: 'unavailable', remainingReason: reason });
     }
+    // A category whose ledger budget is unavailable or never set withholds only
+    // its own target/hold and any total that includes that row — never the whole
+    // period's actuals coverage or other categories' rows.
+    const ledgerTargetWithheld = items.some(row => row.withheldReason === 'ledger-budget-unavailable');
     // Only rows admitted to an Other hold that enters this period's deduction can offset Credit.
-    if (targetsInvalid || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
+    if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
     return {
       items, otherCardCharges,
-      // An invalid declared target has no quantity, so the total hold is
-      // unknown (null), never the other categories' sum read as the whole.
-      hold: targetsInvalid ? null
+      // An invalid declared target or an included unavailable ledger target has
+      // no quantity, so the total hold is unknown (null), never the other
+      // categories' sum read as the whole.
+      hold: targetsInvalid || ledgerTargetWithheld ? null
         : roundCent(items.reduce((s, r) => s + (Number(r.hold) || 0), 0)),
       holdTrust,
       // Completed period whose spending this packet cannot prove: the hold above
@@ -538,6 +545,7 @@
       holdUnproven: lookbackUnproven,
       coverageLost: coverageLost || anyWithheld || targetsInvalid,
       targetsInvalid,
+      ledgerTargetWithheld,
       spentReady: actualsReady && !anyWithheld && !targetsInvalid,
       spendingCycle: cycleResolved ? cycle : null,
       cycleUnresolved: !cycleResolved,
@@ -1737,6 +1745,8 @@
         budgetHold: planUnavailable ? null : budget.hold,
         budgetHoldTrust: !planUnavailable && budget.holdUnproven === true ? 'unavailable'
           : !planUnavailable && budget.holdTrust === 'estimated' ? 'estimated' : null,
+        ...(!planUnavailable && budget.ledgerTargetWithheld === true && budget.targetsInvalid !== true
+          ? { budgetHoldStatus: 'to-confirm' } : {}),
         // Published only when it fires, so every unaffected period keeps its incumbent shape.
         ...(!planUnavailable && budget.coverageLost === true ? { householdActualsUnavailable: true } : {}),
         balanceAfterDeductionsTrust: balanceAfterDeductionsTrust === 'calculated'
