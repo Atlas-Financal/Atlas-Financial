@@ -195,14 +195,26 @@
     }).join('');
   }
 
-  // The published repayment sits beside the Credit deduction that the surplus subtracts.
+  // The published repayment sits beside the Credit deduction that the surplus subtracts. Where that deduction is withheld
+  // (no Surplus term to print), the right side is the published total of the rows listed below it
+  // (stackSummary.credit.totals.target, the figure the Credit card's head prints), never a dash beside rows that all show
+  // a total. A total of zero beside a card whose own target is an unknown zero is no known total: a dash, as in the Credit
+  // card. Nothing is added up here.
+  const TARGET_SOURCE = 'stackSummary.credit.totals.target';
+  function rowsTotalCell(view) {
+    const target = readPath(view, TARGET_SOURCE);
+    const lines = Array.isArray(view.stackSummary?.credit?.lines) ? view.stackSummary.credit.lines : [];
+    const unknownZero = isUnknownZero(target)
+      || (!!target && target.amount === 0 && lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
+    const total = target && typeof target === 'object' && !unknownZero ? target.amount : null;
+    return cardCell(view, total, TARGET_SOURCE + '.amount', TARGET_SOURCE + '.trust');
+  }
   function creditFigure(view) {
     const paid = readPath(view, PAID_SOURCE);
     if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
     const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
-    // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
-    const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
-    return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;
+    const right = isAmount(readPath(view, lineSource(view, 'credit'))) ? amountCell(view, 'credit') : rowsTotalCell(view);
+    return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${right}</span>`;
   }
 
   // The waterfall's Mortgage line opens the mortgage sheet (owner, Dale, 2026-11-20: no Mortgage card; the line stays
