@@ -7239,6 +7239,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && Forecast.cardPaymentDestinationConflict({ ...emittedRow, cardPaymentDestination: payeeDestination })) {
       emittedRow.cardPaymentDestination = payeeDestination;
     }
+    // Owner rule (#2126): a qualifying interest charge on a pay-down-only card counts on that card only, never in the Budget.
+    // The card matcher's own marker decides; it is carried as the existing finance-charge flag so every later reading (the Budget
+    // classifier, and the matcher after the description text is dropped) sees the same row as interest.
+    if (emittedRow.cardFinanceChargeIdentity !== true
+      && Forecast.classifyCurrentPeriodTransaction.payDownCardInterest(emittedRow, opts.plan)) emittedRow.cardFinanceChargeIdentity = true;
     // Server-held proof only. A provider field on the raw row never reaches this list.
     const carried = Forecast.carriedPayerReceipt(emittedRow, opts.provedPayerReceipts);
     if (carried) emittedRow.provedPayerReceipt = carried;

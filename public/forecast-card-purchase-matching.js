@@ -37,6 +37,33 @@
     return observed.length === 1 && billsReadingQualified(observed[0])
       && financialDate(observed[0].evidenceDate) === asOf && savingsCents(observed[0].value, true) === cents;
   }
+  const txCents = tx => savingsCents(tx.amount, true);
+  function cardIdOf(tx) {
+    const ids = [tx.atlasAccountId, tx.accountId, tx.account].filter(Boolean);
+    return ids.length && ids.every(id => id === ids[0])
+      && isRevolvingCardAccount(tx) && tx.accountRole !== 'household-external' ? ids[0] : null;
+  }
+  // Interest marker (Grok Bot, D1; #1965 7360891606). A posted debit on a
+  // pay-down-only card is expected interest for that card only when its
+  // original bank description states interest or a finance charge (whole
+  // words), or its category is an existing interest category. Nothing else
+  // marks it: no amount test, no payee, no other signal. It is interest, not
+  // a purchase: it is never reserved as one and is never unexpected activity.
+  // Only an explicitly posted row qualifies (savingsPostingEvidence 'posted'): a row with no
+  // posting evidence also reads pending === false.
+  const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
+  function payDownCardInterest(tx, plan) {
+    const policy = plan && plan.cardPurchaseCoverage;
+    return !!tx && !!policy && policy.rule === CARD_COVERAGE_AGGREGATE_RULE && Array.isArray(policy.payDownOnly)
+      && policy.payDownOnly.includes(cardIdOf(tx)) && txCents(tx) != null && txCents(tx) > 0
+      && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+      && ((tx.originalDescriptionKnown === true
+        // The packet drops the description text when the issuer finance-charge
+        // identity was derived from it, and keeps only that flag.
+        && (tx.cardFinanceChargeIdentity === true
+          || (typeof tx.originalMerchant === 'string' && INTEREST_DESCRIPTION.test(tx.originalMerchant))))
+        || isRevolvingCardFinanceCharge({ accountRole: 'revolving-credit', categoryLabel: tx.categoryLabel }));
+  }
   function reconcileCardPurchases(transactions, opts) {
     opts = opts || {};
     const plan = opts.plan || {};
@@ -54,11 +81,7 @@
     const cardLike = tx => tx && tx.accountRole !== 'household-external'
       && (tx.accountRole === 'revolving-credit' || [tx.atlasAccountId, tx.accountId, tx.account]
         .some(id => id && isRevolvingCardAccount({ account: id })));
-    const cardId = tx => {
-      const ids = [tx.atlasAccountId, tx.accountId, tx.account].filter(Boolean);
-      return ids.length && ids.every(id => id === ids[0])
-        && isRevolvingCardAccount(tx) && tx.accountRole !== 'household-external' ? ids[0] : null;
-    };
+    const cardId = cardIdOf;
     // The aggregate rule with an empty opening is a standing policy, not card
     // evidence: alone it leaves a static (unobserved) plan on the incumbent
     // path. A carried opening purchase is evidence and still requires it.
@@ -126,25 +149,9 @@
       || !coverageEvidenceComplete(packet.pendingCoverage, packet)) issue('coverage-history-incomplete');
     const unit = tx => tx.coverageCurrencyConflict !== true
       && typeof tx.currency === 'string' && tx.currency.trim().toLowerCase() === 'cad';
-    const money = tx => savingsCents(tx.amount, true);
-    // Interest marker (Grok Bot, D1; #1965 7360891606). A posted debit on a
-    // pay-down-only card is expected interest for that card only when its
-    // original bank description states interest or a finance charge (whole
-    // words), or its category is an existing interest category. Nothing else
-    // marks it: no amount test, no payee, no other signal. It is interest, not
-    // a purchase: it is never reserved as one and is never unexpected activity.
-    // Only an explicitly posted row qualifies (savingsPostingEvidence 'posted'): a row with no
-    // posting evidence also reads pending === false.
-    const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
-    const payDownInterest = tx => !!tx && aggregate && Array.isArray(policy.payDownOnly)
-      && policy.payDownOnly.includes(cardId(tx)) && money(tx) != null && money(tx) > 0
-      && tx.pending === false && tx.savingsPostingEvidence === 'posted'
-      && ((tx.originalDescriptionKnown === true
-        // The packet drops the description text when the issuer finance-charge
-        // identity was derived from it, and keeps only that flag.
-        && (tx.cardFinanceChargeIdentity === true
-          || (typeof tx.originalMerchant === 'string' && INTEREST_DESCRIPTION.test(tx.originalMerchant))))
-        || isRevolvingCardFinanceCharge({ accountRole: 'revolving-credit', categoryLabel: tx.categoryLabel }));
+    const money = txCents;
+    // The interest marker is payDownCardInterest, above reconcileCardPurchases. The Budget classifier reads the same one.
+    const payDownInterest = tx => payDownCardInterest(tx, plan);
     const debtRows = (opts.debts || plan.debts || []).filter(d => d && /^Revolving\b/i.test(d.structure || ''));
     const label = account => debtRows.find(d => d.id === account)?.label || 'Credit card';
     if (Array.isArray(packet.cardCoverageUnconfirmed) && packet.cardCoverageUnconfirmed.length) {
@@ -1469,5 +1476,6 @@
       notedCreditPairs: noteReceipts, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
   }
 
+  reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
 });
