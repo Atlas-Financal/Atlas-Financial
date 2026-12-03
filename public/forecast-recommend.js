@@ -2195,6 +2195,13 @@
       : householdScope ? originalPlan(plannedCategories, row => row.planned,
       row => fieldTrust(row, 'plannedTrust', fieldTrust(row, 'trust', row.confidence === 'estimated' ? 'estimated' : 'calculated')))
       : unknown('The household spending cycle does not establish this exact period.');
+    if (!past && householdScope && Array.isArray(plannedCategories)
+        && householdPlan.amount === null
+        && plannedCategories.some(row => row.withheldReason === 'ledger-budget-unavailable')
+        && plannedCategories.every(row => row.withheldReason === 'ledger-budget-unavailable'
+          || (finite(row.planned) && row.planned >= 0))) {
+      householdPlan.status = 'to-confirm';
+    }
     let householdActual = unknown(actualReason || 'Household observations are unavailable.');
     if (readable && !invalidEvidence && householdScope && Array.isArray(categories)) {
       let amount = 0, missing = false, pending = false, trust = 'calculated';
