@@ -326,11 +326,11 @@ test('the script matcher reads every spelling of a script tag', () => {
     '<script src="/stack-a.js"></script>', "<script src='/stack-b.js'></script>", '<script defer src="/stack-c.js"></script>',
     '<script type="text/javascript" src=/stack-d.js></script>', '<SCRIPT SRC="/stack-e.js?v=3"></SCRIPT>',
     '<script\n  src="/stack-f.js#x"\n  integrity="sha384-abc"\n></script>', '<script data-x="a>b" src="/stack-g.js"></script>',
-    '<script src="https://example.test/assets/stack-h.js"></script>', '<script src="/plan.js"></script>',
+    '<script src="https://example.test/assets/stack-h.js"></script>', '<script src="/other.js"></script>',
   ].join('\n');
   const { scripts, unparsed } = pageScripts(html);
   assert.deepEqual(scripts.filter(n => /^stack-/.test(n)), ['stack-a.js', 'stack-b.js', 'stack-c.js', 'stack-d.js', 'stack-e.js', 'stack-f.js', 'stack-g.js', 'stack-h.js']);
-  assert.ok(scripts.includes('plan.js') && unparsed.length === 0);
+  assert.ok(scripts.includes('other.js') && unparsed.length === 0);
   assert.deepEqual(pageScripts('<script>/* stack-inline */ load("stack-x.js")</script>').unparsed.length, 1, 'an inline script naming a Stack file is flagged, not ignored');
 });
 

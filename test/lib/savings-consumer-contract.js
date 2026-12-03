@@ -9,9 +9,9 @@
  *     periodViews[].packet;
  *   - route callers: every function that calls a route function;
  *   - the consumer closure: every function reachable by call from the
- *     reviewed roots (the Saving-for card and sheet, SavingsInventory, and the
- *     S7-S10 surfaces), resolved within public/plan.js, savings-inventory.js
- *     and app.js;
+ *     reviewed roots (the saved-close drawing the Stack calls), resolved
+ *     within public/stack-saved-close.js and app.js (the previous page's
+ *     plan.js and savings-inventory.js were deleted in C1 S7);
  *   - a SHA-256 pin of each such function's source text;
  *   - forbidden constructs inside pinned functions (eval, Function, with,
  *     Proxy, Reflect, arguments, defineProperty, __proto__, dynamic global
@@ -70,7 +70,7 @@ function definitions(src) {
   return { masked: m, defs };
 }
 
-const CONSUMER_FILES = ['public/plan.js', 'public/savings-inventory.js', 'public/app.js'];
+const CONSUMER_FILES = ['public/stack-saved-close.js', 'public/app.js'];
 const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'function', 'return', 'catch', 'typeof', 'with']);
 const FORBIDDEN = [
   ['eval', /\beval\s*\(/], ['Function constructor', /\bnew\s+Function\b|(?<![\w$.])Function\s*\(/],
@@ -227,7 +227,7 @@ module.exports = { mask, definitions, computeContract, loadSources, CONSUMER_FIL
  * change is a review obligation, not proof of numerical movement.
  */
 const STATE_MODELLED = {
-  'public/plan.js': 'Budget controls (pay-period picker and wheel, funding lens, granularity, month and drilldown) set the plan.js state variables the declared state matrix sets and re-render; the other listeners and the delegated focus handler open, close, scroll or move already-rendered sheets, evidence and tooltips.',
+  'public/stack-saved-close.js': 'the saved-close drawing the Stack calls (savedBudgetCloseHtml and the functions it uses); it registers no listeners of its own.',
   'public/app.js': 'boot, fetch timeouts, the release check and the theme/phone media listeners re-render with the same served input; chart tooltips print values the render already computed.',
 };
 // The machinery: what loads and serves the pages (server.js rewrites the
