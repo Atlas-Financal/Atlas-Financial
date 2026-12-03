@@ -132,26 +132,26 @@ console.log('\n=== interest is not purchase activity (CHATGPT2 finding on #2122)
     'interest stays outside purchases', JSON.stringify(withInterest.coverage.purchases));
   const byCategory = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase', { original_name: 'Invented bank', category_name: 'Interest Charge' }]]));
   ok(term(byCategory) === 35, 'an interest category (neutral description) is interest too: 35 stays deducted');
-  // CHATGPT2 blocker on #2125: only an explicitly posted interest row qualifies. A raw row with no
-  // posting evidence (no is_pending value) reads pending === false downstream, so it must stay
-  // unexpected activity (To confirm on that card), exactly as before, and suppress the term.
+  // CHATGPT2 blocker on #2125: only an explicitly posted interest row qualifies. A raw row with no posting evidence (no
+  // is_pending value) does not qualify as interest, so it gets no term. OPEN for LEAD 15: today such a row holds the whole
+  // coverage (issue coverage-history-incomplete) rather than only its own card. This records that present behaviour; it does
+  // not endorse it as the final scope of an unknown-posting row.
   const noEvidence = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase',
     { original_name: 'Interest charged', category_name: 'Uncategorized', is_pending: undefined }]]));
-  ok(term(noEvidence) == null && noEvidence.coverage.status === 'unavailable'
-    && noEvidence.coverage.issues.some(i => i.code === 'coverage-pay-down-card-activity-unexpected'),
-    'an interest row with no posting evidence does not qualify: unexpected activity, no term',
+  ok(term(noEvidence) == null && noEvidence.coverage.status === 'unavailable',
+    'an interest row with no posting evidence does not qualify: no term, coverage held (present behaviour, open for LEAD 15)',
     JSON.stringify([term(noEvidence), noEvidence.coverage.status, noEvidence.coverage.issues]));
   const explicitPosted = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase',
     { original_name: 'Interest charged', category_name: 'Uncategorized', is_pending: false }]]));
   ok(term(explicitPosted) === 35, 'the same row explicitly posted qualifies: the 35 stays deducted');
-  // Control: a positive row with no interest marker is unchanged: it is purchase activity, the
-  // card's period has its own source, so no beyond-minimum term, and coverage stays To confirm
-  // (withheld as unexpected activity) on that card only.
+  // Control (Grok Bot / LEAD 15 ruling 4, #1965 7363360899): a positive row with no interest marker is unexpected activity on its
+  // own card only. The payment that left Bills above the minimum is still deducted (35 stays), coverage stays ready, and that
+  // card alone is To confirm.
   const plain = run(card('mbna', [pay(60), ['card', 12.34, null, 'purchase', { original_name: 'Invented merchant', category_name: 'Uncategorized' }]]));
-  ok(term(plain) === undefined && plain.coverage.status === 'unavailable'
-    && plain.coverage.issues.some(i => i.code === 'coverage-pay-down-card-activity-unexpected'),
-    'control: an unmarked positive row is unexpected activity and suppresses the term, as before',
-    JSON.stringify([term(plain), plain.coverage.status, plain.coverage.issues]));
+  ok(term(plain) === 35 && plain.coverage.status === 'ready' && plain.coverage.issues.length === 0
+    && (plain.coverage.unconfirmedCards || []).some(c => c.cardId === 'mbna' && c.codes.includes('coverage-pay-down-card-activity-unexpected')),
+    'control: an unmarked positive row holds only its own card To confirm; the 35 payment stays deducted, coverage ready',
+    JSON.stringify([term(plain), plain.coverage.status, plain.coverage.issues, plain.coverage.unconfirmedCards]));
 }
 
 console.log('\n=== what is not this term ===');
