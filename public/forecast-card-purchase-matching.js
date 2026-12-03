@@ -118,9 +118,12 @@
     // words), or its category is an existing interest category. Nothing else
     // marks it: no amount test, no payee, no other signal. It is interest, not
     // a purchase: it is never reserved as one and is never unexpected activity.
+    // Only an explicitly posted row qualifies (savingsPostingEvidence 'posted'): a row with no
+    // posting evidence also reads pending === false.
     const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
     const payDownInterest = tx => !!tx && aggregate && Array.isArray(policy.payDownOnly)
-      && policy.payDownOnly.includes(cardId(tx)) && tx.pending === false && money(tx) != null && money(tx) > 0
+      && policy.payDownOnly.includes(cardId(tx)) && money(tx) != null && money(tx) > 0
+      && tx.pending === false && tx.savingsPostingEvidence === 'posted'
       && ((tx.originalDescriptionKnown === true
         // The packet drops the description text when the issuer finance-charge
         // identity was derived from it, and keeps only that flag.
@@ -363,7 +366,8 @@
           // A posted purchase on the manual account (by account and posting
           // state only, never a merchant): that card's period has its own source.
           const activityCents = money(tx), activityStart = periodOf(tx.date);
-          if (tx.pending === false && activityCents != null && activityCents > 0 && activityStart) {
+          // Interest is classified first: a qualifying interest debit is never purchase activity.
+          if (tx.pending === false && activityCents != null && activityCents > 0 && activityStart && !payDownInterest(tx)) {
             if (!payDownActivity.has(cardId(tx))) payDownActivity.set(cardId(tx), new Set());
             payDownActivity.get(cardId(tx)).add(activityStart);
           }
