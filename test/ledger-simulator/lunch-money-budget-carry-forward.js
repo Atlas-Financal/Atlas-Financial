@@ -19,7 +19,10 @@
 //     carries 60, not the Atlas 90.
 //   * (b) never set in Lunch Money: the Atlas target 90 stands (#2130).
 //   * (c) set 40, then changed to 55 two months before asOf: the current period
-//     carries 55, not the older 40.
+//     carries 55, not the older 40 (the latest-wins case).
+//   * (d) ids not names: the row names group 9100. Another group carries the
+//     row's own name; the row reads 9100's budget by id, and a rename of 9100
+//     still resolves by id.
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const Forecast = require('../../public/forecast');
@@ -85,9 +88,9 @@ function world(budgeted) {
   return w;
 }
 
-function groceriesView(budgeted) {
+function viewOf(w) {
   H.resetCaptures();
-  const { data, error } = H.dataOf(world(budgeted));
+  const { data, error } = H.dataOf(w);
   assert.equal(error, null, 'the live overlay is applied');
   const advice = Forecast.recommend(data.plan, data.plan.opening.asOf, Forecast.budgetRecommendInputs(data, {}));
   const view = (advice.payPeriodViews || []).find(v => v.start === PERIOD_START);
@@ -95,6 +98,34 @@ function groceriesView(budgeted) {
   const row = (view.householdBudget || []).find(r => r && r.id === 'groceries');
   return { row, plannedTotal: view.budgetProgress && view.budgetProgress.household
     && view.budgetProgress.household.planned && view.budgetProgress.household.planned.amount };
+}
+
+function groceriesView(budgeted) { return viewOf(world(budgeted)); }
+
+// A world whose Groceries row names group 9100. Group 9200 carries the row's
+// own name, so a name match would read 9200's larger budget; the row must read
+// group 9100's budget by the id it names alone.
+function idsWorld(categories) {
+  const w = H.baseWorld(ASOF);
+  w.windowStart = '2026-07-01';
+  w.categories = categories;
+  w.budget = [
+    { id: 'groceries', label: 'Groceries', class: 'essential', plannedPayday: 90,
+      confidence: 'confirmed', from: ['Groceries'], lunchMoneyCategoryGroupId: 9100 },
+  ];
+  w.transactions = [
+    H.lm({ date: PERIOD_START, amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+    H.lm({ date: '2026-10-12', amount: PURCHASE, payee: 'Invented shop', account: 'chequing-b', raw: { category_id: 201 } }),
+  ];
+  const everyMonth = amount => WINDOW_MONTHS.map(key => {
+    const { start, end } = monthBounds(key);
+    return { start_date: start, end_date: end, budgeted: amount };
+  });
+  w.lunchMoneyBudgets = { status: 'read', settings: SETTINGS, summary: { categories: [
+    { category_id: 201, occurrences: everyMonth(60) },
+    { category_id: 202, occurrences: everyMonth(200) },
+  ] } };
+  return w;
 }
 
 async function proveLunchMoneyBudgetCarryForward() {
@@ -113,11 +144,27 @@ async function proveLunchMoneyBudgetCarryForward() {
   assert.equal(neverSet.row.planned, 90, 'never set in Lunch Money: the Atlas plan target 90 stands');
   assert.equal(neverSet.plannedTotal, 90, 'the household budget total is the Atlas target, not blank');
 
-  // (c) Changed later: the current period carries the latest amount, not the older.
+  // (c) Changed later: latest wins. The current period carries the latest
+  // amount, not the older one.
   const changed = groceriesView({ '2026-05': 40, '2026-08': 55 });
   assert.equal(changed.row.planned, perPayday(55), 'a budget changed later carries the latest amount');
   assert.notEqual(changed.row.planned, perPayday(40), 'the current period does not carry the older amount');
-  return { carried: setLongAgo.row.planned, neverSet: neverSet.row.planned, changed: changed.row.planned };
+
+  // (d) Ids not names: matching uses the group id the row names, never a name.
+  const categories = [
+    { id: 9100, name: 'Invented food group', is_group: true, children: [{ id: 201, name: 'Groceries' }] },
+    { id: 9200, name: 'Groceries', is_group: true, children: [{ id: 202, name: 'Invented b' }] },
+    { id: 108, name: 'Payroll', is_income: true },
+  ];
+  const byId = viewOf(idsWorld(categories));
+  assert.equal(byId.row.planned, perPayday(60), 'the row reads the budget of the group id it names');
+  assert.notEqual(byId.row.planned, perPayday(200), 'a group whose name matches the row does not win');
+  const renamed = viewOf(idsWorld(categories.map(c => c.id === 9100
+    ? { ...c, name: 'Invented food group (renamed)' } : c)));
+  assert.equal(renamed.row.planned, perPayday(60), 'a rename of the named group still resolves by its id');
+
+  return { carried: setLongAgo.row.planned, neverSet: neverSet.row.planned,
+    changed: changed.row.planned, byId: byId.row.planned };
 }
 
 module.exports = { proveLunchMoneyBudgetCarryForward };
