@@ -166,8 +166,8 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
   });
   ok(!own.length, 'every block prints money through StackBlocks.money and formats none itself', own.join(', '));
   const cuts = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/cents: true/g) || []).map(() => n));
-  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'sheet']),
-    'the waterfall equation and the two transaction lists each request cents at one formatting point', cuts.join(', '));
+  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'sheet']),
+    'the waterfall equation, the Budget card reserve row and the two transaction lists each request cents at one formatting point', cuts.join(', '));
   // Guard that cents: true in stack-cards.js is confined strictly to Bills account transaction rows (txMoney -> accountRow),
   // never the Bills, Budget, Savings cards or the Bills account closed head.
   const cardsSrc = read('public/stack-cards.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
