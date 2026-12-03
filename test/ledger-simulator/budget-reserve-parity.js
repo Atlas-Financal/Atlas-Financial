@@ -1,6 +1,9 @@
 'use strict';
 // Invented Ledger spending and targets through the provider sanitizer, Forecast, and Stack entry point.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { build } = require('../fixtures/other-period-target');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
@@ -32,6 +35,28 @@ async function proveBudgetReserveParity() {
     else assert.doesNotMatch(cardReserve, /\$0/, 'an unpublished reserve does not show a false zero');
     const view = page.context().recommendation.payPeriodViews.find(view => view.start === input.start);
     assert.equal(view.balanceAfterDeductions ?? null, balance, 'the financial deduction itself did not move');
+    if (reserve) await proveNoReserveOnRecordedBases(page, input.start);
+  }
+}
+
+// A completed period's surplus can be a recorded snapshot or a posted payday transfer. The waterfall prints no Budget
+// deduction then, so the Budget card must print no reserve row either (a stale deduction beside a recorded result).
+// The real card renderer draws the same published view with only the surplus basis changed.
+async function proveNoReserveOnRecordedBases(page, start) {
+  const ctx = page.context();
+  const view = ctx.recommendation.payPeriodViews.find(v => v.start === start);
+  const cardsFile = path.join(__dirname, '..', '..', 'public', 'stack-cards.js');
+  const draw = basis => {
+    const exported = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(cardsFile, 'utf8'), { window: { StackBlocks: page.sandbox.StackBlocks }, module: exported });
+    const changed = { ...view, stackSummary: { ...view.stackSummary, surplus: { ...view.stackSummary.surplus, basis } } };
+    return exported.exports.buildCardsHTML({ ...ctx, recommendation: { ...ctx.recommendation, payPeriodViews: [changed] } });
+  };
+  assert.match(draw('calculated'), /data-row="budget-reserve"/, 'control: another basis still prints the reserve row');
+  for (const basis of ['last-recorded-snapshot', 'posted-payday-transfer']) {
+    const html = draw(basis);
+    assert.ok(html.includes('data-stack-card="budget"'), 'the Budget card still renders on ' + basis);
+    assert.doesNotMatch(html, /data-row="budget-reserve"|data-source="budgetHold"/, 'no reserve row on ' + basis);
   }
 }
 
