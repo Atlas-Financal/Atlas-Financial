@@ -112,6 +112,21 @@
     const unit = tx => tx.coverageCurrencyConflict !== true
       && typeof tx.currency === 'string' && tx.currency.trim().toLowerCase() === 'cad';
     const money = tx => savingsCents(tx.amount, true);
+    // Interest marker (Grok Bot, D1; #1965 7360891606). A posted debit on a
+    // pay-down-only card is expected interest for that card only when its
+    // original bank description states interest or a finance charge (whole
+    // words), or its category is an existing interest category. Nothing else
+    // marks it: no amount test, no payee, no other signal. It is interest, not
+    // a purchase: it is never reserved as one and is never unexpected activity.
+    const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
+    const payDownInterest = tx => !!tx && aggregate && Array.isArray(policy.payDownOnly)
+      && policy.payDownOnly.includes(cardId(tx)) && tx.pending === false && money(tx) != null && money(tx) > 0
+      && ((tx.originalDescriptionKnown === true
+        // The packet drops the description text when the issuer finance-charge
+        // identity was derived from it, and keeps only that flag.
+        && (tx.cardFinanceChargeIdentity === true
+          || (typeof tx.originalMerchant === 'string' && INTEREST_DESCRIPTION.test(tx.originalMerchant))))
+        || isRevolvingCardFinanceCharge({ accountRole: 'revolving-credit', categoryLabel: tx.categoryLabel }));
     const debtRows = (opts.debts || plan.debts || []).filter(d => d && /^Revolving\b/i.test(d.structure || ''));
     const label = account => debtRows.find(d => d.id === account)?.label || 'Credit card';
     if (Array.isArray(packet.cardCoverageUnconfirmed) && packet.cardCoverageUnconfirmed.length) {
@@ -219,6 +234,7 @@
       const account = cardId(tx), amount = money(tx);
       if (!unit(tx) || amount == null) continue;
       if (!account || !(amount > 0) || paymentLike(tx)) continue;
+      if (payDownInterest(tx)) continue;
       const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
       const pendingMatchingCardPaidBill = tx.pending === true
         && (tx.pendingMatchingCardPaidBill === true
@@ -351,7 +367,8 @@
             if (!payDownActivity.has(cardId(tx))) payDownActivity.set(cardId(tx), new Set());
             payDownActivity.get(cardId(tx)).add(activityStart);
           }
-          issue('coverage-pay-down-card-activity-unexpected', tx.coverageRef); continue;
+          if (!payDownInterest(tx)) issue('coverage-pay-down-card-activity-unexpected', tx.coverageRef);
+          continue;
         }
         if (!card && !pay) continue;
         const cents = money(tx);

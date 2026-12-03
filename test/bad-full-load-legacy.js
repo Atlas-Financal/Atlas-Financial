@@ -154,3 +154,50 @@ module.exports = function restoreLegacyBadFamily(advice) {
 module.exports.frozen = function frozenLegacyBadFamily(advice) {
   return walkPeriods(advice, period => { if (period.lookback === true) omitLookbackBadFamily(period); });
 };
+
+// Savings-only yearly costs (owner direction, #2121): a savings-funded yearly
+// cost (home insurance) is never a Bills row in the next-pay-period view or a
+// week view. Frozen engines still list it there. This adapter PROVES the new
+// rule on the current publication (no such row in any of those lists) and
+// then restores the frozen publication to it, no further:
+//   - only the listed savings-only rows are removed, from those lists only,
+//     and each must be present in the frozen list and absent from the
+//     current one; every other row (an ordinary bill, commitment or income
+//     row) is left alone and still compared exactly;
+//   - the running figures below the Bills total (afterBills, afterHouseholdBudget,
+//     afterDebtRepayment, afterBigPurchases) move together by EXACTLY the part of
+//     the removed cost the frozen total charged: the row cost less what the
+//     published Savings backing says is already saved for that occurrence
+//     (nothing saved: the whole cost; fully saved: nothing). Hand arithmetic
+//     from the published backing, never read back from the figures themselves.
+// The counts say how many views moved (charged) and how many listed the row
+// with nothing to charge (listedOnly), so a caller can prove both ran.
+const SAVINGS_ONLY_FAMILY = ['afterBills', 'afterHouseholdBudget', 'afterDebtRepayment', 'afterBigPurchases'];
+module.exports.savingsOnlyShifts = { charged: 0, listedOnly: 0, rowsRemoved: 0 };
+module.exports.frozenWithoutSavingsOnlyBills = function frozenWithoutSavingsOnlyBills(frozen, current, ids) {
+  const gone = new Set(ids);
+  const out = JSON.parse(JSON.stringify(frozen));
+  const pairs = [['nextPeriodView', out.nextPeriodView, current.nextPeriodView]];
+  assert.equal((out.weekViews || []).length, (current.weekViews || []).length, 'same week views');
+  (out.weekViews || []).forEach((view, i) => pairs.push(['weekViews/' + i, view, current.weekViews[i]]));
+  for (const [name, old, now] of pairs) {
+    if (!old || !now) { assert.equal(!!old, !!now, name + ': the same views exist'); continue; }
+    assert.ok(!now.bills.some(row => gone.has(row.id)), name + ': no savings-only cost is a Bills row');
+    const removed = old.bills.filter(row => gone.has(row.id) && row.kind !== 'income');
+    old.bills = old.bills.filter(row => !removed.includes(row));
+    module.exports.savingsOnlyShifts.rowsRemoved += removed.length;
+    const items = (current.savingsFunding && current.savingsFunding.backing && current.savingsFunding.backing.items) || [];
+    const charged = removed.reduce((sum, row) => {
+      const item = items.find(i => i.id === row.id && i.date === row.date);
+      assert.ok(item, name + ': Savings backing lists the removed cost ' + row.id);
+      return sum + Math.max(0, cents(amountOf(row)) - cents(item.saved || 0));
+    }, 0);
+    const moved = SAVINGS_ONLY_FAMILY.map(key => cents(now[key]) - cents(old[key]));
+    assert.ok(moved.every(d => d === moved[0]), name + ': the running figures move together: ' + moved);
+    assert.equal(moved[0], charged, name + ': the figures move by the unsaved part of the removed cost');
+    if (moved[0] !== 0) module.exports.savingsOnlyShifts.charged++;
+    else if (removed.length) module.exports.savingsOnlyShifts.listedOnly++;
+    for (const key of SAVINGS_ONLY_FAMILY) if (typeof old[key] === 'number') old[key] = (cents(old[key]) + moved[0]) / 100;
+  }
+  return out;
+};

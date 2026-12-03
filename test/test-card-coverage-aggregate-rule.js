@@ -505,6 +505,32 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
   withheld(run(mbna([['card', 40, null, 'credit']])), 'coverage-pay-down-card-activity-unexpected',
     'a charge filed as a card payment is still new activity');
+  // Interest marker (Grok Bot, D1): a posted debit on a pay-down-only card is
+  // expected interest only when its ORIGINAL bank description states interest
+  // or a finance charge, or its category is an interest category. Invented
+  // rows, literal expectations written from the rule.
+  const UNEXPECTED = 'coverage-pay-down-card-activity-unexpected';
+  const charge = extra => run(mbna([['card', 30, null, 'purchase', { category_name: 'Uncategorized', ...extra }]]));
+  const bankSays = text => charge({ original_name: text });
+  ready(bankSays('Interest charged'), 0, 'A: original description says interest');
+  ready(bankSays('FINANCE CHARGE'), 0, 'A2: original description says finance charge');
+  ready(charge({ original_name: 'Invented bank', category_name: 'Interest Charge' }), 0, 'C: interest category, neutral description');
+  // B: nothing in the description or category: unexpected, exactly as before.
+  withheld(bankSays('Invented merchant'), UNEXPECTED, 'B: neutral description, no interest category');
+  // D (mutant): amount alone is never a marker, at any size.
+  for (const cents of [30, 0.01, 12.34, 250]) {
+    withheld(run(mbna([['card', cents, null, 'purchase', { original_name: 'Invented merchant', category_name: 'Uncategorized' }]])),
+      UNEXPECTED, 'D: amount ' + cents + ' with no words and no category');
+  }
+  // The marker is the bank's own description, whole words, on a posted debit.
+  withheld(charge({ payee: 'Interest charge', original_name: 'Invented merchant' }), UNEXPECTED, 'a renamed payee is not the bank description');
+  withheld(charge({ payee: 'Interest charge' }), UNEXPECTED, 'no original description known: the payee is not it');
+  withheld(bankSays('Disinterested Invented Co'), UNEXPECTED, 'a word that merely contains interest');
+  withheld(charge({ original_name: 'Interest charged', is_pending: true }), UNEXPECTED, 'a pending row is not marked');
+  withheld(charge({ original_name: 'Invented merchant', category_name: 'Groceries' }), UNEXPECTED, 'a spending category is not interest');
+  // Beside interest, a real purchase on the same card is still unexpected.
+  withheld(run(mbna([['card', 30, null, 'purchase', { original_name: 'Interest charged', category_name: 'Uncategorized' }],
+    ['card', 30, null, 'purchase']])), UNEXPECTED, 'interest does not excuse a purchase beside it');
   // A stale manual balance keeps its own date and is refused as current; a
   // higher stale balance is never counted as a household purchase.
   const stale = run(mbna([], { edit: x => {
