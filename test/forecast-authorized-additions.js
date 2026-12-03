@@ -237,7 +237,7 @@ function proveStackSurplus(view, surplus, bills) {
 
 // stackSummary.credit (desk ruling (E), #1573): the view's one card-target publication (Forecast.stackCreditLines), each line
 // with its target and its deduction; creditBreakdown: the waterfall's Credit rows, proved to sum to the credit term.
-function proveStackCredit(view, credit, breakdown, surplus) {
+function proveStackCredit(view, credit, breakdown, surplus, unconfirmedCardIds = new Set()) {
   if (credit !== null) {
     assert.ok(credit && Array.isArray(credit.lines) && credit.totals, 'authorized addition: stackSummary.credit lists lines and totals');
     for (const line of credit.lines) {
@@ -261,6 +261,11 @@ function proveStackCredit(view, credit, breakdown, surplus) {
       // Never blank (owner rule): a card whose own activity is To confirm withholds only its own remainder, named by this one
       // reason; its target, deduction and every other card are proved by the rules around it.
       const cardActivityUnconfirmed = line.stillToPayBack.reasons.includes('card-activity-unexpected');
+      // The tag is read from the output being proved, so it is cross-checked against the coverage engine's own list
+      // (result.cardPurchaseCoverage.unconfirmedCards): a tag on a card that list does not name would skip the remainder
+      // and covered checks below without cause, and fails here instead.
+      if (cardActivityUnconfirmed) assert.ok(unconfirmedCardIds.has(String(line.id)),
+        'authorized addition: a Credit line reads To confirm only for a card the coverage engine lists in unconfirmedCards');
       if (cardActivityUnconfirmed) {
         assert.deepEqual([line.stillToPayBack.amount, line.stillToPayBack.trust, line.targetCovered.value, line.targetCovered.trust],
           [null, 'unavailable', 'unknown', 'unavailable'], 'authorized addition: a card whose own activity is To confirm withholds its remainder and its covered flag');
@@ -445,9 +450,12 @@ function proveStackBillsAccount(view, account) {
     if (i > 0) assert.ok(account.transactions[i - 1].date >= row.date, 'authorized addition: Bills account transactions are newest first');
   }
 }
-function withoutStackSummary(node, seen = new Set()) {
+function withoutStackSummary(node, seen = new Set(), unconfirmedCardIds = null) {
   if (!node || typeof node !== 'object' || seen.has(node)) return;
   seen.add(node);
+  // The coverage engine's list of cards whose own activity is To confirm, taken from the nearest result that carries it.
+  if (Object.hasOwn(node, 'cardPurchaseCoverage')) unconfirmedCardIds = new Set((Array.isArray(node.cardPurchaseCoverage?.unconfirmedCards)
+    ? node.cardPurchaseCoverage.unconfirmedCards : []).filter(card => card).map(card => String(card.cardId)));
   if (Object.hasOwn(node, 'stackSummary') && Object.hasOwn(node, 'incomeTotal')) {
     assert.deepEqual(Object.keys(node.stackSummary), ['income', 'bills', 'surplus', 'savings', 'billsAccount', 'credit', 'creditBreakdown'], 'authorized addition: stackSummary carries only proved keys');
     proveStackIncome(node, node.stackSummary.income);
@@ -456,11 +464,12 @@ function withoutStackSummary(node, seen = new Set()) {
     proveStackSurplus(node, node.stackSummary.surplus, node.stackSummary.bills);
     proveStackSavings(node, node.stackSummary.savings);
     proveStackBillsAccount(node, node.stackSummary.billsAccount);
-    proveStackCredit(node, node.stackSummary.credit, node.stackSummary.creditBreakdown, node.stackSummary.surplus);
+    proveStackCredit(node, node.stackSummary.credit, node.stackSummary.creditBreakdown, node.stackSummary.surplus,
+      unconfirmedCardIds || new Set());
     delete node.stackSummary;
     delete node.heldOutflowsToConfirm?.unexplainedPostedCash;
   }
-  for (const value of Object.values(node)) withoutStackSummary(value, seen);
+  for (const value of Object.values(node)) withoutStackSummary(value, seen, unconfirmedCardIds);
 }
 
 
