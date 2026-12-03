@@ -622,8 +622,14 @@
       trust: snapshot ? snapshot.trust : 'unavailable', projected,
       ...(snapshot ? { basis: 'last-recorded-snapshot', asOf: snapshot.asOf, capturedAt: snapshot.capturedAt }
         : { reason: STACK_SURPLUS_UNAVAILABLE }), ...extra });
+    const budgetToConfirm = view.budgetHoldStatus === 'to-confirm' && view.budgetHold == null
+      && isStackFigure(view.incomeTotal) && isStackFigure(other) && isStackFigure(mortgage)
+      && Array.isArray(cardMinimums) && isStackFigure(unexplained) && unexplained >= 0
+      && view.operatingPlanUnavailable !== true;
     if (!known) {
-      return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected, reason: STACK_SURPLUS_UNAVAILABLE };
+      return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
+        ...(budgetToConfirm ? { status: 'to-confirm' } : {}),
+        reason: STACK_SURPLUS_UNAVAILABLE };
     }
     // Credit uses the same deduction as Balance After Deductions when the
     // period uses card targets (desk ruling (E)). Other periods use minimums.

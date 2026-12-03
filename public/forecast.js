@@ -6833,6 +6833,9 @@
         if (withheldRow) {
           return { monthly: null, items, withheld: budgetTargetWithheldState(withheldRow.withheldReason) };
         }
+        if (((plan.budget && plan.budget.categories) || []).some(c => c && c.class === 'essential' && c.ledgerTargetUnavailable)) {
+          return { monthly: null, items, withheld: budgetTargetWithheldState('ledger-budget-unavailable') };
+        }
         return {
           monthly: Number(bd.essentialMonthly) || 0,
           items,
@@ -6846,7 +6849,8 @@
       if (!c || c.class !== 'essential') continue;
       // A withheld Other target makes the total unknown; the other
       // categories' items are still collected, whatever their order.
-      const reason = monthlyOtherTargetWithheldReason(c, targetDate);
+      const reason = c.ledgerTargetUnavailable ? 'ledger-budget-unavailable'
+        : monthlyOtherTargetWithheldReason(c, targetDate);
       if (reason) { withheldReason = withheldReason || reason; continue; }
       let amount = 0;
       let source = null;
@@ -11956,7 +11960,9 @@
     return { status: 'unavailable', source: 'Forecast.budgetBreakdown', withheldReason,
       reason: withheldReason === 'target-undated'
         ? 'The Other spending target has no valid effective date, so the totals and plan verdicts that depend on it are unknown.'
-        : 'A household budget target is not a valid amount, so the totals and plan verdicts that depend on it are unknown.' };
+        : withheldReason === 'ledger-budget-unavailable'
+          ? 'An essential household budget target is unavailable from Lunch Money, so the totals and plan verdicts that depend on it are unknown.'
+          : 'A household budget target is not a valid amount, so the totals and plan verdicts that depend on it are unknown.' };
   }
 
   function ownerTargetMonthly(cat, date) {

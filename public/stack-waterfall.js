@@ -274,6 +274,10 @@
     const snapshot = amount !== null && surplus.basis === 'last-recorded-snapshot';
     const view = snapshot ? { start: selected.start, stackSummary: { surplus: { ...surplus, deductions: undefined } } } : selected;
     const cell = key => amountCell(view, key) + (snapshot ? DASH : '');
+    const budgetToConfirm = !snapshot && view.budgetHold == null && view.budgetHoldStatus === 'to-confirm';
+    const budgetCell = budgetToConfirm
+      ? `<span class="wf-of">${cell('budget')}<span class="wf-status">to confirm</span></span>`
+      : cell('budget');
     // A label chosen by the published sign; no figure is derived from it.
     const deficit = amount !== null && amount < 0;
     const word = deficit ? 'Deficit after deductions' : 'Surplus after deductions';
@@ -295,7 +299,8 @@
         <span class="op" aria-hidden="true">−</span><span class="lab">${mark('mortgage')}Mortgage</span>${cell('mortgage')}</button></li>`
       : line('−', 'Mortgage', cell('mortgage'), '', 'mortgage');
     // A withheld surplus shows its name and a dash, no sentence (owner, 2026-11-20: no explanatory text on the page).
-    const dash = amount === null ? DASH : '';
+    const surplusToConfirm = !snapshot && amount === null && surplus && surplus.status === 'to-confirm';
+    const dash = amount === null ? (surplusToConfirm ? '<span class="wf-status">to confirm</span>' : DASH) : '';
     // A last recorded snapshot says when it was recorded (Dale 2026-12-01); it is never presented as a close.
     const asOf = amount !== null && surplus.basis === 'last-recorded-snapshot' && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
       ? `<span class="wf-asof" data-source="stackSummary.surplus.asOf">As of ${escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z')))}</span>` : '';
@@ -325,7 +330,7 @@
     ${line('+', 'Other income', cell('other'), '', 'other')}
     ${line('=', 'Total income', cell('total'), 'tot', 'total')}
     ${line('−', 'Bills', cell('bills'), '', 'bills')}
-    ${line('−', 'Budget', cell('budget'), '', 'budget')}
+    ${line('−', 'Budget', budgetCell, '', 'budget')}
     ${mortgage}
     ${credit}${savingsItem}${unassignedCash}
   </ul>
