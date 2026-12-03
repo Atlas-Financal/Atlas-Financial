@@ -13741,6 +13741,8 @@
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
   const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
+  // The card matcher's own pay-down interest marker, for the observer to stamp on a packet row (#2126).
+  classifyCurrentPeriodTransaction.payDownCardInterest = reconcileCardPurchases.payDownCardInterest;
 
   // The planned close's reason for each basis.
   const CARD_CLOSE_REASONS = Object.freeze({
