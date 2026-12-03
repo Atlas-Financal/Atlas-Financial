@@ -15,7 +15,7 @@
  *
  * Proved here, on invented data only:
  *   1. the live fetch sends only GETs: one /budgets/settings and one /summary
- *      with occurrences, from 120 days before today to 200 days after;
+ *      with occurrences, from 400 days before today to 200 days after;
  *   2. per named row and period, the budgeted value and level are exactly
  *      the hand-derived ones below (group first, then children, then null);
  *      a renamed group still resolves by its id; a missing id, an archived
@@ -148,7 +148,7 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
 }
 
 (async () => {
-  console.log('1. GET only: one /budgets/settings and one /summary, 120 days back to 200 days ahead, with occurrences');
+  console.log('1. GET only: one /budgets/settings and one /summary, 400 days back to 200 days ahead, with occurrences');
   let fetched;
   await withStub(baseRoutes(), async (base, seen) => {
     fetched = await live(base, '2026-10-14T18:00:00.000Z');
@@ -158,10 +158,10 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
     const summary = seen.filter(r => r.path === '/v2/summary');
     ok(settings.length === 1 && summary.length === 1, 'exactly one settings read and one summary read',
       settings.length + ' / ' + summary.length);
-    // Oct 14 - 120 days = Jun 16; Oct 14 + 200 days = May 2 2027.
-    ok(summary[0] && summary[0].query.start_date === '2026-06-16' && summary[0].query.end_date === '2027-05-02'
+    // Oct 14 - 400 days = Sep 9 2025; Oct 14 + 200 days = May 2 2027.
+    ok(summary[0] && summary[0].query.start_date === '2025-09-09' && summary[0].query.end_date === '2027-05-02'
       && summary[0].query.include_occurrences === 'true',
-      'its range is Jun 16 2026 to May 2 2027, with occurrences', JSON.stringify(summary[0] && summary[0].query));
+      'its range is Sep 9 2025 to May 2 2027, with occurrences', JSON.stringify(summary[0] && summary[0].query));
     ok(fetched.lunchMoneyBudgets && fetched.lunchMoneyBudgets.status === 'read', 'the read is recorded');
   });
 

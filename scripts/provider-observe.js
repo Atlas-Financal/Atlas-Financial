@@ -1128,7 +1128,11 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // FOUNDATION: Forecast does not read the block yet (PR B), so a failed read
 // is recorded as unavailable and never fails the observation. Cancellation
 // still cancels.
-const BUDGET_READ_LOOKBACK_DAYS = 120;
+// 400 days covers a budget set any time in the past ~13 months, so one set
+// months ago stays inside the window and carries forward; a shorter window
+// would drop it and leave the row with no ledger budget. Only the small
+// per-period budget fields grow.
+const BUDGET_READ_LOOKBACK_DAYS = 400;
 const BUDGET_READ_LOOKAHEAD_DAYS = 200;
 async function fetchBudgetEvidence(token, base, now, options) {
   try {
@@ -8057,6 +8061,8 @@ const api = {
   derivedAmountFixedBills,
   billPaymentHistory,
   AMOUNT_HISTORY_DAYS,
+  BUDGET_READ_LOOKBACK_DAYS,
+  BUDGET_READ_LOOKAHEAD_DAYS,
   recurringItemAmounts,
   applyRecurringSchedule,
   applyRecurringObligationSchedule,
