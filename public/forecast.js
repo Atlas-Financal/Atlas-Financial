@@ -12757,27 +12757,7 @@
     }
     return worst;
   }
-  // unconfirmedCards: card purchase coverage's unconfirmedCards. A card is To confirm in this period only when one of its unexpected
-  // rows falls in this period (window.start), is undated, or the card has a purchase carried unresolved from an earlier period; a
-  // row settled in an earlier period holds nothing here.
-  // Grok Bot (rule 17, #2124, 18:07 MST): "settled" comes from evidence, never arithmetic. An earlier-period row settles
-  // only when the card's own balance reads nothing owing from a dated sync that is not stale (#1769); otherwise, or when
-  // unclear, it is a carry and holds the card. A current-period row always holds it.
-  function cardsToConfirmIn(unconfirmedCards, windowStart, settledByBalance) {
-    return (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card && (card.carried === true
-      || !Array.isArray(card.periods) || card.periods.some(period => period === null || period === windowStart)
-      || !(typeof settledByBalance === 'function' && settledByBalance(card.cardId))))
-      .map(card => card.cardId);
-  }
-  // A card's own reading shows nothing owing, dated, and not stale (the card period publication's freshness verdict).
-  function cardSettledByBalance(publication, cardId) {
-    const cards = publication && Array.isArray(publication.cards) ? publication.cards : [];
-    const card = cards.find(c => c && String(c.id) === String(cardId));
-    const reported = card && card.reportedBalance;
-    const amount = reported ? Number(reported.amount) : NaN;
-    return !!reported && reported.status === 'dated' && Number.isFinite(amount) && amount === 0
-      && !!reported.freshness && reported.freshness.status === 'current';
-  }
+  // Carry and settle rules for To confirm cards: see ForecastCardPeriod.cardsToConfirmIn (Grok Bot, rule 17).
   function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
     // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
     // this file alone publishes no card target and keeps the minimums, as before this ruling.
@@ -12798,7 +12778,7 @@
     }
     const util = utilisation(debts, opts.extraFacilities || opts.revolvingExtra, plan);
     const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond,
-      cardsToConfirmIn(unconfirmedCards, window.start, cardId => cardSettledByBalance(publication, cardId)));
+      CardPeriodMovement.cardsToConfirmIn(unconfirmedCards, window.start, publication));
     if (!credit) return null;
     if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable' };
     const lineIds = new Set(credit.lines.map(line => String(line.id)));

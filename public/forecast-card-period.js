@@ -1265,5 +1265,24 @@
         trust: weakest(...coverageLines.map(line => line.targetCovered.trust)), reasons: [] };
     return out;
   }
-  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget };
+  // unconfirmedCards: card purchase coverage's unconfirmedCards. A card is To confirm in this period only when one of its unexpected
+  // rows falls in this period (window.start), is undated, or the card has a purchase carried unresolved from an earlier period. An
+  // earlier-period row holds the card unless its card is settled by evidence (Grok Bot, rule 17: "settled" comes from evidence, never
+  // arithmetic; anything else, or an unclear reading, fails closed to a carry).
+  function cardsToConfirmIn(unconfirmedCards, windowStart, publication) {
+    return (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card && (card.carried === true
+      || !Array.isArray(card.periods) || card.periods.some(period => period === null || period === windowStart)
+      || !cardSettledByBalance(publication, card.cardId)))
+      .map(card => card.cardId);
+  }
+  // A card's own reading shows nothing owing, dated, and not stale (the card period publication's freshness verdict).
+  function cardSettledByBalance(publication, cardId) {
+    const cards = publication && Array.isArray(publication.cards) ? publication.cards : [];
+    const card = cards.find(c => c && String(c.id) === String(cardId));
+    const reported = card && card.reportedBalance;
+    const amount = reported ? Number(reported.amount) : NaN;
+    return !!reported && reported.status === 'dated' && Number.isFinite(amount) && amount === 0
+      && !!reported.freshness && reported.freshness.status === 'current';
+  }
+  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget, cardsToConfirmIn, cardSettledByBalance };
 });
