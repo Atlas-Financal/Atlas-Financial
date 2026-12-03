@@ -34,7 +34,7 @@ function grab(src, re, label) {
 
 function classicLeftover(amount) {
   const money2 = grab(read('public/app.js'), /^const money2 = .*$/m, 'money2');
-  const renderer = grab(read('public/plan.js'), /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml');
+  const renderer = grab(read('public/stack-saved-close.js'), /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml');
   return vm.runInNewContext(money2 + '\n' + renderer + '\nrunningLeftoverHtml(amount)', { amount });
 }
 

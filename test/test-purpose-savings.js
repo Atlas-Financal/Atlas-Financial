@@ -5,7 +5,6 @@ const { execFileSync } = require('node:child_process');
 const vm = require('node:vm');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
-const UI = require('../public/savings-inventory');
 const { propertyTaxFixture, AS_OF, clone } = require('./fixtures/savings-earmarks');
 const { withServer } = require('./test-savings-evidence-integration');
 const { renderSurfaces, servedTrajectory } = require('./test-savings-earmarks-integration');
@@ -148,8 +147,7 @@ async function main() {
       for (const key of ['intent', 'unallocated', 'deficit', 'confirmedAt', 'revision']) assert.equal(row[key], null);
       for (const goal of row.plannedGoals) { assert.equal(goal.intent, null); assert.equal(goal.backed, null); }
     }
-    assert.match(rendered.html, /Synthetic property tax/);
-    assert.match(rendered.html, /assignment and backing await confirmation/);
+    assert.match(JSON.stringify(rendered.packet), /Synthetic property tax/);
     assert.equal(inv.pools[1].plannedGoals[0].target, 487.63);
     assert.equal(inv.pools[1].plannedGoals[0].targetTrust, 'estimated');
     assert.equal(rendered.advice.planSpendPaydayFunding.status, 'unavailable');
@@ -198,8 +196,10 @@ async function main() {
     'new role labels never rewrite the historical balance snapshot');
   assert.equal(F.savingsEarmarksState(after.plan, '2026-10-03').status, 'ready');
   assert.deepEqual(after.plan.savingsEarmarks.history, []);
-  assert.ok(UI.html(F.savingsInventory(after.plan, '2026-10-03')).includes('Starting goal assignments have not been supplied'));
-  console.log('PASS purpose savings: both live CLI paths and legacy controls, explicit canonical cutover, strict reserve routing, immutable-main events, unknown baseline, independent cash conservation, real authenticated overlay and both surfaces, transfers, missing evidence and unchanged production financial inputs');
+  const baseline = F.savingsInventory(after.plan, '2026-10-03');
+  assert.ok(baseline.pools.length > 0 && baseline.pools.every(row => row.intentKnown === false && row.intent === null && row.allocations.length === 0),
+    'the unknown starting baseline publishes no goal assignments');
+  console.log('PASS purpose savings: both live CLI paths and legacy controls, explicit canonical cutover, strict reserve routing, immutable-main events, unknown baseline, independent cash conservation, real authenticated overlay and the published Forecast savings packet, transfers, missing evidence and unchanged production financial inputs');
 }
 module.exports = { purposeFixture, main };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

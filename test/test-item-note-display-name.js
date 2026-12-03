@@ -93,12 +93,11 @@ console.log('\n=== 4. end to end from the observer: item shown in recon, payee k
 }
 
 console.log('\n=== 5. card movements carry the item beside the unchanged payee ===');
+// The classic card movement list that printed it is deleted with its page (C1 S7); the published movement stays.
 {
   const src = read('public/forecast-card-period.js');
-  const cm = read('public/budget-card-movements.js');
   ok(/DisplayName\.itemName\(tx\)/.test(src) && /payee: typeof tx\.displayedPayee === 'string'/.test(src),
     'published movement keeps `payee` and adds `displayName` only through the helper');
-  ok(/tx\.displayName[\s\S]{0,40}tx\.payee/.test(cm), 'the card movement list shows displayName, else the payee');
   ok(CardPeriod && typeof CardPeriod.publish === 'function', 'card period module loads with the helper');
 }
 
@@ -108,10 +107,11 @@ console.log('\n=== 6. matching code never reads the display name or note ===');
   ok(!/DisplayName|displayName|itemName/.test(fsrc), 'forecast.js does not call the display helper');
   const obs = readProviderObserveSources();
   ok(!/DisplayName|display-name/.test(obs), 'the observer does not call the display helper');
-  const plansrc = read('public/plan.js');
-  const uses = plansrc.split('\n').filter(l => /DisplayName/.test(l));
-  ok(uses.length > 0 && uses.every(l => /payeeRaw =|aLabel =|bLabel =|label: tx &&|^\s*\/\//.test(l)),
-    'plan.js uses the helper only for display text and ordering');
+  // The Stack page's scripts (the classic page's script is deleted, C1 S7).
+  const stackScripts = require('./lib/page-scripts').pageScripts().filter(s => /^public\/stack-/.test(s.file));
+  const uses = stackScripts.flatMap(s => s.source.split('\n').filter(l => /DisplayName/.test(l)));
+  ok(uses.length > 0 && uses.every(l => /payeeRaw =|label =|paymentTitle =|^\s*\/\//.test(l)),
+    'the Stack scripts use the helper only for display text');
 }
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1); }

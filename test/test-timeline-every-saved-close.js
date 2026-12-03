@@ -12,21 +12,21 @@
 //      trust word is invented for a category row
 //   T3 only closing records qualify; a malformed, overlapping or in-window
 //      unmatched record adds nothing; no history changes nothing
-//   T4 the page prints the period on the timeline and opens it as a saved
-//      close, without throwing
+//   T4 the Stack page lists the period first on its timeline and its saved-close
+//      drawing (public/stack-saved-close.js) opens it as a saved close, without
+//      throwing
 //   T5 in an acceptance world with a savings pool, adding the old saved close
 //      changes no other view and no savings figure
-//   T6 (browser, skipped without Playwright) the real Budget page lists it as
+//   T6 (browser, skipped without Playwright) the real Stack page lists it as
 //      the first timeline period and opens it as a saved close
 //
 // `node test/test-timeline-every-saved-close.js`
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
+const { loadStackPage } = require('./lib/budget-page-harness');
 const { START, END, input } = require('./fixtures/private-period-history-input');
 
 let checks = 0;
@@ -146,29 +146,6 @@ ok(controlPast.length === 6 && controlPast[0].start === '2030-03-15',
   ok(beyond.row.amount === stored.amount && beyond.row.status === 'unknown', 'the saved row stays as saved');
 }
 
-// T4: the page.
-{
-  const advice = run([feb]);
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
-  context.a = advice; context.p = advice.payPeriodViews[0]; context.plan = today.data.plan;
-  const timeline = vm.runInContext('badTimelineHtml(a)', context);
-  ok(timeline.includes('data-bad-timeline-period="past:' + START + '"')
-    && timeline.indexOf('past:' + START) < timeline.indexOf('past:2030-03-15'),
-  'the timeline prints the saved period first');
-  let html = null, error = null;
-  try { html = vm.runInContext('calendarWaterfallHtml(p,null,null,plan,false)', context); } catch (e) { error = e; }
-  ok(error === null && typeof html === 'string' && html.length > 0, 'the period sheet renders: ' + (error && error.message));
-  ok(/data-budget-captured-close/.test(html), 'it reads as a saved close');
-}
-
 // T5: an acceptance world with a savings pool. The old close is moved into
 // 2026, before that world's rebuilt lookback.
 const H = require('./acceptance/harness');
@@ -197,10 +174,31 @@ const savingsWorld = () => {
   H.resetCaptures();
 }
 
+// T4: the Stack page lists the saved close first, and its saved-close drawing opens it.
+async function stackPageCase() {
+  H.resetCaptures();
+  const w = H.baseWorld();
+  w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
+  const { data } = H.dataOf(w);
+  data.periodHistory = [...(data.periodHistory || []), oldClose];
+  const page = await loadStackPage({ data });
+  ok(page.status() === 'rendered', 'the Stack page renders with the saved close');
+  ok(page.periodKeys()[0] === '2026-06-05', 'the timeline prints the saved period first: ' + page.periodKeys().slice(0, 2).join(' '));
+  const view = page.context().recommendation.payPeriodViews[0];
+  ok(view.start === '2026-06-05' && view.capturedClose?.savedOnly === true, 'the first view is the saved close');
+  page.sandbox.view = view; page.sandbox.plan = page.context().plan;
+  let html = null, error = null;
+  try { html = vm.runInContext('calendarWaterfallHtml(view,null,null,plan,false)', page.sandbox); } catch (e) { error = e; }
+  ok(error === null && typeof html === 'string' && html.length > 0, 'the period sheet renders: ' + (error && error.message));
+  ok(/data-budget-captured-close/.test(html), 'it reads as a saved close');
+  H.resetCaptures();
+}
+
 function hasBrowser() {
   try { require.resolve('playwright'); return true; } catch { return false; }
 }
 (async () => {
+  await stackPageCase();
   if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
     console.log('  SKIP  T6 page case: Playwright Chromium is not available here');
   } else {

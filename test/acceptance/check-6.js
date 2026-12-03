@@ -156,15 +156,9 @@ const scenarios = [
       // payment may settle part of this bill, so the 40 is allocated, not guessed.
       w.bills[0].rule = { settlesWhen: 'partial' };
       w.transactions.push(pay(H, '2026-10-12', 40));
-      await H.withBudget(w, async (classic, packets, built) => {
-        const s = await H.snap(classic);
-        const row = H.bill(s, 'Invented hydro');
-        H.expectMatch(row, /[Pp]art/, 'the bill reads as partly paid');
-        const stack = await H.openBudget(built[0].data, { view: 'stack' });
-        try {
-          const payment = await stackBillVerdict(stack, 'hydro', '2026-10-12', 100, '$100', 'posted-differs', false);
-          assert.deepEqual([payment.actual, payment.shortfall], [40, 60], 'the partial payment and its own remaining amount');
-        } finally { await stack.close(); }
+      await H.withBudget(w, async p => {
+        const payment = await stackBillVerdict(p, 'hydro', '2026-10-12', 100, '$100', 'posted-differs', false);
+        assert.deepEqual([payment.actual, payment.shortfall], [40, 60], 'the partial payment and its own remaining amount');
       });
     },
   },
@@ -399,18 +393,13 @@ const scenarios = [
       w.transactions.push(pay(H, '2026-10-10', 90),
         H.lm({ date: '2026-10-13', amount: 60, category: 'Internet', account: 'chequing-a', payee: 'Invented net co' }));
       w.transactions.push(H.lm({ date: '2026-10-11', amount: 7.25, category: 'Groceries', payee: 'Invented market' }));
-      await H.withBudget(w, async (classic, packets, built) => {
-        const s = await H.snap(classic);
-        H.expectMatch(H.section(s, 'Bills'), /Possible payment/, 'the held payment is named on its bill');
-        const stack = await H.openBudget(built[0].data, { view: 'stack' });
-        try {
-          for (const [id, due, amount, printed] of [['hydro', '2026-10-12', 90, '$90'], ['net', '2026-10-11', 60, '$60']]) {
-            const bill = await stackBillVerdict(stack, id, due, amount, printed, 'none', false);
-            assert.equal(bill.settlement, 'unverified', 'a held payment leaves its bill to confirm');
-          }
-          assert.deepEqual(await stackCategoryPayments(stack), [['budget:groceries', 'Invented market', '$7.25']],
-            'neither possible bill payment appears in household spending');
-        } finally { await stack.close(); }
+      await H.withBudget(w, async p => {
+        for (const [id, due, amount, printed] of [['hydro', '2026-10-12', 90, '$90'], ['net', '2026-10-11', 60, '$60']]) {
+          const bill = await stackBillVerdict(p, id, due, amount, printed, 'none', false);
+          assert.equal(bill.settlement, 'unverified', 'a held payment leaves its bill to confirm');
+        }
+        assert.deepEqual(await stackCategoryPayments(p), [['budget:groceries', 'Invented market', '$7.25']],
+          'neither possible bill payment appears in household spending');
       });
     },
   },
@@ -434,16 +423,8 @@ const scenarios = [
           'D4: the observer preserves the posted 40 payment');
         H.expect(data.plan.opening.asOf === '2026-10-14' && data.plan.opening.priorAsOf === '2026-10-09',
           'D4: live-plan advances the production opening from payday');
-        const s = await H.snap(p);
-        const row = H.bill(s, 'Invented phone');
-        H.present(row, 'D4: the phone bill is listed');
-        H.expect(/partial|partly paid|part paid|to confirm/i.test(row),
-          `D4: a 40 payment cannot fully settle a 100 bill; expected partial or To confirm, got "${row}"`);
-        const stack = await H.openBudget(data, { view: 'stack' });
-        try {
-          const payment = await stackBillVerdict(stack, 'phone', '2026-10-11', 100, '$100', 'posted-differs', false);
-          assert.deepEqual([payment.actual, payment.shortfall], [40, 60], 'partial payment keeps the unpaid shortfall');
-        } finally { await stack.close(); }
+        const payment = await stackBillVerdict(p, 'phone', '2026-10-11', 100, '$100', 'posted-differs', false);
+        assert.deepEqual([payment.actual, payment.shortfall], [40, 60], 'partial payment keeps the unpaid shortfall');
       });
     },
   },

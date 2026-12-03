@@ -44,7 +44,7 @@ function transfer(amount, confirm = true) {
   if (confirm) fixture.confirm(x, 'invented-explicit-allocation', 80002, 80003, [[80001, amount]]);
   return x;
 }
-const source = fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../public/stack-saved-close.js'), 'utf8');
 const metric = source.match(/^function householdBudgetMetric\([\s\S]*?\n\}/m)[0];
 const render = vm.runInNewContext(metric + '\n householdBudgetMetric', {
   money2: amount => '$' + amount.toFixed(2), fmtDate: date => date

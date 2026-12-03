@@ -14,15 +14,8 @@
 <link rel="preload" href="/fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
 <link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/household-view.css">
-<link rel="stylesheet" href="/budget-polish.css">
 <link rel="stylesheet" href="/bill-detail.css">
-<link rel="stylesheet" href="/savings-inventory.css">
 <link rel="stylesheet" href="/running-build.css">
-<link rel="stylesheet" href="/budget-surface.css">
-<link rel="stylesheet" href="/budget-blend.css">
-<link rel="stylesheet" href="/budget-gface.css">
-<link rel="stylesheet" href="/budget-sheet-motion.css">
 <link rel="stylesheet" href="/atlas-toolbar.css">
 </head>
 <body>
@@ -90,239 +83,8 @@
     <span class="boot-wordmark" aria-hidden="true">ATLAS</span>
     <span class="boot-static-text">Loading Atlas…</span>
   </div>
-
-  <!-- Default Plan is the kitchen-counter operating surface only. Worksheet
-       and longer Forecast diagnostics keep their mounts for renderPlan, but
-       they are not part of the household default page. -->
-  <div inert aria-hidden="true" data-boot-inert data-boot-wrap>
-    <section id="operating-surface">
-      <div class="operating-card" id="operating-surface-body" aria-live="polite"></div>
-    </section>
-  </div>
-  <div inert aria-hidden="true" data-boot-inert data-boot-wrap>
-    <details class="budget-savings-accounts">
-      <summary>Savings accounts &amp; evidence</summary>
-      <div id="savings-inventory"></div>
-    </details>
-  </div>
-
-  <section id="payday-answer" hidden inert aria-hidden="true" data-boot-inert>
-    <div class="kicker" id="payday-kicker">Current period</div>
-    <h2 id="payday-heading">Current-period action plan</h2>
-    <div class="card payday-card" id="payday-answer-body"></div>
-  </section>
-
-  <details id="recorded-balances" class="disclose" inert aria-hidden="true" data-boot-inert>
-    <summary>Recorded account balances</summary>
-    <p class="lede" id="balance-history-note">Stored openings from successful refreshes — not a forecast, not spending history, and not the 18-month HELOC monthly series. A larger liability is a larger balance owed, not an improvement. One opening is not a trend.</p>
-    <div id="balance-history"></div>
-  </details>
-
-  <section id="road-ahead" hidden inert aria-hidden="true" data-boot-inert>
-
-  <section id="outlook">
-    <div class="kicker">Master forecast outlook · diagnostics</div>
-    <h2>Why this plan holds — or does not</h2>
-    <div class="statusband" id="status-band" role="status">Working out the projection…</div>
-    <p class="lede">The same Forecast. Scroll for the 90-day view, the weekly-cap split, bills, future-plan pressure, and assumptions.</p>
-  </section>
-
-  <section id="plan90">
-    <h2>The next 90 days</h2>
-    <p class="mission" id="plan-mission"></p>
-    <p class="sub" id="plan-window"></p>
-  </section>
-
-  <section id="nextmove">
-    <h2>Next move</h2>
-    <div class="nextmove card" id="nextmove-card"></div>
-    <h3 class="h-sub">Then, in order</h3>
-    <div class="card" id="actions-list"></div>
-    <p class="lede footnote" id="actions-note"></p>
-  </section>
-
-  <section id="today">
-    <h2>Today</h2>
-    <div class="tiles hero-tiles" id="hero-tiles"></div>
-    <p class="lede transfer-note" id="transfer-note" hidden></p>
-
-    <div id="funding" hidden>
-      <h3 id="funding-head"></h3>
-      <p class="lede" id="funding-lede"></p>
-      <div class="card">
-        <div id="funding-options" class="fund-list"></div>
-        <p class="lede footnote" id="funding-note"></p>
-      </div>
-    </div>
-  </section>
-
-  <section id="cap">
-    <h2>The weekly household cap</h2>
-    <div class="card capcard">
-      <div class="capline" id="cap-headline"></div>
-      <div class="capsplit" id="cap-split"></div>
-      <p class="lede footnote" id="cap-basis"></p>
-    </div>
-  </section>
-
-  <section id="major-plans">
-    <h2>Major future plans</h2>
-    <div class="card" id="major-plans-list"></div>
-    <p class="lede footnote" id="major-plans-note"></p>
-  </section>
-
-  <section id="next14">
-    <h2>The next 14 days</h2>
-    <div class="card">
-      <div class="agenda14" id="agenda-14"></div>
-      <p class="lede footnote" id="agenda-14-note"></p>
-    </div>
-  </section>
-
-  <section id="scoreboard">
-    <h2>Where this ends up</h2>
-    <p class="lede">Today, and at 30, 60 and 90 days, if the plan is followed. Projected, not promised —
-    every figure moves with the assumptions below.</p>
-    <div class="card scroll score-table-wrap">
-      <table id="score-table" class="wk-table"></table>
-    </div>
-    <div class="score-cards" id="score-cards"></div>
-    <div class="phases" id="phases"></div>
-    <p class="lede footnote" id="score-note"></p>
-  </section>
-
-  <section id="priorities">
-    <h2>90-day cash available for priorities</h2>
-    <div class="card">
-      <div class="ledger" id="priorities-ledger"></div>
-      <p class="lede footnote" id="priorities-note"></p>
-    </div>
-  </section>
-
-  <section id="risks">
-    <h2>What could break the plan</h2>
-    <div class="card" id="risk-list"></div>
-  </section>
-
-  <section id="forecast">
-    <h2>The 13-week forecast</h2>
-    <div class="card">
-      <div class="control tight">
-        <label id="scenario-label">Income scenario — only income that is not confirmed changes; confirmed income is the same in all three</label>
-        <div class="presets" id="scenario-bar" role="group" aria-labelledby="scenario-label">
-          <button class="preset" type="button" data-scenario="conservative">Conservative</button>
-          <button class="preset" type="button" data-scenario="expected">Expected</button>
-          <button class="preset" type="button" data-scenario="optimistic">Optimistic</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="card"><figure>
-      <div id="c-forecast"></div>
-      <figcaption id="forecast-caption"></figcaption>
-    </figure></div>
-
-    <details class="disclose">
-      <summary>View 13-week forecast details</summary>
-    <div class="card hero-card">
-      <div class="ledger" id="hero-ledger"></div>
-      <p class="lede footnote" id="hero-note"></p>
-    </div>
-    <div class="card scroll wk-table-wrap">
-      <table id="wk-table" class="wk-table"></table>
-    </div>
-    <div class="wk-cards" id="wk-cards"></div>
-    <p class="lede footnote">The <span class="est">≈</span> mark flags amounts that are not counted as confirmed.
-      Weeks shaded amber dip below the buffer; red would mean a projected negative balance. The
-      <b>keep&nbsp;≥</b> figure under each closing balance is the week-by-week track: finish a week below it and
-      the rest of the window breaches the buffer even with everything going to plan.</p>
-    </details>
-
-    <details class="disclose">
-      <summary>View full 90-day calendar</summary>
-    <p class="lede">Every dated movement, on the day it happens — pay coming in, bills and minimums going out,
-    the sports commitments, and the projected balance at the end of each day.</p>
-    <div class="card">
-      <div class="legend" id="cal-legend">
-        <span><span class="sw" style="background:var(--s1)"></span>Money in</span>
-        <span><span class="sw" style="background:var(--axis)"></span>Bills &amp; minimums</span>
-        <span><span class="sw" style="background:var(--serious)"></span>Commitments</span>
-        <span><span class="est">≈</span>&nbsp;Not confirmed</span>
-      </div>
-      <div id="cal-months" class="cal-months"></div>
-      <div id="cal-agenda" class="cal-agenda"></div>
-      <p class="lede footnote" id="cal-note"></p>
-    </div>
-    </details>
-  </section>
-
-  <section id="budget">
-    <h2>The detailed budget</h2>
-    <details class="disclose">
-      <summary>View detailed budget</summary>
-    <p class="lede">Not a category template — this is solved backwards from the forecast above, and it recalculates
-    the moment anything below changes.</p>
-
-    <div class="card">
-      <div class="model">
-        <div>
-          <div class="control">
-            <label for="in-buffer">Target ending buffer <span class="mutedtext">$</span></label>
-            <input type="number" id="in-buffer" class="numin" min="0" step="100" inputmode="decimal">
-          </div>
-          <div class="control">
-            <label for="in-extra">Extra debt payment <span class="mutedtext">$ / month</span></label>
-            <input type="number" id="in-extra" class="numin" min="0" step="50" inputmode="decimal">
-          </div>
-          <div class="control">
-            <label for="in-weekly">Weekly variable limit <span class="mutedtext">$ / week — leave blank to follow the recommendation</span></label>
-            <div class="inline-input">
-              <input type="number" id="in-weekly" class="numin" min="0" step="25" inputmode="decimal">
-              <button type="button" class="preset" id="btn-weekly-auto">Use recommended</button>
-            </div>
-          </div>
-          <div id="income-inputs"></div>
-          <div class="control">
-            <label>Optional committed expenses</label>
-            <div id="commit-toggles" class="toggles"></div>
-          </div>
-          <button type="button" class="preset" id="btn-reset">Reset to defaults</button>
-        </div>
-        <div class="outcome">
-          <div class="ledger" id="budget-out"></div>
-        </div>
-      </div>
-      <p class="lede footnote" id="budget-basis"></p>
-    </div>
-
-    <h3>Where the variable budget goes</h3>
-    <div class="card">
-      <div id="budget-cats" class="cats"></div>
-      <p class="lede footnote" id="budget-cats-note"></p>
-    </div>
-    </details>
-
-    <details class="disclose">
-      <summary>What this plan assumes</summary>
-      <div class="card">
-        <ul class="assumptions" id="assumption-list"></ul>
-      </div>
-    </details>
-  </section>
-
-  <section id="snapshot">
-    <h2 class="h-sub">Where the debt stands</h2>
-    <p class="lede">The backdrop, not the plan.</p>
-    <div class="tiles snap-tiles" id="snapshot-tiles"></div>
-
-  </section>
-
-  </section>
-
-  <div id="budget-attention-bottom" inert aria-hidden="true" data-boot-inert></div>
-
 </div>
-<div class="tip" id="tip"></div>
+<!-- The Budget (Stack) page: the shell first, then one file per block. Every request is this page. -->
 <script src="/client-timing.js"></script>
 <script src="/app.js"></script>
 <script src="/display-name.js"></script>
@@ -339,24 +101,12 @@
 <script src="/forecast-trajectory.js"></script>
 <script src="/forecast.js"></script>
 <script src="/forecast-chequing.js"></script>
-<script src="/balance-history.js"></script>
 <script src="/bill-detail.js"></script>
-<script src="/savings-inventory.js"></script>
-<script src="/budget-surface.js"></script>
-  <script src="/budget-card-movements.js"></script>
-<script src="/budget-sheet-motion.js"></script>
-<script src="/plan.js"></script>
-<script src="/household-view.js"></script>
-<script src="/budget-polish.js"></script>
-<script src="/aurora.js"></script>
-<script src="/budget-river.js"></script>
-<script src="/budget-blend.js"></script>
-<!-- Stack Wallet page, the Budget page: the shell first, then one file per block. Every request is this page. -->
 <script src="/stack-boot.js"></script>
+<script src="/stack-saved-close.js"></script>
 <script src="/stack-shell.js"></script>
 <script src="/stack-waterfall.js"></script>
 <script src="/stack-cards.js"></script>
 <script src="/stack-credit.js"></script>
 <script src="/stack-sheet.js"></script>
-</body>
-</html>
+</body></html>

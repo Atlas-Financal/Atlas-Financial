@@ -9,7 +9,7 @@ const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, a
   document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
   localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
+for (const script of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }
@@ -225,7 +225,17 @@ for (const pending of [false, true]) for (const dates of ['current', 'older', 'm
 const refreshed = fixture('projection');
 ctx.source = { plan: refreshed.plan, debts: [], asOf: refreshed.meta.asOf, weekly: 35, weeklyOverride: 35,
   advice: F.recommend(refreshed.plan, refreshed.meta.asOf, {}), revolvingExtra: [] };
-assert.equal(vm.runInContext('budgetSavingsTimelineFor(source).status', ctx), 'ready');
+// The timeline the previous page's wrapper read, called on Forecast directly: the pre-policy plan takes
+// Forecast.savingsFundingTimeline with Forecast's own trajectory inputs (page knobs at their defaults, no settlement evidence).
+function timelineStatus(src) {
+  const knobs = { scenario: null, targetBuffer: null, extraDebtMonthly: null, weeklyVariable: null, incomeOverrides: {}, disabled: [],
+    debts: null, extraDebtTarget: null, extraFacilities: null };
+  try {
+    return F.savingsFundingTimeline(src.plan, src.debts, src.advice.defaultView.asOf, F.budgetTrajectoryInputs(src, src.advice, {
+      knobs, periods: src.periods, weekly: src.weekly, weeklyOverride: src.weeklyOverride, settlementEvidence: null })).status;
+  } catch (e) { return 'unavailable'; }
+}
+assert.equal(timelineStatus(ctx.source), 'ready');
 delete ctx.source.plan.startingCash.breakdown[0].value;
-assert.equal(vm.runInContext('budgetSavingsTimelineFor(source).status', ctx), 'unavailable');
+assert.equal(timelineStatus(ctx.source), 'unavailable');
 console.log('PASS Planned Savings: independent grouped projection amounts, remaining/future/historical windows, unknown actuals, strict packet boundaries, same-date evidence refresh, incumbent deduction and immutable outputs');

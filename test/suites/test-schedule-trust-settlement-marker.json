@@ -1,1 +1,1 @@
-["schedule-trust-on-due settlements print PAID with a trusted-on-due-date (not seen) marker everywhere, including captured history",46]
+["schedule-trust-on-due settlements carry the trusted-on-due-date (not seen) basis in Forecast rows, the saved-close drawing, captured history and the assistant packet, and show on Stack as estimated, never a seen Paid",46]

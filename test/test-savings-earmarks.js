@@ -1,7 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
-const UI = require('../public/savings-inventory');
 const { AS_OF, observedPlan, fixture, clone } = require('./fixtures/savings-earmarks');
 const cents = number => BigInt(Math.round(number * 100));
 function inventory(plan) { return F.savingsInventory(plan, AS_OF); }
@@ -104,9 +103,6 @@ const acr = trajectory.additionalCashRequired;
 assert.equal(acr.fundedByDesignatedSavings.amount, Math.min(acr.amount, 301.17), 'ACR uses reserve cash once, never goal amounts or pool B');
 const silver = clone(starting); silver.silver = { value: 10000 }; silver.assets = [{ id: 'silver', value: 10000 }];
 assert.deepEqual(inventory(silver), initial, 'silver in balance is not added or assigned twice');
-const hostile = clone(initial); hostile.pools[0].label = '<img src=x onerror=alert(1)>';
-const html = UI.html(hostile); assert.match(html, /&lt;img/); assert.doesNotMatch(html, /<img/);
-assert.ok(UI.html(initial).includes('$53.37'));
 const empty = clone(starting); delete empty.savingsEarmarks; delete empty.savingsPoolObservation;
 assert.equal(inventory(empty).status, 'setup-unknown'); assert.equal(inventory(empty).incrementalInstructions, 'incumbent');
 empty.savingsEarmarks = { version: 1, currency: 'CAD', pools: [], history: [] };

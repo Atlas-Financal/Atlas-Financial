@@ -32,7 +32,7 @@ const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const PASS = 'synthetic-site-password';
 const SECRET = 'synthetic-session-secret';
-const BUDGET_MARKER = 'id="operating-surface"';
+const BUDGET_MARKER = '<script src="/stack-shell.js">'; // the Budget (Stack) page's shell script, the one page every request serves
 
 const PAGES = ['planning', 'bills', 'subscriptions', 'credit', 'records', 'deepdive', 'modellers', 'plan-spend'];
 const SWITCHED_OFF = PAGES.flatMap(p => [`/${p}.html`, `/${p}.js`]);

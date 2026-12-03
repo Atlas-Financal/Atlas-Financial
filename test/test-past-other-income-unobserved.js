@@ -6,7 +6,7 @@
 //   - Forecast: a lookback period whose actuals the packet cannot cover
 //     publishes otherIncome { amount: null, items, unavailable: true }.
 //     Available, Balance After Deductions and the period income are unchanged.
-//   - Page (plan.js calendarIncomeHtml, through calendarWaterfallHtml): the
+//   - Saved-close drawing (public/stack-saved-close.js calendarIncomeHtml, through calendarWaterfallHtml): the
 //     Other income line reads Unavailable with a note, never $0.00, and an
 //     income section with nothing named never says "No income in this period".
 //   - Controls: the completed period inside the window, the current period and
@@ -28,7 +28,7 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(ROOT, 'public', name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
 const incomeHtml = period => { context.p = period; return vm.runInContext('calendarIncomeHtml(p)', context); };
 const waterfall = (period, plan, compact) => {
   context.p = period; context.plan = plan;

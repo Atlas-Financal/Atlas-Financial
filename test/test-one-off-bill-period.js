@@ -258,17 +258,13 @@ function checkScheduledDueReaders() {
   // Guard: row.date is the one occurrence authority. Forecast writes
   // scheduledDue once, in calendarBillSections, and never reads it back, so
   // a guessed stand-in cannot decide a window, an amount or whether another
-  // row is listed. Only the printers read it. The roster row hands the
-  // printed due to the at-a-glance list as the DOM attribute
-  // data-budget-bill-due. Its source binding stays until S7. A saved close
+  // row is listed. Only the printers read it. A saved close
   // (applyCapturedPeriodHistory) copies it from today's row for the same
   // occurrence and decides nothing with it
   // (test-captured-close-printed-due.js).
-  const blend = fs.readFileSync(path.join(ROOT, 'public/budget-blend.js'), 'utf8');
-  ok(/getAttribute\('data-budget-bill-due'\)/.test(blend), 'the classic list still reads the printed due');
   const ALLOWED = {
     'public/forecast.js': ['applyCapturedPeriodHistory'],
-    'public/plan.js': ['glanceLineLabel', 'budgetBillBrowseRowHtml'],
+    'public/stack-saved-close.js': ['glanceLineLabel'],
     'public/bill-detail.js': ['html'],
   };
   const files = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js')).map(f => 'public/' + f)

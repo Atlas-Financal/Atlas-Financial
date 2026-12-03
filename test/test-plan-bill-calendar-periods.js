@@ -13,7 +13,6 @@ const { assertStackBillPeriod } = require('./lib/assert-stack-bill-period');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -21,7 +20,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 function section(view, id) {
   return ((view && view.billSections) || []).find(s => s.id === id);
 }
@@ -183,10 +181,6 @@ console.log('\n=== 2. Forecast preserves the payer and the bill window ===');
     'Travel Visa day 26 is Sep 26, which begins after Next (Sep 11–24) from as-of Sep 10');
   const cashback = (advice.defaultView.bills || []).find(r => r.id === 'cashback');
   ok(!cashback, 'Cash Back min firstDue 2026-10-01 is omitted from September');
-  const fn = /function periodBillsHtml\([\s\S]*?\n\}/.exec(require('./lib/plan-source').withBoot(read('public/plan.js')));
-  ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0])
-      && !/reduce\s*\(/.test(fn[0]),
-    'periodBillsHtml does not calculate or call Forecast');
 }
 
 console.log('\n=== 3. period totals equal the printed rows ===');
@@ -268,7 +262,7 @@ console.log('\n=== 6. Bell has no invented date; historical LM txs are not rewri
     .filter(e => e.id === 'bell');
   ok(bellEvents.length === 0, 'expandEvents does not invent a Bell date');
   const live = require('../data.json');
-  const liveSrc = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'live-plan.js'), 'utf8'));
+  const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'live-plan.js'), 'utf8');
   ok(!/fs\.writeFileSync/.test(liveSrc),
     'live-plan.js does not write data.json');
   ok((live.plan.bills || []).some(b => b.id === 'bell' && b.day === 15

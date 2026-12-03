@@ -1,6 +1,6 @@
 /* Stack Wallet page shell (B1, lead dispatch 2026-11-19; design: the Stack Wallet artifact, invented data).
  *
- * The Budget page: every request to / is this page (C1 S6 removed the ?view=classic route; any ?view= value is
+ * The Budget page: every request to / is this page (C1 S6 removed the old page's route; any ?view= value is
  * ignored). Fail-safe: if the shell itself throws while drawing, or a stylesheet or block script fails to load, it
  * shows its own retry state (a message and a Retry button that reloads the page). There is no other page to fall back
  * to and never a blank page. A failing block only empties its own container.

@@ -4,11 +4,13 @@
  * writer asserting its own output.
  *
  * Live cents appear only in the reconciliation of the committed openings.
- * Writer behaviour is proved on fixtures.
+ * Writer behaviour is proved on fixtures. The assertions cover the snapshot
+ * writer (scripts/snapshot-balances.js), the committed snapshots, and that
+ * Forecast and the page scripts do not read or re-derive them; the display
+ * reader that used to render them was retired with the old Budget page (C1 S7).
  */
 const fs = require('fs');
-// The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
-// stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
+// The "never" assertion reads every page script, the Stack page included.
 const { neverRaw } = require('./lib/page-scripts');
 const os = require('os');
 const path = require('path');
@@ -19,7 +21,6 @@ const live = require('../data.json');
 const map = require('../docs/reconciliation/balance-map.json');
 const periods = require('../public/periods.json');
 const S = require('../scripts/snapshot-balances.js');
-const History = require('../public/balance-history.js');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -372,83 +373,36 @@ console.log('\n=== 9. credit remains debt/capacity, never cash ===');
     ok(acc(snap16, id).side === 'liability' && acc(snap16, id).collection === 'debts',
       `${id} is a liability debt in the Aug. 16 snapshot`);
   }
-  const spendable = History.spendableSeries(history);
-  const last = spendable[spendable.length - 1];
-  ok(last && last.ids.every(id => ['chequing-a', 'chequing-b', 'savings'].includes(id)),
-    'spendable display sum uses only the three household cash accounts');
-  ok(!last.ids.includes('heloc') && !last.ids.includes('triangle'),
-    'no credit facility is inside the spendable sum');
-  const html = History.render(history);
-  ok(/Liability/.test(html) && /HELOC/.test(html),
-    'the page names HELOC as a liability');
+  // Every committed opening: the spendable cash rows are the three household cash
+  // accounts only; no credit facility is a cash row.
+  for (const snap of history.snapshots) {
+    const cashRows = snap.accounts.filter(a => a.collection === 'cash' && a.pot === 'spendable');
+    ok(cashRows.every(a => ['chequing-a', 'chequing-b', 'savings'].includes(a.id)),
+      `${snap.asOf} spendable cash rows are only the three household cash accounts`);
+    ok(snap.accounts.filter(a => ['heloc', 'triangle', 'cashback', 'mbna', 'tdcc', 'travelvisa'].includes(a.id))
+      .every(a => a.side === 'liability' && a.collection === 'debts'),
+    `${snap.asOf} credit facilities are liability debts, never cash rows`);
+  }
 }
 
-console.log('\n=== 10. asset and liability direction is rendered correctly ===');
+console.log('\n=== 10-11. liability movement and missing observations, from the stored snapshots ===');
 {
   const helocDelta = roundIndependent(AUG16_INDEPENDENT.heloc - AUG9_INDEPENDENT.heloc);
-  const cashADelta = roundIndependent(AUG16_INDEPENDENT['chequing-a'] - AUG9_INDEPENDENT['chequing-a']);
   const mbnaDelta = roundIndependent(AUG16_INDEPENDENT.mbna - AUG9_INDEPENDENT.mbna);
-  ok(helocDelta < 0, 'independent HELOC movement is a fall', money(helocDelta));
-  ok(cashADelta > 0, 'independent Chequing A movement is a rise', money(cashADelta));
-  ok(mbnaDelta > 0, 'independent MBNA movement is a rise', money(mbnaDelta));
+  ok(helocDelta < 0 && near(acc(snap16, 'heloc').balance - acc(snap9, 'heloc').balance, helocDelta),
+    'independent HELOC movement is a fall and the stored openings agree', money(helocDelta));
+  ok(mbnaDelta > 0 && near(acc(snap16, 'mbna').balance - acc(snap9, 'mbna').balance, mbnaDelta),
+    'independent MBNA movement is a rise and the stored openings agree', money(mbnaDelta));
 
-  function lastPairDelta(id) {
-    const pts = History.seriesFor(history, id);
-    ok(pts.length >= 2, `${id} has at least two dated openings`);
-    const prior = pts[pts.length - 2];
-    const current = pts[pts.length - 1];
-    const independent = roundIndependent(current.balance - prior.balance);
-    const move = History.displayMove(pts);
-    const expectDir = independent < 0 ? 'down' : independent > 0 ? 'up' : 'unchanged';
-    return { independent, move, expectDir };
-  }
-  const helocPair = lastPairDelta('heloc');
-  const cashPair = lastPairDelta('chequing-a');
-  const mbnaPair = lastPairDelta('mbna');
-  ok(near(helocPair.move.delta, helocPair.independent) && helocPair.move.direction === helocPair.expectDir,
-    'display HELOC direction follows the latest two snapshot balances');
-  ok(near(cashPair.move.delta, cashPair.independent) && cashPair.move.direction === cashPair.expectDir,
-    'display Chequing A direction follows the latest two snapshot balances');
-  ok(near(mbnaPair.move.delta, mbnaPair.independent) && mbnaPair.move.direction === mbnaPair.expectDir,
-    'display MBNA direction follows the latest two snapshot balances — a larger card is not called a fall');
-
-  const helocWord = History.movementWord(helocPair.move, 'HELOC');
-  const mbnaWord = History.movementWord(mbnaPair.move, 'MBNA');
-  if (helocPair.expectDir === 'down') {
-    ok(/fell/.test(helocWord) && !/rose/.test(helocWord), 'HELOC wording says the balance fell');
-  } else if (helocPair.expectDir === 'up') {
-    ok(/rose/.test(helocWord) && !/fell/.test(helocWord), 'HELOC wording says the balance rose');
-  } else {
-    ok(!/fell/.test(helocWord) && !/rose/.test(helocWord), 'HELOC wording does not invent a rise or fall');
-  }
-  if (mbnaPair.expectDir === 'up') {
-    ok(/rose/.test(mbnaWord) && !/fell/.test(mbnaWord),
-      'MBNA wording says the balance rose, not that it improved');
-  } else if (mbnaPair.expectDir === 'down') {
-    ok(/fell/.test(mbnaWord) && !/rose/.test(mbnaWord),
-      'MBNA wording says the balance fell, not that it improved');
-  }
-  ok(!/improv/i.test(helocWord + mbnaWord) && !/better/i.test(helocWord + mbnaWord),
-    'wording does not moralize the household');
+  const withAmanda = history.snapshots.filter(s => (s.accounts || []).some(a => a.id === 'amanda-debt-payments'));
+  ok(withAmanda.length === 1 && withAmanda[0].asOf === AUG9,
+    'TENNIS INCOME has only the 2026-08-09 opening; one point is not a trend');
+  ok(!history.snapshots.some(s => (s.accounts || []).some(a => a.id === 'wise')),
+    'Wise is not invented — it is not in the closed B91 map');
 }
 
 function roundIndependent(n) {
   return Math.round(Number(n) * 100) / 100;
-}
-
-console.log('\n=== 11. missing historical observations stay missing ===');
-{
-  const amanda = History.seriesFor(history, 'amanda-debt-payments');
-  const move = History.displayMove(amanda);
-  ok(amanda.length === 1 && amanda[0].asOf === AUG9,
-    'TENNIS INCOME has only the 2026-08-09 opening');
-  ok(move.sufficient === false && move.prior == null,
-    'one point is not turned into a trend');
-  const html = History.render(history);
-  ok(/Not enough history yet for a trend/.test(html),
-    'the page says trend history is not yet sufficient');
-  ok(!History.seriesFor(history, 'wise').length,
-    'Wise is not invented — it is not in the closed B91 map');
 }
 
 console.log('\n=== 12. public/periods.json remains the spending/interest/fee history ===');
@@ -464,42 +418,27 @@ console.log('\n=== 12. public/periods.json remains the spending/interest/fee his
     'spending-history authority is still named on periods.json');
 }
 
-console.log('\n=== 13. household-facing trend agrees with the underlying snapshot balances ===');
+console.log('\n=== 13. underlying snapshot balances agree with independent spendable totals ===');
 {
+  const sumCash = snap => ['chequing-a', 'chequing-b', 'savings']
+    .reduce((s, id) => s + acc(snap, id).balance, 0);
   const expectedHeloc = roundIndependent(AUG16_INDEPENDENT.heloc - AUG9_INDEPENDENT.heloc);
   const expectedCash = roundIndependent(
     (1320.13 + 932.05 + 0.58) - (506.98 + -517.72 + 90.58)
   );
   ok(near(expectedHeloc, -1100), 'independent HELOC delta is −$1,100.00');
-  ok(near(506.98 + -517.72 + 90.58, 79.84),
-    'independent Aug. 9 spendable cash is $79.84');
-  ok(near(1320.13 + 932.05 + 0.58, 2252.76),
-    'independent Aug. 16 spendable cash is $2,252.76');
-  ok(near(expectedCash, 2172.92), 'independent spendable delta is +$2,172.92');
-
-  const html = History.render(history);
-  ok(html.includes(History.money2(200486.16)),
-    'render shows the 16/19 Aug HELOC opening still in the latest pair');
-  const helocPts = History.seriesFor(history, 'heloc');
-  const helocLast = History.displayMove(helocPts);
-  ok(html.includes(History.signedMoney(helocLast.delta)),
-    'render shows the HELOC delta from the latest two snapshot balances');
-  ok(html.includes(History.money2(2252.76)) && html.includes(History.money2(939.62)),
-    'render shows the 16 Aug and 19 Aug spendable household totals');
-  const spendableLast = History.displayMove(History.spendableSeries(history));
-  ok(html.includes(History.signedMoney(spendableLast.delta)),
-    'render shows the spendable delta from the latest complete openings');
+  ok(near(506.98 + -517.72 + 90.58, 79.84) && near(sumCash(snap9), 79.84),
+    'independent Aug. 9 spendable cash is $79.84 and the stored opening sums to it');
+  ok(near(1320.13 + 932.05 + 0.58, 2252.76) && near(sumCash(snap16), 2252.76),
+    'independent Aug. 16 spendable cash is $2,252.76 and the stored opening sums to it');
+  ok(near(expectedCash, 2172.92) && near(sumCash(snap16) - sumCash(snap9), 2172.92),
+    'independent spendable delta is +$2,172.92 and the stored openings agree');
 }
 
 console.log('\n=== 14. no second reconciliation or current-state calculation in the page layer ===');
 {
-  const page = read('public/balance-history.js') + '\n' + read('public/plan.js');
   ok(neverRaw(/reconcile\.js/, /buildSnapshot/).length === 0,
-  'no page script (classic or Stack) runs the snapshot writer or reconciler');
-  ok(!/Forecast\.recommend/.test(read('public/balance-history.js')),
-    'display assembly does not call Forecast.recommend');
-  ok(!/startingCashAmount/.test(read('public/balance-history.js')),
-    'display assembly does not re-open current cash from Forecast');
+    'no page script (Stack included) runs the snapshot writer or reconciler');
 }
 
 console.log('\n=== 15. snapshots stay a financial-state subset, not a policy copy ===');
@@ -522,95 +461,24 @@ console.log('\n=== 15. snapshots stay a financial-state subset, not a policy cop
   }
 }
 
-console.log('\n=== 16. incomplete spendable snapshots cannot publish a complete household total ===');
+console.log('\n=== 16. spendable coverage on the committed openings comes from the dated snapshot ===');
 {
-  const cash = (id, label, balance) => ({
-    id, label, collection: 'cash', pot: 'spendable', side: 'asset', balance,
-  });
   const three = ['chequing-a', 'chequing-b', 'savings'];
-  const onlyA = {
-    snapshots: [{
-      asOf: AUG16,
-      spendableCoverage: { expectedIds: three, complete: false },
-      accounts: [cash('chequing-a', 'Chequing A', 999.00)],
-    }],
-  };
-  const seriesOnlyA = History.spendableSeries(onlyA);
-  ok(seriesOnlyA.length === 0,
-    'Chequing A alone is withheld from the spendable-household-cash series');
-  ok(!History.accountRows(onlyA).some(r => r.id === 'spendable-cash'),
-    'account rows do not invent a complete spendable total from one cash account');
-  const htmlOnlyA = History.render(onlyA);
-  ok(!/Recorded cash balances/.test(htmlOnlyA),
-    'the page does not label Chequing A as the complete recorded cash aggregate');
-  ok(htmlOnlyA.includes(History.money2(999)),
-    'the missing-account fixture still shows Chequing A as its own opening');
-
-  const noCoverage = {
-    snapshots: [{
-      asOf: AUG16,
-      accounts: [
-        cash('chequing-a', 'Chequing A', 100),
-        cash('chequing-b', 'Chequing B', 200),
-        cash('savings', 'Savings', 50),
-      ],
-    }],
-  };
-  ok(History.spendableSeries(noCoverage).length === 0,
-    'three cash rows without dated coverage metadata are not a complete household total');
-
-  const mixedCompleteness = {
-    snapshots: [
-      {
-        asOf: AUG9,
-        spendableCoverage: { expectedIds: three, complete: true },
-        accounts: [
-          cash('chequing-a', 'Chequing A', 100),
-          cash('chequing-b', 'Chequing B', 200),
-          cash('savings', 'Savings', 50),
-        ],
-      },
-      {
-        asOf: AUG16,
-        spendableCoverage: { expectedIds: three, complete: false },
-        accounts: [cash('chequing-a', 'Chequing A', 999.00)],
-      },
-    ],
-  };
-  const series = History.spendableSeries(mixedCompleteness);
-  ok(series.length === 1 && series[0].asOf === AUG9 && near(series[0].balance, 350),
-    'only the complete three-account opening is a household spendable total');
-  ok(!series.some(p => near(p.balance, 999)),
-    'the incomplete 2026-08-16 Chequing A reading is not a complete total');
-  const agg = History.accountRows(mixedCompleteness).find(r => r.id === 'spendable-cash');
-  ok(agg && agg.move.current && agg.move.current.asOf === AUG9 && near(agg.move.current.balance, 350),
-    'latest published household cash is the complete opening, not $999');
-  ok(agg.move.sufficient === false,
-    'an incomplete later snapshot does not create a two-point household-cash trend');
-  const htmlMixed = History.render(mixedCompleteness);
-  ok(!htmlMixed.includes(History.signedMoney(649)),
-    'page does not publish 999 − 350 as the spendable household movement');
-
-  const liveSpendable = History.spendableSeries(history);
-  ok(liveSpendable.length >= 2 && liveSpendable.every(p => p.complete === true),
-    'committed openings still have the complete Chequing A / B / Savings set');
-  ok(liveSpendable.every(p => ['chequing-a', 'chequing-b', 'savings'].every(id => p.ids.includes(id))),
-    'live spendable totals include all three expected identities');
+  const complete = history.snapshots.filter(s => s.spendableCoverage && s.spendableCoverage.complete === true);
+  ok(complete.length >= 2, 'at least two committed openings carry complete spendable coverage');
+  ok(complete.every(s => three.every(id => acc(s, id))),
+    'every complete committed opening has the Chequing A / B / Savings set');
+  ok(complete.every(s => s.spendableCoverage.expectedIds.every(id => acc(s, id))),
+    'a snapshot marked complete holds every expected id');
   const liveExpected = (live.plan.startingCash.breakdown || []).map(r => r.id).sort();
   ok(JSON.stringify(snap16.spendableCoverage.expectedIds) === JSON.stringify(liveExpected)
     && snap16.spendableCoverage.complete === true,
     'Aug. 16 coverage matches that dated data.json breakdown, not a page list');
 }
 
-console.log('\n=== 18. snapshot coverage, not page membership, decides a complete spendable total ===');
+console.log('\n=== 18. the writer derives spendable coverage from the dated opening, not a fixed list ===');
 {
   const extraId = 'extra-spendable';
-  const pageSrc = read('public/balance-history.js');
-  ok(!/HOUSEHOLD_SPENDABLE_IDS/.test(pageSrc),
-    'the page does not hard-code a household spendable identity list');
-  ok(!new RegExp(extraId).test(pageSrc),
-    `the page does not name ${extraId}`);
-
   const mapWithExtra = JSON.parse(JSON.stringify(map));
   mapWithExtra.mappings.push({
     observationId: 'pos-extra-spendable',
@@ -641,18 +509,6 @@ console.log('\n=== 18. snapshot coverage, not page membership, decides a complet
     'omitting the fourth same-date spendable account is not a complete opening');
   ok(!acc(omitted, extraId),
     'the stale fourth account is omitted from the dated snapshot');
-  const omittedHistory = { snapshots: [S.publicSnapshot(omitted)] };
-  const omittedSeries = History.spendableSeries(omittedHistory);
-  ok(omittedSeries.length === 0,
-    'A+B+Savings without the dated fourth account is not Spendable household cash');
-  ok(!History.accountRows(omittedHistory).some(r => r.id === 'spendable-cash'),
-    'account rows do not publish a complete total when coverage is incomplete');
-  const omittedHtml = History.render(omittedHistory);
-  ok(!/Recorded cash balances/.test(omittedHtml),
-    'the page does not label the incomplete four-account opening as household cash');
-  ok(omittedHtml.includes(History.money2(100)) && omittedHtml.includes(History.money2(200)),
-    'the incomplete fixture still shows the present cash accounts as themselves');
-
   const completePositions = fixturePositions([
     { label: 'Chequing A', balance: 100, asOf: AUG16, side: 'Asset' },
     { label: 'Chequing B', balance: 200, asOf: AUG16, side: 'Asset' },
@@ -663,13 +519,11 @@ console.log('\n=== 18. snapshot coverage, not page membership, decides a complet
   const complete = S.buildSnapshot(dataFour, S.parsePositions(completePositions), mapWithExtra);
   ok(complete.spendableCoverage.complete === true && !!acc(complete, extraId),
     'the same four-account opening is complete when every expected id is same-date');
-  const completeSeries = History.spendableSeries({ snapshots: [S.publicSnapshot(complete)] });
-  ok(completeSeries.length === 1 && near(completeSeries[0].balance, 375)
-    && completeSeries[0].ids.includes(extraId),
-    'display consumes snapshot coverage and sums all four dated spendable accounts');
+  ok(near(['chequing-a', 'chequing-b', 'savings', extraId].reduce((s, id) => s + acc(complete, id).balance, 0), 375),
+    'the complete four-account opening sums all four dated spendable accounts');
 }
 
-console.log('\n=== 17. revolving history discloses pending and fails closed when pending is unknown ===');
+console.log('\n=== 17. revolving history keeps pending beside posted and unknown pending unknown ===');
 {
   const travelPosted9 = AUG9_INDEPENDENT.travelvisa;
   const travelPosted16 = AUG16_INDEPENDENT.travelvisa;
@@ -679,19 +533,12 @@ console.log('\n=== 17. revolving history discloses pending and fails closed when
   const travelExposure16 = roundIndependent(travelPosted16 + travelPending16);
   ok(near(travelExposure9, 1243.44) && near(travelExposure16, 1112.68),
     'independent Travel Visa exposure is posted plus known pending');
-
-  const travelPts = History.seriesFor(history, 'travelvisa');
-  const travel16 = travelPts.find(p => p.asOf === AUG16);
-  ok(travel16 && near(travel16.balance, travelPosted16) && near(travel16.pending, travelPending16),
-    'Travel Visa 16 Aug series keeps posted $862.68 and pending $250.00');
-  const travelMove = History.displayMove(travelPts);
-  ok(travelMove.currentExposure != null && travelMove.priorExposure != null,
-    'Travel Visa exposure uses posted plus pending on the compared openings');
-  ok(travelMove.exposureSufficient === true && travelMove.sufficient === true,
-    'known pending is enough for a complete Travel Visa debt trend');
-  ok(near(travelMove.exposureDelta,
-    roundIndependent(travelMove.currentExposure - travelMove.priorExposure)),
-    'Travel Visa exposure movement is posted-plus-pending on the latest pair');
+  const tv9 = acc(snap9, 'travelvisa');
+  const tv16 = acc(snap16, 'travelvisa');
+  ok(near(tv9.balance, travelPosted9) && near(tv9.pending, travelPending9),
+    'Travel Visa 9 Aug opening keeps posted and pending');
+  ok(near(tv16.balance, travelPosted16) && near(tv16.pending, travelPending16),
+    'Travel Visa 16 Aug opening keeps posted $862.68 and pending $250.00');
 
   const mbnaPosted9 = AUG9_INDEPENDENT.mbna;
   const mbnaPosted16 = AUG16_INDEPENDENT.mbna;
@@ -705,48 +552,16 @@ console.log('\n=== 17. revolving history discloses pending and fails closed when
     'independent MBNA posted movement is +$148.49');
   ok(near(roundIndependent(mbnaExposure16 - mbnaExposure9), 66.44),
     'independent MBNA exposure movement is +$66.44');
-
-  const mbnaMove = History.displayMove(History.seriesFor(history, 'mbna'));
-  ok(near(mbnaMove.postedDelta,
-    roundIndependent(mbnaMove.current.balance - mbnaMove.prior.balance)),
-    'posted MBNA series records the latest two posted openings');
-  ok(near(mbnaMove.exposureDelta,
-    roundIndependent(mbnaMove.currentExposure - mbnaMove.priorExposure)),
-    'household-facing MBNA trend is posted-plus-pending on that pair');
-  const mbnaWord = History.movementWord(mbnaMove, 'MBNA');
-  ok(/posted-plus-pending exposure/.test(mbnaWord)
-    || /balance fell|balance rose/.test(mbnaWord),
-    'MBNA wording names the movement without treating a larger balance as improvement');
-  ok(mbnaWord.includes(History.money2(Math.abs(mbnaMove.exposureDelta))),
-    'MBNA wording uses the independent exposure delta of the latest pair');
+  const mb9 = acc(snap9, 'mbna');
+  const mb16 = acc(snap16, 'mbna');
+  ok(near(mb9.pending, mbnaPending9) && near(mb16.pending, mbnaPending16),
+    'MBNA stored openings carry the independent pending amounts');
+  ok(near(roundIndependent((mb16.balance + mb16.pending) - (mb9.balance + mb9.pending)), 66.44),
+    'posted-plus-pending movement from the stored openings is +$66.44');
 
   const cash16 = acc(snap16, 'cashback');
-  ok(cash16 && cash16.pendingUnknown === true,
-    'the 2026-08-16 Cash Back snapshot still carries unknown pending');
-  const cashMove = History.displayMove(History.seriesFor(history, 'cashback'));
-  if (live.meta.asOf === AUG16) {
-    ok(cashMove.current && cashMove.current.pendingUnknown === true,
-      'while live as-of is 16 August, Cash Back current opening still carries Q26 pendingUnknown');
-    ok(cashMove.pendingUnknown === true && cashMove.sufficient === false
-      && cashMove.exposureSufficient === false,
-      'unknown pending fails closed — Cash Back has no complete debt trend');
-    const cashWord = History.movementWord(cashMove, 'Cash Back');
-    ok(/pending is unknown/.test(cashWord) && !/fell/.test(cashWord) && !/rose/.test(cashWord),
-      'Cash Back wording does not imply a complete rise or fall');
-  } else {
-    ok(cashMove.current && cashMove.current.pendingUnknown !== true,
-      'live Cash Back current opening is not unknown-pending after the 19 Aug known-zero observation');
-  }
-
-  const html = History.render(history);
-  ok(html.includes('pending unknown') || live.meta.asOf > AUG16,
-    'the page discloses that Cash Back pending is unknown on the 16 Aug snapshot');
-  ok(html.includes(History.money2(250)) && html.includes('pending'),
-    'the page shows Travel Visa $250.00 pending beside posted');
-  ok(html.includes(History.signedMoney(mbnaMove.exposureDelta)),
-    'the page publishes the independent MBNA exposure movement');
-  ok(!html.includes(History.signedMoney(148.49)),
-    'the page does not publish MBNA posted-only +$148.49 as the debt movement');
+  ok(cash16 && cash16.pendingUnknown === true && cash16.pending === null,
+    'the 2026-08-16 Cash Back snapshot still carries unknown pending, not a zero');
 }
 
 console.log('\n=== T2. the HELOC 9 Aug → 16 Aug pair is answerable from stored history ===');
@@ -760,12 +575,6 @@ console.log('\n=== T2. the HELOC 9 Aug → 16 Aug pair is answerable from stored
     'later stored HELOC is the 2026-08-16 $200,486.16 opening');
   ok(near(heloc16.balance - heloc9.balance, -1100),
     'from those two files: the HELOC fell $1,100.00 between those openings');
-  const move = History.displayMove(History.seriesFor(history, 'heloc'));
-  ok(move.sufficient, 'HELOC still has at least two independently dated openings');
-  if (live.meta.asOf === AUG16) {
-    ok(near(move.current.balance, 200486.16) && move.current.asOf === AUG16,
-      'while live as-of is still 16 August, displayMove current is that opening');
-  }
 }
 
 console.log('\n' + '═'.repeat(60));

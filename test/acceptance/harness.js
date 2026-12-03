@@ -7,9 +7,9 @@
 //     -> scripts/provider-observe.js normalizeLunchMoneyPayload
 //     -> scripts/provider-observe.js sanitizedCurrentPeriodActuals
 //     -> served /data.json liveOverlay.currentPeriodActuals
-//     -> the real public/index.html boot (public/forecast.js, public/plan.js,
-//        public/savings-inventory.js) in headless Chromium
-//     -> the rendered Budget page text.
+//     -> the real public/index.html boot (public/forecast.js and the
+//        public/stack-*.js scripts) in headless Chromium
+//     -> the rendered Stack page text.
 //
 // Expected values live in each check file and are written by hand from the
 // adopted acceptance spec. Nothing here computes an expected figure, and no

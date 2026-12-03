@@ -1,5 +1,5 @@
 'use strict';
-/* The assistant packet answers the Budget page's question (finish-line audit
+/* The assistant packet answers the Stack page's question (finish-line audit
  * finding 12, #821 6788704527).
  * `node test/test-assistant-packet-equals-page.js`
  *
@@ -13,21 +13,16 @@
  * household date was observed it published the committed opening as status
  * ok while the page said unavailable.
  *
- * Each case boots the real page on the served document against a stub DOM
+ * Each case boots the Stack page on the served document against a stub DOM
  * and builds the real packet on the same document, spying on Forecast in
  * both. Nothing rendered or computed is printed: mismatches are reported by
  * key name only.
  *
- * Two pages still call Forecast, and the packet is compared with both: the
- * Stack page (public/stack-shell.js, the default route since B7: the shell's
+ * The page compared is the Stack page (public/stack-shell.js): the shell's
  * Forecast.recommend call, which it hands to its blocks as
- * StackBlocks.context().recommendation) and the classic page's own call
- * (plan.js, with the worksheet knobs). The classic half, including the
- * budgetBreakdown parity (the Stack page does not call budgetBreakdown),
- * RETIRES AT C1 S7 with the classic page (docs/C1_TEST_DISPOSITIONS.md, lead
- * ruling: both stay until then). plan.js is loaded because it is the classic
- * page and holds planSettlementOutcome, the settlement gate the shell calls
- * (it moves out of plan.js at C1 S5, and this load line changes with it).
+ * StackBlocks.context().recommendation. The old Budget page's own comparison
+ * and its budgetBreakdown parity were retired with that page
+ * (docs/C1_TEST_DISPOSITIONS.md).
  * The printed Stack surplus is compared with the packet in test-packet-pay-period-total-terms.js.
  */
 const { CORE_ENGINE_PATHS } = require('./lib/engine-scripts');
@@ -78,14 +73,14 @@ function bootPage(data, servedPeriods = periods) {
   for (const f of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS]) vm.runInContext(read(f), sb, { filename: f });
   for (const fn of SPIED) {
     const orig = sb.Forecast[fn];
-    // origin: which page asked, read from the caller's file (the Stack shell, or the classic page's scripts).
+    // origin: which script asked, read from the caller's file (the Stack shell or another script).
     sb.Forecast[fn] = function (...args) {
       const r = orig.apply(this, args);
-      (calls[fn] = calls[fn] || []).push({ args, r, origin: /stack-shell\.js/.test(new Error().stack) ? 'shell' : 'classic' });
+      (calls[fn] = calls[fn] || []).push({ args, r, origin: /stack-shell\.js/.test(new Error().stack) ? 'shell' : 'other' });
       return r;
     };
   }
-  for (const f of ['public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js', 'public/stack-shell.js']) vm.runInContext(read(f), sb, { filename: f });
+  for (const f of ['public/stack-boot.js', 'public/stack-shell.js']) vm.runInContext(read(f), sb, { filename: f });
   return new Promise(resolve => setTimeout(() => resolve({ calls, sb, errors }), 60));
 }
 
@@ -223,19 +218,15 @@ function invented(extra) {
     const callsOf = (origin, fn) => ((page.calls[fn] || []).filter(c => c.origin === origin));
     const shellRec = callsOf('shell', 'recommend');
     ok(shellRec.length === 1, 'the Stack shell calls Forecast.recommend once');
-    ok(page.errors.length === 0, 'the Stack shell ran without falling back to the classic page', String(page.errors.length));
+    ok(page.errors.length === 0, 'the Stack shell ran without errors', String(page.errors.length));
     const shellContext = page.sb.StackBlocks && page.sb.StackBlocks.context && page.sb.StackBlocks.context();
     ok(!!shellContext && !!shellRec[0] && shellContext.recommendation === shellRec[0].r,
       'the call compared is the one the shell hands to its blocks');
-    const classicRec = callsOf('classic', 'recommend');
-    ok(classicRec.length >= 1, 'the classic page still calls Forecast.recommend (retires at C1 S7)');
     const aRec = pkt.calls.recommend && pkt.calls.recommend[0];
     ok(!!aRec, 'the packet calls Forecast.recommend');
-    if (!shellRec[0] || !classicRec[0] || !aRec) continue;
+    if (!shellRec[0] || !aRec) continue;
 
-    // The packet is compared with each page that still calls Forecast: the Stack shell (the page the household
-    // reads) and the classic page's own call (with the worksheet knobs). The classic half RETIRES AT C1 S7 with the
-    // classic page (docs/C1_TEST_DISPOSITIONS.md, lead ruling: both stay until then).
+    // The packet is compared with the Stack shell, the page the household reads.
     const HELD_FLAG = 'collectHeldTransactions';
     const withoutHeld = advice => {
       const copy = JSON.parse(JSON.stringify(advice));
@@ -244,7 +235,7 @@ function invented(extra) {
       for (const k of ['planOptions', 'simOptions']) if (copy[k]) delete copy[k][HELD_FLAG];
       return copy;
     };
-    for (const [who, pRec] of [['Stack shell', shellRec[0]], ['classic page, retires at S7', classicRec[0]]]) {
+    for (const [who, pRec] of [['Stack shell', shellRec[0]]]) {
       const okw = (cond, label, detail) => ok(cond, label + ' [' + who + ']', detail);
       okw(pRec.args[1] === aRec.args[1], 'the same as-of date');
       // The packet adds exactly one input, collectHeldTransactions (the held-row to-do list). It may add only
@@ -269,14 +260,6 @@ function invented(extra) {
     }
     ok(!('revolvingExtra' in aRec.args[2]) && 'extraFacilities' in aRec.args[2],
       'overdraft facilities reach recommend under the key the engine reads (extraFacilities)');
-    // RETIRES AT C1 S7: the Stack page does not call budgetBreakdown, so this parity is with the classic boot only.
-    const pBud = callsOf('classic', 'budgetBreakdown')[0];
-    const aBud = pkt.calls.budgetBreakdown && pkt.calls.budgetBreakdown[0];
-    ok(!!pBud && !!aBud, 'both the classic page and the packet call Forecast.budgetBreakdown (retires at C1 S7)');
-    if (pBud && aBud) {
-      const budDiff = diffKeys(pBud.args[2], aBud.args[2]);
-      ok(budDiff.length === 0, 'identical Forecast.budgetBreakdown inputs (paypalPerMonth, weekly basis, as-of)', budDiff.join(', '));
-    }
     const rec = pkt.packet.forecast && pkt.packet.forecast.recommendation;
 
     // No invented or borrowed trust (#1081 6798337483): Forecast tags
@@ -311,7 +294,7 @@ function invented(extra) {
     noTagMoreCertainThanBase(pkt.packet, 'bills-only household');
   }
 
-  console.log('\n=== a refresh rejected before any household date reads unavailable in both ===');
+  console.log('\n=== a refresh rejected before any household date reads unavailable on the Stack page and in the packet ===');
   {
     const d = invented();
     d.liveOverlay = { applied: false, operatingPlan: 'dated-opening', reason: 'provider-unavailable' };
@@ -324,13 +307,6 @@ function invented(extra) {
     ok(shellRec.args[2].operatingPlan === 'unavailable'
       && pkt.calls.recommend[0].args[2].operatingPlan === 'unavailable',
       'the Stack shell and the packet tell Forecast the effective verdict, unavailable');
-    // RETIRES AT C1 S7 with the classic page: the classic page's own verdict and input.
-    const classicCall = page.calls.recommend.find(c => c.origin === 'classic');
-    ok(!!classicCall, 'the classic page asks Forecast for the plan (retires at C1 S7)');
-    ok(vm.runInContext('liveOperatingPlanUnavailable', page.sb)(classicCall.r, d.liveOverlay) === true,
-      'the classic page reads the current plan unavailable (PA-5 #775) [classic page, retires at S7]');
-    ok(classicCall.args[2].operatingPlan === 'unavailable',
-      'the classic page tells Forecast the effective verdict, unavailable [classic page, retires at S7]');
     const cash = pkt.packet.current && pkt.packet.current.spendableHouseholdCash;
     ok(cash && cash.status !== 'ok' && cash.current !== true,
       'the packet does not publish the committed opening as current, status ok', cash ? String(cash.status) : 'none');
@@ -361,7 +337,7 @@ function invented(extra) {
     d.settlementEvidenceStatus = { status: 'unavailable', reason: 'invalid-configuration' };
     const page = await bootPage(JSON.parse(JSON.stringify(d)));
     const pkt = buildPacket(d);
-    ok(page.errors.length === 0, 'the Stack shell ran without falling back to the classic page');
+    ok(page.errors.length === 0, 'the Stack shell ran without errors');
     ok(!page.calls.recommend || !page.calls.recommend.some(c => c.origin === 'shell'),
       'the Stack shell asks Forecast for no plan');
     const ctx = page.sb.StackBlocks && page.sb.StackBlocks.context && page.sb.StackBlocks.context();

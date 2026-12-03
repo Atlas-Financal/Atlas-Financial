@@ -18,9 +18,9 @@
 //      confidence never become confirmed.
 //   L4 a missing saved plan omits that category’s denominator. A saved zero prints.
 //   L5 Income, Bills and Household name the missing comparison, never the
-//      plan and never a total the close saved and prints, on the compact page,
-//      the closed-period page and the Household tile
-//   L6 no dollar amount changes: every amount on the saved-close page is a
+//      plan and never a total the close saved and prints, on the compact page
+//      the Stack page draws a saved close with (stack-saved-close.js)
+//   L6 no dollar amount changes: every amount on the saved-close drawing is a
 //      number the close saved, and today's different groceries target (80)
 //      appears nowhere on it
 //   L7 control: an uncaptured completed period keeps its wording
@@ -58,9 +58,9 @@ const savedAdvice = advise([record]), past = viewOf(savedAdvice);
 const plainAdvice = advise(null), plain = viewOf(plainAdvice);
 
 // The saved-close rule has one reader, budgetSavedClose, and is spelled inline
-// in the two renderers that suites load without the rest of plan.js. All
+// in the two renderers that suites load without the rest of stack-saved-close.js. All
 // three must be the same rule, and those two must not need the reader.
-const planSource = require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8'));
+const planSource = fs.readFileSync(path.join(__dirname, '../public/stack-saved-close.js'), 'utf8');
 const body = name => (planSource.match(new RegExp('^function ' + name + '\\([\\s\\S]*?\\n\\}$', 'm')) || [''])[0];
 const RULE = "capturedClose?.source === 'period-history'";
 for (const name of ['budgetSavedClose', 'calendarBudgetHtml', 'calendarWaterfallHtml']) {
@@ -97,12 +97,9 @@ const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeou
 context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
 const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
 vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
+for (const name of ['bill-detail', 'stack-saved-close', 'stack-boot']) vm.runInContext(script(name), context);
 context.plan = today;
 const compact = period => { context.p = period; return vm.runInContext('calendarWaterfallHtml(p,null,null,plan,true)', context); };
-const closedPage = period => { context.p = period; return vm.runInContext('historicalPeriodHtml(p)', context); };
-const tile = (period, advice) => { context.p = period; context.ctx = { asOf: '2030-02-20', advice };
-  return vm.runInContext('budgetSpendingSectionHtml(p,ctx)', context); };
 const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 // One block of the page: a waterfall step, a category in the Household sheet.
 const step = (html, number) => html.split('data-operating-question="' + number + '"')[1].split('data-operating-question="')[0];
@@ -112,7 +109,7 @@ const WHOLE_PLAN_UNAVAILABLE = /Historical original plan unavailable|Original pl
 // The Savings step is outside this outcome: a close saves no savings amounts,
 // so none is printed beside its own "unavailable" wording.
 const EVERY_AMOUNT_UNAVAILABLE = /Exact-period amounts and their evidence are unavailable/;
-const pages = { compact: compact(past), 'closed-period': closedPage(past) };
+const pages = { compact: compact(past) };
 
 for (const [name, html] of Object.entries(pages)) {
   // L5 the whole page.
@@ -144,18 +141,9 @@ for (const [name, block] of [['Income', income], ['Bills', bills], ['Household b
 }
 ok(/<h3>Household Budget Total<\/h3>/.test(household) && /data-household-budget-progress-total>[\s\S]{0,200}Comparison not saved/.test(household),
   'L5 the Household Budget Total reads "Comparison not saved"');
-// L5 the Household tile and the Bills card (the cards beside the hero).
-const savedTile = tile(past, savedAdvice);
-ok(/data-budget-browse-hold>[\s\S]{0,200}Comparison not saved/.test(savedTile) && !/Actual and plan unknown/.test(savedTile),
-  'L5 tile: the household comparison reads "Comparison not saved"');
-ok(/\$40\.00/.test(savedTile) && /\$12\.34/.test(savedTile), 'L5 tile: the saved groceries pair (12.34 / 40.00) is unchanged');
-context.p = past; context.ctx = { asOf: '2030-02-20', advice: savedAdvice };
-const savedBills = vm.runInContext('budgetBillsSectionHtml(p,ctx)', context);
-ok(/id="budget-bills-heading"[^>]*>[\s\S]{0,200}Comparison not saved/.test(savedBills) && /\$30\.00 this period/.test(text(savedBills)),
-  'L5 Bills card: "Comparison not saved" sits above the saved "$30.00 this period"');
 // L5 no surface says a total is missing, or is unknown, while it prints saved totals.
 const TOTAL_MISSING = /Total not saved|no period totals|Plan total: Not saved|Actual total: Not saved|Actual and plan unknown/;
-for (const [name, html] of Object.entries({ ...pages, tile: savedTile, 'Bills card': savedBills })) {
+for (const [name, html] of Object.entries(pages)) {
   ok(!TOTAL_MISSING.test(text(html)), 'L5 ' + name + ': never says a total was not saved, or is unknown');
 }
 
@@ -221,7 +209,7 @@ const savedNumbers = new Set();
   if (typeof value === 'number') savedNumbers.add(Math.abs(value).toFixed(2));
   else if (value && typeof value === 'object') Object.values(value).forEach(walk);
 })(saved);
-for (const [name, html] of Object.entries({ ...pages, tile: savedTile, 'Bills card': savedBills })) {
+for (const [name, html] of Object.entries(pages)) {
   ok(!/\$80(\.00)?\b/.test(text(html)), "L6 " + name + ": today's groceries target (80) appears nowhere on the saved close");
   const printed = (text(html).match(/\$[\d,]+\.\d\d/g) || []).map(token => token.replace(/[$,]/g, ''));
   ok(printed.length > 0 && printed.every(amount => savedNumbers.has(amount)),
@@ -238,6 +226,5 @@ ok(/Actual and plan unknown/.test(text(plainHousehold)) && !/data-budget-saved-c
   'L7 uncaptured: the household total keeps "Actual and plan unknown", and no saved-close wording appears');
 ok(!/\$80\.00/.test(category(plainHousehold, 'groceries')), "L7 uncaptured: today's groceries target (80) is not printed as that period's plan");
 ok(/Original plan: \$200\.00\./.test(text(step(plainCompact, '02'))), 'L7 uncaptured: Income keeps its published original plan (200.00)');
-ok(/Actual and plan unknown/.test(tile(plain, plainAdvice)), 'L7 uncaptured tile: the household total keeps "Actual and plan unknown"');
 
-console.log('Saved-close archive and retained classic assertions: ' + checks);
+console.log('Saved-close archive and saved-close drawing assertions: ' + checks);

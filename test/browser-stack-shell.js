@@ -2,21 +2,18 @@
 /* B1, the Stack Wallet page shell, in a real browser: real App.boot, the real public/ files, invented data only
  * (test/fixtures/budget-surface-data.js served for /data.json by route interception; no server, no household data).
  *
- *   1. ?view=classic (the previous page, kept until C1): unchanged. With the Stack scripts served or blocked, the
- *      rendered body is byte-identical; no Stack stylesheet, class or element appears.
- *   1b. B7, the switch-over: with no query (and with ?view=stack) the Stack page is the Budget page.
- *   5. B7 fail-safe: if the shell throws while starting up, after its App hook, or while drawing, it removes itself
- *      for good (a later re-render draws nothing) and the page is the classic page, byte-identical, never blank.
- *      A Stack block script or Stack stylesheet that fails to load does the same (the font stylesheet is exempt).
+ *   1. B7, the switch-over: with no query (and with ?view=stack) the Stack page is the Budget page. (The old page, its
+ *      ?view=classic route and the fall-back to it are gone; a failure to draw shows the Stack page's own retry state,
+ *      proved by test-stack-retry-state.js.)
  *   6. Freshness: Last updated is the sync instant; for a retained refresh with none, that refresh's own time (a failed
- *      attempt never advances it); a retained refresh with no printable date stays on the previous page. Without JavaScript the default route and ?view=classic match.
- *   2. ?view=stack: the shell replaces the current page with the title "Budget", the quiet "Last updated" line from
- *      the overlay's sync instant (the current footer's rule), and one timeline chip per published pay period with its
+ *      attempt never advances it); a retained refresh with no printable date shows the retry state.
+ *   2. ?view=stack: the shell draws the title "Budget", the quiet "Last updated" line from
+ *      the overlay's sync instant, and one timeline chip per published pay period with its
  *      date, the current period marked and selected.
  *   3. Every printed amount is the published value it names: a chip prints its period's stackSummary.surplus amount,
  *      coral when negative, and nothing at all when none is published (never $0). Checked with invented published
  *      values (whole dollars, cents, negative, absent) and with main's engine (#1426 publishes stackSummary.surplus).
- *   The running-build label stays visible on the Stack page (B7), so the previous-page-hidden checks exclude it.
+ *   The running-build label stays visible on the Stack page (B7), so the other-markup-hidden checks exclude it.
  *   4. Tapping a chip selects it; every registered block is called with ctx = { data, plan, recommendation,
  *      selectedPeriodKey, Forecast }, and the key follows the tap. "Now" returns to the current period.
  *
@@ -75,28 +72,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
   try {
-    console.log('1. ?view=classic: the previous page is unchanged');
-    {
-      // The current page's wave animation stamps a time-based phase on each load (--blend-wave-phase); that one
-      // value is normalised, everything else must match exactly.
-      const a = await open(browser, { query: '?view=classic' }), b = await open(browser, { query: '?view=classic', blockStack: true });
-      await settle(a.page); await settle(b.page);
-      const bodyA = await a.page.evaluate(() => document.body.innerHTML.replace(/<script[^>]*><\/script>/g, '').replace(/--blend-wave-phase:\s*-?[\d.]+s;/g, '--blend-wave-phase:;'));
-      const bodyB = await b.page.evaluate(() => document.body.innerHTML.replace(/<script[^>]*><\/script>/g, '').replace(/--blend-wave-phase:\s*-?[\d.]+s;/g, '--blend-wave-phase:;'));
-      let at = 0;
-      while (at < bodyA.length && bodyA[at] === bodyB[at]) at++;
-      ok(bodyA === bodyB, 'the rendered body is identical with the Stack scripts served or blocked',
-        `first difference at ${at}: served «${bodyA.slice(Math.max(0, at - 120), at + 120)}» blocked «${bodyB.slice(Math.max(0, at - 120), at + 120)}»`);
-      const probe = await a.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
-        root: !!document.getElementById('stack-root'), css: [...document.querySelectorAll('link[rel=stylesheet]')]
-          .some(l => /\/stack\/|budget-stack-fonts/.test(l.href)), blocks: typeof window.StackBlocks?.register }));
-      ok(!probe.cls && !probe.root && !probe.css, 'no Stack class, element or stylesheet with ?view=classic', JSON.stringify(probe));
-      ok(probe.blocks === 'function', 'StackBlocks exists for the block files');
-      ok(a.errors.length === 0 && b.errors.length === 0, 'no page errors', a.errors.concat(b.errors).join('; '));
-      await a.page.close(); await b.page.close();
-    }
-
-    console.log('1b. B7: the default route is the Stack page');
+    console.log('1. B7: the default route is the Stack page');
     for (const query of ['', '?view=stack']) {
       const { page, errors } = await open(browser, { query });
       await page.waitForSelector('#stack-root [data-stack-period]', { timeout: 30000 });
@@ -104,7 +80,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
         title: document.querySelector('#stack-root h1')?.textContent,
         hidden: [...document.querySelector('.wrap').children].filter(el => el.id !== 'stack-root' && !el.hasAttribute('data-boot-notice') && !el.classList.contains('running-build'))
           .every(el => getComputedStyle(el).display === 'none') }));
-      ok(probe.cls && probe.title === 'Budget' && probe.hidden, `${query || '(no query)'}: the Stack page shows and the previous page is hidden`, JSON.stringify(probe));
+      ok(probe.cls && probe.title === 'Budget' && probe.hidden, `${query || '(no query)'}: the Stack page shows and no other page markup is visible`, JSON.stringify(probe));
       ok(errors.length === 0, `${query || '(no query)'}: no page errors`, errors.join('; '));
       await page.close();
     }
@@ -128,8 +104,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     const F = require('../public/forecast.js');
     const d = served();
     const views = F.recommend(d.plan, d.meta.asOf, F.budgetRecommendInputs(d, {})).payPeriodViews;
-    ok(view.title === 'Budget' && view.current === true, 'title "Budget"; every part of the current page is hidden and the Stack root is shown', JSON.stringify([view.title, view.current]));
-    ok(view.updated === asOf(SYNC_AT), 'the "as of" time reads the overlay sync instant, as the previous page\'s footer does', view.updated);
+    ok(view.title === 'Budget' && view.current === true, 'title "Budget"; no other page markup is visible and the Stack root is shown', JSON.stringify([view.title, view.current]));
+    ok(view.updated === asOf(SYNC_AT), 'the "as of" time reads the overlay sync instant', view.updated);
     ok(view.chips.length === views.length && view.chips.every((c, i) => c.key === views[i].start),
       `one chip per published pay period, in order (${views.length})`);
     const active = views.find(v => v.role === 'active');
@@ -308,120 +284,6 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       }
       console.log('  screenshots written to ' + shots);
     }
-    console.log('5. B7 fail-safe and no JavaScript');
-    {
-      const normal = body => body.replace(/<script[^>]*><\/script>/g, '').replace(/--blend-wave-phase:\s*-?[\d.]+s;/g, '--blend-wave-phase:;');
-      const classic = await open(browser, { query: '?view=classic' });
-      await settle(classic.page);
-      const classicBody = normal(await classic.page.evaluate(() => document.body.innerHTML));
-      // The shell's own drawing throws (a tampered copy of stack-shell.js, served only to this page).
-      const broken = await open(browser, { tamperShell: src => src.replace('function timelineHtml() {',
-        "function timelineHtml() { throw new Error('invented shell failure');") });
-      await settle(broken.page);
-      const probe = await broken.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
-        root: !!document.getElementById('stack-root'), text: document.querySelector('.wrap').innerText.trim().length }));
-      ok(!probe.cls && !probe.root && probe.text > 0, 'a shell failure removes the Stack page and the previous page shows (not blank)', JSON.stringify(probe));
-      const brokenBody = normal(await broken.page.evaluate(() => document.body.innerHTML));
-      ok(brokenBody === classicBody, 'after the fallback, the body is byte-identical to ?view=classic');
-      ok(broken.errors.length === 0, 'the failure is caught (no uncaught page error)', broken.errors.join('; '));
-      // Start-up failures, before any drawing: (a) during set-up (the formatters and helpers), (b) right after the
-      // class and the stylesheets are applied. Each must leave the previous page, byte-identical, and no uncaught error.
-      const startUp = [
-        ['set-up', '  const esc = value => String(value', m => "  throw new Error('invented set-up failure');\n" + m],
-        ['after the class and stylesheets', '      document.head.appendChild(link);\n    }\n',
-          m => m + "    throw new Error('invented start-up failure');\n"],
-      ];
-      for (const [name, marker, inject] of startUp) {
-        const early = await open(browser, { tamperShell: src => {
-          if (!src.includes(marker)) throw new Error(`start-up tamper marker missing: ${name}`);
-          return src.replace(marker, inject(marker));
-        } });
-        await settle(early.page);
-        const earlyProbe = await early.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
-          root: !!document.getElementById('stack-root'), text: document.querySelector('.wrap').innerText.trim().length }));
-        ok(!earlyProbe.cls && !earlyProbe.root && earlyProbe.text > 0,
-          `a start-up failure (${name}) leaves the previous page showing (not blank)`, JSON.stringify(earlyProbe));
-        ok(normal(await early.page.evaluate(() => document.body.innerHTML)) === classicBody,
-          `after a start-up failure (${name}), the body is byte-identical to ?view=classic`);
-        ok(early.errors.length === 0, `the start-up failure (${name}) is caught (no uncaught page error)`, early.errors.join('; '));
-        await early.page.close();
-      }
-      // A throw just after the App hook is registered: the durable fail state keeps the Stack page off, even when App
-      // later re-renders through the hook it retains (Atlas, #1439).
-      const late = await open(browser, { tamperShell: src => {
-        const marker = '    App.register(render);\n';
-        if (!src.includes(marker)) throw new Error('post-registration tamper marker missing');
-        return src.replace(marker, marker + "    throw new Error('invented post-registration failure');\n");
-      } });
-      await settle(late.page);
-      await late.page.evaluate(() => App.rerender());
-      await settle(late.page);
-      const lateProbe = await late.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
-        root: !!document.getElementById('stack-root') }));
-      ok(!lateProbe.cls && !lateProbe.root, 'a failure after the App hook stays failed: a later re-render draws no Stack page', JSON.stringify(lateProbe));
-      const lateBody = normal(await late.page.evaluate(() => document.body.innerHTML));
-      // The reference is the previous page after the same re-render (its own re-render adds its river element).
-      const classicAgain = await open(browser, { query: '?view=classic' });
-      await settle(classicAgain.page);
-      await classicAgain.page.evaluate(() => App.rerender());
-      await settle(classicAgain.page);
-      const classicRerendered = normal(await classicAgain.page.evaluate(() => document.body.innerHTML));
-      await classicAgain.page.close();
-      ok(lateBody === classicRerendered && late.errors.length === 0,
-        'after the post-registration failure and a re-render, the body is byte-identical to ?view=classic re-rendered, no uncaught error',
-        late.errors.join('; '));
-      await late.page.close();
-      // A Stack file that fails to load (a deploy fault): each block script and each Stack stylesheet, served as a 404
-      // to this page alone, hands back to the previous page with no uncaught error (reviewer, #1439). A stylesheet's
-      // failure can arrive after the Stack page has drawn, and the previous page's river then builds when it is shown, so
-      // the same attributes can be set in another order. The comparison is the body's markup with each element's
-      // attributes in name order; every element, attribute value and text must still match ?view=classic.
-      const canonical = page => page.evaluate(() => {
-        const walk = node => {
-          if (node.nodeType === 3) return node.textContent;
-          if (node.nodeType !== 1) return '';
-          if (node.tagName === 'SCRIPT') return '';
-          const attrs = [...node.attributes].map(a => [a.name, a.name === 'style' ? a.value.replace(/--blend-wave-phase:\s*-?[\d.]+s;/g, '') : a.value])
-            .sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([n, v]) => ` ${n}="${v}"`).join('');
-          return `<${node.tagName.toLowerCase()}${attrs}>${[...node.childNodes].map(walk).join('')}</${node.tagName.toLowerCase()}>`;
-        };
-        return walk(document.body);
-      });
-      const classicFresh = await open(browser, { query: '?view=classic' });
-      await settle(classicFresh.page);
-      const classicCanonical = await canonical(classicFresh.page);
-      await classicFresh.page.close();
-      const stackNow = await open(browser, {});
-      await settle(stackNow.page);
-      ok(await canonical(stackNow.page) !== classicCanonical, 'control: the comparison tells the Stack page from ?view=classic');
-      await stackNow.page.close();
-      const files = ['/stack-waterfall.js', '/stack-cards.js', '/stack-credit.js', '/stack-sheet.js',
-        '/stack.css', '/stack-waterfall.css', '/stack-cards.css', '/stack-credit.css', '/stack-sheet.css'];
-      for (const file of files) {
-        const gone = await open(browser, { missing: [file] });
-        await settle(gone.page);
-        const goneProbe = await gone.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
-          root: !!document.getElementById('stack-root'), text: document.querySelector('.wrap').innerText.trim().length }));
-        ok(!goneProbe.cls && !goneProbe.root && goneProbe.text > 0
-          && await canonical(gone.page) === classicCanonical && gone.errors.length === 0,
-        `${file} missing: the previous page shows, the same markup as ?view=classic, no uncaught error`,
-        JSON.stringify({ ...goneProbe, errors: gone.errors }));
-        await gone.page.close();
-      }
-      // Control: the font stylesheet is exempt. Without it the Stack page still draws, in the fallback fonts.
-      const noFonts = await open(browser, { missing: ['/budget-stack-fonts.css'] });
-      await settle(noFonts.page);
-      ok(await noFonts.page.evaluate(() => document.documentElement.classList.contains('stack-view')
-        && !!document.querySelector('#stack-root [data-stack-block="waterfall"] .wf-math')) && noFonts.errors.length === 0,
-      'control: with only the font stylesheet missing, the Stack page still draws', noFonts.errors.join('; '));
-      await noFonts.page.close();
-      await classic.page.close(); await broken.page.close();
-      const a = await open(browser, { js: false }), b = await open(browser, { query: '?view=classic', js: false });
-      const [ba, bb] = [await a.page.evaluate(() => document.body.innerHTML), await b.page.evaluate(() => document.body.innerHTML)];
-      ok(ba === bb && ba.trim().length > 0, 'without JavaScript, the default route and ?view=classic serve the same non-empty page');
-      await a.page.close(); await b.page.close();
-    }
-
     console.log('6. freshness: the Last updated line on the default route (OD-3, OD-025; Atlas, #1439)');
     {
       // Invented instants. A retained (dated) refresh: its own complete observation, then a later failed attempt.
@@ -430,6 +292,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
         const x = await open(browser, opts);
         await settle(x.page);
         const r = await x.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
+          retry: !!document.querySelector('[data-stack-retry-state]'),
           text: document.querySelector('[data-stack-updated]')?.textContent ?? null }));
         r.fmt = [SYNC_AT, RETAINED, ATTEMPT].map(asOf);
         r.errors = x.errors;
@@ -440,7 +303,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       ok(live.cls && live.text === live.fmt[0], 'live: the line is the sync instant', live.text);
       const retainedSync = await line({ mutate: d => { d.liveOverlay.retainedRefresh = { observedAt: RETAINED, attempt: { checkedAt: ATTEMPT } }; } });
       ok(retainedSync.cls && retainedSync.text === retainedSync.fmt[0],
-        'a retained refresh with a bank sync instant: the line is the sync instant (as the previous page)', retainedSync.text);
+        'a retained refresh with a bank sync instant: the line is the sync instant', retainedSync.text);
       const retainedNoSync = await line({ mutate: d => {
         d.liveOverlay.retainedRefresh = { observedAt: RETAINED, attempt: { checkedAt: ATTEMPT } };
         delete d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;
@@ -452,8 +315,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
         d.liveOverlay.retainedRefresh = { observedAt: 'not-a-date', attempt: { checkedAt: ATTEMPT } };
         delete d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;
       } });
-      ok(!retainedNoDate.cls && retainedNoDate.errors.length === 0,
-        'a retained refresh with no printable date stays on the previous page, which discloses it', JSON.stringify(retainedNoDate));
+      ok(retainedNoDate.retry && retainedNoDate.text === null && retainedNoDate.errors.length === 0,
+        'a retained refresh with no printable date shows the retry state and no Last updated line', JSON.stringify(retainedNoDate));
     }
 
     console.log(`\nPASS Stack shell browser checks (${checks})`);

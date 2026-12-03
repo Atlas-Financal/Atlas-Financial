@@ -4,7 +4,6 @@ const test = require('node:test'), assert = require('node:assert/strict'), path 
 const { source, root } = require('./fixtures/savings-card-recipient-data');
 const F = require(path.join(root, 'public/forecast'));
 const O = require(path.join(root, 'scripts/provider-observe'));
-const Inventory = require(path.join(root, 'public/savings-inventory'));
 const future = require('./fixtures/savings-future-closing-data');
 const clone = x => JSON.parse(JSON.stringify(x));
 const unknown = /^A savings movement lacks unique, qualified posted evidence\./;
@@ -31,7 +30,7 @@ for (const account of ['9003', '9004']) for (const mode of ['recognized', 'plain
     assert.equal(x.advice.savingsFunding.backing.actualTransferred, null);
   }
   const pub = F.savingsFundingPublication(x.advice.savingsFunding, { asOf: x.data.meta.asOf, advice: x.advice });
-  assert.match(Inventory.html(pub, { asOf: x.data.meta.asOf, advice: x.advice }), /Saved allocation/);
+  assert.deepEqual(pub.rows.map(r => [r.key, r.saved]), [['group:club', 95], ['yearly-bill:home-cost', 24]], 'published rows carry the 60 + 35 and 24 reported saved amounts');
   assert.equal(JSON.stringify(F.recommend(x.data.plan, x.data.meta.asOf,
     { ...x.data.liveOverlay, debts: x.data.debts, weeklyVariable: 40 })), JSON.stringify(x.advice), 'replay is stable');
 });

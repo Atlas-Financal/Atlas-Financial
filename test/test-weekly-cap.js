@@ -5,7 +5,7 @@
  * The household reads a WEEKLY figure; the budget is derived in MONTHS. One
  * conversion sits between them, and it decides a published verdict —
  * "Discretionary room — nothing left. The cap is below what normal life
- * costs." Until this move `public/plan.js` owned all of it, and so did
+ * costs." Until this move the classic page's script owned all of it, and so did
  * `scripts/figures-snapshot.js`: three copies of one constant, none of them
  * compared with the others. The page's could be changed from 4.35 to 4.00 —
  * moving every budget-derived /wk figure it publishes by about 8% — and
@@ -26,10 +26,9 @@
  *      broken in the engine source, and the answer required to change.
  */
 
-const { CORE_ENGINE_PATHS, runForecastSource } = require('./lib/engine-scripts');
+const { runForecastSource } = require('./lib/engine-scripts');
 const fs = require('fs');
-// The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
-// stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
+// The "never" assertions read every page script, the Stack page included.
 const { neverRaw } = require('./lib/page-scripts');
 const path = require('path');
 const vm = require('vm');
@@ -427,7 +426,6 @@ for (const m of MUTATIONS) {
 
 console.log('\n=== 9. the page and the snapshot divide nothing ===');
 {
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const snapSrc = read('scripts/figures-snapshot.js');
   // Every page script, the Stack page included, and the snapshot script (test/lib/page-scripts.js).
   const scanned = [...require('./lib/page-scripts').pageScripts().map(s => [s.file, s.source]), ['scripts/figures-snapshot.js', snapSrc]];
@@ -444,41 +442,24 @@ console.log('\n=== 9. the page and the snapshot divide nothing ===');
   'no discretionary-room arithmetic');
   ok(neverRaw(/const short = required - recMonthly/).length === 0,
   'and no shortfall arithmetic');
-  ok(/Forecast\.monthlyFromWeekly\(/.test(planSrc), 'the page reads the monthly conversion from Forecast');
-  ok(/\bF\.monthlyFromWeekly\(/.test(snapSrc), 'and so does the snapshot script');
+  ok(/\bF\.monthlyFromWeekly\(/.test(snapSrc), 'the snapshot script reads the monthly conversion from Forecast');
   // Finish-line audit finding 12: through the shared builder, which takes the
   // on-screen weekly figure and the recommendation from the advice.
-  ok(/Forecast\.budgetBreakdownInputs\(d, advice, \{ knobs: state, weekly, asOf \}\)/.test(planSrc)
-      && /weeklyCap: opts\.weekly,/.test(BUDGET_INPUTS_SRC) && /recommendedWeekly: advice && advice\.weekly,/.test(BUDGET_INPUTS_SRC),
-    'and the page tells the engine which cap is on screen');
-  ok(/cap\.hasDiscretionaryRoom/.test(planSrc),
-    'the discretionary-room verdict is read, not decided');
+  ok(/weeklyCap: opts\.weekly,/.test(BUDGET_INPUTS_SRC) && /recommendedWeekly: advice && advice\.weekly,/.test(BUDGET_INPUTS_SRC),
+    'and the shared builder tells the engine which cap is on screen');
 }
 
-console.log('\n=== 9b. the room-versus-budget sentence, rendered on all three sides ===');
+console.log('\n=== 9b. the room-versus-budget verdict, on all three sides ===');
 /* The blocking review's finding, and the gap in the proof that let it through:
- * section 2 asserted the negative comparison and never rendered it. The page's
- * clause map is lifted from source here — not copied — and every verdict is put
- * through it. A rendered financial sentence may never contain a negative
- * amount: "the plan is −$48/wk short of it and something has to give" is what
- * the signed field published. */
+ * section 2 asserted the negative comparison and never rendered it. The classic page's clause map and the
+ * sentences rendered through it are deleted with that page (C1 S7, docs/C1_TEST_DISPOSITIONS.md); what stays is
+ * the engine's verdict on each side of the boundary and the proof that the signed field the sentence once
+ * printed would have rendered as a negative amount. */
 {
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
   const appSrc = read('public/app.js');
-  const grab = (src, re, what) => {
-    const m = re.exec(src);
-    ok(!!m, `${what} is readable from its source`);
-    return m ? m[0] : '';
-  };
-  const moneySrc = grab(appSrc, /^const money = .*$/m, 'money()');
-  const MAP_SRC = grab(planSrc, /^const ROOM_VERSUS_HOUSEHOLD = \{[\s\S]*?^\};$/m,
-    'the room-versus-budget clause map');
-  const ROOM = vm.runInNewContext(`${moneySrc}\n${MAP_SRC}\nROOM_VERSUS_HOUSEHOLD;`);
-
-  const engineVerdicts = ['short', 'meets', 'exceeds'];
-  ok(Object.keys(ROOM).sort().join(',') === engineVerdicts.slice().sort().join(','),
-    'the page words exactly the three verdicts the engine can emit',
-    Object.keys(ROOM).join(','));
+  const m = /^const money = .*$/m.exec(appSrc);
+  ok(!!m, 'money() is readable from its source');
+  const money = vm.runInNewContext(`${m ? m[0] : ''}\nmoney`);
 
   // One fixture per verdict, each built through the real engine.
   //   $600/wk → room $140.04 vs budget $91.99  → exceeds
@@ -494,27 +475,9 @@ console.log('\n=== 9b. the room-versus-budget sentence, rendered on all three si
     const c = budgetAt(k.weekly).cap;
     const r = c.roomVersusHousehold;
     ok(r.verdict === k.what, `a $${k.weekly.toFixed(2)}/wk cap is "${k.what}"`, r.verdict);
-    const sentence = `own budget for those comes to ${vm.runInNewContext(`${moneySrc}\nmoney`)(c.householdDiscretionaryWeekly)}/wk, `
-      + ROOM[r.verdict](r);
-    ok(!/−\$/.test(sentence),
-      `and its rendered sentence carries no negative amount — ${k.what}`, sentence);
-    ok(!/undefined|NaN/.test(sentence), `nor undefined or NaN — ${k.what}`);
-    if (k.what === 'short') {
-      ok(/so the plan is \$\d[\d,]*\/wk short of it and something has to give\.$/.test(sentence),
-        'the short sentence is the wording the household reads today', sentence);
-    }
-    if (k.what === 'exceeds') {
-      ok(/and the plan leaves \$48\/wk more than that\.$/.test(sentence),
-        'and the exceeds sentence says what is actually true', sentence);
-    }
-    if (k.what === 'meets') {
-      ok(/which is what the plan leaves\.$/.test(sentence),
-        'and the meets sentence claims neither', sentence);
-    }
   }
 
   // The old shape, rendered, to show exactly what was being published.
-  const money = vm.runInNewContext(`${moneySrc}\nmoney`);
   const c600 = budgetAt(600).cap;
   const signed = c600.householdDiscretionaryWeekly - c600.discretionaryRoomWeekly;
   ok(signed < 0 && /^−\$/.test(money(signed)),
@@ -522,72 +485,8 @@ console.log('\n=== 9b. the room-versus-budget sentence, rendered on all three si
     `so the plan is ${money(signed)}/wk short of it and something has to give.`);
 }
 
-console.log('\n=== 10. the real page, booted, on both sides of the sentence ===');
-/* Everything above proves the engine and renders through its clause map. This
- * runs the page — `public/app.js`, `public/forecast.js`, `public/plan.js` in
- * the order `index.html` loads them, against a stub DOM, through `App.boot()`
- * on the real `data.json` — and reads back what the household is shown. It is
- * booted TWICE: once at the recommendation, and once with a $1,800/week
- * override, the setting the blocking review found publishing a negative
- * shortfall. The page no longer restores knobs from storage (finish-line audit
- * finding 9: their controls are hidden), so an override is applied to the
- * page's own `state` once boot has rendered and re-rendered through
- * App.rerender(): the same inputs, end to end through the real page. */
-function bootPage(storedKnobs, payload, periodsOverride) {
-  const body = payload || data;
-  const per = periodsOverride || periods;
-  const els = new Map();
-  const makeEl = id => {
-    const el = {
-      id, textContent: '', value: '', placeholder: '', checked: false, hidden: false,
-      className: '', style: {}, children: [], listeners: {}, attributes: {},
-      addEventListener(k, fn) { (this.listeners[k] = this.listeners[k] || []).push(fn); },
-      setAttribute(k, v) { this.attributes[k] = v; },
-      removeAttribute(k) { delete this.attributes[k]; },
-      appendChild(c) { this.children.push(c); c.parentElement = this; return c; },
-      append(...children) { for (const child of children) this.appendChild(child); },
-      remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter(child => child !== this); this.parentElement = null; } },
-      insertAdjacentHTML(_, h) { this.innerHTML = String(h); },
-      querySelectorAll: () => [],
-    };
-    let html = '';
-    Object.defineProperty(el, 'innerHTML',
-      { get: () => html, set(v) { html = String(v); el.children = []; el.textContent = ''; el.htmlWrites = (el.htmlWrites || 0) + 1; } });
-    return el;
-  };
-  const get = id => { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); };
-  const sandbox = {
-    document: {
-      getElementById: get,
-      createElement: () => makeEl('created'),
-      createElementNS: () => makeEl('svg'),
-      querySelector: () => null, querySelectorAll: () => [],
-      documentElement: makeEl('html'), body: { scrollHeight: 0 },
-    },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    addEventListener() {}, matchMedia: () => ({ addEventListener() {} }),
-    getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    requestAnimationFrame() {}, innerWidth: 1200, innerHeight: 800, scrollY: 0, console,
-    fetch: url => Promise.resolve({ status: 200, ok: true,
-      json: () => (String(url).includes('periods') ? per
-        : String(url).includes('balance-history') ? null : body) }),
-  };
-  sandbox.window = sandbox; sandbox.globalThis = sandbox;
-  Object.assign(sandbox, { AbortController, setTimeout, clearTimeout });
-  vm.createContext(sandbox);
-  for (const file of ['public/app.js', 'public/display-name.js', ...CORE_ENGINE_PATHS, 'public/budget-surface.js', 'public/plan.js', 'public/stack-boot.js']) {
-    vm.runInContext(read(file), sandbox, { filename: file });
-  }
-  // Queued before any caller's timer, so it runs first, after boot's
-  // microtasks have drained.
-  if (storedKnobs) setTimeout(() => {
-    sandbox.__knobs = JSON.stringify(storedKnobs);
-    vm.runInContext('Object.assign(state, JSON.parse(__knobs)); App.rerender();', sandbox);
-  }, 0);
-  return { get, run: script => vm.runInContext(script, sandbox) };
-}
 // Exact synthetic ledger corpus, independent of any withdrawal consumer.
-function reversalRendererFixture(withReversal) {
+function reversalFixture(withReversal) {
   const C = require('../scripts/planned-obligation-settlement-contract');
   const d = require('./fixtures/savings-daily-consumer-data')();
   d.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'commitment', id: 'near' }];
@@ -610,109 +509,11 @@ function reversalRendererFixture(withReversal) {
   d.settlementEvidence = C.effectiveEvidence(JSON.parse(body));
   return d;
 }
-const flat = s => s.replace(/\s+/g, ' ').trim();
-const settle = () => new Promise(r => setTimeout(r, 0));
 
-(async () => {
-  /* --- at the recommendation: the page follows the engine, not copied cents --- */
-  const plan = data.plan;
-  const asOf = data.meta.asOf;
-  const advice = F.recommend(plan, asOf, {
-    scenario: 'expected', incomeOverrides: {}, disabled: [], extraDebtMonthly: 0,
-    targetBuffer: plan.defaults.targetBuffer,
-    debts: data.debts,
-    extraDebtTarget: plan.nextDollar && plan.nextDollar.target,
-    fundingSources: plan.funding && plan.funding.options,
-  });
-  const liveBudget = F.budgetBreakdown(plan, periods, {
-    asOf,
-    paypalPerMonth: data.paypal && data.paypal.perMonth,
-    weeklyCap: advice.weekly, recommendedWeekly: advice.weekly,
-  });
-  const cap = liveBudget.cap;
-  const dol = n => '$' + Math.round(Math.abs(n)).toLocaleString('en-CA');
-  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  const def = bootPage(null);
-  await settle();
-  const capSplit = flat(def.get('cap-split').innerHTML);
-  const budgetOut = flat(def.get('budget-out').innerHTML);
-  const tiles = flat(def.get('hero-tiles').innerHTML);
-  const catsNote = def.get('budget-cats-note').textContent;
-
-  ok(new RegExp(esc(dol(cap.essentialWeekly))).test(capSplit),
-    'the booted page shows the engine\'s weekly essential need');
-  ok(new RegExp(esc(dol(cap.discretionaryRoomWeekly))).test(capSplit),
-    'and the engine\'s weekly discretionary room');
-  ok(new RegExp(`Groceries ${esc(dol(cap.groceriesPlannedWeekly))}, fuel ${esc(dol(cap.fuelPlannedWeekly))}`).test(capSplit),
-    'with groceries and fuel split per week');
-  ok(new RegExp(`≈ ${esc(dol(cap.monthly))} a month`).test(capSplit),
-    'and the cap said in months');
-  const roomNote = h => (/own budget for those comes to [^<]*/.exec(h) || ['(not found)'])[0];
-  // The sentence is rendered only when the engine reports discretionary room;
-  // otherwise the page says "Nothing.". A missing sentence must fail, not pass
-  // as the '(not found)' fallback string.
-  const sentence = /own budget for those comes to [^<]*/.exec(capSplit);
-  ok(cap.hasDiscretionaryRoom
-    ? !!sentence && /\$\d/.test(sentence[0]) && !/undefined|NaN/.test(sentence[0])
-    : !sentence && /Nothing\./.test(capSplit),
-    'and the household-budget sentence matches the engine: present and finite with room, "Nothing." without',
-    `hasDiscretionaryRoom=${cap.hasDiscretionaryRoom}; ${sentence ? 'sentence present' : 'sentence absent'}`);
-  ok(new RegExp(`${esc(dol(cap.monthly))} / month`).test(budgetOut),
-    'the ledger says the same monthly cap');
-  ok(cap.hasDiscretionaryRoom
-    ? new RegExp(`${esc(dol(cap.discretionaryRoomWeekly))} / week`).test(budgetOut)
-    : /nothing left|\$0/.test(budgetOut),
-    'and reports discretionary room the same way the engine does');
-  ok(cap.householdDiscretionaryWeekly == null
-    || !cap.hasDiscretionaryRoom
-    || new RegExp(`${esc(dol(cap.householdDiscretionaryWeekly))}/week`).test(budgetOut + capSplit)
-    || /own budget/.test(budgetOut + capSplit),
-    'against the household\'s own discretionary budget');
-  ok(new RegExp(`${esc(dol(cap.essentialWeekly))}/wk`).test(tiles)
-    && new RegExp(`${esc(dol(cap.foodFuelPlannedWeekly))}/wk of it food and fuel`).test(tiles),
-    'the tiles carry the weekly need and its food-and-fuel share');
-  ok(new RegExp(`${esc(dol(cap.inCapMonthly))}/month against a cap of ${esc(dol(cap.monthly))}/month`).test(catsNote),
-    'and the category note reconciles against the monthly cap');
-  ok(new RegExp(`essential rows, which are ${esc(dol(cap.essentialMonthly))}/month`).test(catsNote),
-    'and names the in-cap essential remainder, not coverage including reserved');
-
-  /* --- at a $1,800/week override: the state the review found --- */
-  const overCap = F.budgetBreakdown(plan, periods, {
-    asOf,
-    paypalPerMonth: data.paypal && data.paypal.perMonth,
-    weeklyCap: 1800, recommendedWeekly: advice.weekly,
-  }).cap;
-  const over = bootPage({ weeklyVariable: 1800 });
-  await settle();
-  const overSplit = flat(over.get('cap-split').innerHTML);
-
-  const overSentence = /own budget for those comes to [^<]*/.exec(overSplit);
-  ok(overCap.hasDiscretionaryRoom === true && !!overSentence
-      && /\$\d/.test(overSentence[0]) && !/undefined|NaN/.test(overSentence[0]),
-    'at the override the engine reports room and the household-budget sentence is present and finite',
-    overSentence ? 'sentence present' : 'sentence absent');
-  ok(new RegExp(esc(dol(overCap.discretionaryRoomWeekly))).test(overSplit),
-    'at a stored $1,800/wk override the page shows the engine\'s room', roomNote(overSplit));
-  ok(overCap.roomVersusHousehold && overCap.roomVersusHousehold.verdict === 'exceeds'
-    ? /leaves/.test(overSplit) && !/short of it and something has to give/.test(overSplit)
-    : true,
-    'and the household-budget sentence matches the engine verdict',
-    roomNote(overSplit));
-  ok(!/short of it and something has to give/.test(overSplit) || overCap.roomVersusHousehold.verdict !== 'exceeds',
-    'not that it is short of it when the override exceeds the household budget');
-  ok(!/−\$/.test(overSplit),
-    'and no negative dollar amount reaches the household', roomNote(overSplit));
-
-  for (const [name, html] of [['cap-split', capSplit], ['budget-out', budgetOut],
-    ['hero-tiles', tiles], ['budget-cats-note', catsNote], ['cap-split @1800', overSplit]]) {
-    ok(!/undefined|NaN|\[object/.test(html),
-      `${name} contains no undefined, NaN or [object Object]`);
-  }
-
-  console.log('\n=== 11. unfunded sentinel is not a household cap on the Plan page ===');
-  /* Same page harness as section 10, on synthetic fixtures so live cents
-   * cannot become the specification (L-006). Independent gap = buffer − cash. */
+console.log('\n=== 11. unfunded sentinel is not a household cap ===');
+/* Synthetic fixtures so live cents cannot become the specification (L-006). Independent gap = buffer − cash.
+ * The classic page booted on these fixtures is deleted (C1 S7); the Forecast answers it rendered stay. */
+{
   const envelope = plan => ({
     meta: { asOf: '2026-08-16' },
     debts: [], revolvingExtra: [], paypal: null, helocHistory: [],
@@ -731,27 +532,6 @@ const settle = () => new Promise(r => setTimeout(r, 0));
     fundingSources: payload.plan.funding && payload.plan.funding.options,
     debts: [], extraFacilities: [], extraDebtTarget: null,
   }, extra || {}));
-  const capSurfaces = page => ({
-    tiles: flat(page.get('hero-tiles').innerHTML),
-    headline: flat(page.get('cap-headline').innerHTML),
-    split: flat(page.get('cap-split').innerHTML),
-    basis: flat(page.get('cap-basis').innerHTML),
-    budgetOut: flat(page.get('budget-out').innerHTML),
-    budgetBasis: String(page.get('budget-basis').textContent || ''),
-    payday: flat(page.get('payday-answer-body').innerHTML),
-  });
-  const capTile = html => {
-    const m = /Weekly household cap<\/div> <div class="val">([^<]*)<\/div> <div class="note">(.*?)<\/div>/.exec(html);
-    return m ? { val: m[1].trim(), note: m[2].trim() } : { val: '', note: '' };
-  };
-  const capAmt = html => {
-    const m = /cap-amt">([^<]*)/.exec(html);
-    return m ? m[1].trim() : '';
-  };
-  const splitTotal = html => {
-    const m = /cap-part-lab">Total<\/div> <div class="cap-part-amt">([\s\S]*?)<\/div>/.exec(html);
-    return m ? m[1].replace(/<[^>]+>/g, '').trim() : '';
-  };
 
   const UNFUNDED_BUFFER = 400;
   const UNFUNDED_CASH = 150;
@@ -779,63 +559,6 @@ const settle = () => new Promise(r => setTimeout(r, 0));
     'engine shortfall equals independent buffer minus cash',
     `${independentGap} vs ${unfundedAdvice.funding.shortfall}`);
 
-  const unfundedPage = bootPage(null, unfundedPayload, FIXTURE_PERIODS);
-  await settle();
-  const retainedHeadline = { html: unfundedPage.get('cap-headline').innerHTML, writes: unfundedPage.get('cap-headline').htmlWrites };
-  let hiddenError = null;
-  try {
-    unfundedPage.run(`document.getElementById('road-ahead').hidden = true; App.rerender();`);
-  } catch (error) { hiddenError = error; }
-  ok(!hiddenError, 'hidden diagnostics unfunded sentinel completes renderer', hiddenError?.message || '');
-  ok(unfundedPage.get('cap-headline').htmlWrites === retainedHeadline.writes
-    && unfundedPage.get('cap-headline').innerHTML === retainedHeadline.html,
-  'hidden unfunded headline is untouched until diagnostics are requested');
-  unfundedPage.run(`document.getElementById('road-ahead').hidden = false; App.rerender();`);
-  const u = capSurfaces(unfundedPage);
-  const uTile = capTile(u.tiles);
-  ok(uTile.val === 'unavailable',
-    'hero Weekly household cap is unavailable, not $0/wk', uTile.val);
-  ok(!/\$0\/wk/.test(uTile.val),
-    'hero cap value does not claim $0/wk');
-  ok(/no feasible weekly cap/i.test(uTile.note) && /protected shortfall is solved/.test(uTile.note),
-    'hero note says the funding shortfall must be solved first');
-  ok(!/forecast supports/.test(uTile.note),
-    'and does not claim Forecast supports a cap');
-  ok(capAmt(u.headline) === 'unavailable' && !/\$0/.test(capAmt(u.headline)),
-    'large cap headline is unavailable, not $0', capAmt(u.headline));
-  ok(splitTotal(u.split) === 'unavailable' && !/\$0\/wk/.test(splitTotal(u.split)),
-    'cap-split Total is unavailable, not $0/wk', splitTotal(u.split));
-  ok(!/largest weekly spend/.test(u.basis) && /protected funding shortfall is solved/.test(u.basis),
-    'cap-basis does not call zero the largest safe weekly spend');
-  ok(/unavailable/.test(u.budgetOut) && !/<b>\$0 \/ week<\/b>/.test(u.budgetOut),
-    'budget ledger does not publish $0 / week as the household cap');
-  ok(!/largest weekly spend/.test(u.budgetBasis) && /protected funding shortfall is solved/.test(u.budgetBasis),
-    'budget-basis does not call zero the largest safe weekly spend');
-  ok(/no feasible weekly cap/i.test(u.payday) && !/\$0\/week/.test(u.payday),
-    'payday Safe to spend still refuses the sentinel');
-  ok(u.tiles.includes(String(independentGap)) || u.headline.includes('250.00') || /\$250/.test(u.tiles + u.headline),
-    'the independent $250 shortfall remains visible on the cap surfaces');
-
-  const overridePage = bootPage({
-    scenario: 'expected', targetBuffer: UNFUNDED_BUFFER,
-    extraDebtMonthly: 0, weeklyVariable: 75, incomeOverrides: {}, disabled: [],
-  }, unfundedPayload, FIXTURE_PERIODS);
-  await settle();
-  const ovr = capSurfaces(overridePage);
-  const oTile = capTile(ovr.tiles);
-  ok(oTile.val === 'unavailable',
-    'with a typed override the hero cap is still unavailable', oTile.val);
-  ok(/your setting is \$75\/wk/.test(oTile.note),
-    'the override is visible as the user setting', oTile.note.slice(0, 160));
-  ok(/not a supported weekly cap/.test(oTile.note) && !/forecast supports/.test(oTile.note),
-    'and is not presented as Forecast-supported or safe');
-  ok(capAmt(ovr.headline) === 'unavailable' && !/\$75/.test(capAmt(ovr.headline)),
-    'the override is not the large cap headline');
-  ok(/protected funding shortfall is solved/.test(oTile.note + ovr.headline + ovr.basis),
-    'the unresolved gap remains the controlling message');
-  ok(!/Master-plan cap/.test(ovr.payday) && /no feasible weekly cap/i.test(ovr.payday),
-    'payday still refuses to treat the override as a cap');
-
   const fatPayload = envelope({
     windowDays: 21,
     defaults: { targetBuffer: 200 },
@@ -855,19 +578,6 @@ const settle = () => new Promise(r => setTimeout(r, 0));
     && !(fatAdvice.funding && fatAdvice.funding.feasible === false),
     'surplus after bill and buffer independently implies a positive feasible cap',
     `leftover ${leftover} weekly $${fatAdvice.weekly}`);
-  const fatPage = bootPage(null, fatPayload, FIXTURE_PERIODS);
-  await settle();
-  const f = capSurfaces(fatPage);
-  const fTile = capTile(f.tiles);
-  const fatLabel = '$' + Math.round(Math.abs(fatAdvice.weekly)).toLocaleString('en-CA') + '/wk';
-  ok(fTile.val === fatLabel,
-    'a feasible positive cap still renders as dollar/wk on the hero tile', fTile.val);
-  ok(capAmt(f.headline) === '$' + Math.round(Math.abs(fatAdvice.weekly)).toLocaleString('en-CA'),
-    'and as the large cap headline', capAmt(f.headline));
-  ok(!/unavailable/.test(fTile.val + capAmt(f.headline) + splitTotal(f.split)),
-    'and does not borrow the unfunded unavailable wording');
-  ok(/largest weekly spend/.test(f.basis),
-    'feasible-cap basis copy is unchanged');
 
   const tightPayload = envelope({
     windowDays: 14,
@@ -880,65 +590,18 @@ const settle = () => new Promise(r => setTimeout(r, 0));
     && !(tightAdvice.funding && tightAdvice.funding.feasible === false),
     'cash equal to the buffer with no outflows is a feasible $0 cap',
     `${tightAdvice.mode} weekly=${tightAdvice.weekly}`);
-  const tightPage = bootPage(null, tightPayload, FIXTURE_PERIODS);
-  await settle();
-  const t = capSurfaces(tightPage);
-  const tTile = capTile(t.tiles);
-  ok(tTile.val === '$0/wk',
-    'a genuine feasible-zero cap still renders as $0/wk', tTile.val);
-  ok(capAmt(t.headline) === '$0',
-    'and the large headline is $0');
-  ok(splitTotal(t.split).indexOf('$0') !== -1,
-    'and the cap-split Total is $0/wk', splitTotal(t.split));
-  ok(!/no feasible weekly cap/i.test(tTile.note + t.headline + t.basis + t.payday),
-    'and is not described as an unfunded gap');
+}
 
-  console.log('=== reversal uncertainty: real renderer, stale clearing and override fence ===');
-  for (const override of [null, 1800]) {
-    const ready = reversalRendererFixture(false), unknown = reversalRendererFixture(true);
-    const advice = F.recommend(unknown.plan, unknown.meta.asOf, { ...unknown.plan.defaults, ...unknown.liveOverlay,
-      debts: unknown.debts, weeklyVariable: override, settlementEvidence: unknown.settlementEvidence });
-    ok(advice.weekly === null && /remaining cost is uncertain/.test(advice.operatingPlanNote),
-      'exact25/reversal10/sibling20 fixture publishes unknown weekly permission with its reason');
-    ok(F.budgetBreakdown(unknown.plan, periods, { weeklyCap: advice.weekly }).cap === null,
-      'unchanged budgetBreakdown publishes null cap rather than invented zero');
-    const page = bootPage(override == null ? null : { weeklyVariable: override }, ready);
-    await settle();
-    const ids = ['cap-headline', 'cap-split', 'cap-basis', 'budget-out', 'budget-basis', 'budget-cats-note', 'hero-tiles'];
-    const before = ids.map(id => ({ html: page.get(id).innerHTML, text: page.get(id).textContent }));
-    const diagnosticIds = ['hero-tiles', 'cap-headline', 'phases', 'risk-list'];
-    const diagnosticBefore = diagnosticIds.map(id => ({ html: page.get(id).innerHTML, text: page.get(id).textContent, writes: page.get(id).htmlWrites }));
-    const categories = page.get('budget-cats').innerHTML;
-    page.run("document.getElementById('road-ahead').hidden = true");
-    ready.settlementEvidence = unknown.settlementEvidence;
-    let error = null; try { page.run('App.rerender()'); } catch (e) { error = e; }
-    ok(!error, 'ready to unknown rerender does not throw', error ? error.message : '');
-    ok(diagnosticIds.every((id, i) => page.get(id).innerHTML === diagnosticBefore[i].html
-      && page.get(id).textContent === diagnosticBefore[i].text && page.get(id).htmlWrites === diagnosticBefore[i].writes),
-    'unknown rerender leaves every explicitly hidden diagnostic mount untouched');
-    for (const id of ids.filter(id => !diagnosticIds.includes(id))) {
-      ok((page.get(id).innerHTML + page.get(id).textContent).includes(advice.operatingPlanNote),
-        id + ' refreshes active cap state while diagnostics are hidden');
-    }
-    page.run("document.getElementById('road-ahead').hidden = false; App.rerender()");
-    const view = page.run('weeklyCapView({weekly:null, operatingPlanNote:"published uncertainty"}, state.weeklyVariable)');
-    ok(view.hasFeasibleCap === false && view.weekly === null && view.reason === 'published uncertainty',
-      'published unknown wins even with an explicit weekly override');
-    for (const id of ids) {
-      const output = page.get(id).innerHTML + page.get(id).textContent;
-      ok(output.includes(advice.operatingPlanNote), id + ' replaces stale permission with the published reason');
-      ok(!/protected funding shortfall|\$0\/wk|\$0\s*\/\s*week/.test(output), id + ' invents neither zero nor shortfall');
-    }
-    const essentialTile = /Essential variable need<\/div>\s*<div class="val">([^<]*)<\/div>\s*<div class="note">([\s\S]*?)<\/div>/.exec(page.get('hero-tiles').innerHTML);
-    ok(ready.plan.budget.categories[0].plannedWeekly === 40, 'independently invented groceries stay positive');
-    ok(essentialTile?.[1] === 'unavailable' && essentialTile[2].includes(advice.operatingPlanNote),
-      'absent cap withholds essential and food/fuel hero publication rather than inventing zero');
-    ok(page.get('budget-cats').innerHTML === categories, 'independently known category/history facts survive');
-    ready.settlementEvidence = reversalRendererFixture(false).settlementEvidence;
-    page.run('App.rerender()');
-    ok(ids.every((id, i) => page.get(id).innerHTML === before[i].html && page.get(id).textContent === before[i].text),
-      'unknown to ready restores the unchanged ready control');
-  }
-  console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
-  process.exit(failures === 0 ? 0 : 1);
-})();
+console.log('\n=== reversal uncertainty: stale clearing and override fence ===');
+for (const override of [null, 1800]) {
+  const unknown = reversalFixture(true);
+  const advice = F.recommend(unknown.plan, unknown.meta.asOf, { ...unknown.plan.defaults, ...unknown.liveOverlay,
+    debts: unknown.debts, weeklyVariable: override, settlementEvidence: unknown.settlementEvidence });
+  ok(advice.weekly === null && /remaining cost is uncertain/.test(advice.operatingPlanNote),
+    'exact25/reversal10/sibling20 fixture publishes unknown weekly permission with its reason');
+  ok(F.budgetBreakdown(unknown.plan, periods, { weeklyCap: advice.weekly }).cap === null,
+    'unchanged budgetBreakdown publishes null cap rather than invented zero');
+}
+
+console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
+process.exit(failures === 0 ? 0 : 1);

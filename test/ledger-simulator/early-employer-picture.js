@@ -45,23 +45,17 @@ async function render(data) {
   const advice = page.context().recommendation;
   const active = advice.payPeriodViews.find(view => view.role === 'active');
   assert.ok(active);
-  const classic = vm.runInContext(`budgetSurfaceHtml({
-    plan: StackBlocks.context().data.plan,
-    debts: StackBlocks.context().data.debts,
-    asOf: StackBlocks.context().data.meta.asOf,
-    advice: StackBlocks.context().recommendation,
-    liveOverlay: StackBlocks.context().data.liveOverlay,
-    refreshTrust: StackBlocks.context().data.refreshTrust,
-  })`, page.sandbox);
-  return { active, advice, classic, waterfall: page.blockHtml('waterfall') };
+  return { active, advice, waterfall: page.blockHtml('waterfall'), cards: page.blockHtml('cards') };
 }
 
 const displayedAmounts = html => (html.match(/\$[\d,]+(?:\.\d{2})?/g) || []).sort();
 
-function classicTrust(html) {
+// The trust the Stack page's own inputs carry for the money terms: Forecast's published tags, no markup involved.
+function publishedTrust(active) {
   return {
-    keepForLater: html.match(/data-budget-cash-keep>.*?data-budget-cash-trust="([^"]+)"/)?.[1],
-    householdBudgetHold: html.match(/data-bad-term="householdBudgetHold" data-bad-term-trust="([^"]+)"/)?.[1],
+    income: active.stackSummary.income.total.trust,
+    householdBudgetHold: active.budgetHoldTrust,
+    surplus: active.stackSummary.surplus.trust,
   };
 }
 
@@ -93,6 +87,14 @@ async function proveDatedSavingsStillVisible() {
     return calendarWaterfallHtml(period, data.liveOverlay, null, data.plan, true,
       { inventory: recommendation.savingsInventory, asOf: data.meta.asOf });
   })()`, page.sandbox);
+  // Forecast's own publication, as the Stack page receives it: two dated account reports of 300.01 and 200.02
+  // (500.03 together), each dated, with the two backed allocations of 169.37 and 45.67 (215.04 together).
+  // (Read through JSON: the page's sandbox arrays are another realm's.)
+  const pools = JSON.parse(JSON.stringify(page.context().recommendation.savingsInventory.pools));
+  assert.deepEqual(pools.map(pool => [pool.observedCash, pool.observedAsOf, pool.status]),
+    [[300.01, data.meta.asOf, 'backed'], [200.02, data.meta.asOf, 'backed']]);
+  assert.deepEqual(pools.map(pool => pool.allocations.map(row => row.backed)), [[169.37], [45.67]]);
+  // The saved-close drawing the Stack page ships (public/stack-saved-close.js) still shows both totals.
   // Two dated account reports total 500.03; the two backed allocations total 215.04.
   assert.match(html.split('data-operating-question="savings"')[1].split('</summary>')[0], /500\.03/);
   assert.match(html, /data-budget-savings-total-saved>[^\n]*215\.04/);
@@ -164,8 +166,8 @@ async function proveEarlyEmployerPicture() {
     const shown = await render(prior);
     assert.equal(shown.active.stackSummary.income.total.amount, 2600);
     assert.equal(shown.active.stackSummary.income.total.trust, 'calculated');
-    const clearTrust = { keepForLater: 'calculated', householdBudgetHold: 'calculated' };
-    assert.deepEqual(classicTrust(shown.classic), clearTrust);
+    const clearTrust = { income: 'calculated', householdBudgetHold: null, surplus: 'estimated' };
+    assert.deepEqual(publishedTrust(shown.active), clearTrust);
 
     mock.mode('failure');
     const failed = await seeded.serve(canonical, env, { forceRefresh: true });
@@ -174,8 +176,8 @@ async function proveEarlyEmployerPicture() {
     assert.deepEqual(failed.plan, prior.plan);
     const failedView = await render(failed);
     assert.equal(failedView.active.stackSummary.income.total.trust, 'calculated');
-    assert.deepEqual(classicTrust(failedView.classic), clearTrust);
-    assert.deepEqual(displayedAmounts(failedView.classic), displayedAmounts(shown.classic));
+    assert.deepEqual(publishedTrust(failedView.active), clearTrust);
+    assert.deepEqual(displayedAmounts(failedView.waterfall), displayedAmounts(shown.waterfall));
     mock.mode('ok');
 
     mock.payload(providerPayload(true));
@@ -187,6 +189,7 @@ async function proveEarlyEmployerPicture() {
     const coldView = await render(cold);
     assert.equal(coldView.active.stackSummary.income.total.amount, null);
     assert.equal(coldView.active.stackSummary.income.total.trust, 'unavailable');
+    assert.match(coldView.waterfall, /Surplus after deductions.*wf-dash/s);
     assert.deepEqual(structuredClone(coldView.active.stackSummary.income.earlyDeposit), {
       status: 'to-confirm',
       planned: [{ date: '2026-08-28', amount: 2600, trust: 'estimated' }],
@@ -197,7 +200,6 @@ async function proveEarlyEmployerPicture() {
     assert.doesNotMatch(coldView.waterfall, /\$733(?:\.11)?\b/);
     assert.ok(coldView.advice.payPeriodViews.filter(view => view !== coldView.active)
       .every(view => !view.stackSummary.income.earlyDeposit));
-    assert.match(coldView.classic, /data-budget-surface="unavailable"/);
 
     let replayed;
     for (const options of [{ forceRefresh: true }, { preferObservation: true }]) {
@@ -213,17 +215,15 @@ async function proveEarlyEmployerPicture() {
       assert.equal(view.active.stackSummary.income.total.amount, 2600);
       assert.equal(view.active.stackSummary.surplus.amount, shown.active.stackSummary.surplus.amount);
       assert.equal(view.active.stackSummary.income.total.trust, 'estimated', '#1713 retained income is at most estimated');
-      assert.deepEqual(classicTrust(view.classic), { keepForLater: 'estimated', householdBudgetHold: 'estimated' },
-        '#1713 retained Classic amounts are at most estimated');
-      assert.doesNotMatch(view.classic + view.waterfall, /\bdata-(?:[\w-]+-)?trust="(?:calculated|verified|confirmed)"/);
+      assert.deepEqual(publishedTrust(view.active), { ...clearTrust, income: 'estimated' },
+        '#1713 retained income is at most estimated; the other published tags do not rise');
+      assert.doesNotMatch(view.waterfall, /\bdata-(?:[\w-]+-)?trust="(?:calculated|verified|confirmed)"/);
       assert.equal(held.refreshTrust.exactFiguresAvailable, false);
       assert.equal(JSON.stringify(view.advice.simOptions), JSON.stringify(shown.advice.simOptions));
       assert.equal(JSON.stringify(view.advice.planOptions), JSON.stringify(shown.advice.planOptions));
-      assert.match(view.classic, /data-budget-surface="pay-period"/);
       assert.match(view.waterfall, /\$2,600/);
-      assert.deepEqual(displayedAmounts(view.classic), displayedAmounts(shown.classic));
       assert.deepEqual(displayedAmounts(view.waterfall), displayedAmounts(shown.waterfall));
-      assert.doesNotMatch(view.classic + view.waterfall, /Early deposit to confirm|733\.11|3,333\.11/);
+      assert.doesNotMatch(view.waterfall, /Early deposit to confirm|733\.11|3,333\.11/);
     }
 
     mock.payload(providerPayload(false, '17:57'));
@@ -231,7 +231,7 @@ async function proveEarlyEmployerPicture() {
     assert.equal(recovered.liveOverlay.retainedRefresh, undefined);
     const recoveredView = await render(recovered);
     assert.equal(recoveredView.active.stackSummary.income.total.trust, 'calculated');
-    assert.deepEqual(classicTrust(recoveredView.classic), clearTrust);
+    assert.deepEqual(publishedTrust(recoveredView.active), clearTrust);
     await proveDatedSavingsStillVisible();
 
     // Loading the packet adds modules to the refresh controller's runtime identity.

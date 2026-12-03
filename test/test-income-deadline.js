@@ -2,7 +2,6 @@
 // Focused proof for Forecast.incomeDeadline(). The correctness case is hand
 // computed; the real-plan check only proves this authority move preserves the
 // page's existing answer while deleting the page-level decision.
-const fs = require('fs');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
 
@@ -82,12 +81,9 @@ ok(moved.neededBy === (legacyFirstShort ? legacyFirstShort.date : null),
   `${moved.neededBy || 'none'} vs ${legacyFirstShort ? legacyFirstShort.date : 'none'}`);
 
 console.log('\n=== page is a renderer ===');
-const page = fs.readFileSync('public/plan.js', 'utf8');
 const { pageScriptsMatching } = require('./lib/page-scripts');
-// The positive assertion stays on plan.js and retires with it (C1 S7, Q4); the "never" assertions read every page script.
+// The "never" assertions read every page script, the Stack page included.
 const never = (...res) => pageScriptsMatching(...res);
-ok(/Forecast\.amandaHouseholdIncomeDeadline\(/.test(page),
-  'Plan reads the Amanda deadline from Forecast.amandaHouseholdIncomeDeadline');
 ok(never(/Forecast\.incomeDeadline\(plan,\s*asOf,\s*'amandaTransfer'/).length === 0,
   'no longer binds the deadline to the retired amandaTransfer stream (no page script, classic or Stack)', never(/Forecast\.incomeDeadline\(plan,\s*asOf,\s*'amandaTransfer'/).join(', ') || 'none');
 ok(never(/const\s+noTransfer\s*=\s*Forecast\.simulate/).length === 0,

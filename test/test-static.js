@@ -2,8 +2,9 @@
 /* Static sanity. `node test/test-static.js`
  *
  * Cheap checks that must pass before any numeric result is worth reading: the
- * JSON parses, every script compiles, every element the page writes to exists
- * in its HTML, and no secret or personal identifier has reached a tracked file.
+ * JSON parses, every script compiles, every element a page script looks up by id
+ * exists in its HTML or is created by a page script, and no secret or personal
+ * identifier has reached a tracked file.
  *
  * The element check earns its place: adding a figure to data.json does not put
  * it on the page, and six keys once sat unrendered — including the whole income
@@ -41,21 +42,23 @@ for (const f of ['server.js', 'test/test-forecast.js', 'test/test-budget.js', 't
 }
 
 console.log('\n=== the page has somewhere to put every figure ===');
-// Each page script writes to ids via $('...'). Every one must exist in its HTML.
-const pages = [
-  ['index.html', ['plan.js']],
-];
-for (const [html, jsFiles] of pages) {
-  const markup = read('public/' + html);
-  const ids = new Set([...markup.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
-  const missing = [];
-  for (const js of jsFiles) {
-    for (const m of read('public/' + js).matchAll(/\$\('([^']+)'\)/g)) {
-      if (!ids.has(m[1]) && !missing.includes(m[1])) missing.push(m[1]);
-    }
+// The Budget (Stack) page builds its own DOM, so index.html carries few ids. Every id a page script looks up with
+// getElementById('...') must be in index.html's markup or be created by a page script (an `.id = '...'` assignment or
+// an id="..." in its markup text). The $('...') lookups in app.js are optional hooks it null-checks, so they are not
+// held to the markup. A lookup of an id nothing makes would write a figure to nowhere.
+{
+  const markup = read('public/index.html');
+  const made = new Set([...markup.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const used = [];
+  for (const page of require('./lib/page-scripts').pageScripts()) {
+    for (const m of page.source.matchAll(/\.id\s*=\s*'([^']+)'/g)) made.add(m[1]);
+    for (const m of page.source.matchAll(/\bid="([\w-]+)"/g)) made.add(m[1]);
+    for (const m of page.source.matchAll(/getElementById\('([^']+)'\)/g)) used.push(m[1]);
   }
-  ok(missing.length === 0, `${html} has every element ${jsFiles.join(', ')} writes to`,
-    missing.length ? 'missing: ' + missing.join(', ') : `${ids.size} ids`);
+  const missing = [...new Set(used.filter(id => !made.has(id)))];
+  ok(used.length > 0, 'positive control: the page scripts look up at least one element by id', String(used.length));
+  ok(missing.length === 0, 'index.html or a page script makes every element the page scripts look up by id',
+    missing.length ? 'missing: ' + missing.join(', ') : `${new Set(used).size} ids`);
 }
 
 console.log('\n=== no secret or identifier has reached a tracked file ===');

@@ -241,8 +241,6 @@ console.log('\n=== next due / next payment out, same stream ===');
   ok(sameDay.length === 1 || !same(due.amount, out.amount),
     'when several payments share the day, nextDue is not the day total',
     `${sameDay.length} event(s)`);
-  ok(/Next cash-out total/.test(read('public/plan.js')),
-    'the Plan tile labels the day total as a cash-out total');
 }
 
 console.log('\n=== mutation: a hardcoded conflicting payment fails ===');

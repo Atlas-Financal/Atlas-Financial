@@ -13,12 +13,10 @@
  * water row that said Remaining $120.00, and paid + remaining != total.
  *
  * Runs the production observation path (scripts/live-plan via the
- * acceptance harness's dataOf) and Forecast.recommend, then the incumbent
- * plan.js printer for the period's bills block.
+ * acceptance harness's dataOf) and Forecast.recommend. The old Budget page's bills block
+ * markup for the period retired with that page.
  */
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const H = require('./acceptance/harness');
 const F = require('../public/forecast');
@@ -46,14 +44,6 @@ function closedPeriod(w) {
   assert.ok(p && p.lookback === true, 'Sep 25 - Oct 8 is the completed period');
   return p;
 }
-// The incumbent bills printer, lifted from plan.js with its formatter.
-const planSrc = fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8');
-const grab = re => { const m = planSrc.match(re); assert.ok(m, String(re)); return m[0]; };
-const appSrc = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
-const printer = vm.runInNewContext(`${appSrc.match(/^const money2 = .*$/m)[0]}
-${grab(/^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m)}
-({ calendarPeriodBillsHtml })`, { Forecast: F, Intl, periodBillLine: () => '' });
-const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 let checks = 0;
 const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks++; };
 
@@ -67,9 +57,6 @@ const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks++; };
   eq(p.unconfirmedBills, UNPAID, 'the unpaid bill is not confirmed paid');
   eq(p.remainingBills, 0, 'a completed period is not a second amount due');
   eq(Math.round((p.paidBills + p.unconfirmedBills) * 100), Math.round(p.totalBillsThisPeriod * 100), 'paid + not confirmed = total');
-  const printed = text(printer.calendarPeriodBillsHtml(p));
-  assert.match(printed, /Not confirmed paid \$120\.00/); checks++;
-  assert.doesNotMatch(printed, /Remaining bills to pay/, 'no $0 remaining beside an unpaid row'); checks++;
 }
 
 // Every bill paid: nothing remains.
@@ -100,8 +87,6 @@ for (const extra of [[], [{ id: 'water2', label: 'Invented second water', amount
   eq(p.unconfirmedBillsTrust, 'unavailable');
   eq(p.remainingBills, 0, 'the actionable remainder boundary is unchanged');
   eq(p.totalBillsThisPeriod, null, 'the completed total never sums an unknown amount as 0');
-  assert.match(text(printer.calendarPeriodBillsHtml(p)), /Total bills this period Unknown/); checks++;
-  assert.match(text(printer.calendarPeriodBillsHtml(p)), /Not confirmed paid Unknown/); checks++;
 }
 
 // Atlas #931 blocker 2: an estimated amount keeps its estimate qualification,
@@ -113,13 +98,11 @@ for (const mixed of [false, true]) {
   const p = closedPeriod(w);
   eq(p.unconfirmedBills, UNPAID + (mixed ? 40 : 0));
   eq(p.unconfirmedBillsTrust, 'estimated', 'an estimated contributing amount stays estimated');
-  assert.match(text(printer.calendarPeriodBillsHtml(p)), new RegExp('Not confirmed paid \\$' + (mixed ? '160' : '120') + '\\.00')); checks++;
 }
 // All-confirmed control: calculated, no estimate marker.
 {
   const p = closedPeriod(world());
   eq(p.unconfirmedBillsTrust, 'calculated');
-  assert.doesNotMatch(text(printer.calendarPeriodBillsHtml(p)), /estimated/); checks++;
 }
 
 // An unknown amount makes the remainder unknown, never a smaller known sum.
@@ -136,8 +119,5 @@ ${fnSrc('historicalUnconfirmedBills')}
   eq(lib.historicalUnconfirmedBills([{ status: 'planned', remaining: UNPAID }, { status: 'unknown', remaining: 5 }]), null);
   eq(lib.historicalUnconfirmedBills([{ status: 'planned', remaining: UNPAID }, { needsDate: true, status: 'planned', remaining: 9 }]), UNPAID,
     'an undated row keeps its own date-unknown handling');
-  const printed = text(printer.calendarPeriodBillsHtml({ lookback: true, bills: [{ id: 'x' }],
-    totalBillsThisPeriod: null, paidBills: PAID, remainingBills: 0, unconfirmedBills: null }));
-  assert.match(printed, /Not confirmed paid Unknown/); checks++;
 }
 console.log(`  PASS  completed periods publish bills not confirmed paid, never a $0 remainder (${checks} checks)`);

@@ -72,6 +72,6 @@ expectOwners(prohibitions.crossingDate, new Map([[ledger, first], [waterfall, se
 // A genuine match in two owners reports both in shipped order. A page script is outside this scan.
 const text = '// Invented Marker';
 const owners = ENGINE_PATHS.filter(file => file === ledger || file === waterfall);
-expectOwners(/Invented Marker/, new Map([[ledger, text], [waterfall, text], ['public/plan.js', text]]), owners);
+expectOwners(/Invented Marker/, new Map([[ledger, text], [waterfall, text], ['public/stack-shell.js', text]]), owners);
 
 console.log('PASS whole-engine source guards');

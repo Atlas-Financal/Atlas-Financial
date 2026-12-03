@@ -7,24 +7,13 @@
  "guardRule": "Muse 6550973450 (adopting Atlas 6550812891): forecast.js gets the selector-region pin (savingsFundingPublication and its validators) PLUS function-level pins over the execution-reached set elsewhere in the module; every other module gets function-level pins over the reached set. Per Atlas 6552087494 (Muse 6552134028): a module wrapper (top-level immediately-invoked function, named or anonymous, and a factory passed to it) is module scope, so protection does not depend on wrapper syntax; each reached module has a residual pin over everything outside its function definitions (wrapper glue, the export table, module-scope data, top-level statements), with whitespace normalised outside literals only; module-scope data that pinned code names is also pinned; whole-module pin where the module cannot be parsed, where none of its functions execute under the declared states, or where it registers callbacks the capture never invokes and its handlers are not modelled by the state matrix (STATE_MODELLED in test/lib/savings-consumer-contract.js); each page's script list and HTML bytes and the capture, collector, validator, poster and guard machinery are pinned.",
  "uncovered": "Unexecuted branches and helpers inside function-level modules (outside the selector region and the reached set) remain the declared unexecuted-path limit, covered by exact-head review only (Muse 6550491885, 6550973450); this is distinct from unresolved reachability, which takes the whole-module fallback (Atlas 6552087494 item 6).",
  "censusRoots": [
-  "public/plan.js:budgetSavingsGoalsHtml",
-  "public/plan.js:budgetDailySavingsHtml",
-  "public/savings-inventory.js:html",
-  "public/plan.js:calendarWaterfallHtml",
-  "public/plan.js:badTimelineHtml",
-  "public/plan.js:budgetUpcomingFundingHtml",
-  "public/plan.js:budgetUpcomingAnnualBill"
+  "public/stack-saved-close.js:budgetDailySavingsHtml",
+  "public/stack-saved-close.js:calendarWaterfallHtml"
  ],
  "census": {
-  "routes": [
-   "public/plan.js#budgetDailySavingsFor#1",
-   "public/plan.js#budgetMonthPlanSpendSchedule#1",
-   "public/plan.js#budgetSavingsTimelineFor#1",
-   "public/savings-inventory.js#html#1"
-  ],
+  "routes": [],
   "rawPacketRoutes": [
-   "public/plan.js#badTimelineHtml#1",
-   "public/plan.js#calendarWaterfallHtml#1"
+   "public/stack-saved-close.js#calendarWaterfallHtml#1"
   ]
  },
  "stateMatrix": {

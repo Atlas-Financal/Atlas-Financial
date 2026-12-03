@@ -1,5 +1,5 @@
 'use strict';
-// Raw invented v2 account evidence -> real observer -> Forecast -> active Budget.
+// Raw invented v2 account evidence -> real observer -> Forecast -> the saved-close drawing (public/stack-saved-close.js).
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const root = process.env.ATLAS_TEST_APP_ROOT || path.join(__dirname, '..');
 const O = require(path.join(root, 'scripts/provider-observe'));
@@ -45,11 +45,10 @@ const page = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, 
     documentElement: { dataset: {}, style: {} } },
   localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 page.window = page; page.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
+for (const name of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
   if (name === 'bill-detail') vm.runInContext('App.boot=()=>{};', page);
   vm.runInContext(fs.readFileSync(path.join(root, 'public/' + name + '.js'), 'utf8'), page);
 }
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', page);
 const known = new Set(['valid-v2', 'legacy-date', 'legacy-over-null', 'offset-date', 'calendar-date', 'v2-over-update', 'sender-unknown', 'pending-movement', 'household-midnight-current']);
 const reported = new Set([...known, 'stale-date', 'stale-both', 'prior-year', 'prior-household-day', 'blocked-prior-day', 'withdrawal-stale', 'negative-stale', 'zero-stale']);
 for (const mode of ['null-object-update', 'null-legacy-fetch', 'null-v2-sync', 'legacy-over-null',
@@ -65,9 +64,12 @@ for (const mode of ['null-object-update', 'null-legacy-fetch', 'null-v2-sync', '
   page.src = { plan: data.plan, debts: data.debts, asOf: data.meta.asOf, advice,
     liveOverlay: data.liveOverlay, weekly: 40, weeklyOverride: 40 };
   const inventory = advice.savingsInventory;
-  const daily = vm.runInContext('budgetDailySavingsFor(src)', page);
-  page.period = advice.payPeriodViews.find(row => row.timelineRole === 'current'); page.packet = daily;
-  const html = vm.runInContext('budgetSurfaceHtml(src)', page);
+  // The shared Forecast savings publication, called on Forecast directly (the previous page's wrapper only selected it).
+  const daily = F.savingsFundingPublication(advice.savingsFunding, { asOf: data.meta.asOf, advice, periodId: null });
+  page.period = advice.payPeriodViews.find(row => row.timelineRole === 'current'); page.plan = data.plan;
+  page.alloc = advice.paydayAllocation; page.overlay = data.liveOverlay;
+  page.savings = { inventory, daily, asOf: data.meta.asOf };
+  const html = vm.runInContext('calendarWaterfallHtml(period, overlay, alloc, plan, true, savings)', page);
   const summary = html.split('data-operating-question="savings"')[1].split('</summary>')[0];
   const stockAmount = mode === 'withdrawal-stale' ? 39.02 : mode === 'negative-stale' ? -3.12 : mode === 'zero-stale' ? 0 : 119;
   assert.match(summary, reported.has(mode) ? new RegExp(Math.abs(stockAmount).toFixed(2).replace('.', '\\.')) : /Unavailable/, mode + ': actual active composer stock headline'); checks++;
@@ -83,7 +85,6 @@ for (const mode of ['null-object-update', 'null-legacy-fetch', 'null-v2-sync', '
     eq(daily.period.proposal, null, mode + ': old stock cannot release a contribution');
     eq(inventory.pools.every(pool => pool.observedCash === null), mode !== 'stale-date' && mode !== 'withdrawal-stale' && mode !== 'negative-stale', 'current pool qualification stays separate');
   }
-  eq((html.match(/data-budget-surface="pay-period"/g) || []).length, 1, 'one active Budget renderer');
   eq(inventory.revision, null, 'date recovery never confirms a manual assignment');
   if (['sender-unknown', 'blocked-prior-day'].includes(mode)) {
     eq(advice.cardMinimumPayments.status, 'unavailable', 'unknown card cash/minimum stays unknown');
@@ -135,4 +136,4 @@ for (const mutate of [
   eq(receipt.readyForReconciliation, false, 'invalid or ambiguous reserve evidence keeps qualification withheld');
   eq(receipt.failClosedReasons, ['required-cash-balance-unproven'], 'the precise balance gap remains visible');
 }
-console.log('PASS v2 observer -> Forecast -> active Budget stock: ' + checks + ' independent checks; semantic/legacy dates, unknown cash, pending, stale/future/malformed and identity/currency holds');
+console.log('PASS v2 observer -> Forecast -> saved-close drawing stock: ' + checks + ' independent checks; semantic/legacy dates, unknown cash, pending, stale/future/malformed and identity/currency holds');

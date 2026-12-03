@@ -191,11 +191,11 @@ test(CROSS_FILE_SELECTOR, () => {
 const bases = new Map();
 const baseFor = async id => { if (!bases.has(id)) bases.set(id, await computeGuard(ROOT, [asInput(byId(id))])); return bases.get(id); };
 const cases = [
-  ['Budget savings rows helper', 'public/plan.js', 'function budgetDailySavingsRows(packet, inventory, roster = []) {\n  let rows;', 'function budgetDailySavingsRows(packet, inventory, roster = []) {\n  let rows = void 0;', /plan\.js#budgetDailySavingsRows#1: changed/],
-  ['Schedule gate', 'public/plan.js', 'function budgetMonthKnobOpts(', 'function zzUnused() { return 0; }\nfunction budgetMonthKnobOpts(', null],
-  ['new receiver', 'public/plan.js', 'function budgetDailySavingsRows(', 'function zzNewReceiver(x) { return x; }\nfunction budgetDailySavingsRows(', null],
+  ['Budget savings rows helper', 'public/stack-saved-close.js', 'function budgetDailySavingsRows(packet, inventory, roster = []) {\n  let rows;', 'function budgetDailySavingsRows(packet, inventory, roster = []) {\n  let rows = void 0;', /public\/stack-saved-close\.js: module/],
+  ['Schedule gate', 'public/stack-boot.js', 'function planSettlementOutcome(', 'function zzUnused() { return 0; }\nfunction planSettlementOutcome(', null],
+  ['new receiver', 'public/stack-boot.js', 'function planSettlementOutcome(', 'function zzNewReceiver(x) { return x; }\nfunction planSettlementOutcome(', null],
   ['selector region', 'public/forecast.js', 'function savingsFundingPublication(publication, context = {}) {', 'function savingsFundingPublication(publication, context = {}) {\n    void 0;', /selector region/],
-  ['page script list', 'public/index.html', '<script src="/aurora.js"></script>\n<script src="/budget-river.js"></script>', '<script src="/budget-river.js"></script>\n<script src="/aurora.js"></script>', /budget: page script list/],
+  ['page script list', 'public/index.html', '<script src="/stack-cards.js"></script>\n<script src="/stack-credit.js"></script>', '<script src="/stack-credit.js"></script>\n<script src="/stack-cards.js"></script>', /budget: page script list/],
   ['page HTML bytes', 'public/index.html', '<title>Household finances — payday plan</title>', '<title>Household finances  — payday plan</title>', /budget: page HTML/],
   // The export table and a module-scope binding are outside every function
   // definition: the residual pin covers them (Atlas 6552087494 item 5).
@@ -204,29 +204,28 @@ const cases = [
   ['export table (the recommend module public name list)', 'public/forecast-recommend.js', "'budgetPeriodProgress', 'periodBankCheck', 'recommend', 'unallocatedCash',", "'budgetPeriodProgress', 'periodBankCheck', 'recommend', 'zzExportAlias', 'unallocatedCash',", /public\/forecast-recommend\.js: residual/],
   // A DOM-driven module the capture cannot execute is pinned whole, so an
   // edit inside its unexecuted painter is caught (pre-review F6).
-  ['DOM-driven painter', 'public/budget-blend.js', "    card.classList.add('tile', 't-goals');", "    card.classList.add('tile', 't-goals', 'zz');", /public\/budget-blend\.js: module/],
-  ['DOM-driven anonymous wrapper', 'public/budget-blend.js', '(function blendBudget() {', '(function () {', /public\/budget-blend\.js: module/],
+  ['DOM-driven painter', 'public/stack-sheet.js', "    root.classList.add('stack-sheet-open');", "    root.classList.add('stack-sheet-open', 'zz');", /public\/stack-sheet\.js: module/],
+  ['DOM-driven anonymous wrapper', 'public/stack-waterfall.js', '(function init(root, factory) {', '(function (root, factory) {', /public\/stack-waterfall\.js: module/],
   // Declared limits (Atlas 6552087494; Muse 6552134028): their producer and
   // consumer source is guarded even though their values are not captured.
   ['F1 producer (current fromTodayFunding)', 'public/forecast-period-waterfall.js', 'current.fromTodayFunding = { status: forward.status, asOf,', 'current.fromTodayFunding = { status: forward.status, asOf, zzWitness: 1,', /forecast-period-waterfall\.js#publishBudgetPeriodFundingCore#1: changed/],
   ['F1 producer (withheld fromTodayFunding)', 'public/forecast-recommend.js', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = {', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = { zzWitness: 1,', /forecast-recommend.js#withholdBudgetPeriodFunding#1: changed/, 'savings-estimated-close'],
-  ['F1 consumer (From-today evidence)', 'public/plan.js', 'function calendarFromTodayEvidenceHtml(period, plan) {', 'function calendarFromTodayEvidenceHtml(period, plan) {\n  void 0;', /plan\.js#calendarFromTodayEvidenceHtml#1: changed/],
-  ['F1 consumer (Today card)', 'public/plan.js', 'const today = current && current.fromTodayFunding;', 'const today = current && current.fromTodayFunding || undefined;', /plan\.js#budgetTodayCashCardHtml#1: changed/],
-  ['F1 consumer (Costs ahead)', 'public/plan.js', 'const today = current?.fromTodayFunding;', 'const today = current?.fromTodayFunding || undefined;', /plan\.js#budgetUpcomingFundingHtml#1: changed/],
+  ['F1 consumer (From-today evidence)', 'public/stack-saved-close.js', 'function calendarFromTodayEvidenceHtml(period, plan) {', 'function calendarFromTodayEvidenceHtml(period, plan) {\n  void 0;', /public\/stack-saved-close\.js: module/],
   ['F5 producer (afterProposedFunding)', 'public/forecast-period-waterfall.js', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions + 7 - row.contribution', /forecast-period-waterfall\.js#publishBudgetPeriodFundingCore#1: changed/],
-  ['F5 consumer (Balance After Deductions)', 'public/plan.js', 'fundedBalanceKnown ? funding.afterProposedFunding', 'fundedBalanceKnown ? funding.afterProposedFunding + 0', /plan\.js#calendarWaterfallHtml#1: changed/],
-  ['pools gate consumer (compact stock)', 'public/plan.js', 'savingsInventory?.pools?.length === 2', 'savingsInventory?.pools?.length >= 2', /plan\.js#calendarWaterfallHtml#1: changed/],
-  ['F1 consumer (spending section)', 'public/plan.js', "funding = period.timelineRole === 'current' ? period.fromTodayFunding : null;", "funding = period.timelineRole === 'current' ? period.fromTodayFunding || undefined : null;", /plan\.js#budgetSpendingSectionHtml#1: changed/],
-  ['F1 consumer (calendar waterfall)', 'public/plan.js', '  </div>`;\n  const today = period.fromTodayFunding;\n  const todayHtml', '  </div>`;\n  const today = period.fromTodayFunding || undefined;\n  const todayHtml', /plan\.js#calendarWaterfallHtml#1: changed/],
-  ['F5 consumer (Balance After Deductions timeline)', 'public/plan.js', 'function badTimelineHtml(advice, compactOverview, savingsContext) {', 'function badTimelineHtml(advice, compactOverview, savingsContext) {\n  void 0;', /plan\.js#badTimelineHtml#1: changed/],
+  ['F5 consumer (Balance After Deductions)', 'public/stack-saved-close.js', 'fundedBalanceKnown ? funding.afterProposedFunding', 'fundedBalanceKnown ? funding.afterProposedFunding + 0', /public\/stack-saved-close\.js: module/],
+  ['pools gate consumer (compact stock)', 'public/stack-saved-close.js', 'savingsInventory?.pools?.length === 2', 'savingsInventory?.pools?.length >= 2', /public\/stack-saved-close\.js: module/],
+  ['F1 consumer (calendar waterfall)', 'public/stack-saved-close.js', '  </div>`;\n  const today = period.fromTodayFunding;\n  const todayHtml', '  </div>`;\n  const today = period.fromTodayFunding || undefined;\n  const todayHtml', /public\/stack-saved-close\.js: module/],
+  // Retired with the previous Budget page (C1 S7): the F1 consumers in the Today card, Costs ahead and the spending section
+  // and the F5 consumer in the Balance After Deductions timeline were functions of plan.js that were not moved into
+  // public/stack-saved-close.js, so no live file carries them; docs/C1_TEST_DISPOSITIONS.md.
   // The served page and the evidence writer are machinery (pre-review
   // 6553590628 B-2, S-5): an edit to either is a guard change.
   ['served-page transform', 'server.js', "  .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));", "  .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha)).replace('</body>', '</body>');", /machinery: server\.js/],
   ['evidence writer', 'scripts/ci-output.js', "'use strict';", "'use strict';\nvoid 0;", /machinery: scripts\/ci-output\.js/],
   // An assigned property handler is a deferred registration too (S-4).
-  ['property handler', 'public/budget-surface.js', "'use strict';", "'use strict';\nif (typeof document !== 'undefined' && document.body) document.body.onclick = function zzPaint() { return 1; };", /public\/budget-surface\.js: (mode|deferred)/],
+  ['property handler', 'public/stack-shell.js', "'use strict';", "'use strict';\nif (typeof document !== 'undefined' && document.body) document.body.onclick = function zzPaint() { return 1; };", /public\/stack-shell\.js: (mode|deferred)/],
 ];
-const tag = '<script src="/budget-polish.js"></script>';
+const tag = '<script src="/stack-boot.js"></script>';
 const EDIT_CASES_SPLIT = 12;
 async function runEditCases(list) {
   for (const [name, file, find, replace, expect, inputId = 'savings-live-partial'] of list) {
@@ -236,14 +235,14 @@ async function runEditCases(list) {
     try {
       if (name === 'new receiver') {
         // Wire the new function into the rendered path so it executes.
-        const p = path.join(dir, 'public/plan.js');
-        fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/(function budgetDailySavingsRows\([^)]*\) \{)/, '$1\n  zzNewReceiver(packet);'));
+        const p = path.join(dir, 'public/stack-boot.js');
+        fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/(function planSettlementOutcome\([^)]*\) \{)/, '$1\n  zzNewReceiver(d);'));
       }
       const g = await computeGuard(dir, one);
       const diff = diffGuard(base, g);
       if (name === 'Schedule gate') {
         // An unrelated added function leaves reached pins and residuals alone.
-        assert.deepEqual(diff.filter(d => !/budgetMonthKnobOpts/.test(d)), [], name + ': unrelated addition does not trip');
+        assert.deepEqual(diff.filter(d => !/planSettlementOutcome/.test(d)), [], name + ': unrelated addition does not trip');
       } else if (name === 'new receiver') {
         assert.ok(diff.some(d => /zzNewReceiver#1: newly reached/.test(d)), name + ': ' + diff.join('; '));
       } else {
@@ -265,11 +264,11 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
   // compares that observation; the source guard is what refuses the new route).
   for (const [name, call] of [['alias', 'const pick = Forecast.savingsFundingPublication; pick(ctx.advice?.savingsFunding, { asOf: ctx.asOf });'],
     ['computed', "Forecast['savings' + 'FundingPublication'](ctx.advice?.savingsFunding, { asOf: ctx.asOf });"]]) {
-    const dir = editedTree('public/plan.js', 'function budgetDailySavingsFor(ctx, periodId = null) {',
-      'function zzRoute(ctx) { ' + call + ' }\nfunction budgetDailySavingsFor(ctx, periodId = null) {\n  zzRoute(ctx);');
+    const dir = editedTree('public/stack-cards.js', '  function selectView(ctx) {',
+      '  function zzRoute(ctx) { try { ' + call + ' } catch (e) {} }\n  function selectView(ctx) {\n  zzRoute(ctx);');
     try {
       const capture = Capture.capturePages(byId('savings-live-partial').doc.data, byId('savings-live-partial').doc.periods, dir);
-      assert.ok(capture.observations.some(o => o.route === 'public/plan.js#zzRoute<public/plan.js#budgetDailySavingsFor'), name + ' route observed');
+      assert.ok(capture.observations.some(o => o.route === 'public/stack-cards.js#zzRoute<public/stack-cards.js#selectView'), name + ' route observed');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });
@@ -278,11 +277,11 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
   // Every script element is accounted for: an unsupported form fails closed
   // instead of silently loading less than the browser (pre-review F2).
   for (const [name, replacement] of [
-    ['query string', '<script src="/budget-polish.js?v=2"></script>'],
-    ['single quotes', "<script src='/budget-polish.js'></script>"],
-    ['relative path', '<script src="budget-polish.js"></script>'],
-    ['extra attribute', '<script defer src="/budget-polish.js"></script>'],
-    ['module', '<script type="module" src="/budget-polish.js"></script>'],
+    ['query string', '<script src="/stack-boot.js?v=2"></script>'],
+    ['single quotes', "<script src='/stack-boot.js'></script>"],
+    ['relative path', '<script src="stack-boot.js"></script>'],
+    ['extra attribute', '<script defer src="/stack-boot.js"></script>'],
+    ['module', '<script type="module" src="/stack-boot.js"></script>'],
     ['added versioned script', tag + '\n<script src="/zz-extra.js?v=1"></script>'],
     ['inline script', tag + '\n<script>window.zz = 1;</script>'],
     ['unterminated', tag + '\n<script src="/zz.js">'],
@@ -328,7 +327,7 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     ['importScripts', "try { importScripts('/zz.js'); } catch (e) {}", /runtime load: importScripts/],
     ['service worker', "try { navigator.serviceWorker.register('/zz.js'); } catch (e) {}", /runtime load: service worker registration/],
   ]) {
-    const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\n" + code);
+    const dir = editedTree('public/stack-boot.js', "'use strict';", "'use strict';\n" + code);
     try {
       const capture = Capture.capturePages(byId('savings-live-partial').doc.data, byId('savings-live-partial').doc.periods, dir);
       assert.ok(capture.runs.find(r => r.page === 'budget').loadErrors.some(e => expect.test(e)), name + ' is a load error');
@@ -363,7 +362,7 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     ...mentions.flatMap(([what, text, pattern, error]) => [['a string literal mention of ' + what, 'const zzText = ' + JSON.stringify(text) + ';', error],
       ['a comment mention of ' + what, '// ' + text, error], ['a regex literal mention of ' + what, 'const zzRe = /' + pattern + '/;', error]]),
   ]) {
-    const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\n" + code);
+    const dir = editedTree('public/stack-boot.js', "'use strict';", "'use strict';\n" + code);
     try {
       const capture = Capture.capturePages(quick.data, quick.periods, dir);
       assert.ok(capture.runs.find(r => r.page === 'budget').loadErrors.some(e => expect.test(e)), name + ' is refused (a load error)');
@@ -390,7 +389,7 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     ['a truncated escape', 'const zzText = "\\u12";', /invalid unicode escape/],
     ['malformed syntax after decoding', 'const zz\\u0020x = 1;', /SyntaxError|Invalid|Unexpected/],
   ]) {
-    const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\n" + code);
+    const dir = editedTree('public/stack-boot.js', "'use strict';", "'use strict';\n" + code);
     try {
       const capture = Capture.capturePages(quick.data, quick.periods, dir);
       assert.ok(capture.runs.find(r => r.page === 'budget').loadErrors.some(e => expect.test(e)), name + ' is refused (a load error)');
@@ -437,18 +436,20 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     assert.ok(stackStatus(capture) !== 'rendered', name + ': the Stack page capture status never reads rendered with a load error (' + stackStatus(capture) + ')');
   };
   for (const [name, code, entry] of RUNTIME) {
-    const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\n" + code);
+    const dir = editedTree('public/stack-boot.js', "'use strict';", "'use strict';\n" + code);
     try { refusedAtRuntime(name, Capture.capturePages(quick.data, quick.periods, dir), 'budget', entry); }
     finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   // At a later render: inside a function the page calls while rendering
-  // (Budget's daily-savings helper, reached in every Budget state after
-  // load), caught by the page itself.
+  // (the Stack cards block's view selector, reached in every Stack state
+  // after load), caught by the page itself. It runs on an input the Stack drive renders (`quick` has no pay periods, so
+  // the Stack blocks are never drawn for it).
+  const driven = byId('savings-live-partial').doc;
   for (const [name, file, find, page] of [
-    ['caught attempt during Budget renders', 'public/plan.js', 'function budgetDailySavingsFor(ctx, periodId = null) {', 'budget'],
+    ['caught attempt during Stack renders', 'public/stack-cards.js', '  function selectView(ctx) {', 'budget'],
   ]) {
     const dir = editedTree(file, find, find + '\n  try { \\u0046unction/**/(' + BODY + ')(); } catch (e) {}');
-    try { refusedAtRuntime(name, Capture.capturePages(quick.data, quick.periods, dir), page, 'Function'); }
+    try { refusedAtRuntime(name, Capture.capturePages(driven.data, driven.periods, dir), page, 'Function'); }
     finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
   // Named limitation, not closed (adopted; not a sandbox): a host-realm object
@@ -457,7 +458,7 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
   // cover; its body runs in the host realm (so a host-global marker shows it).
   // Asserted as measured so a change in either direction is noticed.
   {
-    const dir = editedTree('public/budget-polish.js', "'use strict';",
+    const dir = editedTree('public/stack-boot.js', "'use strict';",
       "'use strict';\ntry { constructor.constructor('globalThis.__zzHostRan = (globalThis.__zzHostRan || 0) + 1')(); } catch (e) {}");
     try {
       delete globalThis.__zzHostRan;
@@ -467,7 +468,7 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     } finally { delete globalThis.__zzHostRan; fs.rmSync(dir, { recursive: true, force: true }); }
   }
   {
-    const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\nconst zzText = '\\u00b7\\u2212\\u{1F600}'; const zzQuote = \"\\u0022\";");
+    const dir = editedTree('public/stack-boot.js', "'use strict';", "'use strict';\nconst zzText = '\\u00b7\\u2212\\u{1F600}'; const zzQuote = \"\\u0022\";");
     try {
       const capture = Capture.capturePages(quick.data, quick.periods, dir);
       assert.deepEqual(capture.runs.find(r => r.page === 'budget').loadErrors, [], 'a legitimate string escape loads');
@@ -483,10 +484,10 @@ test('source guard breaks on a changed downstream helper, a new receiver, a new 
     ['window handler from the list', "window.onscrollend = () => {};", 'window-handler:onscrollend'],
     ['handler through setAttribute', "document.getElementById('zz').setAttribute('onclick', 'void 0');", 'attribute-handler:onclick'],
   ]) {
-    const dir = editedTree('public/budget-polish.js', "'use strict';", "'use strict';\n" + code);
+    const dir = editedTree('public/stack-boot.js', "'use strict';", "'use strict';\n" + code);
     try {
       const capture = Capture.capturePages(byId('savings-live-partial').doc.data, byId('savings-live-partial').doc.periods, dir);
-      const kinds = capture.deferred.get('public/budget-polish.js');
+      const kinds = capture.deferred.get('public/stack-boot.js');
       assert.ok(kinds && kinds.has(kind), name + ' is recorded as a deferred registration');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }

@@ -1,24 +1,22 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
-const { capturePages } = require('../../scripts/figures-page-capture');
+const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
 
 // #1727 item 1 (OD-045; lead ruling on #1727 7278152521). On the invented card-coverage world, the Travel card's
 // pending turns unknown on the live day (a pending row that may already be the posted purchase, with no provider
 // link). Before #1727 the consumer-debt series went blank on every mark. Now:
 //   * nothing posted since the dated opening (the card's posted balance is the opening's own): the day-zero Consumer
 //     debt reading is the last known one, posted plus the opening's pending, published beside the walk's mark
-//     (consumerLastKnown, tagged estimated) with the card and the opening date, and the Plan page's Consumer debt
-//     tile shows it with "<card> pending as of <date>", no trust word. The walk's own consumer stays unknown, so the
+//     (consumerLastKnown, tagged estimated) with the card and the opening date. The Stack Budget page has no Consumer
+//     debt tile and must not print that reading or any trust word. The walk's own consumer stays unknown, so the
 //     phase verdict gives the base's answer (ChatGPT Stand-in, #1826);
 //   * the purchase posted since the opening (posted moved): nothing carries, and the series stays unknown, so the
 //     old pending can never be counted on top of the posted purchase it may be.
 // Either way the card's own balance, room and over-limit stay unknown. Invented world only.
-const ROOT = path.join(__dirname, '..', '..');
 const CHARGE = 60;
 const purchase = extra => ['card', CHARGE, null, 'purchase', extra];
 const pending = { is_pending: true, status: 'pending' };
@@ -40,7 +38,7 @@ function loadInventedWorld() {
 }
 const world = loadInventedWorld();
 
-function read(openingPosted) {
+async function read(openingPosted) {
   const input = world([purchase(), purchase(pending)], { identity: { rules: [], billPaymentPayees: [] }, edit(c) {
     c.payload.accounts[3].balance = 400 + CHARGE;
     for (const account of c.payload.accounts) account.last_fetch = c.asOf + 'T17:00:00Z';
@@ -52,19 +50,18 @@ function read(openingPosted) {
   const card = data.debts.find(d => d.id === 'travelvisa');
   const walk = Forecast.projectDebts(data.plan, data.debts, Forecast.budgetAsOf(data), {});
   const periods = { asOf: input.asOf, periods: { ytd: { label: 'Invented', months: 6, spending: [] } } };
-  const { runs: [page] } = capturePages(data, periods, ROOT, { instrument: false, recordHtml: true });
-  assert.deepEqual(page.loadErrors, []);
-  const tiles = String(page.states[0].html['snapshot-tiles'] || '');
-  const tile = tiles.slice(tiles.indexOf('Consumer debt'), tiles.indexOf('Consumer debt') + 400).replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ').trim();
+  const stack = await loadStackPage({ data, periods, Forecast });
+  assert.equal(stack.status(), 'rendered', 'the Stack page renders over the live overlay');
+  assert.deepEqual(stack.errors, [], 'no page boot errors');
+  const shown =stripMarkup(stack.blockHtml('credit') + ' ' + stack.blockHtml('waterfall'));
   const packet = Assistant.buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
   assert.equal(Assistant.looksSanitized(packet), true);
-  return { opening, card, walk, tile, packet };
+  return { opening, card, walk, shown, packet };
 }
 
-function proveCardPendingLastKnown() {
+async function proveCardPendingLastKnown() {
   // Nothing posted since the opening: the opening already held the posted purchase.
-  const held = read(400 + CHARGE);
+  const held = await read(400 + CHARGE);
   assert.equal(held.card.pendingUnknown, true, 'the card pending is unknown on the live day');
   assert.equal(held.card.pendingCarriedAsOf, held.opening, 'the overlay dates the last known pending');
   // Hand-derived: the world's one card, posted 400 + 60 = 460, plus the opening's known pending 0.
@@ -76,20 +73,26 @@ function proveCardPendingLastKnown() {
   assert.deepEqual(held.walk.carriedPending, [{ id: 'travelvisa', asOf: held.opening }], 'naming the card and its date');
   const travel = held.walk.marks[0].debts.find(d => d.id === 'travelvisa');
   assert.deepEqual([travel.balance, travel.available], [null, null], 'the card balance and room stay unknown');
-  assert.match(held.tile, /pending as of/, 'the Plan tile names the pending date');
-  assert.doesNotMatch(held.tile, /estimat|calculat|verif|Unknown/i, 'with no trust word, and not Unknown');
+  assertStackSilent(held);
   // Blocker (ChatGPT Stand-in, #1826 7279993115): the assistant trajectory and the phase verdict keep the base answer.
   assertBaseReaders(held, 'carried');
 
   // The purchase posted since the opening: the old pending may be that purchase, so nothing carries.
-  const moved = read(400);
+  const moved = await read(400);
   assert.equal(moved.card.pendingUnknown, true);
   assert.equal(moved.card.pendingCarriedAsOf, undefined, 'posted moved: nothing carries');
   assert.equal(moved.walk.marks[0].consumer, null, 'the consumer series stays unknown');
   assert.equal(moved.walk.carriedPending, undefined);
   assert.equal('consumerLastKnown' in moved.walk.marks[0], false);
-  assert.match(moved.tile, /Unknown|unavailable/);
+  assertStackSilent(moved);
   assertBaseReaders(moved, 'moved');
+}
+
+// The Stack Budget page publishes no Consumer debt reading: the last-known figure (460) is Forecast's own mark and
+// never appears on the page as a card balance or a total, and the page carries no trust word beside it.
+function assertStackSilent(r) {
+  assert.doesNotMatch(r.shown, /\$\s?460\b/, 'the last-known reading is not printed on the Stack page');
+  assert.doesNotMatch(r.shown, /estimat|calculat|verif|Unknown/i, 'and the page carries no trust word');
 }
 
 function assertBaseReaders(r, label) {

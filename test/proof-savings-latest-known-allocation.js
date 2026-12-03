@@ -133,7 +133,7 @@ if (process.env.ATLAS_SAVINGS_COHERENCE_PROOF === '1') {
     compare('same-ID:' + row.name, x.data, true, { saved: row.ready ? [95, 24] : null });
   }
 }
-const sourceFiles = ['public/forecast.js', 'public/savings-inventory.js', 'public/plan.js', 'public/budget-blend.js'];
+const sourceFiles = ['public/forecast.js', 'public/stack-saved-close.js', 'public/stack-shell.js'];
 const fs = require('node:fs');
 const binding = process.env.ATLAS_SAVINGS_COHERENCE_PROOF === '1' ? captureSourceBinding(root,
   [...sourceFiles, 'scripts/provider-observe.js', 'test/proof-savings-latest-known-allocation.js',

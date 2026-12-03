@@ -13,8 +13,7 @@
 const assert = require('node:assert/strict');
 const { observation, publish } = require('./replay');
 const F = require('../../public/forecast');
-const path = require('node:path');
-const { capturePages } = require('../../scripts/figures-page-capture');
+const { loadStackPage, stripMarkup } = require('../../test/lib/budget-page-harness');
 
 const SEED = 73;
 const DAY = 5;
@@ -35,23 +34,24 @@ async function cardSpent(list) {
   return { spent: view.amounts.cardSpent, pairs, superseded };
 }
 
-// Exercise the observer packet after the same JSON boundary used for delivery,
-// then read the figure printed by the real Budget page, not Forecast's input.
+// Exercise the observer packet after the same JSON boundary used for delivery, then read the Groceries spent the real
+// Stack page publishes for its Budget card (to the cent, as Forecast hands it to the page) and check the page prints
+// that same figure in whole dollars. The old page printed it to the cent; it was deleted with that page (C1 S7).
 async function servedGroceries(list, mutate = () => {}) {
   const reading = await observation(SEED, DAY, rows(list));
   assert.equal(reading.exception, null, '#2058: refresh succeeds');
   assert.ok(reading.qualified, '#2058: the reading is a full picture');
   const data = JSON.parse(JSON.stringify(reading.data));
   mutate(data.liveOverlay.currentPeriodActuals.transactions);
-  const { runs: [page] } = capturePages(data, { asOf: data.meta.asOf, periods: {} },
-    path.join(__dirname, '..', '..'), { instrument: false, recordHtml: true });
-  assert.deepEqual(page.loadErrors, [], '#2058: Budget scripts load');
-  const state = page.states.at(-1);
-  assert.equal(state.error, null, '#2058: Budget renders');
-  const text = Object.values(state.html).join(' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  const match = text.match(/Groceries Planned \$[\d,.]+ Spent Spent \$([\d,]+\.\d\d)/);
-  assert.ok(match, '#2058: the Budget sheet prints the Groceries spent amount');
-  return Math.round(Number(match[1].replace(/,/g, '')) * 100);
+  const page = await loadStackPage({ data, periods: {} });
+  assert.equal(page.status(), 'rendered', '#2058: the Stack page renders');
+  const active = page.context().recommendation.payPeriodViews.find(view => view.role === 'active');
+  const groceries = (active.householdBudget || []).find(row => row.id === 'groceries');
+  assert.ok(groceries && Number.isFinite(groceries.spent), '#2058: the Budget card publishes the Groceries spent amount');
+  const printed = stripMarkup(page.blockHtml('cards')).match(/Groceries \$([\d,]+) \/ \$[\d,]+/);
+  assert.ok(printed, '#2058: the Stack Budget card prints the Groceries spent amount');
+  assert.equal(Number(printed[1].replace(/,/g, '')), Math.round(groceries.spent), '#2058: the page prints the published amount');
+  return Math.round(groceries.spent * 100);
 }
 
 async function proveCardHoldStrictPairing() {

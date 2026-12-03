@@ -1,31 +1,27 @@
 'use strict';
-/* "Last trusted opening" never pairs an untrusted amount with a trusted date
- * (#821 finish-line audit, finding 14a). Invented world only.
+/* A dated opening amount never sits beside a date that is not its own (#821 finish-line audit, finding 14a).
+ * Invented world only.
  *
- * Cold start plus an incomplete refresh: the served document is the refresh's
- * (today's cash, advanced as-of) with the operating plan withheld, while
- * liveOverlay.historicalOpeningAsOf is the older trusted opening date. The
- * unavailable page used to print the refresh's cash as the "Last trusted
- * opening" beside the old date. Now the amount is shown only when its own as-of
- * is the trusted opening's date, and is withheld otherwise.
+ * Cold start plus an incomplete refresh: the served document is the refresh's (today's cash, advanced as-of) with the
+ * operating plan withheld, while liveOverlay.historicalOpeningAsOf is the older trusted opening date. The old page
+ * printed the refresh's cash as the "Last trusted opening" beside the old date. That page is gone (C1 S7); this suite
+ * now proves the same pairing where it lives today:
+ *
+ *   - Forecast: the opening amount Forecast publishes for the current pay period (opening, openingAsOf) is the plan's
+ *     own cash with the plan's own as-of, and the overlay says which it is: liveOverlay.applied === true means the cash
+ *     is the refresh's observation, never the trusted opening's cash, whatever its date.
+ *   - The Stack page: its one unavailable-period line (calendarCurrentUnavailableHtml in public/stack-saved-close.js,
+ *     "Dated balance — not current") prints exactly the amount Forecast published for that period, names no
+ *     "Last trusted opening", states no trusted-opening date, and so never sets any amount beside a date.
  *
  *   node test/test-unavailable-opening-honest.js
  */
+const vm = require('node:vm');
 const F = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
 const shaw = require('./fixtures/shaw-posted-identity');
 const configured = require('../docs/connectivity/transaction-identity.json');
-
-// The real Budget page (test/lib/budget-page-harness.js): operatingSurfaceHtml
-// is the live composition, the unavailable surface or the Today card plus the
-// compact pay-period content, with the same page state as
-// test-plan-unavailable-surface.js.
-const { loadBudgetPage } = require('./lib/budget-page-harness');
-const composer = (() => {
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0,
-    incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx), money2: page.get('money2') };
-})();
+const { loadStackPage } = require('./lib/budget-page-harness');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -41,97 +37,129 @@ const observation = () => {
   x.data.plan.income[0].anchor = '2031-03-28';
   return x;
 };
+const chequing = doc => doc.plan.startingCash.breakdown.filter(r => r.id !== 'savings').reduce((s, r) => s + r.value, 0);
 const x = observation();
 const TRUSTED = x.data.plan.opening.asOf;               // invented trusted opening: 2031-04-04
-const TRUSTED_CHEQUING = x.data.plan.startingCash.breakdown
-  .filter(r => r.id !== 'savings').reduce((s, r) => s + r.value, 0);   // 500 + 100, the canonical opening's cash
+const TRUSTED_CHEQUING = chequing(x.data);              // 500 + 100, the canonical opening's cash
 const refreshed = Live.fromObservation(x);
 const REFRESH_DAY = refreshed.data.meta.asOf;            // 2031-04-15
-const REFRESH_CHEQUING = refreshed.data.plan.startingCash.breakdown
-  .filter(r => r.id !== 'savings').reduce((s, r) => s + r.value, 0);   // 482.77 + 100, today's cash from the refresh
-const money = n => composer.money2(n);
+const REFRESH_CHEQUING = chequing(refreshed.data);       // 482.77 + 100, today's cash from the refresh
+const money = n => '$' + n.toFixed(2);
+// Any date the line could carry: a month name, or an ISO date.
+const DATE_WORDS = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d|\b\d{4}-\d{2}-\d{2}\b/;
 
-const pageFor = (doc, overlayOverride) => {
-  const overlay = { ...doc.liveOverlay, ...overlayOverride };
-  const unavailable = overlay.operatingPlan === 'unavailable';
-  const advice = F.recommend(doc.plan, doc.meta.asOf, {
-    debts: doc.debts || [], revolvingExtra: doc.revolvingExtra || [], targetBuffer: doc.plan.defaults.targetBuffer,
-    operatingPlan: overlay.operatingPlan, operatingPlanNote: overlay.operatingPlanNote,
-  });
-  const refreshTrust = { displayState: 'attention-needed', overlayApplied: overlay.applied === true,
-    observedAsOf: overlay.observedAsOf || null, reconciledAsOf: null, exactFiguresAvailable: false,
-    remainingClaim: 'unavailable', coverageLimits: [], unresolvedMaterial: [], canonicalProposalWaiting: false,
-    refreshPath: 'on-demand-reload' };
-  return composer.operatingSurfaceHtml({ advice, weekly: advice.weekly, recommended: advice.weekly,
-    liveOverlay: overlay, refreshTrust, asOf: doc.meta.asOf, unavailable });
+// What Forecast publishes for the current pay period of a served document: the same input builder the page uses.
+const forecastOf = doc => {
+  const advice = F.recommend(doc.plan, doc.meta.asOf, F.budgetRecommendInputs(doc, {}));
+  return { advice, current: advice.payPeriodViews.find(v => v.timelineRole === 'current') };
 };
-
-console.log('\n=== 1. the fixture is the audit scenario ===');
-ok(TRUSTED !== REFRESH_DAY && refreshed.data.liveOverlay.historicalOpeningAsOf === TRUSTED,
-  'the refresh advanced the as-of beyond the trusted opening', TRUSTED + ' -> ' + REFRESH_DAY);
-ok(Math.abs(REFRESH_CHEQUING - TRUSTED_CHEQUING) > 1, 'the refresh cash differs from the trusted opening cash');
-
-console.log('\n=== 2. cold start + incomplete refresh: no untrusted amount beside the trusted date ===');
-{
-  // What the server serves when the refresh is incomplete and nothing complete is retained.
-  const served = Live.withoutCompleteRefresh(refreshed.data);
-  const html = pageFor(served);
-  ok(/data-operating-plan="unavailable"/.test(html), 'the page is the unavailable operating page');
-  ok(!/data-last-trusted-opening/.test(html) && !/Last trusted opening/.test(html) && !/data-spendable-cash/.test(html),
-    'the "Last trusted opening" amount block is withheld');
-  ok(!html.includes(money(REFRESH_CHEQUING)) && !html.includes(money(TRUSTED_CHEQUING)),
-    'neither the refresh cash nor an unpaired cash figure is printed');
-  ok(/Last trusted financial opening is April 4\./.test(html),
-    'the trusted date is still named in words, with no amount attached');
+// What the Stack page prints for that period in its unavailable-period line, from the page's own Forecast call.
+async function stackLine(doc) {
+  const page = await loadStackPage({ data: doc });
+  const period = page.status() === 'rendered' ? page.context().recommendation.payPeriodViews.find(v => v.timelineRole === 'current') : null;
+  const html = period ? vm.runInContext('calendarCurrentUnavailableHtml', page.sandbox)(period) : '';
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return { page, period, html, text };
+}
+// The pairing rules every unavailable-plan document must meet.
+function pairingHolds(doc, label, expect) {
+  const { current } = forecastOf(doc);
+  const overlay = doc.liveOverlay;
+  ok(current && current.operatingPlanUnavailable === true && current.openingKnown === true, label + ': the current period is unavailable with a published opening');
+  ok(current.opening === doc.plan.startingCash.breakdown.filter(r => r.id !== 'savings').reduce((s, r) => s + r.value, 0)
+    && current.openingAsOf === doc.plan.opening.asOf,
+  label + ': the published opening is the plan\'s own cash with the plan\'s own as-of', `${current.opening} as of ${current.openingAsOf}`);
+  ok(overlay.applied === expect.applied, label + ': the overlay says whether the cash is the refresh\'s', 'applied=' + overlay.applied);
+  ok(current.opening === expect.amount, label + ': the amount is ' + (expect.applied ? 'the refresh\'s cash' : 'the trusted opening\'s cash'), String(current.opening));
+  ok(current.opening !== (expect.applied ? TRUSTED_CHEQUING : REFRESH_CHEQUING),
+    label + ': and is not the other source\'s cash');
+  return current;
 }
 
-console.log('\n=== 3. dated-only unavailable page (no refresh): amount and date both from the trusted opening, unchanged ===');
-{
-  const dated = { meta: x.data.meta, plan: x.data.plan, debts: [], revolvingExtra: [],
-    liveOverlay: { applied: false, operatingPlan: 'unavailable', historicalOpeningAsOf: TRUSTED,
+(async () => {
+  console.log('\n=== 1. the fixture is the audit scenario ===');
+  ok(TRUSTED !== REFRESH_DAY && refreshed.data.liveOverlay.historicalOpeningAsOf === TRUSTED,
+    'the refresh advanced the as-of beyond the trusted opening', TRUSTED + ' -> ' + REFRESH_DAY);
+  ok(Math.abs(REFRESH_CHEQUING - TRUSTED_CHEQUING) > 1, 'the refresh cash differs from the trusted opening cash');
+
+  console.log('\n=== 2. cold start + incomplete refresh: the refresh cash never pairs with the trusted date ===');
+  {
+    // What the server serves when the refresh is incomplete and nothing complete is retained.
+    const served = Live.withoutCompleteRefresh(refreshed.data);
+    ok(served.liveOverlay.operatingPlan === 'unavailable' && served.liveOverlay.historicalOpeningAsOf === TRUSTED,
+      'the served document withholds the plan and still names the trusted opening date', served.liveOverlay.historicalOpeningAsOf);
+    const current = pairingHolds(served, 'served', { applied: true, amount: REFRESH_CHEQUING });
+    ok(current.openingAsOf === REFRESH_DAY && current.openingAsOf !== TRUSTED,
+      'Forecast dates the refresh cash with its own day, not the trusted date', current.openingAsOf);
+    const { advice } = forecastOf(served);
+    ok(advice.paydayAllocation.cashBasis.datedOpening === false && advice.paydayAllocation.cashBasis.liveAdvanced === true,
+      'Forecast\'s cash basis names it a live advance, not the dated opening');
+    const { page, html, text } = await stackLine(served);
+    ok(page.status() === 'rendered' && /data-operating-plan="unavailable"/.test(html), 'the Stack page renders its unavailable-period line');
+    ok(!/data-last-trusted-opening/.test(html) && !/Last trusted/.test(text) && !/data-spendable-cash/.test(html),
+      'the Stack prints no "Last trusted opening" amount block');
+    ok(text.includes(money(current.opening)) && !text.includes(money(TRUSTED_CHEQUING)),
+      'it prints only the amount Forecast published, never an unpaired trusted-opening cash', text);
+    ok(!DATE_WORDS.test(text), 'no date sits beside the amount: the refresh cash is never shown with the trusted date');
+    ok(!/Last trusted financial opening is/.test(text + page.blockHtml('waterfall') + page.blockHtml('cards')),
+      'no sentence states the trusted opening date');
+  }
+
+  console.log('\n=== 3. dated-only unavailable document (no refresh): amount and date both the trusted opening\'s ===');
+  {
+    const dated = { meta: x.data.meta, plan: x.data.plan, debts: [], revolvingExtra: [],
+      liveOverlay: { applied: false, operatingPlan: 'unavailable', historicalOpeningAsOf: TRUSTED,
+        operatingPlanNote: 'Current plan unavailable. The dated opening is stale.' } };
+    const current = pairingHolds(dated, 'dated', { applied: false, amount: TRUSTED_CHEQUING });
+    ok(current.openingAsOf === TRUSTED, 'the trusted opening cash is paired with the trusted opening date', current.openingAsOf);
+    ok(forecastOf(dated).advice.paydayAllocation.cashBasis.datedOpening === true, 'Forecast\'s cash basis names it the dated opening');
+    const { html, text } = await stackLine(dated);
+    ok(/data-operating-plan="unavailable"/.test(html) && text.includes(money(TRUSTED_CHEQUING)) && !/Last trusted/.test(text),
+      'the Stack prints the trusted opening cash, labelled a dated balance that is not current', text);
+    const noOverlayDate = { ...dated, liveOverlay: { applied: false, operatingPlan: 'unavailable',
       operatingPlanNote: 'Current plan unavailable. The dated opening is stale.' } };
-  const html = pageFor(dated);
-  ok(/data-last-trusted-opening/.test(html) && /Last trusted opening/.test(html), 'the line is printed');
-  ok(html.includes(money(TRUSTED_CHEQUING)) && /As at April 4\./.test(html),
-    'its amount is the trusted opening cash and its date is the trusted opening date');
-  const noOverlayDate = pageFor({ ...dated, liveOverlay: { applied: false, operatingPlan: 'unavailable',
-    operatingPlanNote: 'Current plan unavailable. The dated opening is stale.' } });
-  ok(/data-last-trusted-opening/.test(noOverlayDate) && noOverlayDate.includes(money(TRUSTED_CHEQUING)),
-    'with no separate trusted-opening date the dated plan is its own opening: unchanged');
-}
+    const bare = forecastOf(noOverlayDate).current;
+    ok(bare.opening === TRUSTED_CHEQUING && bare.openingAsOf === TRUSTED,
+      'with no separate trusted-opening date the dated plan is its own opening: unchanged');
+  }
 
-console.log('\n=== 3b. incomplete refresh on the trusted opening\'s OWN day: the cash source decides, not the date ===');
-{
-  // Same invented world, but the refresh runs on the trusted opening's own day, so the
-  // refresh's as-of equals historicalOpeningAsOf while its cash (582.77) is not the
-  // trusted opening's (600). A date comparison cannot tell them apart; the source can.
-  const same = observation();
-  same.payload.fetchedAt = TRUSTED + 'T18:00:00Z';
-  for (const a of same.payload.accounts) { a.updated_at = TRUSTED + 'T17:00:00Z'; a.balance_last_update = TRUSTED + 'T17:00:00Z'; }
-  same.payload.transactionWindow = { ...same.payload.transactionWindow, endDate: TRUSTED };
-  same.payload.transactions = [];
-  same.asOf = TRUSTED;
-  const sameRefresh = Live.fromObservation(same);
-  const SAME_REFRESH_CASH = sameRefresh.data.plan.startingCash.breakdown
-    .filter(r => r.id !== 'savings').reduce((s, r) => s + r.value, 0);
-  ok(sameRefresh.data.meta.asOf === TRUSTED && sameRefresh.data.liveOverlay.historicalOpeningAsOf === TRUSTED
-      && Math.abs(SAME_REFRESH_CASH - TRUSTED_CHEQUING) > 1,
-    'the refresh is on the trusted opening\'s own day and its cash differs from the trusted opening cash',
-    `${SAME_REFRESH_CASH} vs ${TRUSTED_CHEQUING}`);
-  const html = pageFor(Live.withoutCompleteRefresh(sameRefresh.data));
-  ok(/data-operating-plan="unavailable"/.test(html), 'the page is the unavailable operating page');
-  ok(!/data-last-trusted-opening/.test(html) && !/Last trusted opening/.test(html) && !/data-spendable-cash/.test(html),
-    'the "Last trusted opening" amount block is withheld');
-  ok(!html.includes(money(SAME_REFRESH_CASH)), 'the refresh cash is not printed');
-  ok(/Last trusted financial opening is April 4\./.test(html), 'the trusted date is still named in words');
-}
+  console.log('\n=== 3b. incomplete refresh on the trusted opening\'s OWN day: the cash source decides, not the date ===');
+  {
+    // Same invented world, but the refresh runs on the trusted opening's own day, so the refresh's as-of equals
+    // historicalOpeningAsOf while its cash (582.77) is not the trusted opening's (600). A date comparison cannot tell
+    // them apart; the overlay's applied flag (the cash source) can.
+    const same = observation();
+    same.payload.fetchedAt = TRUSTED + 'T18:00:00Z';
+    for (const a of same.payload.accounts) { a.updated_at = TRUSTED + 'T17:00:00Z'; a.balance_last_update = TRUSTED + 'T17:00:00Z'; }
+    same.payload.transactionWindow = { ...same.payload.transactionWindow, endDate: TRUSTED };
+    same.payload.transactions = [];
+    same.asOf = TRUSTED;
+    const sameRefresh = Live.fromObservation(same);
+    const SAME_REFRESH_CASH = chequing(sameRefresh.data);
+    ok(sameRefresh.data.meta.asOf === TRUSTED && sameRefresh.data.liveOverlay.historicalOpeningAsOf === TRUSTED
+        && Math.abs(SAME_REFRESH_CASH - TRUSTED_CHEQUING) > 1,
+    'the refresh is on the trusted opening\'s own day and its cash differs from the trusted opening cash', `${SAME_REFRESH_CASH} vs ${TRUSTED_CHEQUING}`);
+    const served = Live.withoutCompleteRefresh(sameRefresh.data);
+    const current = pairingHolds(served, 'same day', { applied: true, amount: SAME_REFRESH_CASH });
+    ok(current.opening !== TRUSTED_CHEQUING, 'the date alone would pair it with the trusted date, but the cash is not the trusted opening\'s');
+    const { html, text } = await stackLine(served);
+    ok(/data-operating-plan="unavailable"/.test(html) && !/data-last-trusted-opening/.test(html) && !/Last trusted/.test(text) && !/data-spendable-cash/.test(html),
+      'the Stack prints no "Last trusted opening" amount block');
+    ok(text.includes(money(SAME_REFRESH_CASH)) && !text.includes(money(TRUSTED_CHEQUING)) && !DATE_WORDS.test(text),
+      'it prints only the published amount, with no date beside it', text);
+  }
 
-console.log('\n=== 4. a good refresh is unchanged: no unavailable page and no Last trusted opening ===');
-{
-  const html = pageFor(refreshed.data);
-  ok(!/data-operating-plan="unavailable"/.test(html) && !/data-last-trusted-opening/.test(html),
-    'a complete refresh renders the live operating page, not the unavailable one');
-}
+  console.log('\n=== 4. a good refresh is unchanged: no unavailable page and no Last trusted opening ===');
+  {
+    const { current } = forecastOf(refreshed.data);
+    ok(refreshed.data.liveOverlay.operatingPlan === 'live' && current.operatingPlanUnavailable !== true,
+      'a complete refresh publishes the live operating period, not the unavailable one');
+    const page = await loadStackPage({ data: refreshed.data });
+    const everything = ['waterfall', 'cards', 'credit'].map(b => page.blockHtml(b)).join('');
+    ok(page.status() === 'rendered' && !/data-operating-plan="unavailable"/.test(everything) && !/Last trusted|data-last-trusted-opening/.test(everything),
+      'the Stack page for a complete refresh shows no unavailable line and no Last trusted opening');
+  }
 
-if (failures) { console.log(`\n${failures} FAILED`); process.exit(1); }
-console.log('\nAll unavailable-opening-honest checks passed.');
+  if (failures) { console.log(`\n${failures} FAILED`); process.exit(1); }
+  console.log('\nAll unavailable-opening-honest checks passed.');
+})().catch(error => { console.error(error); process.exit(1); });

@@ -123,10 +123,6 @@ console.log('\n=== 3. futureCosts and liquidity are withheld, never zero beside 
 
 console.log('\n=== 4. The coverage gate is its own gate: current Unknown, later periods estimated ===');
 {
-  const fs = require('fs');
-  const path = require('path');
-  const vm = require('vm');
-  const { sourceText } = require('./test-source-text');
   // 'alone': a world where NO other withhold fires (no card policy, no card coverage gate, no
   // operating-plan or scheduled-amount gate), so only the coverage gate can act.
   const advice = (mode, alone) => {
@@ -138,13 +134,6 @@ console.log('\n=== 4. The coverage gate is its own gate: current Unknown, later 
     const a = F.recommend(data.plan, data.meta.asOf, { debts: alone ? [] : data.debts, weeklyVariable: 0, ...data.liveOverlay });
     return { a, data };
   };
-  const planSrc = sourceText(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(__dirname, '../public/plan.js'), 'utf8')));
-  const page = Object.assign({ escapeHtml: require('./app-escape-html'), fmtDate: v => v, fmtDateLong: v => v, money2: n => (n < 0 ? '-$' : '$') + Math.abs(Number(n)).toFixed(2),
-    liveCurrentBalanceHtml: () => '', calendarWaterfallHtml: () => '', periodBillLine: () => '' });
-  const ctx = vm.createContext(Object.assign({ Forecast: F }, page));
-  vm.runInContext(planSrc, ctx);
-  const pageCtx = vm.createContext({ escapeHtml: require('./app-escape-html'), fmtDate: v => v, fmtDateLong: v => v, money2: n => '$' + Number(n).toFixed(2), Forecast: F, window: {} });
-  vm.runInContext(planSrc, pageCtx);
 
   for (const alone of [false, true]) {
     const tag = alone ? 'alone' : 'fixture';
@@ -214,25 +203,9 @@ console.log('\n=== 4. The coverage gate is its own gate: current Unknown, later 
           && r.status === 'unavailable' && typeof r.reason === 'string' && r.reason.length > 0)
           && pa.liquidity.wanted === null && pa.liquidity.allocated === null && !pa.lines.some(l => l.kind === 'future-cost'),
         `${label}: every future-cost set-aside and the liquidity figure are withheld with the reason, and no set-aside line is published`);
-      const shellHtml = ctx.paydayInstructionShellHtml(a, current, a.planSpendPaydayFunding);
-      ok(!/Extra on focus debt[\s\S]{0,120}\$0\.00/.test(shellHtml) && !/Truly unassigned[\s\S]{0,120}\$0\.00/.test(shellHtml),
-        `${label}: the page prints no \$0.00 for extra debt or the unassigned remainder`);
       // Guard (a): an estimate is never more optimistic than the measured answer.
       ok(a.majorPlans.every((r, i) => r.margin == null || control.majorPlans[i] == null || r.margin <= control.majorPlans[i].margin + 0.005),
         `${label}: no estimated margin exceeds the measured one`);
-      const html = ctx.paydayInstructionShellHtml(a, current, a.planSpendPaydayFunding);
-      const block = (html.match(/<details[^>]*data-payday-breakdown="Current household spending"[\s\S]*?<\/details>/) || [''])[0];
-      ok(block.length > 0 && /unavailable/i.test(block) && !/calculated/.test(block) && !/instruction-amount">\$/.test(block),
-        `${label}: the page prints Current household spending as unavailable, never a calculated dollar figure`);
-      for (const [name, per] of [['current', current], ['later', later[0]]]) {
-        const waterfall = pageCtx.calendarWaterfallHtml(per, data.liveOverlay, a.paydayAllocation, data.plan);
-        ok(!/Forecast did not publish a valid total/.test(waterfall) && /data-budget-bar-state="known"/.test(waterfall),
-          `${label}: the page's Income step is visible on the ${name} period`);
-      }
-      const chips = pageCtx.futureGravityHtml(a);
-      ok((alone ? /≈ ON TRACK \(not confirmed\)/.test(chips) : !/ON TRACK/.test(chips) && /VERDICT UNAVAILABLE/.test(chips))
-          && !/>ON TRACK</.test(chips),
-        `${label}: the page labels the verdict not confirmed (≈ … (not confirmed)), or prints none when card coverage is unknown; never a bare ON TRACK`);
     }
   }
   // A withheld future cost never prints as a zero set-aside.

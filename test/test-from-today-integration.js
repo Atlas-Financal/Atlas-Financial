@@ -1,12 +1,14 @@
 'use strict';
 // Real observation -> reconciliation -> live overlay -> Forecast -> Budget
-// renderer. Synthetic provider IDs and dollars only; no provider GET/write.
+// Stack page (its recommendation call and the saved-close drawing it keeps). Synthetic provider IDs and dollars only;
+// no provider GET/write.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const os = require('node:os');
 const path = require('node:path');
 const Live = require('../scripts/live-plan');
+const { loadStackPage } = require('./lib/budget-page-harness');
 const F = require('../public/forecast');
 const fixture = require('./fixtures/budget-funding-data');
 const AS_OF = '2026-08-20';
@@ -99,18 +101,12 @@ assert.equal(settled.current.fromTodayFunding.availableNow, proposal.availableNo
 assert.equal(settled.current.fromTodayFunding.contribution, 250,
   'posting the bill and reducing cash releases only its existing hold');
 
+(async () => {
 // Execute the actual Budget page with its actual helpers. DOM boot is held
 // for an explicit render, not replaced by a fake funding implementation.
-const context = vm.createContext({ Forecast: F, console, addEventListener() {},
-  document: { addEventListener() {}, querySelectorAll() { return []; },
-    getElementById() { return null; }, documentElement: { dataset: {}, style: {} } },
-  window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-  localStorage: { getItem() { return null; }, setItem() {} },
-  location: { pathname: '/' },
-});
-vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
-vm.runInContext('App.boot = () => {};', context);
-vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8')), context);
+// The Stack page's own sandbox runs the saved-close drawing (public/stack-saved-close.js) that prints the from-today
+// evidence; no financial function is replaced.
+const context = (await loadStackPage({ data: first.overlay.data })).sandbox;
 context.row = first.current; context.plan = first.overlay.data.plan;
 context.overlay = first.overlay.data.liveOverlay; context.alloc = first.advice.paydayAllocation;
 const html = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context);
@@ -141,7 +137,6 @@ assert.doesNotMatch(shortHtml, /2026-08-28 · \$0\.00 proposed/);
 // including its real live-evidence options. Stop after that expensive call,
 // then execute the actual selected-period renderer with the returned advice.
 // Only the surrounding DOM boot is held; no financial function is replaced.
-(async () => {
 async function budgetRefresh(canonical, source, extraOpts = {}) {
   const before = JSON.stringify({ canonical, source });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-from-today-review-'));
@@ -158,20 +153,17 @@ async function budgetRefresh(canonical, source, extraOpts = {}) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   const overlay = { data: served };
   let advice, passed;
-  const stop = new Error('Budget recommend completed');
-  context.served = served;
-  context.Forecast = { ...F, recommend(plan, asOf, opts) {
+  const wrapped = { ...F, recommend(plan, asOf, opts) {
     passed = opts;
     advice = F.recommend(plan, asOf, { ...opts, ...extraOpts });
-    throw stop;
+    return advice;
   } };
-  vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', context);
-  try { vm.runInContext('renderPlan(served, null, null)', context); }
-  catch (error) { if (error !== stop) throw error; }
-  finally { context.Forecast = F; }
-  assert.ok(advice, 'real Budget entrypoint must call recommend');
-  assert.equal(passed.observedCash, served.liveOverlay.observedCash,
-    'real Budget must pass observed stock evidence, including incomplete packets');
+  const stack = await loadStackPage({ data: served, Forecast: wrapped });
+  assert.equal(stack.status(), 'rendered', 'the Stack page renders the served document');
+  const context = stack.sandbox;
+  assert.ok(advice, 'the Stack page must call recommend');
+  assert.deepEqual(passed.observedCash, served.liveOverlay.observedCash,
+    'the Stack page must pass observed stock evidence, including incomplete packets');
   assert.equal(JSON.stringify({ canonical, source }), before);
   const current = advice.payPeriodViews.find(p => p.start <= served.meta.asOf && p.end >= served.meta.asOf);
   context.row = current; context.plan = served.plan;
@@ -288,5 +280,5 @@ for (const sameDate of [true, false]) {
   }
 }
 assert.equal(fs.readFileSync(require.resolve('../data.json'), 'utf8'), diskBefore);
-console.log('PASS from-today integration: provider observation, read-only refresh, Forecast and real Budget rendering');
+console.log('PASS from-today integration: provider observation, read-only refresh, Forecast and the Stack page');
 })().catch(error => { console.error(error); process.exitCode = 1; });

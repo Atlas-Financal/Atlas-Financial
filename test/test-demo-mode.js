@@ -46,8 +46,8 @@ async function withBytes(filename, bytes, check) {
 async function checkAssetRefusal(directory) {
   const { label, id, balance } = fixture.data.debts[0];
   const cases = [
-    ['public/plan.js', label + ' privacy canary', 'alphaspace'],
-    ['public/budget-card-movements.js', id + 'privacycanary', 'alnum'],
+    ['public/stack-saved-close.js', label + ' privacy canary', 'alphaspace'],
+    ['public/stack-cards.js', id + 'privacycanary', 'alnum'],
     ['public/forecast.js', String(Math.round(balance * 100)).padEnd(9, '7'), 'digit'],
   ];
   for (const [name, canary, cls] of cases) {
@@ -145,7 +145,7 @@ async function checkDemo(directory) {
     assert.match(forecast, /isOwnerConfirmedFuelTransaction\(tx\) \{ return tx\?\.ownerConfirmedFuel === true; \}/);
     assert.match(forecast, /isOwnerConfirmedSpotifyTransaction\(tx\) \{ return tx\?\.ownerConfirmedSpotify === true; \}/);
     assert.match(forecast, /isOwnerConfirmedNobleOccurrence\(tx\) \{ return tx\?\.ownerConfirmedNobleOccurrence === true; \}/);
-    assert.doesNotMatch(await (await fetch(base + '/plan.js')).text(), /TELUS IS CLOSED/);
+    assert.doesNotMatch(await (await fetch(base + '/stack-saved-close.js')).text(), /TELUS IS CLOSED/);
     for (const route of ['/login', '/public/periods.json', '/%70eriods.json', '/data.json::%24DATA',
       '/raw/', '/derived/', '/snapshots/', '/balance-history.json', '/test/fixtures/figures-inputs/card-paid-clear.json',
       '/settlement/capability', '/assistant/current', '/assistant/mcp', '/talk/context']) {
@@ -280,7 +280,7 @@ async function checkDigestDirectoryFailClosed(directory) {
     expectRefusal(launch({ ATLAS_DEMO: '1' }, preload, directory),
       `Unexpected demo asset contents: ${sampleName}`));
 
-  for (const asset of ['public/forecast.js', 'public/plan.js']) {
+  for (const asset of ['public/forecast.js']) {
     const approvedHash = loadApprovedAssets(digestsDir).get(asset);
     const record = digestRecordPath(asset, approvedHash);
     assert.equal(record, `${asset}/${approvedHash}.sha256`);
@@ -480,7 +480,6 @@ function checkDigestScriptAndGitMerges() {
     const digestsDir = path.join(tree, DIGESTS_REL);
     for (const [asset, lineA, lineB] of [
       ['public/forecast.js', 601, 8101],
-      ['public/plan.js', 401, 4101],
     ]) {
       assert.equal(git('checkout', '-q', 'main').status, 0);
       const branchName = path.basename(asset, '.js');

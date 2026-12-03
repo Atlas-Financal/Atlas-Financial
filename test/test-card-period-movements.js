@@ -2,7 +2,6 @@
 const { runForecastSource } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
-const View = require('../public/budget-card-movements');
 const fs = require('node:fs');
 const { fixture, copy } = require('./fixtures/card-period-movements-data');
 let checks = 0;
@@ -177,9 +176,6 @@ for (const [name, assign] of [
   eq(card.netChange.completeness, 'unavailable', name + ' completeness');
   eq(card.postedCoverage, 'incomplete', name + ' coverage');
   eq(card.pendingCoverage, 'unavailable', name + ' pending coverage cannot prove emptiness');
-  const rendered = View.html(publish(y), { money: value => '$' + value.toFixed(2), date: value => value });
-  eq(rendered.includes('No pending authorizations returned.'), false, name + ' no false pending all-clear');
-  eq(rendered.includes('Pending coverage unavailable.'), true, name + ' renderer copies unavailable pending evidence');
   assert.ok(card.reasons.includes('posted-coverage-incomplete'), name + ' reason'); checks++;
 }
 // Cross-card source identity, alias conflict and unflagged posted/pending
@@ -292,116 +288,7 @@ for (const [name, change, reason] of [
   eq(row.netChange.amount, null, 'HELOC ' + name + ' stays unavailable');
   eq(row.reasons.includes(reason), true, 'HELOC ' + name + ' retains reason');
 }
-const helocHtml = View.html(helocPub, { money: value => '$' + value.toFixed(2), date: value => value });
-eq(helocHtml.includes('data-budget-card-toggle="heloc"'), true, 'native renderer supplies the HELOC trigger');
-eq(helocHtml.includes('data-budget-card-panel="heloc"'), true, 'native renderer supplies the HELOC panel');
-// Sheet routing contract + the face trigger balance (renderer level):
-// triggers name the native dialog, panels render hidden as sheet sources,
-// and no inline expansion state or private close control remains.
-const fmt = { money: value => '$' + value.toFixed(2), date: value => value };
-const sheetHtml = View.html(pub, fmt);
-eq(sheetHtml.includes('aria-haspopup="dialog"'), true, 'card triggers name the native dialog lifecycle');
-eq(sheetHtml.includes('aria-expanded'), false, 'no competing inline expansion state remains');
-eq(sheetHtml.includes('data-budget-card-close'), false, 'panel carries no private close control; the sheet owns dismissal');
-eq(/data-budget-card-panel="travelvisa"[^>]* hidden>/.test(sheetHtml), true, 'panels render hidden as native sheet sources');
-// mbna is the publication's manual-statement card. Its statement is dated
-// before the page's date, so its face adds a small "as of <date>" beside the
-// amount (owner-approved 2026-11-11); the manual source stays panel evidence.
-// The amount itself is unchanged.
-eq(/data-budget-card-toggle="mbna"[\s\S]*?card-movement-balance">\$760\.00 <small class="card-movement-asof" data-card-movement-asof>as of 2026-08-08<\/small><\/span>/.test(sheetHtml), true,
-  'stale manual trigger balance shows the amount and its as-of date; provenance stays in the panel');
-// travelvisa has no evidence date and no manual flag: its face balance is
-// likewise the bare amount, so no date and no synced source is invented;
-// the panel keeps the full evidence, stated as date unavailable.
-eq(/data-budget-card-toggle="travelvisa"[\s\S]*?card-movement-balance">\$927\.40<\/span>/.test(sheetHtml), true,
-  'undated non-manual trigger balance invents neither date nor source');
-eq(/data-budget-card-panel="travelvisa"[\s\S]*?Reported balance \$927\.40 · Date unavailable/.test(sheetHtml), true,
-  'panel keeps the undated reported-balance evidence');
-// Face balances print the bare amount for every card — no prefix, no
-// as-of date, no source suffix, no canonical-id exception: Cash Back's
-// face is the amount alone while its panel keeps the dated evidence,
-// and Triangle, previously a face-date exception, prints the bare
-// amount too.
-eq(/data-budget-card-toggle="cashback"[\s\S]*?card-movement-balance">\$2264\.20<\/span>/.test(sheetHtml), true,
-  'Cash Back face is the bare amount');
-eq(/data-budget-card-panel="cashback"[\s\S]*?Reported balance \$2264\.20/.test(sheetHtml), true,
-  'Cash Back panel keeps the reported-balance evidence line');
-eq(/data-budget-card-toggle="triangle"[\s\S]*?card-movement-balance">\$1980\.00 <small class="card-movement-asof" data-card-movement-asof>as of [0-9-]+<\/small><\/span>/.test(sheetHtml), true,
-  'Triangle (manual statement, dated before the page) prints its amount plus an as-of note');
-// The Amazon face name is exactly 'Amazon', keyed on the canonical id;
-// the publication label itself is unchanged and still names the panel.
-eq(/data-budget-card-toggle="mbna"[\s\S]*?card-movement-title">Amazon<span/.test(sheetHtml), true,
-  'Amazon face name is exactly Amazon');
-eq(sheetHtml.includes('data-budget-card-panel="mbna" aria-label="Amazon Mastercard activity"'), true,
-  'Amazon panel keeps the full publication label');
-// A display label that merely contains 'Amazon' is not the Amazon card:
-// the face rules key on canonical identity, never the label substring.
-const decoy = copy(pub); decoy.cards[0].label = 'Amazon Unlimited';
-const decoyHtml = View.html(decoy, fmt);
-eq(/data-budget-card-toggle="travelvisa"[\s\S]*?card-movement-title">Amazon Unlimited<span/.test(decoyHtml), true,
-  'a label containing Amazon is not relabelled');
-eq(/data-budget-card-toggle="travelvisa"[\s\S]*?card-movement-balance">\$927\.40<\/span>/.test(decoyHtml), true,
-  'a label containing Amazon does not change the bare face amount');
-eq(sheetHtml.toLowerCase().includes('payday balance'), false, 'reported balance is never called a payday balance');
-const zeroDebt = copy(x); zeroDebt.debts[2].balance = 0;
-eq(/data-budget-card-toggle="tdcc"[\s\S]*?card-movement-balance">\$0\.00/.test(View.html(publish(zeroDebt), fmt)), true,
-  'genuine zero reported balance renders as zero');
-const historicalHtml = View.html(publish(historical), fmt);
-eq(historicalHtml.includes('card-movement-balance is-unavailable">Unavailable'), true,
-  'historical period trigger shows the unavailable state in the balance slot');
-eq(/card-movement-balance">\$/.test(historicalHtml), false,
-  'historical period trigger never borrows the current reported balance');
-const badBalance = copy(pub); badBalance.cards[0].reportedBalance = { amount: '927.40', date: '2026-08-20', status: 'dated' };
-eq(/data-budget-card-toggle="travelvisa"[\s\S]*?card-movement-balance is-unavailable">Unavailable/.test(View.html(badBalance, fmt)), true,
-  'non-numeric reported balance amount is rejected to the state word, not rendered');
-// The face carries no net furniture at all: no delta span, no qualifier
-// span and no net-unavailable text anywhere in the rendered strip; no
-// net figure prints on the face. The panels keep their own pre-existing
-// evidence wording (asserted there below and in the publication pins
-// above) — unchanged, and no net figure is printed there either.
-eq(sheetHtml.includes('card-movement-delta'), false, 'no trigger prints a net-change delta on the face');
-eq(sheetHtml.includes('card-movement-qualifier'), false, 'no trigger prints a net qualifier on the face');
-eq(sheetHtml.includes('Net unavailable'), false, 'no net-unavailable text prints anywhere in the strip');
-// The heading contract is semantic, not just the painted tile title
-// (Systems Review 5485851551 R1): the region's accessible name and the
-// actual h2 both read exactly 'Credit cards' — no 'Card movement' name
-// and no period dates survive in the heading, in any state.
-eq(/data-budget-card-movements[^>]*aria-label="Credit cards"/.test(sheetHtml), true,
-  'the strip region accessible name is Credit cards');
-eq(sheetHtml.includes('<h2>Credit cards</h2>'), true, 'the semantic heading is exactly Credit cards');
-eq(sheetHtml.includes('Card movement'), false, 'no Card movement heading or label remains in the strip');
-eq(historicalHtml.includes('<h2>Credit cards</h2>'), true, 'the historical strip heading is exactly Credit cards');
-// Condensed panel copy: the payments qualifier keeps its meaning, the
-// generic provider-observation boilerplate sentence is gone.
-eq(sheetHtml.includes('Purpose unconfirmed: payments do not automatically settle scheduled minimums; lender confirmation remains separate.'), true,
-  'payments qualifier condensed with its meaning kept');
-eq(sheetHtml.includes('purchases remain in their spending categories once'), false, 'generic provider boilerplate removed');
-eq(sheetHtml.includes('This dated observation does not establish both period endpoints.'), true,
-  'dated-observation endpoint warning retained');
-// wire(): a trigger click opens its own panel through the supplied native
-// sheet and names the actual dialog; nothing opens inline.
-{
-  const listeners = {};
-  const panel = { attrs: { 'data-budget-card-panel': 'travelvisa', 'aria-label': 'Travel activity' },
-    getAttribute(key) { return this.attrs[key] ?? null; } };
-  const trigger = { attrs: { 'data-budget-card-toggle': 'travelvisa' },
-    getAttribute(key) { return this.attrs[key] ?? null; },
-    setAttribute(key, value) { this.attrs[key] = value; },
-    addEventListener(type, fn) { listeners[type] = fn; } };
-  const strip = { querySelectorAll(sel) { return sel.includes('toggle') ? [trigger] : [panel]; } };
-  const mount = { querySelector(sel) {
-    return sel.includes('card-movements') ? strip : sel.includes('detail-sheet') ? { id: 'budget-detail-sheet' } : null; } };
-  const opened = [];
-  View.wire(mount, { open: (...args) => opened.push(args) });
-  eq(trigger.attrs['aria-haspopup'], 'dialog', 'wire names the native dialog lifecycle');
-  eq(trigger.attrs['aria-controls'], 'budget-detail-sheet', 'wire controls the actual dialog');
-  listeners.click();
-  eq(opened.length, 1, 'trigger click opens through the sheet exactly once');
-  eq(opened[0][0], panel, 'sheet receives the card panel node');
-  eq(opened[0][1], trigger, 'sheet receives the trigger for focus return');
-  eq(opened[0][2], 'Travel activity', 'sheet receives the panel label as its title');
-}
-// Exercise the real observation -> sanitized overlay -> Forecast -> renderer.
+// Exercise the real observation -> sanitized overlay -> Forecast (the previous page's renderer was removed with it, C1 S7).
 // An omitted malformed record must not turn a ledger into a complete zero.
 for (const mode of ['complete', 'empty', 'undated', 'amount-missing', 'foreign-currency', 'malformed-only']) {
   const served = require('./fixtures/card-period-movements-data').helocObserved(mode);
@@ -413,17 +300,10 @@ for (const mode of ['complete', 'empty', 'undated', 'amount-missing', 'foreign-c
   eq(observedHeloc.netChange.amount, mode === 'complete' ? 25.35 : mode === 'empty' ? 0 : null, 'native HELOC ' + mode + ' independent net');
   eq(observedHeloc.status, qualified ? 'ready' : 'unavailable', 'native HELOC ' + mode + ' completeness');
   eq(observedHeloc.reasons.includes('transaction-evidence-unconfirmed'), !qualified, 'native HELOC ' + mode + ' preserves lost-record marker');
-  const rendered = View.html(observedPub, { money: value => '$' + value.toFixed(2), date: value => value });
-  eq(rendered.includes('data-budget-card-toggle="heloc"'), true, 'native HELOC ' + mode + ' renderer identity');
-  if (!qualified) {
-    const helocTrigger = rendered.slice(rendered.indexOf('data-budget-card-toggle="heloc"'));
-    eq(helocTrigger.slice(0, helocTrigger.indexOf('</button>')).includes('Net'), false,
-      'native HELOC ' + mode + ' trigger prints no net claim — it never claims zero');
-  }
 }
 // Provider amount types must earn qualification before numeric conversion.
 // Equal independently specified endpoints do not prove a missing amount.
-// Exercise observation -> sanitized overlay -> Forecast -> native renderer,
+// Exercise observation -> sanitized overlay -> Forecast,
 // retaining a separate invented pending authorization throughout.
 const observedBase = require('./fixtures/budget-surface-data');
 const LivePlan = require('../scripts/live-plan');
@@ -482,13 +362,6 @@ for (const [name, rawAmount, expectedCents, qualified] of [
     qualified ? [expectedCents / 100] : [], name + ' no invented posted amount');
   eq(row.pending.map(tx => tx.amount), [900], name + ' pending remains separate');
   eq(row.posted.length, qualified ? 1 : 0, name + ' posted identity retained only for qualified evidence');
-  const rendered = View.html(publication, { money: value => '$' + value.toFixed(2), date: value => value });
-  eq(rendered.includes('data-budget-card-toggle="heloc"'), true, name + ' native renderer identity');
-  if (!qualified) {
-    const helocTrigger = rendered.slice(rendered.indexOf('data-budget-card-toggle="heloc"'));
-    eq(helocTrigger.slice(0, helocTrigger.indexOf('</button>')).includes('Net'), false,
-      name + ' renderer withholds false zero or one — no net prints on the trigger');
-  }
   eq(JSON.stringify(data), canonicalBefore, name + ' no canonical mutation');
   eq(JSON.stringify(payload), payloadBefore, name + ' no provider input mutation');
   eq(JSON.stringify(accountMap), mapBefore, name + ' no map mutation');

@@ -12,7 +12,6 @@
  * `node test/test-plan-calendar-waterfalls.js`
  */
 const { readForecastEngineSource } = require('./lib/engine-source');
-const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
 const F = require('../public/forecast.js');
@@ -1176,12 +1175,10 @@ console.log('\n=== 13c. classification: Surrey Meat, eating out, Canadian Tire, 
     String(p2.budgetHold));
 }
 
-console.log('\n=== 14. page prints Forecast; leftover is not computed in plan.js ===');
+console.log('\n=== 14. the saved-close drawing prints Forecast; leftover is not computed there ===');
 {
-  const planSrc = read('public/plan.js');
-  const fn = liveBudgetComposerSource(planSrc);
-  ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
-    'the live Budget composer calls no Forecast function');
+  // The drawing the Stack page loads for a saved close (moved unchanged from the deleted classic page, C1 S7).
+  const planSrc = read('public/stack-saved-close.js');
   const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
   ok(budgetFn && /householdBudgetCycleText/.test(budgetFn[0])
       && /cycleUnresolved/.test(budgetFn[0])
@@ -1199,7 +1196,7 @@ console.log('\n=== 14. page prints Forecast; leftover is not computed in plan.js
   const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'live-plan.js'), 'utf8');
   ok(!/fs\.writeFileSync/.test(liveSrc),
     'live-plan.js still does not write data.json');
-  // The classic page's printed cycle label, Planned / Remaining rows and guilt-free rows retired (C1 S4 B2); the plan.js source-text checks above stay until S7.
+  // The classic page's printed cycle label, Planned / Remaining rows and guilt-free rows retired (C1 S4 B2).
 }
 
 function displayedAbs(row) {

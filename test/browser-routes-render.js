@@ -44,20 +44,20 @@ const routes = [
           : 'text/html';
         return intercepted.fulfill({ body: fs.readFileSync(file), contentType: type });
       });
-      await page.goto('http://budget.test' + route.path + '?view=classic');
+      await page.goto('http://budget.test' + route.path);
       await page.waitForFunction(() => {
-        const budget = document.querySelector('#operating-surface');
+        const budget = document.querySelector('#stack-root');
         const heading = document.querySelector('h1, [data-page-shell]');
         const budgetText = budget ? (budget.innerText || '').trim() : '';
         const headingText = heading ? (heading.innerText || '').trim() : '';
         return budgetText.length > 20 || headingText.length > 0;
       }, { timeout: 20000 });
       const face = await page.evaluate(() => {
-        const main = document.querySelector('#operating-surface, [data-page-shell], main, h1');
+        const main = document.querySelector('#stack-root, [data-page-shell], main, h1');
         return {
           text: main ? (main.innerText || '').trim().length : 0,
           nav: document.querySelectorAll('.sitenav, .sitenav-household').length,
-          budget: !!document.querySelector('[data-budget-surface], #operating-surface'),
+          budget: !!document.querySelector('#stack-root'),
         };
       });
       if (pageErrors.length) errors.push(`${route.path} threw ${pageErrors.join(' | ')}`);

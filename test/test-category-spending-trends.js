@@ -14,9 +14,6 @@
 //
 // `node test/test-category-spending-trends.js`
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -135,53 +132,14 @@ const fuel = (planned, spent, tags) => ['fuel', 'Fuel', planned, spent, tags];
   ok(once.periodsUsed === 3 && once.categories[0].averageOverspend === 1, 'one close per period: the first captured');
 }
 
-// Published by recommend, and printed on the page.
+// Published by recommend. (The previous Budget page's printed list and its household-section placement were removed
+// with that page, C1 S7.)
 {
   const history = [1, 2, 3].map(n => close(n, [fuel(100, n === 2 ? 100 : 112.5), ['groceries', 'Groceries', 80, 60]]));
   const today = input({ day: '2030-06-10', kind: 'first-observed', periodStart: '2030-06-10' });
   const advice = F.recommend(today.data.plan, '2030-06-10', { debts: [], periods: [], periodHistory: history });
   ok(advice.categorySpendingTrends && advice.categorySpendingTrends.status === 'ready'
     && advice.categorySpendingTrends.categories[0].averageOverspend === 12.5, 'recommend publishes the trend');
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
-  context.ctx = { advice, asOf: '2030-06-10', plan: today.data.plan };
-  const html = vm.runInContext('budgetCategoryTrendsHtml(ctx)', context);
-  ok(/data-budget-category-trends="ready"/.test(html) && /Fuel/.test(html) && /over in 2 of 3/.test(html)
-    && /averaging \$12\.50 when over/.test(html), 'the page lists Fuel: over in 2 of 3, averaging $12.50 when over');
-  ok(/<small>3 saved pay periods<\/small>/.test(html) && !/last \d+ saved pay periods/.test(html) && !/over on average/.test(html),
-    'the heading counts the saved pay periods used, and no line reads as an average over every period');
-  ok(!/Groceries/.test(html), 'a category never over plan is not listed');
-  ok(!/≈|estimated/.test(html), 'no estimate mark: the figures are calculated from saved closes');
-  context.ctx = { advice: { categorySpendingTrends: F.categorySpendingTrends(history.slice(0, 1)) } };
-  const few = vm.runInContext('budgetCategoryTrendsHtml(ctx)', context);
-  ok(/Not enough saved periods yet \(1 of 3\)/.test(few) && !/No category went over plan/.test(few),
-    'with too few saved periods the page says so, with the count, and never "No category went over plan"');
-  const unreadable = [close(1, [fuel(100, 90)]), close(2, [fuel(100, 90)]), close(3, [fuel(100, 90, 'untagged')])];
-  context.ctx = { advice: { categorySpendingTrends: F.categorySpendingTrends(unreadable) } };
-  const notEnough = vm.runInContext('budgetCategoryTrendsHtml(ctx)', context);
-  ok(/Not enough saved periods yet \(2 of 3\)/.test(notEnough) && !/No category went over plan/.test(notEnough),
-    'three saved closes with one unreadable: the not-enough line, never "No category went over plan"');
-  context.ctx = { advice: { categorySpendingTrends: F.categorySpendingTrends([1, 2, 3].map(n => close(n, [fuel(100, 50)]))) } };
-  ok(/No category went over plan/.test(vm.runInContext('budgetCategoryTrendsHtml(ctx)', context)),
-    'with three readable closes all under plan, the page says no category went over plan');
-  context.ctx = { advice: { categorySpendingTrends: { status: 'ready', periodsUsed: 3,
-    categories: [{ id: 'x', label: 'X', periodsOver: '<b>2</b>', periodsCounted: 3, averageOverspend: 1, trust: 'calculated' }] } } };
-  ok(!/<b>2<\/b>/.test(vm.runInContext('budgetCategoryTrendsHtml(ctx)', context)), 'a non-integer count is never printed');
-  const current = advice.payPeriodViews.find(view => view.timelineRole === 'current');
-  const past = advice.payPeriodViews.find(view => view.timelineRole === 'past');
-  context.ctx = { advice, asOf: '2030-06-10', plan: today.data.plan };
-  context.cur = current; context.past = past;
-  ok(/data-budget-category-trends/.test(vm.runInContext('budgetSpendingSectionHtml(cur, ctx)', context)),
-    'the household section shows it with the current period');
-  ok(!/data-budget-category-trends/.test(vm.runInContext('budgetSpendingSectionHtml(past, ctx)', context)),
-    'and not with a past period');
 }
 
 console.log(`All ${checks} category trend checks passed`);

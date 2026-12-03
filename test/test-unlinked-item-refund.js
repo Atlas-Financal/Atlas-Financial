@@ -1,5 +1,5 @@
 'use strict';
-// The packet behind test/browser-unlinked-item-refund.js, without a browser:
+// The packet an old browser check read, without a browser:
 // an inbound row with no item link of its own that shares its account and
 // merchant with a linked item charge is flagged, and the item's link
 // evidence gains one unresolved 'refund-unlinked' row. Controls (different
@@ -132,9 +132,8 @@ check('control: a refund carrying the tag nets as resolved item evidence', () =>
   assert.deepEqual(evidence.map(e => [e.direction, e.reason]), [['refund', null]]);
 });
 // #880 follow-up (Grok Bot, rule 17: "Yes to the refund-unlinked label for
-// card-to-card refunds"): the printed reason is "Refund not linked", never
-// the generic "Identity unconfirmed". Card-to-card refunds on invented cards.
-const Inventory = require('../public/savings-inventory.js');
+// card-to-card refunds"): the published reason is 'refund-unlinked', never
+// the generic identity-unconfirmed one. Card-to-card refunds on invented cards.
 const CARDS = { 'card-a': 9004, 'card-b': 9006 };
 function cardWorld(chargeCard, refundCard) {
   const w = world({});
@@ -148,39 +147,37 @@ function cardWorld(chargeCard, refundCard) {
     payee: 'Invented trip diner', account: refundCard, providerAccountId: CARDS[refundCard] });
   return w;
 }
-function printed(w) {
+function published(w) {
   const { data, packet, error } = H.dataOf(w);
   assert.equal(error, null);
   const advice = F.recommend(data.plan, data.meta.asOf, { currentPeriodActuals: packet, debts: data.debts });
   const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf: data.meta.asOf, advice });
   const refund = packet.transactions.find(tx => tx.amount === -80);
   assert.ok(refund, 'positive control: the refund row is in the packet');
-  const html = Inventory.html(pub, { asOf: data.meta.asOf, advice });
-  return { refund, packet, rows: [...html.matchAll(new RegExp('<li data-savings-unresolved-transaction="' + refund.id + '">([^<]*)</li>', 'g'))].map(m => m[1]) };
+  const rows = pub.rows.flatMap(row => row.savingsLinks?.unresolved?.evidence ?? [])
+    .filter(item => String(item.transactionRef) === String(refund.id)).map(item => item.reason);
+  return { refund, packet, rows };
 }
-check('card to same card: an untagged refund is flagged and prints "Refund not linked"', () => {
-  const { refund, packet, rows } = printed(cardWorld('card-a', 'card-a'));
+check('card to same card: an untagged refund is flagged and publishes reason refund-unlinked', () => {
+  const { refund, packet, rows } = published(cardWorld('card-a', 'card-a'));
   assert.equal(refund.atlasAccountId, 'card-a');
   assert.equal(refund.linkedItemRefundUnresolved, true);
   assert.deepEqual(packet.savingsLinks.evidence.filter(e => e.transactionRef === refund.id).map(e => e.reason), ['refund-unlinked']);
-  assert.ok(rows.length > 0, 'the real Forecast publication reaches the evidence display');
-  for (const row of rows) {
-    assert.ok(row.endsWith('Unresolved: Refund not linked'), row);
-    assert.doesNotMatch(row, /Identity unconfirmed/);
-  }
+  assert.ok(rows.length > 0, 'the real Forecast publication carries the unresolved evidence');
+  for (const row of rows) assert.equal(row, 'refund-unlinked');
 });
-check('card to another card: as on main, the refund is not flagged and prints no unresolved row', () => {
-  const { refund, packet, rows } = printed(cardWorld('card-a', 'card-b'));
+check('card to another card: as on main, the refund is not flagged and publishes no unresolved row', () => {
+  const { refund, packet, rows } = published(cardWorld('card-a', 'card-b'));
   assert.equal(refund.atlasAccountId, 'card-b');
   assert.equal(refund.linkedItemRefundUnresolved, undefined);
   assert.deepEqual(packet.savingsLinks.evidence.filter(e => e.transactionRef === refund.id), []);
   assert.deepEqual(rows, []);
 });
-check('cash account: the existing case also prints "Refund not linked"', () => {
+check('cash account: the existing case also publishes reason refund-unlinked', () => {
   const w = world({});
-  const { refund, rows } = printed(w);
+  const { refund, rows } = published(w);
   assert.equal(refund.linkedItemRefundUnresolved, true);
-  assert.ok(rows.length > 0 && rows.every(row => row.endsWith('Unresolved: Refund not linked')), JSON.stringify(rows));
+  assert.ok(rows.length > 0 && rows.every(row => row === 'refund-unlinked'), JSON.stringify(rows));
 });
 console.log(failures ? `\n${failures} failure(s)` : '\nall cases pass');
 process.exit(failures ? 1 : 0);

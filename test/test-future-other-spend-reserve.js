@@ -10,12 +10,11 @@
  * Independent of calendarHouseholdBudget (L-002). Synthetic fixtures, not
  * live cents, are the behaviour specification (L-006). The live plan is
  * checked only as a delta against the same plan with the field removed.
+ * The classic page's printed Budget markup for this reserve is deleted with that page (C1 S7,
+ * docs/C1_TEST_DISPOSITIONS.md); every figure and trust stamp Forecast publishes is still checked here.
  *
  * `node test/test-future-other-spend-reserve.js`
  */
-const { loadBudgetPage, liveBudgetComposerSource } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
 // Preserve these retired-policy regression assertions against the explicitly
 // dated historical policy. The active 450 policy has its own independent suite.
@@ -37,7 +36,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs((Number(a) || 0) - (Number(b) || 0)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const RESERVE = 400;
 const OTHER_MONTHLY = 800;
@@ -46,21 +44,6 @@ const EXCLUDED_CYCLE = roundCent(OTHER_MONTHLY * 14 / CALENDAR_MONTH_DAYS);
 const OTHER_ID = 'other-spend';
 const AS_OF = '2026-09-11';
 const PAYDAY = '2026-08-28';
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  // The real Budget page (test/lib/budget-page-harness.js). operatingSurfaceHtml
-  // is the live composition: the Today card plus the compact pay-period content.
-  const page = loadBudgetPage({ Forecast: F, state: { scenario: null, targetBuffer: 500, extraDebtMonthly: 0, incomeOverrides: {}, disabled: [], debts: null, extraDebtTarget: null, extraFacilities: null } });
-  return { operatingSurfaceHtml: ctx => page.surfaceHtml(ctx),
-    budgetHeaderHtml: ctx => page.get('budgetSurfaceParts')().headerHtml(ctx),
-    calendarBudgetHtml: page.get('calendarBudgetHtml'), calendarWaterfallHtml: page.get('calendarWaterfallHtml'), money2: page.get('money2') };
-}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -122,94 +105,8 @@ function holdSum(period) {
     .reduce((sum, row) => sum + (Number(row && row.hold) || 0), 0));
 }
 
-function categoryBlock(html, id) {
-  return String(html || '').split(/data-budget-category="/).slice(1)
-    .map(chunk => 'data-budget-category="' + chunk)
-    .find(chunk => chunk.startsWith('data-budget-category="' + id + '"')) || '';
-}
-
-function questionBlock(html, prompt) {
-  const marker = `data-operating-prompt="${prompt}"`;
-  const at = String(html || '').indexOf(marker);
-  if (at < 0) return '';
-  const next = html.indexOf('data-operating-prompt="', at + marker.length);
-  return html.slice(at, next < 0 ? html.length : next);
-}
-
-function totalBlock(html) {
-  const marker = 'data-household-budget-total';
-  const at = String(html || '').indexOf(marker);
-  if (at < 0) return '';
-  const end = html.indexOf('</p>', at);
-  return html.slice(at, end < 0 ? html.length : end);
-}
-
-const composer = loadComposer();
 ok(near(EXCLUDED_CYCLE, 367.97),
   'independent excluded smear is $800 × 14 / calendar-month days = $367.97, not $400');
-
-console.log('\n=== 1. Budget operating surface drops the header and More views ===');
-{
-  const page = fs.readFileSync(path.join(__dirname, '..', 'public/index.html'), 'utf8');
-  const operating = page.slice(page.indexOf('id="operating-surface"'), page.indexOf('id="payday-answer"'));
-  ok(!/class="brand">Household finances</.test(page),
-    'Budget page does not render the Household finances brand row');
-  ok(!/id="theme-btn"/.test(page) && !/action="\/logout"/.test(page),
-    'Budget page does not render Theme or Sign out');
-  ok(!/id="asof"/.test(page),
-    'Budget page does not render the as-at chip');
-  ok(!/<h1>This payday<\/h1>/.test(page)
-      && !/Live Current Balance, then this payday/.test(page),
-    'Budget page does not render the This payday heading or its lede');
-  ok(/id="operating-surface"/.test(operating)
-      && /id="operating-surface-body"/.test(operating)
-      && !/<h1/.test(operating),
-    'the operating surface opens on its body, with no heading ahead of it');
-  ok(!/data-nav="budget"/.test(page) && !/data-nav="forecast"/.test(page),
-    'the Budget page does not carry the household nav links');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const surface = (liveBudgetComposerSource(planSrc) || [''])[0];
-  ok(!/More views/.test(surface) && !/data-plan-look/.test(surface),
-    'the live Budget composer does not build a More views control');
-  const timeline = grab(planSrc, /^function payPeriodTimelineHtml\([\s\S]*?\n\}$/m, 'payPeriodTimelineHtml');
-  ok(timeline.indexOf('liveCurrentBalanceHtml') >= 0
-      && timeline.indexOf('liveCurrentBalanceHtml') < timeline.indexOf('payPeriodNavigatorHtml')
-      && timeline.indexOf('payPeriodNavigatorHtml') < timeline.indexOf('calendarWaterfallHtml'),
-    'Current Balance is printed before the pay-period selector and financial cards');
-}
-
-console.log('\n=== 2. Current Balance precedes the linked selectors ===');
-{
-  const advice = recommend(syntheticPlan(RESERVE));
-  const html = composer.operatingSurfaceHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly, plan: syntheticPlan(RESERVE),
-  });
-  // Live Budget: the month / pay-period wheels sit in the window header's
-  // chooser (above the Today card); the Today card's Current balance
-  // precedes the selected period's Income, Bills, Household Budget and
-  // Balance After Deductions.
-  const header = composer.budgetHeaderHtml({
-    advice, weekly: advice.weekly, recommended: advice.weekly, plan: syntheticPlan(RESERVE),
-  });
-  const selectorAt = header.indexOf('data-pay-period-navigator');
-  const monthAt = header.indexOf('data-budget-wheel="month"');
-  const periodAt = header.indexOf('data-budget-wheel="period"');
-  const balanceAt = html.indexOf('data-live-current-balance');
-  const incomeAt = html.indexOf('data-operating-prompt="Income"');
-  const billsAt = html.indexOf('data-operating-prompt="Bills"');
-  const budgetAt = html.indexOf('data-operating-prompt="Household budget"');
-  const badAt = html.indexOf('data-operating-prompt="Balance After Deductions"');
-  ok(selectorAt >= 0 && monthAt > selectorAt && periodAt > monthAt,
-    'month wheel is inside the navigator');
-  ok(balanceAt >= 0
-      && incomeAt > balanceAt && billsAt > incomeAt
-      && budgetAt > billsAt && badAt > budgetAt,
-    'order is Current Balance, month, pay period, Income, Bills, Household Budget, Balance After Deductions');
-  ok(!/More views/.test(html) && !/data-plan-look/.test(html),
-    'rendered Budget surface has no More views control');
-  ok(!/Household finances/.test(html) && !/Theme: Auto/.test(html) && !/Sign out/.test(html),
-    'rendered operating sheet does not reprint the removed header');
-}
 
 console.log('\n=== 3. current period does not receive the $400; a future period does, once ===');
 {
@@ -255,48 +152,6 @@ console.log('\n=== 3. current period does not receive the $400; a future period 
     'future income and bills do not move');
   ok(!near(row.hold, EXCLUDED_CYCLE),
     'the reserve is not the $367.97 monthly smear');
-  const html = composer.calendarBudgetHtml(future);
-  const otherBlock = categoryBlock(html, OTHER_ID);
-  const groceryBlock = categoryBlock(html, 'groceries');
-  ok(/data-budget-category="other-spend"/.test(html)
-      && /Other Spend/.test(html)
-      && html.includes(composer.money2(RESERVE))
-      && (html.match(/data-budget-category="other-spend"/g) || []).length === 1,
-    'Budget prints the Forecast Other Spend amount and does not invent a second one');
-  ok(/data-budget-trust="estimated"/.test(otherBlock)
-      && !/≈|<span class="est">/.test(otherBlock)
-      && otherBlock.includes(composer.money2(RESERVE)),
-    'the future Other Spend row is printed without an estimate marker');
-  ok(groceryBlock && !/≈ estimated/.test(groceryBlock)
-      && !/data-budget-trust="estimated"/.test(groceryBlock),
-    'other future Household Budget rows do not gain this estimate marker');
-  const total = totalBlock(html);
-  ok(/data-budget-hold-trust="estimated"/.test(total)
-      && !/≈|<span class="est">/.test(total)
-      && /data-household-budget-total-amount>[^<]*</.test(total)
-      && total.includes(composer.money2(future.budgetHold)),
-    'the future Household Budget total prints Forecast budgetHold');
-  const waterfall = composer.calendarWaterfallHtml(future);
-  const bad = questionBlock(waterfall, 'Balance After Deductions');
-  const afterBills = questionBlock(waterfall, 'Balance after bills');
-  ok(/data-balance-trust="estimated"/.test(bad)
-      && !/≈|<span class="est">/.test(bad)
-      && bad.includes(composer.money2(future.balanceAfterDeductions)),
-    'future Balance After Deductions prints the Forecast remainder');
-  ok(!/data-balance-trust="estimated"/.test(afterBills)
-      && !/≈ estimated/.test(afterBills),
-    'Balance after bills does not inherit the Other Spend estimate marker');
-  const currentHtml = composer.calendarBudgetHtml(current);
-  const currentWaterfall = composer.calendarWaterfallHtml(current);
-  ok(!/data-budget-category="other-spend"/.test(currentHtml),
-    'current Household Budget HTML does not print Other Spend');
-  ok(!/≈ estimated/.test(currentHtml) && !/data-budget-hold-trust="estimated"/.test(currentHtml),
-    'the current Household Budget total does not gain the estimate marker');
-  ok(current.balanceAfterDeductionsTrust == null
-      && current.plannedCostFunding.trust === 'estimated'
-      && /data-balance-trust="estimated"/.test(currentWaterfall)
-      && !/≈|<span class="est">/.test(questionBlock(currentWaterfall, 'Balance After Deductions')),
-    'original current deductions remain calculated; the proposed-funding remainder prints without a trust mark');
 }
 
 console.log('\n=== 4. Forecast stays the authority; unrelated published figures stay put ===');
@@ -378,58 +233,18 @@ console.log('\n=== 4. Forecast stays the authority; unrelated published figures 
       && /budgetHoldTrust:/.test(forecastSrc)
       && /balanceAfterDeductionsTrust:/.test(forecastSrc),
     'the $400 enters through Forecast');
-  // Every page script, the Stack page included, not plan.js alone (test/lib/page-scripts.js).
+  // Every page script, the Stack page included (test/lib/page-scripts.js).
   const addsOrSubtracts = require('./lib/page-scripts').pageScriptsMatching(
     /balanceAfterDeductions\s*-\s*400/, /budgetHold\s*\+\s*400/);
-  ok(addsOrSubtracts.length === 0, 'no page script (classic or Stack) subtracts or adds the $400 itself',
+  ok(addsOrSubtracts.length === 0, 'no page script subtracts or adds the $400 itself',
     addsOrSubtracts.join(', ') || 'none');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  ok(!planSrc.includes('<span class="est">≈ estimated</span>'),
-    'Budget omits the estimate marker');
-  const liveCurrent = viewsA.find(row => row && row.timelineRole === 'current');
+
   const livePast = viewsA.find(row => row && row.timelineRole === 'past');
-  const liveFuture = viewsA.find(row => row && (row.timelineRole === 'next' || row.timelineRole === 'future'));
-  const liveCurrentHtml = composer.calendarWaterfallHtml(liveCurrent);
-  const livePastHtml = composer.calendarWaterfallHtml(livePast);
-  const livePastBad = questionBlock(livePastHtml, 'Balance After Deductions');
-  const livePastResult = /<div[^>]*data-budget-period-result[^>]*>[\s\S]*?<\/div>/.exec(livePastHtml)?.[0] || '';
-  const liveFutureHtml = composer.calendarWaterfallHtml(liveFuture);
-  const liveFutureOther = categoryBlock(liveFutureHtml, OTHER_ID);
-  const liveFutureTotal = totalBlock(liveFutureHtml);
-  const liveFutureBad = questionBlock(liveFutureHtml, 'Balance After Deductions');
-  ok(liveFuture
-      && /data-budget-trust="estimated"/.test(liveFutureOther)
-      && !/≈|<span class="est">/.test(liveFutureOther)
-      && /data-budget-hold-trust="estimated"/.test(liveFutureTotal)
-      && !/≈|<span class="est">/.test(liveFutureTotal)
-      && liveFutureTotal.includes(composer.money2(liveFuture.budgetHold))
-      && /data-balance-trust="estimated"/.test(liveFutureBad)
-      && !/≈|<span class="est">/.test(liveFutureBad)
-      && liveFutureBad.includes(composer.money2(liveFuture.balanceAfterDeductions)),
-    'a live future pay period shows plain figures for Other Spend, the total, and Balance After Deductions');
-  ok(liveCurrent && !/data-budget-hold-trust="estimated"/.test(liveCurrentHtml)
-      && /data-balance-trust="estimated"/.test(liveCurrentHtml)
-        === (liveCurrent.balanceAfterDeductionsTrust === 'estimated')
-      && !/data-budget-category="other-spend"/.test(liveCurrentHtml),
-    'the live current pay period preserves income/bill trust without the Other Spend reserve marker');
-  ok(livePast && !/data-budget-hold-trust="estimated"/.test(livePastHtml)
-      && !/data-budget-category="other-spend"/.test(livePastHtml),
-    'a live past pay period does not receive the future-only Other Spend reserve marker');
-  // An estimated engine remainder does not establish qualified whole-period
-  // historical BAD. Require withholding at each aggregate publication hook;
-  // source terms and the current/future estimated-state checks stay separate.
+  // An estimated engine remainder does not establish qualified whole-period historical BAD: Forecast stamps it
+  // estimated, which is what the Stack page withholds on (test-stack-waterfall.js).
   ok(livePast && Number.isFinite(livePast.balanceAfterDeductions)
-      && livePast.balanceAfterDeductionsTrust === 'estimated'
-      && /data-budget-result-trust="unavailable"/.test(livePastBad)
-      && /Unavailable<span data-budget-result-amount><\/span>/.test(livePastBad)
-      && !/data-balance-trust="estimated"/.test(livePastBad),
-    'historical Q07 withholds the estimated model remainder as Unavailable with no result amount');
-  ok(/data-budget-result-trust="unavailable"/.test(livePastResult)
-      && /Unavailable<span data-budget-result-amount><\/span>/.test(livePastResult),
-    'historical hero withholds the aggregate result with an empty amount hook');
-  ok(/data-bad-term="balanceAfterDeductions" data-bad-term-trust="unavailable"><span data-bad-term-label>[^<]*<\/span><span data-bad-term-value>Unavailable<span data-bad-term-amount><\/span>/.test(livePastBad)
-      && /data-bad-historical-withheld/.test(livePastBad),
-    'historical BAD term is unavailable with no amount and retains the whole-period qualification warning');
+      && livePast.balanceAfterDeductionsTrust === 'estimated',
+    'a live past pay period carries the estimated model remainder as estimated');
 }
 
 if (failures) {

@@ -1,5 +1,6 @@
 'use strict';
-// Synthetic acceptance of reserve evidence and its current/future consumers.
+// Synthetic acceptance of reserve evidence and its current/future consumers (Forecast, and the saved-close
+// drawing in public/stack-saved-close.js).
 // The existing fixture supplies the independent operating ledger; only reserve
 // observations go through the real provider observer here. This is not a full
 // live-overlay, server-cache, browser, or household acceptance test.
@@ -174,11 +175,10 @@ function budgetPage(x) {
     localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
   page.window = page;
   page.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const name of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
+  for (const name of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
     if (name === 'bill-detail') vm.runInContext('App.boot=()=>{};', page);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8'), page);
   }
-  vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', page);
   page.src = { plan: { ...x.input.data.plan, savingsPoolObservation: x.report.savingsPools },
     debts: x.input.data.debts, asOf: x.input.data.meta.asOf, advice: x.advice,
     liveOverlay: x.input.data.liveOverlay, weekly: 40, weeklyOverride: 40 };
@@ -214,8 +214,12 @@ for (const [start, label] of [
     assert.deepEqual(packet.plannedRequirements.rows, [], 'elapsed goals remain retired');
   }
   try {
-    const html = vm.runInContext('budgetSavingsGoalsHtml(src,period,null)', page);
-    assert.ok(html.includes('<p class="budget-surface-eyebrow">' + label + '</p>'), 'selected-period label');
+    // The saved-close drawing (public/stack-saved-close.js): the current period's Savings step, and a selected future
+    // period's Savings detail from the same published packet.
+    page.packet = packet;
+    const html = start === '2026-10-02'
+      ? vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:packet,inventory:src.advice.savingsInventory,asOf:src.asOf})', page)
+      : vm.runInContext('budgetDailySavingsHtml(packet)', page);
     assert.match(html.split('data-budget-daily-proposal>')[1].split('</strong>')[0], /Unavailable/);
     if (start !== '2026-10-02') {
       assert.match(html, /No remaining Savings requirements\./);

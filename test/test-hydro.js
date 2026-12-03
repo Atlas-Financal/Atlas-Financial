@@ -391,48 +391,6 @@ console.log('\n=== G. reconciliation remains non-writing ===');
     'CLI reconcile does not write data.json');
 }
 
-console.log('\n=== Plan calendar and 14-day agenda: external vs cash outflow ===');
-{
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  const evHtml = /const evHtml = e => \{([\s\S]*?)\n  \};/.exec(planSrc);
-  ok(!!evHtml, 'calendar evHtml helper is mechanically readable');
-  const evBody = evHtml ? evHtml[1] : '';
-  ok(/isExternalObligation\(e\)/.test(evBody) && /jointCash === false/.test(planSrc)
-      && /!isCardPaidReserve\(e\)/.test(planSrc),
-    'calendar presentation keys off jointCash === false, excluding card-paid reserves');
-  ok(/cls =[\s\S]*external \? 'external'[\s\S]*: 'out'/.test(evBody)
-    || /external \? 'external'/.test(evBody),
-    'calendar uses class external, not out, for jointCash:false');
-  ok(/external household obligation/.test(evBody),
-    'calendar names an external household obligation, not a cash movement');
-  ok(/does not reduce joint cash/.test(evBody),
-    'calendar title says the obligation does not reduce joint cash');
-  ok(!/external[\s\S]{0,80}−\$\{money/.test(evBody),
-    'external calendar body does not use the − cash-outflow prefix');
-  ok(/e\.kind === 'noncash' \? '' : e\.amount > 0 \? '\+' : '−'/.test(evBody),
-    'ordinary joint-cash events still render with + / − cash prefixes');
-
-  const agenda = /\$\('agenda-14'\)\.innerHTML = near\.length \? near\.map\(e => \{([\s\S]*?)\}\)\.join\(''\)/.exec(planSrc);
-  ok(!!agenda, '14-day agenda renderer is mechanically readable');
-  const agBody = agenda ? agenda[1] : '';
-  ok(/isExternalObligation\(e\)/.test(agBody),
-    '14-day agenda keys off the same jointCash === false helper');
-  ok(/rowClass = external \? 'external' : \(e\.amount > 0 \? 'in' : 'out'\)/.test(agBody),
-    '14-day agenda uses class external, not out, for jointCash:false');
-  ok(/paid from \$\{escapeHtml\(externalPayerLabel\(plan, e\)\)\}/.test(agBody)
-    && /not joint-cash/.test(agBody),
-    '14-day agenda says paid from the paying account and not joint-cash');
-  ok(/external\s*\n\s*\? money\(Math\.abs\(e\.amount\)\)/.test(agBody)
-    || /external\s*\? money\(Math\.abs\(e\.amount\)\)/.test(agBody),
-    '14-day external amount is not prefixed as a cash outflow');
-  ok(/e\.amount > 0 \? '\+' : '−'/.test(agBody)
-    && /e\.amount > 0 \? 'in' : 'out'/.test(agBody)
-    && /e\.amount > 0 \? 'pos' : 'neg'/.test(agBody),
-    'ordinary 14-day rows still render as in/out cash movements');
-  ok(/Amanda \/ TENNIS INCOME/.test(planSrc),
-    'Amanda / TENNIS INCOME is the held-elsewhere payer display label');
-}
-
 console.log('\n=== paying-account report: one, shared, and conflicting payers ===');
 {
   const payingObs = extra => Object.assign({

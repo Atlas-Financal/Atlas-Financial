@@ -1,5 +1,5 @@
 'use strict';
-/* Focused proof for the Plan page's remaining food-and-fuel monthly figures.
+/* Focused proof for the Budget page's food-and-fuel monthly figures.
  * Forecast.budgetBreakdown already decides target vs historical as each
  * category's `gross` (pre-dated). The cap block publishes the grocery/fuel
  * pair from that field; `planned` stays the post-dated amount the weekly
@@ -9,7 +9,6 @@
  * Before the move, replacing `food.target || food.historical` with
  * `food.historical` left npm test green — ALL 20 SUITES PASSED.
  */
-const fs = require('fs');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('./fixtures/retired-fuel-policy')(require('../data.json'));
@@ -21,7 +20,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`);
 };
 const same = (a, b) => a === b;
-const read = p => sourceText(fs.readFileSync(p, 'utf8'));
 
 /* Independent fixture. Owner targets beat the historical averages.
  *
@@ -196,16 +194,9 @@ ok(liveB.cap && same(liveB.cap.foodFuelPlannedMonthly, LIVE_GROCERIES + LIVE_FUE
   liveB.cap ? String(liveB.cap.foodFuelPlannedMonthly) : 'none');
 
 console.log('\n=== page is a renderer; againstCap does not re-decide ===');
-const page = read('public/plan.js');
-const pageCode = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-const { pageCodeMatching, pageScriptsMatching } = require('./lib/page-scripts');
-// Positive "the classic page reads Forecast.X" assertions stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md Q4);
-// the "never" assertions read every page script, the Stack page included.
+const { pageCodeMatching } = require('./lib/page-scripts');
+// The "never" assertions read every page script, the Stack page included.
 const never = (...res) => pageCodeMatching(...res);
-ok(/cap\.groceriesMonthly/.test(page) && /cap\.fuelMonthly/.test(page),
-  'the Plan page reads the monthly figures from the cap block');
-ok(/cap\.groceriesHasOwnerTarget/.test(page),
-  'and the owner-budget chip from the returned flag');
 ok(never(/id === 'groceries'/, /id === 'fuel'/).length === 0,
   'the page no longer selects the grocery or fuel category (no page script, classic or Stack)', never(/id === 'groceries'/, /id === 'fuel'/).join(', ') || 'none');
 ok(never(/target\s*\|\|\s*\w*\.?historical/).length === 0,

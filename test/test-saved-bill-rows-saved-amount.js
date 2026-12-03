@@ -1,23 +1,22 @@
 'use strict';
-// Saved bill rows print their saved amount, tagged as the close saved it (bug
-// hunt, saved closed-period fixes, PR 2). The Bills list reads a row's display
+// Saved bill rows carry their saved amount, tagged as the close saved it (bug
+// hunt, saved closed-period fixes, PR 2). A Bills row reads a row's display
 // amount (`movement`) and its tag (`displayAmountTrust`). The archive keeps
 // neither, so a saved bill row printed "Unavailable" for every amount. They are
 // now derived from what the close saved, by the live builder's rule, and the
-// tag is never more certain than the saved one (owner stop 2). Invented data
+// tag is never more certain than the saved one (owner stop 2). The previous
+// page's Bills list row, which printed these, was removed with that page
+// (C1 S7); the published amounts and tags are asserted here. Invented data
 // only (test/fixtures/private-period-history-input.js; cycle Feb 1-14 2030).
 //
-//   S1 a saved scheduled bill prints its SAVED amount, not today's, and not
+//   S1 a saved scheduled bill carries its SAVED amount, not today's, and not
 //      "Unavailable"; the tag follows the saved confidence word
-//   S2 a saved paid bill prints its observed actual, never tagged calculated
+//   S2 a saved paid bill carries its observed actual, never tagged calculated
 //      (a saved row carries no posting evidence)
 //   S3 an amount the close did not save stays Unavailable
 //   S4 the tag is never more certain than the saved one, over every combination
 //   S5 what the capture itself carries is never overwritten
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -49,22 +48,6 @@ const withRow = (record, patch) => {
   return copy;
 };
 
-// The Bills list page path.
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) vm.runInContext(script(name), context);
-const listAmount = row => {
-  context.r = row;
-  const html = vm.runInContext('budgetBillBrowseRowHtml(r)', context);
-  return (html.match(/budget-bill-amount">([\s\S]*?)<\/span><span class="budget-bill-state"/) || [])[1] || '';
-};
-const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const billOf = view => view.bills[0];
 
 // S1 scheduled, confirmed.
@@ -76,25 +59,21 @@ const pastConfirmed = replay([confirmed]);
 ok(pastConfirmed.capturedClose && billOf(pastConfirmed).planned === 30, 'the period is the saved close, with its $30 bill');
 ok(billOf(pastConfirmed).movement === -30 && billOf(pastConfirmed).displayAmountBasis === 'schedule'
   && billOf(pastConfirmed).displayAmountTrust === 'calculated', 'the display amount is the saved 30, tagged calculated');
-ok(text(listAmount(billOf(pastConfirmed))) === '$30.00', 'the Bills list prints the saved $30.00, not Unavailable, not today\'s $45.00');
 
 // S1 scheduled: the saved trust stays estimated and both amounts use the same presentation.
 const estimated = saveClose(30, 'estimated');
 const pastEstimated = replay([estimated]);
-ok(billOf(pastEstimated).displayAmountTrust === 'estimated'
-  && listAmount(billOf(pastEstimated)) === '$30.00',
-  'an estimated saved bill prints the same plain $30.00 as a confirmed bill');
+ok(billOf(pastEstimated).displayAmountTrust === 'estimated' && billOf(pastEstimated).movement === -30,
+  'an estimated saved bill carries the same saved 30 as a confirmed bill, tagged estimated');
 
 // S1 a saved row is not today's row: today's plan amount (45) never prints.
-for (const past of [pastConfirmed, pastEstimated]) ok(!/45\.00/.test(listAmount(billOf(past))), "today's $45.00 does not print on a saved bill");
+for (const past of [pastConfirmed, pastEstimated]) ok(billOf(past).movement !== -45 && billOf(past).planned === 30, "today's $45.00 is not a saved bill's amount");
 
 // S2 a saved paid bill with an observed actual.
 const paid = withRow(confirmed, { status: 'PAID', settlement: 'represented', actual: 52.67, remaining: 0, planned: 47.39, amount: 47.39 });
 const pastPaid = replay([paid]);
 ok(billOf(pastPaid).movement === -52.67 && billOf(pastPaid).displayAmountBasis === 'unconfirmed-actual'
   && billOf(pastPaid).displayAmountTrust === 'estimated', 'a paid saved row displays its observed actual, tagged estimated');
-ok(listAmount(billOf(pastPaid)) === '$52.67',
-  'the Bills list prints the saved $52.67 actual without a trust marker');
 ok(billOf(pastPaid).displayAmountTrust !== 'calculated' && billOf(pastPaid).displayAmountBasis !== 'posted-actual',
   'a saved row is never claimed as a posted actual (it carries no posting evidence)');
 // Paid with no observed actual displays the planned amount, as the live builder does.
@@ -103,13 +82,13 @@ ok(billOf(paidNoActual).movement === -30 && billOf(paidNoActual).displayAmountBa
 
 // S3 no saved amount: Unavailable, never invented.
 const noAmount = replay([withRow(confirmed, { planned: null, amount: null, remaining: null, actual: null })]);
-ok(!Object.hasOwn(billOf(noAmount), 'movement') && /Unavailable/.test(listAmount(billOf(noAmount))),
-  'a bill the close saved no amount for prints Unavailable');
+ok(!Object.hasOwn(billOf(noAmount), 'movement'),
+  'a bill the close saved no amount for carries no display amount');
 
 // S3 an unrecognised saved confidence word is unknown, never a bare figure.
 const guessed = replay([withRow(confirmed, { confidence: 'guessed' })]);
-ok(billOf(guessed).displayAmountTrust === 'unknown' && /Unavailable/.test(listAmount(billOf(guessed))),
-  'an unrecognised saved confidence word prints Unavailable, never a bare amount');
+ok(billOf(guessed).displayAmountTrust === 'unknown',
+  'an unrecognised saved confidence word is tagged unknown, never a bare amount');
 
 // S4 never more certain than the saved tag, over every saved combination.
 // The rank checks the published trust, independently of how the amount is printed.
@@ -136,9 +115,8 @@ ok(combos === 40, 'every saved combination was checked');
 // retains estimated trust, as the live path does.
 const trusted = replay([withRow(confirmed, { status: 'PAID', settlement: 'represented', actual: null, remaining: 0,
   settlementBasis: 'schedule-trust-on-due' })]);
-ok(billOf(trusted).movement === -30 && billOf(trusted).displayAmountTrust === 'estimated'
-  && listAmount(billOf(trusted)) === '$30.00',
-  'settlement by schedule keeps estimated trust and prints the saved $30.00 without a marker');
+ok(billOf(trusted).movement === -30 && billOf(trusted).displayAmountTrust === 'estimated',
+  'settlement by schedule keeps estimated trust and the saved 30');
 
 // S5 what the capture carries stands.
 const carrying = withRow(confirmed, { movement: -12.34, displayAmountTrust: 'estimated', displayAmountBasis: 'schedule' });
@@ -146,4 +124,4 @@ const pastCarrying = replay([carrying]);
 ok(billOf(pastCarrying).movement === -12.34 && billOf(pastCarrying).displayAmountTrust === 'estimated',
   'a display amount or tag the capture itself carries is never overwritten');
 
-console.log('PASS saved bill rows print their saved amount: ' + checks + ' checks');
+console.log('PASS saved bill rows carry their saved amount: ' + checks + ' checks');

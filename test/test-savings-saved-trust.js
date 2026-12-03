@@ -12,8 +12,6 @@
 // production path; expectations are hand-derived and written as literals.
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
 const F = require(path.join(ROOT, 'public/forecast'));
 const H = require('./acceptance/harness.js');
@@ -90,36 +88,6 @@ function read(trip, gift) {
   const group = pub.rows.find(r => r.key === 'group:club');
   assert.deepEqual([group.saved, group.savedTrust, group.needed], [700, 'estimated', 800],
     'group Saved includes the weaker interleaved dependency');
-
-  // Exercise both production member printers even where Chromium is unavailable.
-  // The standalone browser companion covers the real page boot separately.
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan']) {
-    if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', script + '.js'), 'utf8'), ctx);
-  }
-  ctx.member = { item: advice.savingsFunding.backing.items.find(i => i.id === 'late'), thisPeriod: 0 };
-  const shown = vm.runInContext('budgetSavingsMemberFigures(member,"calculated").saved', ctx);
-  assert.doesNotMatch(shown.replace(/<[^>]+>/g, ''), /≈|estimated/);
-  assert.match(shown, /\$500\.00/, 'Budget member shows its published Saved amount');
-  assert.doesNotMatch(shown, /calculated/, 'Budget member does not promote Saved');
-  ctx.funding = advice.savingsFunding; ctx.advice = advice;
-  const inventory = vm.runInContext('SavingsInventory.html(funding,{asOf:"2026-10-14",advice})', ctx);
-  assert.match(inventory, /Invented late[^]*?Currently backed<\/dt><dd>\$500\.00<\/dd>/,
-    'unchanged current-main inventory member honors the Saved-specific estimate');
-  for (const trust of ['calculated', 'estimated', 'unknown']) for (const savedTrust of [undefined, 'estimated']) {
-    ctx.member = { item: { saved: 500, needed: 600, trust, ...(savedTrust ? { savedTrust } : {}) }, thisPeriod: 0 };
-    const result = vm.runInContext('budgetSavingsMemberFigures(member,"calculated").saved', ctx);
-    const expected = trust === 'unknown' ? 'Unavailable' : '$500.00';
-    assert.ok(result.replace(/<[^>]+>/g, '').trim() === expected, 'member preserves weaker need/Saved trust: ' + trust + '/' + savedTrust);
-    assert.ok(vm.runInContext('budgetSavingsMemberFigures(member,"calculated",true).saved', ctx).includes('budget-v3-unknown'),
-      'historical member remains withheld');
-  }
 }
 for (const confidence of ['confirmed', 'estimated', 'unknown']) {
   // Missing point amount cannot become a known zero or an estimated Saved.

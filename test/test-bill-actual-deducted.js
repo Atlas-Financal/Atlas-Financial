@@ -1,17 +1,16 @@
 'use strict';
 // Finding 6 (#821 finish-line audit 6788704527): once a paid bill's observed
 // actual is known, the payday plan deducts what actually left, once, and the
-// page's bill totals agree. An actual below the plan keeps the plan (a
+// published bill totals agree. An actual below the plan keeps the plan (a
 // cheaper bill and a partial payment look the same, #962 6.4/6.17). Unknown
 // stays withheld. Invented household only (test/fixtures/budget-surface-data.js):
 // a hydro bill planned at 120, paid on Aug 18 through the real observer,
-// overlay and Forecast, and printed through the real Budget page VM harness.
+// overlay and Forecast.
 //
 // Independent proof: every expected figure is hand arithmetic from the
 // invented inputs (planned bills 1400 + 120 + 60 + 85; the paid amount), or
 // a comparison with the run where hydro is still unpaid, a path that never
 // reads an observed actual. No figure is checked against itself.
-const { createClassicBudgetPage, stripMarkup } = require('./lib/budget-page-harness');
 const assert = require('node:assert/strict');
 const Fixture = require('./fixtures/budget-surface-data');
 const Live = require('../scripts/live-plan');
@@ -21,9 +20,6 @@ let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
 const quiet = fn => { const e = console.error; console.error = () => {}; try { return fn(); } finally { console.error = e; } };
 const cents = n => Math.round(n * 100);
-
-const page = createClassicBudgetPage();
-eq(page.context.location.search, '?view=classic', 'exercise the Classic view that owns this disclosure');
 
 const PLANNED = { mortgage: 1400, hydro: 120, 'card-minimum': 60, internet: 85 };
 function run({ paid = null, hydroAmount, pending = false } = {}) {
@@ -39,8 +35,7 @@ function run({ paid = null, hydroAmount, pending = false } = {}) {
     currentPeriodActuals: data.liveOverlay.currentPeriodActuals, operatingPlan: data.liveOverlay.operatingPlan }).defaultView;
   const period = view.calendarPeriods[0];
   const hydro = period.bills.find(b => b.id === 'hydro');
-  const text = quiet(() => stripMarkup(page.render(data)));
-  return { data, view, period, hydro, text };
+  return { data, view, period, hydro };
 }
 
 const unpaid = run();
@@ -75,13 +70,10 @@ for (const [label, r] of [['overpaid', over], ['exact', exact], ['unpaid', unpai
   eq(cents(r.period.paidBills + r.period.remainingBills), cents(r.period.periodBillLoad), label + ': Paid + Remaining equals the amount deducted');
 }
 eq(cents(over.period.paidBills), cents(1400 + 150), 'overpaid: Paid discloses the observed 150 with the mortgage');
-const money = (text, label) => (text.match(new RegExp(label + '[^$]{0,40}(\\$[\\d,]+\\.\\d\\d)')) || [])[1] || null;
-for (const [label, r, total] of [['overpaid', over, '$1,695.00'], ['unpaid', unpaid, '$1,665.00']]) {
-  eq(money(r.text, 'Total bills this period'), total, label + ': the Budget page prints Total bills this period ' + total);
-  eq(money(r.text, 'The plan deducts'), total, label + ': the page\'s "The plan deducts" agrees with Total bills');
-}
-eq(over.text.includes('$1,602.01'), true, 'overpaid: the page prints Balance After Deductions 1,632.01 − 30');
-eq(unpaid.text.includes('$1,632.01'), true, 'unpaid: the page prints the reference Balance After Deductions');
+
+// Absolute hand figures the page used to print (Balance After Deductions 1,632.01 unpaid, 1,632.01 - 30 overpaid).
+eq(cents(unpaid.period.balanceAfterDeductions), cents(1632.01), 'unpaid: Balance After Deductions is the hand figure');
+eq(cents(over.period.balanceAfterDeductions), cents(1602.01), 'overpaid: Balance After Deductions is 1,632.01 - 30');
 
 // 5. Unknown stays withheld, never replaced by an observed actual or a zero.
 const unknown = run({ paid: 150, hydroAmount: null });

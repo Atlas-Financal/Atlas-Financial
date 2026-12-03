@@ -2,7 +2,6 @@
 // The live fetch's provider GETs: me, plaid and manual accounts, categories, tags,
 // the windowed and pending transactions, and the recurring-items read (S1).
 // Seven reads, the recurring-items read, the two budget reads and the 200-day fixed-amount history read (#1355).
-const { createClassicBudgetPage, stripMarkup } = require('./lib/budget-page-harness');
 const PROVIDER_GETS = 11;
 // OD-2 (#821, owner 2026-11-11): the same provider evidence gives the same
 // Budget whatever the request clock or a restart. Invented household only
@@ -13,7 +12,8 @@ const PROVIDER_GETS = 11;
 // unchanged own-day evaluation of the same evidence (a qualified current
 // refresh made on the evidence day itself) and with the incumbent warm
 // retained cohort, never with itself. Non-vacuous: valid views are kept and
-// invalid answers are still refused in the same run.
+// invalid answers are still refused in the same run. (The previous Budget page's printed figures were compared too;
+// that page was removed, C1 S7, so the Forecast basis below is the comparison.)
 const assert = require('node:assert/strict');
 const threads = require('node:worker_threads');
 const Fixture = require('./fixtures/budget-surface-data');
@@ -29,12 +29,6 @@ let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
-const page = createClassicBudgetPage();
-const render = data => quiet(() => stripMarkup(page.render(data)));
-const withoutNote = text => text.replace(/Latest complete refresh:[^.]*\.[^.]*\./, '');
-const money = (text, label) => (text.match(new RegExp(label + '[^$]{0,24}(\\$[\\d,]+\\.\\d\\d)')) || [])[1] || null;
-const figures = text => ({ cashNeeded: money(text, 'Cash needed'),
-  householdRemaining: money(text, 'Household spending remaining'), billsDue: money(text, 'Bills & debt payments') });
 // The financial basis Forecast reads; request-time provenance is excluded.
 const basis = data => {
   const actuals = structuredClone(data.liveOverlay.currentPeriodActuals);
@@ -90,8 +84,6 @@ const lastSync = mutate => {
     const own = await serve(warm, lastSync(), DAY + 'T18:10:00.000Z', { forceRefresh: true });
     eq([own.check.qualified, own.data.meta.asOf, own.data.liveOverlay.applied], [true, DAY, true],
       'own-day evidence is a qualified current Budget (reference)');
-    const ownText = await render(own.data), ownFigures = figures(ownText);
-    eq(Object.values(ownFigures).every(Boolean), true, 'reference prints its Budget figures');
 
     // 2. A restart, then the next day before the bank syncs again (audit F1 / S3).
     const cold = await serve(fresh(), lastSync(), LATER + 'T18:00:00.000Z', { preferObservation: true });
@@ -102,12 +94,8 @@ const lastSync = mutate => {
     eq(cold.data.liveOverlay.retainedRefresh.observedAt, BALANCE_AT, 'the view is timed by the balance evidence, not the request');
     eq(cold.data.liveOverlay.currentPeriodActuals.transactionCoverage, 'complete', 'coverage of the dated view is complete');
     eq(basis(cold.data), basis(own.data), 'dated view equals the own-day evaluation of the same evidence');
-    const coldText = await render(cold.data);
-    eq(/Figures are unavailable/.test(coldText), false, 'a restart no longer blanks valid dated evidence');
-    eq(figures(coldText), ownFigures, 'the household sees the own-day figures');
     // No trust tag moves toward certainty: the view keeps the incumbent dated labels.
     eq(cold.data.refreshTrust.displayState, 'attention-needed', 'the dated view never claims current');
-    eq(coldText.includes('Balance at this refresh'), true, 'the Budget balance heading stays dated');
     // Hand arithmetic from the invented source inputs, not Forecast self-comparison.
     eq(cold.data.plan.startingCash.breakdown.filter(r => r.id === 'chequing-a' || r.id === 'chequing-b')
       .reduce((sum, r) => sum + r.value, 0), 1215 + 160, 'dated view carries the provider chequing balances');
@@ -118,7 +106,6 @@ const lastSync = mutate => {
     eq(warmNext.data.liveOverlay.retainedRefresh.observedAt, BALANCE_AT,
       'the same answer re-fetched next day is the later fetch and is shown (equal balance instants)');
     eq(basis(warmNext.data), basis(cold.data), 'restart and warm process show the same plan for the same evidence');
-    eq(withoutNote(await render(warmNext.data)), withoutNote(coldText), 'restart and warm process print the same Budget');
 
     // 4. The request clock changes nothing but the attempt receipt.
     const strip = data => { const d = structuredClone(data);

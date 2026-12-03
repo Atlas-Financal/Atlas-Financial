@@ -290,7 +290,7 @@ function stableHeaders(r) {
 }
 
 test('server: without a session, the gate answers exactly as before, never compressed and with no Vary added', async () => {
-  for (const p of ['/', '/index.html', '/data.json', '/balance-history.json', '/forecast.js', '/plan.js', '/app.js', '/assistant/current']) {
+  for (const p of ['/', '/index.html', '/data.json', '/balance-history.json', '/forecast.js', '/stack-shell.js', '/app.js', '/assistant/current']) {
     const plain = await request(port, { path: p });
     const asked = await request(port, { path: p, headers: AE });
     // /assistant/current answers 503 when no assistant token is configured.
@@ -317,7 +317,7 @@ test('server: login, health, robots and OAuth metadata are never compressed', as
 });
 
 test('server: each allowlisted page and data response decodes byte-identically, with every security header unchanged', async () => {
-  const assets = ['/', '/index.html', '/data.json', '/balance-history.json', '/forecast.js', '/plan.js', '/app.js', '/styles.css', '/budget-blend.js'];
+  const assets = ['/', '/index.html', '/data.json', '/balance-history.json', '/forecast.js', '/stack-saved-close.js', '/app.js', '/styles.css', '/stack-shell.js'];
   for (const p of assets) {
     const plain = await request(port, { path: p, headers: { cookie } });
     assert.equal(plain.status, 200, `${p}: served`);

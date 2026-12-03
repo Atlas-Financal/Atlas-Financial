@@ -9,7 +9,6 @@
  *
  * `node test/test-coverage-observer-stamp.js`
  */
-const { createClassicBudgetPage } = require('./lib/budget-page-harness');
 const fs = require('fs');
 const path = require('path');
 const O = require('../scripts/provider-observe.js');
@@ -346,14 +345,7 @@ console.log('\n=== 7. complete pagination does not make downstream evidence fail
   ok(control.currentPeriodAction.coverage.reason === null && control.currentPeriodAction.remainingClaim === 'precise'
     && Number.isFinite(control.payPeriodViews.find(row => row.timelineRole === 'current').balanceAfterDeductions),
   'a complete control keeps precise figures and no failure reason');
-  // Reuse the active Budget VM renderer; the page consumes Forecast's reason.
-  const displayed = structuredClone(served);
-  displayed.liveOverlay.currentPeriodActuals = observe(p => {
-    p.accounts[0].status = 'error';
-  }).currentPeriodActuals;
-  const html = createClassicBudgetPage().render(displayed);
-  ok(html.includes(incompleteCurrent) && !html.includes('Posted transaction coverage is truncated.'),
-    'the active Budget renderer displays the incomplete-evidence reason without inventing truncation');
+  // (The previous Budget page's renderer of this reason was removed with that page, C1 S7; the Forecast reason is asserted above.)
 }
 
 console.log('\n' + (failures ? `${failures} failure(s)` : 'ALL CHECKS PASSED'));

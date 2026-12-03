@@ -1,6 +1,7 @@
 'use strict';
-// The actual authenticated server, observer, reconciliation, applied overlay,
-// Forecast and Budget renderer. All transport/evidence is local and synthetic.
+// The actual authenticated server, observer, reconciliation, applied overlay and
+// Forecast. All transport/evidence is local and synthetic. The renderer() helper
+// below still loads plan.js and is used only by test-household-path.js.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,30 +44,23 @@ function addPair(payload, directed = false) {
     plaid_metadata: { transaction_id: 'synthetic-posted-identity',
       ...(directed ? { pending_transaction_id: 'synthetic-pending-identity' } : {}) } });
 }
-// Kept only for test/test-household-path.js until that suite moves.
+// The Stack's own saved-close drawing (public/stack-saved-close.js) over the advice the Stack page asks Forecast for.
+// Used by test/test-household-path.js. The old Budget page's renderer was deleted with that page (C1 S7).
 function renderer() {
-  const context = vm.createContext({ Forecast: F, console, addEventListener() {},
-    document: { addEventListener() {}, querySelectorAll() { return []; }, getElementById() { return null; },
-      documentElement: { dataset: {}, style: {} } },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {};', context);
-  vm.runInContext(require('./lib/plan-source').withBoot(fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8')), context);
+  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
+  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
+    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
+    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
+  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
+  const script = name => fs.readFileSync(path.join(ROOT, 'public/' + name + '.js'), 'utf8');
+  vm.runInContext(script('app'), context); vm.runInContext('App.boot = () => {};', context);
+  for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
   return served => {
-    let advice;
-    const stop = new Error('actual Budget recommend complete');
-    context.served = served;
-    context.Forecast = { ...F, recommend(plan, date, opts) {
-      advice = F.recommend(plan, date, opts); throw stop;
-    } };
-    vm.runInContext('Object.assign(state, served.plan.defaults, { debts: served.debts });', context);
-    try { vm.runInContext('renderPlan(served, null, null)', context); }
-    catch (e) { if (e !== stop) throw e; }
-    finally { context.Forecast = F; }
+    const advice = F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served, {}));
     assert.ok(advice);
     const row = advice.payPeriodViews.find(p => p.fromTodayFunding);
-    context.row = row; context.alloc = advice.paydayAllocation;
+    context.row = row; context.alloc = advice.paydayAllocation; context.served = served;
     const html = row ? vm.runInContext('calendarWaterfallHtml(row, served.liveOverlay, alloc, served.plan)', context) : '';
     return { advice, row, proposal: row?.fromTodayFunding, html,
       todayHtml: html.split('<section class="calendar-waterfall"')[0] };

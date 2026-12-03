@@ -8,7 +8,6 @@
  * reach it. B73 recorded the mutation: halving the reserve-window conversion
  * left npm test green.
  */
-const fs = require('fs');
 const { sourceText } = require('./test-source-text');
 const F = require('../public/forecast.js');
 const data = require('../data.json');
@@ -21,7 +20,6 @@ const ok = (cond, label, detail = '') => {
 };
 const cents = n => Math.round(n * 100);
 const same = (a, b) => cents(a) === cents(b);
-const read = p => sourceText(fs.readFileSync(p, 'utf8'));
 const money2 = n => (n < 0 ? '−$' : '$') + Math.abs(Number(n)).toLocaleString('en-CA', {
   minimumFractionDigits: 2, maximumFractionDigits: 2,
 });
@@ -144,16 +142,9 @@ ok(live && ((live.amount > 0.005) === (live.id === 'leftover')),
   'a positive remainder is leftover; otherwise it is not');
 
 console.log('\n=== page is a renderer ===');
-const page = read('public/plan.js');
-const pageCode = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-const { pageCodeMatching, pageScriptsMatching } = require('./lib/page-scripts');
-// Positive "the classic page reads Forecast.X" assertions stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md Q4);
-// the "never" assertions read every page script, the Stack page included.
+const { pageCodeMatching } = require('./lib/page-scripts');
+// The "never" assertions read every page script, the Stack page included.
 const never = (...res) => pageCodeMatching(...res);
-ok(/Forecast\.unallocatedCash\(/.test(page),
-  'the Plan page reads the remainder from Forecast.unallocatedCash');
-ok(/UNALLOCATED_NOTE/.test(page),
-  'the page looks the sentence up from a wording map');
 ok(never(/windowDays\s*\/\s*\(\s*365\.25\s*\/\s*12\s*\)/).length === 0,
   'the page no longer converts the monthly reserve over the window (no page script, classic or Stack)', never(/windowDays\s*\/\s*\(\s*365\.25\s*\/\s*12\s*\)/).join(', ') || 'none');
 ok(never(/sim\.ending\s*-\s*sim\.buffer\s*-\s*reserves/).length === 0,

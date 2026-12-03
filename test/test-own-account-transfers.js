@@ -1,12 +1,16 @@
 'use strict';
 
-// Invented ledger through the observer, Forecast's Budget entry point and
-// the shipped Budget renderer. Dollar expectations are from the ledger below.
+// Invented ledger through the observer, Forecast's Budget entry point, the
+// saved-close category drawing (public/stack-saved-close.js) and the Stack page.
+// Dollar expectations are from the ledger below.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
 const fx = require('./fixtures/bills-period-end-balance-data');
-const { loadBudgetPage, loadStackPage } = require('./lib/budget-page-harness');
+const { loadStackPage } = require('./lib/budget-page-harness');
 
 const EARLIER = '2026-08-13';
 const DAY = '2026-08-18';
@@ -376,15 +380,21 @@ const unseenReceipt = observe([credit]);
 assert.equal(unseenReceipt.classify(unseenReceipt.packet.transactions.find(row => row.amount === -26)).kind, 'transfer');
 assert.equal(unseenReceipt.view.otherIncome.amount, 9);
 
-const classic = loadBudgetPage();
-const renderBudget = classic.get('householdBudgetCategoryHtml');
-const renderClosing = classic.get('billsAccountPeriodBalanceHtml');
-for (const result of [issuerAlone, issuerBesideReceipt]) {
-  assert.match(renderClosing({ advice: result.advice }), /data-bills-closing-amount>\$740\.15</);
-}
-for (const result of [ambiguous, receiptUnknown, pendingNonCash]) {
-  assert.match(renderClosing({ advice: result.advice }), /data-bills-closing-amount>Unavailable</);
-}
+// The saved-close category drawing the Stack page uses. The previous page's Bills closing card, which printed
+// billsAccountPeriodBalance, was removed with that page (C1 S7); the published amounts are asserted above.
+const drawing = (() => {
+  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
+  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
+    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
+    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
+  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
+  const script = name => fs.readFileSync(path.join(__dirname, '..', 'public', name + '.js'), 'utf8');
+  vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
+  for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
+  return context;
+})();
+const renderBudget = vm.runInContext('householdBudgetCategoryHtml', drawing);
 const category = view => view.householdBudget.find(row => row.id === 'groceries');
 for (const { view } of [single, paired]) {
   const html = renderBudget(category(view));
@@ -411,7 +421,7 @@ for (const { view } of [single, paired]) {
     assert.equal(view.otherIncome.amount, 9);
     assert.equal(category(view).spent, 12);
   }
-  console.log('Own-account transfer proof passed (invented observer, Forecast and rendered Budget).');
+  console.log('Own-account transfer proof passed (invented observer, Forecast and the Stack page).');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

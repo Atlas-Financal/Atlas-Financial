@@ -297,7 +297,7 @@ test('page options mirror the Budget page call as an engine-input parity subset'
   assert.equal(applied.observedCash, data.liveOverlay.observedCash);
   assert.equal(applied.debts, data.debts);
   assert.equal(applied.extraFacilities, data.revolvingExtra);
-  // Only currentPeriodActuals is gated on applied === true (plan.js:8144-8157).
+  // Only currentPeriodActuals is gated on applied === true (the Stack page's own draw reads it the same way).
   data.liveOverlay.applied = false;
   data.liveOverlay.operatingPlanNote = 'Invented note';
   const unapplied = Snapshot.pageOptions(data, null);
@@ -310,8 +310,8 @@ test('page options mirror the Budget page call as an engine-input parity subset'
   // finish-line audit finding 12 (#1081) the page forms its recommend inputs
   // through Forecast.budgetRecommendInputs, so the overlay reads are pinned in
   // that builder and the page is pinned to call it.
-  const planSrc = fs.readFileSync(path.join(ROOT, 'public/plan.js'), 'utf8');
-  assert.match(planSrc, /Forecast\.recommend\(plan, asOf, Forecast\.budgetRecommendInputs\(d, \{/);
+  const planSrc = fs.readFileSync(path.join(ROOT, 'public/stack-shell.js'), 'utf8');
+  assert.match(planSrc, /Forecast\.recommend\(d\.plan, d\.meta && d\.meta\.asOf, Forecast\.budgetRecommendInputs\(d, \{/);
   // The Budget input adapters live in their own module (A3 step 6a).
   const forecastSrc = fs.readFileSync(path.join(ROOT, 'public/forecast-budget-inputs.js'), 'utf8');
   const body = name => {
@@ -332,7 +332,7 @@ test('page options mirror the Budget page call as an engine-input parity subset'
 });
 
 test('collector-to-publication mapping: every input copies the page-equivalent recommend() publication', () => {
-  // Options written here from public/plan.js, independently of pageOptions.
+  // Options written here from the Stack page's own recommend call, independently of pageOptions.
   const pageCall = (data, periods) => {
     const plan = data.plan, overlay = data.liveOverlay, priority = F.debtPriority(plan, data.debts);
     return F.recommend(plan, data.meta.asOf, { scenario: plan.defaults.scenario, targetBuffer: plan.defaults.targetBuffer,

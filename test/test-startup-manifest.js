@@ -6,7 +6,7 @@
 // launch landed on whatever URL the shortcut or Safari restore held —
 // including the legacy multi-page interface. This suite reads the
 // shipped files directly and reconciles the standalone icon against the
-// inline brand mark and its CSS fills; it does not execute the page.
+// inline brand mark and the brand fills; it does not execute the page.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -80,16 +80,15 @@ if (manifest) {
 
 // --- The standalone icon is the inline brand mark, faithfully ---------
 const indexHtml = readPublic('index.html').toString('utf8');
-const blendCss = readPublic('budget-blend.css').toString('utf8');
+// The brand mark's class fills were defined in the old Budget page's stylesheet (deleted at C1 S7), so they are
+// written here: the four colours of the mark, which icon.svg must carry.
+const MARK_FILLS = { 'bm-bg': '#0b0c10', 'bm-a': '#0c9a6a', 'bm-b': '#5650e0', 'bm-c': '#d23f8a' };
 const inlineMark = indexHtml.match(/<svg class="blend-mark"[^>]*>([\s\S]*?)<\/svg>/);
 ok(inlineMark !== null, 'index.html still carries the inline blend-mark SVG');
 const iconSvgBuf = readPublic('icon.svg');
 ok(iconSvgBuf !== null, 'public/icon.svg exists');
 if (inlineMark && iconSvgBuf) {
-  const cssFill = cls => {
-    const m = blendCss.match(new RegExp(`\\.${cls}\\s*\\{\\s*fill:\\s*(#[0-9a-fA-F]{6})`));
-    return m && m[1].toLowerCase();
-  };
+  const cssFill = cls => MARK_FILLS[cls] || null;
   const expected = rects(inlineMark[1]).map(r => ({
     geometry: [r.x || '0', r.y || '0', r.width, r.height, r.rx || '0'].join('/'),
     fill: cssFill(r.class),
@@ -101,7 +100,7 @@ if (inlineMark && iconSvgBuf) {
   ok(actual.length === expected.length && expected.length === 5,
     'icon.svg has the same five rects as the inline mark', `inline ${expected.length}, icon ${actual.length}`);
   ok(JSON.stringify(actual) === JSON.stringify(expected),
-    'icon.svg rects match the inline mark geometry and CSS fills exactly',
+    'icon.svg rects match the inline mark geometry and the brand fills exactly',
     `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 }
 

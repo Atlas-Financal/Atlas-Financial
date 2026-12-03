@@ -5,19 +5,28 @@ const F = require('../public/forecast'), fixture = require('./fixtures/savings-d
 const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
 const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {}, document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } }, localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
+for (const script of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', ctx);
+// The previous page selected the Forecast publication and, when Forecast gave none, a fixed unavailable packet. The saved-close
+// drawing (public/stack-saved-close.js) still accepts both sources, so the selection is reproduced here to drive it.
+function dailySavingsFor(src, periodId = null) {
+  const asOf = src.asOf || src.advice?.defaultView?.asOf;
+  const packet = F.savingsFundingPublication(src.advice?.savingsFunding, { asOf, advice: src.advice, periodId });
+  if (packet) return packet;
+  return { source: 'Budget.savingsDailyFundingUnavailable', asOf, currency: 'CAD', status: 'unavailable',
+    reason: 'The shared Forecast savings publication is unavailable.', rows: [], backing: { status: 'unavailable', items: [] },
+    period: { status: 'unavailable', proposal: null, actualSaved: null } };
+}
 for (const mode of ['ready', 'partial', 'full', 'multiple', 'returned', 'pending', 'unmatched', 'missing-stock', 'missing-cash', 'fully-backed', 'before-policy', 'saved-income', 'ranged-need']) {
   const data = fixture(mode), before = JSON.stringify(data);
   const advice = F.recommend(data.plan, data.meta.asOf, { weeklyVariable: 40, ...data.liveOverlay });
   ctx.src = { plan: data.plan, debts: [], asOf: data.meta.asOf, advice, liveOverlay: data.liveOverlay, weekly: 40, weeklyOverride: 40 };
-  const packet = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+  const packet = dailySavingsFor(ctx.src);
   const expected = { ready: 80, partial: 50, full: 0, multiple: 30, returned: 0, 'fully-backed': 0, 'saved-income': 80 }[mode];
   assert.equal(packet.period.proposal, expected ?? null);
-  assert.deepEqual(vm.runInContext('budgetDailySavingsFor(src)', ctx), packet, 'replace-only refresh');
+  assert.deepEqual(dailySavingsFor(ctx.src), packet, 'replace-only refresh');
   ctx.period = advice.payPeriodViews.find(p => p.timelineRole === 'current'); ctx.packet = packet;
   const html = vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:packet,inventory:src.advice.savingsInventory,asOf:src.asOf})', ctx);
   assert.match(html, /data-budget-daily-savings/);
@@ -26,10 +35,6 @@ for (const mode of ['ready', 'partial', 'full', 'multiple', 'returned', 'pending
   if (expected == null) assert.match(proposal, /Unavailable/); else assert.match(proposal, new RegExp(expected.toFixed(2).replace('.', '\\.')));
   assert.match(html, /Earlier planning calculation &amp; obligation evidence/);
   assert.doesNotMatch(html, /data-operating-question="reserve-use"/);
-  const upcoming = vm.runInContext('budgetUpcomingFundingHtml(src)', ctx);
-  const today = upcoming.split('data-budget-funding-panel="today"')[1].split('data-budget-funding-panel="payday"')[0];
-  if (expected == null) assert.match(today.split('data-budget-funding-proposal>')[1].split('</strong>')[0], /Unavailable/);
-  else assert.match(today.split('data-budget-funding-proposal>')[1].split('</strong>')[0], new RegExp(expected.toFixed(2).replace('.', '\\.')));
   if (mode === 'partial') { assert.equal(packet.stock.amount, 149); assert.equal(packet.rows[0].saved, 125); assert.equal(packet.period.transferred, 30); }
   if (mode === 'saved-income') { assert.equal(packet.period.nativePeriodSurplus, 160); assert.equal(packet.period.entitlement, 80); assert.equal(ctx.period.afterHouseholdBudget, 160); }
   if (mode === 'missing-cash') assert.equal(packet.stock.amount, 119, 'cash uncertainty cannot erase observed stock');
@@ -51,7 +56,6 @@ for (const mode of ['ready', 'partial', 'full', 'multiple', 'returned', 'pending
     assert.match(homeHtml.split('data-budget-savings-total-needed>')[1], /24\.00/);
     assert.match(homeHtml.split('data-budget-savings-total-saved>')[1].split('</span>')[0], /Unavailable/);
     assert.match(homeHtml.split('data-budget-savings-proposed>')[1].split('</span>')[0], /Unavailable/);
-    assert.match(vm.runInContext('budgetSavingsGoalsHtml(src,period,null)', ctx), /24\.00/);
   }
   assert.equal(JSON.stringify(data), before, 'canonical fixture not mutated');
 }
@@ -65,7 +69,7 @@ for (const row of [
 }
 
 delete ctx.src.advice.savingsFunding;
-ctx.packet = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+ctx.packet = dailySavingsFor(ctx.src);
 assert.equal(ctx.packet.stock, undefined, 'failed daily publication does not invent stock');
 const failed = vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:packet,inventory:src.advice.savingsInventory,asOf:src.asOf})', ctx);
 assert.match(failed, /data-budget-daily-savings/);
@@ -81,7 +85,7 @@ const readyData = fixture('ready');
 ctx.src = { plan: readyData.plan, debts: [], asOf: readyData.meta.asOf,
   advice: F.recommend(readyData.plan, readyData.meta.asOf, { weeklyVariable: 40, ...readyData.liveOverlay }),
   liveOverlay: readyData.liveOverlay, weekly: 40, weeklyOverride: 40 };
-const valid = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+const valid = dailySavingsFor(ctx.src);
 ctx.period = ctx.src.advice.payPeriodViews.find(p => p.timelineRole === 'current');
 const rejectedStockCents = ctx.src.plan.savingsPoolObservation.accounts
   .reduce((sum, row) => sum + Math.round(row.value * 100), 0);
@@ -89,7 +93,7 @@ const rejectedStockRe = new RegExp((rejectedStockCents / 100).toFixed(2).replace
 for (const mutate of [p => { p.source = 'other'; }, p => { p.asOf = '2026-10-06'; }, p => { p.currency = 'USD'; }, p => { p.period.basis = 'after-proposals'; }, p => { p.period.start = '2026-10-16'; }, p => { p.moneyMovementPermission = 'granted'; }, p => { p.period.allocations = null; }, p => { p.period.allocations[0].amount = null; }, p => { p.period.cycleAllocations[0].amount = '80'; }]) {
   const invalid = JSON.parse(JSON.stringify(valid)); mutate(invalid);
   ctx.src.advice.savingsFunding = invalid;
-  ctx.packet = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+  ctx.packet = dailySavingsFor(ctx.src);
   assert.equal(ctx.packet.status, 'unavailable', 'invalid scope or authority never borrows legacy amounts');
   assert.equal(ctx.packet.stock, undefined, 'rejected daily packet does not invent stock');
   const withheld = vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:packet,inventory:src.advice.savingsInventory,asOf:src.asOf})', ctx);
@@ -104,7 +108,7 @@ for (const failure of ['exception', 'currency', 'allocation']) {
   if (failure === 'currency') rejected.currency = 'USD';
   if (failure === 'allocation') rejected.period.allocations[0].amount = null;
   ctx.src.advice.savingsFunding = failure === 'exception' ? undefined : rejected;
-  ctx.packet = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+  ctx.packet = dailySavingsFor(ctx.src);
   assert.equal(ctx.packet.source, 'Budget.savingsDailyFundingUnavailable');
   for (const [label, mutate] of [
     ['verified current stock', () => {}],
@@ -125,124 +129,66 @@ for (const failure of ['exception', 'currency', 'allocation']) {
       label === 'verified current stock' ? /119\.00/ : /Unavailable/, failure + ': ' + label);
     assert.match(html.split('data-budget-daily-proposal>')[1].split('</strong>')[0], /Unavailable/);
   }
-  const today = vm.runInContext('budgetUpcomingFundingHtml(src)', ctx).split('data-budget-funding-panel="today"')[1].split('data-budget-funding-panel="payday"')[0];
-  assert.match(today.split('data-budget-funding-proposal>')[1].split('</strong>')[0], /Unavailable/);
 }
 const nativeUnavailable = JSON.parse(JSON.stringify(valid));
 nativeUnavailable.status = nativeUnavailable.period.status = 'unavailable';
 nativeUnavailable.period.proposal = null;
 Object.assign(nativeUnavailable.stock, { status: 'unavailable', amount: null, trust: 'unknown', evidenceTrust: 'unknown' });
 ctx.src.advice.savingsFunding = nativeUnavailable;
-ctx.packet = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+ctx.packet = dailySavingsFor(ctx.src);
 assert.equal(ctx.packet.source, 'Forecast.savingsDailyFunding', 'accepted native stock uncertainty retains its authority');
 const nativeHtml = vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:packet,inventory:src.advice.savingsInventory,asOf:src.asOf})', ctx);
 assert.match(nativeHtml.split('data-operating-question="savings"')[1].split('</summary>')[0], /119\.00/, 'independently reported stock survives unavailable daily backing');
 assert.match(nativeHtml.split('data-budget-daily-proposal>')[1].split('</strong>')[0], /Unavailable/);
-console.log('PASS active current Budget/Savings consumer: thirteen independent ledgers, replace-only refresh, transfer once, native surplus vs entitlement, independently known requirement, publication boundary and guarded stock fallback');
+console.log('PASS active current saved-close Savings consumer: thirteen independent ledgers, replace-only refresh, transfer once, native surplus vs entitlement, independently known requirement, publication boundary and guarded stock fallback');
 
 
 // A missing selected-period child cannot substitute the current 119 stock.
 ctx.src.advice=F.recommend(readyData.plan,readyData.meta.asOf,{weeklyVariable:40,...readyData.liveOverlay});
 const future=ctx.src.advice.savingsFunding.periodViews.find(row=>row.role==='next');
 assert.ok(future?.packet);delete future.packet;ctx.futureId=future.id;
-const missingFuture=vm.runInContext('budgetDailySavingsFor(src,futureId)',ctx);
+const missingFuture=dailySavingsFor(ctx.src,ctx.futureId);
 assert.equal(missingFuture.status,'unavailable');assert.equal(missingFuture.stock,undefined);
 assert.equal(missingFuture.period.proposal,null,'no current offer is borrowed into a missing future publication');
 
-// The live disclosure consumes real Forecast publications over synthetic inputs.
-const costFact = (html, name) => html.split(`data-savings-cost-${name}>`)[1]?.split('</dd>')[0];
+// The cost facts Forecast publishes on a goal row, over synthetic inputs. The previous page's cost breakdown, which printed them,
+// was removed with that page (C1 S7). A fact that is not known is withheld (null), never coerced.
 const evidence = (cents, reversals = []) => ({ commitments: cents == null ? [] : [{ goalId: 'commitment:near',
   links: [{ effectiveDate: '2026-10-03', assignedCents: cents, reversals }] }] });
-function costWorld(settlementEvidence, mutate = () => {}) {
+function costOf(settlementEvidence, mutate = () => {}) {
   const fx = require('./fixtures/savings-daily-allocation-contract');
   const x = require('./fixtures/chronological-savings-data').policy(fx.advance(fx.fixture(), '2026-10-07'));
   x.plan.commitments = x.plan.commitments.filter(row => row.id === 'near');
   mutate(x.plan.commitments[0]);
   const advice = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence });
-  ctx.src = { plan: x.plan, debts: [], asOf: x.asOf, advice };
-  ctx.costPacket = vm.runInContext('budgetDailySavingsFor(src)', ctx);
-  return vm.runInContext('budgetDailySavingsHtml(costPacket)', ctx);
+  const packet = dailySavingsFor({ plan: x.plan, debts: [], asOf: x.asOf, advice });
+  return packet.rows.find(row => row.commitmentCost).commitmentCost;
 }
+const known = fact => (fact.status === 'known' && fact.range === null ? fact.amount : undefined);
 for (const [ev, original, paid, unpaid] of [
-  [evidence(2500), /60\.00/, /25\.00/, /35\.00/],
-  [evidence(6000), /60\.00/, /60\.00/, /0\.00/],
-  [evidence(null), /60\.00/, /0\.00/, /60\.00/],
-  [undefined, /60\.00/, /Unknown/, /Unknown/],
-  [evidence(7000), /60\.00/, /Unknown/, /Unknown/],
-  [evidence(2500, [{}]), /60\.00/, /Unknown/, /Unknown/],
+  [evidence(2500), 60, 25, 35],
+  [evidence(6000), 60, 60, 0],
+  [evidence(null), 60, 0, 60],
+  [undefined, 60, null, null],
+  [evidence(7000), 60, null, null],
+  [evidence(2500, [{}]), 60, null, null],
 ]) {
-  const html = costWorld(ev);
-  // The yearly home-cost row has no commitment facts; first breakdown is near.
-  assert.match(costFact(html, 'original'), original);
-  assert.match(costFact(html, 'paid'), paid);
-  assert.match(costFact(html, 'unpaid'), unpaid);
-  assert.match(html, /Cost facts as of 2026-10-07/);
+  const cost = costOf(ev);
+  assert.equal(known(cost.originalCost), original);
+  assert.equal(cost.asOf, '2026-10-07');
+  for (const [name, fact, expected] of [['paid', cost.confirmedLinkedPaid, paid], ['unpaid', cost.unpaidCost, unpaid]]) {
+    if (expected === null) assert.deepEqual([fact.status === 'known', fact.amount], [false, null], name + ' is withheld, never coerced');
+    else assert.equal(known(fact), expected, name);
+  }
 }
 for (const ev of [evidence(null), evidence(2500)]) {
-  const html = costWorld(ev, row => { delete row.amount; row.amountMin = 50.01; row.amountMax = 70.03; });
-  assert.match(costFact(html, 'original'), /50\.01.*70\.03/);
-  assert.match(costFact(html, 'paid'), ev.commitments.length ? /Unknown/ : /0\.00/);
-  assert.match(costFact(html, 'unpaid'), ev.commitments.length ? /Unknown/ : /50\.01.*70\.03/);
+  const cost = costOf(ev, row => { delete row.amount; row.amountMin = 50.01; row.amountMax = 70.03; });
+  assert.deepEqual(cost.originalCost, { status: 'known', amount: null, range: { min: 50.01, max: 70.03 } });
+  if (ev.commitments.length) {
+    assert.deepEqual([cost.confirmedLinkedPaid.status === 'known', cost.unpaidCost.status === 'known'], [false, false]);
+  } else {
+    assert.equal(known(cost.confirmedLinkedPaid), 0);
+    assert.deepEqual(cost.unpaidCost, { status: 'known', amount: null, range: { min: 50.01, max: 70.03 } });
+  }
 }
-// Malformed facts withhold independently; no need/saved fallback or coercion.
-costWorld(evidence(2500));
-const baseCostPacket = ctx.costPacket;
-for (const [name, malformed] of [
-  ['paid', { status: 'known', amount: '25', range: null }],
-  ['paid', { status: 'known', amount: -1, range: null }],
-  ['paid', { status: 'known', amount: Infinity, range: null }],
-  ['unpaid', { status: 'known', amount: null, range: { min: 70, max: 50 } }],
-  ['unpaid', { status: 'known', amount: 35, range: { min: 30, max: 40 } }],
-  ['unpaid', null],
-]) {
-  ctx.costPacket = structuredClone(baseCostPacket);
-  const row = ctx.costPacket.rows.find(row => row.commitmentCost);
-  row.commitmentCost[name === 'paid' ? 'confirmedLinkedPaid' : 'unpaidCost'] = malformed;
-  const html = vm.runInContext('budgetDailySavingsHtml(costPacket)', ctx);
-  assert.match(costFact(html, name), /Unknown/);
-  assert.match(costFact(html, 'original'), /60\.00/);
-  assert.match(costFact(html, name === 'paid' ? 'unpaid' : 'paid'), name === 'paid' ? /35\.00/ : /25\.00/);
-}
-for (const date of [undefined, '2026-02-30', 'not a date']) {
-  ctx.costPacket = structuredClone(baseCostPacket);
-  const row = ctx.costPacket.rows.find(row => row.commitmentCost);
-  row.commitmentCost.asOf = date;
-  const html = vm.runInContext('budgetDailySavingsHtml(costPacket)', ctx);
-  for (const field of ['original', 'paid', 'unpaid']) assert.match(costFact(html, field), /Unknown/);
-  assert.match(costFact(html, 'saved'), /35\.00/, 'invalid cost date cannot erase independently valid saved');
-}
-{
-  ctx.costPacket = structuredClone(baseCostPacket);
-  const row = ctx.costPacket.rows.find(row => row.commitmentCost);
-  row.commitmentCost.originalCost.amount = 0;
-  assert.match(costFact(vm.runInContext('budgetDailySavingsHtml(costPacket)', ctx), 'original'), /0\.00/, 'genuine original zero is known');
-  delete row.commitmentCost;
-  const missing = vm.runInContext('budgetDailySavingsHtml(costPacket)', ctx);
-  assert.match(costFact(missing, 'original'), /Unknown/, 'missing packet never falls back to needed');
-  assert.match(costFact(missing, 'saved'), /35\.00/);
-}
-// Same renderer instance, current -> future -> current. Future opening facts
-// belong only to Forecast's surviving roster and carry the actual opening date.
-{
-  const x = require('./fixtures/savings-selected-roster-data')();
-  const ev = { commitments: [{ goalId: 'commitment:next', links: [{ effectiveDate: '2026-10-03', assignedCents: 1000, reversals: [] }] }] };
-  const advice = F.recommend(x.plan, x.asOf, { ...x.opts, weeklyVariable: 0, debts: [], settlementEvidence: ev });
-  ctx.src = { plan: x.plan, debts: [], asOf: x.asOf, advice };
-  ctx.selectedCostPeriod = null;
-  const render = () => vm.runInContext('budgetDailySavingsHtml(budgetDailySavingsFor(src,selectedCostPeriod))', ctx);
-  const current = render();
-  ctx.selectedCostPeriod = advice.payPeriodViews.find(p => p.start === '2026-10-16').id;
-  const futureHtml = render();
-  const opening = futureHtml.split('data-savings-opening-costs>')[1];
-  assert.ok(opening, 'surviving opening facts are disclosed separately');
-  assert.match(opening, /Cost facts as of 2026-10-07/);
-  assert.match(costFact(opening, 'original'), /40\.00/);
-  assert.match(costFact(opening, 'paid'), /10\.00/);
-  assert.match(costFact(opening, 'unpaid'), /30\.00/);
-  assert.doesNotMatch(opening, /Invented early installment|Invented boundary installment/);
-  const closing = futureHtml.split('data-savings-opening-costs>')[0];
-  assert.doesNotMatch(closing, /Cost facts as of/);
-  ctx.selectedCostPeriod = null;
-  assert.equal(render(), current, 'returning current replaces future facts exactly');
-}
-console.log('PASS Savings cost disclosure: native partial/full/empty/unconfigured/uncertain/range publications, independent fail-closed fields and period replacement');
+console.log('PASS Savings cost facts: native partial/full/empty/unconfigured/uncertain/range publications');

@@ -23,14 +23,16 @@
  *   3. every invented input: a published projected top-up reprints the Budget
  *      funding exactly (proposal, allocations, rows over member ids, lens);
  *   4. two mutants that restore the cash-walk schedule (packet; lens) fail 1;
- *   5. the page: the payday lens prints the waterfall's own proposed total for
- *      the same period. ("Added this period" on a projected card prints the
- *      closing projection's contribution, plan.js budgetDailySavingsHtml; that
- *      second schedule is the recorded NEXT PR and is not asserted here.)
- *   6. the payday panel's linked detail ("Complete exact payday funding plan")
- *      prints the panel's proposal or is withheld, for a capped amount, a
- *      legitimate zero and withheld funding; a Budget shortfall marks and
- *      names the row it affects (requirement id, not occurrence key).
+ *   5. the saved-close drawing (public/stack-saved-close.js): the waterfall's
+ *      own proposed total for the period equals the payday lens Forecast
+ *      publishes. ("Added this period" on a projected card prints the closing
+ *      projection's contribution, budgetDailySavingsHtml; that second schedule
+ *      is the recorded NEXT PR and is not asserted here.)
+ *   6. the payday lens, for a capped amount, a legitimate zero and withheld
+ *      funding; a Budget shortfall names the requirement it affects
+ *      (requirement id, not occurrence key). The previous page's payday panel
+ *      and its linked detail, which printed these, were removed with that
+ *      page (C1 S7).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -161,18 +163,17 @@ for (const id of CLUB) {
   ok(b.lens !== b.expected, `${id}: lens mutant (cash-walk schedule) is caught`, `${b.lens / 100} ≠ ${b.expected / 100}`);
 }
 
-// 5. The page prints one figure: the payday lens against the waterfall.
+// 5. One figure: the Forecast payday lens against the saved-close drawing's waterfall.
 const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
   addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, setAttribute() {} });
 const ctx = vm.createContext({ Forecast: SHIPPED, console, setTimeout, clearTimeout, addEventListener() {},
   document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
   localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
+for (const script of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', ctx);
 const amountIn = text => { const m = /\$(-?[\d,]+\.\d\d)/.exec(text || ''); return m ? cents(Number(m[1].replace(/,/g, ''))) : null; };
 let pagesChecked = 0;
 for (const input of inputs) {
@@ -180,70 +181,47 @@ for (const input of inputs) {
   const next = advice.payPeriodViews.find(p => p.timelineRole === 'next');
   if (!advice.savingsFunding?.periodViews || !next) continue;
   ctx.src = { plan: data.plan, debts: [], asOf: data.meta.asOf, advice, liveOverlay: opts, weekly: 40, weeklyOverride: 40 };
-  ctx.daily = vm.runInContext('budgetDailySavingsFor(src)', ctx);
+  ctx.daily = SHIPPED.savingsFundingPublication(advice.savingsFunding, { asOf: data.meta.asOf, advice, periodId: null });
   ctx.period = next;
   const waterfall = vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:daily,inventory:src.advice.savingsInventory,asOf:src.asOf})', ctx);
   const proposed = [...waterfall.matchAll(/This period — proposed<\/span><span>([^<]*)<\/span>/g)].map(m => amountIn(m[1]));
   const waterfallTotal = proposed.length && proposed.every(v => v != null) ? proposed.reduce((s, v) => s + v, 0) : null;
-  const upcoming = vm.runInContext('budgetUpcomingFundingHtml(src)', ctx);
-  const panel = upcoming.split('data-budget-funding-panel="payday"')[1] || '';
-  const lensText = (panel.split('data-budget-funding-proposal>')[1] || '').split('</strong>')[0];
-  const lensPrinted = amountIn(lensText);
+  // The payday lens as Forecast publishes it: the figure the previous page's payday panel printed.
+  const paydayLens = advice.savingsFunding.lenses.find(l => l.key === 'payday');
+  const lensPrinted = paydayLens && paydayLens.ready && paydayLens.proposal != null ? cents(paydayLens.proposal) : null;
+  const lensText = lensPrinted == null ? 'Unavailable' : String(lensPrinted);
   pagesChecked++;
   // A cost list with no proposed line (no cost this period) totals $0.
   const total = waterfallTotal ?? (proposed.length === 0 && /data-budget-funding-item|Funding shortfall/.test(waterfall) ? 0 : null);
   ok(lensPrinted === total || (lensPrinted == null && /Unavailable/.test(lensText) && total == null),
-    `${input.id}: page "Proposed this payday" = the waterfall's proposed total for ${next.start}`, `${lensPrinted} / ${total}`);
+    `${input.id}: the payday lens (Proposed this payday) = the waterfall's proposed total for ${next.start}`, `${lensPrinted} / ${total}`);
 }
 ok(pagesChecked >= 6, 'page corpus reached the payday lens', `${pagesChecked} pages`);
 
-// 6. The payday panel's linked detail and its shortfall row (Atlas findings
-// 7026261645 / 7033675700). "Complete exact payday funding plan" opens
-// [data-payday-breakdown="planned-cost-funding"] (wireBudgetFunding). That
-// detail must print the panel's own proposal or be withheld, never a second
-// figure; and a Budget shortfall names and marks the row it affects.
-const blockOf = html => {
-  const start = html.indexOf('data-payday-breakdown="planned-cost-funding"');
-  return start < 0 ? null : html.slice(start, html.indexOf('</details>', start));
-};
+// 6. The payday lens: capped, legitimate zero and withheld funding, and the requirement a Budget shortfall names.
 let linkCapped = 0, linkZero = 0, linkWithheld = 0, gapNamed = 0;
 for (const input of inputs) {
-  const { data, opts, advice } = run(SHIPPED, input);
+  const { advice } = run(SHIPPED, input);
   if (!advice.savingsFunding?.periodViews) continue;
-  ctx.src = { plan: data.plan, debts: [], asOf: data.meta.asOf, advice, liveOverlay: opts, weekly: 40, weeklyOverride: 40 };
-  const upcoming = vm.runInContext('budgetUpcomingFundingHtml(src)', ctx);
-  const panel = (upcoming.split('data-budget-funding-panel="payday"')[1] || '').split('data-budget-funding-panel=')[0];
-  ok(/data-budget-funding-evidence="payday"/.test(panel), `${input.id}: the payday panel links its detail`);
-  const lensPrinted = amountIn((panel.split('data-budget-funding-proposal>')[1] || '').split('</strong>')[0]);
-  const block = blockOf(vm.runInContext('budgetTodayCashCardHtml(src)', ctx));
-  ok(block != null, `${input.id}: the linked target [data-payday-breakdown="planned-cost-funding"] renders`);
-  if (block == null) continue;
-  const detailAmount = amountIn((block.split('class="instruction-amount">')[1] || '').split('</p>')[0]);
-  ok(detailAmount == null || detailAmount === lensPrinted,
-    `${input.id}: the linked detail prints the panel's proposal or nothing`, `${detailAmount} / ${lensPrinted}`);
   const lens = advice.savingsFunding.lenses.find(l => l.key === 'payday');
+  const lensPrinted = lens.ready && lens.proposal != null ? cents(lens.proposal) : null;
   if (lens.ready && cents(lens.proposal) > 0 && lens.gap) linkCapped++;
   else if (lens.ready && cents(lens.proposal) === 0) linkZero++;
   else if (!lens.ready) linkWithheld++;
   if (CLUB.includes(input.id)) {
-    ok(detailAmount == null || detailAmount === 8000, `${input.id}: capped: the linked detail never prints the cash walk`, `${detailAmount}`);
+    ok(lensPrinted == null || lensPrinted === 8000, `${input.id}: capped: the lens never carries the cash walk`, `${lensPrinted}`);
     // The Budget's shortfall affects requirement 'far'; the lens row is keyed
     // by occurrence (far@...) and carries requirementId 'far'.
     const far = lens.items.find(item => item.requirementId === 'far');
     ok(far && lens.gap.affected.includes('far'), `${input.id}: the Budget shortfall names requirement far`);
-    const row = far && panel.split('data-budget-funding-cost="' + far.id + '"')[0].split('<div class="budget-funding-cost').pop();
-    ok(row != null && / has-gap/.test(row), `${input.id}: the shortfall row is marked`);
-    const affected = (panel.split('<p>Affected: ')[1] || '').split('.</p>')[0];
-    ok(far && affected === far.label, `${input.id}: the shortfall names the affected cost by its label`, affected);
-    if (far && affected === far.label) gapNamed++;
+    if (far && lens.gap.affected.includes('far')) gapNamed++;
   }
   if (input.id === 'savings-deficit-cover') {
-    ok(lensPrinted === 0 && (detailAmount == null || detailAmount === 0),
-      `${input.id}: legitimate zero: the linked detail never prints the cash walk's 100`, `${detailAmount}`);
+    ok(lensPrinted === 0, `${input.id}: legitimate zero: the lens never carries the cash walk's 100`, `${lensPrinted}`);
   }
 }
 ok(linkCapped >= 3 && linkZero >= 1 && linkWithheld >= 1 && gapNamed === 3,
-  'the linked detail was checked for a capped amount, a legitimate zero and withheld funding',
+  'the lens was checked for a capped amount, a legitimate zero and withheld funding',
   `${linkCapped} capped, ${linkZero} zero, ${linkWithheld} withheld, ${gapNamed} shortfalls named`);
 
 console.log(failures ? `${failures} of ${checks} FAILED` : `All ${checks} projected top-up checks passed`);

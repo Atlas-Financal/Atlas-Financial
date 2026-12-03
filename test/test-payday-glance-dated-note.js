@@ -3,10 +3,12 @@
 // retained view shows the small "Last updated" line in place of the
 // "Latest complete refresh ... Dated plan, not current balances" note
 // whenever a Last updated line can print, and keeps the note when it cannot.
-// Invented household only (test/fixtures/budget-surface-data.js), loaded
-// through the existing Budget page VM harness (real app.js and plan.js).
-const { createClassicBudgetPage } = require('./lib/budget-page-harness');
+// Invented household only (test/fixtures/budget-surface-data.js), run through
+// the saved-close drawing the Stack page uses (public/stack-saved-close.js),
+// in a VM with the real app.js, bill-detail.js and stack-boot.js.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const Fixture = require('./fixtures/budget-surface-data');
 const Live = require('../scripts/live-plan');
@@ -15,8 +17,16 @@ let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
 const yes = (actual, label) => { assert.ok(actual, label); checks++; };
 
-const page = createClassicBudgetPage();
-eq(page.context.location.search, '?view=classic', 'exercise the Classic view that owns this disclosure');
+const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
+  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
+const context = vm.createContext({ Forecast: require('../public/forecast'), console, setTimeout, clearTimeout, addEventListener() {},
+  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
+  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
+context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
+const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
+vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
+for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
+const page = { context };
 const quiet = fn => { const e = console.error; console.error = () => {}; try { return fn(); } finally { console.error = e; } };
 
 const SYNC = '2026-08-20T17:30:00.000Z';
@@ -32,7 +42,6 @@ const noSync = structuredClone(retained); delete noSync.liveOverlay.currentPerio
 const invalidSync = structuredClone(retained); invalidSync.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-08-20';
 const unapplied = structuredClone(retained); unapplied.liveOverlay.applied = false;
 
-quiet(() => page.render(retained)); // load the real page context once
 const call = (expr, overlay) => { page.context.__overlay = overlay; return vm.runInContext(expr, page.context); };
 // Independent expectation: the household-time formatting written out here,
 // not the page's own formatter.
@@ -57,12 +66,7 @@ const glanceWith = call('cashGlanceHtml(' + JSON.stringify(alloc) + ', __overlay
 const glanceWithout = call('cashGlanceHtml(' + JSON.stringify(alloc) + ', __overlay)', noSync.liveOverlay);
 eq(glanceWith.replace('Last updated ' + expectedTime, '@'), glanceWithout.replace(dated(noSync.liveOverlay), '@'),
   'cash glance: only the note text is replaced; amount and markup are unchanged');
-// 4. The Current Balance date line and its dated heading are unchanged.
-const balanceWith = call('liveCurrentBalanceHtml({ liveCurrentBalance: 1215, asOf: "' + Fixture.AS_OF + '" }, __overlay, null)', retained.liveOverlay);
-const balanceWithout = call('liveCurrentBalanceHtml({ liveCurrentBalance: 1215, asOf: "' + Fixture.AS_OF + '" }, __overlay, null)', noSync.liveOverlay);
-eq(balanceWith, balanceWithout, 'Current Balance card (heading, amount, date line) is byte-identical with or without the sync line');
-yes(balanceWith.includes('Balance at this refresh'), 'the dated balance heading stays');
-// 5. Live (non-retained) views are untouched.
+// 4. Live (non-retained) views are untouched.
 eq(call('glanceUpdatedNote(null, __overlay)', served.liveOverlay), call('glanceUpdatedNote(null, __overlay)', (() => {
   const o = structuredClone(served.liveOverlay); delete o.currentPeriodActuals.lastSuccessfulSyncAt; return o; })()),
   'a current (non-retained) view does not change with sync metadata');

@@ -1,10 +1,6 @@
 'use strict';
 /* Forecast's next-pay-period and weekly figures on an invented plan. */
-const { liveBudgetComposerSource } = require('./lib/budget-page-harness');
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -12,7 +8,6 @@ const ok = (cond, label, detail = '') => {
   console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${label}${detail ? ' — ' + detail : ''}`);
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 const MONTH_DAYS = 365.25 / 12;
 
 const PAYDAY = '2026-08-28';
@@ -207,24 +202,6 @@ console.log('\n=== 4. week views come from the Forecast walk ===');
     row.periodStart <= NEXT_PAYDAY && row.periodEnd >= NEXT_PAYDAY);
   ok(paydayWeek && (paydayWeek.bills || []).some(r => r.id === 'payroll'),
     'the week that contains 11 Sep publishes that week\'s Seaspan pay');
-  const planSrc = read('public/plan.js');
-  const pick = /function selectedPlanView\([\s\S]*?\n\}/.exec(planSrc);
-  ok(pick && /advice\.weekViews/.test(pick[0]) && /advice\.nextPeriodView/.test(pick[0])
-      && !/Forecast\./.test(pick[0]),
-    'the picker selects a Forecast-published view; it does not compute one');
-}
-
-console.log('\n=== 5. page still does not subtract leftover ===');
-{
-  const planSrc = read('public/plan.js');
-  const fn = liveBudgetComposerSource(planSrc);
-  const content = /function budgetPayPeriodContentHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
-    'the live Budget composer calls no Forecast function');
-  ok(fn && !/view\.currentBalance\s*-|afterBills\s*-|allocatedObligations/.test(fn[0]),
-    'the payday sheet does not subtract leftover');
-  ok(content && /ctx\.planView \|\| advice\.defaultView/.test(content[0]),
-    'the sheet prints the selected Forecast view');
 }
 
 if (failures) {

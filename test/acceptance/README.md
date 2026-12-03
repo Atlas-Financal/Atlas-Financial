@@ -28,11 +28,11 @@ Each scenario is end to end, through the same path production uses:
 2. `scripts/live-plan.js` `fromObservation`, which runs
    `scripts/provider-observe.js` and overlays the result exactly as
    `server.js` serves `/data.json`;
-3. the real `public/index.html` boot (`forecast.js`, `plan.js`,
-   `savings-inventory.js`) in headless Chromium, with every request
-   intercepted;
-4. assertions on the rendered Budget page text, stepping pay periods or
-   reloading where the scenario spans them.
+3. the real `public/index.html` boot (the Stack page: `forecast.js` and the `stack-*.js`
+   scripts) in headless Chromium, with every request intercepted;
+4. assertions on the rendered Stack page, stepping pay periods through its
+   period chips or reloading where the scenario spans them. The old Budget page
+   and its `?view=classic` route are gone; `openBudget` refuses that view.
 
 Expected values are written by hand from the spec and the invented inputs.
 No scenario computes an expectation by calling Atlas code, and none reads

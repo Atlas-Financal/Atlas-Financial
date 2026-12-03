@@ -38,14 +38,10 @@ async function main() {
     await page.getByRole('heading', { name: 'Budget', exact: true }).waitFor({ state: 'visible' });
     assert.equal(await page.locator('[data-stack-refresh]').isVisible(), false);
     assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
-    await page.goto(base + '/?view=classic');
-    const balance = page.locator('[data-budget-card-toggle="travelvisa"] .card-movement-balance');
-    await balance.waitFor({ state: 'visible' });
-    assert.equal(await balance.innerText(), '$927.40');
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpected, []);
     assert.doesNotMatch(child.output, /Unexpected I\/O/);
-    console.log('PASS  browser opens the demo Budget and shows the banner and invented $927.40 balance');
+    console.log('PASS  browser opens the demo Budget and shows the banner');
   } finally {
     try { await browser?.close(); } finally {
       try { await child.stop(); } finally { clean(); }

@@ -49,7 +49,8 @@ function independentAvailable(plan, asOf) {
 
 const PRIOR_SUITES = [
   ['AF-OPERATE-01', 'test-periods-lunchmoney.js'],
-  ['AF-OPERATE-02', 'test-operating-surface.js'],
+  // AF-OPERATE-02's suite (test-operating-surface.js) only exercised the old Budget page's markup and was
+  // retired with that page (C1 S7); the cash, allocation and debt-priority proofs below are Forecast's.
   // AF-OPERATE-03's action sheet (paydayAllocationSheetHtml) had no caller and
   // was deleted with its suite; Forecast.paydayAllocation keeps its own suite.
   ['AF-OPERATE-05', 'test-operate-future-gravity.js'],

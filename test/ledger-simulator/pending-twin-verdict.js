@@ -1,11 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const Forecast = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Assistant = require('../../scripts/assistant-packet');
-const { capturePages } = require('../../scripts/figures-page-capture');
+const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
 
 function loadInventedWorld() {
   const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
@@ -26,13 +25,12 @@ function loadInventedWorld() {
 }
 
 const world = loadInventedWorld();
-const ROOT = path.join(__dirname, '..', '..');
 const CHARGE = 60;
 const MINIMUM = 25;
 const purchase = extra => ['card', CHARGE, null, 'purchase', extra];
 const pending = { is_pending: true, status: 'pending' };
 
-function observe(rows, billsBalance, lateCost = false) {
+async function observe(rows, billsBalance, lateCost = false) {
   const identity = { rules: [], billPaymentPayees: [] };
   const input = world(rows, { identity, edit(candidate) {
     candidate.payload.accounts[0].balance = billsBalance;
@@ -53,16 +51,17 @@ function observe(rows, billsBalance, lateCost = false) {
   const periods = { asOf: input.asOf, periods: {
     ytd: { label: 'Invented', months: 6, spending: [{ label: 'Groceries', total: 1800 }] },
   } };
-  const { runs: [page] } = capturePages(data, periods, ROOT, { instrument: false, recordHtml: true });
-  assert.deepEqual(page.loadErrors, []);
-  assert.equal(page.states[0].error, null);
+  const stack = await loadStackPage({ data, periods, Forecast });
+  assert.equal(stack.status(), 'rendered', 'the Stack page renders over the observation');
+  assert.deepEqual(stack.errors, [], 'no page boot errors');
   const packet = Assistant.buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
-  return { advice, html: page.states[0].html, packet: packet.forecast.recommendation };
+  const shown = stripMarkup(['waterfall', 'cards', 'credit'].map(name => stack.blockHtml(name)).join(' '));
+  return { advice, shown, packet: packet.forecast.recommendation };
 }
 
-function provePendingTwinVerdict() {
+async function provePendingTwinVerdict() {
   const billsBalance = 500;
-  const twin = observe([purchase(), purchase(pending)], billsBalance);
+  const twin = await observe([purchase(), purchase(pending)], billsBalance);
   assert.equal(twin.advice.cardPurchaseCoverage.estimateBasis, 'card-purchase-replacement-unresolved');
   assert.equal(twin.advice.cardPurchaseCoverage.reservedCash, 2 * CHARGE);
   assert.ok(billsBalance - MINIMUM > 2 * CHARGE, 'today can fund even both possible charges');
@@ -70,29 +69,27 @@ function provePendingTwinVerdict() {
     [null, null, null, null], 'an unevaluated twin cannot publish a negative plan verdict');
   assert.deepEqual([twin.packet.mode, twin.packet.holds, twin.packet.infeasible, twin.packet.weekly],
     [null, null, null, null], 'the packet carries the same unknown verdict');
-  assert.doesNotMatch(twin.html['status-band'] + twin.html['payday-answer-body'], /INFEASIBLE|Stay under this/);
-  assert.match(twin.html['operating-surface-body'], /Payday check unavailable/);
-  assert.equal(twin.html['score-note'], twin.advice.cardPurchaseCoverage.estimateReason);
-  assert.equal(twin.html.phases || '', '');
+  // The Stack page has no verdict panel: it never prints a negative plan verdict for an unevaluated twin.
+  assert.doesNotMatch(twin.shown, /INFEASIBLE|Stay under this|Payday check/);
 
   for (const rows of [
     [purchase()],
     [purchase({ ...pending, plaid_metadata: { transaction_id: 'invented-pending' } }),
       purchase({ plaid_metadata: { transaction_id: 'invented-posted', pending_transaction_id: 'invented-pending' } })],
   ]) {
-    const qualified = observe(rows, billsBalance);
+    const qualified = await observe(rows, billsBalance);
     assert.equal(qualified.advice.cardPurchaseCoverage.reservedCash, CHARGE);
     assert.deepEqual([qualified.advice.mode, qualified.advice.holds, qualified.advice.infeasible], ['normal', true, null]);
     assert.ok(Number.isFinite(qualified.advice.weekly));
   }
 
-  const reached = observe([purchase()], 100, true);
+  const reached = await observe([purchase()], 100, true);
   const gap = 20 + CHARGE - (100 - MINIMUM + 4 * 1000 - 5000);
   assert.deepEqual([reached.advice.mode, reached.advice.holds, reached.advice.weekly], ['infeasible', false, 0]);
   assert.equal(reached.advice.infeasible.shortfall, gap);
   assert.equal(reached.packet.infeasible.shortfall, gap);
 
-  const mixed = observe([purchase(), purchase(pending)], billsBalance, true);
+  const mixed = await observe([purchase(), purchase(pending)], billsBalance, true);
   assert.equal(mixed.advice.cardPurchaseCoverage.estimateBasis, 'card-purchase-replacement-unresolved');
   assert.ok(billsBalance - MINIMUM + 4 * 1000 < 5000, 'the later bill is short even with no card reserve');
   assert.deepEqual([mixed.advice.mode, mixed.advice.holds], ['infeasible', false],

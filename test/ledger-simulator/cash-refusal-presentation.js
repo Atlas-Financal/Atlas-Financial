@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
 const { date, providerId, world } = require('./household');
@@ -53,7 +52,10 @@ async function render(data) {
   assert.equal(active.role, 'active');
   const next = recommendation.payPeriodViews.find(view => view.timelineRole === 'next');
   assert.ok(next && page.periodKeys().includes(next.start), 'the next chip survives a cold refusal');
-  const trust = vm.runInContext('refreshTrustHtml(StackBlocks.context().data.refreshTrust)', page.sandbox);
+  // The served refresh-trust record (scripts/refresh-trust.js) is the text the household is given about the refusal;
+  // the Stack page carries it in its context. Its published limit and note texts are read, not the retired page's markup.
+  const served = page.context().data.refreshTrust;
+  const trust = [...(served.coverageLimits || []), ...(served.unresolvedMaterial || [])].map(row => row.text).join(' ');
   return { active, next, trust, waterfall: page.blockHtml('waterfall') };
 }
 

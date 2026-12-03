@@ -271,7 +271,7 @@ console.log('\n=== H. live failure before an observation receipt does not fabric
   filesUnchanged('failure-before-receipt');
 }
 
-console.log('\n=== I. projector and page do not invent settlement or leak provider details ===');
+console.log('\n=== I. projector does not invent settlement or leak provider details ===');
 {
   const src = read('scripts/refresh-trust.js');
   ok(!/function canonicalAsOf/.test(src)
@@ -281,12 +281,6 @@ console.log('\n=== I. projector and page do not invent settlement or leak provid
     'refresh-trust.js does not reimplement Forecast remaining-claim arithmetic');
   ok(!/displayState = 'current'/.test(src.replace(/DISPLAY_CURRENT = 'current'/, '')),
     'current is not hard-coded as a default household claim');
-  const planSrc = require('./lib/plan-source').withBoot(read('public/plan.js'));
-  const fn = /function refreshTrustHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
-    'refreshTrustHtml calls no Forecast function');
-  ok(fn && !/\.reduce\(|remainingClaim ===/.test(fn[0]),
-    'refreshTrustHtml does not compute remaining-claim or totals');
   const packet = RT.fromIncumbent({ data: clone(fixture) });
   const blob = JSON.stringify(packet);
   ok(!/"payee"/.test(blob) && !/"providerAccountId"/.test(blob)

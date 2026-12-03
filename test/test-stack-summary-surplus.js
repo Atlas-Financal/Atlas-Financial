@@ -44,7 +44,7 @@
 const H = require('./acceptance/harness.js');
 const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
 const Snap = require('../scripts/figures-snapshot.js');
-const { loadBudgetPage, loadStackPage } = require('./lib/budget-page-harness');
+const { loadStackPage } = require('./lib/budget-page-harness');
 
 let failures = 0, checks = 0;
 const ok = (cond, label, detail = '') => {
@@ -422,8 +422,6 @@ ok(surplusOf(hand(copies.ignoresWithheld, {}, { incomeOverrides: { payroll: 'not
 
 async function unexplainedCashProof() {
   const F = copies.shipped;
-  const classic = loadBudgetPage({ Forecast: F });
-  const renderClassic = classic.get('calendarWaterfallHtml');
   const transfer = H.lm({ id: 530101, date: '2026-10-12', amount: 27.75, category: 'Transfer',
     account: 'chequing-a', payee: 'Invented transfer', originalName: 'SEND E-TFR INVENTED' });
   const withdrawal = H.lm({ id: 530102, date: '2026-10-13', amount: 19.25, category: 'Transfer',
@@ -437,7 +435,7 @@ async function unexplainedCashProof() {
   const pendingUnproved = { ...unproved, id: 530105, is_pending: true, status: 'pending' };
   // Baseline 1,400 − 400 = 1,000. Both posted debits together leave 953.
   // A named grocery charge below its 300 reserve adds no new deduction.
-  for (const [label, rows, bankDebit, expected, unexplained, classicExpected = expected] of [
+  for (const [label, rows, bankDebit, expected, unexplained, badExpected = expected] of [
     ['no debit', [], 0, 1000, null],
     ['posted e-transfer', [transfer], 27.75, 972.25, 27.75],
     ['posted withdrawal', [withdrawal], 19.25, 980.75, 19.25],
@@ -472,10 +470,8 @@ async function unexplainedCashProof() {
     const stackText = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'))?.[1];
     const shownAmount = text => Number(text?.replace(/−/g, '-').replace(/[^\d.-]/g, ''));
     ok(shownAmount(stackText) === expected, `${label}: the Stack row renders the published result to the cent`, stackText);
-    const classicHtml = renderClassic(view, null, null, data.plan, false);
-    const classicText = /data-bad-term="balanceAfterDeductions"[^>]*>.*?<span data-bad-term-amount>([^<]+)</s.exec(classicHtml)?.[1];
-    ok(view.balanceAfterDeductions === classicExpected && shownAmount(classicText) === classicExpected,
-      `${label}: the Classic result stays at its existing independent amount`, classicText);
+    ok(view.balanceAfterDeductions === badExpected,
+      `${label}: Balance After Deductions stays at its existing independent amount`, String(view.balanceAfterDeductions));
     if (label === 'e-transfer explained as groceries') {
       const groceries = view.householdBudget.find(row => row.id === 'groceries');
       ok(groceries.spent === 27.75 && groceries.recon.length === 1, 'the explained debit is counted once by Groceries');

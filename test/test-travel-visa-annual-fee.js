@@ -3,29 +3,45 @@
  *
  * Forecast publishes the fee's yearly-bill funding row (source
  * 'yearly-card-paid-bill', id 'travelvisa-annual-fee-2027') so the reserve
- * protection stands; the Savings surfaces must not print that row — the fee
- * is shown once under Bills as an upcoming annual bill, read from the
- * CURRENT publication. Fixtures are hand-built sealed publications in the
- * exact shape Forecast.savingsDailyFunding publishes; every expected figure
- * is read from the fixture itself, never recomputed by the code under test.
- * The renderers must never alter the publication, never print the fee's
- * saved figure under Bills, never invent a figure or date for a duplicated
- * or unresolved identity, and must keep every other row byte-for-byte.
+ * protection stands; the saved-close Savings sheet (public/stack-saved-close.js,
+ * the drawing the Stack page uses) must not print that row, and prints one
+ * neutral note instead. Part 1 asserts what Forecast publishes for the fee
+ * (figures, date, source and trust) on a real Forecast run. Part 2 drives the
+ * saved-close Savings sheet with hand-built sealed publications in the exact
+ * shape Forecast.savingsDailyFunding publishes; every expected figure is read
+ * from the fixture itself, never recomputed by the code under test. The
+ * renderer must never alter the publication, never invent a figure or date for
+ * a duplicated or unresolved identity, and must keep every other row.
+ *
+ * The previous page's Savings goals tile, the Savings inventory renderer and its
+ * Bills section ("Upcoming annual bills") were removed with that page (C1 S7);
+ * their assertions went with them. The fee's Bills deduction is asserted in
+ * test/test-annual-savings-payperiod.js.
  *
  * `node test/test-travel-visa-annual-fee.js`
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const F = require('../public/forecast');
+const travelVisaFixture = require('./fixtures/travel-visa-annual-fee-data');
 
 const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
 const ctx = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {}, document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } }, localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
 ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'savings-inventory', 'budget-surface', 'plan', 'stack-boot']) {
+for (const script of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
   if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
 }
-vm.runInContext('state.targetBuffer=20;state.extraDebtMonthly=0;state.debts=[];', ctx);
+// The previous page selected the Forecast publication and, when Forecast gave none, a fixed unavailable packet. The
+// saved-close drawing still accepts both sources, so the selection is reproduced here to drive it.
+function dailySavingsFor(src, periodId = null) {
+  const asOf = src.asOf || src.advice?.defaultView?.asOf;
+  const packet = F.savingsFundingPublication(src.advice?.savingsFunding, { asOf, advice: src.advice, periodId });
+  if (packet) return packet;
+  return { source: 'Budget.savingsDailyFundingUnavailable', asOf, currency: 'CAD', status: 'unavailable',
+    reason: 'The shared Forecast savings publication is unavailable.', rows: [], backing: { status: 'unavailable', items: [] },
+    period: { status: 'unavailable', proposal: null, actualSaved: null } };
+}
 
 const AS_OF = '2026-10-05', START = '2026-10-02', END = '2026-10-15';
 const FEE_ID = 'travelvisa-annual-fee-2027', FEE_KEY = 'yearly-bill:' + FEE_ID;
@@ -97,336 +113,144 @@ function packet({ fee = 'ready' } = {}) {
 }
 
 const srcFor = p => ({ plan: {}, debts: [], asOf: AS_OF,
-  advice: { savingsFunding: p, payPeriodViews: [periodView], savingsInventory: null } });
+  advice: { savingsFunding: p, payPeriodViews: [periodView] } });
 
-function renderSheet(p) {
-  ctx.src = srcFor(p);
+function renderSheet(p, periodId = null, src = srcFor(p)) {
+  ctx.src = src;
   const before = JSON.stringify(p);
-  const html = vm.runInContext('budgetDailySavingsHtml(budgetDailySavingsFor(src), "", null, { asOf: src.asOf })', ctx);
+  ctx.packet = dailySavingsFor(src, periodId);
+  const html = vm.runInContext('budgetDailySavingsHtml(packet, "", null, { asOf: src.asOf })', ctx);
   assert.equal(JSON.stringify(p), before, 'sheet renderer does not alter the publication');
   return html;
 }
-function renderTile(p) {
-  ctx.src = srcFor(p); ctx.period = periodView;
-  const before = JSON.stringify(p);
-  const html = vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-  assert.equal(JSON.stringify(p), before, 'tile renderer does not alter the publication');
-  return html;
-}
-function renderInventory(p) {
-  ctx.packetArg = p; ctx.invContext = { asOf: AS_OF, advice: { payPeriodViews: [periodView] } };
-  const before = JSON.stringify(p);
-  const html = vm.runInContext('SavingsInventory.html(packetArg, invContext)', ctx);
-  assert.equal(JSON.stringify(p), before, 'inventory renderer does not alter the publication');
-  return html;
-}
-function renderBills(p, period) {
-  ctx.src = srcFor(p); ctx.periodArg = period;
-  const before = JSON.stringify(p);
-  const html = vm.runInContext('budgetBillsSectionHtml(periodArg, src)', ctx);
-  if (html.includes('data-budget-bill-bucket="upcoming"')) assert.match(html, /<h3>Upcoming annual bills<\/h3>/, 'upcoming heading is a title, not an unavailable group total');
-  assert.equal(JSON.stringify(p), before, 'bills renderer does not alter the publication');
-  return html;
-}
-const billsPeriod = fields => ({ bills: [], remainingBills: 0, paidBills: 0,
-  totalBillsThisPeriod: 0, periodBillLoad: 0, ...fields });
-const bucketSegment = (html, key) => {
-  const at = html.indexOf(`data-budget-bill-bucket="${key}"`);
-  assert.notEqual(at, -1, `bucket ${key} is rendered`);
-  return html.slice(at, html.indexOf('</section>', at));
-};
 const count = (html, needle) => html.split(needle).length - 1;
+const HOOK = 'data-budget-savings-total-goal';
+const NOTE_HOOK = 'data-budget-savings-annual-bill-note';
 
-// ---- Savings exclusion: sheet, tile, inventory ----
+// ---- Forecast: what is published for the fee (real run, invented ledger) ----
+{
+  const { input } = travelVisaFixture('ready');
+  const published = F.savingsDailyFunding(input.plan, [], input.asOf, input.opts);
+  assert.equal(published.status, 'ready', 'forecast: the fixture publication is ready');
+  const feeRow = published.rows.find(r => r.key === FEE_KEY);
+  assert.ok(feeRow, 'forecast: the fee funding row is published (reserve protection intact)');
+  assert.equal(feeRow.needed, 149, 'forecast: the fee row publishes the 149 cost');
+  assert.equal(feeRow.saved, 0, 'forecast: nothing is backed against the fee yet');
+  assert.deepEqual([feeRow.trust, feeRow.neededTrust, feeRow.savedTrust, feeRow.thisPeriodTrust],
+    ['estimated', 'estimated', 'estimated', 'estimated'], 'forecast: the fee row keeps its estimated trust');
+  const feeItems = [...published.backing.items, ...published.unresolved]
+    .filter(i => i.source === 'yearly-card-paid-bill' && i.id === FEE_ID);
+  assert.equal(feeItems.length, 1, 'forecast: the fee backing item is published once, by source and id');
+  assert.equal(feeItems[0].date, '2027-10-06', 'forecast: the fee date is the planning date');
+  assert.equal(feeItems[0].needed, 149);
+  assert.equal(feeItems[0].trust, 'estimated', 'forecast: the fee keeps its published trust');
+  assert.deepEqual(feeRow.members, [feeItems[0].key], 'forecast: the row is backed by that one item');
+  // The control rows are published beside it, unchanged by the fee.
+  assert.ok(published.rows.some(r => r.key === 'yearly-bill:home-cost'), 'forecast: the control yearly bill is published');
+
+  const none = travelVisaFixture('no-fee').input;
+  const without = F.savingsDailyFunding(none.plan, [], none.asOf, none.opts);
+  assert.ok(!without.rows.some(r => r.key === FEE_KEY) && !without.backing.items.some(i => i.id === FEE_ID),
+    'forecast: with no fee bill in the plan nothing is published for it');
+
+  // The real publication through the saved-close sheet: the fee is not a Savings row, the note says so, the rest stays.
+  const html = renderSheet(published, null, { plan: {}, debts: [], asOf: input.asOf,
+    advice: { savingsFunding: published, payPeriodViews: [{ id: 'period-current', timelineRole: 'current',
+      start: published.period.start, end: published.period.end }] } });
+  assert.equal(count(html, HOOK + '="' + FEE_KEY + '"'), 0, 'real publication: the fee is not printed as a savings goal');
+  assert.equal(count(html, HOOK + '="yearly-bill:home-cost"'), 1, 'real publication: the control yearly bill still prints');
+  assert.equal(count(html, NOTE_HOOK), 1, 'real publication: exactly one aggregate note');
+  assert.ok(!html.includes('149.00'), 'real publication: the fee figure appears nowhere on the Savings sheet');
+}
+
+// ---- Savings exclusion: sheet ----
 {
   const p = packet();
-  for (const [name, html, hook] of [
-    ['sheet', renderSheet(p), 'data-budget-savings-total-goal'],
-    ['tile', renderTile(p), 'data-budget-savings-goal'],
-    ['inventory', renderInventory(p), 'data-savings-goal'],
-  ]) {
-    assert.equal(count(html, `${hook}="${FEE_KEY}"`), 0, `${name}: the fee row is not printed as a savings goal`);
-    assert.equal(count(html, `${hook}="yearly-bill:home-cost"`), 1, `${name}: the control yearly bill still prints`);
-    assert.equal(count(html, `${hook}="commitment:solo-fee"`), 1, `${name}: the control commitment still prints`);
-    assert.ok(!html.includes('149.00'), `${name}: the fee's figures appear nowhere on the Savings surface`);
-    assert.match(html, /24\.00/, `${name}: control figures are unchanged`);
-    assert.match(html, /50\.00/, `${name}: control figures are unchanged`);
-  }
   const sheet = renderSheet(p);
+  assert.equal(count(sheet, `${HOOK}="${FEE_KEY}"`), 0, 'sheet: the fee row is not printed as a savings goal');
+  assert.equal(count(sheet, `${HOOK}="yearly-bill:home-cost"`), 1, 'sheet: the control yearly bill still prints');
+  assert.equal(count(sheet, `${HOOK}="commitment:solo-fee"`), 1, 'sheet: the control commitment still prints');
+  assert.ok(!sheet.includes('149.00'), "sheet: the fee's figures appear nowhere on the Savings surface");
+  assert.match(sheet, /24\.00/, 'sheet: control figures are unchanged');
+  assert.match(sheet, /50\.00/, 'sheet: control figures are unchanged');
   assert.match(sheet, /data-budget-daily-proposal[^>]*>[\s\S]*?42\.00/, 'sheet: the published period proposal still prints verbatim');
-  assert.equal(count(sheet, 'data-budget-savings-annual-bill-note'), 1, 'sheet: exactly one aggregate note');
-  const tile = renderTile(p);
-  assert.equal(count(tile.slice(0, tile.indexOf('<div data-budget-funding-savings')), 'data-budget-savings-annual-bill-note'), 0,
-    'tile: the Saving-for card itself prints no note (display tidy-up: the sentence left the tile)');
-  assert.ok(!tile.slice(0, tile.indexOf('<div data-budget-funding-savings')).includes(NEUTRAL_NOTE),
-    'tile: the sentence is absent from the Saving-for card itself');
-  assert.equal(count(tile, 'data-budget-savings-annual-bill-note'), 1,
-    'tile: the embedded daily-savings detail is a separate surface and keeps its own note');
-  assert.equal(count(renderInventory(p), 'data-savings-annual-bill-note'), 1, 'inventory: exactly one aggregate note');
-  for (const html of [sheet, renderTile(p), renderInventory(p)]) {
-    assert.ok(html.includes(NEUTRAL_NOTE),
-      'the note is the one neutral note on every surface; it prints no total and no saved figure');
-    assert.ok(!html.includes('shown under Bills as an upcoming annual bill'),
-      'no surface claims the Bills destination in the note copy');
-  }
+  assert.equal(count(sheet, NOTE_HOOK), 1, 'sheet: exactly one aggregate note');
+  assert.ok(sheet.includes(NEUTRAL_NOTE), 'the note is the one neutral note; it prints no total and no saved figure');
+  assert.ok(!sheet.includes('shown under Bills as an upcoming annual bill'), 'the note copy does not claim a Bills destination');
   assert.ok(p.rows.some(r => r.key === FEE_KEY) && p.backing.items.some(i => i.id === FEE_ID),
     'the publication itself still carries the fee row and its backing (protection unchanged)');
 }
 
 // ---- No fee row published: no exclusion, no note ----
 {
-  const p = packet({ fee: 'none' });
-  for (const [name, html, hook] of [
-    ['sheet', renderSheet(p), 'data-budget-savings-total-goal'],
-    ['tile', renderTile(p), 'data-budget-savings-goal'],
-    ['inventory', renderInventory(p), 'data-savings-goal'],
-  ]) {
-    assert.ok(!html.includes('annual-bill-note'), `${name}: no note when the fee row was not in the render`);
-    assert.equal(count(html, `${hook}="yearly-bill:home-cost"`), 1, `${name}: control rows still print`);
-  }
-  assert.ok(!renderBills(p, billsPeriod(periodView)).includes('data-budget-bill-bucket="upcoming"'),
-    'bills: no upcoming bucket when the fee is not published');
+  const sheet = renderSheet(packet({ fee: 'none' }));
+  assert.ok(!sheet.includes('annual-bill-note'), 'sheet: no note when the fee row was not in the render');
+  assert.equal(count(sheet, `${HOOK}="yearly-bill:home-cost"`), 1, 'sheet: control rows still print');
 }
 
-// ---- Bills: current period shows the upcoming entry, plainly ----
+// ---- Unknown fee: excluded from Savings, nothing invented ----
 {
-  const p = packet();
-  const html = renderBills(p, billsPeriod(periodView));
-  const seg = bucketSegment(html, 'upcoming');
-  assert.match(seg, /Upcoming annual bills/, 'the bucket is separately labelled');
-  assert.match(seg, /Travel Visa annual fee/, 'the published label prints');
-  assert.match(seg, /149\.00/, 'the published amount prints');
-  assert.match(seg, /October 6, 2027/, 'the published occurrence date prints with its year');
-  assert.equal(p.backing.items.find(item => item.id === FEE_ID).trust, 'estimated', 'the fee keeps its published trust');
-  assert.doesNotMatch(seg, /≈|\bestimate(?:d)?\b|budget-v3-est/i, 'the amount and date have no estimate marker');
-  assert.ok(!seg.includes('data-budget-bill-open'), 'the row is plain markup: it never opens the bill sheet');
-  assert.ok(!/Currently backed|Saved/.test(seg.replace('Travel Visa annual fee', '')), 'the published saved figure never prints under Bills');
-  assert.equal(count(html, 'data-budget-annual-bill="travelvisa-annual-fee-2027"'), 1, 'the entry prints exactly once');
+  const sheet = renderSheet(packet({ fee: 'unresolved' }));
+  assert.equal(count(sheet, `${HOOK}="${FEE_KEY}"`), 0, 'unresolved: the fee row is still excluded from Savings');
+  assert.equal(count(sheet, NOTE_HOOK), 1, 'unresolved: the note still prints');
+  assert.ok(!sheet.includes('149.00') && !sheet.includes('2027-10-06') && !sheet.includes('October 6'),
+    'unresolved: no published figure or date is printed');
 }
 
-// ---- Bills: historical period omits the entry (#571 posture) ----
+// ---- Duplicate identity: fails closed ----
 {
-  const html = renderBills(packet(), billsPeriod({ id: 'period-past', timelineRole: 'past', start: '2026-09-18', end: '2026-10-01' }));
-  assert.ok(!html.includes('data-budget-bill-bucket="upcoming"'), 'historical: no upcoming bucket');
-  assert.match(html, /Completed-period bills/, 'historical: the #571 framing is intact');
-  assert.match(html, /Historical settlement evidence, not an amount due now\./, 'historical: the #571 qualification is intact');
-}
-
-// ---- Bills: the period containing the occurrence defers to the native bucket ----
-{
-  const native = { id: FEE_ID, label: 'Travel Visa annual fee', date: '2027-10-06',
-    status: 'planned', settlement: 'upcoming', movement: -149, confidence: 'estimated' };
-  const html = renderBills(packet(), billsPeriod({ id: 'period-fee', timelineRole: 'future',
-    start: '2027-10-01', end: '2027-10-14', bills: [native] }));
-  assert.ok(!html.includes('data-budget-bill-bucket="upcoming"'), 'contained: the upcoming entry steps aside');
-  assert.equal(count(html, `data-budget-bill-open="${FEE_ID}"`), 1, 'contained: the fee prints exactly once, in its native bucket');
-  assert.match(bucketSegment(html, 'due'), /Travel Visa annual fee/, 'contained: the native row is the Due bucket row');
-}
-
-// ---- Unknown fee: excluded from Savings; Bills prints qualifications, invents nothing ----
-{
-  const p = packet({ fee: 'unresolved' });
-  const sheet = renderSheet(p);
-  assert.equal(count(sheet, `data-budget-savings-total-goal="${FEE_KEY}"`), 0, 'unresolved: the fee row is still excluded from Savings');
-  assert.equal(count(sheet, 'data-budget-savings-annual-bill-note'), 1, 'unresolved: the note still prints');
-  const seg = bucketSegment(renderBills(p, billsPeriod(periodView)), 'upcoming');
-  assert.match(seg, /Travel Visa annual fee/, 'unresolved: the label prints');
-  assert.match(seg, /Date unavailable/, 'unresolved: no date is invented');
-  assert.match(seg, /Unavailable/, 'unresolved: the amount stays explicitly unavailable');
-  assert.ok(!seg.includes('149') && !seg.includes('2027-10-06') && !seg.includes('October 6'),
-    'unresolved: no published figure or date leaks in (the id itself carries the 2027 suffix)');
-}
-
-// ---- Duplicate identity: fails closed on both surfaces ----
-{
-  const p = packet({ fee: 'duplicate' });
-  const sheet = renderSheet(p);
-  assert.equal(count(sheet, `data-budget-savings-total-goal="${FEE_KEY}"`), 0, 'duplicate: the collapsed row is still excluded from Savings');
-  assert.equal(count(sheet, 'data-budget-savings-annual-bill-note'), 1, 'duplicate: the note still prints');
-  const seg = bucketSegment(renderBills(p, billsPeriod(periodView)), 'upcoming');
-  assert.equal(count(seg, 'data-budget-annual-bill="travelvisa-annual-fee-2027"'), 1, 'duplicate: exactly one entry prints');
-  assert.match(seg, /Date unavailable/, 'duplicate: no occurrence is picked');
-  assert.match(seg, /Unavailable/, 'duplicate: the amount fails closed to unavailable');
-  assert.ok(!seg.includes('149.00') && !seg.includes('2027-10-06') && !seg.includes('2028-10-06') && !seg.includes('October 6'),
+  const sheet = renderSheet(packet({ fee: 'duplicate' }));
+  assert.equal(count(sheet, `${HOOK}="${FEE_KEY}"`), 0, 'duplicate: the collapsed row is still excluded from Savings');
+  assert.equal(count(sheet, NOTE_HOOK), 1, 'duplicate: the note still prints');
+  assert.ok(!sheet.includes('149.00') && !sheet.includes('2027-10-06') && !sheet.includes('2028-10-06') && !sheet.includes('October 6'),
     'duplicate: neither occurrence figure or date is printed');
 }
 
 // ---- Unavailable publication: the roster fallback must not resurrect the fee ----
-// Systems Review BLOCK 5485506265 (advisory 4243676567): when the shared
-// savings publication is unavailable, budgetDailySavingsFor returns empty
-// rows and the Saving-for card falls back to the period's plannedCostFunding
-// roster, which names the fee by its bare item id — not the published
-// yearly-bill row key. The exclusion must catch that canonical bare form
-// too, print the aggregate note, and leave every other roster goal —
-// including an unrelated goal carrying the same label — untouched.
-{
-  const rosterPeriod = { ...periodView, plannedCostFunding: { status: 'ready',
-    items: [
-      { id: FEE_ID, label: feeItem.label },
-      { id: 'home-cost', label: homeItem.label },
-      { id: 'other-annual-fee', label: feeItem.label },
-    ], unscheduled: [] } };
-  ctx.src = { plan: {}, debts: [], asOf: AS_OF,
-    advice: { savingsFunding: null, payPeriodViews: [rosterPeriod], savingsInventory: null } };
-  ctx.period = rosterPeriod;
-  const before = JSON.stringify(rosterPeriod.plannedCostFunding);
-  const html = vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-  assert.equal(JSON.stringify(rosterPeriod.plannedCostFunding), before,
-    'unavailable: rendering does not alter the funding roster (funding preserved)');
-  assert.equal(count(html, `data-budget-savings-goal="${FEE_ID}"`), 0,
-    'unavailable: the fee bare fallback identity is not printed as a Savings goal');
-  assert.equal(count(html, `data-budget-savings-goal="${FEE_KEY}"`), 0,
-    'unavailable: the fee published row key is not printed as a Savings goal');
-  assert.equal(count(html, 'data-budget-savings-goal="home-cost"'), 1,
-    'unavailable: the unrelated annual goal still prints');
-  assert.equal(count(html, 'data-budget-savings-goal="other-annual-fee"'), 1,
-    'unavailable: an unrelated goal with the same label still prints (identity, never label, is matched)');
-  const cardPart = html.slice(0, html.indexOf('<div data-budget-funding-savings'));
-  assert.equal(count(cardPart, 'data-budget-savings-annual-bill-note'), 0,
-    'unavailable: no note on the Saving-for card (display tidy-up)');
-  // Codex P1 4243785333 on head 7a0ebb5f: in this degraded state the Bills
-  // surface reads the same unavailable publication, finds no backing and
-  // prints no upcoming entry — so the Savings note must NOT claim the fee
-  // "is shown under Bills" or that published funding stands. The interim
-  // unavailable-evidence copy (head 20d769ae) is superseded by Atlas's
-  // approved smallest resolution (Slack 1791764127.160729): ONE neutral
-  // note across all states, claiming only treatment + unchanged funding.
-  // The Bills section is still rendered here so exclusion, note and the
-  // Bills destination are proven together in this same fixture.
-  assert.ok(!cardPart.includes(NEUTRAL_NOTE),
-    'unavailable: the sentence is absent from the Saving-for card');
-  assert.ok(!cardPart.includes('is shown under Bills as an upcoming annual bill'),
-    'unavailable: the note does not claim the fee is shown under Bills');
-  assert.ok(!cardPart.includes('published savings funding is unchanged'),
-    'unavailable: the note does not claim published funding stands');
-  assert.ok(!cardPart.includes('Savings evidence is unavailable for this view'),
-    'unavailable: the superseded unavailable-evidence copy distinction is gone');
-  const billsHtml = renderBills(null, billsPeriod(periodView));
-  assert.ok(!billsHtml.includes('data-budget-bill-bucket="upcoming"'),
-    'unavailable: the Bills section prints no upcoming bucket (same unavailable publication)');
-  assert.ok(!billsHtml.includes('data-budget-annual-bill="travelvisa-annual-fee-2027"'),
-    'unavailable: the Bills section prints no annual-bill entry for the fee');
+// Systems Review BLOCK 5485506265 (advisory 4243676567): when the shared savings publication is unavailable the
+// sheet's rows fall back to the period's plannedCostFunding roster, which names the fee by its bare item id — not
+// the published yearly-bill row key. The exclusion must catch both canonical forms, print the aggregate note, and
+// leave every other roster goal — including an unrelated goal carrying the same label — untouched.
+for (const [name, feeKey] of [['unavailable', FEE_ID], ['unavailable-prefixed', FEE_KEY]]) {
+  const roster = [{ id: feeKey, label: feeItem.label }, { id: 'home-cost', label: homeItem.label },
+    { id: 'other-annual-fee', label: feeItem.label }];
+  const before = JSON.stringify(roster);
+  ctx.roster = roster;
+  const rows = vm.runInContext('budgetDailySavingsRows(null, null, roster)', ctx);
+  assert.equal(JSON.stringify(roster), before, name + ': the funding roster is not altered (funding preserved)');
+  const keys = rows.map(r => r.key);
+  assert.ok(!keys.includes(FEE_ID) && !keys.includes(FEE_KEY), name + ': the fee is not listed as a Savings goal under either identity');
+  assert.ok(keys.includes('home-cost'), name + ': the unrelated annual goal is still listed');
+  assert.ok(keys.includes('other-annual-fee'), name + ': an unrelated goal with the same label is still listed (identity, never label, is matched)');
+  ctx.listedRows = rows;
+  const note = vm.runInContext('budgetSavingsAnnualBillNoteHtml(listedRows)', ctx);
+  assert.equal(count(note, NOTE_HOOK), 1, name + ': the one neutral note prints');
+  assert.ok(note.includes(NEUTRAL_NOTE), name + ': the note is the neutral sentence');
+  assert.ok(!note.includes('published savings funding is unchanged') && !note.includes('Savings evidence is unavailable for this view'),
+    name + ': the superseded note copy does not return');
 }
 
-// ---- Unavailable publication, PREFIXED fallback identity: same pair ----
-// The roster fallback keys rows by the roster item's id verbatim, so the
-// fee can also reach the filter under its published row key form. Both
-// canonical forms must be excluded with the same neutral note, unrelated
-// goals (including one sharing the fee's label) preserved, roster intact.
-{
-  const rosterPeriod = { ...periodView, plannedCostFunding: { status: 'ready',
-    items: [
-      { id: FEE_KEY, label: feeItem.label },
-      { id: 'home-cost', label: homeItem.label },
-      { id: 'other-annual-fee', label: feeItem.label },
-    ], unscheduled: [] } };
-  ctx.src = { plan: {}, debts: [], asOf: AS_OF,
-    advice: { savingsFunding: null, payPeriodViews: [rosterPeriod], savingsInventory: null } };
-  ctx.period = rosterPeriod;
-  const before = JSON.stringify(rosterPeriod.plannedCostFunding);
-  const html = vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-  assert.equal(JSON.stringify(rosterPeriod.plannedCostFunding), before,
-    'unavailable-prefixed: rendering does not alter the funding roster (funding preserved)');
-  assert.equal(count(html, `data-budget-savings-goal="${FEE_KEY}"`), 0,
-    'unavailable-prefixed: the fee under its published row key is not printed as a Savings goal');
-  assert.equal(count(html, `data-budget-savings-goal="${FEE_ID}"`), 0,
-    'unavailable-prefixed: the fee bare identity is not printed as a Savings goal');
-  assert.equal(count(html, 'data-budget-savings-goal="home-cost"'), 1,
-    'unavailable-prefixed: the unrelated annual goal still prints');
-  assert.equal(count(html, 'data-budget-savings-goal="other-annual-fee"'), 1,
-    'unavailable-prefixed: an unrelated goal with the same label still prints');
-  const cardPart = html.slice(0, html.indexOf('<div data-budget-funding-savings'));
-  assert.equal(count(cardPart, 'data-budget-savings-annual-bill-note'), 0,
-    'unavailable-prefixed: no note on the Saving-for card (display tidy-up)');
-  assert.ok(!cardPart.includes(NEUTRAL_NOTE),
-    'unavailable-prefixed: the sentence is absent from the Saving-for card');
-}
-
-// ---- Historical period: exclusion + neutral note, paired with Bills ----
-// The period-scoped publication for a past view carries the fee row under
-// its published key. The Savings surfaces must still exclude it and print
-// the one neutral note (which makes no Bills-destination claim), while the
-// Bills section for that same historical period prints no upcoming entry.
-{
-  const pastView = { id: 'period-past', timelineRole: 'past', start: '2026-09-18', end: '2026-10-01' };
-  const pastPacket = packet();
-  pastPacket.period = { ...pastPacket.period, start: pastView.start, end: pastView.end };
-  pastPacket.periodViews = [{ id: pastView.id, start: pastView.start, end: pastView.end, role: 'past' }];
+// ---- Historical period and own-occurrence period: the period-scoped publication is excluded too ----
+for (const [name, view, role] of [
+  ['historical', { id: 'period-past', timelineRole: 'past', start: '2026-09-18', end: '2026-10-01' }, 'past'],
+  ['own-occurrence', { id: 'period-fee', timelineRole: 'future', start: '2027-10-01', end: '2027-10-14' }, 'future'],
+]) {
+  const scoped = packet();
+  scoped.period = { ...scoped.period, start: view.start, end: view.end };
+  scoped.periodViews = [{ id: view.id, start: view.start, end: view.end, role }];
   const outer = packet();
   outer.periodViews = [
     { id: periodView.id, start: START, end: END, role: 'current' },
-    { id: pastView.id, start: pastView.start, end: pastView.end, role: 'past', packet: pastPacket },
+    { id: view.id, start: view.start, end: view.end, role, packet: scoped },
   ];
-  ctx.src = { plan: {}, debts: [], asOf: AS_OF,
-    advice: { savingsFunding: outer, payPeriodViews: [periodView, pastView], savingsInventory: null } };
-  ctx.period = pastView;
-  const before = JSON.stringify(outer);
-  const html = vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-  assert.equal(JSON.stringify(outer), before,
-    'historical: rendering does not alter the publication (funding preserved)');
-  assert.equal(count(html, `data-budget-savings-goal="${FEE_KEY}"`), 0,
-    'historical: the fee row is not printed as a Savings goal');
-  assert.equal(count(html, 'data-budget-savings-goal="yearly-bill:home-cost"'), 1,
-    'historical: the control yearly bill still prints');
-  assert.equal(count(html, 'data-budget-savings-goal="commitment:solo-fee"'), 1,
-    'historical: the control commitment still prints');
-  const cardPart = html.slice(0, html.indexOf('<div data-budget-funding-savings'));
-  assert.equal(count(cardPart, 'data-budget-savings-annual-bill-note'), 0,
-    'historical: no note on the Saving-for card (display tidy-up)');
-  assert.equal(count(html, 'data-budget-savings-annual-bill-note'), 1,
-    'historical: the embedded daily-savings detail carries its own note');
-  assert.ok(!cardPart.includes(NEUTRAL_NOTE),
-    'historical: the sentence is absent from the Saving-for card');
-  const billsHtml = renderBills(outer, billsPeriod(pastView));
-  assert.ok(!billsHtml.includes('data-budget-bill-bucket="upcoming"'),
-    'historical: the Bills section prints no upcoming bucket for the same period');
+  const html = renderSheet(outer, view.id, { plan: {}, debts: [], asOf: AS_OF,
+    advice: { savingsFunding: outer, payPeriodViews: [periodView, view] } });
+  assert.equal(count(html, `${HOOK}="${FEE_KEY}"`), 0, name + ': the fee row is not printed as a savings goal');
+  assert.equal(count(html, `${HOOK}="yearly-bill:home-cost"`), 1, name + ': the control yearly bill still prints');
+  assert.equal(count(html, `${HOOK}="commitment:solo-fee"`), 1, name + ': the control commitment still prints');
+  assert.equal(count(html, NOTE_HOOK), 1, name + ': the sheet carries its own note');
 }
 
-// ---- Own-occurrence period: exclusion + neutral note, paired with Bills ----
-// The period containing the published occurrence (2027-10-06) has its own
-// period-scoped publication carrying the fee row. Savings must still
-// exclude it with the neutral note, while Bills defers to the native
-// bucket and prints the fee exactly once there — the note claims neither.
-{
-  const feeView = { id: 'period-fee', timelineRole: 'future', start: '2027-10-01', end: '2027-10-14' };
-  const feePacket = packet();
-  feePacket.period = { ...feePacket.period, start: feeView.start, end: feeView.end };
-  feePacket.periodViews = [{ id: feeView.id, start: feeView.start, end: feeView.end, role: 'future' }];
-  const outer = packet();
-  outer.periodViews = [
-    { id: periodView.id, start: START, end: END, role: 'current' },
-    { id: feeView.id, start: feeView.start, end: feeView.end, role: 'future', packet: feePacket },
-  ];
-  ctx.src = { plan: {}, debts: [], asOf: AS_OF,
-    advice: { savingsFunding: outer, payPeriodViews: [periodView, feeView], savingsInventory: null } };
-  ctx.period = feeView;
-  const before = JSON.stringify(outer);
-  const html = vm.runInContext('budgetSavingsGoalsHtml(src, period, null)', ctx);
-  assert.equal(JSON.stringify(outer), before,
-    'own-occurrence: rendering does not alter the publication (funding preserved)');
-  assert.equal(count(html, `data-budget-savings-goal="${FEE_KEY}"`), 0,
-    'own-occurrence: the fee row is not printed as a Savings goal');
-  assert.equal(count(html, 'data-budget-savings-goal="yearly-bill:home-cost"'), 1,
-    'own-occurrence: the control yearly bill still prints');
-  assert.equal(count(html, 'data-budget-savings-goal="commitment:solo-fee"'), 1,
-    'own-occurrence: the control commitment still prints');
-  const cardPart = html.slice(0, html.indexOf('<div data-budget-funding-savings'));
-  assert.equal(count(cardPart, 'data-budget-savings-annual-bill-note'), 0,
-    'own-occurrence: no note on the Saving-for card (display tidy-up)');
-  assert.equal(count(html, 'data-budget-savings-annual-bill-note'), 1,
-    'own-occurrence: the embedded daily-savings detail carries its own note');
-  assert.ok(!cardPart.includes(NEUTRAL_NOTE),
-    'own-occurrence: the sentence is absent from the Saving-for card');
-  const native = { id: FEE_ID, label: 'Travel Visa annual fee', date: '2027-10-06',
-    status: 'planned', settlement: 'upcoming', movement: -149, confidence: 'estimated' };
-  const billsHtml = renderBills(outer, billsPeriod({ ...feeView, bills: [native] }));
-  assert.ok(!billsHtml.includes('data-budget-bill-bucket="upcoming"'),
-    'own-occurrence: the Bills section prints no upcoming bucket for the same period');
-  assert.equal(count(billsHtml, `data-budget-bill-open="${FEE_ID}"`), 1,
-    'own-occurrence: the fee prints exactly once, in its native Bills bucket');
-}
-
-console.log('PASS travel-visa-annual-fee: Savings exclusion + one neutral note on all three surfaces across normal, '
-  + 'unavailable-fallback (bare + prefixed), historical and own-occurrence states, publication untouched, '
-  + 'Upcoming annual bills under All with label/amount/date and retained internal trust, historical omit, contained-period native single print, '
-  + 'unresolved and duplicate identities fail closed');
+console.log('PASS travel-visa-annual-fee: Forecast publishes the fee row (149, 2027-10-06, estimated) and nothing without the bill; '
+  + 'the saved-close Savings sheet excludes it with one neutral note across normal, unavailable-fallback (bare + prefixed), '
+  + 'historical and own-occurrence states, publication untouched, unresolved and duplicate identities fail closed');

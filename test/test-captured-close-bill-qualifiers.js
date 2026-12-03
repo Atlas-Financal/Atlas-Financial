@@ -3,12 +3,11 @@
 // a payment recorded after the capture must not turn a captured unconfirmed
 // minimum into Paid, and the reverse must not drop a captured Paid. Today's
 // row lends only plan wording and classes. Invented card data only
-// (test/fixtures/card-backfill-data.js).
+// (test/fixtures/card-backfill-data.js). The old Budget page's Paid and To
+// confirm labels for these rows retired with that page; Forecast's published
+// row is what is pinned here.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const F = require('../public/forecast');
-const Detail = require('../public/bill-detail');
 const source = require('./fixtures/card-backfill-data');
 
 const LATER = '2026-10-12';
@@ -50,21 +49,11 @@ const closeOf = (r, w, capturedAt) => ({ schema: 'atlas-private-period-history-p
     publication: { start: w.start, end: w.end,
       bills: (period(r, w).bills || []).map(row => Object.fromEntries(BILL_KEYS.filter(k => Object.hasOwn(row, k)).map(k => [k, row[k]]))) } } });
 
-const context = vm.createContext({ Forecast: F, BillDetail: Detail, console,
-  addEventListener() {}, document: { addEventListener() {}, querySelectorAll() { return []; },
-    getElementById() { return null; }, documentElement: { dataset: {}, style: {} } },
-  window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/' } });
-vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'), 'utf8'), context);
-vm.runInContext('App.boot = () => {};', context);
-vm.runInContext(fs.readFileSync(require.resolve('../public/plan.js'), 'utf8'), context);
-const shown = row => { context.row = row; return JSON.parse(vm.runInContext('JSON.stringify(budgetBillPresentation(row))', context)); };
-
 // Preconditions: today's rebuild does carry the later send on the Oct row.
 const before = run(null), after = run(SENT);
 ok(bill(before, OCT).settlement === 'unverified' && !bill(before, OCT).cashPaymentStatus, 'captured state: minimum unconfirmed');
-ok(bill(after, OCT).cashPaymentStatus === 'sent' && bill(after, OCT).householdPaymentStatus === 'paid'
-  && shown(bill(after, OCT)).label === 'Paid', "today's rebuild alone would read Paid");
+ok(bill(after, OCT).cashPaymentStatus === 'sent' && bill(after, OCT).householdPaymentStatus === 'paid',
+  "today's rebuild alone would carry the sent payment");
 
 // Forward: captured unconfirmed, later fully sent payment.
 const forward = bill(run(SENT, [closeOf(before, OCT, '2026-10-09T19:00:00.000Z')]), OCT);
@@ -73,12 +62,10 @@ for (const key of ['cashPaymentStatus', 'householdPaymentStatus', 'cashInclusion
   'cashSentDates', 'additionalCashRequired', 'glanceKind', 'minimumCoverage', 'payerLabel', 'payingAccount']) {
   ok(!Object.hasOwn(forward, key), key + ' is not borrowed from today');
 }
-ok(shown(forward).label === 'To confirm' && !shown(forward).qualifier, 'the captured minimum stays unconfirmed on the Bills page');
 
 // Reverse: captured after the send, today's rebuild no longer carries it.
 const reverse = bill(run(null, [closeOf(after, OCT, '2026-10-09T19:00:00.000Z')]), OCT);
-ok(!Object.hasOwn(reverse, 'cashPaymentStatus') && shown(reverse).label === shown({ ...bill(after, OCT),
-  cashPaymentStatus: undefined, householdPaymentStatus: undefined }).label,
+ok(!Object.hasOwn(reverse, 'cashPaymentStatus') && !Object.hasOwn(reverse, 'householdPaymentStatus'),
   'the reverse reprints the captured row, not today\'s');
 
 // Same id, different occurrence: a capture of the Aug period leaves the

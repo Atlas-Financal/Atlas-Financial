@@ -88,9 +88,8 @@ if (threads.isMainThread && require.main === module) (async () => {
 
   console.log('2. The page prints no banner and no reason line for a retained picture (OD-025)');
   {
-    const plan = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-    check(!/RETAINED_PICTURE_REASONS|retainedPictureBannerHtml|budget-retained-banner/.test(plan),
-      'public/plan.js holds no banner and no per-reason lines');
+    check(require('./lib/page-scripts').neverRaw(/RETAINED_PICTURE_REASONS|retainedPictureBannerHtml|budget-retained-banner/).length === 0,
+      'no page script holds a banner or per-reason lines');
     const serverCodes = [...Live.RETAINED_ATTEMPT_REASONS].sort();
     check(serverCodes.includes('current-plan-withheld'), 'the withheld reason is still in the server\'s closed attempt set');
   }

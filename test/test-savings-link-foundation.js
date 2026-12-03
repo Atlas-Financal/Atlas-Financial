@@ -12,7 +12,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
-const renderer = require('../public/savings-inventory');
 const fx = require('./fixtures/savings-daily-allocation-contract');
 const root = path.resolve(__dirname, '..');
 const clone = structuredClone;
@@ -80,13 +79,9 @@ if (require.main === module) {
   assert.equal(matches(x)[0].occurrenceKey, null);
 }
 {
-  // A2(4): the display may name one unresolved link's published reason,
-  // but it must leave attribution, figures and the publication untouched.
-  const texts = {
-    'native-target-unresolved': 'Savings item could not be identified',
-    'anchor-unconfirmed': 'Savings anchor not confirmed',
-  };
-  for (const [reason, text] of Object.entries(texts)) {
+  // A2(4): an unresolved link keeps its published reason; attribution, figures and the publication stay untouched.
+  // (The previous page's evidence display, which named the reason, was removed with that page, C1 S7.)
+  for (const reason of ['native-target-unresolved', 'anchor-unconfirmed']) {
     const x = fixture();
     x.map.savingsLinks.links = [link('category', reason === 'native-target-unresolved' ? 'missing' : 'near')];
     if (reason === 'anchor-unconfirmed') {
@@ -96,45 +91,11 @@ if (require.main === module) {
     const packet = observe(x);
     const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
     const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf: x.asOf, advice });
-    const before = JSON.stringify({ x, packet, advice, pub });
     assert.equal(packet.savingsLinks.evidence[0].state, 'unresolved');
     assert.equal(packet.savingsLinks.evidence[0].reason, 'conflicting-links');
     assert.equal(packet.savingsLinks.evidence[0].occurrenceKey, null);
     assert.equal(F.classifyCurrentPeriodTransaction(packet.transactions[0], x.plan,
       { packet, currentPeriodActuals: packet }).kind, 'unclassified', 'no item attribution is earned');
-    const html = renderer.html(pub, { asOf: x.asOf, advice });
-    const unresolvedRows = [...html.matchAll(/<li data-savings-unresolved-transaction="tx-1">([^<]*)<\/li>/g)];
-    assert(unresolvedRows.length > 0, 'the real Forecast publication reaches the evidence display');
-    for (const [, content] of unresolvedRows) {
-      assert(content.endsWith('Unresolved: ' + text), 'the transaction names its one published link reason');
-      assert.doesNotMatch(content, /Conflicting|drawn|fix|repair/i);
-    }
-    assert(html.includes('link-1 · Unresolved: ' + text), 'the configured link uses the same plain words');
-    assert.equal(JSON.stringify({ x, packet, advice, pub }), before, 'rendering cannot mutate any source or financial output');
-
-    // No inference from a missing, duplicate or multiple evidence/link identity.
-    for (const alter of [
-      links => { links.evidence = []; },
-      links => { links.evidence.push(structuredClone(links.evidence[0])); },
-      links => { links.evidence[0].linkRefs.push('link-2'); },
-      links => { links.links.push(structuredClone(links.links[0])); },
-      links => { links.links[0].status = 'linked'; },
-      links => { links.links[0].reason = 'future-reason'; },
-    ]) {
-      const copy = structuredClone(pub);
-      for (const row of copy.rows.filter(row => row.savingsLinks)) alter(row.savingsLinks);
-      const fallback = renderer.html(copy, { asOf: x.asOf, advice });
-      assert.match(fallback, /data-savings-unresolved-transaction="tx-1">[^<]*Conflicting item, occurrence or anchor links/,
-        'ambiguous or missing identity keeps the generic diagnostic');
-    }
-    const nonconsumption = structuredClone(pub);
-    for (const row of nonconsumption.rows.filter(row => row.savingsLinks)) {
-      row.savingsLinks.evidence[0].reason = 'nonconsumption';
-      row.savingsLinks.unresolved.evidence[0].reason = 'nonconsumption';
-    }
-    assert.match(renderer.html(nonconsumption, { asOf: x.asOf, advice }),
-      /data-savings-unresolved-transaction="tx-1">[^<]*Unresolved: Transfer or other nonconsumption evidence/,
-      'a transaction-specific reason is never replaced by a link diagnostic');
   }
 }
 {
@@ -305,22 +266,6 @@ for (const mutate of [
     legacy.frozenWithoutSavingsOnlyBills(legacy.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(baseline)))))), currentPub, ['home-cost']), 'no-link publication byte shape unchanged');
   const publication = F.savingsFundingPublication(a.savingsFunding, { asOf: x.asOf, advice: a });
   assert(publication?.rows.some(row => row.savingsLinks), 'real Forecast goal rows must carry foundation evidence');
-  const html = renderer.html(publication, { asOf: x.asOf, advice: a });
-  assert.match(html, /data-savings-link-evidence/);
-  assert.match(html, /Posted evidence/);
-  assert.match(html, /Category link/); assert.match(html, /Tag link/);
-  assert.doesNotMatch(html, /Foundation: linked evidence only/); assert.doesNotMatch(html, /Mapping version|anchor revision/);
-  const ctx = vm.createContext({ Forecast: F, SavingsInventory: renderer, console, addEventListener() {},
-    document: { getElementById() { return null; }, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const script of ['app', 'bill-detail', 'budget-surface', 'plan']) {
-    if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
-    vm.runInContext(fs.readFileSync(path.join(root, 'public', script + '.js'), 'utf8'), ctx);
-  }
-  ctx.packet = publication;
-  assert.match(vm.runInContext('budgetDailySavingsHtml(packet)', ctx), /data-savings-link-evidence/,
-    'Budget existing goal detail integrates the evidence, not only the shared helper');
   const transfer = fixture(); transfer.payload.transactions = [raw({ kind: 'transfer' })];
   const transferPacket = observe(transfer);
   const transferView = F.recommend(transfer.plan, transfer.asOf,

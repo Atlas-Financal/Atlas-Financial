@@ -16,8 +16,7 @@
  * `node test/test-income-recognition-owner-policy.js`
  */
 const fs = require('fs');
-// The "never" assertions read every page script, the Stack page included; positive "the classic page reads X" assertions
-// stay on plan.js and retire with it (C1 S7, docs/C1_TEST_DISPOSITIONS.md).
+// The "never" assertions read every page script, the Stack page included.
 const { neverRaw } = require('./lib/page-scripts');
 const path = require('path');
 const vm = require('vm');
@@ -132,7 +131,7 @@ function income(period, id, date) {
 
 function loadComposer() {
   const app = read('public/app.js');
-  const plan = read('public/plan.js');
+  const plan = read('public/stack-saved-close.js'); // the drawing moved here from the deleted classic page (C1 S7)
   const functions = [
     'glanceSignedMoney', 'glanceMoney', 'glanceLineLabel',
     'calendarCurrentUnavailableHtml', 'calendarIncomeHtml',
@@ -273,10 +272,10 @@ console.log('\n=== 5. The day before a Seaspan payday does not recognize Dale ==
 
 console.log('\n=== 6. Pages print Forecast; they do not own income recognition ===');
 {
-  const src = read('public/plan.js');
+  const src = read('public/stack-saved-close.js');
   const incomeFn = grab(src, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
   ok(/row\.status === 'relied-upon'/.test(incomeFn),
-    'plan.js prints Forecast relied-upon status');
+    'the saved-close drawing prints Forecast relied-upon status');
   ok(neverRaw(/isDaleSeaspanPaydayRecognition|Seaspan payday/).length === 0,
   'no page script (classic or Stack) decides Seaspan payday recognition');
 }

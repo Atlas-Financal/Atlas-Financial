@@ -28,7 +28,7 @@ const { mask } = require('./js-scan');
 
 const ROOT = path.join(__dirname, '..');
 // The page the capture runs: the default Budget page, by its default route (C1 S1; the Stack page has been the default
-// since B7). The previous page (?view=classic) is no longer chosen by the capture; while it still exists it renders
+// since B7). The previous page is no longer chosen by the capture; while it still exists it renders
 // hidden under the Stack page, as it does in production, and its Savings consumers stay observed as before.
 const CAPTURE_LOCATION = Object.freeze({ pathname: '/', search: '', hash: '', href: 'http://capture.invalid/' });
 // v3 (adopted design 6554987596 + 6555018088 + 6555036724; Muse 6556013994):

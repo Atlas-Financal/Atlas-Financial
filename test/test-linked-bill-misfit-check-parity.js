@@ -65,17 +65,17 @@ checks++;
 // 3. The page: no copy of its own, and it prints a note for exactly Forecast's
 // names. It is loaded in the page's own script order in a sandbox and its
 // row renderer (householdBudgetMetric) is driven with invented rows.
-const planSrc = fs.readFileSync(path.join(ROOT, 'public', 'plan.js'), 'utf8');
+const planSrc = fs.readFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), 'utf8');
 // The note's own code may compare against 'links disagree' and 'category'
 // (they change the wording); no other check name may appear there as a
 // literal, which is what a private copy of the list would need.
 const noteAt = planSrc.indexOf('const misfit = tx.linkedBillMisfit;');
-check(noteAt > 0, 'plan.js renders the linked-bill note');
+check(noteAt > 0, 'the saved-close drawing renders the linked-bill note');
 const noteCode = planSrc.slice(noteAt, planSrc.indexOf('const linkedMisfit = ', noteAt));
 for (const name of observerNames.filter(n => n !== 'links disagree' && n !== 'category')) {
-  check(!noteCode.includes(`'${name}'`), `plan.js keeps no literal '${name}' in the linked-bill note code`);
+  check(!noteCode.includes(`'${name}'`), `stack-saved-close.js keeps no literal '${name}' in the linked-bill note code`);
 }
-check(/Forecast\.LINKED_BILL_MISFIT_CHECKS\.includes\(misfit\.check\)/.test(planSrc), 'plan.js reads Forecast.LINKED_BILL_MISFIT_CHECKS');
+check(/Forecast\.LINKED_BILL_MISFIT_CHECKS\.includes\(misfit\.check\)/.test(planSrc), 'stack-saved-close.js reads Forecast.LINKED_BILL_MISFIT_CHECKS');
 
 const mk = id => {
   const el = { id, textContent: '', style: {}, attributes: {}, children: [], addEventListener() {}, setAttribute() {},
@@ -93,8 +93,7 @@ const sb = {
 // No-op timers: only the row renderer is exercised, nothing is scheduled.
 sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {} });
 vm.createContext(sb);
-for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'balance-history.js',
-  'bill-detail.js', 'savings-inventory.js', 'budget-surface.js', 'budget-card-movements.js', 'plan.js']) {
+for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'bill-detail.js', 'stack-boot.js', 'stack-saved-close.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
 }
 const metric = vm.runInContext('householdBudgetMetric', sb);

@@ -15,8 +15,8 @@
 // `row.label.toUpperCase()` — fails, unless it is wrapped in a call (for
 // example escapeHtml(...) or money2(...)), is `.length`, or is a numeric
 // `.toFixed(...)` / mapped `.join(...)`. Bare local names and calls pass:
-// they are covered by the behavioural payload suite
-// (test/test-page-renderer-escaping.js), which drives the real renderers.
+// they are covered by the poisoned-Forecast Stack drive
+// (test/test-forecast-text-escaping.js), which runs the real Stack renderers.
 // No prose is parsed.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,29 +24,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
 
-// The renderers index.html loads (the legacy pages that shared the helper were deleted 2026-11-16).
-const COVERED = ['app', 'plan', 'stack-boot', 'balance-history', 'bill-detail', 'budget-blend', 'budget-card-movements',
-  'budget-polish', 'budget-river', 'budget-sheet-motion', 'budget-surface', 'forecast-card-period',
-  'forecast-chequing', 'household-view', 'savings-inventory', 'aurora',
-  // The Stack page (the default Budget page since B7): the shell, its four blocks. Every stack-*.js index.html loads must be
-  // listed here (checked below), so a new Stack file cannot escape the guard.
-  'stack-shell', 'stack-waterfall', 'stack-cards', 'stack-credit', 'stack-sheet'];
+// The renderers index.html loads. Every stack-*.js index.html loads must be listed here (checked below), so a new Stack
+// file cannot escape the guard.
+const COVERED = ['app', 'stack-boot', 'bill-detail', 'forecast-card-period', 'forecast-chequing',
+  'stack-shell', 'stack-waterfall', 'stack-cards', 'stack-credit', 'stack-sheet', 'stack-saved-close'];
 
 // Property reads that hold markup a renderer built on purpose (formatted
 // money with trust marks, a nested section). Each is pinned to its exact
 // count, so a new raw read of the same name still fails.
 const DELIBERATE_MARKUP = {
-  plan: {
-    'figures.saved': 2, 'figures.needed': 2, 'figures.proposed': 2, // budgetSavingsMoney / budgetV3Money markup
-    'state.label': 3, // fulfillment evidence, category status and goal state
-    'entry.amount': 1, // budgetDailyNeededHtml
-    'item.label': 1, // pay-period wheel items: escaped where each label is built
-    'stillToFund.html': 1, 'summary?.appendix': 1,
-    'MAJOR_VERDICT[p.verdict](p)': 1, // fixed verdict wording; it escapes p.label itself
-    'verdict.text(s, needed)': 1, // FUND_VERDICT: fixed wording around money() output
-  },
-  'stack-boot': { 'options.attrs': 1 }, // the payday panel's disclosure block, moved unchanged from plan.js
-  'savings-inventory': { 'members.html': 1 },
+  'stack-boot': { 'options.attrs': 1 }, // the payday panel's disclosure block
+  // The saved-close drawing (moved unchanged from the old Budget page's script): figures.* are formatted money markup built
+  // by its own money helpers, state.label is the fulfilment state's fixed wording, summary.appendix is a nested section.
+  'stack-saved-close': { 'figures.saved': 1, 'figures.needed': 1, 'figures.proposed': 1, 'state.label': 1, 'summary?.appendix': 1 },
   // The sheet's open(): item.html is built by find() in this file from its own escaping builders (billHtml, budgetHtml,
   // cardHtml; the Credit line's sheetHtml in stack-credit.js escapes through the sheet's esc); proven end to end by the
   // poisoned-Forecast Stack world in test/test-forecast-text-escaping.js.
@@ -336,11 +326,11 @@ test('the script matcher reads every spelling of a script tag', () => {
     '<script src="/stack-a.js"></script>', "<script src='/stack-b.js'></script>", '<script defer src="/stack-c.js"></script>',
     '<script type="text/javascript" src=/stack-d.js></script>', '<SCRIPT SRC="/stack-e.js?v=3"></SCRIPT>',
     '<script\n  src="/stack-f.js#x"\n  integrity="sha384-abc"\n></script>', '<script data-x="a>b" src="/stack-g.js"></script>',
-    '<script src="https://example.test/assets/stack-h.js"></script>', '<script src="/plan.js"></script>',
+    '<script src="https://example.test/assets/stack-h.js"></script>', '<script src="/other.js"></script>',
   ].join('\n');
   const { scripts, unparsed } = pageScripts(html);
   assert.deepEqual(scripts.filter(n => /^stack-/.test(n)), ['stack-a.js', 'stack-b.js', 'stack-c.js', 'stack-d.js', 'stack-e.js', 'stack-f.js', 'stack-g.js', 'stack-h.js']);
-  assert.ok(scripts.includes('plan.js') && unparsed.length === 0);
+  assert.ok(scripts.includes('other.js') && unparsed.length === 0);
   assert.deepEqual(pageScripts('<script>/* stack-inline */ load("stack-x.js")</script>').unparsed.length, 1, 'an inline script naming a Stack file is flagged, not ignored');
 });
 

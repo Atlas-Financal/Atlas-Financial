@@ -10,7 +10,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const O = require('../scripts/provider-observe.js');
 const L = require('../scripts/live-plan.js');
@@ -26,43 +25,6 @@ const PAYDAY = '2026-09-01';
 const MID = '2026-09-08';
 const NEXT = '2026-09-15';
 const PERIOD_LAST = '2026-09-14';
-
-function paydayComposer() {
-  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  const grab = (src, re, label) => {
-    const m = re.exec(src);
-    if (!m) throw new Error('missing ' + label);
-    return m[0];
-  };
-  return vm.runInNewContext(
-    [
-      grab(appSrc, /^const money = .*$/m, 'money'),
-      grab(appSrc, /^const money2 = .*$/m, 'money2'),
-      grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-      grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-      grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-      grab(planSrc, /^const fmtMonth = .*$/m, 'fmtMonth'),
-      grab(planSrc, /^function weeklyCapView\([\s\S]*?\n\}$/m, 'weeklyCapView'),
-      grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-      grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-      grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
-      grab(planSrc, /^function paydayActionRows\([\s\S]*?\n\}$/m, 'paydayActionRows'),
-      grab(planSrc, /^function paydayOtherActionRows\([\s\S]*?\n\}$/m, 'paydayOtherActionRows'),
-      grab(planSrc, /^function paydayReservedIds\([\s\S]*?\n\}$/m, 'paydayReservedIds'),
-      grab(planSrc, /^function paydayComingRows\([\s\S]*?\n\}$/m, 'paydayComingRows'),
-      grab(planSrc, /^function paydaySheet\([\s\S]*?\n\}$/m, 'paydaySheet'),
-      grab(planSrc, /^function paydayCashNote\([\s\S]*?\n\}$/m, 'paydayCashNote'),
-      grab(planSrc, /^function paydayObligationNote\([\s\S]*?\n\}$/m, 'paydayObligationNote'),
-      grab(planSrc, /^function paydayCoverageNote\([\s\S]*?\n\}$/m, 'paydayCoverageNote'),
-      grab(planSrc, /^function paydayBillStatusNote\([\s\S]*?\n\}$/m, 'paydayBillStatusNote'),
-      grab(planSrc, /^function paydayAmountCell\([\s\S]*?\n\}$/m, 'paydayAmountCell'),
-      grab(planSrc, /^function paydayAnswerHtml\([\s\S]*?\n\}$/m, 'paydayAnswerHtml'),
-      '({ paydayAnswerHtml, money2 })',
-    ].join('\n'),
-    { Forecast: F }
-  );
-}
 
 function miniPeriods() {
   return { periods: { ytd: { label: 'YTD', months: 1, spending: [] } } };
@@ -209,17 +171,6 @@ console.log('\n=== B. unverified bill ===');
   ok(row && row.settlement === 'unverified', 'status is unverified');
   ok(row && row.settlement !== 'unpaid' && !/unpaid/i.test(JSON.stringify(row)),
     'not called unpaid');
-  const html = paydayComposer().paydayAnswerHtml({
-    plan, asOf: MID,
-    advice: {
-      weekly: 180, mode: 'normal',
-      paydayAllocation: F.paydayAllocation(plan, MID, opts()),
-      currentPeriodAction: action,
-    },
-    recommended: 180, weekly: 180,
-  });
-  ok(/settlement not proven/.test(html) && !/unpaid/i.test(html),
-    'page says settlement not proven, not unpaid');
 }
 
 console.log('\n=== C. upcoming bill ===');
@@ -406,19 +357,6 @@ console.log('\n=== J. stale actuals fail closed ===');
     'Forecast fails closed on stale coverage');
   ok(groceries && groceries.remaining == null,
     'no precise remaining amount is published');
-  const html = paydayComposer().paydayAnswerHtml({
-    plan, asOf: PAYDAY,
-    advice: {
-      weekly: 180, mode: 'normal',
-      paydayAllocation: F.paydayAllocation(plan, PAYDAY, opts()),
-      currentPeriodAction: action,
-    },
-    recommended: 180, weekly: 180,
-  });
-  ok(/only through/.test(html) && /unavailable/.test(html),
-    'page shows the freshness limitation');
-  ok(!/Everyday spending left[\s\S]*\$200/.test(html),
-    'stale grocery actual is not shown as current remaining');
 }
 
 console.log('\n=== K. between-paydays action plan ===');
@@ -453,13 +391,6 @@ console.log('\n=== K. between-paydays action plan ===');
     'variable remaining is reported');
   ok(action.noMovementToday === true && action.todayActions.length === 0,
     'does not invent a money movement');
-  const html = paydayComposer().paydayAnswerHtml({
-    plan, asOf: MID, advice: rec, recommended: rec.weekly, weekly: rec.weekly,
-  });
-  ok(/What to do now/.test(html) && /No money movement is required today/.test(html),
-    'action plan says no movement today');
-  ok(!/What to do with this paycheque/.test(html),
-    'between-paydays is not a payday allocation worksheet');
 }
 
 console.log('\n=== L. payday mode keeps the allocator ===');
@@ -485,11 +416,6 @@ console.log('\n=== L. payday mode keeps the allocator ===');
   const planned = plannedNeed(1800, PAYDAY, PERIOD_LAST);
   ok(groceries && near(groceries.remaining, planned - 25),
     'payday essentials incorporate actuals without a second allocator');
-  const html = paydayComposer().paydayAnswerHtml({
-    plan, asOf: PAYDAY, advice: rec, recommended: rec.weekly, weekly: rec.weekly,
-  });
-  ok(/What to do with this paycheque/.test(html) && /Money available/.test(html),
-    'payday worksheet remains the payday surface');
 }
 
 console.log('\n=== M. dollar / category reconciliation ===');
@@ -550,14 +476,7 @@ console.log('\n=== N. privacy — no raw payloads in overlay or localStorage kno
       && Object.prototype.hasOwnProperty.call(tx, 'dogFood')
       && Object.prototype.hasOwnProperty.call(tx, 'merchantKnown')),
     'Forecast actuals keep local ids, account, isGroup, parentId, and derived flags');
-  const planSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'plan.js'), 'utf8');
-  // Finish-line audit finding 9: the page persists no knobs at all now (their
-  // controls are hidden), so plan.js writes nothing to localStorage and only
-  // clears the old knob key. Stronger than the earlier "only knobs" pin.
-  ok(!/localStorage\.setItem/.test(planSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''))
-    && /localStorage\.removeItem\(KNOB_KEY\)/.test(planSrc),
-    'plan.js persists nothing to localStorage (no knobs, no transactions)');
-  ok(!/localStorage\.setItem\([^)]*currentPeriodActuals/.test(planSrc + fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8')),
+  ok(require('./lib/page-scripts').neverRaw(/localStorage\.setItem\([^)]*currentPeriodActuals/).length === 0,
     'page scripts do not write actuals into localStorage');
   const overlayFn = L.overlayLiveState.toString();
   ok(/currentPeriodActuals/.test(overlayFn),
@@ -646,25 +565,12 @@ console.log('\n=== O. known pending still constrains remaining when pending cove
     currentPeriodActuals: packet(txs, { pendingCoverage: 'partial' }),
   }));
   const row = cat(action, 'groceries');
-  const html = paydayComposer().paydayAnswerHtml({
-    plan, asOf: PAYDAY,
-    advice: {
-      weekly: 180, mode: 'normal',
-      paydayAllocation: F.paydayAllocation(plan, PAYDAY, opts({
-        currentPeriodActuals: packet(txs, { pendingCoverage: 'partial' }),
-      })),
-      currentPeriodAction: action,
-    },
-    recommended: 180, weekly: 180,
-  });
   ok(action.remainingClaim === 'posted-only',
     'incomplete pending universe is qualified, not claimed as precise');
   ok(row && near(row.posted, 0) && near(row.pending, 18.40),
     'known pending is labelled pending, not posted');
   ok(row && near(row.committed, 18.40) && near(row.remaining, planned - 18.40),
     'observed pending still reduces available grocery room');
-  ok(/pending \$18\.40/.test(html) && /additional unknown pending may exist/.test(html),
-    'page shows the pending gravity and the qualified coverage');
 }
 
 console.log('\n=== P. truncated posted-transaction page cannot claim precise remaining ===');
@@ -1260,21 +1166,6 @@ console.log('\n=== S. named remaining is not precise while household spend is un
       'grocery remaining is planned − classified posted');
     ok(fuel && near(fuel.remaining, fNeed - 15),
       'fuel remaining is planned − classified posted');
-    const html = paydayComposer().paydayAnswerHtml({
-      plan, asOf: PAYDAY,
-      advice: {
-        weekly: 180, mode: 'normal',
-        paydayAllocation: F.paydayAllocation(plan, PAYDAY, actionOpts),
-        currentPeriodAction: action,
-      },
-      recommended: 180, weekly: 180,
-    });
-    ok(/Actual spending through/.test(html),
-      'page may describe remaining from complete classified actuals');
-    ok(/<th>Remaining<\/th>/.test(html) && !/Observed remaining/.test(html),
-      'column header is Remaining, not a qualified observed label');
-    ok(!/Category allocation incomplete/.test(html),
-      'fully classified period does not warn about allocation');
   }
 
   console.log('  --- S2. unclassified household spend keeps coverage precise, remaining not precise ---');
@@ -1306,23 +1197,6 @@ console.log('\n=== S. named remaining is not precise while household spend is un
       'unmapped Gifts is not guessed into a named household category');
     ok(near(action.unclassified.posted, 12.50),
       'unmapped Gifts stays in the unclassified remainder, not a named row');
-    const html = paydayComposer().paydayAnswerHtml({
-      plan, asOf: PAYDAY,
-      advice: {
-        weekly: 180, mode: 'normal',
-        paydayAllocation: F.paydayAllocation(plan, PAYDAY, actionOpts),
-        currentPeriodAction: action,
-      },
-      recommended: 180, weekly: 180,
-    });
-    ok(/Transaction coverage complete/.test(html) && /Category allocation incomplete/.test(html),
-      'page distinguishes complete transaction coverage from incomplete category allocation');
-    ok(/Observed remaining/.test(html),
-      'named remaining is labelled observed, not proven precise');
-    ok(!/>Remaining</.test(html) || /Observed remaining/.test(html),
-      'UI does not present Remaining as an unqualified precise claim');
-    ok(/uncategorised/.test(html) && /12\.50/.test(html),
-      'uncategorised spending remains visible');
   }
 
   console.log('  --- S3. excluded non-spend does not degrade category remaining precision ---');
@@ -1401,21 +1275,6 @@ console.log('\n=== S. named remaining is not precise while household spend is un
       || Object.prototype.hasOwnProperty.call(c, 'categoryRemainingClaim')
     )),
       'no per-category remaining-precision field is invented');
-    const html = paydayComposer().paydayAnswerHtml({
-      plan, asOf: PAYDAY,
-      advice: {
-        weekly: 180, mode: 'normal',
-        paydayAllocation: F.paydayAllocation(plan, PAYDAY, actionOpts),
-        currentPeriodAction: action,
-      },
-      recommended: 180, weekly: 180,
-    });
-    ok(/Observed remaining/.test(html),
-      'UI labels remaining as observed when any household spend is unclassified');
-    ok(/Category allocation incomplete/.test(html),
-      'UI does not imply unaffected named rows are globally proven precise');
-    ok(!/remaining is precise|precise remaining/i.test(html),
-      'page copy does not call named remaining precise');
   }
 
   console.log('  --- S6. explicit Uncategorised household spend is classification-incomplete ---');
@@ -1446,19 +1305,6 @@ console.log('\n=== S. named remaining is not precise while household spend is un
       'the Uncategorised amount remains visible on the uncategorised row');
     ok(action.unclassified.count === 1 && near(action.unclassified.posted, 22),
       'confidence accumulator treats canonical uncategorised spend as classification-incomplete');
-    const html = paydayComposer().paydayAnswerHtml({
-      plan, asOf: PAYDAY,
-      advice: {
-        weekly: 180, mode: 'normal',
-        paydayAllocation: F.paydayAllocation(plan, PAYDAY, actionOpts),
-        currentPeriodAction: action,
-      },
-      recommended: 180, weekly: 180,
-    });
-    ok(/Observed remaining/.test(html),
-      'Plan renders Observed remaining for explicit Uncategorised household spend');
-    ok(/Category allocation incomplete/.test(html),
-      'Plan does not present named remaining as precise while the remainder bucket has spend');
   }
 }
 
@@ -1881,13 +1727,7 @@ console.log('\n=== A3. posted duplicates of one provider id are never counted tw
     const report = observeRows(rows);
     const o = opts({ currentPeriodActuals: report.currentPeriodActuals });
     const action = F.currentPeriodAction(plan, MID, o);
-    const html = paydayComposer().paydayAnswerHtml({
-      plan, asOf: MID,
-      advice: { weekly: 180, mode: 'normal', paydayAllocation: F.paydayAllocation(plan, MID, o),
-        currentPeriodAction: action },
-      recommended: 180, weekly: 180,
-    });
-    return { report, action, html, row: cat(action, 'groceries') };
+    return { report, action, row: cat(action, 'groceries') };
   };
   // The current period's origin at MID is MID itself (see plannedNeed).
   const planned = plannedNeed(1800, MID, PERIOD_LAST);
@@ -1912,8 +1752,6 @@ console.log('\n=== A3. posted duplicates of one provider id are never counted tw
       r.report.currentPeriodActuals.transactionCoverage + '/' + r.action.remainingClaim);
     ok(r.row && !near(r.row.posted, 150 * n) && !(r.row.committed >= 300),
       `${n} identical copies: never counted as ${150 * n}`, r.row && r.row.posted);
-    ok(r.html !== single.html && !r.html.includes('$' + (150 * n)),
-      `${n} identical copies: the page does not show the single-row answer or ${150 * n}`);
   }
   for (const [field, change] of [['amount', { amount: 151 }], ['date', { date: '2026-09-07' }],
     ['account', { account_id: 1002 }], ['currency', { currency: 'usd' }]]) {

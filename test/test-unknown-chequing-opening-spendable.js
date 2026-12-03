@@ -13,8 +13,8 @@
  *
  * Measured through the engine (Forecast.spendableHouseholdCash,
  * paydayAllocation, recommend, simulate, chequingAvailability)
- * and the page paths that print it: the classic Budget hero tile and
- * Money available in the Stack cash disclosure.
+ * and the page paths that print it: Money available in the Stack cash disclosure
+ * (the old Budget hero tile was deleted with that page, C1 S7).
  *
  * `node test/test-unknown-chequing-opening-spendable.js`
  */
@@ -50,25 +50,6 @@ function fixture(aRow, bRow) {
     bills: [], obligations: [], commitments: [],
   };
 }
-
-/* ---- the classic hero tile, extracted from its source ---- */
-const planSrc = read('public/plan.js');
-function grab(src, re, label) {
-  const m = re.exec(src);
-  if (!m) throw new Error('missing ' + label);
-  return m[0];
-}
-const appSrc = read('public/app.js');
-const planPage = vm.runInNewContext([
-  grab(appSrc, /^const money = .*$/m, 'money'),
-  'const fmtDateLong = d => String(d);',
-  'const addDays = (d, n) => d;',
-  grab(planSrc, /^function liveOperatingPlanUnavailable\([\s\S]*?\n\}$/m, 'liveOperatingPlanUnavailable'),
-  grab(planSrc, /^function liveOperatingPlanNote\([\s\S]*?\n\}$/m, 'liveOperatingPlanNote'),
-  grab(planSrc, /^function currentOperatingUnavailableHtml\([\s\S]*?\n\}$/m, 'currentOperatingUnavailableHtml'),
-  grab(planSrc, /^function currentOperatingCashHeroTiles\([\s\S]*?\n\}$/m, 'currentOperatingCashHeroTiles'),
-  '({ currentOperatingCashHeroTiles, money });',
-].join('\n'), { Forecast: F });
 
 const disclosureCases = [];
 const PRECISE = /\$\s?\d/;
@@ -117,16 +98,7 @@ for (const [name, row] of UNKNOWN_ROWS) {
     const views = [rec.defaultView, ...(rec.payPeriodViews || [])].filter(Boolean);
     ok(views.length > 0 && views.every(v => v.available === null && v.predictedEndingBalance === null),
       'recommend: period views carry no walk-derived available / ending figure');
-    // Budget hero tile, through the real gate with the real advice.
-    const tiles = planPage.currentOperatingCashHeroTiles(plan, AS_OF, rec.sim, rec, null);
-    const tile = tiles.find(t => t.lab === 'Spendable household cash');
-    ok(tile && tile.val === 'unavailable', 'Budget hero tile prints unavailable', tile && tile.val);
   }
-  // Even without the recommend gate, the hero tile reads the Unknown figure.
-  const ungated = planPage.currentOperatingCashHeroTiles(plan, AS_OF, { events: [] }, {}, null)
-    .find(t => t.lab === 'Spendable household cash');
-  ok(ungated && ungated.val === 'unavailable' && !PRECISE.test(ungated.val),
-    'Budget hero tile reader prints unavailable even outside the operating gate', ungated && ungated.val);
   disclosureCases.push({ name, plan, expected: null });
   const cheq = C.chequingAvailability(plan, OVERDRAFT, null);
   ok(cheq.status === 'unavailable' && cheq.available === null,
@@ -206,9 +178,6 @@ for (const [name, aValue, expected] of [
     `paydayAllocation.available = ${expected}`, `got ${alloc.available}`);
   const sim = F.simulate(plan, AS_OF, {});
   ok(sim.status !== 'unavailable' && typeof sim.ending === 'number', 'simulate publishes its walk');
-  const tile = planPage.currentOperatingCashHeroTiles(plan, AS_OF, { events: [] }, {}, null)
-    .find(t => t.lab === 'Spendable household cash');
-  ok(tile && tile.val === planPage.money(expected), `Budget hero tile prints ${planPage.money(expected)}`, tile && tile.val);
   disclosureCases.push({ name, plan, expected });
   const cheq = C.chequingAvailability(plan, OVERDRAFT, null);
   // Hand identity: max(0,A) + max(0,B) + unused overdraft 100.

@@ -15,7 +15,6 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const F = require('../public/forecast.js');
-const polish = require('../public/budget-polish.js');
 const { sourceText } = require('./test-source-text');
 
 let failures = 0;
@@ -58,7 +57,7 @@ function grab(src, re, label) {
 
 function loadComposer() {
   const appSrc = read('public/app.js');
-  const planSrc = read('public/plan.js');
+  const planSrc = read('public/stack-saved-close.js');
   const source = [
     grab(appSrc, /^const money = .*$/m, 'money'),
     grab(appSrc, /^const money2 = .*$/m, 'money2'),
@@ -220,9 +219,6 @@ console.log('=== 1. representedActuals alone reprints Spotify / Dale ChatGPT as 
   ok(html.includes(`data-period-bill="${SPOTIFY_ID}" data-bill-status="PAID"`)
       && html.includes(`data-period-bill="${DALE_ID}" data-bill-status="PAID"`),
     'periodBillLine reprints Forecast PAID for both representedActuals rows');
-  ok(polish.planningBillChrome('PAID', SPOTIFY_DUE, AS_OF).label === 'Paid'
-      && polish.planningBillChrome('PAID', DALE_DUE, AS_OF).label === 'Paid',
-    'Budget polish reprints confirmed Paid regardless of schedule dates');
 }
 
 console.log('\n=== 2. Amanda ChatGPT, iCloud, and Netflix stay unpaid without their own actuals ===');
