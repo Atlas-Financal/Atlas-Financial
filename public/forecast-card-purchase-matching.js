@@ -118,10 +118,11 @@
     // words), or its category is an existing interest category. Nothing else
     // marks it: no amount test, no payee, no other signal. It is interest, not
     // a purchase: it is never reserved as one and is never unexpected activity.
+    // Only an explicitly posted row qualifies (savingsPostingEvidence 'posted'): a row with no
+    // posting evidence also reads pending === false.
     const INTEREST_DESCRIPTION = /\b(?:interest|finance\s+charges?)\b/i;
     const payDownInterest = tx => !!tx && aggregate && Array.isArray(policy.payDownOnly)
       && policy.payDownOnly.includes(cardId(tx)) && money(tx) != null && money(tx) > 0
-      // Only an explicitly posted row qualifies: a row with no posting evidence also reads pending === false.
       && tx.pending === false && tx.savingsPostingEvidence === 'posted'
       && ((tx.originalDescriptionKnown === true
         // The packet drops the description text when the issuer finance-charge
