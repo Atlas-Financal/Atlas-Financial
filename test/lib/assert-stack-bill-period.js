@@ -36,6 +36,16 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
       .filter(cell => cell[1] !== 'stackSummary.credit.totals.paidBack.amount');
     assert.equal(cells.length, 1, `one ${row} amount cell`);
     const [cell] = cells;
+    // D3 (#2131): when the Surplus withholds its Credit deduction, the Credit line shows the
+    // published total of the cards listed under it instead, never a sum made on the page.
+    if (row === 'credit' && expected === null && cell[1] === 'stackSummary.credit.totals.target.amount') {
+      assert.ok(published == null, 'credit deduction withheld by Forecast');
+      const total = view.stackSummary?.credit?.totals?.target?.amount;
+      if (total == null) assert.equal(cell[3], '', 'credit total withheld too: no invented amount');
+      else assert.ok(cell[3] === dollars(total, false, true) || cell[3] === dollars(total),
+        `credit line shows the published card total (${cell[3]})`);
+      continue;
+    }
     assert.equal(cell[1], source, `${row} source`);
     if (expected === null) {
       assert.ok(published == null, `${row} withheld by Forecast`);
