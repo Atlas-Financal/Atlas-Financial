@@ -1259,7 +1259,7 @@
       const cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, opts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust,
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
-          (cardCoverage.unconfirmedCards || []).map(card => card.cardId)) : null;
+          cardCoverage.unconfirmedCards || []) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
       const cardAdjustmentCents = cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null

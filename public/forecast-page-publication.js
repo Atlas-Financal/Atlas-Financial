@@ -83,7 +83,7 @@
         const own = periodCardCredit(plan, opts.debts, asOf, { start: view.start, end: view.end }, opts,
           bills && Array.isArray(bills.cardMinimums) ? bills.cardMinimums : null, bills && bills.trust, null, undefined,
           result && result.cardPurchaseCoverage && Array.isArray(result.cardPurchaseCoverage.unconfirmedCards)
-            ? result.cardPurchaseCoverage.unconfirmedCards.map(card => card.cardId) : []);
+            ? result.cardPurchaseCoverage.unconfirmedCards : []);
         if (own) periodCardCreditByPeriod.set(view, { credit: own.credit, displayOnly: true });
       }
       let cardCredit = periodCardCreditByPeriod.get(view) || null;

@@ -19,10 +19,10 @@ const withheld = (state, code, why) => {
 };
 // Never blank (owner rule): new activity on a pay-down-only card is that one card's problem. The coverage stays ready and its
 // reserve still publishes (the row is held in it, as before); only that card is listed To confirm.
-const cardScoped = (state, card, code, why) => {
+const cardScoped = (state, card, code, why, periods = ['2026-09-18'], carried = false) => {
   assert.equal(state.coverage.status, 'ready', why + ': not withheld as a whole: ' + JSON.stringify(state.coverage.issues));
   assert.deepEqual(state.coverage.issues, [], why + ': no whole-coverage issue');
-  assert.deepEqual(state.coverage.unconfirmedCards, [{ cardId: card, codes: [code] }], why);
+  assert.deepEqual(state.coverage.unconfirmedCards, [{ cardId: card, codes: [code], periods, carried }], why);
   assert.notEqual(state.coverage.reservedCash, null, why + ': the reserve publishes');
   assert.notEqual(state.period.fromTodayFunding.availableNow, null, why + ': a usable cash claim');
 };
@@ -717,5 +717,45 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   }
 
   console.log(`card coverage history horizon: ok (${checks} checks)`);
+}
+// Never blank, with a period key (Dot's control (a), #1965 7363229464). An unexpected row on a pay-down-only card holds that card's
+// Credit row To confirm in a period only when the row is in that period or is still an unresolved carry (a purchase left owing from
+// an earlier period). A prior-period purchase that is settled (covered in full) holds nothing now. As of 2026-10-05 the active
+// pay period starts 2026-10-02; the earlier one starts 2026-09-18 and the one before it 2026-09-04. Invented figures only.
+{
+  const base = { card: 'mbna', payDownOnly: ['mbna'], asOf: '2026-10-05' };
+  const policyWith = covered => ({ rule: 'aggregate-per-card-per-pay-period', payDownOnly: ['mbna'],
+    opening: { asOf: '2026-09-18', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a',
+      purchases: [{ ref: 'open-1', accountId: 'mbna', date: '2026-09-10', amount: 30, covered, categoryLabel: 'Groceries' }] } });
+  const line = state => state.period.stackSummary.credit.lines.find(l => l.id === 'mbna');
+  const toConfirm = state => line(state).stillToPayBack.reasons.join() === 'card-activity-unexpected';
+  const read = (rows, covered) => run(world(rows, { ...base, ...(covered === undefined ? {} : { policy: policyWith(covered) }) }));
+  const entry = state => state.coverage.unconfirmedCards;
+
+  // A purchase of 30 in an earlier period, covered in full: settled. Still listed with its own period, never the current one.
+  const settled = read([], 30);
+  assert.deepEqual(entry(settled), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
+    periods: ['2026-09-04'], carried: false }], 'settled: listed against its own earlier period, not carried');
+  assert.equal(toConfirm(settled), false, 'settled: a settled earlier-period charge does not hold the current card');
+  assert.equal(settled.coverage.status, 'ready', 'settled: coverage ready');
+  assert.deepEqual(line(settled).stillToPayBack, line(read([])).stillToPayBack,
+    'settled: the card row reads exactly as an untouched pay-down card');
+  assert.equal(settled.coverage.earlierPeriods, null, 'settled: nothing is carried');
+
+  // The same purchase only partly covered (10 of 30): an unresolved carry on the same card holds the current card.
+  const carried = read([], 10);
+  assert.deepEqual(entry(carried), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
+    periods: ['2026-09-04'], carried: true }], 'carry: listed against its earlier period and carried');
+  assert.equal(toConfirm(carried), true, 'carry: an unresolved carry from the same card holds the current card');
+  assert.equal(carried.coverage.earlierPeriods.status, 'unconfirmed', 'carry: earlier periods are not published as a sum');
+
+  // A new row in the current period holds the card, with or without the settled one beside it.
+  for (const covered of [undefined, 30]) {
+    const own = read([['card', 30, '2026-10-03', 'purchase']], covered);
+    assert.equal(toConfirm(own), true, 'a row in the current period holds the card');
+    assert.deepEqual(entry(own)[0].periods.slice(-1), ['2026-10-02'], 'its period key is the current pay period');
+  }
+  // A row dated in an earlier period, never covered, is an unresolved carry as well.
+  assert.equal(toConfirm(read([['card', 30, '2026-09-22', 'purchase']])), true, 'an uncovered earlier-period row holds the card');
 }
 console.log('card coverage aggregate rule: ok');

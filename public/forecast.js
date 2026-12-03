@@ -12738,8 +12738,15 @@
     }
     return worst;
   }
-  // unconfirmedCardIds: the cards whose own activity is To confirm (card purchase coverage's unconfirmedCards).
-  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCardIds) {
+  // unconfirmedCards: card purchase coverage's unconfirmedCards. A card is To confirm in this period only when one of its unexpected
+  // rows falls in this period (window.start), is undated, or the card has a purchase carried unresolved from an earlier period; a
+  // row settled in an earlier period holds nothing here.
+  function cardsToConfirmIn(unconfirmedCards, windowStart) {
+    return (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card && (card.carried === true
+      || !Array.isArray(card.periods) || card.periods.some(period => period === null || period === windowStart)))
+      .map(card => card.cardId);
+  }
+  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
     // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
     // this file alone publishes no card target and keeps the minimums, as before this ruling.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -12758,7 +12765,8 @@
       if (row && row.account != null && c != null && c > 0) beyond.set(String(row.account), (beyond.get(String(row.account)) || 0) + c);
     }
     const util = utilisation(debts, opts.extraFacilities || opts.revolvingExtra, plan);
-    const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond, unconfirmedCardIds);
+    const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond,
+      cardsToConfirmIn(unconfirmedCards, window.start));
     if (!credit) return null;
     if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable' };
     const lineIds = new Set(credit.lines.map(line => String(line.id)));

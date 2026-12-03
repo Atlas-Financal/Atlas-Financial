@@ -1026,7 +1026,10 @@
         ? card.creditBound : null;
       if (bound) {
         const high = Math.max(cents(target.amount), cents(bound.spentUpper));
-        const countedKnown = cents(bound.counted);
+        // A card held To confirm counts none of its charges as already counted above (the cautious side), here as on the
+        // unbounded path below: the credit's upper bound never lets the counted charges lower a held card's deduction.
+        const heldCard = scoped(card.id);
+        const countedKnown = heldCard ? 0 : cents(bound.counted);
         const beyondPaid = beyondOf(card.id);
         const dueBound = Math.max(0, high - countedKnown);
         const minCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
@@ -1034,8 +1037,8 @@
         // Never surer than its inputs (ChatGPT Stand-in, #1845): the target's own trust (an unavailable minimum stays
         // unavailable) and at best estimated, since the credit's purpose is unconfirmed.
         return { amount: (dueBound - nettedBound) / 100, trust: weakest(target.trust, 'estimated'),
-          reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(target.reasons))],
-          target: high / 100, alreadyCounted: countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
+          reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(heldCard ? ['already-counted-unavailable'] : [], target.reasons))],
+          target: high / 100, alreadyCounted: heldCard ? null : countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
           countedOffset: Math.min(high, countedKnown) / 100, beyondNetted: nettedBound / 100 };
       }
       const counted = scoped(card.id) ? null : card.chargesCounted || null;
