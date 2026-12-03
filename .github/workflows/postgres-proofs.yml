@@ -78,6 +78,7 @@ jobs:
           fi
           for suite in test-private-period-history-postgres-local.js \
                        test-private-period-history-store-contract.js \
+                       test-record-evidence-store.js \
                        test-period-history-refresh-capture.js; do
             node scripts/ci-output.js --identity "${suite}" -- node "test/${suite}"
           done

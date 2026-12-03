@@ -10,6 +10,7 @@ const {
 const z = require('zod/v4');
 const Assistant = require('./assistant-packet.js');
 const LunchMoney = require('./assistant-lunchmoney.js');
+const Evidence = require('./record-evidence-tool.js');
 
 const TOOL_NAME = 'get_atlas_current';
 const SERVER_NAME = 'atlas-financial-assistant';
@@ -77,16 +78,15 @@ function packetResult(packet, markPhase) {
 
 function createServer(getPacket, opts = {}) {
   if (typeof getPacket !== 'function') throw new Error('getPacket is required');
-  const server = new McpServer({
-    name: SERVER_NAME,
-    version: SERVER_VERSION,
-  }, {
-    instructions: opts.lunchMoney?.standingEnabled
-      ? INSTRUCTIONS.replace('Provider writes are restricted to confirmed Lunch Money transaction edits.',
-        'Provider writes require exact interactive confirmation or a valid bounded standing grant for eligible corrections.')
-        + ' ' + STANDING_INSTRUCTIONS
-      : INSTRUCTIONS,
-  });
+  const evidence = Evidence.available(opts.recordEvidence, opts.auth);
+  let instructions = opts.lunchMoney?.standingEnabled
+    ? INSTRUCTIONS.replace('Provider writes are restricted to confirmed Lunch Money transaction edits.',
+      'Provider writes require exact interactive confirmation or a valid bounded standing grant for eligible corrections.')
+      + ' ' + STANDING_INSTRUCTIONS
+    : INSTRUCTIONS;
+  if (evidence) instructions = instructions.replace('This server cannot write Atlas state or move money.',
+    'record_evidence can append a sanitized private report. Show its receipt. It cannot move money.');
+  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions });
   const descriptor = toolDescriptor();
   server.registerTool(TOOL_NAME, {
     title: descriptor.title,
@@ -145,6 +145,7 @@ function createServer(getPacket, opts = {}) {
         isError: result.status === 'unavailable' || result.status === 'write-unverified' };
     });
   }
+  if (evidence) Evidence.register(server, opts.recordEvidence, opts.auth);
   return server;
 }
 
@@ -153,6 +154,7 @@ function authFromVerifiedRequest(req) {
   // and caller-supplied opts.auth cannot manufacture subject/client identity.
   const auth = req && req.auth || {};
   return { principal: typeof auth.extra?.subject === 'string' ? auth.extra.subject : undefined,
+    ...(typeof auth.extra?.evidenceCaller === 'string' ? { evidenceCaller: auth.extra.evidenceCaller } : {}),
     clientId: typeof auth.clientId === 'string' ? auth.clientId : undefined,
     resource: typeof auth.resource === 'string' ? auth.resource : auth.resource?.href,
     scopes: Array.isArray(auth.scopes) ? [...auth.scopes] : [] };
@@ -184,7 +186,10 @@ async function handleHttp(req, res, opts) {
   });
   try {
     await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
+    // Refuse unsafe evidence arguments before SDK schema diagnostics can echo
+    // arbitrary field names. Other tools and batch entries keep their inputs.
+    const body = opts.recordEvidence ? Evidence.safeBody(req.body) : req.body;
+    await transport.handleRequest(req, res, body);
   } finally {
     await transport.close().catch(() => {});
     await server.close().catch(() => {});
