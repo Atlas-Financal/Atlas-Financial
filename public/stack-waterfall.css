@@ -46,18 +46,14 @@ html.stack-view .stack-waterfall .wf-card {
   padding: 7px 0; font-size: 16px; color: var(--stack-on2); border-top: 1.5px solid var(--stack-on-line);
 }
 html.stack-view .stack-waterfall .wf-card .wf-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-/* Keep the card name/date and the published figures in separate flex rows when a phone is too narrow for both. */
+/* Keep the card name and the published figures in separate flex rows when a phone is too narrow for both. */
 html.stack-view .stack-waterfall .wf-credit .wf-card { flex-wrap: wrap; }
 html.stack-view .stack-waterfall .wf-credit .wf-card .wf-name { flex: 1 0 auto; flex-wrap: wrap; max-width: 100%; }
 html.stack-view .stack-waterfall .wf-credit .wf-card .wf-card-figures { margin-left: auto; }
-/* The minimum's due date (Dale, 2026-11-21): small grey text beside the card name. */
-html.stack-view .stack-waterfall .wf-card .wf-due { font-size: 13px; font-weight: 500; color: var(--stack-on2); white-space: nowrap; }
-html.stack-view .stack-waterfall .wf-card.wf-caption .wf-name { font-size: 13px; font-weight: 500; color: var(--stack-on2); }
 html.stack-view .stack-waterfall .wf-card b { display: block; font-weight: 600; color: var(--stack-on); }
 html.stack-view .stack-waterfall .wf-card small { display: block; font-size: 13px; line-height: 1.3; }
 html.stack-view .stack-waterfall .wf-card .n { font-size: 16px; font-weight: 600; color: var(--stack-on); }
 html.stack-view .stack-waterfall .wf-card .wf-amt { display: inline-flex; align-items: center; gap: 6px; }
-html.stack-view .stack-waterfall .wf-check { font-size: 16px; font-weight: 800; line-height: 1; color: var(--stack-on); }
 /* The result slab. */
 html.stack-view .stack-waterfall .wf-slab {
   container-type: inline-size;
@@ -101,16 +97,4 @@ html.stack-view .stack-waterfall .wf-card .wf-card-figures {
 }
 html.stack-view .stack-waterfall .wf-card .wf-card-ratio {
   white-space: nowrap;
-}
-html.stack-view .stack-waterfall .wf-card .wf-card-detail {
-  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px;
-}
-html.stack-view .stack-waterfall .wf-card .wf-card-detail > span {
-  white-space: nowrap;
-}
-html.stack-view .stack-waterfall .wf-card .wf-card-detail .n {
-  font-size: inherit;
-}
-html.stack-view .stack-waterfall .wf-card .wf-card-detail .wf-check {
-  margin-inline-start: 4px;
 }

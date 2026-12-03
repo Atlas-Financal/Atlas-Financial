@@ -868,7 +868,13 @@
   const cents = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
   // `utilisation` (optional): Forecast.utilisation's rows (used against limit, pending included), read for each card's
   // over-limit amount; never recomputed here.
-  function stackCreditLines(publication, bills, utilisation, beyondMinimumPaid) {
+  // `unconfirmedCardIds` (optional): the cards whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards, never blank).
+  // Each loses only its own remainder (Still to pay back, covered flag, status), and its deduction counts none of its charges as
+  // already counted above, so the target is deducted in full (the cautious side). Every other card and figure is unchanged.
+  const CARD_ACTIVITY_UNEXPECTED = 'card-activity-unexpected';
+  function stackCreditLines(publication, bills, utilisation, beyondMinimumPaid, unconfirmedCardIds) {
+    const unconfirmedCards = new Set((Array.isArray(unconfirmedCardIds) ? unconfirmedCardIds : []).map(String));
+    const scoped = id => publication && publication.role === 'current' && unconfirmedCards.has(String(id));
     // Card-side posted payments remain an input to the independent over-limit authority.
     const cards = stackCardFigures(publication);
     if (!cards) return null;
@@ -1020,7 +1026,10 @@
         ? card.creditBound : null;
       if (bound) {
         const high = Math.max(cents(target.amount), cents(bound.spentUpper));
-        const countedKnown = cents(bound.counted);
+        // A card held To confirm counts none of its charges as already counted above (the cautious side), here as on the
+        // unbounded path below: the credit's upper bound never lets the counted charges lower a held card's deduction.
+        const heldCard = scoped(card.id);
+        const countedKnown = heldCard ? 0 : cents(bound.counted);
         const beyondPaid = beyondOf(card.id);
         const dueBound = Math.max(0, high - countedKnown);
         const minCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
@@ -1028,11 +1037,11 @@
         // Never surer than its inputs (ChatGPT Stand-in, #1845): the target's own trust (an unavailable minimum stays
         // unavailable) and at best estimated, since the credit's purpose is unconfirmed.
         return { amount: (dueBound - nettedBound) / 100, trust: weakest(target.trust, 'estimated'),
-          reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(target.reasons))],
-          target: high / 100, alreadyCounted: countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
+          reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(heldCard ? ['already-counted-unavailable'] : [], target.reasons))],
+          target: high / 100, alreadyCounted: heldCard ? null : countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
           countedOffset: Math.min(high, countedKnown) / 100, beyondNetted: nettedBound / 100 };
       }
-      const counted = card.chargesCounted || null;
+      const counted = scoped(card.id) ? null : card.chargesCounted || null;
       const countedCents = card.id === 'heloc' ? 0 : counted && counted.amount !== null ? cents(counted.amount) : null;
       const beyond = beyondOf(card.id);
       const reasons = countedCents === null ? ['already-counted-unavailable'] : [];
@@ -1122,11 +1131,15 @@
         || paidForMinimum.reasons.includes('paid-unavailable-counted-as-zero') ? 'unknown'
         : cents(paidForMinimum.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
-      return { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
+      const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(paidForMinimum.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(paidForMinimum.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] } };
+      if (!scoped(card.id)) return line;
+      const toConfirm = { amount: null, trust: 'unavailable', reasons: [CARD_ACTIVITY_UNEXPECTED] };
+      return { ...line, stillToPayBack: toConfirm, toGo: toConfirm, status: null, statusReasons: [CARD_ACTIVITY_UNEXPECTED],
+        targetCovered: { value: 'unknown', trust: 'unavailable', reasons: [CARD_ACTIVITY_UNEXPECTED] } };
     });
     // Totals over the stated cards only (lead ruling, 2026-11-19): a partial
     // sum is incomplete, not an estimate, so its completeness is explicit and
@@ -1252,5 +1265,8 @@
         trust: weakest(...coverageLines.map(line => line.targetCovered.trust)), reasons: [] };
     return out;
   }
-  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget };
+  // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
+  // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
+  const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
+  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget, heldCardIds };
 });

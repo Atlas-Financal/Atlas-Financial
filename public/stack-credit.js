@@ -6,8 +6,8 @@
  *                  minimumCovered: {value: true|false|'unknown'}, transactions }],
  *        totals: { paid, spent, trust, completeness: 'complete'|'partial'|'none', excluded: [ids], reasons } }
  *
- * Closed: "Credit" and total paid back / total target from totals.paidBack and totals.target (OD-052). Open: one row per line: "Paid back / Total to pay back" (OD-033),
- * green when Forecast publishes targetCovered, and the ✓ when the minimum is covered. HELOC: its minimum is its target. Each row opens the sheet
+ * Closed: "Credit" and total paid back / total target from totals.paidBack and totals.target (OD-052). Open: one row per line, the card's name and "Paid back / Total to pay back" (OD-033) only, with no descriptor, label, check or date
+ * (owner, Dale, 2026-12-02); green when Forecast publishes targetCovered. HELOC: its minimum is its target. Each row opens the sheet
  * (data-stack-sheet="card:<id>"), which reads the same line through window.StackCredit.
  *
  * L-001: prints only what Forecast publishes. No arithmetic on money: a bar's width comes from the shell's one
@@ -23,7 +23,6 @@
   const money = v => window.StackBlocks.money(v);
   const repaymentMoney = v => window.StackBlocks.money(v, { cents: v > 0 && v < 0.5 });
   const amountOf = figure => (figure && num(figure.amount) ? figure.amount : null);
-  const TICK = '<svg width="13" height="13" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.3 5 8.6l4.5-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // The pending-row marker in the card sheet: a hollow dot with the accessible name "pending" (no printed word, rule B5).
   const PENDING_DOT = '<span class="stack-sheet-txp" role="img" aria-label="pending"></span>';
   // The pending-payment mark on the Credit row and sheet: an ellipsis in muted ink with the accessible name
@@ -146,24 +145,10 @@
   // The visible text stays the number alone; role="img" makes the name the one announcement.
   const balanceAttrs = line => `role="img" aria-label="Last balance ${esc(money(amountOf(line.balance)))}"`;
 
-  function readingDateHtml(line, ctx) {
-    const financialDate = ctx.Forecast?.financialDate;
-    if (line.id === 'heloc' || typeof financialDate !== 'function' || typeof fmtDate !== 'function') return '';
-    const asOf = financialDate(ctx.data.meta?.asOf);
-    const activityDay = financialDate(line.activityObservedAt);
-    const readingDay = activityDay || (amountOf(line.balance) != null && financialDate(line.balance.asOf));
-    return readingDay && asOf && readingDay < asOf
-      ? `<small><time datetime="${esc(readingDay)}" data-stack-credit-as-of>as of ${esc(fmtDate(readingDay))}</time></small>` : '';
-  }
-
   function lineHtml(line, view, ctx) {
     const r = readLine(line, view);
-    const tick = r.ok ? ` is-on${r.tickSoft}" role="img" aria-label="Minimum covered"` : '"';
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
-      + `<span class="stack-credit-tick${tick}>${TICK}</span>`
       + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
-      + (balanceShown(line) ? `<small class="stack-credit-bal stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${esc(money(amountOf(line.balance)))}</small>` : '')
-      + readingDateHtml(line, ctx)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
       + `<span class="stack-credit-fig stack-n">${figureHtml(r)}</span>`

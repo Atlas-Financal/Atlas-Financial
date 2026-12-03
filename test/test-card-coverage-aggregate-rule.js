@@ -17,6 +17,15 @@ const withheld = (state, code, why) => {
   if (code) assert(state.coverage.issues.some(i => i.code === code), why + ': ' + JSON.stringify(state.coverage.issues));
   assert.equal(state.period.fromTodayFunding.availableNow, null, why + ': no usable cash claim');
 };
+// Never blank (owner rule): new activity on a pay-down-only card is that one card's problem. The coverage stays ready and its
+// reserve still publishes (the row is held in it, as before); only that card is listed To confirm.
+const cardScoped = (state, card, code, why, periods = ['2026-09-18'], carried = false) => {
+  assert.equal(state.coverage.status, 'ready', why + ': not withheld as a whole: ' + JSON.stringify(state.coverage.issues));
+  assert.deepEqual(state.coverage.issues, [], why + ': no whole-coverage issue');
+  assert.deepEqual(state.coverage.unconfirmedCards, [{ cardId: card, codes: [code], periods, carried }], why);
+  assert.notEqual(state.coverage.reservedCash, null, why + ': the reserve publishes');
+  assert.notEqual(state.period.fromTodayFunding.availableNow, null, why + ': a usable cash claim');
+};
 // Available now = Bills cash - 25 minimum - remaining groceries - uncovered reserve.
 const available = (state, value, why) => assert.equal(state.period.fromTodayFunding.availableNow, value, why);
 
@@ -399,7 +408,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(generic.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[0, 'to-confirm']],
     'generic C/C transfer: the minimum is not paid by it');
   // Activity on a no-feed card contradicts the owner fact and withholds.
-  withheld(run(mbna([['card', 30, null, 'purchase']])), 'coverage-pay-down-card-activity-unexpected', 'unexpected purchase');
+  cardScoped(run(mbna([['card', 30, null, 'purchase']])), 'mbna', 'coverage-pay-down-card-activity-unexpected', 'unexpected purchase');
   // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
   // card is counted when it shows up. Its card-side receipt is never
   // unexpected activity; a new charge still is.
@@ -501,10 +510,46 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   assert.deepEqual(twoChildSpendingGroup.coverage.minimumCoverage.map(m => [m.covered, m.status]), [[25, 'covered-by-payment']],
     'two-child spending payment group: pays the minimum');
   // New spending beside a receipt still withholds.
-  withheld(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
-    'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
-  withheld(run(mbna([['card', 40, null, 'credit']])), 'coverage-pay-down-card-activity-unexpected',
+  cardScoped(run(mbna([['bills', 25, null, 'cash'], ['card', -25, null, 'credit', noted], ['card', 30, null, 'purchase']])),
+    'mbna', 'coverage-pay-down-card-activity-unexpected', 'a new purchase beside a receipt');
+  cardScoped(run(mbna([['card', 40, null, 'credit']])), 'mbna', 'coverage-pay-down-card-activity-unexpected',
     'a charge filed as a card payment is still new activity');
+  // One card's unexpected row changes nothing on another card: the ordinary card's 80 purchase is still owed in full and
+  // listed, and only the pay-down card is To confirm; the reserve is the 80 plus the 30 held.
+  const beside = run(world([['card2', 30, null, 'purchase'], ['card', 80, null, 'purchase']], { twoCards: true, payDownOnly: ['mbna'] }));
+  cardScoped(beside, 'mbna', 'coverage-pay-down-card-activity-unexpected', 'an unexpected row on one card beside an ordinary card');
+  assert.deepEqual(beside.coverage.purchases.map(p => [p.accountLabel, p.amount, p.remaining]).sort(),
+    [['Invented card', 80, 80], ['Second invented card', 30, 30]], 'the other card keeps its own purchase unchanged');
+  assert.equal(beside.coverage.reservedCash, 110, 'reserve: 80 + the 30 held');
+  // The same row beside an unscoped failure (a credit into Bills from no known card) still withholds everything.
+  withheld(run(mbna([['card', 30, null, 'purchase'], ['bills', -20, null, 'cash']])), 'coverage-payment-destination-unconfirmed',
+    'an unscoped failure still withholds the whole coverage');
+  // Interest marker (Grok Bot, D1): a posted debit on a pay-down-only card is
+  // expected interest only when its ORIGINAL bank description states interest
+  // or a finance charge, or its category is an interest category. Invented
+  // rows, literal expectations written from the rule.
+  const UNEXPECTED = 'coverage-pay-down-card-activity-unexpected';
+  const charge = extra => run(mbna([['card', 30, null, 'purchase', { category_name: 'Uncategorized', ...extra }]]));
+  const bankSays = text => charge({ original_name: text });
+  ready(bankSays('Interest charged'), 0, 'A: original description says interest');
+  ready(bankSays('FINANCE CHARGE'), 0, 'A2: original description says finance charge');
+  ready(charge({ original_name: 'Invented bank', category_name: 'Interest Charge' }), 0, 'C: interest category, neutral description');
+  // B: nothing in the description or category: unexpected, exactly as before.
+  cardScoped(bankSays('Invented merchant'), 'mbna', UNEXPECTED, 'B: neutral description, no interest category');
+  // D (mutant): amount alone is never a marker, at any size.
+  for (const cents of [30, 0.01, 12.34, 250]) {
+    cardScoped(run(mbna([['card', cents, null, 'purchase', { original_name: 'Invented merchant', category_name: 'Uncategorized' }]])),
+      'mbna', UNEXPECTED, 'D: amount ' + cents + ' with no words and no category');
+  }
+  // The marker is the bank's own description, whole words, on a posted debit.
+  cardScoped(charge({ payee: 'Interest charge', original_name: 'Invented merchant' }), 'mbna', UNEXPECTED, 'a renamed payee is not the bank description');
+  cardScoped(charge({ payee: 'Interest charge' }), 'mbna', UNEXPECTED, 'no original description known: the payee is not it');
+  cardScoped(bankSays('Disinterested Invented Co'), 'mbna', UNEXPECTED, 'a word that merely contains interest');
+  cardScoped(charge({ original_name: 'Interest charged', is_pending: true }), 'mbna', UNEXPECTED, 'a pending row is not marked');
+  cardScoped(charge({ original_name: 'Invented merchant', category_name: 'Groceries' }), 'mbna', UNEXPECTED, 'a spending category is not interest');
+  // Beside interest, a real purchase on the same card is still unexpected.
+  cardScoped(run(mbna([['card', 30, null, 'purchase', { original_name: 'Interest charged', category_name: 'Uncategorized' }],
+    ['card', 30, null, 'purchase']])), 'mbna', UNEXPECTED, 'interest does not excuse a purchase beside it');
   // A stale manual balance keeps its own date and is refused as current; a
   // higher stale balance is never counted as a household purchase.
   const stale = run(mbna([], { edit: x => {
@@ -698,5 +743,70 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   }
 
   console.log(`card coverage history horizon: ok (${checks} checks)`);
+}
+// Never blank, with a period key (Dot's control (a), #1965 7363229464). An unexpected row on a pay-down-only card holds that card's
+// Credit row To confirm. The row's pay-period key and carry flag are recorded on unconfirmedCards, but nothing here releases a hold:
+// the card stays To confirm in every period until the existing rules clear it (an interest marker or category, or the existing
+// posted evidence). As of 2026-10-05 the active pay period starts 2026-10-02; the earlier one starts 2026-09-18 and the one before
+// it 2026-09-04. Invented figures only.
+{
+  const base = { card: 'mbna', payDownOnly: ['mbna'], asOf: '2026-10-05' };
+  const policyWith = covered => ({ rule: 'aggregate-per-card-per-pay-period', payDownOnly: ['mbna'],
+    opening: { asOf: '2026-09-18', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a',
+      purchases: [{ ref: 'open-1', accountId: 'mbna', date: '2026-09-10', amount: 30, covered, categoryLabel: 'Groceries' }] } });
+  const line = state => state.period.stackSummary.credit.lines.find(l => l.id === 'mbna');
+  const toConfirm = state => line(state).stillToPayBack.reasons.join() === 'card-activity-unexpected';
+  const read = (rows, covered) => run(world(rows, { ...base, ...(covered === undefined ? {} : { policy: policyWith(covered) }) }));
+  const entry = state => state.coverage.unconfirmedCards;
+
+  // Grok Bot (rule 17, #2124): "settled" comes from evidence, never arithmetic, and this PR adds no new way to release a hold. A
+  // purchase of 30 in an earlier period, covered in full, is still held whatever the card's own reading says. The balance edit
+  // sets the card's reading and its sync date.
+  const balanceEdit = (balance, updated) => x => {
+    const d = x.data.debts.find(d => d.id === 'mbna'); if (d) d.balance = balance;
+    const a = x.payload.accounts.find(a => a.id === 3004);
+    if (a) { a.balance = balance; a.updated_at = a.balance_last_update = updated ? updated + 'T17:00:00Z' : null; }
+  };
+  const readWith = (rows, covered, edit) => run(world(rows, { ...base, ...(covered === undefined ? {} : { policy: policyWith(covered) }), edit }));
+
+  // A fresh sync reading nothing owing does not release the card: there is no balance-based release. It stays listed against its
+  // own earlier period, never carried, and held.
+  const syncZero = readWith([], 30, balanceEdit(0, '2026-10-05'));
+  assert.deepEqual(entry(syncZero), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
+    periods: ['2026-09-04'], carried: false }], 'sync zero: listed against its own earlier period, not carried');
+  assert.equal(toConfirm(syncZero), true, 'sync zero: the current card is still held (no balance-based release)');
+  assert.equal(syncZero.coverage.status, 'ready', 'sync zero: coverage ready');
+  // Owing, stale or unclear readings hold as well.
+  assert.equal(toConfirm(read([], 30)), true, 'covered but the card reads owing: still held as a carry');
+  assert.equal(toConfirm(readWith([], 30, balanceEdit(0, '2026-08-01'))), true, 'nothing owing from a stale sync: still held');
+  assert.equal(toConfirm(readWith([], 30, balanceEdit(null, '2026-10-05'))), true, 'an unclear reading: still held');
+
+  // The same purchase only partly covered (10 of 30): an unresolved carry on the same card holds the current card.
+  const carried = read([], 10);
+  assert.deepEqual(entry(carried), [{ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'],
+    periods: ['2026-09-04'], carried: true }], 'carry: listed against its earlier period and carried');
+  assert.equal(toConfirm(carried), true, 'carry: an unresolved carry from the same card holds the current card');
+  assert.equal(carried.coverage.earlierPeriods.status, 'unconfirmed', 'carry: earlier periods are not published as a sum');
+
+  // A new row in the current period holds the card, with or without the settled one beside it.
+  for (const covered of [undefined, 30]) {
+    const own = read([['card', 30, '2026-10-03', 'purchase']], covered);
+    assert.equal(toConfirm(own), true, 'a row in the current period holds the card');
+    assert.deepEqual(entry(own)[0].periods.slice(-1), ['2026-10-02'], 'its period key is the current pay period');
+  }
+  // A row dated in an earlier period, never covered, is an unresolved carry as well.
+  assert.equal(toConfirm(read([['card', 30, '2026-09-22', 'purchase']])), true, 'an uncovered earlier-period row holds the card');
+}
+// Held-card list (module level, invented data): every listed card is held, whatever its period key, carry flag or reading; there is
+// no release path in this module.
+{
+  const CP = require('../public/forecast-card-period.js');
+  const entry = over => ({ cardId: 'mbna', codes: ['coverage-pay-down-card-activity-unexpected'], periods: ['2026-09-04'], carried: false, ...over });
+  assert.deepEqual(CP.heldCardIds([entry()]), ['mbna'], 'an earlier-period row holds its card');
+  assert.deepEqual(CP.heldCardIds([entry({ carried: true }), entry({ cardId: 'triangle', periods: [null] })]), ['mbna', 'triangle'],
+    'a carry and an undated row hold their cards');
+  assert.equal(CP.cardSettledByBalance, undefined, 'no settle helper is exported');
+  assert.equal(CP.cardsToConfirmIn, undefined, 'no release helper is exported');
+  assert.deepEqual(CP.heldCardIds(undefined), [], 'no list: nothing held');
 }
 console.log('card coverage aggregate rule: ok');

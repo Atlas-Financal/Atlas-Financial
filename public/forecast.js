@@ -500,11 +500,11 @@
   // `beyondMinimumPaid` (optional): the cash paid beyond each card's minimum, Map(card id -> cents), as periodCardCredit
   // passes it. One builder: given the same inputs this returns exactly the lines periodCardCredit publishes, so a card
   // cannot read two different deductions. No page reads this entry point; the page reads the view's stackSummary.credit.
-  function stackCreditLines(publication, bills, facilities, beyondMinimumPaid) {
+  function stackCreditLines(publication, bills, facilities, beyondMinimumPaid, unconfirmedCardIds) {
     const util = facilities && Array.isArray(facilities.debts)
       ? utilisation(facilities.debts, facilities.extra, facilities.plan) : null;
     return CardPeriodMovement.stackCreditLines(publication, bills, util ? util.rows : null,
-      beyondMinimumPaid instanceof Map ? beyondMinimumPaid : undefined);
+      beyondMinimumPaid instanceof Map ? beyondMinimumPaid : undefined, unconfirmedCardIds);
   }
   function expectedCreditLineMinimumCents(plan, from, to) {
     const out = new Map();
@@ -6833,6 +6833,11 @@
         if (withheldRow) {
           return { monthly: null, items, withheld: budgetTargetWithheldState(withheldRow.withheldReason) };
         }
+        for (const c of (plan.budget && plan.budget.categories) || []) {
+          if (c && c.class === 'essential' && c.ledgerTargetUnavailable) {
+            return { monthly: null, items, withheld: budgetTargetWithheldState('ledger-budget-unavailable') };
+          }
+        }
         return {
           monthly: Number(bd.essentialMonthly) || 0,
           items,
@@ -6846,7 +6851,8 @@
       if (!c || c.class !== 'essential') continue;
       // A withheld Other target makes the total unknown; the other
       // categories' items are still collected, whatever their order.
-      const reason = monthlyOtherTargetWithheldReason(c, targetDate);
+      const reason = c.ledgerTargetUnavailable ? 'ledger-budget-unavailable'
+        : monthlyOtherTargetWithheldReason(c, targetDate);
       if (reason) { withheldReason = withheldReason || reason; continue; }
       let amount = 0;
       let source = null;
@@ -8940,6 +8946,9 @@
       if (!isJointCashOutflow(e) && !e.cardPaid) continue;
       if (e.kind !== 'obligation' && e.kind !== 'bill' && e.kind !== 'commitment') continue;
       if (e.id && skipOnce.has(e.id)) continue;
+      // A savings-funded yearly cost (home insurance) is a savings item only,
+      // never a Bills occurrence in a pay-period or week view.
+      if (isSavingsFundedPaydayBillEvent(e, plan)) continue;
       const amt = -operatingEventAmount(e);
       if (amt > EPSILON) sum += amt;
     }
@@ -8991,6 +9000,9 @@
       if (!isJointCashOutflow(e) && !e.cardPaid) continue;
       if (e.kind !== 'obligation' && e.kind !== 'bill' && e.kind !== 'commitment') continue;
       if (e.id && skipOnce.has(e.id)) continue;
+      // Same rule as unpaidJointCashInRange above: a savings-funded yearly
+      // cost is not a Bills row, so these rows and that total agree.
+      if (isSavingsFundedPaydayBillEvent(e, plan)) continue;
       const amt = -e.amount;
       if (!(amt > EPSILON)) continue;
       const paid = !!(e.id && represented.has(e.id + '@' + e.date));
@@ -10326,6 +10338,19 @@
     const incomeClass = incomeClassForEvent(plan, event);
     const paid = !!(event.id && (represented.has(key)
       || postedIdentityIncomeReceipt(plan, event, asOf, opts)));
+    const receipt = currentPeriodActualsPacket(opts)?.salarySourceReceipts?.[key];
+    if (receipt && savingsDate(receipt.postedOn) && receipt.postedOn <= asOf
+      && Number.isFinite(receipt.actual) && receipt.actual < 0) {
+      // Household income is proven at source. Only the destination receipt puts it in Bills cash.
+      const amount = householdIncomeAmount(receipt.actual);
+      return applyIncomeClass(plan, {
+        id: event.id, label: event.label, kind: 'income', date: event.date,
+        planned: roundCent(amt), amount, actual: receipt.actual, remaining: paid ? 0 : amount,
+        settlement: paid ? 'represented' : 'received-at-source', status: 'received',
+        glanceKind: 'in', movement: householdMovement(amount, 'in'),
+        confidence: suppliedConfidence(event.confidence), alreadyInCash: paid,
+      }, event);
+    }
     const inside = recurringInsideOpening(plan, event, cashAsOf);
     const stream = ((plan && plan.income) || []).find(s => s && s.id === event.id);
     const otherOnce = incomeClass === 'other'
@@ -11937,7 +11962,9 @@
     return { status: 'unavailable', source: 'Forecast.budgetBreakdown', withheldReason,
       reason: withheldReason === 'target-undated'
         ? 'The Other spending target has no valid effective date, so the totals and plan verdicts that depend on it are unknown.'
-        : 'A household budget target is not a valid amount, so the totals and plan verdicts that depend on it are unknown.' };
+        : withheldReason === 'ledger-budget-unavailable'
+          ? 'An essential household budget target is unavailable from Lunch Money, so the totals and plan verdicts that depend on it are unknown.'
+          : 'A household budget target is not a valid amount, so the totals and plan verdicts that depend on it are unknown.' };
   }
 
   function ownerTargetMonthly(cat, date) {
@@ -12738,7 +12765,7 @@
     }
     return worst;
   }
-  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges) {
+  function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards) {
     // The card module is loaded with Forecast on every page (index.html) and in node (require); a harness that evaluates
     // this file alone publishes no card target and keeps the minimums, as before this ruling.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -12757,7 +12784,8 @@
       if (row && row.account != null && c != null && c > 0) beyond.set(String(row.account), (beyond.get(String(row.account)) || 0) + c);
     }
     const util = utilisation(debts, opts.extraFacilities || opts.revolvingExtra, plan);
-    const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond);
+    const credit = CardPeriodMovement.stackCreditLines(publication, split, util ? util.rows : null, beyond,
+      CardPeriodMovement.heldCardIds(unconfirmedCards));
     if (!credit) return null;
     if (!minimums) return { credit, adjustmentCents: null, trust: 'unavailable', remainderTrust: 'unavailable' };
     const lineIds = new Set(credit.lines.map(line => String(line.id)));
@@ -15013,6 +15041,7 @@
   function sealHistoricalIncomeRow(row) {
     if (!row) return row;
     applyHistoricalObservedAmount(row, 'in');
+    if (row.settlement === 'received-at-source') return row;
     if (row.notReliedUpon === true || row.settlement === 'not-relied-upon'
         || row.status === 'unresolved') {
       return row;

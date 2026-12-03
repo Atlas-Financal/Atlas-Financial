@@ -232,7 +232,9 @@ function display(today, prior) {
     },
     buys: purchases,
     withheldPurchases,
-    coverageIssues: (advice.cardPurchaseCoverage?.issues || []).map((i) => i.code),
+    // Whole-coverage issues, then the codes recorded against one card (never blank: those withhold only that card's own row).
+    coverageIssues: (advice.cardPurchaseCoverage?.issues || []).map((i) => i.code)
+      .concat((advice.cardPurchaseCoverage?.unconfirmedCards || []).flatMap((c) => c.codes)),
     budgets,
     bills,
     spendingRows,

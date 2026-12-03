@@ -373,4 +373,38 @@ console.log('7. Already counted above agrees with what the Household budget hold
     'a group-parent row: the card withholds its coverage and deducts its whole target, estimated', JSON.stringify(gl.deduction));
 }
 
+console.log('8. A card held To confirm keeps the unclassified-credit upper bound honest (never blank, #1965 7363229464, control b)');
+// A card whose own activity is To confirm counts none of its charges as already counted above (the cautious side). The branch
+// for a standalone credit of unconfirmed purpose (#1723) bounds the deduction from the card's known rows and used to read those
+// counted charges whether or not the card was held, so the held card could deduct less than its provable upper bound. Invented
+// card week (test/fixtures/card-posted-period-movement-data): Travel's target is the 271.00 upper bound (its known charges
+// 264.75 plus 6.25 interest, the unclassified credit never lowering it), 264.75 of it already counted above.
+{
+  const { fixture } = require('./fixtures/card-posted-period-movement-data');
+  const x = fixture();
+  const pub = F.cardPeriodMovements(x.plan, x.debts, x.asOf, x.window,
+    { currentPeriodActuals: x.packet, cardPeriodBalanceEvidence: x.balanceEvidence, liveOverlay: x.overlay });
+  const util = F.utilisation(x.debts, null, x.plan);
+  const credit = held => require('../public/forecast-card-period').stackCreditLines(pub,
+    { cardMinimums: MINIMUMS, trust: 'calculated' }, util.rows, new Map(), held);
+  const travel = r => r.lines.find(l => l.id === 'travelvisa');
+  const free = travel(credit([])), held = travel(credit(['travelvisa']));
+  ok(free.deduction.reasons.includes('card-credit-purpose-unconfirmed') && cents(free.deduction.target) === 27100
+    && cents(free.deduction.alreadyCounted) === 26475 && cents(free.deduction.amount) === 625,
+    'control: the unclassified credit bounds Travel at 271.00 and the 264.75 counted above leaves 6.25', JSON.stringify(free.deduction));
+  ok(cents(held.deduction.amount) === 27100 && held.deduction.alreadyCounted === null && cents(held.deduction.countedOffset) === 0
+    && cents(held.deduction.target) === 27100 && held.deduction.reasons.includes('already-counted-unavailable')
+    && held.deduction.reasons.includes('card-credit-purpose-unconfirmed') && held.deduction.trust === 'estimated',
+    'held: nothing counted above, so the deduction is the whole 271.00 upper bound, estimated', JSON.stringify(held.deduction));
+  ok(cents(held.deduction.amount) <= cents(held.deduction.target) && cents(held.deduction.amount) >= cents(free.deduction.amount),
+    'held: the deduction never exceeds the provable upper bound and never falls below the unheld one');
+  ok(cents(held.deduction.target) - cents(held.deduction.countedOffset) - cents(held.deduction.beyondNetted) === cents(held.deduction.amount),
+    'held: target - counted offset - beyond netted equals the deduction');
+  // Every other card is unchanged by this card being held.
+  for (const other of ['cashback', 'tdcc', 'triangle', 'mbna', 'heloc']) {
+    ok(JSON.stringify(credit(['travelvisa']).lines.find(l => l.id === other)) === JSON.stringify(credit([]).lines.find(l => l.id === other)),
+      'held Travel leaves ' + other + ' unchanged');
+  }
+}
+
 console.log(`\nPASS card target Credit deduction (${checks})`);

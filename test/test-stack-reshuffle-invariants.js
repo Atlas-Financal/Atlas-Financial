@@ -416,7 +416,7 @@ function cardTile(html, line) {
   const target = line.target.amount === 0 ? (unknownZero ? ' / —' : '') : ' / ' + shown(line.target.amount);
   const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
   assert.equal(figure, paid + target, 'rendered paid / target');
-  assert.equal(card.includes('aria-label="Minimum covered'), line.minimumCovered.value === true, 'tile tick');
+  assert.equal(/Minimum covered|stack-credit-tick/.test(card), false, 'the tile prints no check (owner, Dale, 2026-12-02)');
   assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
 }
 function surfaces(r, ids = ['travelvisa']) {
@@ -472,15 +472,13 @@ function surfaces(r, ids = ['travelvisa']) {
       new RegExp('(<li[^>]*data-debt-id="' + id + '"[^>]*>[\\s\\S]*?</li>)'),
       id + ' dropdown'
     );
-    assert.equal(drop.includes('aria-label="Minimum paid'), line.minimumCovered.value === true, id + ' dropdown tick');
+    assert.equal(/Minimum|Left|✓|wf-check|wf-due/.test(drop), false, id + ' dropdown prints no check, descriptor or date');
     const index = breakdown.rows.findIndex((row) => row.debtId === id);
     assert.ok(index >= 0, id + ' breakdown');
     const row = breakdown.rows[index];
     assert.deepEqual([row.amount, row.trust], [line.stillToPayBack.amount, line.stillToPayBack.trust]);
-    assert.equal(
-      cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'),
-      row.amount === null ? null : Math.round(row.amount)
-    );
+    // The remainder stays published for the Credit line; the dropdown row no longer prints it.
+    assert.equal(drop.includes('creditBreakdown.rows'), false, id + ' dropdown prints no remainder');
     const d = line.deduction;
     if (d.amount !== null) {
       // The deduction's parts add up on the target it used. That is the line's target, except where only an unconfirmed
@@ -781,7 +779,8 @@ async function compact(p) {
     // Credit line reads the 20 paid back over the historical cash deduction, the 25 minimum.
     const index = historical.stackSummary.creditBreakdown.rows.findIndex((row) => row.debtId === 'travelvisa');
     assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums', name + ': completed period keeps the minimums basis');
-    assert.equal(cell(drop, 'stackSummary.creditBreakdown.rows.' + index + '.amount'), 5, name + ': completed dropdown shows the remainder');
+    assert.equal(historical.stackSummary.creditBreakdown.rows[index].amount, 5, name + ': Forecast still publishes the completed period remainder (25 − 20 = 5)');
+    assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
     assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
     assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line keeps the minimum deduction');

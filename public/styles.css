@@ -1973,230 +1973,9 @@ tr.wk-neg td { background:color-mix(in srgb, var(--critical) 9%, transparent); }
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------------------------------------------------------- page identity */
-.planning-road-app-head {
-  margin: 0 0 14px;
-  padding: 0;
-}
-.planning-road-app-head-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-.planning-road-app-eyebrow {
-  display: block;
-  margin: 0 0 2px;
-  font-size: .69rem;
-  font-weight: 750;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  color: var(--s1);
-}
-.planning-road-app-title {
-  margin: 0;
-  font-size: 1.85rem;
-  line-height: 1.1;
-  letter-spacing: -.025em;
-  font-weight: 750;
-}
-.planning-road-app-sub {
-  margin: 4px 0 0;
-  font-size: .9rem;
-  line-height: 1.35;
-  color: var(--text-secondary);
-}
-.planning-road-freshness {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  margin: 4px 0 0;
-  padding: 7px 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface-1);
-  box-shadow: var(--shadow-1);
-  font-size: .76rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-.planning-road-freshness-icon {
-  width: 13px;
-  height: 13px;
-  background-color: var(--s1);
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.5 12a8.5 8.5 0 1 1-2.6-6.1'/%3E%3Cpath d='M20.5 4v5h-5'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.5 12a8.5 8.5 0 1 1-2.6-6.1'/%3E%3Cpath d='M20.5 4v5h-5'/%3E%3C/svg%3E");
-  -webkit-mask-size: 13px 13px;
-  mask-size: 13px 13px;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
-/* ------------------------------------------------------------------- hero */
-.planning-road-primary { margin-bottom: 14px; }
-.planning-road-lead {
-  padding: 16px 18px;
-  margin: 0 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--surface-1);
-}
-.planning-road-hero-card {
-  border-radius: 20px;
-  box-shadow: var(--shadow-1);
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-}
-.planning-road-hero-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.planning-road-hero-icon {
-  flex: 0 0 auto;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background-color: var(--road-unav-tint);
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 20px 20px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235b5a55' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='5' width='17' height='15.5' rx='2'/%3E%3Cpath d='M3.5 9.5h17'/%3E%3Cpath d='M8 3.5v4M16 3.5v4'/%3E%3C/svg%3E");
-}
-.planning-road-hero-icon-gap {
-  background-color: var(--road-gap-tint);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c73737' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='5' width='17' height='15.5' rx='2'/%3E%3Cpath d='M3.5 9.5h17'/%3E%3Cpath d='M8 3.5v4M16 3.5v4'/%3E%3C/svg%3E");
-}
-.planning-road-hero-icon-pressure {
-  background-color: var(--road-est-tint);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e0a112' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4.5 20.5 19.5H3.5z'/%3E%3Cpath d='M12 10v4.2M12 17h.01'/%3E%3C/svg%3E");
-}
-.planning-road-hero-icon-clear {
-  background-color: var(--road-surplus-tint);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a9a4a' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 13.5 9 18.5 20 6.5'/%3E%3C/svg%3E");
-}
-.planning-road-hero-heading { min-width: 0; }
-.planning-road-hero-eyebrow {
-  margin: 0 0 3px;
-  font-size: .69rem;
-  font-weight: 750;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-.planning-road-lead-gap .planning-road-hero-eyebrow { color: var(--road-gap); }
-.planning-road-lead-pressure .planning-road-hero-eyebrow { color: var(--road-pressure); }
-.planning-road-hero-when {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -.01em;
-}
-.planning-road-hero-period { color: var(--text-primary); }
-.planning-road-hero-relative { color: var(--text-secondary); font-weight: 600; }
-.planning-road-lead-kind {
-  margin: 0 0 6px;
-  font-size: 1.05rem;
-  font-weight: 650;
-  line-height: 1.3;
-  color: var(--text-primary);
-}
-.planning-road-lead-noamount .planning-road-lead-kind {
-  font-size: 1.4rem;
-  font-weight: 750;
-  letter-spacing: -.02em;
-}
-.planning-road-lead-amount {
-  margin: 2px 0 8px;
-  font-size: 2.6rem;
-  line-height: 1.02;
-  letter-spacing: -.025em;
-}
-.planning-road-lead-amount b { font-weight: 750; }
-.planning-road-lead-gap .planning-road-lead-amount b { color: var(--road-gap); }
-.planning-road-lead-pressure .planning-road-lead-amount b { color: var(--text-primary); }
-.planning-road-hero-narrative {
-  margin: 0;
-  font-size: .87rem;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-.planning-road-hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0 0;
-  color: var(--text-secondary);
-  font-size: .85rem;
-}
-.planning-road-hero-cta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 48px;
-  margin: 14px 0 0;
-  padding: 12px 16px;
-  font: inherit;
-  font-size: .97rem;
-  font-weight: 650;
-  color: #fff;
-  background: var(--s1);
-  border: 0;
-  border-radius: 14px;
-  cursor: pointer;
-}
-.planning-road-hero-cta > span:first-child {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.planning-road-hero-cta-chevron { font-size: 1.05rem; line-height: 1; }
-.planning-road-hero-cta:active { filter: brightness(.96); }
-
 /* ---------------------------------------------------------- horizon band */
 .planning-road-trajectory-band { margin: 0 0 18px; }
 
-.planning-road-hero-banner {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.planning-road-hero-kind {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 750;
-  letter-spacing: -.01em;
-}
-.planning-road-lead.planning-road-lead-surplus,
-.planning-road-lead.planning-road-lead-clear {
-  background: var(--road-surplus-tint);
-  border-color: var(--road-surplus-edge);
-}
-.planning-road-lead.planning-road-lead-gap {
-  background: var(--road-gap-tint);
-  border-color: var(--road-gap-edge);
-}
-.planning-road-lead-surplus .planning-road-hero-kind,
-.planning-road-lead-surplus .planning-road-lead-amount b { color: var(--success-text); }
-.planning-road-lead-gap .planning-road-hero-kind,
-.planning-road-lead-gap .planning-road-lead-amount b { color: var(--road-gap); }
-.planning-road-lead-amount {
-  margin: 0;
-  font-size: 2.35rem;
-  line-height: 1.02;
-  letter-spacing: -.03em;
-  text-align: right;
-}
-.planning-road-hero-card .planning-road-hero-narrative {
-  margin: 8px 0 0;
-}
 .planning-road-decision {
   list-style: none;
   margin: 0;
@@ -2255,10 +2034,6 @@ tr.wk-neg td { background:color-mix(in srgb, var(--critical) 9%, transparent); }
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.planning-road-hero-kind {
-  flex: 1 1 100%;
-  margin: 0 0 2px;
 }
 .planning-road-debt-strategy {
   border: 1px solid var(--border);
@@ -2403,12 +2178,6 @@ tr.wk-neg td { background:color-mix(in srgb, var(--critical) 9%, transparent); }
 .planning-road-wf-income .planning-road-wf-amount b { color: var(--success-text); }
 .planning-road-wf-row[data-road-result-sign="surplus"] .planning-road-amount-value { color: var(--success-text); }
 .planning-road-wf-row[data-road-result-sign="gap"] .planning-road-amount-value { color: var(--road-gap); }
-.planning-road-decision-gap .planning-road-hero-kind { color: var(--road-gap); }
-.planning-road-decision-surplus .planning-road-hero-kind { color: var(--success-text); }
-.planning-road-lead-neutral {
-  background: var(--surface-1);
-  border-color: var(--border);
-}
 .planning-road-wf-expand { margin: 0; }
 .planning-road-wf-summary {
   display: flex;
@@ -2524,15 +2293,6 @@ tr.wk-neg td { background:color-mix(in srgb, var(--critical) 9%, transparent); }
     padding-right: 16px;
   }
   .planning-road-intro-inline { display: none; }
-  /* The title and the freshness pill share one row at 390pt. Below that the
-     title scales rather than wrapping "Road Ahead" onto two lines. */
-  .planning-road-app-title { font-size: clamp(1.66rem, 7.6vw, 2rem); }
-  .planning-road-lead,
-  .planning-road-hero-card {
-    padding: 18px 18px 18px;
-    margin-bottom: 16px;
-  }
-  .planning-road-lead-amount { font-size: 2.85rem; }
   .planning-road-segmented.planning-trajectory-granularity,
   .planning-road-granularity.planning-trajectory-granularity {
     display: flex;
@@ -2603,7 +2363,6 @@ tr.wk-neg td { background:color-mix(in srgb, var(--critical) 9%, transparent); }
 }
 
 @media (min-width:641px) {
-  .planning-road-app-head { display: none; }
   .planning-road-waterfall,
   .planning-road-stages {
     display: flex;
@@ -2624,7 +2383,6 @@ tr.wk-neg td { background:color-mix(in srgb, var(--critical) 9%, transparent); }
   .planning-road-spine-step:not(:last-child)::before { content: none; }
   .planning-road-spine-index { margin-bottom: 8px; }
   .planning-road-stage-card { height: 100%; }
-  .planning-road-hero-cta { max-width: 22rem; }
 }
 
 @media (min-width:641px) {

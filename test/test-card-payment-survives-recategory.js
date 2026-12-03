@@ -76,10 +76,12 @@ function assertKeepsPayment(page) {
   assert.equal(page.line.paidToward.amount, 25);
   assert.equal(page.line.stillToPayBack.amount, 92);
   assert.equal(page.line.minimumCovered.value, true);
-  assert.equal(page.row.includes('aria-label="Minimum covered'), true);
+  // The rows print no check and no "Left" (owner, Dale, 2026-12-02): the published coverage and $92 stay on the line above.
+  assert.equal(page.row.includes('Minimum covered'), false);
   assert.match(page.row, /\$25/);
   assert.ok(page.drop, 'the waterfall lists the card');
-  assert.match(page.drop, /data-source="stackSummary\.creditBreakdown\.rows\.\d+\.amount">\$92<\/span>/);
+  assert.match(page.drop, /lines\.\d+\.paidBack\.amount">\$25<\/span>[\s\S]*lines\.\d+\.target\.amount">\$117<\/span>/);
+  assert.doesNotMatch(page.drop, /Left|Minimum|\$92/);
   // BUILD 7 (OD-052, OD-057): the carried receipt counts once in the head and in the Credit line too (by hand: $25 paid
   // back of the $117 target; $92 still to pay back), and the Surplus still takes the deduction.
   const s = page.view.stackSummary;

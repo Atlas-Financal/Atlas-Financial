@@ -38,7 +38,10 @@ async function provePayDownCardReceipt() {
   const purchase = { id: 772003, key: 'manual', cents: 1234, payee: 'Invented grocer', label: 'Groceries' };
   const spent = await read([debit, receipt, purchase]);
   assert.ok(spent.coverageIssues.includes(UNEXPECTED), 'new spending on the card is still unexpected');
-  assert.equal(spent.amounts.billsEnd, null, 'and still withholds the Bills close');
+  // Never blank: that one card is To confirm, and the Bills close and the rest of the page keep publishing.
+  assert.deepEqual(spent.coverageIssues, [UNEXPECTED], 'and only that card is held, not the coverage as a whole');
+  assert.notEqual(spent.amounts.billsEnd, null, 'the Bills close still publishes');
+  assert.notEqual(spent.amounts.surplus, null, 'and so does Surplus');
 }
 
 module.exports = { provePayDownCardReceipt };
