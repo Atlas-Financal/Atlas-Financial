@@ -1,0 +1,66 @@
+'use strict';
+// Invented Ledger spending and targets through the provider sanitizer, Forecast, and Stack entry point.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { build } = require('../fixtures/other-period-target');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+const row = (html, key) => html.match(new RegExp('<li[^>]*data-row="' + key + '"[^>]*>[\\s\\S]*?</li>'))?.[0] || '';
+const value = html => html.match(/data-source="budgetHold"[^>]*>([^<]*)<\/span>/)?.[1];
+
+async function proveBudgetReserveParity() {
+  for (const [other, reserve, target, balance, invalidTarget] of [
+    [1034.19, '$1,509.19', '$925', -202.91, false],
+    [137.26, '$925', '$925', 381.28, false],
+    [137.26, '', '', null, true],
+  ]) {
+    const input = build(other);
+    if (invalidTarget) input.plan.budget.categories[0].plannedPayday = 'invalid';
+    const page = await loadStackPage({ data: input.data });
+    assert.equal(page.status(), 'rendered', 'Stack reaches the real renderers');
+    assert.equal(page.selectPeriod(input.start), input.start);
+    const waterfall = row(page.blockHtml('waterfall'), 'budget');
+    const cards = page.blockHtml('cards');
+    const card = cards.match(/<details[^>]*data-stack-card="budget"[^>]*>[\s\S]*?<\/details>/)?.[0];
+    assert.ok(card, 'the Budget card rendered');
+    const cardReserve = row(card, 'budget-reserve');
+    assert.match(waterfall, /Budget/);
+    assert.match(cardReserve, />Budget</);
+    assert.equal(value(waterfall), reserve);
+    assert.equal(value(cardReserve), reserve || '—');
+    const heading = card.split('</summary>')[0];
+    if (target) assert.ok(heading.includes(target), 'the card keeps the plan target in its spent/target header');
+    else assert.doesNotMatch(cardReserve, /\$0/, 'an unpublished reserve does not show a false zero');
+    const view = page.context().recommendation.payPeriodViews.find(view => view.start === input.start);
+    assert.equal(view.balanceAfterDeductions ?? null, balance, 'the financial deduction itself did not move');
+    if (reserve) await proveNoReserveOnRecordedBases(page, input.start);
+  }
+}
+
+// A completed period's surplus can be a recorded snapshot or a posted payday transfer. The waterfall prints no Budget
+// deduction then, so the Budget card must print no reserve row either (a stale deduction beside a recorded result).
+// The real card renderer draws the same published view with only the surplus basis changed.
+async function proveNoReserveOnRecordedBases(page, start) {
+  const ctx = page.context();
+  const view = ctx.recommendation.payPeriodViews.find(v => v.start === start);
+  const cardsFile = path.join(__dirname, '..', '..', 'public', 'stack-cards.js');
+  const draw = basis => {
+    const exported = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(cardsFile, 'utf8'), { window: { StackBlocks: page.sandbox.StackBlocks }, module: exported });
+    const changed = { ...view, stackSummary: { ...view.stackSummary, surplus: { ...view.stackSummary.surplus, basis } } };
+    return exported.exports.buildCardsHTML({ ...ctx, recommendation: { ...ctx.recommendation, payPeriodViews: [changed] } });
+  };
+  assert.match(draw('calculated'), /data-row="budget-reserve"/, 'control: another basis still prints the reserve row');
+  for (const basis of ['last-recorded-snapshot', 'posted-payday-transfer']) {
+    const html = draw(basis);
+    assert.ok(html.includes('data-stack-card="budget"'), 'the Budget card still renders on ' + basis);
+    assert.doesNotMatch(html, /data-row="budget-reserve"|data-source="budgetHold"/, 'no reserve row on ' + basis);
+  }
+}
+
+module.exports = { proveBudgetReserveParity };
+if (require.main === module) {
+  proveBudgetReserveParity().catch(error => { console.error(error); process.exitCode = 1; });
+}

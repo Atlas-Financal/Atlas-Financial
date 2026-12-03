@@ -18,6 +18,7 @@
  *                          (Grok Bot's "bill verified" note)), the rows stackSummary.bills.paid sums
  *   stackSummary.bills.paid / .paidTrust  the Bills head's paid figure (Dale 2026-11-20 "bills needs the paid/owed")
  *   budgetProgress.household.actual.amount / .planned.amount      (existing)
+ *   budgetHold                                                  (same reserve as the waterfall)
  *   householdBudget[] rows: label, spent, planned                 (existing)
  *   stackSummary.savings.items[] {label, saved, needed, trust} and .totals {balance, saved, needed, unallocated,
  *     trust, reasons[]}  (owner rule 2026-11-20: the balance poured nearest due first; plain numbers or null)
@@ -205,7 +206,13 @@
       return c.withheldReason === 'ledger-budget-unavailable';
     }));
     var hhEst = isEst(get(hh, ['actual', 'trust']), get(hh, ['planned', 'trust']));
-    var body = '<ul class="sc-list">' + cats.map(function (c) {
+    var surplusBasis = get(view, ['stackSummary', 'surplus', 'basis']);
+    var showReserve = surplusBasis !== 'last-recorded-snapshot' && surplusBasis !== 'posted-payday-transfer';
+    var reserve = isNum(view.budgetHold) ? root.StackBlocks.money(view.budgetHold, { cents: true }) : null;
+    var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">Budget</span>' +
+      '<span class="sc-a" data-source="budgetHold">' +
+      (reserve == null ? DASH : esc(reserve)) + '</span></li>';
+    var body = '<ul class="sc-list">' + reserveRow + cats.map(function (c) {
       var s = money(c.spent), p = planPublished ? money(c.planned) : null;
       var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p;
       var est = budgetEst(c);
@@ -219,7 +226,7 @@
     var head = money(spent);
     var planText = money(planned) || (get(hh, ['planned', 'status']) === 'to-confirm' ? 'to confirm' : null);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
-    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
+    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length || reserveRow ? body : '', ' / ', null, hhEst, true, 'spent / budget');
   }
 
   // Savings (owner rule, Dale 2026-11-20): the savings balance poured into the goals, nearest due first. Forecast
