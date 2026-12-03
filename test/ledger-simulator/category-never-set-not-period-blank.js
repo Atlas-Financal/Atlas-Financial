@@ -23,7 +23,7 @@ function read(restaurantsTarget, mutatePlan) {
   w.budget = [
     { id: 'groceries', label: 'Groceries', class: 'essential', from: ['Groceries'], plannedPayday: 400, plannedMonthly: null },
     { id: 'fuel', label: 'Fuel', class: 'essential', from: ['Fuel'], plannedPayday: 80, plannedMonthly: null },
-    { id: 'restaurants', label: 'Restaurants', class: 'discretionary', from: ['Restaurants'], plannedPayday: 120, plannedMonthly: null },
+    { id: 'restaurants', label: 'Restaurants', class: 'discretionary', from: ['Restaurants'], plannedPayday: null, plannedMonthly: null },
   ];
   w.transactions = [
     H.lm({ id: 810001, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
