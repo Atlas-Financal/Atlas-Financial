@@ -345,13 +345,17 @@
         + (isAmount(other) ? '' : '<li data-other-income-unobserved>Other income is not observed for this period.</li>');
 
     const bills = (view.bills || []).map(bill => {
-      const status = bill.settlementBasis === 'schedule-trust-on-due'
-        ? 'Settled by schedule · payment not observed' : bill.status;
-      const figures = [['Planned', bill.planned], ['Actual', bill.actual], ['Remaining', bill.remaining]];
-      return detail([globalThis.StackBlocks.billName(bill.label), formatDate(bill.date), status].filter(Boolean).map(escape).join(' · '),
-        known(bill.movement, bill.displayAmountTrust) ? (bill.movement > 0 ? '+' : '') + dollars(bill.movement) : 'Unavailable',
-        figures.map(([label, value]) => row(label, dollars(value))).join(''));
-    }).map(bill => `<li>${bill}</li>`).join('');
+      const carried = bill.status === 'carried' || bill.settlement === 'carried';
+      const status = carried ? 'carried at close' : bill.status;
+      const face = bill.settlementBasis === 'schedule-trust-on-due'
+        ? 'Settled by schedule \u00b7 payment not observed' : status;
+      const label = [globalThis.StackBlocks.billName(bill.label), formatDate(bill.date), face].filter(Boolean).join(' \u00b7 ');
+      const amount = known(bill.movement, bill.displayAmountTrust)
+        ? (bill.movement > 0 ? '+' : '') + dollars(bill.movement) : 'Unavailable';
+      // The existing bill-detail renderer can print the saved occurrence and
+      // its payment state. The held observation cannot contribute evidence.
+      return '<li>' + BillDetail.html(bill, null, { label, amount, status }) + '</li>';
+    }).join('');
     const billRows = bills + (view.bills?.length && view.periodBillLoadTrust !== 'unavailable'
       ? [['Total bills this period', view.totalBillsThisPeriod], ['Paid bills this period', view.paidBills]]
         .filter(([, value]) => isAmount(value)).map(([label, value]) => row(label, dollars(value))).join('')
@@ -374,7 +378,7 @@
       ${view.openingKnown ? `<ul class="wf-math">${row('Opening balance · ' + formatDate(view.start), dollars(view.opening))}</ul>` : ''}
       ${known(view.available, view.incomeTrust) ? detail('Income', dollars(view.available), incomeRows)
         : `<ul class="wf-math">${row('Income', 'Unavailable')}</ul>`}
-      ${detail('Bills', known(view.periodBillLoad, view.periodBillLoadTrust) ? dollars(view.periodBillLoad) : 'Unavailable', billRows)}
+      <div data-payday-period-bills>${detail('Bills', known(view.periodBillLoad, view.periodBillLoadTrust) ? dollars(view.periodBillLoad) : 'Unavailable', billRows)}</div>
       <ul class="wf-math">${row('Balance after bills', known(afterBills, view.afterBillsTrust) ? dollars(afterBills) : 'Unavailable')}</ul>
       ${detail('Household budget', dollars(view.budgetHold), categories)}
       <ul class="wf-math">${row('Proposed savings', 'Unavailable')}</ul>
