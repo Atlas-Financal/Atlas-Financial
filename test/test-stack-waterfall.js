@@ -606,10 +606,6 @@ async function proveOverduePayroll() {
     assert.equal(cells(page.blockHtml('waterfall')).find(cell => cell.source === W.LINE_SOURCES.budget).text, '$400');
     assert.equal(view.incomeTotal, 1400);
     assert.equal(view.incomeTrust, 'estimated');
-    const classic = vm.runInContext(`calendarIncomeHtml(
-      StackBlocks.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'current'))`, page.sandbox);
-    assert.match(classic, /data-income-status="to-confirm"/);
-    assert.match(classic, /data-payday-balance-amount>\$1,400\.00</);
     assert.equal(page.selectPeriod('2026-10-23'), '2026-10-23');
     expectWaterfall(page, 140_000, 'next pay period');
   }

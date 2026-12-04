@@ -9,10 +9,11 @@
 //   S3 a later refresh cannot overwrite the closing
 //   S4 acceptance-harness captures belong to one scenario
 const assert = require('node:assert/strict');
+const test = require('node:test');
+const { loadHeldStackPage } = require('./lib/budget-page-harness');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -67,32 +68,24 @@ const same = F.recommend(today.data.plan, '2030-02-20', { debts: [], periods: []
   .payPeriodViews.find(row => row.start === START);
 ok(same.capturedClose.planChangedSinceEarlierCapture === null, 'no earlier capture: the change is unknown, not asserted');
 
-// The saved-close drawing (public/stack-saved-close.js) shows the note beside the captured figure.
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'stack-saved-close', 'stack-boot']) vm.runInContext(script(name), context);
-context.p = past; context.plan = today.data.plan;
-const html = vm.runInContext('calendarWaterfallHtml(p,null,null,plan,false)', context);
-ok(/data-budget-captured-close data-budget-captured-plan-changed/.test(html)
-  && html.includes('close captured 2030-02-16'), 'the page says the plan changed and when the close was captured');
-// Only a close complete at capture is its own qualification (Codex P1 on #867).
-ok(past.capturedClose.closingState !== 'complete-at-capture' && /data-bad-historical-withheld/.test(html)
-  && /data-budget-result-trust="unavailable"/.test(html),
-  'a provisional captured close stays under the whole-period evidence rule');
-const completeRecord = JSON.parse(JSON.stringify(records[1]));
-completeRecord.content.closingState = 'complete-at-capture';
-const complete = F.recommend(today.data.plan, '2030-02-20', { debts: [], periods: [], periodHistory: [records[0], completeRecord] })
-  .payPeriodViews.find(row => row.start === START);
-context.p = complete;
-const completeHtml = vm.runInContext('calendarWaterfallHtml(p,null,null,plan,false)', context);
-ok(!/data-bad-historical-withheld|data-bad-historical-reconstructed/.test(completeHtml),
-  'a close complete at capture is neither withheld nor relabelled');
+test('the held Stack uses the dated complete close and marks the plan change', async () => {
+  const complete = structuredClone(records[1]);
+  complete.content.closingState = 'complete-at-capture';
+  for (const archive of [[records[0], complete], [complete]]) {
+    const page = await loadHeldStackPage(today.data, archive);
+    assert.equal(page.status(), 'rendered');
+    assert.equal(page.selectedKey(), START);
+    const html = page.blockHtml('waterfall');
+    assert.match(html, /data-budget-captured-close/);
+    assert.match(html, /2030-02-16/);
+    assert.equal(html.includes('data-budget-captured-plan-changed'), archive.length > 1);
+  }
+  const provisional = await loadHeldStackPage(today.data, records);
+  assert.equal(provisional.status(), 'rendered');
+  assert.notEqual(provisional.selectedKey(), START);
+  assert.doesNotMatch(provisional.blockHtml('waterfall'), /data-budget-captured-close/);
+});
+
 // No figure from today's rebuild survives under a captured row or aggregate (Codex P2 on #867).
 ok(past.budgetProgress === null, "today's period progress is withdrawn for a captured close");
 const todayRow = plain.householdBudget.find(row => row.id === 'groceries');
@@ -108,10 +101,6 @@ for (const key of ['householdBudget', 'income', 'bills']) {
       key + ' ' + row.id + ': no number from today\'s rebuild survives (e.g. a bill movement)');
   }
 }
-context.p = same;
-ok(/data-budget-captured-close>/.test(vm.runInContext('calendarWaterfallHtml(p,null,null,plan,false)', context)),
-  'an unflagged captured close says only that it was captured');
-
 // S3: a later refresh cannot overwrite the closing.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-captured-close-test-'));
 fs.chmodSync(dir, 0o700);

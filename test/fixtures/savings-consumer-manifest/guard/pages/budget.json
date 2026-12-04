@@ -18,12 +18,11 @@
   "public/forecast-chequing.js",
   "public/bill-detail.js",
   "public/stack-boot.js",
-  "public/stack-saved-close.js",
   "public/stack-shell.js",
   "public/stack-waterfall.js",
   "public/stack-cards.js",
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "f5d2741fddf2ddbbc7e38290a5b730165a48364dbef69285884a9d85c81a9b00"
+ "html": "6bfde0adf344f277facf5f2ca322dbad5f665c7a1bd8c0ef2159f7ad95e49b21"
 }

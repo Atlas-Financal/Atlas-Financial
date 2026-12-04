@@ -5,12 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Every public file that served only the old page. Deleted; none may return. (bill-detail.js/css, running-build.css and
-// atlas-toolbar.css stayed: the Stack page uses them. stack-saved-close.js is Stack code.)
+// atlas-toolbar.css stayed: the Stack page uses them.)
 const DELETED_PUBLIC_FILES = Object.freeze([
   'plan.js', 'household-view.js', 'household-view.css', 'budget-polish.js', 'budget-polish.css', 'aurora.js',
   'budget-river.js', 'budget-blend.js', 'budget-blend.css', 'budget-surface.js', 'budget-surface.css',
   'budget-card-movements.js', 'budget-sheet-motion.js', 'budget-sheet-motion.css', 'budget-gface.css',
-  'savings-inventory.js', 'savings-inventory.css', 'balance-history.js',
+  'stack-saved-close.js', 'savings-inventory.js', 'savings-inventory.css', 'balance-history.js',
 ]);
 
 // Markup that only the old page carried; index.html must hold none of it.

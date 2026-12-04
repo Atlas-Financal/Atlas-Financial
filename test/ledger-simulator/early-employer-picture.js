@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { isMainThread } = require('node:worker_threads');
 const Fixture = require('../fixtures/budget-surface-data');
 const savingsFixture = require('../fixtures/planned-savings-clarity-data');
@@ -81,12 +80,6 @@ async function proveDatedSavingsStillVisible() {
   } } };
   const page = await loadStackPage({ data: retained });
   assert.equal(page.status(), 'rendered');
-  const html = vm.runInContext(`(() => {
-    const { data, recommendation } = StackBlocks.context();
-    const period = recommendation.payPeriodViews.find(view => view.timelineRole === 'current');
-    return calendarWaterfallHtml(period, data.liveOverlay, null, data.plan, true,
-      { inventory: recommendation.savingsInventory, asOf: data.meta.asOf });
-  })()`, page.sandbox);
   // Forecast's own publication, as the Stack page receives it: two dated account reports of 300.01 and 200.02
   // (500.03 together), each dated, with the two backed allocations of 169.37 and 45.67 (215.04 together).
   // (Read through JSON: the page's sandbox arrays are another realm's.)
@@ -94,10 +87,12 @@ async function proveDatedSavingsStillVisible() {
   assert.deepEqual(pools.map(pool => [pool.observedCash, pool.observedAsOf, pool.status]),
     [[300.01, data.meta.asOf, 'backed'], [200.02, data.meta.asOf, 'backed']]);
   assert.deepEqual(pools.map(pool => pool.allocations.map(row => row.backed)), [[169.37], [45.67]]);
-  // The saved-close drawing the Stack page ships (public/stack-saved-close.js) still shows both totals.
-  // Two dated account reports total 500.03; the two backed allocations total 215.04.
-  assert.match(html.split('data-operating-question="savings"')[1].split('</summary>')[0], /500\.03/);
-  assert.match(html, /data-budget-savings-total-saved>[^\n]*215\.04/);
+  // The removed calendar never drew this active period in production.
+  // Keep both independent totals checked on Forecast's dated publication.
+  const stock = page.context().recommendation.savingsInventory.reportedStock;
+  assert.equal(stock.amount, 500.03);
+  assert.equal(stock.asOf, data.meta.asOf);
+  assert.equal(pools.flatMap(pool => pool.allocations).reduce((sum, row) => sum + Math.round(100 * row.backed), 0), 21504);
 }
 
 async function proveHeldPayrollUsesRegime() {

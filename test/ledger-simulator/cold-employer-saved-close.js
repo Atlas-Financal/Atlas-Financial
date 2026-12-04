@@ -25,9 +25,10 @@ function savedClose(closingState = 'complete-at-capture') {
       kind: 'closing', closingState, asOf: end,
       period: { start, end, timezone: 'America/Vancouver' },
       publication: {
-        start, end, openingKnown: true, currentBalance: 6789.12,
+        start, end, openingKnown: true, opening: 81.17, openingAsOf: start, currentBalance: 6789.12,
         incomeTotal: ledger.income / 100, available: ledger.income / 100, incomeTrust: 'calculated',
         periodBillLoad: ledger.bills / 100, periodBillLoadTrust: 'calculated',
+        totalBillsThisPeriod: ledger.bills / 100, paidBills: 0,
         afterBills: (ledger.income - ledger.bills) / 100, afterBillsTrust: 'calculated',
         budgetHold: ledger.budget / 100, budgetHoldTrust: null,
         balanceAfterDeductions: ledger.remainder / 100,
@@ -38,7 +39,11 @@ function savedClose(closingState = 'complete-at-capture') {
           balanceAfterDeductions: ledger.remainder / 100,
         },
         income: [{ id: 'payroll', label: 'Invented payroll', date: start, amount: ledger.income / 100, confidence: 'calculated' }],
-        bills: [], householdBudget: [],
+        bills: [{ id: 'invented-bill', label: 'Invented bill', date: '2026-08-01', amount: ledger.bills / 100,
+          planned: ledger.bills / 100, status: 'planned', confidence: 'confirmed' }],
+        householdBudget: [{ id: 'invented-category', label: 'Invented category', planned: 200.19,
+          plannedWeekly: 100.1, spent: ledger.budget / 100, remaining: 0 }],
+        otherIncome: { amount: 0 },
       },
     },
   };
@@ -129,6 +134,15 @@ async function withRestart(mock, canonical, history, run) {
   }
 }
 
+function assertArchivedChip(page) {
+  const timeline = page.blockHtml('timeline');
+  const chip = Array.from(timeline.matchAll(/<button[^>]* data-stack-period="([^"]+)"[^>]*>[\s\S]*?<\/button>/g))
+    .find(([, key]) => key === start);
+  assert.ok(chip, 'the archived period still has a timeline chip');
+  const amount = /data-stack-chip-amount[^>]*>([^<]*)<\/span>/.exec(chip[0])?.[1];
+  assert.equal(amount, '\u2014', 'the archived chip keeps the current-main dash');
+}
+
 function assertHeld(data) {
   assert.equal(data.liveOverlay.operatingPlan, 'unavailable');
   assert.equal(data.liveOverlay.retainedRefresh, undefined);
@@ -156,9 +170,17 @@ async function proveColdEmployerSavedClose() {
       assert.equal(active.stackSummary.income.total.amount, null);
       assert.equal(page.context().recommendation.weekly, null);
       assert.equal(ledger.income - ledger.bills - ledger.budget, ledger.remainder);
+      assertArchivedChip(page);
       const html = page.blockHtml('waterfall');
       assert.match(html, /data-budget-captured-close/);
       assert.match(html, /Jul 31|2026-07-31/);
+      // These face values were recorded from the old renderer on this invented
+      // close. Multiplicity depends on layout (for example its separate hero
+      // and step). Every distinct amount, including explicit zero, must stay.
+      const amounts = [...new Set(html.replace(/<[^>]*>/g, ' ').match(/\$[\d,]+\.\d{2}/g))].sort();
+      assert.deepEqual(amounts, [
+        '$0.00', '$1,949.83', '$100.10', '$193.11', '$2,207.14', '$2,400.25', '$200.19', '$257.31', '$81.17',
+      ]);
       assert.match(html, /data-bad-term="periodIncome" data-bad-term-trust="estimated"[^]*?\$2,400\.25/);
       assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
       assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
@@ -172,6 +194,7 @@ async function proveColdEmployerSavedClose() {
       assert.deepEqual(replay.plan, data.plan);
       assert.deepEqual(replay.periodHistory, data.periodHistory);
     });
+    console.log('PASS archived close and timeline chip match current main');
     for (const history of ['empty', 'provisional']) {
       await withRestart(mock, canonical, history, async read => {
         const data = await read();
@@ -181,6 +204,7 @@ async function proveColdEmployerSavedClose() {
         assert.equal(page.context().selectedPeriodKey, activeStart);
         assert.match(page.blockHtml('waterfall'), /wf-dash/);
         assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|data-budget-captured-close/);
+        console.log('PASS ' + (history === 'empty' ? 'never-known' : 'incomplete') + ' close keeps the withheld-plan view');
       });
     }
     mock.payload(providerPayload(false));
