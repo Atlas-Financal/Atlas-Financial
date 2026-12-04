@@ -458,6 +458,19 @@ function assistantUnauthorized(res) {
 app.get('/assistant/current', async (req, res) => {
   if (assistantHttpGuard(req, res)) return;
   RequestTiming.markAuthed(req);
+  if (req.query.view === 'retained-status') {
+    // Opt-in diagnostic contract, never substituted for the current packet.
+    // Same bearer guard, no source read, no Forecast call, no financial values.
+    let status = null;
+    try {
+      if (!baseSource) status = ServerLiveRefresh.readRetainedStatus(loadCanonicalData(), environment);
+    } catch (_) { /* unavailable */ }
+    if (status) {
+      RequestTiming.noteServed(req, 'retained');
+      return res.json(status);
+    }
+    return res.status(503).json({ schema: 'atlas-assistant-retained-status/v1', status: 'unavailable', current: false });
+  }
   try {
     res.json(await buildCurrentAssistantPacket(req, res));
   } catch (err) {

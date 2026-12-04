@@ -87,13 +87,80 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
     && noted.period.fromTodayFunding.availableNow === plain.period.fromTodayFunding.availableNow,
   'a pending noted debit reads exactly as the same debit without a note');
 }
-// 6. Only a TD "TFR-TO C/C" debit: the same note on another payment-like debit names nothing.
+// 6. OD-094: the already-qualified, explicit Bills note is the proof, including
+// when the bank's transfer description is generic. The issuer mirror cannot add another payment.
 {
-  // It pays no card, so (lead dispatch 2026-11-18) it degrades exactly as a debit with no note.
-  const s = run(world([purchase, ['bills', 105, null, 'cash', { payee: 'Invented card payment', category_name: 'Credit Card Payment',
-    notes: TRAVEL }]]));
-  check(s.coverage.trust === 'estimated' && s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1,
-    'a non-TD debit with the note names no card: applied to no card, To confirm');
+  const generic = (category, notes = TRAVEL, extra = {}) => ['bills', 105, null, 'cash', {
+    payee: 'Invented card payment', category_name: category, notes, ...extra }];
+  const mirror = ['card', -105, null, 'credit', { payee: 'Invented issuer receipt', category_name: 'Credit Card Payment' }];
+  for (const category of ['Credit Card Payment', 'Transfer']) {
+    for (const postedMirror of [[], [mirror]]) {
+      const s = run(world([purchase, generic(category), ...postedMirror]));
+      travelPaidOnce(s, category + ', exact Bills note' + (postedMirror.length ? ' and later mirror' : ', no mirror'));
+      check(s.coverage.trust === (postedMirror.length ? undefined : 'estimated'), category + ': first proof retains its grade');
+      if (!postedMirror.length) {
+        check(s.advice.paydayAllocation.spendPermission === null, 'unmirrored note cannot authorize spending proposals');
+        check(s.period.fromTodayFunding.trust === 'estimated', 'available cash keeps its estimate tag');
+        if (category === 'Credit Card Payment') {
+          const packet = require('../scripts/assistant-packet').buildPacket({
+            data: s.observed.data, periods: { monthly: [] }, questionsMarkdown: '',
+          });
+          const basis = 'card-bills-note-first-evidence';
+          const estimate = packet.forecast.cardCoverageEstimate;
+          check(JSON.stringify(estimate) === JSON.stringify({ basis,
+            reason: s.coverage.estimateReason, toConfirmCount: 0 }),
+          'the packet shares only the closed estimate, not another payment or raw evidence');
+        }
+      }
+    }
+  }
+  // A separate unresolved cash movement or card credit must stay visible
+  // without downgrading the strict first-evidence restriction.
+  const unknownDebit = ['bills', 5, null, 'cash', { payee: 'Invented unassigned transfer' }];
+  const unknownCredit = ['card2', -5, null, 'refund', { category_name: 'Invented unknown credit' }];
+  const noSource = ['card2', -5, null, 'credit', { payee: 'Invented unmatched issuer credit' }];
+  for (const [why, unresolved, unresolvedBasis] of [
+    ['unassigned Bills debit', unknownDebit, 'card-payment-destination-unconfirmed'],
+    ['unexplained issuer credit', unknownCredit, 'card-credit-purpose-unconfirmed'],
+    ['issuer credit with no payer', noSource, 'card-payment-source-unconfirmed'],
+  ]) {
+    const s = run(world([purchase, generic('Credit Card Payment'), unresolved], { twoCards: true }));
+    const { paydayAllocation: allocation } = s.advice;
+    check(allocation.spendPermission === null && allocation.weeklyCap === null,
+      why + ': alongside the note it never authorizes spending (got ' + allocation.spendPermission
+      + ' and ' + allocation.weeklyCap + ')');
+    const basis = 'card-bills-note-first-evidence';
+    check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated' && s.coverage.estimateBasis === basis,
+      why + ': the strict estimate still owns the combined deduction');
+    check(s.coverage.payments.length === 1 && s.coverage.payments[0].amount === 105
+      && s.coverage.payments[0].accountLabel === 'Invented card' && s.coverage.reservedCash === 0,
+      why + ': only the named debit is counted, once');
+    check(s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].basis === unresolvedBasis
+      && s.coverage.toConfirm[0].amount === 5, why + ': the independent To-confirm detail remains');
+    check(s.period.fromTodayFunding.availableNow === (unresolved === unknownDebit ? 320 : 325),
+      why + ': cash already reflected in the opening is not deducted twice');
+    const packet = require('../scripts/assistant-packet').buildPacket({
+      data: s.observed.data, periods: { monthly: [] }, questionsMarkdown: '',
+    });
+    check(JSON.stringify(packet.forecast.cardCoverageEstimate) === JSON.stringify({ basis,
+      reason: s.coverage.estimateReason, toConfirmCount: 1 }),
+    why + ': the assistant packet reads both the strict gate and the unresolved count');
+  }
+  const arrived = run(world([purchase, generic('Credit Card Payment'), unknownDebit, mirror], { twoCards: true }));
+  check(arrived.coverage.payments.length === 1 && arrived.coverage.toConfirm.length === 1
+    && arrived.coverage.estimateBasis === 'card-payment-destination-unconfirmed',
+  'when the linked receiving entry appears, only the unrelated movement still needs confirmation');
+
+  for (const [why, debit] of [
+    ['amount-derived note', generic('Credit Card Payment', TRAVEL + ' (by amount)')],
+    ['unknown note', generic('Credit Card Payment', 'card payment: Invented unknown card')],
+    ['competing notes', generic('Credit Card Payment', TRAVEL + '; ' + CASHBACK)],
+    ['pending debit', generic('Credit Card Payment', TRAVEL, { is_pending: true, status: 'pending' })],
+    ['non-Bills debit', ['weekly', ...generic('Credit Card Payment').slice(1)]],
+  ]) {
+    const actual = run(world([purchase, debit]));
+    check(actual.coverage.payments.length === 0, why + ' cannot enter the posted note allocation');
+  }
 }
 // 7. Two TD cards. Purchases 80 on Travel Visa and 40 on Cash Back; debits 105
 // noted Travel Visa and 40 noted Cash Back, no credits. Hand-derived: Travel

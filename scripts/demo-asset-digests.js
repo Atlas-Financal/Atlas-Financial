@@ -162,7 +162,10 @@ function main(argv, deps = {}, log = console.log) {
     return 0;
   }
   log(`Demo asset digests: differences.\n${formatDiff(rows)}`);
-  if (!write) return 1;
+  if (!write) {
+    log('Fix: node scripts/catch-up-records.js, review the diff, push.');
+    return 1;
+  }
   const touched = writeDigests(digestsDir, rows);
   log(`\nWrote ${touched.length} file${touched.length === 1 ? '' : 's'} under ${DIGESTS_REL}/: ${rows.map(r => r.name).join(', ')}.`);
   log('Review the prepared demo asset diff before committing; --write does not discharge the privacy review.');

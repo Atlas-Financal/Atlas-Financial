@@ -395,6 +395,7 @@ function checkDigestScriptAndGitMerges() {
     const unapprovedCheck = runDemoDigests(tree, ['--check']);
     assert.equal(unapprovedCheck.code, 1, 'unapproved edit must fail --check');
     assert.match(unapprovedCheck.out, /CHANGED {2}public\/display-name\.js/);
+    assert.match(unapprovedCheck.out, /Fix: node scripts\/catch-up-records\.js/, 'a stale record names the one fix command');
     const unapprovedHead = git('stash', 'create');
     assert.equal(unapprovedHead.status, 0);
     preflight('main', unapprovedHead.stdout.trim(), /::warning::.*PR head already fails/);

@@ -151,27 +151,33 @@ for (const [card, payee] of [['triangle', 'CAN TIRE MC'], ['mbna', 'MBNA M/C']])
     && noted.available === plain.available, card + ': reads exactly as the same payment without a note');
   check(noted.state.status !== 'unavailable', card + ': never sent with the issuer unknown');
 }
-// 6b. A Triangle or MBNA name on a TD "TFR-TO C/C" transfer is contradictory
-// (that transfer pays a TD card): card coverage withholds it exactly as an
-// unknown name, as on main, and the minimum stays To confirm (#1316 pre-review).
+// 6b. OD-094: an exact Bills note can pay a mapped card even without
+// its issuer feed. The coverage stays estimated. An unknown/unmapped
+// name still pays no card, and an unrelated minimum stays To confirm.
 for (const name of ['Triangle Mastercard', 'MBNA']) {
-  const s = run(world({ note: 'card payment: ' + name, edit: x => {
+  const edit = x => {
     x.data.debts.push({ id: 'triangle', label: 'Invented triangle', structure: 'Revolving', secured: false, balance: 0,
       pending: 0, rate: 0, limit: 1000, statementCloseDay: 17 });
-  } }));
-  const unknown = run(world({ note: 'card payment: Invented Card', edit: x => {
-    x.data.debts.push({ id: 'triangle', label: 'Invented triangle', structure: 'Revolving', secured: false, balance: 0,
-      pending: 0, rate: 0, limit: 1000, statementCloseDay: 17 });
-  } }));
-  const codes = r => JSON.stringify(((r.live.data && F.recommend(r.live.data.plan, NOW, { debts: r.live.data.debts,
-    currentPeriodActuals: r.live.report.currentPeriodActuals }).cardPurchaseCoverage) || {}).issues || []);
-  check(s.available === unknown.available && codes(s) === codes(unknown),
-    name + ' on a TFR-TO C/C: card coverage reads as an unknown name (available ' + s.available + ', ' + codes(s) + ')');
-  // Lead dispatch 2026-11-18 (Dale): the unconfirmed destination degrades.
-  const trust = r => ((r.live.data && F.recommend(r.live.data.plan, NOW, { debts: r.live.data.debts,
-    currentPeriodActuals: r.live.report.currentPeriodActuals }).cardPurchaseCoverage) || {}).trust;
-  check(trust(s) === 'estimated' && trust(unknown) === 'estimated', name + ' on a TFR-TO C/C: destination unconfirmed, an estimate');
-  toConfirm(s, name + ' on a TFR-TO C/C');
+  };
+  const named = run(world({ note: 'card payment: ' + name, edit }));
+  const unknown = run(world({ note: 'card payment: Invented Card', edit }));
+  const coverage = r => F.recommend(r.live.data.plan, NOW, { debts: r.live.data.debts,
+    currentPeriodActuals: r.live.report.currentPeriodActuals }).cardPurchaseCoverage;
+  const booked = coverage(named), unresolved = coverage(unknown);
+  check(booked.trust === 'estimated' && unresolved.trust === 'estimated', name + ': no issuer feed, no trust upgrade');
+  check(unresolved.payments.length === 0 && unresolved.toConfirm?.length === 1,
+    name + ': unknown note still names no card');
+  if (name === 'Triangle Mastercard') {
+    check(booked.payments.length === 1 && booked.payments[0].accountLabel === 'Invented triangle'
+      && booked.payments[0].amount === 49.37, name + ': the exact note counts once without the card feed');
+    const estimate = F.cardCoverageEstimateBasis(booked);
+    check(estimate === 'card-bills-note-first-evidence' && typeof F.CARD_STRICT_ESTIMATE_REASONS[estimate] === 'string',
+      name + ': the closed basis says the debit counts and withholds dependent proposals');
+  } else {
+    check(booked.payments.length === 0 && booked.toConfirm?.length === 1,
+      name + ': a known name with no card in the plan still cannot count');
+  }
+  toConfirm(named, name + ': never pays the other card minimum');
 }
 // 7. The exact minimum category is unchanged (Dale 2026-10-07): ready, household-category.
 {
