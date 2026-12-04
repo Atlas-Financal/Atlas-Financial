@@ -251,6 +251,47 @@ async function checkRefreshAndReplay(multi = false) {
         assert.equal(rejected.liveOverlay.scopedCardRefresh, undefined, reason);
         assert.equal(rejected.liveOverlay.retainedRefresh?.observedAt, clear.liveOverlay.fetchedAt, reason);
       }
+      // OD-094: a generic posted Bills debit carries its own qualified
+      // card note. A stale issuer reading is neither required nor refreshed
+      // by it. The two independently scoped replacements above must not
+      // withhold the new payment to a third card, even before its mirror.
+      function namedDebit(issuer) {
+        const input = makeTwin('2026-09-20');
+        input.payload.accounts[0].balance = 602;
+        input.payload.accounts.find(account => account.id === 3007).balance_last_update = '2026-09-17T17:00:00Z';
+        input.payload.transactions.push({
+          id: 7770004, account_id: 3001, date: input.asOf, amount: 8,
+          payee: 'Invented generic debit', category_name: 'Credit Card Payment',
+          notes: 'card payment: Triangle Mastercard', currency: 'cad', is_pending: false, status: 'reviewed',
+        });
+        if (issuer) input.payload.transactions.push({
+          id: 7770006, account_id: 3007, date: input.asOf, amount: -8,
+          payee: 'Invented issuer receipt', category_name: 'Credit Card Payment',
+          currency: 'cad', is_pending: false, status: 'reviewed',
+        });
+        return input;
+      }
+      for (const issuer of [false, true]) {
+        const input = namedDebit(issuer);
+        const observation = Live.fromObservation(input).data;
+        assert.equal(Memory.completeTransactionCohort(observation), true);
+        const coverage = reports(observation).cardPurchaseCoverage;
+        const accepted = await fetch(input);
+        assert.equal(accepted.liveOverlay.scopedCardRefresh, true,
+          'an exact Bills note admits independent slices without the issuer credit');
+        assert.equal(accepted.liveOverlay.fetchedAt, now);
+        assert.equal(accepted.liveOverlay.retainedRefresh, undefined);
+        assert.equal(billsRow(accepted).value, 602, 'observed Bills has already paid this debit');
+        assert.equal(coverage.payments.length, 1, 'one payment, even with its later issuer mirror');
+        assert.equal(coverage.payments[0].amount, 8);
+        assert.equal(coverage.payments[0].backfill, 8);
+        assert.ok(!coverage.issues.some(issue => issue.code === 'coverage-payment-destination-unconfirmed'));
+        const view = report(accepted), other = credit(view).lines.find(line => line.id === 'triangle');
+        assert.equal(other.cardActivityHold, undefined);
+        assert.equal(other.paidBack.amount, 8);
+        assert.equal(view.stackSummary.surplus.amount, null, 'replacement ambiguity still withholds combined cash');
+      }
+
       const underBacked = nativeCandidate(undefined, 120);
       assert.equal(reports(Live.fromObservation(underBacked).data).cardPurchaseCoverage.refreshHoldCards, undefined,
         'verified Bills stock must back every candidate, not just the incumbent first copy');

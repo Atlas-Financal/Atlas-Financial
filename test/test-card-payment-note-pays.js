@@ -87,13 +87,28 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
     && noted.period.fromTodayFunding.availableNow === plain.period.fromTodayFunding.availableNow,
   'a pending noted debit reads exactly as the same debit without a note');
 }
-// 6. Only a TD "TFR-TO C/C" debit: the same note on another payment-like debit names nothing.
+// 6. OD-094: the already-qualified, explicit Bills note is the proof, including
+// when the bank's transfer description is generic. The issuer mirror cannot add another payment.
 {
-  // It pays no card, so (lead dispatch 2026-11-18) it degrades exactly as a debit with no note.
-  const s = run(world([purchase, ['bills', 105, null, 'cash', { payee: 'Invented card payment', category_name: 'Credit Card Payment',
-    notes: TRAVEL }]]));
-  check(s.coverage.trust === 'estimated' && s.coverage.reservedCash === 80 && s.coverage.toConfirm.length === 1,
-    'a non-TD debit with the note names no card: applied to no card, To confirm');
+  const generic = (category, notes = TRAVEL, extra = {}) => ['bills', 105, null, 'cash', {
+    payee: 'Invented card payment', category_name: category, notes, ...extra }];
+  const mirror = ['card', -105, null, 'credit', { payee: 'Invented issuer receipt', category_name: 'Credit Card Payment' }];
+  for (const category of ['Credit Card Payment', 'Transfer']) {
+    for (const postedMirror of [[], [mirror]]) {
+      travelPaidOnce(run(world([purchase, generic(category), ...postedMirror])),
+        category + ', exact Bills note' + (postedMirror.length ? ' and later mirror' : ', no mirror'));
+    }
+  }
+  for (const [why, debit] of [
+    ['amount-derived note', generic('Credit Card Payment', TRAVEL + ' (by amount)')],
+    ['unknown note', generic('Credit Card Payment', 'card payment: Invented unknown card')],
+    ['competing notes', generic('Credit Card Payment', TRAVEL + '; ' + CASHBACK)],
+    ['pending debit', generic('Credit Card Payment', TRAVEL, { is_pending: true, status: 'pending' })],
+    ['non-Bills debit', ['weekly', ...generic('Credit Card Payment').slice(1)]],
+  ]) {
+    const actual = run(world([purchase, debit]));
+    check(actual.coverage.payments.length === 0, why + ' cannot enter the posted note allocation');
+  }
 }
 // 7. Two TD cards. Purchases 80 on Travel Visa and 40 on Cash Back; debits 105
 // noted Travel Visa and 40 noted Cash Back, no credits. Hand-derived: Travel

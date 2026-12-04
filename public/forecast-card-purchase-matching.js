@@ -17,7 +17,7 @@
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState,
+    transactionPendingState, payingSidePayment,
 }) {
   // A Bills payment debit and its card-side credit post within this many
   // calendar days of each other. Pairing also needs equal cents, both legs'
@@ -185,7 +185,21 @@
         if (typeof record[key] === 'string') confirmedMovementRefs.add(record[key]);
       }
     }
+    // OD-094: the existing paying-side authority can prove a posted
+    // Bills debit before any issuer row. Read only its exact ledger note;
+    // the amount-only and later-match paths establish no new proof here.
+    const billsNoteCard = tx => {
+      if (!aggregate || tx.accountRole !== 'household-cash' || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID
+        || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.pendingPostedAmbiguous === true
+        || tx.contradictoryEvidence === true || !(money(tx) > 0) || !unit(tx)) return null;
+      const note = cardPaymentNoteEvidence(tx);
+      if (note?.byAmount !== false || !debtRows.some(row => row.id === note.destination)
+        || !isRevolvingCardAccount({ account: note.destination })) return null;
+      const payer = payingSidePayment(tx);
+      return payer?.cardId === note.destination && payer.trust === 'calculated' ? payer.cardId : null;
+    };
     const recordedPaymentLike = tx => tx.cardPaymentIdentity === true || tx.kindHint === 'card-payment'
+      || !!billsNoteCard(tx)
       || normalizeCategoryLabel(tx.categoryLabel) === 'credit card payment'
       || (confirmedMovementRefs.has(tx.coverageRef)
         && (TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))
@@ -459,13 +473,12 @@
         && !notedElsewhere(cash, card) && !cardPaymentDestinationConflict(cash.tx)
         && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
-      // The card a posted TD "TFR-TO C/C" debit pays by its note: exactly one
-      // card in the fixed name table that the plan maps as a revolving card.
-      // A payee/note conflict pays no card by its note either (obs 4 b; Codex P1 on #1407).
-      const notePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
+      // A qualified Bills note already names its card. Keep the existing
+      // TD note path for other funding accounts; contradictory notes pay neither.
+      const notePays = leg => billsNoteCard(leg.tx) || (leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
         && !cardPaymentDestinationConflict(leg.tx)
         && CARD_PAYMENT_NOTE_CARD_IDS.has(leg.tx.cardPaymentNoteDestination)
-        && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null;
+        && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null);
       // Mutually unique pairing. The card leg fixes the card and the period,
       // except that a noted debit's own date fixes it (notePays).
       // onMissing, when given, takes a posted counted leg with no cash leg
@@ -590,11 +603,10 @@
           && notePays(pair.cash) === pair.card.account) notedCreditPairs.push(pair);
       }
       // Lead dispatch (census rank 1; Grok Bot's note ruling, #1275/#1277):
-      // a posted TD "TFR-TO C/C" debit whose "card payment: <card>" note names
-      // exactly one card in the fixed table is a payment to that card on its
-      // own. A card credit that pairs with it (above) wins and is counted
-      // once; only a debit no card leg claimed is paid by its note here. A
-      // missing, unknown or two-card note is unchanged (destination unconfirmed).
+      // A qualified debit already pays the one card its note names. Where
+      // the incumbent proof can also link an issuer mirror, both rows are
+      // one payment on the debit's date. No mirror is needed to pay by note.
+      // A missing, unknown or two-card note is unchanged.
       const notePaid = [];
       for (const leg of [...legs.cashDebit, ...legs.reserveDebit]) {
         const account = notePays(leg);
