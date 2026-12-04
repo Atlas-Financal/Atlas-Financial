@@ -138,6 +138,19 @@
       }
     };
     const confirmationRecon = [];
+    // New Lunch Money categories (OD-091): the packet names each discovered category by an Atlas reference. A purchase
+    // that would reach Other spending is filed once: under the dedicated row its owner-approved mapping names, else in
+    // Other, where the category is also listed by name (detail only: a name and an amount, never a second deduction).
+    const discovery = packet && packet.categoryDiscovery && packet.categoryDiscovery.status === 'read'
+      ? packet.categoryDiscovery : null;
+    const managedRows = new Map(((discovery && discovery.rows) || []).map(row => [row.id, row]));
+    const discoveredByRef = new Map(((discovery && discovery.entries) || []).map(entry => [entry.ref, entry]));
+    const managedRowOf = tx => {
+      const entry = tx && tx.categoryRef && discoveredByRef.get(tx.categoryRef);
+      return entry && entry.row && managedRows.has(entry.row) ? entry.row : null;
+    };
+    const managedRecon = new Map();
+    const detailSpent = new Map();
     const alreadyBudgeted = new Set();
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
     // id, the purchases that row shows in its Spent while the household counts them once, in another row.
@@ -160,7 +173,7 @@
         alreadyBudgeted.add(tx);
         const catId = cls.atlasRow || cls.categoryId;
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
-          const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
+          const rowId = otherSpendingEvidenceEligible(cls) ? managedRowOf(tx) || OTHER_SPENDING_ID : catId;
           if (rowId) {
             withheldCategories.add(rowId);
             unresolvedCashReplacementCategories.add(rowId);
@@ -188,8 +201,16 @@
           continue;
         }
         if (otherSpendingEvidenceEligible(cls)) {
-          confirmationRecon.push(row);
           const counted = row.pendingAmountEstimated ? row.amount : confirmedHouseholdAmount(tx, duplicateIds);
+          const managedId = managedRowOf(tx);
+          if (managedId) {
+            if (!managedRecon.has(managedId)) managedRecon.set(managedId, []);
+            managedRecon.get(managedId).push(row);
+            if (isDuplicate && row.pending === true) possibleDuplicateCategories.add(managedId);
+            continue;
+          }
+          confirmationRecon.push(row);
+          if (tx.categoryRef) detailSpent.set(tx.categoryRef, roundCent((detailSpent.get(tx.categoryRef) || 0) + counted));
           confirmationSpent = roundCent(confirmationSpent + counted);
           if (counted > 0 && tx.accountRole === 'revolving-credit') otherCardCharges.add(tx);
           continue;
@@ -413,6 +434,43 @@
         ...alsoSpentFields(spent, also, actualsReady),
       });
     }
+    // Owner-approved dedicated rows for new Lunch Money categories (OD-091). One row per mapping: its purchases leave
+    // Other in the same pass, a group's budget (else its eligible children's) is its target, and with none the row
+    // plans nothing and holds what is spent. The owner's class choice is published for the page; until chosen the
+    // row is unclassified, and no class changes an essential reserve here.
+    if (managedRows.size && (role === 'active' || role === 'lookback' || role === 'future')) {
+      if (withheldCategories.has(OTHER_SPENDING_ID)) for (const id of managedRows.keys()) withheldCategories.add(id);
+      if (scopedCategories.has(OTHER_SPENDING_ID)) for (const id of managedRows.keys()) scopedCategories.add(id);
+    }
+    for (const mrow of managedRows.values()) {
+      const recon = managedRecon.get(mrow.id) || [];
+      const period = mrow.archived || lookback || !mrow.target ? null
+        : mrow.target.periods.find(per => windowStart && per.start <= windowStart && windowStart <= per.end);
+      const planned = period && typeof period.budgeted === 'number'
+        ? paydayCyclePlanned({ id: mrow.id, plannedMonthly: period.budgeted }, windowStart, plan) : null;
+      if (!recon.length && (lookback || planned == null && (mrow.archived || role === 'future'))) continue;
+      const withheld = withheldCategories.has(mrow.id);
+      const spent = actualsReady && !withheld ? spentFromRecon(recon) : null;
+      const knownSpent = coverageLost || withheld ? spentFromRecon(recon) : null;
+      const overspend = planned == null || lookback || withheld ? null
+        : (spent != null ? roundCent(Math.max(0, spent - planned)) : 0);
+      const floor = planned == null ? 0 : planned;
+      const hold = lookback ? (spent != null ? roundCent(spent) : 0)
+        : spent != null ? roundCent(Math.max(floor, spent))
+        : roundCent(knownSpent != null ? Math.max(floor, knownSpent) : floor);
+      items.push({
+        id: mrow.id, label: mrow.label, categoryClass: mrow.class, managedCategory: true,
+        monthly: null, plannedWeekly: null, plannedPayday: planned, planned, spent,
+        remaining: planned == null || lookback || withheld ? null
+          : spent != null ? budgetRowRemaining({ planned, spent, hold }) : planned,
+        overspend, hold, projected: role === 'future',
+        ...(withheld ? { withheldReason: unresolvedCashReplacementCategories.has(mrow.id)
+          ? 'pending-replacement-unresolved' : 'dropped-row' } : {}),
+        ...(spent != null && possibleDuplicateCategories.has(mrow.id) ? possibleDuplicateTrust : {}),
+        recon: actualsReady ? recon : [],
+        pendingRecon: actualsReady ? recon.filter(r => r.pending === true) : [],
+      });
+    }
     // Incumbent needsConfirmation / unclassified residual, plus an
     // eligible debit whose Lunch Money category is exactly Uncategorised.
     // This is unassigned current-cycle household spend, not a total of
@@ -427,6 +485,25 @@
     // recon-visible at $0 confirmed spent rather than disappearing.
     const otherTarget = cycleResolved ? otherSpendPayPeriodTarget(plan, windowStart) : null;
     const otherReplacementUnresolved = withheldCategories.has(OTHER_SPENDING_ID);
+    // Each discovered category not given its own row is named under Other spending, active or not. A group's figure is
+    // its children's, listed beneath it; none of it is deducted again. An archived category shows only while it still
+    // holds spending in this window.
+    const detailKnown = actualsReady && !otherReplacementUnresolved;
+    const otherDetails = [];
+    if (discovery && role === 'active' && cycleResolved) {
+      const unfiled = entry => !(entry.row && managedRows.has(entry.row));
+      const spentOf = entry => (detailKnown ? detailSpent.get(entry.ref) || 0 : null);
+      const shown = entry => unfiled(entry) && (!entry.archived || (spentOf(entry) || 0) !== 0);
+      const leaf = entry => ({ ref: entry.ref, label: entry.label, spent: spentOf(entry) });
+      for (const entry of discovery.entries) {
+        if (entry.kind === 'group') {
+          const children = discovery.entries.filter(c => c.kind === 'category' && c.parentRef === entry.ref && shown(c)).map(leaf);
+          if (!children.length || !unfiled(entry)) continue;
+          otherDetails.push({ ref: entry.ref, label: entry.label,
+            spent: detailKnown ? roundCent(children.reduce((sum, c) => sum + c.spent, 0)) : null, children });
+        } else if (entry.parentRef === null && shown(entry)) otherDetails.push(leaf(entry));
+      }
+    }
     const otherRowWithheldReason = otherWithheldReason
       || (otherCat && otherCat.ledgerTargetUnavailable ? 'ledger-budget-unavailable' : null);
     if (otherRowWithheldReason) {
@@ -445,12 +522,13 @@
           ? { trust: 'estimated', estimateReason: 'possible-duplicate' } : {}),
         needsConfirmation: true,
         otherSpending: true,
+        ...(otherDetails.length ? { details: otherDetails } : {}),
         projected: role === 'future',
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
     } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null
-      || groupsToConfirmByRow.has(OTHER_SPENDING_ID)) {
+      || otherDetails.length > 0 || groupsToConfirmByRow.has(OTHER_SPENDING_ID)) {
       const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
         && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true);
@@ -477,6 +555,7 @@
         ...(otherPossibleDuplicate ? possibleDuplicateTrust : {}),
         needsConfirmation: true,
         otherSpending: true,
+        ...(otherDetails.length ? { details: otherDetails } : {}),
         projected: role === 'future',
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
