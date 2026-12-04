@@ -542,6 +542,8 @@
   // "Surplus after deductions": Income − Bills (other) − Budget (the Household
   // budget hold) − Mortgage − Credit (the card minimums), less savings-item
   // spending and qualifying unexplained posted cash debits (OD-072, #1758).
+  // The posted cash debits are counted in the Budget term (terms.household is
+  // the hold plus that residual), not as a term of their own (OD-095).
   // The remaining held outflows and manual card payments beyond the
   // minimum stay exclusive to Balance After Deductions. Withheld whenever
   // any term it sums is withheld, or Balance After Deductions (whose published
@@ -699,10 +701,13 @@
     const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
       amount: (cents - stackCents(unexplained)) / 100,
-      terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
+      // OD-095: the held posted-cash residual is counted in the household term, not
+      // published as its own term — the waterfall's Budget line carries it, and the
+      // amount above subtracts the same cents either way, so the surplus never moves.
+      terms: { income: roundCent(view.incomeTotal), bills: other,
+        household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: creditCents / 100,
-        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
-        ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
+        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
       trust: view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };
