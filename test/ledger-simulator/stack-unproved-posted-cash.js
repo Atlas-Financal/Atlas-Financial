@@ -64,7 +64,8 @@ async function proveStackUnprovedPostedCash() {
   assert.equal(authorized.amounts.surplus, initialDeficit, 'the posted deduction excludes the authorization');
 
   // The scheduled minimum already has its own deduction. Only the excess of
-  // the one journal transfer belongs to this held row on the same pay period.
+  // the one journal transfer belongs to this held row on the same pay period. A transfer to the household's own
+  // line of credit is not spending (Rule 17), so the excess stays held, not under Other.
   const line = build(seed, 'line-payment', day);
   const minimum = terms(seed).lineMin;
   const excess = 1730;
@@ -74,7 +75,7 @@ async function proveStackUnprovedPostedCash() {
   assert.ok(paid.qualified);
   const due = paid.bills.find(bill => bill.id === 'sim-line-minimum');
   assert.deepEqual([due.amount, due.remaining], [minimum, 0]);
-  assert.deepEqual(entriesFor(paid.unassignedCashRows, line.transfers[0].debit), [[excess, 'heloc-payment-above-minimum']]);
+  assert.deepEqual(entriesFor(paid.heldRows, line.transfers[0].debit), [[excess, 'heloc-payment-above-minimum']]);
   assert.equal(paid.amounts.bad, initialDeficit - excess);
   assert.equal(paid.amounts.surplus, initialDeficit - excess, 'deduct the residual, never the full payment twice');
 }

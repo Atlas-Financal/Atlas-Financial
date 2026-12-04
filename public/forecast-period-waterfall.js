@@ -245,7 +245,8 @@
       confirmationRecon.push(row);
       confirmationSpent = roundCent(confirmationSpent + row.amount);
     }
-    const heldSpend = heldCash && { cents: heldCash.cents - movedCents, count: heldCash.count - movedCash.size };
+    const heldSpend = heldCash && { cents: heldCash.cents - movedCents, count: heldCash.count - movedCash.size,
+      unexplainedPostedCashCents: heldCash.unexplainedPostedCashCents || 0 };
     const heldOutflowRows = [];
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       const heldOf = heldOutflowReader(plan, packet, opts, through);
@@ -1745,6 +1746,8 @@
         // computed (actuals not ready) the listed rows have no published total.
         ...(!planUnavailable && budget.heldOutflows ? { heldOutflowsToConfirm: {
           total: heldSpendComputed && heldSpend != null ? heldSpend.cents / 100 : null, recon: budget.heldOutflows,
+          ...(heldSpend?.unexplainedPostedCashCents > 0
+            ? { unexplainedPostedCash: heldSpend.unexplainedPostedCashCents / 100 } : {}),
           // Grok Bot condition 3: the term is Unavailable because the
           // card-minimum owner could not read a record; name what, never 0.
           ...(budget.heldOutflows.some(row => row && row.cardMinimumUnknown === true)

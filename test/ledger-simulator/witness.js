@@ -121,7 +121,6 @@ async function retainedTopupControl(seed) {
   assert.equal(v.retainedReceipt?.attempt?.reason, 'missing-live-cash-evidence');
   assert.deepEqual(v.heldRows, prior.view.heldRows, 'retain the same debits and amounts');
   assert.equal(v.held, prior.view.held);
-  assert.deepEqual(v.unassignedCashRows, prior.view.unassignedCashRows, 'retain the same Other debit evidence');
   assert.deepEqual(v.amounts, prior.view.amounts, 'retain the qualified figures and withheld Bills close');
   assert.ok(v.tileIssues.includes('unpaired-bills-transfer'));
   assert.ok(clean.view.qualified && Number.isSafeInteger(clean.view.amounts.billsEnd));
@@ -148,7 +147,7 @@ async function inspectReading(input, read) {
     after.actionMode !== 'between-paydays' || paired.failures.some((item) => item.cause === 'advice/unresolved') ||
     JSON.stringify(after.moves) !== JSON.stringify(input.view.moves)) return result;
   diagnostic.status = 'independent-scheduled-payment';
-  diagnostic.heldIds = [...input.view.heldRows, ...(input.view.unassignedCashRows || [])].map((row) => row.id);
+  diagnostic.heldIds = input.view.heldRows.map((row) => row.id);
   result.failures = result.failures.filter((item) => item !== finding);
   return result;
 }

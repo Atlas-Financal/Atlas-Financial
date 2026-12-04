@@ -25,16 +25,16 @@ function unprovedTopupControl({ seed, day, events, baseline }, view) {
 
   const expectedHolds = debits.map(row => [row.id, row.cents]).sort(([a], [b]) => a - b);
   const ids = new Set(debits.map(row => row.id));
-  const actualHolds = view.unassignedCashRows.filter(row => ids.has(row.id))
+  const actualHolds = view.heldRows.filter(row => ids.has(row.id))
     .map(row => [row.id, row.cents]).sort(([a], [b]) => a - b);
-  assert.deepEqual(actualHolds, expectedHolds, 'count each unassigned outgoing debit in Other once');
+  assert.deepEqual(actualHolds, expectedHolds, 'hold each outgoing debit once for its posted amount');
   const total = debits.reduce((sum, row) => sum + row.cents, 0);
-  assert.equal(view.held, baseline.held, 'there is no second held deduction');
+  assert.equal(view.held, baseline.held + total, 'total held includes each debit once');
   assert.equal(view.amounts.bad, baseline.amounts.bad - total, 'deduct the held debits once');
   assert.equal(view.amounts.billsEnd, null, 'withhold the Bills close');
   assert.ok(view.tileIssues.includes('unpaired-bills-transfer'));
   assert.equal(view.amounts.income, baseline.amounts.income, 'no new income');
-  assert.equal(view.amounts.spending, baseline.amounts.spending + total, 'Other Spending includes the debits once');
+  assert.equal(view.amounts.spending, baseline.amounts.spending, 'no new spending');
   return { seed, panel: event.habit, asOf: view.publishedAsOf, holds: actualHolds,
     deduction: total, billsEnd: view.amounts.billsEnd };
 }

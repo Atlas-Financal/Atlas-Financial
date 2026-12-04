@@ -48,11 +48,11 @@
       && cls.reason !== 'card-payment-destination-conflict' && cls.includeReason !== 'card-payment-destination-conflict';
   }
 
-  function postedUnassignedCashCents(tx, cls) {
+  function postedUnassignedCashCents(tx, cls, includeTransfers) {
     // Rule 17 (Grok Bot, 2026-12-04): a transfer between the owner's own accounts whose other side has not posted
     // stays neutral and unconfirmed in its held term, never Other spending. Existing bank transfer evidence only.
     if (cls?.kind !== 'held-outflow' || cls.cardMinimumUnknown === true
-        || ownAccountTransfer(tx, cls)
+        || (includeTransfers !== true && ownAccountTransfer(tx, cls))
         || tx.accountRole !== 'household-cash' || tx.pending !== false
         || tx.savingsPostingEvidence !== 'posted' || tx.currency?.toLowerCase() !== 'cad'
         || (cls.cardMinimumDisagreement === true && tx.outgoingETransferIdentity !== true
@@ -77,7 +77,7 @@
 
   function heldOutflowCycleSpend(plan, asOf, opts, cycle) {
     const packet = currentPeriodActualsPacket(opts);
-    const out = { cents: 0, count: 0, unassignedPosted: new Map() };
+    const out = { cents: 0, count: 0, unassignedPosted: new Map(), unexplainedPostedCashCents: 0 };
     if (!packet || !Array.isArray(packet.transactions) || !cycle || !savingsDate(cycle.start)) return out;
     const through = savingsDate(cycle.end) && cycle.end < asOf ? cycle.end : asOf;
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
@@ -100,6 +100,9 @@
       // The reader excludes owned debits and keeps just an uncovered share.
       // Existing native withdrawal/transfer evidence rules are unchanged.
       if (postedUnassignedCashCents(tx, cls) != null) out.unassignedPosted.set(tx, { cents, cls });
+      // The residual posted cash that stays held (an own-account transfer, or a transfer a card or line of credit
+      // pairs) is still deducted once by Stack, as before D6, and is never listed under Other spending.
+      else if (postedUnassignedCashCents(tx, cls, true) != null) out.unexplainedPostedCashCents += cents;
       if (!Number.isSafeInteger(out.cents)) return null;
     }
     return out;
