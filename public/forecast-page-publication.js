@@ -134,12 +134,13 @@
       // retained lines, as before it published none.
       const scopedIds = new Set(result?.scopedCardRefresh === true
         ? (result.cardPurchaseCoverage?.refreshHoldCards || []).filter(card => card.periodStart === view.start).map(card => card.cardId) : []);
-      if (credit && scopedIds.size) {
+      const sharedHold = result?.sharedCardRefresh === true && view.role !== 'lookback' && !view.capturedClose;
+      if (credit && (sharedHold || scopedIds.size)) {
         const dated = activity?.start === view.start && activity.end === view.end
           && Array.isArray(activity.cards) ? activity.cards : [];
         credit = { ...credit,
-          lines: credit.lines.map(line => scopedIds.has(line.id)
-            ? scopedCreditLine(line, dated.find(card => card.id === line.id)) : line),
+          lines: credit.lines.map(line => sharedHold || scopedIds.has(line.id)
+            ? scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id)) : line),
           totals: scopedCreditTotals(credit.totals) };
         // Still list the independent and affected rows, but never add dated
         // and current values together into a newly dated Credit deduction.
@@ -185,6 +186,7 @@
         surplus.amount = null;
         surplus.trust = 'unavailable';
         surplus.reason = STACK_SURPLUS_CARD_HOLD;
+        if (result.scopedCardRefresh === true && surplus.terms) delete surplus.terms.credit;
       }
       if (overduePayroll && surplus.terms) {
         // The waterfall also reads its independent deductions here. Keep

@@ -139,17 +139,19 @@ if (!isMainThread) {
                 try { displayHoldDetail = CoverageDiagnostics.displayHoldDetail(advice.cardPurchaseCoverage); }
                 catch (_) { /* Diagnostics only. */ }
               }
-              const scope = advice.cardPurchaseCoverage?.refreshHoldCards;
-              if (cardHold && scope?.length && advice.cardPurchaseCoverage.cardMinimumPayments?.status !== 'unavailable') {
+              if (cardHold) {
                 const candidate = { ...data, liveOverlay: { ...data.liveOverlay, scopedCardRefresh: true } };
                 const scoped = recommend(candidate);
                 const current = scoped.payPeriodViews.find(view => view.role === 'active');
                 const lines = current?.stackSummary?.credit?.lines;
-                // Let Forecast prove the view uses the certified scope and
-                // withholds the dependent deductions before admitting it.
-                if (scoped.scopedCardRefresh === true && current?.budgetHold === null
-                  && current.balanceAfterDeductions === null && current.stackSummary?.surplus?.amount === null
-                  && scope.every(card => lines?.some(line => line.id === card.cardId && line.cardActivityHold === true))) {
+                // Source/operating-plan eligibility is unchanged. A shared
+                // card gap may withhold every candidate line, not the page.
+                const scope = scoped.cardPurchaseCoverage?.refreshHoldCards;
+                const shared = scoped.sharedCardRefresh === true;
+                if (scoped.scopedCardRefresh === true && current?.balanceAfterDeductions === null
+                  && current.stackSummary?.surplus?.amount === null
+                  && (shared ? !lines || lines.every(line => line.cardActivityHold === true)
+                    : scope?.every(card => lines?.some(line => line.id === card.cardId && line.cardActivityHold === true)))) {
                   data = candidate;
                   advice = scoped;
                 }
