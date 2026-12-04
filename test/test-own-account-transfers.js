@@ -40,6 +40,10 @@ const grocery = ledger('food', BILLS, DAY, 12, 'Invented Market', { categoryLabe
 const bill = ledger('required', BILLS, DAY, 17.23, 'Invented Required Payment', { categoryLabel: 'Loan Payment' });
 const externalIncome = ledger('external-income', BILLS, DAY, -9, 'Invented External Income', { isIncome: true });
 
+// Posted debits the Budget lists under Other spending because they fit no other row (D6).
+const otherDebitsOf = view => view.householdBudget.find(row => row.id === 'other-spending').recon
+  .filter(row => row.reclassifiedCashDebit === true).map(row => row.amount);
+
 function observe(rows, { manualIssuerOnly = false, ...options } = {}) {
   const data = fx.requirementsServed();
   data.plan.bills[0].date = DAY;
@@ -130,7 +134,9 @@ for (const [label, receipts, posted, destination, weeklyFunding, close] of [
   const packetReceipts = unsettled.packet.transactions.filter(tx => tx.date === DAY && tx.bankTfrReceipt === true);
   assert.equal(packetReceipts.filter(tx => tx.pending && tx.savingsPostingEvidence === 'pending').length, receipts.length, label);
   assert.equal(unsettled.movements.length, 0, label + ': no inferred destination');
-  assert.equal(unsettled.view.predictedEndingBalanceTerms.heldOutflowSpending, 26, label);
+  // Until its receiving leg posts, the debit fits no other row: it is a line item under Other spending (D6), not a separate held term.
+  assert.ok(!unsettled.view.predictedEndingBalanceTerms.heldOutflowSpending, label);
+  assert.deepEqual(otherDebitsOf(unsettled.view), [26], label);
   assert.equal(unsettled.view.billsAccountPeriodBalance.observedCash, 574.77, label);
   assert.equal(unsettled.view.billsAccountPeriodBalance.household.weeklyFunding, 0, label);
   assert.equal(unsettled.view.billsAccountPeriodBalance.amount, null, label);
@@ -231,7 +237,7 @@ assert.equal(pendingHeloc.savingsPostingEvidence, 'pending');
 assert.equal(pendingHeloc.bankTfrReceipt, true);
 assert.equal(sourceRow(pendingNonCash).tfrCounterpartyAccountId, undefined);
 assert.equal(pendingNonCash.movements.length, 0);
-assert.equal(pendingNonCash.view.predictedEndingBalanceTerms.heldOutflowSpending, 26);
+assert.deepEqual(otherDebitsOf(pendingNonCash.view), [26], 'the unsettled debit is an Other spending line item (D6)');
 assert.equal(pendingNonCash.view.billsAccountPeriodBalance.observedCash, 574.77);
 assert.equal(pendingNonCash.view.billsAccountPeriodBalance.amount, null);
 assert.ok(pendingNonCash.view.billsAccountPeriodBalance.issues.some(issue => issue.code === 'unpaired-bills-transfer'));
@@ -246,7 +252,7 @@ const unprovedDebit = observe([debit]);
 const ambiguousPacket = { currentPeriodActuals: ambiguous.packet };
 assert.equal(F.householdInternalMovements(ambiguous.data.plan, ambiguousPacket).length, 0);
 assert.equal(sourceRow(ambiguous).tfrCounterpartyAccountId, undefined);
-assert.equal(ambiguous.view.predictedEndingBalanceTerms.heldOutflowSpending, 26);
+assert.deepEqual(otherDebitsOf(ambiguous.view), [26], 'the unsettled debit is an Other spending line item (D6)');
 assert.equal(ambiguous.view.balanceAfterDeductions, unprovedDebit.view.balanceAfterDeductions);
 assert.equal(ambiguous.view.billsAccountPeriodBalance.amount, null);
 assert.ok(ambiguous.view.billsAccountPeriodBalance.issues.some(issue => issue.code === 'unpaired-bills-transfer'));

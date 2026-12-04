@@ -7638,6 +7638,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const { displayedPayee, originalMerchant, displayedNote, ...redacted } = row;
       // Only the exact authorized ledger note may supply this closed label.
       if (atmNoteIds.has(row.id) && unassignedCashIds.has(row.id)) redacted.unassignedCashAtm = true;
+      // Forecast re-reads this row from the packet and a configured cancelled-service match needs a merchant.
+      // Keep the plan's own configured key for that match (plan text, never ledger text), so removing the
+      // ledger text never changes how the row is classified.
+      if (unassignedCashIds.has(row.id)) {
+        const service = Forecast.classifyCurrentPeriodTransaction.cancelledServiceForTransaction(row, opts.plan);
+        const key = service && (service.merchantKeys || []).find(value => Forecast.classifyCurrentPeriodTransaction
+          .cancelledServiceForTransaction({ ...row, originalMerchant: value }, opts.plan) === service);
+        if (key) redacted.originalMerchant = key;
+      }
       txs[index] = redacted;
       row = redacted;
     }
