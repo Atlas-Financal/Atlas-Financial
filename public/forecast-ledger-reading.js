@@ -40,11 +40,19 @@
   // twice and never as a household cost. Household-cash rows only (a Savings
   // or card row moved no Bills cash); a pending row stays deducted, the
   // conservative side; a replaced pending and a split parent never count.
+  // Rule 17 (Grok Bot): a bank transfer between the owner's own accounts, or to a card or line of credit that its
+  // note or payee pairs, is not spending. Only a transfer whose card pairing failed on a conflicting destination
+  // has failed every pairing rule and may land under Other spending.
+  function ownAccountTransfer(tx, cls) {
+    return (tx.internalTransferIdentity === true || tx.tfrDirection != null)
+      && cls.reason !== 'card-payment-destination-conflict' && cls.includeReason !== 'card-payment-destination-conflict';
+  }
+
   function postedUnassignedCashCents(tx, cls) {
     // Rule 17 (Grok Bot, 2026-12-04): a transfer between the owner's own accounts whose other side has not posted
     // stays neutral and unconfirmed in its held term, never Other spending. Existing bank transfer evidence only.
     if (cls?.kind !== 'held-outflow' || cls.cardMinimumUnknown === true
-        || tx.internalTransferIdentity === true || tx.tfrDirection != null
+        || ownAccountTransfer(tx, cls)
         || tx.accountRole !== 'household-cash' || tx.pending !== false
         || tx.savingsPostingEvidence !== 'posted' || tx.currency?.toLowerCase() !== 'cad'
         || (cls.cardMinimumDisagreement === true && tx.outgoingETransferIdentity !== true
