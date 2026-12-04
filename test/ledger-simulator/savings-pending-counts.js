@@ -38,6 +38,27 @@ function purchase(start, { tag, cents, pending = false, key = 'card', habit = 's
   return event;
 }
 
+// A purchase as the ledger shows it: a pending row and, later, a NEW posted row of
+// the same value with a new id and no field linking them (the pending row may
+// linger or vanish). Either side may be left out.
+function twin({ pendingWhen, postedWhen, until }) {
+  const parts = [];
+  if (pendingWhen != null) {
+    const event = purchase(1, { tag: LOOM_TAG, cents: 2899, pending: true });
+    for (const row of event.rows) Object.assign(row, { when: pendingWhen, sync: pendingWhen, ...(until ? { until } : {}) });
+    parts.push(event);
+  }
+  if (postedWhen != null) {
+    const event = purchase(4, { tag: LOOM_TAG, cents: 2899 });
+    event.start = 1; // the event is live from the first day, whatever day its row posts
+    for (const row of event.rows) Object.assign(row, { when: postedWhen, sync: postedWhen });
+    for (const entry of event.entries) entry.day = postedWhen;
+    for (const row of event.purchases) for (const version of row.versions) Object.assign(version, { when: postedWhen, day: postedWhen });
+    parts.push(event);
+  }
+  return merge(...parts);
+}
+
 // Several events in one household: the first event's shape, the rest folded in.
 function merge(...events) {
   const [first, ...rest] = events;
@@ -167,10 +188,52 @@ async function proveSavingsPendingCounts() {
       assert.ok(!day.text.includes('-') && !day.text.includes('−'), 'no negative figure');
     }
   }
+  // (9) A pending row and its posted twin (#2150, the ledger inserts a NEW posted row
+  // and the pending row may linger beside it or vanish): the purchase counts ONCE.
+  // Hand: one $28.99 line, loom Funded 38.15, Spent 28.99, Remaining 9.16, need
+  // 251.85 - 28.99 = 222.86. The twin is dated the same day or earlier than the
+  // posted row, and the pending row may later vanish: same figures every time.
+  const once = ['$38.15', '$28.99', '$9.16'];
+  const lines = text => (text.match(/PAYPAL/g) || []).length; // one listed line per purchase
+  const twins = [
+    ['pending dated the day before its posted twin, both present', { pendingWhen: 2, postedWhen: 3, days: [3, 4] }],
+    ['pending and posted twin dated the same day, both present', { pendingWhen: 3, postedWhen: 3, days: [3, 4], held: true }],
+    ['pending dated earlier, then gone: the posted row alone', { pendingWhen: 2, postedWhen: 3, until: 4, days: [3, 4, 5] }],
+  ];
+  for (const [name, spec] of twins) {
+    const event = twin(spec);
+    for (const day of await read(event, 29000, spec.days)) {
+      if (day.terms.get('Spent') === '$0') continue;
+      // A same-day pair is the card engine's own held case (the provider gives no link, so
+      // the card's pending exposure is unknown and the whole picture is held): the item's
+      // Spent, listed line and need are still counted once, but its Funded and Remaining wait
+      // for the card side (not this change).
+      if (spec.held) {
+        assert.equal(day.terms.get('Spent'), '$28.99', name);
+        assert.equal(day.pour.get(ITEM)[1], 222.86, name);
+        assert.equal(lines(day.text), 1, name + ': one line');
+        continue;
+      }
+      assert.deepEqual(terms(day), once, name);
+      assert.deepEqual(day.pour.get(ITEM), [38.15, 222.86], name);
+      assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], name);
+      assert.equal(lines(day.text), 1, name + ': one line');
+    }
+  }
+  // Pending only counts once; posted only counts once (same figures).
+  const [pendingOnly] = await read(twin({ pendingWhen: 2, postedWhen: null, days: [3] }), 29000, [3]);
+  assert.deepEqual(terms(pendingOnly), once, 'pending only');
+  const [postedOnly] = await read(twin({ pendingWhen: null, postedWhen: 3, days: [3] }), 29000, [3]);
+  assert.deepEqual(terms(postedOnly), once, 'posted only');
+  // Two genuine purchases of the same value stay two: Spent 28.99 * 2 = 57.98;
+  // Remaining max(38.15 - 57.98, 0) = 0; over by 19.83.
+  const genuine = merge(purchase(2, { tag: LOOM_TAG, cents: 2899 }), purchase(3, { tag: LOOM_TAG, cents: 2899 }));
+  const [pair] = await read(genuine, 29000, [3]);
+  assert.deepEqual(terms(pair), ['$38.15', '$57.98', '$0'], 'two genuine same-value purchases stay two');
   return { planned: PLANNED };
 }
 
-module.exports = { proveSavingsPendingCounts };
+module.exports = { proveSavingsPendingCounts, twin };
 if (require.main === module) {
   proveSavingsPendingCounts().finally(() => H.closeBrowser())
     .catch(error => { console.error(error); process.exitCode = 1; });

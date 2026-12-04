@@ -7581,7 +7581,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // The evidence loop below skips a split parent whose children are present
   // and a pending row replaced by its posted successor; so do both sides here.
   const isSplitParent = row => row.isGroup === true && txs.some(child => child && child !== row && child.parentId === row.id);
-  const isReplacedPending = row => row.pending === true && row.pendingPostedDuplicate === true && row.pendingPostedAmbiguous !== true;
+  // Also replaced: a held row Forecast's own hold/posted pairing resolved (pendingHoldReleases: one candidate each side,
+  // the bank's identical description, an exactly equal amount) whose posted successor names it back, and the successor
+  // is itself linked to an item. The posted row counts; the lingering pending twin contributes nothing. A successor
+  // with no link of its own leaves the pending row as it was (unresolved), so a purchase is never dropped.
+  const isSupersededPending = row => row.pending === true && typeof row.supersededByPostedId === 'string'
+    && row.pendingPostedAmbiguous !== true && txs.some(post => post && post.id === row.supersededByPostedId
+      && post.pending !== true && post.supersedesPendingId === row.id && (linkHits.get(post.id) || []).length > 0);
+  const isReplacedPending = row => row.pending === true && row.pendingPostedAmbiguous !== true
+    && (row.pendingPostedDuplicate === true || isSupersededPending(row));
   const linkedChargeRefs = new Map();
   for (const row of txs) {
     if (row && row.provedPayerReceipt) continue;
