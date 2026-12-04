@@ -59,10 +59,13 @@ function serve({ notes = null, account = 'bills', pending = false, opts = {}, ed
   const evidence = s.observed.data.plan.cardMinimumCategoryEvidence || {};
   const period = s.advice.defaultView.calendarPeriods[0];
   const held = period.heldOutflowsToConfirm;
+  const moved = (period.householdBudget.find(r => r.id === 'other-spending')?.recon || [])
+    .filter(r => r.reclassifiedCashDebit === true);
+  const unassigned = [...(held?.recon || []), ...moved];
   const bill = id => (s.advice.defaultView.bills || []).filter(b => b.id === id).map(b => [b.status, b.remaining]);
   return { s, evidence, payments: (evidence.payments || []).length, pendingPayments: evidence.pendingPayments || null,
     travel: bill('travel'), second: bill('second-minimum'), mbna: bill('mbna'),
-    held: held && Array.isArray(held.recon) ? held.recon.map(r => [r.amount, r.reason || r.includeReason || null]) : [],
+    held: unassigned.map(r => [r.amount, r.reason || r.includeReason || null]),
     asked: ((period.cardPurchaseCoverage || {}).toConfirm || []).map(r => [r.amount, r.diagnostic || null]),
     available: s.period.fromTodayFunding.availableNow, afterDeductions: s.advice.defaultView.predictedEndingBalance,
     reconciled: (s.coverage.payments || []).filter(p => p.status === 'reconciled').length,
@@ -85,8 +88,8 @@ ok(conflict.payments === 0 && same(conflict.evidence.disagreements, []) && same(
   'conflict (X, note Y): no payment record; the travel minimum stays still due (25)', JSON.stringify(conflict.travel));
 ok(F.cardMinimumState(conflict.s.observed.data.plan, '2026-09-20').status === 'incumbent',
   'conflict: no card-minimum issue is raised (nothing withheld globally)');
-ok(same(conflict.held, [[25, 'card-payment-destination-conflict']]) && conflict.asked.length === 0,
-  'conflict: held To confirm once, with the conflict named; the drawer does not ask again', JSON.stringify([conflict.held, conflict.asked]));
+ok(same(conflict.held, [[25, 'card-payment-destination-conflict']]) && same(conflict.asked, [[25, 'card-payment-destination-conflict']]),
+  'conflict: counted in Other once; the drawer still asks about the card conflict', JSON.stringify([conflict.held, conflict.asked]));
 ok(conflict.available === 300 && conflict.afterDeductions === 800,
   'conflict: counted once as money out: available 300, Balance After Deductions 800 (the cautious side of 325 / 825)',
   JSON.stringify([conflict.available, conflict.afterDeductions]));
@@ -131,7 +134,7 @@ console.log('a payee that agrees with the note never masks a contradicting categ
     'all three set: pays neither card: no minimum payment, no pay-down reconciliation; both minimums still due (25, 40)',
     JSON.stringify([all.payments, all.reconciled, all.travel, all.second]));
   ok(same(all.held, [[25, 'card-payment-destination-conflict']]) && all.asked.length === 0,
-    'all three set: held To confirm once, the conflict named; the drawer does not ask again', JSON.stringify([all.held, all.asked]));
+    'all three set: listed in Other once with the conflict reason', JSON.stringify([all.held, all.asked]));
   ok(all.available === 260 && payDown.available - all.available === 25
     && payDown.afterDeductions - all.afterDeductions === 25,
   'all three set: available 260, and both figures exactly the 25 debit below the control (no double count)',
@@ -149,9 +152,9 @@ console.log('any two definite cards that disagree are a conflict; all three agre
   const mbnaMinimum = x => x.data.plan.obligations.push({ id: 'mbna', label: 'Invented MBNA minimum', debtId: 'mbna',
     effect: 'payment', frequency: 'once', date: x.asOf, amount: 20, payingAccount: 'chequing-a', confidence: 'confirmed' });
   const mbnaPayee = { payee: 'MBNA M/C', originalName: 'MBNA M/C', opts, edit: mbnaMinimum };
-  const conflictOf = (label, x) => {
+  const conflictOf = (label, x, asked = []) => {
     ok(x.payments === 0 && x.reconciled === 0 && same(x.travel, [['still due', 25]]) && same(x.mbna, [['still due', 20]])
-      && same(x.held, [[25, 'card-payment-destination-conflict']]) && x.asked.length === 0 && x.available === 280,
+      && same(x.held, [[25, 'card-payment-destination-conflict']]) && same(x.asked, asked) && x.available === 280,
     label + ': pays neither card (25 and 20 still due, nothing reconciled); held once; available 280',
     JSON.stringify([x.payments, x.reconciled, x.travel, x.mbna, x.held, x.asked, x.available]));
   };
@@ -159,8 +162,8 @@ console.log('any two definite cards that disagree are a conflict; all three agre
   ok(payeeCategory.debit.cardPaymentDestination === 'mbna' && payeeCategory.debit.minimumCategoryDebt === 'travelvisa'
     && !Object.hasOwn(payeeCategory.debit, 'cardPaymentNoteDestination'), 'payee MBNA and category travel, no note: both stamped');
   conflictOf('payee vs category (no note)', payeeCategory);
-  conflictOf('category vs note (payee names no card)', serve({ opts, edit: mbnaMinimum, notes: 'card payment: MBNA' }));
-  conflictOf('payee vs note (no minimum category)', serve({ ...mbnaPayee, category: false, notes: 'card payment: Travel Visa' }));
+  conflictOf('category vs note (payee names no card)', serve({ opts, edit: mbnaMinimum, notes: 'card payment: MBNA' }), [[25, 'card-payment-destination-conflict']]);
+  conflictOf('payee vs note (no minimum category)', serve({ ...mbnaPayee, category: false, notes: 'card payment: Travel Visa' }), [[25, 'card-payment-destination-conflict']]);
   const agree = serve({ ...mbnaPayee, category: 'mbna', notes: 'card payment: MBNA' });
   ok(agree.debit.cardPaymentDestination === 'mbna' && agree.debit.minimumCategoryDebt === 'mbna'
     && agree.debit.cardPaymentNoteDestination === 'mbna', 'all three name MBNA: all stamped');

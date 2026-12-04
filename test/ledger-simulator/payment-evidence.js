@@ -19,7 +19,7 @@ function transferEventsForAdvice({ seed, day, events, view }) {
     scheduled.some((bill) => bill.id === move.id && bill.day === Number(scheduledDay.slice(-2)) &&
       bill.frequency === 'monthly' && Math.round(bill.amount * 100) === move.cents))) return [];
 
-  const heldIds = new Set(view.heldRows.map((row) => row.id));
+  const heldIds = new Set([...view.heldRows, ...(view.unassignedCashRows || [])].map((row) => row.id));
   if (!heldIds.size) return [];
   const transfers = events.filter((event) => event.rows.some((row) => heldIds.has(row.id)));
   const selected = transfers.flatMap((event) => event.rows);

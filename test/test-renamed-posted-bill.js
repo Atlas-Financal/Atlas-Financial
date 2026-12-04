@@ -127,10 +127,11 @@ async function conflictingClassificationCases() {
     const row = after.report.currentPeriodActuals.transactions.find(tx => tx.amount === 16);
     assert.equal(Forecast.classifyCurrentPeriodTransaction(row, after.data.plan).reason, reason);
 
-    // The scheduled bill remains due. Deduct the independently held mortgage
-    // debit once alongside the Budget and Credit amounts for this case.
-    const surplus = 1000 - 16 - budget - 95 - credit - postedHold;
-    const page = await rendered(after.data, [0, 16, budget, surplus]);
+    // The scheduled bill remains due. The posted mortgage-labelled debit fits no other row, so it is a
+    // line item under Other spending: the Budget deduction includes it once (D6) and nothing else deducts it.
+    const budgetWithDebit = budget + postedHold;
+    const surplus = 1000 - 16 - budgetWithDebit - 95 - credit;
+    const page = await rendered(after.data, [0, 16, budgetWithDebit, surplus]);
     assert.match(page.blockHtml('waterfall'),
       new RegExp(`data-source="stackSummary\\.surplus\\.terms\\.credit">\\$${credit}<`));
     console.log(`  PASS  ${reason} leaves the bill unpaid in Stack`);

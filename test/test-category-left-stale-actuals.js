@@ -35,6 +35,9 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
 const ROOT = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const BASE = '2ea0cc18a6cc02456bb2e73f08b66088dc507aa4'; // main before this change
+// The fixture's invented 93.72 posted Transfer debit is now a line item under Other spending (D6), which this old-vs-new comparison
+// would otherwise report as a difference. This test is about stale coverage, so it leaves that debit out.
+const NO_UNASSIGNED = { noTransfer: true };
 function engine(source, load = vm.runInContext) {
   const c = { console };
   c.window = c;
@@ -47,7 +50,7 @@ const OLD = engine(cp.execFileSync('git', ['show', BASE + ':public/forecast.js']
 const NAMED = ['groceries', 'fuel', 'pets', 'restaurants', 'dale-guilt-free', 'amanda-guilt-free'];
 
 function world(stale) {
-  const x = fx.build(137.26, fx.asOf);
+  const x = fx.build(137.26, fx.asOf, NO_UNASSIGNED);
   if (stale) x.packet.coverageThrough = '2026-10-03'; // one day before the as-of 2026-10-04
   return x;
 }
@@ -94,7 +97,7 @@ console.log('1. The feed does not cover through today');
 
 console.log('1b. Pending coverage unknown or partial (finding 2)');
 for (const pendingCoverage of ['unknown', 'partial']) {
-  const x = fx.build(137.26, fx.asOf, { pendingCoverage });
+  const x = fx.build(137.26, fx.asOf, { pendingCoverage, ...NO_UNASSIGNED });
   const recOld = advise(OLD, x), rec = advise(F, x);
   const before = rows(active(recOld)), now = rows(active(rec));
   ok(before.get('other-spending').remaining === 312.74 && before.get('groceries').remaining === 109.63,
@@ -138,7 +141,7 @@ console.log('3. Mutant');
   const M1 = engine(src.replace(from, 'if (false) {'), runForecastSource);
   ok(rows(active(advise(M1, world(true)))).get('groceries').remaining === 220, 'mutant caught: without the rule Left is the whole plan again');
   const M2 = engine(src.replace(from, "if (useActuals && !lookback && packet && coverage.remainingClaim === 'unavailable') {"), runForecastSource);
-  ok(rows(active(advise(M2, fx.build(137.26, fx.asOf, { pendingCoverage: 'unknown' })))).get('other-spending').remaining === 312.74,
+  ok(rows(active(advise(M2, fx.build(137.26, fx.asOf, { pendingCoverage: 'unknown', ...NO_UNASSIGNED })))).get('other-spending').remaining === 312.74,
     'mutant caught: letting the posted-only claim through prints the upper bound as Left again');
 }
 console.log(`\n${checks} checks passed`);

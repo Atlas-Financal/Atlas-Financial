@@ -229,13 +229,15 @@ test('P3b balance terms keep every reconciling deduction Forecast publishes', ()
 test('P3c a held-outflow period persists, closes its identity and round-trips (owner decision 2026-11-18)', { skip }, async () => {
   // Invented world: income 200; plannedPayday 40+15+10+5+5+5 = 80 hold; a 400
   // Mortgage-labelled debit from household cash (chequing-a) that no owner
-  // claims is held To confirm (#1323) and deducted once as its own term.
+  // claims is held To confirm (#1323) and deducted once as its own term. It is
+  // pending: a posted one is now a line item under Other spending (D6), while a
+  // pending one stays in the held term, which is what this case persists.
   // The planned close is checked as an identity over its own published terms.
   const data = input();
   data.payload.categories.push({ id: 'invented-mortgage', name: 'Mortgage' });
   data.payload.transactions.push({ id: 'Invented-mortgage-debit', account_id: 'Invented-account-0', date: START, amount: '400.00',
     currency: 'cad', category_id: 'invented-mortgage', payee: 'Invented lender', original_name: 'INVENTED LENDER', notes: null,
-    tags: [], is_pending: false, updated_at: START + 'T17:58:00Z', balance_last_update: START + 'T17:58:00Z' });
+    tags: [], is_pending: true, updated_at: START + 'T17:58:00Z', balance_last_update: START + 'T17:58:00Z' });
   const candidate = capture(data);
   const full = candidate.content.publication;
   const bad = full.predictedEndingBalanceTerms, close = full.plannedPeriodCloseTerms;

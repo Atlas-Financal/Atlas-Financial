@@ -138,6 +138,7 @@
       }
     };
     const confirmationRecon = [];
+    const alreadyBudgeted = new Set();
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
     // id, the purchases that row shows in its Spent while the household counts them once, in another row.
     const shoppingRecon = [];
@@ -156,6 +157,7 @@
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       for (const { tx, cls, amount: amt } of householdBudgetSupportingRows(plan, packet, windowStart, through,
         Object.assign({}, opts, { categoryRefunds: true, recordBudgetGroupToConfirm: role === 'active' ? recordBudgetGroupToConfirm : null }))) {
+        alreadyBudgeted.add(tx);
         const catId = cls.atlasRow || cls.categoryId;
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
           const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
@@ -229,16 +231,33 @@
         savingsPaidRows.push(reconTxFrom(tx, cls, { pendingPostedDuplicate: isDuplicate }));
       }
     }
-    // Rank 18: held outflows (To confirm, never spending). The rows the
-    // period's held term deducts once: household cash, not a replaced pending.
-    // Never part of any category, Other spending, or the hold below.
+    // D6 partitions the incumbent held term once. Only posted, qualified,
+    // still-unassigned cash leaves the term and enters the same Other reserve
+    // as the rest of Other spending. Pending and ambiguous rows stay held.
+    const heldCash = actualsReady || coverageLost ? heldOutflowCycleSpend(plan, asOf, opts, cycle)
+      : { cents: 0, count: 0 };
+    const movedCash = heldCash?.unassignedPosted || new Map();
+    let movedCents = 0;
+    for (const [tx, { cents, cls }] of movedCash) {
+      movedCents += cents;
+      if (alreadyBudgeted.has(tx)) continue;
+      const row = reconTxFrom(tx, { ...cls, atlasRow: OTHER_SPENDING_ID });
+      row.reclassifiedCashDebit = true;
+      row.amount = cents / 100;
+      row.displayedPayee = tx.unassignedCashAtm === true ? 'ATM Cash Withdrawal' : 'Unassigned cash debit';
+      delete row.displayedNote;
+      confirmationRecon.push(row);
+      confirmationSpent = roundCent(confirmationSpent + row.amount);
+    }
+    const heldSpend = heldCash && { cents: heldCash.cents - movedCents, count: heldCash.count - movedCash.size,
+      unexplainedPostedCashCents: heldCash.unexplainedPostedCashCents || 0 };
     const heldOutflowRows = [];
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       const heldOf = heldOutflowReader(plan, packet, opts, through);
       for (const tx of packet.transactions) {
         if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
           || skipSplitParent(tx, packet) || tx.accountRole !== 'household-cash'
-          || isPossibleReplacementPending(tx, duplicateIds)) continue;
+          || movedCash.has(tx) || isPossibleReplacementPending(tx, duplicateIds)) continue;
         const amount = Number(tx.amount);
         if (!isFinite(amount) || !(amount > 0)) continue;
         const cls = heldOf(tx);
@@ -544,7 +563,7 @@
     }
     if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
     return {
-      items, otherCardCharges,
+      items, otherCardCharges, heldSpend, movedCash,
       // An invalid declared target or an included unavailable ledger target has
       // no quantity, so the total hold is unknown (null), never the other
       // categories' sum read as the whole.
@@ -1263,16 +1282,12 @@
         && (budget.spentReady === true || budget.coverageLost === true)
         ? savingsItemCycleSpend(plan, asOf, opts, budget.spendingCycle, budget.spentReady !== true)
         : { cents: 0, refs: new Set() };
-      // Rank 18: held outflows, on the item term's cycle. A held row's twin
-      // was Other spending, which the lost-coverage hold counts from the
-      // known rows (as it counts any known category row). So the held term is deducted
-      // whenever its rows are known: actuals ready, coverage lost, or one
-      // category withheld (#1323 review). Never twice: the row is out of
-      // Other and the hold on every path.
+      // The Budget walk already split qualified Other spending from the
+      // residual held cash. Use that residual, not a second deduction.
       const heldSpendComputed = (role === 'active' || lookback) && !planUnavailable
         && (budget.spentReady === true || budget.coverageLost === true);
       const heldSpend = heldSpendComputed
-        ? heldOutflowCycleSpend(plan, asOf, opts, budget.spendingCycle) : { cents: 0, count: 0 };
+        ? budget.heldSpend : { cents: 0, count: 0 };
       // Grok Bot (Plan #6, 1795043398.586159): manual-card payments beyond
       // the minimum, deducted once as their own term (never To confirm).
       const beyondMinimum = (role === 'active' || lookback) && !planUnavailable

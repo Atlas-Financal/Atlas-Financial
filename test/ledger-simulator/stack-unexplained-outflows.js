@@ -20,13 +20,16 @@ async function proveStackUnexplainedOutflows() {
     assert.ok(held.qualified, descriptor);
     assert.equal(held.amounts.bad, clean.amounts.bad - debit.cents, descriptor + ': Classic holds the debit once');
     assert.equal(held.amounts.surplus, clean.amounts.surplus - debit.cents, descriptor + ': Stack holds the debit once');
-    assert.deepEqual(held.heldRows.filter(row => row.id === debit.id).map(row => row.cents), [debit.cents]);
+    assert.deepEqual(held.buys.filter(row => row.id === debit.id).map(row => [row.owner, row.cents]),
+      [['other-spending', debit.cents]], descriptor + ': one Budget owner before classification');
+    assert.ok(!held.heldRows.some(row => row.id === debit.id), descriptor + ': never a second held deduction');
 
     const explained = { ...event, rows: [{ ...debit, label: 'Groceries', notes: 'item: invented groceries' }] };
     const { view: resolved } = await replay(seed, day + 1, [explained], null, raw);
     assert.ok(resolved.qualified && !resolved.retained && !resolved.heldRows.some(row => row.id === debit.id),
       descriptor + ': a fresh explanation releases its hold');
-    assert.equal(resolved.buys.filter(row => row.id === debit.id).length, 1, descriptor + ': one category owner');
+    assert.deepEqual(resolved.buys.filter(row => row.id === debit.id).map(row => row.owner),
+      ['groceries'], descriptor + ': the explained debit moves to Groceries, never both');
     assert.equal(resolved.amounts.surplus, nextDay.amounts.surplus, descriptor + ': the existing grocery reserve covers it');
   }
 

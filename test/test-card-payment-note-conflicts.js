@@ -43,13 +43,16 @@ function serve(rows, opts) {
   const period = s.advice.defaultView.calendarPeriods[0];
   const drawer = period.cardPurchaseCoverage || {};
   const held = period.heldOutflowsToConfirm;
+  const moved = (period.householdBudget.find(r => r.id === 'other-spending')?.recon || [])
+    .filter(r => r.reclassifiedCashDebit === true);
+  const unassigned = [...(held?.recon || []), ...moved];
   return { s, coverage: s.coverage, available: s.period.fromTodayFunding.availableNow,
     afterDeductions: s.advice.defaultView.predictedEndingBalance,
     reconciled: (s.coverage.payments || []).filter(p => p.status === 'reconciled').length,
     minimum: (s.coverage.minimumCoverage || []).map(m => [m.covered, m.status]),
     issues: (s.coverage.issues || []).map(i => i.code),
     asked: (drawer.toConfirm || []).map(r => [r.amount, r.diagnostic || null]), listed: drawer.toConfirmListedUnderHeld || 0,
-    held: held && Array.isArray(held.recon) ? held.recon.map(r => [r.amount, r.reason || r.includeReason || null]) : [],
+    held: unassigned.map(r => [r.amount, r.reason || r.includeReason || null]),
     debit: s.packet.transactions.find(t => t.amount === 105 || t.amount === 60) };
 }
 
@@ -99,8 +102,8 @@ console.log('(b) a payee destination its note contradicts pays no card and is he
     'the packet carries both cards: the payee\'s (MBNA) and the note\'s (Triangle)');
   ok(conflict.reconciled === 0 && JSON.stringify(conflict.minimum) === '[[0,"to-confirm"]]',
     'neither wins: it pays no card and the MBNA minimum stays to confirm');
-  ok(JSON.stringify(conflict.held) === '[[60,"card-payment-destination-conflict"]]' && conflict.asked.length === 0 && conflict.listed === 1,
-    'held To confirm once, with the conflict named; the drawer points to it instead of asking again',
+  ok(JSON.stringify(conflict.held) === '[[60,"card-payment-destination-conflict"]]' && JSON.stringify(conflict.asked) === '[[60,"card-payment-destination-conflict"]]' && conflict.listed === 0,
+    'counted in Other once; the drawer still asks about the card conflict',
     JSON.stringify([conflict.held, conflict.asked, conflict.listed]));
   ok(conflict.available === 265 && conflict.afterDeductions === 765,
     'counted once as money out: available 265, Balance After Deductions 765 (the cautious side of 290 / 790)',

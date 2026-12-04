@@ -146,7 +146,11 @@ eq(F.expandEvents(zero, '2026-10-01', '2026-10-31').filter(e => e.id === 'triang
 
 const base = run(fixture());
 eq([base.data.plan.startingCash.breakdown[0].value, base.data.plan.startingCash.breakdown[1].value], [400, 64.30]);
-eq(base.period.householdBudget.reduce((sum, row) => sum + (row.spent || 0), 0), 35.70, 'purchase once, transfer no expense');
+eq(base.period.householdBudget.reduce((sum, row) => sum + (row.spent || 0), 0), 135.70,
+  'purchase and unassigned posted cash debit counted once each');
+const unassigned = base.period.householdBudget.find(row => row.id === 'other-spending');
+eq(unassigned.recon.filter(row => row.reclassifiedCashDebit).map(row => row.amount), [100],
+  'unassigned cash debit is in Other once, not credited to the card');
 eq([base.bill.date, base.bill.planned, base.bill.confidence, base.bill.dateConfidence],
   ['2026-10-08', 91.23, 'confirmed', 'confirmed']);
 eq(base.bill.status === 'PAID', false, 'bank movement alone has no minimum intent');

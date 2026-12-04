@@ -117,18 +117,18 @@ check('control household: three periods, each total from income, bills and the h
   assert.equal(p.forecast.predictedEndingBalance.amount, now.balanceAfterDeductions.amount);
 });
 
-check('held outflows and linked savings spending are named terms of the current period', () => {
+check('posted Other and linked savings spending each enter the current period once', () => {
   const s = reconciles(packetOfHousehold(householdWorld({ held: true, item: true })));
   const bad = s.periods[0].balanceAfterDeductions;
-  // 1,400 - 0 - 400 - 200 (linked savings) - 400 (held To confirm) = 400.
+  // 1,400 - 0 - 800 (including posted Other) - 200 (linked savings) = 400.
   assert.equal(bad.amount, 400);
-  assert.deepEqual(bad.terms, { periodIncome: 1400, assignedBills: 0, householdBudgetHold: 400,
-    savingsItemSpending: 200, heldOutflowSpending: 400 });
+  assert.deepEqual(bad.terms, { periodIncome: 1400, assignedBills: 0, householdBudgetHold: 800,
+    savingsItemSpending: 200 });
   // The posted hold and linked item each leave the same pay-period remainder once.
   const surplus = s.periods[0].stackSurplus;
   assert.equal(surplus.amount, bad.amount);
-  assert.deepEqual(surplus.terms, { income: 1400, bills: 0, household: 400, mortgage: 0, credit: 0,
-    savingsItemSpending: 200, unexplainedPostedCash: 400 });
+  assert.deepEqual(surplus.terms, { income: 1400, bills: 0, household: 800, mortgage: 0, credit: 0,
+    savingsItemSpending: 200 });
   // Bills ending balance: 2,000 observed - 400 household still to come = 1,600.
   const ending = s.periods[0].billsEndingBalance;
   assert.equal(ending.amount, 1600);
@@ -136,16 +136,18 @@ check('held outflows and linked savings spending are named terms of the current 
     otherOutflows: 0, additionalCardCash: 0 });
 });
 
-check('the packet carries the qualified posted outflow term from Forecast', () => {
+check('the packet counts a qualified posted outflow in the Budget term only', () => {
   const w = householdWorld();
   w.accounts.find(row => row.id === 'chequing-a').value -= 27.75;
   w.transactions.push(H.lm({ date: '2026-10-12', amount: 27.75, category: 'Transfer', account: 'chequing-a',
     originalName: 'SEND E-TFR INVENTED' }));
   const [current] = reconciles(packetOfHousehold(w)).periods;
   assert.equal(current.stackSurplus.amount, 972.25);
-  assert.equal(current.stackSurplus.terms.unexplainedPostedCash, 27.75);
+  assert.equal(current.stackSurplus.terms.household, 427.75);
+  assert.ok(!Object.hasOwn(current.stackSurplus.terms, 'unexplainedPostedCash'));
   assert.equal(current.balanceAfterDeductions.amount, 972.25);
-  assert.equal(current.balanceAfterDeductions.terms.heldOutflowSpending, 27.75);
+  assert.equal(current.balanceAfterDeductions.terms.householdBudgetHold, 427.75);
+  assert.ok(!Object.hasOwn(current.balanceAfterDeductions.terms, 'heldOutflowSpending'));
 });
 
 check('a manual card payment beyond the minimum is its own term', () => {
