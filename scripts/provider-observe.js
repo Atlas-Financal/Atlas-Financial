@@ -6890,6 +6890,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // it; emitted row id -> its provider id. Internal to this pass; never emitted.
   const groupChildIds = new Map(), providerIdOfRow = new Map();
   const bankDescriptions = new Map();
+  const atmNoteIds = new Set();
   const transferDescriptors = new Map();
   const join = [];
   const currencyUnconfirmed = [];
@@ -7141,6 +7142,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         : (tx.tagIds || []).includes(String(link.tagId)))));
     // Bounded display-only note, computed before the raw note is stripped.
     const displayedNote = displayedItemNote(tx.notes || tx.note);
+    if (tx.notes === 'ATM Cash Withdrawal') atmNoteIds.add(localId);
     const bankDescription = bankDescriptionText(tx.originalName);
     if (bankDescription) bankDescriptions.set(localId, bankDescription);
     const payeeDestination = payeeCardDestination(tx, mapping, flags);
@@ -7567,6 +7569,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     for (const link of own) refs.add(link.ref);
     linkedChargeRefs.set(key, refs);
   }
+  const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
+    ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
+  }, asOf);
   for (let index = 0; index < txs.length; index++) {
     let row = txs[index];
     if (!row) continue;
@@ -7629,6 +7634,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // Build the public shape directly. Deleting interior properties leaves
       // dictionary-mode rows for every subsequent validation and Forecast read.
       const { displayedPayee, originalMerchant, displayedNote, ...redacted } = row;
+      // Only the exact authorized ledger note may supply this closed label.
+      if (atmNoteIds.has(row.id) && unassignedCashIds.has(row.id)) redacted.unassignedCashAtm = true;
       txs[index] = redacted;
       row = redacted;
     }

@@ -148,16 +148,16 @@ async function competingTopupControls(seed) {
     const { view } = unsettled;
     assert.ok(view.qualified, shape);
     assert.equal(view.amounts.bad, baseline.amounts.bad - move.cents, shape + ': hold the debit once');
-    assert.deepEqual(view.heldRows.filter((row) => row.id === move.debit).map((row) => row.cents), [move.cents]);
+    assert.deepEqual(view.unassignedCashRows.filter((row) => row.id === move.debit).map((row) => row.cents), [move.cents]);
     assert.equal(view.amounts.billsEnd, null, shape + ': withhold Bills close');
     assert.ok(view.tileIssues.includes('unpaired-bills-transfer'), shape);
     assert.equal(view.amounts.income, baseline.amounts.income, shape + ': no income');
-    assert.equal(view.amounts.spending, baseline.amounts.spending, shape + ': no spending');
+    assert.equal(view.amounts.spending, baseline.amounts.spending + move.cents, shape + ': posted cash counts in Other once');
 
     const settled = (await replay(seed, day + 2, [earlier, event], null, unsettled.raw)).view;
     assert.ok(settled.qualified && Number.isInteger(settled.amounts.billsEnd), shape + ': a real posting resolves the close');
     assert.equal(settled.amounts.bad, afterPosting.amounts.bad, shape + ': settled transfer is neutral');
-    assert.ok(!settled.heldRows.some((row) => row.id === move.debit), shape + ': release the hold');
+    assert.ok(![...settled.heldRows, ...settled.unassignedCashRows].some((row) => row.id === move.debit), shape + ': release the hold');
     assert.equal(settled.amounts.income, afterPosting.amounts.income, shape + ': posted leg is not income');
     assert.equal(settled.amounts.spending, afterPosting.amounts.spending, shape + ': posted leg is not spending');
   }

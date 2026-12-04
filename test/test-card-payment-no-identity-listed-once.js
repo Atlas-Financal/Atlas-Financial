@@ -44,6 +44,8 @@ function serve(rows, extra = {}) {
   const coverage = period.cardPurchaseCoverage;
   return { s, coverage, ledger: s.coverage, available: s.period.fromTodayFunding.availableNow,
     afterDeductions: s.advice.defaultView.predictedEndingBalance,
+    moved: (period.householdBudget.find(r => r.id === 'other-spending')?.recon || [])
+      .filter(r => r.reclassifiedCashDebit === true).map(r => [r.date, r.amount]),
     heldRows: held && Array.isArray(held.recon) ? held.recon.map(r => [r.date, r.amount]) : [],
     asked: (coverage.toConfirm || []).map(r => [r.date, r.amount]),
     listed: coverage.toConfirmListedUnderHeld || 0,
@@ -63,25 +65,25 @@ const nothingLost = (x, why) => {
 const once = (x, date, amount) => x.heldRows.filter(r => r[0] === date && r[1] === amount).length
   + x.asked.filter(r => r[0] === date && r[1] === amount).length;
 
-console.log('1. A no-identity Bills debit is listed once, under To confirm');
+console.log('1. A posted no-identity Bills debit counts once in Budget, and is still a card question');
 {
   const x = serve([plain('bills', 60, null)]);
-  ok(once(x, '2026-09-20', 60) === 1 && x.heldRows.length === 1 && x.asked.length === 0 && x.listed === 1,
-    'it is in the Budget To confirm list and is not asked again in the card drawer', JSON.stringify([x.heldRows, x.asked, x.listed]));
+  ok(once(x, '2026-09-20', 60) === 1 && x.heldRows.length === 0 && x.asked.length === 1 && x.listed === 0
+    && JSON.stringify(x.moved) === '[["2026-09-20",60]]',
+    'one posted Other line and one unresolved card question; no second deduction', JSON.stringify([x.heldRows, x.asked, x.listed]));
   nothingLost(x, 'Bills no-identity');
   ok(x.coverage.trust === 'estimated' && x.coverage.estimateBasis === 'card-payment-destination-unconfirmed',
     'the card ledger keeps its estimate basis and trust (no tag moves)');
   ok(x.available === 265 && x.afterDeductions === 765 && JSON.stringify(x.minimum) === '[[0,"to-confirm"]]',
     'figures unchanged: available 265, Balance After Deductions 765, the minimum held and not settled',
     JSON.stringify([x.available, x.afterDeductions, x.minimum]));
-  ok(/1 card payment whose card is not confirmed is listed under To confirm\./.test(x.drawer)
-    && !/which card did this pay\?/.test(x.drawer), 'the card drawer points to To confirm instead of asking', x.drawer.slice(0, 300));
+  ok(/which card did this pay\?/.test(x.drawer), 'the card drawer keeps the unresolved question', x.drawer.slice(0, 300));
 }
 
 console.log('2. Beside an identified MBNA payment');
 {
   const x = serve([plain('bills', 60, null), identified(40)]);
-  ok(once(x, '2026-09-20', 60) === 1 && x.asked.length === 0 && x.listed === 1, 'the no-identity row is listed once');
+  ok(once(x, '2026-09-20', 60) === 1 && x.asked.length === 1 && x.listed === 0 && x.moved.length === 1, 'unidentified debit is counted once in Other and remains a card question');
   ok(JSON.stringify(x.minimum) === '[[25,"covered-by-payment"]]' && x.available === 250 && x.afterDeductions === 750,
     'the identified 40 still covers the 25 minimum; available 250, Balance After Deductions 750',
     JSON.stringify([x.minimum, x.available, x.afterDeductions]));

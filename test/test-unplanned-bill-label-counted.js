@@ -139,7 +139,7 @@ function lateEngine(w) {
   const otherRow = view.householdBudget.find(r => r.id === 'other-spending') || {};
   const held = view.heldOutflowsToConfirm || null;
   return { advice, bad: view.balanceAfterDeductions, other: otherRow, held, terms: view.predictedEndingBalanceTerms || null,
-    lender: ((held && held.recon) || []).find(t => t.displayedPayee === 'Invented lender') };
+    lender: (otherRow.recon || []).find(t => t.displayedPayee === 'Invented lender') };
 }
 function other(s) { return (s.household.match(/Other spending.*?(?=To confirm|Info: protective spending reserve|$)/) || [''])[0]; }
 // The To confirm block (rank 18): held outflows, never spending.
@@ -234,14 +234,14 @@ const cases = [
   // the planned mortgage payment has an occurrence in the debit's own
   // spending cycle (Oct 9 - Oct 22 here).
   {
-    name: 'a Mortgage debit in a cycle where the planned mortgage falls due only in another cycle is held To confirm and deducted once',
+    name: 'an unmatched posted Mortgage debit counts once in Other spending',
     world: () => mortgageWorld(25),
-    // Oct 25 is in the next cycle: no mortgage bill here. It is held, not
-    // spending: Other 0, the held term 400, BAD 1,400 - 400 - 0 - 400 = 600.
-    bad: 600, other: null, held: 400, page: '$600.00',
+    // Oct 25 is in the next cycle: no mortgage bill here. The posted debit
+    // enters Other once, so BAD is 1,400 - 800.
+    bad: 600, other: 400, page: '$600.00',
     async check(s) {
-      H.expectMatch(toConfirm(s), /Invented lender/, 'the debit is listed under To confirm');
-      H.expectExcludes(other(s), 'Invented lender', 'the debit is not in Other spending');
+      H.expectMatch(other(s), /Invented lender/, 'the debit is listed in Other spending');
+      H.expectExcludes(toConfirm(s), 'Invented lender', 'the debit is not listed separately');
     },
   },
   {
@@ -331,13 +331,12 @@ function hasBrowser() {
     H.expect(cls.kind === 'held-outflow' && cls.householdSpending === false && cls.needsConfirmation === true,
       `an unplanned Mortgage row is held To confirm, never household spending (got ${JSON.stringify(cls)})`);
   });
-  await report('engine: a Mortgage debit posted after its due date\'s cycle is held To confirm, naming the mortgage still To confirm', async () => {
+  await report('engine: a late posted Mortgage debit moves to Other but does not settle the mortgage', async () => {
     const r = lateEngine(lateMortgageWorld());
-    // 1,400 - 400 (budget) - 400 (the held debit, its own term, once) = 600.
+    // 1,400 - 800 (budget including the debit) = 600.
     H.expect(Math.abs(r.bad - 600) < 0.005, `BAD is 600 (got ${r.bad})`);
-    H.expect(!(r.other.spent > 0), `nothing reaches Other spending (got ${r.other.spent})`);
-    H.expect(r.held && Math.abs(r.held.total - 400) < 0.005, `To confirm holds 400 (got ${r.held && r.held.total})`);
-    H.expect(r.terms && r.terms.heldOutflowSpending === 400 && r.terms.closes === true, `BAD terms deduct it once (got ${JSON.stringify(r.terms)})`);
+    H.expect(r.other.spent === 400 && !r.held, 'Other includes the debit without a second held amount');
+    H.expect(r.terms && r.terms.householdBudgetHold === 800 && r.terms.closes === true, 'the Budget term deducts it once');
     H.expect(r.lender && r.lender.mortgageDueToConfirm === '2026-10-22', `the row names the Oct 22 mortgage (got ${JSON.stringify(r.lender)})`);
   });
   await report('engine: control: with the Oct 22 mortgage marked paid by the owner, the row carries no mortgage line', async () => {
@@ -371,11 +370,10 @@ function hasBrowser() {
   if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
     console.log('  SKIP  rendered-page cases: Playwright Chromium is not available here');
   } else {
-    await report('page: the late Mortgage debit prints the neutral mortgage line under To confirm', () => H.withBudget(lateMortgageWorld(), async p => {
+    await report('page: the late Mortgage debit prints its ledger name under Other spending', () => H.withBudget(lateMortgageWorld(), async p => {
       const s = await H.snap(p);
-      H.expectMatch(toConfirm(s), /Invented lender/, 'the debit is listed under To confirm');
-      H.expectExcludes(other(s), 'Invented lender', 'the debit is not in Other spending');
-      H.expectMatch(toConfirm(s), /Mortgage-labelled; the mortgage due Oct 22 is still To confirm/, 'the neutral line names the Oct 22 mortgage');
+      H.expectMatch(other(s), /Invented lender/, 'the debit is listed in Other spending');
+      H.expectExcludes(toConfirm(s), 'Invented lender', 'the debit is not counted in a second row');
     }));
     for (const c of cases) {
       await report('page: ' + c.name, () => H.withBudget(c.world(), async p => {

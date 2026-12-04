@@ -616,11 +616,10 @@
     const projected = view.evidenceState === 'projected';
     const terms = view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
-    const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
     const { mortgage, cardMinimums, other } = bills || {};
     const known = isStackFigure(view.incomeTotal) && isStackFigure(view.budgetHold)
       && isStackFigure(other) && isStackFigure(mortgage) && Array.isArray(cardMinimums)
-      && isStackFigure(view.balanceAfterDeductions) && isStackFigure(unexplained) && unexplained >= 0
+      && isStackFigure(view.balanceAfterDeductions)
       && !!terms && view.operatingPlanUnavailable !== true;
     const historical = (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose;
     const snapshot = historical ? periodRecordedSnapshotByPeriod.get(view) : undefined;
@@ -631,7 +630,7 @@
         : { reason: STACK_SURPLUS_UNAVAILABLE }), ...extra });
     const budgetToConfirm = view.budgetHoldStatus === 'to-confirm' && view.budgetHold == null
       && isStackFigure(view.incomeTotal) && isStackFigure(other) && isStackFigure(mortgage)
-      && Array.isArray(cardMinimums) && isStackFigure(unexplained) && unexplained >= 0
+      && Array.isArray(cardMinimums)
       && view.operatingPlanUnavailable !== true;
     if (!known) {
       return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
@@ -654,11 +653,10 @@
     }
     const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
-      amount: (cents - stackCents(unexplained)) / 100,
+      amount: cents / 100,
       terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
         mortgage, credit: creditCents / 100,
-        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
-        ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
+        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
       trust: view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };

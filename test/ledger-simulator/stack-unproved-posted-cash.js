@@ -25,8 +25,9 @@ async function proveStackUnprovedPostedCash() {
     assert.ok(view.qualified, label);
     assert.equal(view.amounts.bad, clean.amounts.bad - cents, label + ': Classic cash deduction');
     assert.equal(view.amounts.surplus, clean.amounts.surplus - cents, label + ': Stack cash deduction');
-    assert.deepEqual(view.heldRows.filter(row => row.id === debit.id).map(row => row.cents),
-      cents > 0 ? [cents] : [], label + ': the hold contains at most one debit');
+    assert.deepEqual(view.unassignedCashRows.filter(row => row.id === debit.id).map(row => row.cents),
+      cents > 0 ? [cents] : [], label + ': Other contains at most one posted debit');
+    assert.ok(!view.heldRows.some(row => row.id === debit.id), label + ': no second held deduction');
   }
 
   const baseline = (await replay(seed, day, [posted])).view;
@@ -39,11 +40,10 @@ async function proveStackUnprovedPostedCash() {
   mortgage.configure = w => w.categories.push({ id: categoryId, name: 'Mortgage', is_income: false, exclude_from_totals: false });
   const events = [posted, mortgage];
   const { raw, view } = await replay(seed, day, events);
-  const onlyThisHold = (publication, id) => publication.heldRows.filter(row => row.id === id)
-    .map(({ cents, reason }) => [cents, reason]);
+  const entriesFor = (rows, id) => rows.filter(row => row.id === id).map(({ cents, reason }) => [cents, reason]);
   const expected = initialDeficit - mortgage.entries[0].cents;
   assert.ok(view.qualified && !view.retained);
-  assert.deepEqual(onlyThisHold(view, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
+  assert.deepEqual(entriesFor(view.unassignedCashRows, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
   assert.equal(view.amounts.cash, baseline.amounts.cash - outflow.cents);
   assert.equal(view.amounts.bad, expected);
   assert.equal(view.amounts.surplus, expected, 'both deficit publications count the posted non-transfer debit once');
@@ -59,7 +59,7 @@ async function proveStackUnprovedPostedCash() {
   const authorized = (await replay(seed, day, [posted, authorization])).view;
   assert.ok(authorized.qualified);
   assert.equal(authorized.amounts.cash, baseline.amounts.cash, 'an authorization moves no posted cash');
-  assert.deepEqual(onlyThisHold(authorized, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
+  assert.deepEqual(entriesFor(authorized.heldRows, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
   assert.equal(authorized.amounts.bad, expected, 'Classic still reserves the pending debit');
   assert.equal(authorized.amounts.surplus, initialDeficit, 'the posted deduction excludes the authorization');
 
@@ -74,7 +74,7 @@ async function proveStackUnprovedPostedCash() {
   assert.ok(paid.qualified);
   const due = paid.bills.find(bill => bill.id === 'sim-line-minimum');
   assert.deepEqual([due.amount, due.remaining], [minimum, 0]);
-  assert.deepEqual(onlyThisHold(paid, line.transfers[0].debit), [[excess, 'heloc-payment-above-minimum']]);
+  assert.deepEqual(entriesFor(paid.unassignedCashRows, line.transfers[0].debit), [[excess, 'heloc-payment-above-minimum']]);
   assert.equal(paid.amounts.bad, initialDeficit - excess);
   assert.equal(paid.amounts.surplus, initialDeficit - excess, 'deduct the residual, never the full payment twice');
 }

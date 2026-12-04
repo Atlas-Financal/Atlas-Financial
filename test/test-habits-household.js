@@ -200,6 +200,8 @@ try {
   // Start from the observed Bills cash after each full debit. Add the $1,000
   // payroll and reserve $25 for Travel Visa and $150 for groceries. With the
   // $70 HELOC minimum fully met, none of it is still owed after the debit.
+  const otherDebitRows = view => (view.householdBudget.find(row => row.id === 'other-spending')?.recon || [])
+    .filter(row => row.reclassifiedCashDebit === true);
   for (const { debits, billsCash, paid, excess, heldRows, remainder, close } of [
     { debits: [300], billsCash: 200, paid: 300, excess: 230, heldRows: [230], remainder: 525, close: 1025 },
     { debits: [70, 100], billsCash: 330, paid: 170, excess: 100, heldRows: [100], remainder: 655, close: 1155 },
@@ -218,25 +220,25 @@ try {
     assert.equal(active.predictedEndingBalance, remainder, 'every dollar of the HELOC debit is deducted once');
     assert.equal(active.plannedPeriodClose, close);
     assert.equal(advice.payPeriodViews.find(view => view.timelineOffset === 1).opening, close);
-    assert.equal(active.predictedEndingBalanceTerms.heldOutflowSpending, excess);
-    assert.equal(active.plannedPeriodCloseTerms.heldOutflowSpending, excess);
-    assert.equal(active.heldOutflowsToConfirm.total, excess);
-    assert.deepEqual(active.heldOutflowsToConfirm.recon.map(row => row.amount), heldRows);
+    assert.equal(active.predictedEndingBalanceTerms.heldOutflowSpending, undefined);
+    assert.equal(active.plannedPeriodCloseTerms.heldOutflowSpending, undefined);
+    assert.equal(active.heldOutflowsToConfirm, undefined);
+    assert.deepEqual(otherDebitRows(active).map(row => row.amount), heldRows);
   }
 
   const unmatched = observeHeloc(43, null);
   assert.equal(unmatched.advice.currentPeriodAction.bills.find(row => row.id === 'heloc-minimum').remaining, 70);
-  assert.equal(unmatched.period.predictedEndingBalanceTerms.heldOutflowSpending, 43);
-  assert.deepEqual(unmatched.period.heldOutflowsToConfirm.recon.map(row => row.amount), [43]);
+  assert.equal(otherDebitRows(unmatched.period).reduce((sum, row) => sum + row.amount, 0), 43);
+  assert.deepEqual(otherDebitRows(unmatched.period).map(row => row.amount), [43]);
   const conflicting = observeHeloc(43, 'card payment: HELOC\ncard payment: Travel Visa');
-  assert.equal(conflicting.period.predictedEndingBalanceTerms.heldOutflowSpending, 43);
+  assert.equal(otherDebitRows(conflicting.period).reduce((sum, row) => sum + row.amount, 0), 43);
   const noMinimum = observeHeloc(70, 'card payment: HELOC', { minimum: false });
-  assert.equal(noMinimum.period.predictedEndingBalanceTerms.heldOutflowSpending, 70);
+  assert.equal(otherDebitRows(noMinimum.period).reduce((sum, row) => sum + row.amount, 0), 70);
   const ambiguousMinimum = observeHeloc(70, 'card payment: HELOC', { secondMinimum: true });
   assert.equal(ambiguousMinimum.period.bills.filter(row => row.stackBillDebtId === 'heloc').length, 2);
-  assert.equal(ambiguousMinimum.period.predictedEndingBalanceTerms.heldOutflowSpending, 70);
+  assert.equal(otherDebitRows(ambiguousMinimum.period).reduce((sum, row) => sum + row.amount, 0), 70);
   const inferred = observeHeloc(70, null, { receipt: true });
-  assert.equal(inferred.period.predictedEndingBalanceTerms.heldOutflowSpending, 70);
+  assert.equal(otherDebitRows(inferred.period).reduce((sum, row) => sum + row.amount, 0), 70);
 
   const paybackNote = 'card payment: HELOC';
   const first = observeHeloc(164, paybackNote);
@@ -264,10 +266,10 @@ try {
     assert.deepEqual([credit.paidBack.amount, credit.paidBack.trust], [paid, 'calculated']);
     const minimum = advice.currentPeriodAction.bills.find(row => row.id === 'heloc-minimum');
     assert.equal(minimum.minimumCoverage.covered, covered);
-    assert.equal(view.predictedEndingBalanceTerms.heldOutflowSpending ?? 0, held);
-    assert.equal(view.plannedPeriodCloseTerms.heldOutflowSpending ?? 0, held);
-    assert.equal(view.heldOutflowsToConfirm?.total ?? 0, held);
-    assert.deepEqual(view.heldOutflowsToConfirm?.recon.map(row => row.amount) ?? [], held ? [held] : []);
+    assert.equal(view.predictedEndingBalanceTerms.heldOutflowSpending ?? 0, 0);
+    assert.equal(view.plannedPeriodCloseTerms.heldOutflowSpending ?? 0, 0);
+    assert.equal(view.heldOutflowsToConfirm?.total ?? 0, 0);
+    assert.deepEqual(otherDebitRows(view).map(row => row.amount), held ? [held] : []);
     assert.equal(view.predictedEndingBalance, close - 500);
     assert.equal(view.plannedPeriodClose, close);
     assert.equal(advice.payPeriodViews.find(row => row.timelineOffset === 1).opening, nextOpening);
@@ -281,7 +283,7 @@ try {
   assert(groupedPayer.parentId && !groupedPayer.isGroup, 'observer retained the qualified payment child');
   for (const view of [first, repeated, refreshed, grouped]) assertHelocCash(view, sameDebit);
   const withoutProof = publish(laterInput);
-  assert.equal(withoutProof.period.predictedEndingBalanceTerms.heldOutflowSpending, 164);
+  assert.equal(otherDebitRows(withoutProof.period).reduce((sum, row) => sum + row.amount, 0), 164);
   assert.equal(withoutProof.advice.currentPeriodAction.bills.find(row => row.id === 'heloc-minimum').remaining, 70);
 
   const competing = observeHeloc(164, paybackNote, { bill: 'linked' });
@@ -399,7 +401,7 @@ try {
   assert.deepEqual(competingAboveRange.period.postedBillsAccountMovements.movements.map(row => row.amount).sort((a, b) => a - b),
     [-310, -300, -164]);
   assert.equal(competingAboveRange.period.liveCurrentBalance, 1500 - 164 - 300 - 310);
-  assert.equal(competingAboveRange.period.heldOutflowsToConfirm?.total, 164 - 70);
+  assert.deepEqual(otherDebitRows(competingAboveRange.period).map(row => row.amount), [164 - 70]);
 
   const carriedDistinct = refreshWithoutPayerNote(distinctHeloc);
   assertHelocCash(carriedDistinct, { bank: 243, movements: [-164, -93], paid: 257, covered: 70, held: 23, close: 1068 });
