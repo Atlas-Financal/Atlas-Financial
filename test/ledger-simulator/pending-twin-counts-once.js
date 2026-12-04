@@ -1,46 +1,14 @@
 'use strict';
-// OD-089 (Dale): the first evidence counts. A pending Lunch Money row counts as
-// paid with no badge; the real posting retires it silently, with no double
-// count. Lunch Money inserts a NEW posted row with a new id when a pending
-// card charge posts; the pending row may linger beside it or vanish later, and
-// nothing links the two rows (#2141). ASTRA's design (#1965 7400008840): bind
-// by explicit linkage or the existing uniquely qualified evidence, never by
-// amount alone, so two genuine same-value purchases stay two.
+// Incumbent Ledger controls for pending, posted and replacement evidence.
+// A Budget or tagged Savings purchase can appear in Spent without proving
+// posted settlement, available Savings backing or a paid bill. A categorized
+// pending row is not a bill match; an existing explicit tie is distinct, but
+// is not posted evidence. OD-089/094 changes to paid/allocated display belong
+// in the respective implementation tests, not in this baseline gate.
+// Figures and identifiers in this module are invented.
 //
-// This file proves one invented purchase counts exactly once on each surface
-// that reads it:
-//   (i)   the Budget row and its Spent;
-//   (ii)  the Bills paid state (the Stack's paid check, stackBillPaid);
-//   (iii) the Savings sheet's Spent and its item allocation.
-// Every expected value below is worked by hand from the invented inputs. No
-// expectation is copied from production output.
-//
-// The world (invented, all figures CAD):
-//   Pay 1400 on Fri Oct 9 (pay period Oct 9-22); as of Wed Oct 14.
-//   Budget: Groceries planned 300/payday; the purchase is 100.
-//   Bills: invented power bill, 90, due Oct 12, claimed by the Utilities
-//          category the ledger already sorted. A second invented net bill of
-//          the same 90 is used only by the two-genuine-payments case.
-//   Savings: invented trip item, 500 due Nov 20, tag 201. The pool observes
-//          1000, enough to fund the item, so a charge lowers the item's need
-//          and its Saved by the same amount (#1804).
-//
-// Known failures on current main, queued to the builders named:
-//   * case 1, Bills - a sorted pending payment is not the paid state yet
-//     (status pending, stackBillPaid false). Cleared by Neon's
-//     agent/bills-pending-paid.
-//   * case 3, Bills - a lingering pending twin keeps the occurrence at
-//     "pending" and stackBillPaid false. Cleared by agent/bills-pending-paid.
-//   * case 1, Savings - the pending charge is in Spent but withholds the item's
-//     allocation (saved/needed null). Cleared by #2150
-//     (agent/savings-pending-counts).
-// The known-failure ledger (known-failures.json) judges the simulator's fixed
-// seeded sample only; these hand-written cases are not witnesses in that
-// sample, so they are not registered there and the gate stays green. The
-// fixing pull request registers its own gate case, as the gate's README says.
-//
-// Run one case: node test/ledger-simulator/pending-twin-counts-once.js 3
-// Run all:     node test/ledger-simulator/pending-twin-counts-once.js
+// Run one: node test/ledger-simulator/pending-twin-counts-once.js 3
+// Run all: node test/ledger-simulator/pending-twin-counts-once.js
 
 const assert = require('node:assert/strict');
 const F = require('../../public/forecast');
@@ -56,7 +24,7 @@ const TRIP = 'commitment:trip';
 const POWER = {
   id: 'power', label: 'Invented power', payee: 'Invented power company',
   amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed',
-  rule: { lunchMoneyItemNames: ['Invented power'], lunchMoneyCategoryIds: [{ id: 104, name: 'Utilities' }] },
+  rule: { lunchMoneyItemNames: ['Invented power'], lunchMoneyRecurringIds: ['8101'], lunchMoneyCategoryIds: [{ id: 104, name: 'Utilities' }] },
 };
 const NET = {
   id: 'net', label: 'Invented net', payee: 'Invented net company',
@@ -142,6 +110,7 @@ function surfaceRecord(result) {
     billStatus: power.status,
     billPaidState: power.paidState,
     billPaid: power.stackBillPaid,
+    billEvidence: power.stackBillPaymentEvidence,
     billActual: power.actual,
     billRemaining: power.remaining,
     savingsSpent: result.sheet.get('Spent'),
@@ -164,28 +133,41 @@ function expectTwoPurchases(result, expected, label) {
   assert.deepEqual(record, expected, label);
 }
 
-// 1. Pending only. One pending row, no twin.
-//    Budget: 100 spent (one purchase). Bills: the 90 plan is paid (90, 0 left).
-//    Savings: spend 70 of the 500 need -> need 500 - 70 = 430, fully funded
-//    from the 1000 pool -> Saved 430.
+// 1. A category alone does not prove a pending debit paid the bill.
+// Budget and Savings may show the spending, but Savings backing is unproved.
 async function casePendingOnly() {
   const result = await read([
     budgetRow({ id: 1001, pending: true }),
-    billRow({ id: 1002, pending: true }),
+    billRow({ id: 1002, pending: true, payee: 'Invented unrelated utility' }),
     savingsRow({ id: 1003, pending: true }),
   ]);
   expectOnePurchase(result, {
     budgetSpent: 100,
-    billStatus: 'PAID',
+    billStatus: 'pending',
     billPaidState: 'paid',
-    billPaid: true,
-    billActual: 90,
-    billRemaining: 0,
+    billPaid: false,
+    billEvidence: 'pending',
+    billActual: null,
+    billRemaining: 90,
     savingsSpent: '$70',
-    savingsSaved: 430,
-    savingsNeeded: 430,
-  }, 'case 1 pending only');
-  return result;
+    savingsSaved: null,
+    savingsNeeded: null,
+  }, 'case 1 category-only pending debit does not settle the bill');
+}
+
+// A pending debit tied by existing recurring evidence is recognized as
+// pending for this occurrence, rather than struck as posted settlement.
+async function caseTiedPending() {
+  const result = await read([
+    billRow({ id: 1061, pending: true, notes: 'bill paid: Invented power',
+      raw: { recurring_id: 8101 } }),
+  ]);
+  const bill = result.bill('power');
+  assert.equal(bill.status, 'pending', 'the explicit tie reaches this occurrence');
+  assert.equal(bill.stackBillPaymentEvidence, 'pending-tied', 'pending entry has a tied evidence class');
+  assert.equal(bill.stackBillPaid, true, 'an explicitly tied pending debit can mark this bill paid');
+  assert.equal(bill.actual, null, 'there is no posted actual');
+  assert.equal(bill.remaining, 90, 'the upcoming deduction is not silently removed');
 }
 
 // 2. Posted only. One posted row, no pending.
@@ -201,6 +183,7 @@ async function casePostedOnly() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
+    billEvidence: 'posted-equal',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
@@ -222,7 +205,8 @@ async function caseLingeringTwin() {
     budgetSpent: 100,
     billStatus: 'PAID',
     billPaidState: 'paid',
-    billPaid: true,
+    billPaid: false,
+    billEvidence: 'pending',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
@@ -247,6 +231,7 @@ async function casePendingVanished() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
+    billEvidence: 'posted-equal',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
@@ -275,6 +260,7 @@ async function caseTwoGenuine() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
+    billEvidence: 'posted-equal',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$140',
@@ -306,6 +292,7 @@ async function caseRefund() {
     billStatus: 'PAID',
     billPaidState: 'paid',
     billPaid: true,
+    billEvidence: 'posted-equal',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$50',
@@ -322,6 +309,7 @@ const CASES = [
   ['4', 'pending vanished', casePendingVanished],
   ['5', 'two genuine purchases', caseTwoGenuine],
   ['6', 'refund after a posted purchase', caseRefund],
+  ['7', 'qualified pending is not posted settlement', caseTiedPending],
 ];
 
 async function provePendingTwinCountsOnce(only = null) {
