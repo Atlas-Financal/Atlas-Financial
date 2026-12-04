@@ -19,8 +19,13 @@
  *   Bills          stackSummary.bills.other
  *   Budget         budgetHold (the Household budget hold the surplus deducts)
  *   Mortgage       stackSummary.bills.mortgage
- *   Credit         stackSummary.credit.totals.paidBack / stackSummary.surplus.terms.credit.
- *                  Each dropdown row reads its payment, target, minimum and remainder from the selected period.
+ *   Credit         stackSummary.credit.totals.minimumsPaidCapped / stackSummary.credit.totals.minimumsDue:
+ *                  the sum of the dropdown's rows (D3c, owner, 2026-12-03). Each dropdown row reads its card's
+ *                  planned repayment (the period minimum) and the posted paying-side amount paid toward it,
+ *                  capped at that minimum (the line's minimumPaid), from the selected period. The Surplus's own
+ *                  Credit term (stackSummary.surplus.terms.credit) is unchanged; it is no longer this line's
+ *                  figure. A view with no published minimums total (a close saved before D3c) keeps its saved
+ *                  line: totals.paidBack over the Credit term.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
  *   Unassigned cash debits  stackSummary.surplus.terms.unexplainedPostedCash, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
@@ -159,14 +164,11 @@
       + `<span class="wf-amt wf-card-figures"><span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span></span></li>`).join('');
   }
 
-  const PAID_SOURCE = 'stackSummary.credit.totals.paidBack';
+  const PAID_SOURCE = 'stackSummary.credit.totals.minimumsPaidCapped';
+  const DUE_SOURCE = 'stackSummary.credit.totals.minimumsDue';
   const cardCell = (view, amount, source, trust, format = repaymentMoney) => isAmount(amount)
     ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(format(amount))}</span>`
     : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
-  // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
-  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
-    && target.reasons.includes('new-charges-unavailable');
-
   // Each figure can be known independently, read directly from the Credit stack's published values.
   function targetRows(ctx, view, breakdownRows, lines) {
     const rows = [...breakdownRows];
@@ -176,17 +178,20 @@
         rows.push({ debtId: line.id });
     }
     // Each row is the card's name and "paid / total" and nothing else (owner, Dale, 2026-12-02: no descriptors, no header
-    // label, no Minimum, no Left, no check, no date). A card with no published line has no paid or total to print: two dashes.
+    // label, no Minimum, no Left, no check, no date). Since D3c (owner, Dale, 2026-12-03) the row's two figures are the
+    // card's planned repayment (its published minimum for the period) and what has been paid toward it: Forecast's
+    // minimumPaid, the posted paying-side amount capped at that minimum, so a pending payment and an unpaired receipt
+    // leave the paid cell unpublished. A card with no minimum due has no planned repayment to print, and a card with no
+    // published line has neither figure: two dashes.
     return rows.map(row => {
       const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
       const line = lines[lineIndex];
       let figure;
       if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
-        const cell = field => cardCell(view,
-          field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
-          `${path}.${field}.amount`, `${path}.${field}.trust`, field === 'paidBack' ? money : repaymentMoney);
-        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
+        const planned = isAmount(line.minimum?.amount) && line.minimum.amount > 0 ? line.minimum.amount : null;
+        const paid = planned === null ? null : line.minimumPaid?.amount;
+        figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, money)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
       } else {
         figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
       }
@@ -195,11 +200,21 @@
     }).join('');
   }
 
-  // The published repayment sits beside the Credit deduction that the surplus subtracts.
+  // The tile line is the sum of the dropdown's rows (D3c): what has been paid toward the period's planned
+  // card repayments, capped per card, over the sum of those planned repayments — both published totals, so
+  // the line and its rows cannot disagree. A view that publishes no minimums total (a close saved before
+  // D3c, whose Credit totals carry paidBack only) keeps the line it was saved with: paid back over the
+  // Surplus's Credit term, a dash after the slash when that term is withheld.
   function creditFigure(view) {
-    const paid = readPath(view, PAID_SOURCE);
+    const due = readPath(view, DUE_SOURCE);
+    if (due && typeof due === 'object') {
+      const paidCell = cardCell(view, readPath(view, PAID_SOURCE)?.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
+      const dueCell = cardCell(view, due.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney);
+      return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${dueCell}</span>`;
+    }
+    const paid = readPath(view, 'stackSummary.credit.totals.paidBack');
     if (!paid || typeof paid !== 'object') return amountCell(view, 'credit');
-    const paidCell = cardCell(view, paid.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
+    const paidCell = cardCell(view, paid.amount, 'stackSummary.credit.totals.paidBack.amount', 'stackSummary.credit.totals.paidBack.trust', money);
     // A withheld deduction (the Surplus unavailable) is a dash after the slash, never a dangling slash.
     const deduction = isAmount(readPath(view, lineSource(view, 'credit'))) ? '' : DASH;
     return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${amountCell(view, 'credit')}${deduction}</span>`;

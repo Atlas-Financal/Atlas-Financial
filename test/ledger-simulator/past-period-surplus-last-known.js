@@ -151,7 +151,8 @@ async function provePastPeriodSurplusLastKnown() {
   assert.equal(covered.view.stackSummary.surplus.amount, null);
   assert.equal(covered.view.stackSummary.surplus.terms, null, 'an unsupported result has no formula');
   assert.equal(covered.view.stackSummary.surplus.deductions.credit, 0, 'an independent zero Credit deduction is still known');
-  assert.match(covered.waterfall, /data-source="stackSummary\.surplus\.deductions\.credit">\$0<\/span>/);
+  // Since D3c the printed line carries the planned-repayment totals (here both zero), not the deduction cell.
+  assert.match(covered.waterfall, /data-source="stackSummary\.credit\.totals\.minimumsDue\.amount">\$0<\/span>/);
   const withSnapshot = await archiveResponses(fundingHistorical('full', 'paid'),
     [baseline('2026-07-31T18:00:00Z', 321, 'estimated', 'original', '2026-07-31', '2026-08-13')]);
   const dated = await read(withSnapshot.loaded, '2026-07-31');

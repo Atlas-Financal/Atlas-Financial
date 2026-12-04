@@ -86,7 +86,7 @@
     return { id: line.id, label: line.label, status: null, statusReasons: [cardHoldReason],
       cardActivityHold: true, transactions: [],
       ...Object.fromEntries(['paid', 'spent', 'net', 'balance', 'minimum', 'target', 'deduction', 'paidToward',
-        'paidBack', 'stillToPayBack', 'toGo'].map(key => [key, cardHoldAmount()])),
+        'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid'].map(key => [key, cardHoldAmount()])),
       targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck() };
   }
   function scopedCreditTotals(totals) {

@@ -390,8 +390,12 @@ function waterfall(view, html) {
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
   if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
+  // Since D3c the Credit line prints the planned-repayment totals, not the deduction, so the Credit term is
+  // no longer a printed cell: it still enters the arithmetic from its published value (asserted finite here),
+  // and the printed check covers the remaining terms and the Surplus itself.
   const printed = terms.map(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
+    if (key === 'stackSummary.surplus.terms.credit') return cents(raw);
     const value = cell(html, key);
     assert.equal(cents(value), cents(raw), key);
     return cents(value);
@@ -444,7 +448,7 @@ function surfaces(r, ids = ['travelvisa']) {
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
   const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
   assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
-  // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
+  // Since D3c the Credit line is the capped paid total over the minimums due; the breakdown total still sums the dropdown rows.
   // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
   const openIds = new Set(open.map((l) => l.id));
   for (const row of breakdown.rows) if (!openIds.has(row.debtId) && r.s.credit.lines.some((l) => l.id === row.debtId)) assert.equal(row.amount, null, 'a dash-only dropdown row is unpublished');
@@ -452,8 +456,8 @@ function surfaces(r, ids = ['travelvisa']) {
   const rowsSum = counted.some((row) => row.amount === null) ? null
     : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
-  assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'),
-    r.s.credit.totals.paidBack.amount === null ? null : Math.round(r.s.credit.totals.paidBack.amount));
+  assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'),
+    r.s.credit.totals.minimumsPaidCapped.amount === null ? null : Math.round(r.s.credit.totals.minimumsPaidCapped.amount));
   assert.ok(ids.length);
   for (const id of ids) {
     const line = r.s.credit.lines.find((l) => l.id === id);
@@ -783,15 +787,16 @@ async function compact(p) {
     cardTile(page.blockHtml('credit'), line);
     const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
     const drop = capture(html, /(<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>)/, 'historical dropdown');
-    // Finding 9, fixed by BUILD 7: the completed period's dropdown prints the published remainder (25 − 20 = 5), and its
-    // Credit line reads the 20 paid back over the historical cash deduction, the 25 minimum.
+    // Finding 9, fixed by BUILD 7: the completed period's dropdown prints no remainder, and since D3c its
+    // Credit line reads the 20 paid toward the planned repayments over the 25 minimums due (the historical
+    // cash deduction, the 25 minimum, stays published in the Surplus deductions, asserted below).
     const index = historical.stackSummary.creditBreakdown.rows.findIndex((row) => row.debtId === 'travelvisa');
     assert.equal(historical.stackSummary.creditBreakdown.basis, 'minimums', name + ': completed period keeps the minimums basis');
     assert.equal(historical.stackSummary.creditBreakdown.rows[index].amount, 5, name + ': Forecast still publishes the completed period remainder (25 − 20 = 5)');
     assert.ok(!/creditBreakdown.rows|Left/.test(drop), name + ': the completed dropdown prints no remainder (owner, Dale, 2026-12-02)');
     assert.ok(!/stackSummary\.bills\.cardMinimums/.test(drop), name + ': completed dropdown no longer falls back to the minimum');
-    assert.equal(cell(html, 'stackSummary.credit.totals.paidBack.amount'), 20, name + ': completed Credit line paid back');
-    assert.equal(cell(html, 'stackSummary.surplus.deductions.credit'), 25, name + ': completed Credit line keeps the minimum deduction');
+    assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'), 20, name + ': completed Credit line paid toward the planned repayments');
+    assert.equal(cell(html, 'stackSummary.credit.totals.minimumsDue.amount'), 25, name + ': completed Credit line planned repayments total');
     assert.equal(historical.stackSummary.surplus.terms, null, name + ': the unsupported completed Surplus has no formula');
     assert.equal(historical.stackSummary.surplus.deductions.credit, 25, name + ': Forecast preserves the independent Credit deduction');
   }

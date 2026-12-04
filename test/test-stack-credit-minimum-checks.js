@@ -39,7 +39,10 @@ function load(waterfallSource = read('public/stack-waterfall.js')) {
 }
 const fig = (amount, trust = 'calculated') => ({ amount, trust, reasons: [] });
 const covered = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
+// Since D3c the row prints the line's minimumPaid over its minimum: the stub derives minimumPaid the way
+// Forecast publishes it — withheld when coverage is unknown, otherwise the paid amount capped at the minimum.
 const line = (id, cov, minimumAmount = 10, paidAmount = 1) => ({ id, label: 'Forecast ' + id, paid: fig(paidAmount), spent: fig(1), net: fig(0), minimum: fig(minimumAmount), toGo: fig(0),
+  minimumPaid: cov.value === 'unknown' || paidAmount == null ? fig(null, 'unavailable') : fig(Math.min(paidAmount, minimumAmount)),
   paidBack: fig(paidAmount), target: fig(minimumAmount), stillToPayBack: fig(0),
   state: 'x', status: 'paid-back', minimumCovered: cov, balance: fig(null), transactions: [] });
 
@@ -85,8 +88,8 @@ console.log('2. No check mark and no descriptor, whatever coverage Forecast publ
     ok(!CHECK.test(rows[id]) && !DESCRIPTOR.test(printedOf(rows[id])), `${id}: the row prints no check and no descriptor`, printedOf(rows[id]));
   }
   ok(!CHECK.test(html) && !DESCRIPTOR.test(printedOf(html.split('wf-credit')[1] || '').replace(/Credit/, '')), 'no check and no descriptor anywhere in the dropdown');
-    ok(printedOf(rows.cardA).endsWith(' $1 / $25') && printedOf(rows.cardB).endsWith(' $1 / $30') && printedOf(rows.heloc).endsWith(' $1 / $210'),
-    'each row keeps its published paid back and target and nothing else', JSON.stringify([rows.cardA, rows.cardB, rows.heloc].map(printedOf)));
+    ok(printedOf(rows.cardA).endsWith(' $1 / $25') && printedOf(rows.cardB).endsWith(' $1 / $30') && printedOf(rows.heloc).endsWith(' — / $210'),
+    'each row keeps its published paid toward the minimum and its planned minimum and nothing else (the HELOC\'s coverage is unknown, so its paid cell is a dash)', JSON.stringify([rows.cardA, rows.cardB, rows.heloc].map(printedOf)));
   ok(!/wf-due|wf-caption|paid-caption/.test(html), 'no date, caption or header label');
 }
 
@@ -107,7 +110,7 @@ console.log('3. Covered, projected and future periods print the same rows');
   }
 }
 
-// These are published amounts. The row prints the published paid back over the published target and no minimum or left.
+// These are published amounts. The row prints the published minimumPaid over the published minimum and no descriptor or left.
 {
   for (const [minimum, paid, left, coveredState, expected] of [
     [0.37, 0, 0.37, false, '$0 / $0.37'],
@@ -127,19 +130,19 @@ console.log('3. Covered, projected and future periods print the same rows');
     assert.ok(!DESCRIPTOR.test(printed) && !CHECK.test(row), 'no descriptor or check on ' + printed);
   }
   checks++;
-  console.log('  PASS  five published paid back / target pairs print as "paid / total" and nothing else');
+  console.log('  PASS  five published minimumPaid / minimum pairs print as "paid / total" and nothing else');
 }
 
 console.log('4. Mutants are caught');
 {
   const src = read('public/stack-waterfall.js');
   // A restored "Minimum" label, a restored "Left" label and a restored caption each print a descriptor the checks above reject.
-  const left = src.replace("figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
-    "figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small>Left ${cell('stillToPayBack')}</small>`;");
+  const left = src.replace("repaymentMoney)}</span>`;",
+    "repaymentMoney)}</span><small>Left</small>`;");
   assert.notEqual(left, src, 'the Left mutant applies');
   ok(DESCRIPTOR.test(printedOf(render(view(), { source: left }).rows.cardA)), 'a restored "Left" label is caught');
-  const minimum = src.replace("figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
-    "figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small>Minimum ${cell('minimum')}</small>`;");
+  const minimum = src.replace("repaymentMoney)}</span>`;",
+    "repaymentMoney)}</span><small>Minimum</small>`;");
   assert.notEqual(minimum, src, 'the Minimum mutant applies');
   ok(DESCRIPTOR.test(printedOf(render(view(), { source: minimum }).rows.cardA)), 'a restored "Minimum" label is caught');
   const checkBack = src.replace("<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;", "<span class=\"wf-amt wf-card-figures\">${figure}<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span></li>`;");
