@@ -7,7 +7,7 @@
 // ---- a dependency-free scanner: masks comments, strings, template text and
 // regex literals so brace matching and identifier scans see code only. It
 // throws on anything it cannot classify, so an unsupported file fails closed.
-function mask(src, literal = null) {
+function mask(src, literal = null, comment = null) {
   const out = src.split('');
   const n = src.length;
   const templates = [];
@@ -19,10 +19,11 @@ function mask(src, literal = null) {
     || /^(return|typeof|case|do|else|in|of|new|delete|void|throw|instanceof|yield|await)$/.test(prev);
   while (i < n) {
     const c = src[i], d = src[i + 1];
-    if (c === '/' && d === '/') { const e = src.indexOf('\n', i); const end = e < 0 ? n : e; blank(i, end, false); i = end; continue; }
+    if (c === '/' && d === '/') { const e = src.indexOf('\n', i); const end = e < 0 ? n : e; if (comment) comment(i, end); blank(i, end, false); i = end; continue; }
     if (c === '/' && d === '*') {
       const e = src.indexOf('*/', i + 2);
       if (e < 0) throw new Error('scanner: unterminated comment at ' + i);
+      if (comment) comment(i, e + 2);
       blank(i, e + 2, false); i = e + 2; continue;
     }
     if (c === '"' || c === "'") {

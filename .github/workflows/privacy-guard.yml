@@ -86,6 +86,10 @@ jobs:
         id: scan
         if: always()
         env:
+          # Configure the private list before this guard lands. It is only
+          # available to the trusted scanner, which never executes incoming code.
+          ATLAS_REQUIRE_PRIVATE_COMMENT_NAMES: "1"
+          ATLAS_PRIVATE_COMMENT_NAMES_JSON: ${{ secrets.ATLAS_PRIVATE_COMMENT_NAMES_JSON }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT_NUMBER: ${{ github.event.pull_request.number }}

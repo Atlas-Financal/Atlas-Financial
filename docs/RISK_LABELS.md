@@ -129,6 +129,24 @@ that context to required checks on `main` is an owner repository-setting
 action. The control is permanent while GitHub write paths exist that skip
 local hooks.
 
+**Private source-comment check** (OD-086). The same engine also fails a write
+whose recognised source comments (code comments and test headers in `.js`,
+`.html`, `.css`, `.yml`, `.sh`, `.py`, `.ps1` files) contain a whole personal
+name from a fixed list, or the explicit private-remark marker. Demonstrated
+failure: two pull requests were bounced for a household name in a comment.
+Predicate: a comment span, found by the dependency-free scanner, matches a
+whole-name pattern or the marker; no prose is interpreted. Reports give the
+file, line and commit only and never quote the comment. The name list is never
+committed. It is the repository Actions secret
+`ATLAS_PRIVATE_COMMENT_NAMES_JSON`, a JSON array of names set by a repository
+admin, and only the trusted default-branch step receives it. The hook and
+local runs check the marker alone. In CI the step sets
+`ATLAS_REQUIRE_PRIVATE_COMMENT_NAMES=1`, so a missing or invalid list fails
+closed: the first `Incumbent privacy guard` run after merge is green only if
+the secret is present and valid, which is the activation check. Retire this
+control when an incumbent check covers both leak shapes in every incoming
+commit without echoing the text.
+
 ### Owner-reserved gates
 
 No workflow can authorize raw-data handling, credentials, security

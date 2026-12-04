@@ -647,5 +647,46 @@ console.log('\n=== merge queue: the required job re-scans the exact queue commit
   fs.rmSync(incoming, { recursive: true, force: true });
 }
 
+console.log('=== fixed private source-comment policy ===');
+{
+  // Invented only. The list lives outside the repository and reports never
+  // echo it. Retire this control only when an incumbent check covers each
+  // incoming commit, both leak forms and the same no-excerpt guarantee.
+  const invented = 'Velmora Qintwick';
+  const marker = ['[private', 'quote]'].join('-');
+  const dir = initRepo();
+  write(dir, 'test/sample.js', 'module.exports = true;\n');
+  commit(dir, 'base');
+  const run = (body, raw = JSON.stringify([invented]), required = '0') => {
+    write(dir, 'test/sample.js', body);
+    git(dir, ['add', 'test/sample.js']);
+    return spawnSync(process.execPath, [GUARD, '--staged', '--root', dir], {
+      encoding: 'utf8',
+      env: { ...process.env, ATLAS_PRIVATE_COMMENT_NAMES_JSON: raw, ATLAS_REQUIRE_PRIVATE_COMMENT_NAMES: required },
+    });
+  };
+  const name = run(`/** ${invented.toLowerCase()} mentioned this case */\nmodule.exports = true;\n`);
+  ok(name.status === 1 && /source comment/.test(name.stderr), 'rejects the invented name in a test header');
+  ok(!name.stderr.toLowerCase().includes(invented.toLowerCase()), 'does not echo the blocked comment');
+  ok(run(`module.exports = true; // ${invented}\n`).status === 1, 'rejects the invented name in an inline comment');
+  ok(run(`// ${marker} invented text\n`, '').status === 1, 'rejects the private remark marker without a name list');
+  ok(run(`module.exports = "// ${invented}";\n`).status === 0, 'a comment-like string is not a comment');
+  ok(run(`// ${invented}s\n`).status === 0, 'requires a complete name, not a substring');
+  ok(run('// ordinary note\n', '{bad config').status === 1, 'an invalid configured policy fails closed');
+  ok(run('// ordinary note\n', '', '1').status === 1, 'the trusted check fails closed if its required list is absent');
+  const base = git(dir, ['rev-parse', 'HEAD']).trim();
+  write(dir, 'test/sample.js', `// ${invented}\n`);
+  commit(dir, 'private source-comment fixture');
+  write(dir, 'test/sample.js', 'module.exports = true;\n');
+  commit(dir, 'remove private source-comment fixture');
+  const history = spawnSync(process.execPath, [GUARD, '--root', dir, '--changed-from', base], {
+    encoding: 'utf8',
+    env: { ...process.env, ATLAS_PRIVATE_COMMENT_NAMES_JSON: JSON.stringify([invented]) },
+  });
+  ok(history.status === 1 && /source comment/.test(history.stderr),
+    'a clean tip cannot hide the invented comment in contribution history');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);

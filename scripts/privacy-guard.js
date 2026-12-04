@@ -280,9 +280,55 @@ function contentHits(body, patterns, index = DEFAULT_FINGERPRINT_INDEX) {
   return hits;
 }
 
+// The name list is injected only into the trusted guard step. Never encode
+// actual names (including reversible fingerprints) in this source or in logs.
+function sourceCommentPolicy(raw = '') {
+  if (!raw) return null;
+  let list;
+  try { list = JSON.parse(raw); } catch { throw new Error('invalid source-comment policy'); }
+  if (!Array.isArray(list) || !list.length || list.length > 128 ||
+    list.some(name => typeof name !== 'string' || name.length > 128 || !/^[\p{L}\p{M}][\p{L}\p{M} '\u2019-]*$/u.test(name.trim()))) {
+    throw new Error('invalid source-comment policy');
+  }
+  const escaped = list.map(name => name.normalize('NFC').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp('(?:^|[^\\p{L}\\p{M}\\p{N}_])(?:' + escaped.join('|') + ')(?=$|[^\\p{L}\\p{M}\\p{N}_])', 'iu');
+}
+
+const PRIVATE_REMARK = /\[private-quote\]/i;
+function sourceCommentHits(file, body, names) {
+  if (!PRIVATE_REMARK.test(body) && !names?.test(body.normalize('NFC'))) return [];
+  const hits = [];
+  const add = (part, start) => {
+    if (hits.length >= 5) return;
+    const rows = part.split(/\r?\n/);
+    let first;
+    for (let i = 0; i < rows.length && hits.length < 5; i++) {
+      const line = rows[i].normalize('NFC');
+      if (PRIVATE_REMARK.test(line) || names?.test(line)) {
+        first ??= body.slice(0, start).split('\n').length;
+        hits.push(first + i);
+      }
+    }
+  };
+  if (/\.[cm]?js$/i.test(file)) {
+    try { require('./js-scan').mask(body, null, (start, end) => add(body.slice(start, end), start)); }
+    catch {
+      // If a candidate token exists but this syntax cannot be classified,
+      // withhold clearance rather than missing an inline comment.
+      add(body, 0);
+    }
+  } else {
+    const comments = /\.html?$/i.test(file) ? /<!--[\s\S]*?-->/g
+      : /\.css$/i.test(file) ? /\/\*[\s\S]*?\*\//g
+      : /\.(?:ya?ml|sh|py|ps1)$/i.test(file) ? /^[\t ]*#[^\n]*/gm : null;
+    if (comments) for (const match of body.matchAll(comments)) add(match[0], match.index);
+  }
+  return [...new Set(hits)].slice(0, 5);
+}
+
 // `files` holds plain path strings, or entries { file, mode, commit } from
 // the git listings. readFile receives the entry and returns its content.
-function scanFiles({ files, patterns, readFile, fingerprints }) {
+function scanFiles({ files, patterns, readFile, fingerprints, sourceNames = null }) {
   const index = fingerprints ? fingerprintIndex(fingerprints) : DEFAULT_FINGERPRINT_INDEX;
   const findings = [];
   for (const item of files) {
@@ -302,8 +348,13 @@ function scanFiles({ files, patterns, readFile, fingerprints }) {
     if (entry.mode === SYMLINK_MODE && symlinkBlocked(file, body)) {
       findings.push({ file, kind: 'symlink', target: String(body).slice(0, EXCERPT_LEN), ...where });
     }
+    const sourceLines = new Set(sourceCommentHits(file, String(body), sourceNames));
+    for (const line of sourceLines) {
+      findings.push({ file, kind: 'private-source-comment', line, ...where });
+    }
     for (const hit of contentHits(body, patterns, index)) {
-      findings.push({ file, kind: 'content', line: hit.line, excerpt: hit.excerpt, ...where });
+      findings.push({ file, kind: 'content', line: hit.line,
+        excerpt: sourceLines.has(hit.line) ? '[private source comment withheld]' : hit.excerpt, ...where });
     }
   }
   return findings;
@@ -313,6 +364,11 @@ function report(findings, stream = process.stderr) {
   const at = (f) => (f.commit ? ` (commit ${f.commit.slice(0, 12)})` : '');
   const paths = findings.filter((f) => f.kind === 'path');
   const content = findings.filter((f) => f.kind === 'content');
+  const sourceComments = findings.filter((f) => f.kind === 'private-source-comment');
+  if (sourceComments.length) {
+    stream.write('\nBLOCKED: personal name or private-remark marker in a source comment.\n');
+    for (const f of sourceComments) stream.write(`  ${f.file}:${f.line}${at(f)}\n`);
+  }
   const unreadable = findings.filter((f) => f.kind === 'unreadable');
   const links = findings.filter((f) => f.kind === 'symlink');
   if (unreadable.length) {
@@ -354,7 +410,11 @@ function main(argv) {
     if (!blobs.has(entry.oid)) blobs.set(entry.oid, readBlob(root, entry.oid));
     return blobs.get(entry.oid);
   };
-  const findings = scanFiles({ files, patterns, readFile });
+  const sourceNames = sourceCommentPolicy(process.env.ATLAS_PRIVATE_COMMENT_NAMES_JSON);
+  if (process.env.ATLAS_REQUIRE_PRIVATE_COMMENT_NAMES === '1' && !sourceNames) {
+    throw new Error('missing required source-comment policy');
+  }
+  const findings = scanFiles({ files, patterns, readFile, sourceNames });
   report(findings);
   return findings.length === 0 ? 0 : 1;
 }
