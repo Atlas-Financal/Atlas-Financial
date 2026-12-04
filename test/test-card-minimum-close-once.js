@@ -1,7 +1,8 @@
 'use strict';
-// #1829, desk ruling (E) (#1573): the planned period close takes a card minimum once, beside the purchases it repays,
-// exactly as Balance After Deductions does. The hand-ledger proof is the simulator case (invented card-coverage world,
-// every figure worked by hand); this suite runs it under npm test and pins the close's named term and its trust.
+// Superseded by D12 / OD-088. #1829 followed desk ruling (E): a purchase already in the Budget satisfied the card
+// minimum, so the close dropped that minimum. OD-088 keeps an unpaid minimum in the close until a posted payment
+// lands. The purchase does not cancel it. This suite now expects that rule. The hand-ledger proof is the simulator
+// case (invented card-coverage world, every figure worked by hand).
 // Invented data only. `node test/test-card-minimum-close-once.js`
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,7 +15,7 @@ let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 
 proveCardMinimumCloseOnce();
-ok(true, 'hand ledger: 1,325.00 control, 1,350.00 beside an 80.00 purchase, 1,335.00 beside 10.00, 1,200.00 beside 300.00');
+ok(true, 'hand ledger: 1,325.00 with no purchase, with 80.00, and with 10.00; 1,175.00 beside 300.00');
 
 const IDENTITY_FILE = path.resolve(__dirname, '../docs/connectivity/transaction-identity.json');
 const IDENTITY = { rules: [], billPaymentPayees: [] };
@@ -44,12 +45,14 @@ function active(rows, synced = true) {
 {
   const [v] = active([['card', 80, null, 'purchase']]);
   const terms = v.plannedPeriodCloseTerms;
-  ok(terms.cardRepaymentAdjustment === -25 && terms.cardRepaymentAdjustment === v.predictedEndingBalanceTerms.cardRepaymentAdjustment,
-    'the close names the same card term Balance After Deductions takes: −25.00', JSON.stringify(terms));
-  ok(terms.identity.endsWith('-and-card-repayment-adjustment'), 'the close identity names the card term', terms.identity);
-  const sum = terms.opening + terms.incomeAdded - terms.periodBillLoad - terms.budgetHold - terms.annualSavingsNeed
-    - terms.cardRepaymentAdjustment;
+  ok(!Object.hasOwn(terms, 'cardRepaymentAdjustment')
+    && !Object.hasOwn(v.predictedEndingBalanceTerms, 'cardRepaymentAdjustment'),
+    'an unpaid minimum beside a budgeted purchase is not cancelled by a credit adjustment', JSON.stringify(terms));
+  ok(terms.identity === 'opening-plus-income-minus-bills-budget-and-annual-savings',
+    'the close identity keeps the minimum inside the bill load', terms.identity);
+  const sum = terms.opening + terms.incomeAdded - terms.periodBillLoad - terms.budgetHold - terms.annualSavingsNeed;
   ok(Math.round(sum * 100) === Math.round(v.plannedPeriodClose * 100), 'the close terms sum to the close', String(sum));
+  ok(v.plannedPeriodClose === 1325, 'the close is 500 + 1,000 − 25 − 150 = 1,325.00', String(v.plannedPeriodClose));
 }
 {
   const [v] = active([]);

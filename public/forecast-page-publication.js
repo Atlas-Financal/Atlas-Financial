@@ -543,6 +543,8 @@
   // "Surplus after deductions": Income − Bills (other) − Budget (the Household
   // budget hold) − Mortgage − Credit (the card minimums), less savings-item
   // spending and qualifying unexplained posted cash debits (OD-072, #1758).
+  // The posted cash debits are counted in the Budget term (terms.household is
+  // the hold plus that residual), not as a term of their own (OD-095).
   // The remaining held outflows and manual card payments beyond the
   // minimum stay exclusive to Balance After Deductions. Withheld whenever
   // any term it sums is withheld, or Balance After Deductions (whose published
@@ -678,8 +680,23 @@
       && isStackFigure(view.incomeTotal) && isStackFigure(other) && isStackFigure(mortgage)
       && Array.isArray(cardMinimums) && isStackFigure(unexplained) && unexplained >= 0
       && view.operatingPlanUnavailable !== true;
+    // OD-095: the folded Budget figure — the hold plus the held posted-cash residual.
+    // It is computable whenever the hold is a figure and the held computation itself
+    // completed: the held publication is absent (nothing is held, so the residual is
+    // zero) or its total is a figure (absent unexplainedPostedCash then means a zero
+    // residual). When the held total is unknown the residual is unknown too, and no
+    // folded figure exists — an unknown residual never becomes 0 inside one. A surplus
+    // withheld for an unrelated gap still carries the folded figure as budgetReserve,
+    // so the two Budget readings (the waterfall line and the Budget card's reserve
+    // row) print it instead of losing the residual; a captured close is excepted — it
+    // keeps reading its captured hold, as recorded figures do.
+    const foldedHousehold = isStackFigure(view.budgetHold) && !view.capturedClose
+      && (view.heldOutflowsToConfirm == null || isStackFigure(view.heldOutflowsToConfirm.total))
+      && isStackFigure(unexplained) && unexplained >= 0
+      ? (stackCents(view.budgetHold) + stackCents(unexplained)) / 100 : null;
     if (!known) {
       return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
+        ...(foldedHousehold !== null ? { budgetReserve: foldedHousehold } : {}),
         ...(budgetToConfirm ? { status: 'to-confirm' } : {}),
         reason: STACK_SURPLUS_UNAVAILABLE };
     }
@@ -700,10 +717,13 @@
     const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
       amount: (cents - stackCents(unexplained)) / 100,
-      terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
+      // OD-095: the held posted-cash residual is counted in the household term, not
+      // published as its own term — the waterfall's Budget line carries it, and the
+      // amount above subtracts the same cents either way, so the surplus never moves.
+      terms: { income: roundCent(view.incomeTotal), bills: other,
+        household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: creditCents / 100,
-        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
-        ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
+        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
       trust: view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };

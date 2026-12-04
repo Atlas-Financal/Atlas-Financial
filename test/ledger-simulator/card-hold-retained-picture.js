@@ -43,6 +43,8 @@ async function checkRefreshAndReplay(multi = false) {
   const available = advice => advice.payPeriodViews.find(row => row.role === 'active').fromTodayFunding.availableNow;
   const fixture = (rows, balance, edit, asOf = '2026-09-20', extraCards = false) => world(rows, { asOf, twoCards: extraCards, edit(input) {
     if (extraCards) {
+      input.data.plan.budget.categories.push({ id: 'restaurants', label: 'Restaurants', class: 'discretionary',
+        plannedPayday: 75, plannedWeekly: 35, confidence: 'confirmed', from: ['Restaurants'] });
       input.data.debts.push({ ...input.data.debts[0], id: 'triangle', label: 'Independent invented card',
         balance: 220, rate: 0, limit: 1000 });
       input.accountMap.mappings.push({ providerAccountId: '3007',
@@ -142,10 +144,25 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(independent.cardActivityHold, undefined);
       assert.equal(independent.spent.amount, 8);
       assert.equal(credit(current).totals.target.amount, null);
-      const page = await loadStackPage({ data: scoped, periods: { monthly: [] } });
+      const periods = { monthly: [] };
+      const page = await loadStackPage({ data: scoped, periods });
       assert.equal(page.status(), 'rendered');
       // Owner ruling (2026-12-02): the Credit rows stay bare, name and paid / total. A held card shows its last
       // reliable figure or a dash; the note and the date live only in the refresh-status line below.
+      // The figures check also runs Forecast itself before combining its
+      // count with the rendered-page capture. Compare the actual captured
+      // period fields, not just the option names or the shell's own values.
+      const Snapshot = require('../../scripts/figures-snapshot');
+      const rendered = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+      const prefix = 'period.' + rendered.start + '.';
+      const observed = Snapshot.buildFiguresSnapshot(scoped, periods);
+      assert.equal(observed[prefix + 'budgetHold'], rendered.budgetHold, 'the collector observes the scoped reserve');
+      assert.equal(observed[prefix + 'balanceAfterDeductions'], rendered.balanceAfterDeductions);
+      assert.ok(Number.isFinite(Snapshot.buildFiguresSnapshot(clear, periods)[prefix + 'budgetHold']),
+        'ordinary qualified refresh still publishes its independently verified budget reserve');
+      assert.equal(Object.hasOwn(Snapshot.pageOptions(clear, periods).cardLiveOverlay, 'scopedCardRefresh'), false);
+      const unapplied = { ...scoped, liveOverlay: { ...scoped.liveOverlay, applied: false } };
+      assert.equal(Snapshot.pageOptions(unapplied, periods).cardLiveOverlay, null, 'an unapplied overlay cannot admit scope');
       assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small/);
       const shell = page.document.getElementById('stack-root');
       assert.match(shell.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
@@ -168,6 +185,127 @@ async function checkRefreshAndReplay(multi = false) {
         assert.equal(line.target.amount, null);
         assert.equal(line.cardActivityAsOf, undefined);
       }
+      // A native authorization is claimed by two independently identified posted records
+      // on a single card. Keep every row unresolved; this is a display proof, not a match.
+      const nativeGroup = (account, key, value) => [
+        [account, value, null, 'purchase', { ...pending, plaid_metadata: { transaction_id: 'invented-' + key + '-authorization' } }],
+        ...[1, 2].map(i => [account, value + i, null, 'purchase', { plaid_metadata: {
+          transaction_id: 'invented-' + key + '-posted-' + i, pending_transaction_id: 'invented-' + key + '-authorization',
+        } }]),
+      ];
+      const nativeCandidate = (mutate, balance = 623) => fixture([
+        ...nativeGroup('card', 'one', 40), ...nativeGroup('card2', 'two', 21),
+      ], balance, input => {
+        for (const i of [3, 4]) input.payload.accounts[i].balance_last_update = '2026-09-17T17:00:00Z';
+        input.payload.transactions.push({ id: 7770003, account_id: 3002, date: input.asOf, amount: 12,
+          payee: 'Invented diner', category_name: 'Restaurants', currency: 'cad', is_pending: false, status: 'reviewed' });
+        mutate?.(input);
+      }, '2026-09-20', true);
+      const source = nativeCandidate();
+      const observedNative = Live.fromObservation(source).data;
+      const verifiedNative = reports(observedNative).cardPurchaseCoverage;
+      assert.equal(verifiedNative.status, 'unavailable', 'native disagreement does not resolve a purchase');
+      assert.equal(verifiedNative.issues.filter(i => i.code === 'coverage-replacement-ambiguous').length, 2);
+      assert.equal(verifiedNative.issues.filter(i => i.code === 'coverage-identity-ambiguous').length, 4);
+      assert.equal(verifiedNative.refreshHoldCards?.length, 2, 'native closed ambiguity is independently attributable on both cards');
+      const malformed = structuredClone(observedNative);
+      const groupMember = malformed.liveOverlay.currentPeriodActuals.transactions.find(row => row.nativeCardReplacementCount === 3);
+      delete groupMember.nativeCardReplacementCount;
+      assert.equal(reports(malformed).cardPurchaseCoverage.refreshHoldCards, undefined,
+        'no native scope when even one candidate lacks the same-pass proof');
+      const served = await fetch(source);
+      assert.equal(served.liveOverlay.scopedCardRefresh, true);
+      assert.equal(served.liveOverlay.fetchedAt, now);
+      assert.equal(billsRow(served).value, 623);
+      const nativeView = report(served), nativeCredit = credit(nativeView);
+      assert.equal(nativeView.budgetHold, null);
+      assert.equal(nativeView.householdBudget.find(row => row.id === 'groceries').spent, null);
+      assert.equal(nativeView.householdBudget.find(row => row.id === 'restaurants').spent, 12,
+        'independently verified budget category still advances');
+      assert.equal(nativeView.stackSummary.surplus.amount, null);
+      assert.equal(nativeView.balanceAfterDeductions, null);
+      for (const line of relevant(nativeCredit.lines)) {
+        assert.equal(line.cardActivityHold, true);
+        assert.equal(line.cardActivityAsOf, '2026-09-19');
+        assert.equal(line.target.amount, earlier.lines.find(prior => prior.id === line.id).target.amount);
+      }
+      assert.equal(nativeCredit.lines.find(line => line.id === 'triangle').spent.amount, 8);
+      assert.equal(nativeCredit.lines.find(line => line.id === 'triangle').cardActivityHold, undefined);
+      assert.ok(!JSON.stringify(served.liveOverlay.currentPeriodActuals).includes('invented-one-authorization'),
+        'native predecessor identities never leave the provider reader');
+      const nativePage = await loadStackPage({ data: served, periods: { monthly: [] } });
+      assert.equal(nativePage.status(), 'rendered');
+      assert.match(nativePage.document.getElementById('stack-root')
+        .querySelector('[data-stack-updated]').textContent, /Sep.*20/);
+      assert.doesNotMatch(nativePage.blockHtml('credit'), /<small|As of|Purchases to confirm/);
+      for (const [reason, change] of [
+        ['native account disagreement', input => { input.payload.transactions[2].account_id = 3007; }],
+        ['shared destination', input => { input.payload.transactions.push({ ...input.payload.transactions[2],
+          id: 7770002, account_id: 3002, amount: -19, category_name: 'Credit Card Payment', payee: 'TFR-TO C/C',
+          plaid_metadata: undefined }); }],
+        ['unreadable unit', input => { input.payload.transactions[2].currency = 'usd'; }],
+        ['mixed affected categories', input => { input.payload.transactions[2].category_name = 'Fuel'; }],
+      ]) {
+        const fixture = nativeCandidate(change, 624);
+        const rejected = await fetch(fixture);
+        assert.equal(rejected.liveOverlay.scopedCardRefresh, undefined, reason);
+        assert.equal(rejected.liveOverlay.retainedRefresh?.observedAt, clear.liveOverlay.fetchedAt, reason);
+      }
+      // OD-094: a generic posted Bills debit carries its own qualified
+      // card note. A stale issuer reading is neither required nor refreshed
+      // by it. The two independently scoped replacements above must not
+      // withhold the new payment to a third card, even before its mirror.
+      function namedDebit(issuer) {
+        const input = makeTwin('2026-09-20');
+        input.payload.accounts[0].balance = 602;
+        input.payload.accounts.find(account => account.id === 3007).balance_last_update = '2026-09-17T17:00:00Z';
+        input.payload.transactions.push({
+          id: 7770004, account_id: 3001, date: input.asOf, amount: 8,
+          payee: 'Invented generic debit', category_name: 'Credit Card Payment',
+          notes: 'card payment: Triangle Mastercard', currency: 'cad', is_pending: false, status: 'reviewed',
+        });
+        if (issuer) input.payload.transactions.push({
+          id: 7770006, account_id: 3007, date: input.asOf, amount: -8,
+          payee: 'Invented issuer receipt', category_name: 'Credit Card Payment',
+          currency: 'cad', is_pending: false, status: 'reviewed',
+        });
+        return input;
+      }
+      for (const issuer of [false, true]) {
+        const input = namedDebit(issuer);
+        const observation = Live.fromObservation(input).data;
+        assert.equal(Memory.completeTransactionCohort(observation), true);
+        const coverage = reports(observation).cardPurchaseCoverage;
+        const accepted = await fetch(input);
+        assert.equal(accepted.liveOverlay.scopedCardRefresh, true,
+          'an exact Bills note admits independent slices without the issuer credit');
+        assert.equal(accepted.liveOverlay.fetchedAt, now);
+        assert.equal(accepted.liveOverlay.retainedRefresh, undefined);
+        assert.equal(billsRow(accepted).value, 602, 'observed Bills has already paid this debit');
+        assert.equal(coverage.payments.length, 1, 'one payment, even with its later issuer mirror');
+        assert.equal(coverage.payments[0].amount, 8);
+        assert.equal(coverage.payments[0].backfill, 8);
+        assert.ok(!coverage.issues.some(issue => issue.code === 'coverage-payment-destination-unconfirmed'));
+        const view = report(accepted), other = credit(view).lines.find(line => line.id === 'triangle');
+        assert.equal(other.cardActivityHold, undefined);
+        assert.equal(other.paidBack.amount, 8);
+        assert.equal(view.stackSummary.surplus.amount, null, 'replacement ambiguity still withholds combined cash');
+      }
+
+      // Moving the first-proof note onto the affected card cannot
+      // certify an unresolved twin. Unlike the disjoint-card control
+      // above, the combined total is still unknowable.
+      const sameCard = fixture([...twin, ['bills', 8, null, 'cash', {
+        payee: 'Invented generic debit', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa',
+      }]], 602);
+      const sameProof = reports(Live.fromObservation(sameCard).data);
+      assert.ok(sameProof.cardPurchaseCoverage.issues.some(issue => issue.code === 'coverage-replacement-ambiguous'));
+      assert.equal(sameProof.payPeriodViews.find(row => row.role === 'active').stackSummary.surplus.amount, null);
+
+      const underBacked = nativeCandidate(undefined, 120);
+      assert.equal(reports(Live.fromObservation(underBacked).data).cardPurchaseCoverage.refreshHoldCards, undefined,
+        'verified Bills stock must back every candidate, not just the incumbent first copy');
+      assert.equal((await fetch(underBacked)).liveOverlay.retainedRefresh.attempt.qualified, false);
       const shared = await fetch(makeTwin('2026-09-20', true));
       assert.equal(shared.liveOverlay.scopedCardRefresh, undefined, 'an ambiguous destination stays a whole-picture hold');
       assert.equal(shared.liveOverlay.retainedRefresh.attempt.qualified, false);

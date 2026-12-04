@@ -102,9 +102,10 @@ test('2. the same payment un-noted stays unverified on both sides, carried and o
 });
 
 test('OD-056 shows an in-flight HELOC payment on Credit while its cash settlement stays posted-only', async () => {
+  // OD-088: the in-flight debit is on Paid back, and the minimum stays not yet paid until it posts.
   const pending = await read([billsDebit(210, { ...NOTE, pending: true })]);
   assert.deepEqual([pending.line.paidBack.amount, pending.line.paidBack.trust, pending.line.minimumCovered.value],
-    [210, 'estimated', true]);
+    [210, 'estimated', false]);
   assert.equal(pending.row.settlement, 'unverified');
   assert.equal(pending.row.remaining, 210);
   assert.equal(pending.carried.length, 1);
@@ -112,7 +113,7 @@ test('OD-056 shows an in-flight HELOC payment on Credit while its cash settlemen
   const rows = [billsDebit(150, NOTE), billsDebit(60, { ...NOTE, id: 'awaiting-post', pending: true })];
   const mixed = await read(rows);
   assert.deepEqual([mixed.line.paidBack.amount, mixed.line.paidBack.trust, mixed.line.minimumCovered.value],
-    [210, 'estimated', true]);
+    [210, 'estimated', false], 'the posted 150 is short of 210, so the pending 60 does not cover the minimum');
   assert.equal(mixed.row.actual, 150);
   assert.equal(mixed.row.remaining, 60, 'the posted part alone settles the cash obligation');
 
