@@ -820,7 +820,7 @@ if (!isMainThread) {
         // its shell) as before. A replay of that withheld observation (an
         // ordinary page load) takes the same fallback, but is not a new
         // provider check.
-        const displayHolds = completeDisplay ? ObservationMemory.displayHoldCodes(result.data) : [];
+        const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
         if (displayHolds.length) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
           if (unresolvedIncomeHold(result.data)) attempt.incomeHold = true;
