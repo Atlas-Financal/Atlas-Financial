@@ -6691,6 +6691,9 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
     // not that row's; the category is read by its id.
     const known = cat.name.trim().toLowerCase();
     if (MinimumCategory.categoryDebt(cat)) continue;
+    // Documented limit (LEAD 15 ruling, option A): a plan row with no stored category id is found by its name alone, so
+    // the data cannot tell its category from a new id with the same name in an unclaimed group; both stay with the row
+    // and no figure moves. An owner-approved list of the ids such a row owns is not built.
     // A category whose group the read did not carry says nothing about membership, so the incumbent label path stays in
     // charge (#1878): every name an incumbent row answers to is that row's, unless the owner mapped the id.
     const membershipKnown = Object.hasOwn(cat, 'groupId');

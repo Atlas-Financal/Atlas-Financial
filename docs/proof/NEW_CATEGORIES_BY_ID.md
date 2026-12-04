@@ -19,6 +19,7 @@ An archived category is listed only while it still holds spending in the open pe
 its last name, and an archived id given a row shows no row without spending. A rename changes
 only the label; the id keeps its row. A different id with an old name is a new, unmapped entry.
 Ownership is by id, not by name. A mapped id renamed to a name a plan row answers to keeps its dedicated row, and a new id whose name only matches a row that a Lunch Money group owns is read by its id: its purchases are published under the plan's neutral no-group label (the one a category known to be in no group already gets, OD-018), so they reach Other spending or the dedicated row and never the incumbent row. Exclusions are Forecast's, not a name list kept here: a category is listed only when its purchases would reach Other spending on a cash account and on a card, so a real exclusion (a transfer, a card's interest, an owner's name, a card's minimum category, income) stays out, and a label that merely collides but classifies as an ordinary purchase is discovered and can be mapped by its id.
+Known limit (LEAD 15 ruling, option A): a plan row with no stored category id is found by its name alone. The data cannot tell its category from a new id with the same name in an unclaimed group, so both stay with that row, as before, and no figure moves. An owner-approved list of the ids such a row owns is not built.
 A closed period keeps its saved close: it is read from the capture, never rebuilt from the
 current catalog.
 
