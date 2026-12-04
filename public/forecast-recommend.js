@@ -1859,6 +1859,11 @@
       : opts.scheduledAmounts.reason;
     if (opts.operatingPlan === 'unavailable') result.operatingPlanUnavailable = true;
     if (cardUnknown) result.cardCoverageUnavailable = true;
+    const scopedCardRefresh = cardUnknown && opts.operatingPlan !== 'unavailable'
+      && opts.cardLiveOverlay?.scopedCardRefresh === true
+      && result.cardPurchaseCoverage.cardMinimumPayments?.status !== 'unavailable'
+      && result.cardPurchaseCoverage.refreshHoldCards?.length > 0;
+    if (scopedCardRefresh) result.scopedCardRefresh = true;
     result.operatingPlanNote = note;
     result.weekly = null;
     result.currentPeriodAction = {
@@ -1880,6 +1885,40 @@
       result.paydayAllocation.protectedPath = protectedPathUnavailable(note);
       result.paydayAllocation.spendPermission = null;
       result.paydayAllocation.weeklyCap = null;
+    }
+    if (scopedCardRefresh) {
+      // A qualified new source can publish its independent evidence. None of
+      // the balance, reserve or permission aliases that rely on the unresolved
+      // card movement may look current. Preserve dated closes and observed cash.
+      const views = new Set([result.defaultView, ...(result.defaultView?.calendarPeriods || []),
+        ...(result.payPeriodViews || []), result.nextPeriodView, ...(result.weekViews || [])]);
+      for (const view of views) {
+        if (!view || view.role === 'lookback' || view.timelineRole === 'past' || view.capturedClose) continue;
+        for (const key of ['available', 'afterHouseholdBudget', 'balanceAfterDeductions', 'predictedEndingBalance',
+          'predictedEndingBalanceTerms', 'predictedEndingBalanceIdentity', 'plannedPeriodClose', 'projectedEnding',
+          'paydaySweep', 'afterDebtRepayment', 'afterBigPurchases']) {
+          if (Object.hasOwn(view, key)) view[key] = null;
+        }
+        view.balanceAfterDeductionsTrust = 'unavailable';
+        if (view.leftover) for (const key of ['afterHouseholdBudget', 'afterDebtRepayment', 'afterBigPurchases']) view.leftover[key] = null;
+        if (view.extraDebt) view.extraDebt = { ...view.extraDebt, allocated: null, status: 'unavailable', reason: note };
+        for (const row of view.bigPurchases || []) if (row && Object.hasOwn(row, 'setAsideThisPayday')) row.setAsideThisPayday = null;
+      }
+      withholdBudgetPeriodFunding(result.payPeriodViews, result.defaultView?.asOf, note);
+      const active = result.payPeriodViews?.find(view => view.role === 'active');
+      if (active?.fromTodayFunding) active.fromTodayFunding.availableNow = null;
+      const allocation = result.paydayAllocation;
+      if (allocation) {
+        for (const key of ['movable', 'unallocated', 'remainder', 'allocatedTotal', 'identity', 'supportedAllowance']) allocation[key] = null;
+        if (allocation.runningLeftover) for (const key of ['afterHouseholdBudget', 'afterDebtRepayment', 'afterBigPurchases']) allocation.runningLeftover[key] = null;
+        allocation.optional = [];
+        allocation.lines = (allocation.lines || []).filter(row => ['obligations', 'essentials'].includes(row.kind));
+        withholdFutureCostAndLiquidityClaims(allocation, note);
+      }
+      result.majorPlans = (result.majorPlans || []).map(row => ({ ...row, verdict: null, funded: null, margin: null,
+        remaining: null, fundingMargin: null, remainingIdentity: null, deferred: null, fundingStatus: 'unavailable' }));
+      if (result.knowledge) result.knowledge = { ...result.knowledge, min: { date: null, balance: null }, ending: null, freeCash: null };
+      result.holds = result.gap = result.binding = result.bindingIsReal = null;
     }
     if (result.planSpendPaydayFunding) {
       result.planSpendPaydayFunding = {

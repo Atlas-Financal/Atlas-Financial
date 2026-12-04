@@ -105,6 +105,9 @@
     const withheldCategories = new Set(actualsReady ? (coverage.droppedCategoryRows || [])
       .filter(row => windowStart && row.date >= windowStart && (!through || row.date <= through))
       .map(row => row.categoryId) : []);
+    const scopedCategories = new Set(opts.scopedCardCategories || []);
+    for (const id of scopedCategories) withheldCategories.add(id);
+
     // A pending row that only looks like a posted one (same date, account,
     // amount and merchant) stays listed with a possible-duplicate warning.
     // A distinct authorization can contribute to estimated spending.
@@ -205,6 +208,7 @@
       for (const r of list) {
         if (withheldCategories.has(r.countedIn)) {
           withheldCategories.add(alsoId);
+          if (scopedCategories.has(r.countedIn)) scopedCategories.add(alsoId);
           if (unresolvedCashReplacementCategories.has(r.countedIn)) unresolvedCashReplacementCategories.add(alsoId);
         }
         if (possibleDuplicateCategories.has(r.countedIn)) possibleDuplicateCategories.add(alsoId);
@@ -550,19 +554,27 @@
     // period's actuals coverage or other categories' rows.
     const ledgerTargetWithheld = items.some(row => row.withheldReason === 'ledger-budget-unavailable');
     // Only rows admitted to an Other hold that enters this period's deduction can offset Credit.
+    const scopedCardBudgetHold = scopedCategories.size > 0;
+    if (scopedCardBudgetHold) for (const row of items) {
+      if (!scopedCategories.has(row.id)) continue;
+      Object.assign(row, { spent: null, hold: null, remaining: null, overspend: null,
+        spentTrust: 'unavailable', remainingTrust: 'unavailable', withheldReason: 'card-purchase-coverage',
+        recon: [], pendingRecon: [], alsoCounted: [], spentCountedElsewhere: null });
+    }
     if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
     return {
       items, otherCardCharges, heldSpend, movedCash,
       // An invalid declared target or an included unavailable ledger target has
       // no quantity, so the total hold is unknown (null), never the other
       // categories' sum read as the whole.
-      hold: targetsInvalid || ledgerTargetWithheld ? null
+      hold: targetsInvalid || ledgerTargetWithheld || scopedCardBudgetHold ? null
         : roundCent(items.reduce((s, r) => s + (Number(r.hold) || 0), 0)),
       holdTrust,
       // Completed period whose spending this packet cannot prove: the hold above
       // is a placeholder 0, not a measured amount, and must not print as $0.00.
       holdUnproven: lookbackUnproven,
-      coverageLost: coverageLost || anyWithheld || targetsInvalid,
+      coverageLost: coverageLost || (!scopedCardBudgetHold && anyWithheld) || targetsInvalid,
+      ...(scopedCardBudgetHold ? { scopedCardBudgetHold: true } : {}),
       targetsInvalid,
       ledgerTargetWithheld,
       spentReady: actualsReady && !anyWithheld && !targetsInvalid,
@@ -664,6 +676,9 @@
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
+    const scopedCards = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
+      && cardCoverage.status === 'unavailable' && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
+      ? cardCoverage.refreshHoldCards || [] : [];
     const calendar = calendarBillSections(plan, asOf, calendarOpts);
     // ATLAS-077: the bill-load arms below only see plan bills. An
     // obligation whose effective occurrence amount is unknown (after
@@ -889,6 +904,10 @@
         } else {
           budgetOpts.cycle = picked.cycle;
         }
+      }
+      if (role === 'active' && scopedCards.length) {
+        budgetOpts.scopedCardCategories = scopedCards.filter(card => card.periodStart === budgetOpts.cycle?.start)
+          .map(card => card.budgetRow);
       }
       const budget = budgetOpts.skipHold
         ? {
@@ -1284,7 +1303,7 @@
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
           cardCoverage.unconfirmedCards || []) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
-      const cardAdjustmentCents = cardAdjusts ? cardCredit.adjustmentCents : 0;
+      const cardAdjustmentCents = !lookback && scopedCards.length ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && cardAdjustmentCents != null
         ? roundCent(afterBills - budget.hold - itemSpend.cents / 100 - heldSpend.cents / 100 - beyondMinimum.cents / 100
@@ -1760,8 +1779,8 @@
         budgetHold: planUnavailable ? null : budget.hold,
         budgetHoldTrust: !planUnavailable && budget.holdUnproven === true ? 'unavailable'
           : !planUnavailable && budget.holdTrust === 'estimated' ? 'estimated' : null,
-        ...(!planUnavailable && budget.ledgerTargetWithheld === true && budget.targetsInvalid !== true
-          ? { budgetHoldStatus: 'to-confirm' } : {}),
+        ...(!planUnavailable && ((budget.ledgerTargetWithheld === true && budget.targetsInvalid !== true)
+          || budget.scopedCardBudgetHold === true) ? { budgetHoldStatus: 'to-confirm' } : {}),
         // Published only when it fires, so every unaffected period keeps its incumbent shape.
         ...(!planUnavailable && budget.coverageLost === true ? { householdActualsUnavailable: true } : {}),
         balanceAfterDeductionsTrust: balanceAfterDeductionsTrust === 'calculated'

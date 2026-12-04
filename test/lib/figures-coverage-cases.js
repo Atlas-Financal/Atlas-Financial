@@ -328,7 +328,8 @@ test('page options mirror the Budget page call as an engine-input parity subset'
   assert.match(recommendInputs, /observedCash: overlay && overlay\.observedCash,/);
   assert.match(recommendInputs, /operatingPlanNote: overlay && overlay\.operatingPlanNote,/);
   assert.match(recommendInputs, /cardPeriodBalanceEvidence: overlay && overlay\.applied === true \? overlay\.cardPeriodBalanceEvidence \|\| null : null,/);
-  assert.match(recommendInputs, /cardLiveOverlay: overlay && overlay\.applied === true \? \{ applied: true, overlays: overlay\.overlays \} : null,/);
+  // The overlay is still passed only when applied; a certified single-twin card hold adds one closed flag and nothing else.
+  assert.match(recommendInputs, /cardLiveOverlay: overlay && overlay\.applied === true \? \{ applied: true, overlays: overlay\.overlays,\s*\.\.\.\(overlay\.scopedCardRefresh === true \? \{ scopedCardRefresh: true \} : \{\}\) \} : null,/);
 });
 
 test('collector-to-publication mapping: every input copies the page-equivalent recommend() publication', () => {
