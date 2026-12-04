@@ -240,6 +240,20 @@ async function proveNewCategoriesById() {
   assert.equal(cardMapped.hold, 49373, 'mapped: the Budget hold is the same');
   assert.equal(cardMapped.surplus, 161549, 'mapped: Surplus is the same (old behaviour: 1,614.18, the charge deducted again through Credit)');
   assert.equal(cardMapped.offset, cardUnmapped.offset, 'the charge Credit already counts is the same mapped or not');
+  // 15. Exclusions are Forecast's, settled by what its classifier does with the purchase, not by a name list. A new id
+  // that only shares the label of an exclusion identity but classifies as an ordinary unclassified purchase is
+  // discovered (named under Other, mappable by its id); real exclusions stay out (a transfer, a card's interest, an owner's name).
+  const labelled = current({ purchases: [[320, 8], [321, 3], [322, 2], [323, 1]], extraCategories: [
+    { id: 320, name: 'Uncategorized', group_id: null }, { id: 321, name: 'Transfer', group_id: null },
+    { id: 322, name: 'Insurance', group_id: null }, { id: 323, name: 'Dale', group_id: null }] });
+  assert.equal(detail(labelled, 'Uncategorized').spent, 8, 'a new id sharing an unclassified label is named under Other with its 8 (old behaviour: dropped)');
+  assert.equal(detail(labelled, 'Insurance').spent, 2, 'a label that merely resembles a bill, with no bill evidence, is an ordinary purchase that reaches Other: named, with its 2');
+  for (const real of ['Transfer', 'Dale']) assert.ok(!detailLabels(labelled).includes(real), real + ' is a real exclusion: never a new category');
+  const mappedLabel = current({ purchases: [[320, 8]], extraCategories: [{ id: 320, name: 'Uncategorized', group_id: null }],
+    rows: [{ rowId: 'misc-box', label: 'Misc box', categoryIds: [320] }] });
+  assert.equal(mappedLabel.byId('misc-box').spent, 8, 'and the owner can map it by its id: the 8 moves out of Other');
+  assert.equal(mappedLabel.other.spent, 0, 'leaving Other empty');
+
   // 10. (Last: the closing capture needs a committed tree.) A closed past period keeps its saved close. Captured with the mapping, it still shows the dedicated row under
   // its saved name after the category is renamed and the mapping is gone: never rebuilt from today's catalog.
   const dated = o => {

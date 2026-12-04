@@ -6615,13 +6615,12 @@ function assertCategoryRows(mapDoc, plan) {
   return block.rows;
 }
 
-// The names the plan's own rows answer to, in three kinds. A row's label, owner line and aliases: when the row is found
+// The names the plan's own rows answer to, in two kinds. A row's label, owner line and aliases: when the row is found
 // by its name alone ("nameOnly"), a category answering to one of them is that incumbent row's, never a new category;
 // when the row is owned by a Lunch Money group id ("groupOwned"), the group is the owner and a name that merely matches
-// is a label, not ownership. What the plan excludes ("excluded") is a name-keyed identity Forecast owns, as the
-// non-budget list is.
+// is a label, not ownership.
 function planConfiguredCategoryNames(plan, groupOwnedRowIds) {
-  const nameOnly = new Set(), groupOwned = new Set(), excluded = new Set();
+  const nameOnly = new Set(), groupOwned = new Set();
   const norm = v => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
   const budget = (plan && plan.budget) || {};
   for (const row of (Array.isArray(budget.categories) ? budget.categories : [])) {
@@ -6629,27 +6628,29 @@ function planConfiguredCategoryNames(plan, groupOwnedRowIds) {
     const into = groupOwnedRowIds.has(row.id) ? groupOwned : nameOnly;
     for (const v of [row.id, row.label, row.ownerLine, ...(Array.isArray(row.from) ? row.from : [])]) { const n = norm(v); if (n) into.add(n); }
   }
-  for (const row of (Array.isArray(budget.excluded) ? budget.excluded : [])) {
-    if (!row) continue;
-    for (const v of [row.from, row.label]) { const n = norm(v); if (n) excluded.add(n); }
-  }
-  return { nameOnly, groupOwned, excluded };
+  return { nameOnly, groupOwned };
 }
 
 // Would a purchase in a category with this name reach Other spending? Asked of Forecast's own classifier, as the
 // dropped-row test does, so no name list is kept here. A name an incumbent rule already owns (a budget row, income,
 // a transfer, a bill, a card payment) is not discovered.
 function reachesOtherSpending(label, plan, asOf) {
+  // A name-keyed identity can depend on the account the purchase sits on (an interest charge is a card's), so the
+  // question is asked on a household cash account and on a revolving card: listed only when it reaches Other on both.
+  return [{ role: 'household-cash', id: 'chequing-b' }, { role: 'revolving-credit', id: 'travelvisa' }]
+    .every(where => reachesOtherSpendingOn(label, plan, asOf, where));
+}
+function reachesOtherSpendingOn(label, plan, asOf, where) {
   const asCharge = { payee: '', original_name: '', originalName: '', displayedPayee: '', originalMerchant: '',
     notes: '', note: '', tags: [], tag: [], kindHint: null, kind: null, mcc: null, categoryLabel: label,
-    atlasAccountId: 'chequing-b', account: 'chequing-b', accountId: 'chequing-b', date: asOf, amount: 1 };
+    atlasAccountId: where.id, account: where.id, accountId: where.id, date: asOf, amount: 1 };
   const flags = Forecast.classifyCurrentPeriodTransaction.derivedFlags({ ...asCharge, categoryId: null, recurringId: null }, plan);
   if (flags.cardPaymentIdentity === true || flags.tdCardPaymentIdentity === true
     || flags.internalTransferIdentity === true || flags.tfrReference
     || flags.cardFinanceChargeIdentity === true || flags.helocFinanceChargeIdentity === true
     || flags.cashWithdrawalIdentity === true || flags.externalCashDeposit === true) return false;
   const cls = Forecast.classifyCurrentPeriodTransaction({ ...asCharge, ...flags, currency: 'cad', pending: false,
-    isIncome: false, excludeFromTotals: false, excludeFromBudget: false, accountRole: 'household-cash' }, plan, {});
+    isIncome: false, excludeFromTotals: false, excludeFromBudget: false, accountRole: where.role }, plan, {});
   if (!cls) return false;
   if (cls.kind === 'unclassified' || cls.needsConfirmation === true) return cls.kind !== 'held-outflow';
   // A household spend no Budget row prints (a named category with no calendar row, or one the plan does not name) is
@@ -6680,13 +6681,16 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
   for (const cat of catalog.values()) {
     if (!eligible(cat) || planClaimed(cat) || !categoryLabelOk(cat.name)) continue;
     if (cat.isGroup) { groupEntries.set(cat.id, cat); continue; }
-    // Name-keyed identities Forecast owns (income, transfers, bills, interest, the owners' own names, what the plan
-    // excludes) and a card's minimum-payment category are never new categories, whatever their id. A row found by its
-    // name alone is its category's incumbent, unless the owner mapped that id: ownership by id decides, so the
-    // mapped id keeps its identity and row if it is renamed to an incumbent's name. A name that merely matches a
-    // group-owned row's label is not that row's; the category is read by its id.
+    // A card's minimum-payment category is native evidence, never a new category. Every name-keyed identity Forecast
+    // owns (income, transfers, bills, interest, the owners' own names, what the plan excludes) is settled by Forecast's
+    // own classifier below, not by a list kept here: a category named like one is listed only when its purchases would
+    // reach Other spending, so a real exclusion stays out and a label that merely collides, and classifies as an
+    // ordinary unclassified purchase, is discovered and can be mapped by its id. A row found by its name alone is its
+    // category's incumbent, unless the owner mapped that id: ownership by id decides, so the mapped id keeps its
+    // identity and row if it is renamed to an incumbent's name. A name that merely matches a group-owned row's label is
+    // not that row's; the category is read by its id.
     const known = cat.name.trim().toLowerCase();
-    if (configuredNames.excluded.has(known) || NON_BUDGET_CATEGORY_LABELS.has(known) || MinimumCategory.categoryDebt(cat)) continue;
+    if (MinimumCategory.categoryDebt(cat)) continue;
     // A category whose group the read did not carry says nothing about membership, so the incumbent label path stays in
     // charge (#1878): every name an incumbent row answers to is that row's, unless the owner mapped the id.
     const membershipKnown = Object.hasOwn(cat, 'groupId');
