@@ -36,7 +36,11 @@ async function proveCardInterestStaysOnTheCard() {
   const interest = await read([INTEREST]);
   assert.equal(dollars(interest.view.budgetHold), 48139, 'interest: Budget hold is unchanged');
   assert.deepEqual(categories(interest), categories(control), 'interest: no Budget category or line appears for it');
-  assert.ok(!categories(interest).some(([id]) => id === 'other-spending'), 'interest: no Other Spending line');
+  // Other Spending may be listed to name the household's unmapped Lunch Money categories (OD-091); with the interest row it
+  // still holds nothing, plans nothing and adds nothing to Surplus, exactly as the control's does.
+  const otherLine = interest.view.householdBudget.find(row => row.id === 'other-spending');
+  assert.ok(!otherLine || (otherLine.spent === 0 && otherLine.hold === 0 && otherLine.planned === null),
+    'interest: no Other Spending spending, hold or target');
   assert.equal(dollars(interest.summary.surplus.amount), 163206, 'interest: Surplus publishes unchanged');
   assert.equal(dollars(interest.view.billsAccountPeriodBalance.amount), dollars(control.view.billsAccountPeriodBalance.amount),
     'interest: the planned Bills close is not reduced by it');
