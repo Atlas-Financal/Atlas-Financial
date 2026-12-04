@@ -920,6 +920,8 @@ const App = (() => {
       let cancelled = false;
       const timer = setTimeout(() => controller.abort(), 180000);
       notice.className = 'note-box is-loading';
+      if (forceRefresh) notice.setAttribute('data-force-refresh', '');
+      else notice.removeAttribute('data-force-refresh');
       notice.textContent = forceRefresh
         ? 'Checking Lunch Money... This can take a couple of minutes. '
         : 'Loading current data... This can take a couple of minutes. ';
