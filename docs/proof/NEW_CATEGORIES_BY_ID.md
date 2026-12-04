@@ -1,0 +1,70 @@
+# New Lunch Money categories appear in Budget without a PR
+
+Source: owner decision OD-091 (#821, 2026-12-04) and the design note on #2141. Lunch Money
+keeps the ledger; Atlas reads it and builds no naming or matching of its own (rule 17).
+
+## What Budget does
+
+A category or group is found by its stable Lunch Money id and its type. Its name is a display
+label only. Each is in exactly one place:
+
+| Case | Where it is |
+|---|---|
+| The group has a plan row (`lunchMoneyCategoryGroupId`), or the name is one the plan's own rows answer to | The incumbent row, as before. Never listed again. |
+| An eligible id with no mapping | A named detail under **Other spending**, active or not, with no target of its own. A group lists its children beneath it; the group's figure is theirs, deducted once. |
+| An id the owner-approved map names | Its own **dedicated row**. Its purchases leave Other in the same pass. |
+| Income, transfer, bill, interest, card-minimum or excluded categories | Never listed. |
+
+An archived category is listed only while it still holds spending in the open period, under
+its last name, and an archived id given a row shows no row without spending. A rename changes
+only the label; the id keeps its row. A different id with an old name is a new, unmapped entry.
+A closed period keeps its saved close: it is read from the capture, never rebuilt from the
+current catalog.
+
+A dedicated row plans nothing unless Lunch Money holds a budget for it: the group's own budget
+when set, otherwise the sum of its live children's, never both. A child split out on its own
+row, when only its group's budget is known, gets no share of it. With no target the row holds
+what is spent. Its class stays `unclassified` until the owner chooses; the class is published
+for the page and changes no essential reserve.
+
+## The private map
+
+The owner-approved map is an optional block on the private `atlas-provider-account-map/v1`
+document, beside `savingsLinks`. Raw Lunch Money ids live only there. An invented example:
+
+```json
+{
+  "categoryRows": {
+    "version": 1,
+    "rows": [
+      { "rowId": "kayaking", "categoryIds": [301] },
+      { "rowId": "outdoors", "label": "Outdoors", "class": "discretionary", "categoryIds": [9300, 305] }
+    ]
+  }
+}
+```
+
+`rowId` is an Atlas row id (lower-case words and hyphens) that no plan row, reserved row
+(`other-spending`, `other-spend`, `shopping`, `uncategorised`) or other mapping uses. `label`
+is required for more than one id, otherwise the row takes the category's name. `class` is
+`essential` or `discretionary` and is optional. An id may appear on one row only. A malformed
+block refuses the refresh (`category-rows-invalid`), as a malformed `savingsLinks` does.
+
+## What the packet carries
+
+`currentPeriodActuals.categoryDiscovery` holds, per discovered category, an Atlas reference
+(`cat-` and twelve hex digits of a digest of its type and id), its name, whether it is a group
+or a category, its parent reference, whether it is archived and the dedicated row it was
+given, if any; and per dedicated row its id, name, class, archived flag and monthly budget
+periods. A purchase in a discovered category carries only `categoryRef`. No Lunch Money id,
+payee text or descriptor leaves the reader.
+
+Lunch Money's `/categories` read is part of every qualified refresh, and a failed read rejects
+the whole refresh (ATLAS-067). The previous qualified picture stays; no mapping is guessed from
+a partial catalog. A catalog the read did not carry at all (an absent collection) publishes no
+`categoryDiscovery`, and Other spending reads as it did before.
+
+## Proof
+
+`test/ledger-simulator/new-categories-by-id.js` (gate case, before the fixed sample) on an
+invented household with every expected figure worked by hand.
