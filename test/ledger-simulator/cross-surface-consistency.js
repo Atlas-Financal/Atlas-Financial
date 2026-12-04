@@ -77,7 +77,7 @@ function readAmount(html, re, label) {
 
 const WATERFALL_DEDUCTIONS = {
   bills: 'stackSummary.bills.other',
-  household: 'budgetHold',
+  household: 'stackSummary.surplus.terms.household',
   mortgage: 'stackSummary.bills.mortgage',
   credit: 'stackSummary.surplus.terms.credit',
   savingsItemSpending: 'stackSummary.surplus.terms.savingsItemSpending',
