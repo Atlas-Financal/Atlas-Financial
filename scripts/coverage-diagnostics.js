@@ -40,4 +40,46 @@ function record(source) {
 function overlayFailure(reason) {
   return { [OVERLAY_FAILURE_CODES.has(reason) ? reason : 'overlay-failure-unclassified']: 1 };
 }
-module.exports = { merge, record, overlayFailure };
+// Display admission is downstream of source qualification. These enums are
+// not evidence and never return refs, card identity, dates, amounts or text.
+const DISPLAY_KINDS = ['operating-plan-unavailable', 'card-purchase-coverage-unconfirmed'];
+const CARD_KINDS = [
+  'coverage-account-unconfirmed', 'coverage-bills-backing-unconfirmed',
+  'coverage-currency-or-amount-unconfirmed', 'coverage-date-unconfirmed',
+  'coverage-history-incomplete', 'coverage-identity-ambiguous',
+  'coverage-minimum-amount-unknown', 'coverage-opening-entry-invalid',
+  'coverage-opening-not-pay-period-start', 'coverage-opening-unconfirmed',
+  'coverage-pay-down-card-activity-unexpected', 'coverage-payment-account-unconfirmed',
+  'coverage-payment-destination-unconfirmed', 'coverage-payment-group-unconfirmed',
+  'coverage-payment-intent-or-pair-unconfirmed', 'coverage-payment-or-credit-purpose-unconfirmed',
+  'coverage-payment-pair-ambiguous', 'coverage-payment-reversal-unresolved',
+  'coverage-payment-scheduled-overlap-unresolved', 'coverage-payment-source-unconfirmed',
+  'coverage-pending-before-opening-unconfirmed', 'coverage-pending-status-unconfirmed',
+  'coverage-period-unavailable', 'coverage-purchase-purpose-unconfirmed',
+  'coverage-records-invalid', 'coverage-refund-unconfirmed', 'coverage-replacement-ambiguous',
+  'coverage-reversal-unconfirmed', 'coverage-weekly-funded-payment-unmodeled',
+];
+function displayHoldDetail(coverage) {
+  const issues = Array.isArray(coverage?.issues) ? coverage.issues : [];
+  const cardKinds = CARD_KINDS.filter(code => issues.some(row => row?.code === code));
+  const local = Array.isArray(coverage?.unconfirmedCards) ? coverage.unconfirmedCards : [];
+  const knownCardKinds = CARD_KINDS.filter(code => local.some(row => Array.isArray(row?.codes) && row.codes.includes(code)));
+  if (cardKinds.length === 1 && cardKinds[0] === 'coverage-replacement-ambiguous'
+    && Array.isArray(coverage?.refreshHoldCards) && coverage.refreshHoldCards.length) knownCardKinds.push(cardKinds[0]);
+  return { cardKinds, knownCardKinds };
+}
+function displayHold(kinds, detail, scoped) {
+  const holds = Array.isArray(kinds) ? DISPLAY_KINDS.filter(kind => kinds.includes(kind)) : [];
+  if (!holds.length) return null;
+  const line = { type: 'live-refresh-display-hold', kind: scoped === true ? 'scoped-card' : 'whole-display', holds };
+  if (holds.includes('card-purchase-coverage-unconfirmed')) {
+    // Re-project after worker transport. No per-card identifiers or row
+    // ordering: these are distinct kinds seen in the cohort / on known cards.
+    for (const key of ['cardKinds', 'knownCardKinds']) {
+      const values = Array.isArray(detail?.[key]) ? CARD_KINDS.filter(code => detail[key].includes(code)) : [];
+      line[key] = values.length ? values : ['unclassified'];
+    }
+  }
+  return line;
+}
+module.exports = { merge, record, overlayFailure, displayHoldDetail, displayHold };

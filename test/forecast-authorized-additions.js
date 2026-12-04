@@ -187,7 +187,9 @@ function proveStackSurplus(view, surplus, bills) {
       const breakdown = view.stackSummary.creditBreakdown;
       const credit = breakdown ? cents(breakdown.total) : bills.cardMinimums.reduce((sum, row) => sum + cents(row.amount), 0);
       const item = view.predictedEndingBalanceTerms.savingsItemSpending;
-      assert.deepEqual(deductions, { bills: bills.other, household: view.budgetHold, mortgage: bills.mortgage,
+      // OD-095: the household term is the hold plus the held posted-cash subtotal, folded.
+      const heldCash = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
+      assert.deepEqual(deductions, { bills: bills.other, household: (cents(view.budgetHold) + cents(heldCash)) / 100, mortgage: bills.mortgage,
         credit: credit / 100, ...(finite(item) && item > 0 ? { savingsItemSpending: item } : {}) },
       'authorized addition: overdue payroll withholds the income term and retains only the independent deductions');
     } else if (surplus.terms && view.role !== 'lookback' && cardHoldTermsSupported(view, bills)) {
@@ -200,15 +202,16 @@ function proveStackSurplus(view, surplus, bills) {
       const item = view.predictedEndingBalanceTerms.savingsItemSpending;
       const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
       assert.deepEqual(Object.keys(t).sort(), ['bills', 'credit', 'household', 'income', 'mortgage',
-        ...(finite(item) && item > 0 ? ['savingsItemSpending'] : []), ...(unexplained > 0 ? ['unexplainedPostedCash'] : [])].sort(),
+        ...(finite(item) && item > 0 ? ['savingsItemSpending'] : [])].sort(),
       'authorized addition: a withheld surplus keeps exactly its supported terms');
       assert.ok(finite(t.income) && finite(t.bills) && finite(t.household) && finite(t.mortgage) && finite(t.credit),
         'authorized addition: a withheld surplus keeps finite terms only');
-      assert.ok(cents(t.income) === cents(view.incomeTotal) && t.bills === bills.other && t.household === view.budgetHold
+      // OD-095: the held posted cash is folded into the household term, never a term of its own.
+      assert.ok(cents(t.income) === cents(view.incomeTotal) && t.bills === bills.other
+        && cents(t.household) === cents(view.budgetHold) + cents(unexplained)
         && t.mortgage === bills.mortgage && cents(t.credit) === credit,
       'authorized addition: a withheld surplus keeps each term equal to its independent value');
       if (t.savingsItemSpending !== undefined) assert.equal(t.savingsItemSpending, item, 'authorized addition: item spending term');
-      if (t.unexplainedPostedCash !== undefined) assert.equal(t.unexplainedPostedCash, unexplained, 'authorized addition: held cash term');
     } else {
       assert.equal(surplus.terms, null, 'authorized addition: a withheld surplus lists no terms when its basis is unproved');
     }
@@ -226,12 +229,14 @@ function proveStackSurplus(view, surplus, bills) {
   assert.ok(bills.other === t.bills && bills.mortgage === t.mortgage && creditCents === cents(t.credit),
     'authorized addition: the surplus\'s bills and mortgage terms are the bills split, and its credit term the Credit breakdown (else the minimums)');
   const item = finite(t.savingsItemSpending) ? t.savingsItemSpending : 0;
-  const unexplained = t.unexplainedPostedCash ?? 0;
+  // OD-095: the held posted cash is folded into the household term; there is no term of its own.
+  const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
   assert.ok(finite(unexplained) && unexplained >= 0, 'authorized addition: unexplained posted cash is a nonnegative deduction');
-  assert.equal(unexplained, view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0,
-    'authorized addition: the deduction copies the held-outflow subtotal');
+  assert.ok(!Object.hasOwn(t, 'unexplainedPostedCash'), 'authorized addition: no unexplained term is published');
+  assert.equal(cents(t.household), cents(view.budgetHold) + cents(unexplained),
+    'authorized addition: the household term is the hold plus the held-outflow subtotal, folded');
   assert.equal(cents(surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage)
-    - cents(t.credit) - cents(item) - cents(unexplained), 'authorized addition: surplus reconciles to its own terms');
+    - cents(t.credit) - cents(item), 'authorized addition: surplus reconciles to its own terms');
   assert.ok(['calculated', 'estimated'].includes(surplus.trust), 'authorized addition: a published surplus is calculated or estimated');
 }
 

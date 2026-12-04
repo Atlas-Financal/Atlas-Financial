@@ -18,7 +18,9 @@
  *                          (Grok Bot's "bill verified" note)), the rows stackSummary.bills.paid sums
  *   stackSummary.bills.paid / .paidTrust  the Bills head's paid figure (Dale 2026-11-20 "bills needs the paid/owed")
  *   budgetProgress.household.actual.amount / .planned.amount      (existing)
- *   budgetHold                                                  (same reserve as the waterfall)
+ *   stackSummary.surplus.terms.household / .budgetReserve / budgetHold   the Budget reserve:
+ *     the same folded Budget figure the waterfall's Budget line prints (OD-095) — the surplus
+ *     term when published, the folded reserve a withheld surplus carries, else the hold itself
  *   householdBudget[] rows: label, spent, planned                 (existing)
  *   stackSummary.savings.items[] {label, saved, needed, trust} and .totals {balance, saved, needed, unallocated,
  *     trust, reasons[]}  (owner rule 2026-11-20: the balance poured nearest due first; plain numbers or null)
@@ -208,9 +210,19 @@
     var hhEst = isEst(get(hh, ['actual', 'trust']), get(hh, ['planned', 'trust']));
     var surplusBasis = get(view, ['stackSummary', 'surplus', 'basis']);
     var showReserve = surplusBasis !== 'last-recorded-snapshot' && surplusBasis !== 'posted-payday-transfer';
-    var reserve = isNum(view.budgetHold) ? root.StackBlocks.money(view.budgetHold, { cents: true }) : null;
+    // The reserve is the waterfall Budget line's own figure, read from the same published
+    // source (OD-095): the folded surplus term when Forecast published it, the folded
+    // reserve Forecast carries on a withheld surplus when it published that, else the
+    // hold itself. One figure, one home, on both surfaces.
+    var termReserve = get(view, ['stackSummary', 'surplus', 'terms', 'household']);
+    var withheldReserve = get(view, ['stackSummary', 'surplus', 'budgetReserve']);
+    var reserveSource = isNum(termReserve) ? 'stackSummary.surplus.terms.household'
+      : isNum(withheldReserve) ? 'stackSummary.surplus.budgetReserve' : 'budgetHold';
+    var reserveFigure = reserveSource === 'budgetHold' ? view.budgetHold
+      : reserveSource === 'stackSummary.surplus.budgetReserve' ? withheldReserve : termReserve;
+    var reserve = isNum(reserveFigure) ? root.StackBlocks.money(reserveFigure, { cents: true }) : null;
     var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">Budget</span>' +
-      '<span class="sc-a" data-source="budgetHold">' +
+      '<span class="sc-a" data-source="' + reserveSource + '">' +
       (reserve == null ? DASH : esc(reserve)) + '</span></li>';
     var body = '<ul class="sc-list">' + reserveRow + cats.map(function (c) {
       var s = money(c.spent), p = planPublished ? money(c.planned) : null;
