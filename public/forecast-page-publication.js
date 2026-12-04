@@ -684,15 +684,16 @@
     // completed: the held publication is absent (nothing is held, so the residual is
     // zero) or its total is a figure (absent unexplainedPostedCash then means a zero
     // residual). When the held total is unknown the residual is unknown too, and no
-    // folded figure exists — an unknown residual never becomes 0 inside one.
-    const foldedHousehold = isStackFigure(view.budgetHold)
+    // folded figure exists — an unknown residual never becomes 0 inside one. A surplus
+    // withheld for an unrelated gap still carries the folded figure as budgetReserve,
+    // so the two Budget readings (the waterfall line and the Budget card's reserve
+    // row) print it instead of losing the residual; a captured close is excepted — it
+    // keeps reading its captured hold, as recorded figures do.
+    const foldedHousehold = isStackFigure(view.budgetHold) && !view.capturedClose
       && (view.heldOutflowsToConfirm == null || isStackFigure(view.heldOutflowsToConfirm.total))
       && isStackFigure(unexplained) && unexplained >= 0
       ? (stackCents(view.budgetHold) + stackCents(unexplained)) / 100 : null;
     if (!known) {
-      // A surplus withheld for an unrelated gap still carries the folded Budget
-      // figure as budgetReserve, so the two Budget readings (the waterfall line and
-      // the Budget card's reserve row) print it instead of losing the residual.
       return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
         ...(foldedHousehold !== null ? { budgetReserve: foldedHousehold } : {}),
         ...(budgetToConfirm ? { status: 'to-confirm' } : {}),
