@@ -6615,6 +6615,21 @@ function assertCategoryRows(mapDoc, plan) {
   return block.rows;
 }
 
+// The names the plan's own rows answer to: a row's label, owner line and aliases, and what the plan excludes. A
+// category answering to one of them is the incumbent row's, found by its name as before, never a new category.
+function planConfiguredCategoryNames(plan) {
+  const names = new Set();
+  const add = v => { if (typeof v === 'string' && v.trim()) names.add(v.trim().toLowerCase()); };
+  const budget = (plan && plan.budget) || {};
+  for (const row of (Array.isArray(budget.categories) ? budget.categories : [])) {
+    if (!row) continue;
+    add(row.id); add(row.label); add(row.ownerLine);
+    for (const from of (Array.isArray(row.from) ? row.from : [])) add(from);
+  }
+  for (const row of (Array.isArray(budget.excluded) ? budget.excluded : [])) { if (row) { add(row.from); add(row.label); } }
+  return names;
+}
+
 // Would a purchase in a category with this name reach Other spending? Asked of Forecast's own classifier, as the
 // dropped-row test does, so no name list is kept here. A name an incumbent rule already owns (a budget row, income,
 // a transfer, a bill, a card payment) is not discovered.
@@ -6639,13 +6654,13 @@ function reachesOtherSpending(label, plan, asOf) {
 
 // { block, refs }: the packet's categoryDiscovery block (null when the read carries no catalog) and, for each
 // discovered category id, the reference its purchases carry.
-function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc) {
+function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asOf) {
   const mapped = assertCategoryRows(mapDoc, plan);
   const refs = new Map();
-  if (!Array.isArray(rawCategories)) return { block: null, refs };
+  if (!Array.isArray(rawCategories) || !asOf) return { block: null, refs };
   const catalog = categoryIndexFromPayload({ categories: rawCategories });
   const rowIdByGroup = groupRowIdsForPlan(plan);
-  const asOf = dateOnly(plan && plan.opening && plan.opening.asOf);
+  const configuredNames = planConfiguredCategoryNames(plan);
   const rowOfId = new Map();
   for (const row of mapped) for (const id of row.categoryIds) rowOfId.set(String(id), row.rowId);
   const eligible = cat => !cat.isIncome && !cat.excludeFromTotals && !cat.excludeFromBudget;
@@ -6656,7 +6671,11 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc) {
   for (const cat of catalog.values()) {
     if (!eligible(cat) || planClaimed(cat) || !categoryLabelOk(cat.name)) continue;
     if (cat.isGroup) { groupEntries.set(cat.id, cat); continue; }
-    if (asOf && !reachesOtherSpending(cat.name, plan, asOf)) continue;
+    // Names an incumbent rule owns outside the plan's rows (income, transfers, bills, interest, the owners' own
+    // names) and a card's minimum-payment category are never new categories.
+    const known = cat.name.trim().toLowerCase();
+    if (configuredNames.has(known) || NON_BUDGET_CATEGORY_LABELS.has(known) || MinimumCategory.categoryDebt(cat)
+      || !reachesOtherSpending(cat.name, plan, asOf)) continue;
     kids.push(cat);
   }
   const usedGroups = new Set(kids.map(cat => cat.groupId).filter(id => id != null && groupEntries.has(id)));
@@ -7023,7 +7042,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const noGroupLabel = noGroupLabelForPlan(opts.plan);
   const mapDoc = opts.accountMap;
   assertSavingsLinks(mapDoc);
-  const discovery = sanitizedCategoryDiscovery(opts.lunchMoneyCategories, opts.lunchMoneyBudgets, opts.plan, mapDoc);
+  const discovery = sanitizedCategoryDiscovery(opts.lunchMoneyCategories, opts.lunchMoneyBudgets, opts.plan, mapDoc, asOf);
   // The card-minimum owner's export (cardMinimumOwnership below). The pass marks
   // rows with the evidence it is given; the observer assembly re-marks them once
   // the minimum evidence is qualified (restampCardMinimumOwnership).
