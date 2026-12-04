@@ -154,6 +154,19 @@ async function proveSavingsPendingCounts() {
   const [stray] = await read(strayDebit, 29000, [1]);
   assert.equal(stray.backing.status, 'unavailable', 'an unsorted pending Savings debit still holds the backing');
   assert.match(stray.backing.reason, /Pending savings movement/);
+  // (8) Spent passes Funded (#2032, the goal-remaining floor): loom is funded at
+  // $38.15; a pending $50.00 line takes Spent to $50.00. Remaining is
+  // max(38.15 - 50.00, 0) = $0, never negative, and the sheet says the excess:
+  // 50.00 - 38.15 = $11.85 over the funded amount. Pending and posted agree.
+  for (const pending of [true, false]) {
+    for (const day of await read(purchase(1, { tag: LOOM_TAG, cents: 5000, pending }), 29000)) {
+      assert.deepEqual(terms(day), ['$38.15', '$50', '$0'], 'pending ' + pending);
+      assert.equal(day.funding.remaining.amount, 0);
+      assert.equal(day.funding.overspend.amount, 11.85);
+      assert.ok(day.text.includes('$11.85 over the funded amount'));
+      assert.ok(!day.text.includes('-') && !day.text.includes('−'), 'no negative figure');
+    }
+  }
   return { planned: PLANNED };
 }
 
