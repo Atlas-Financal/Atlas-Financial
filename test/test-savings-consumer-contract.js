@@ -106,7 +106,7 @@ test('source guard: the reached set, residuals, selector region, pages and machi
   const all = [Snapshot.loadCanonicalInputs(), ...invented.map(asInput)];
   const guard = await computeGuard(ROOT, all);
   assert.deepEqual(diffGuard(MANIFEST.guard, guard), [],
-    'unreviewed Savings consumer source change: review the inventory before updating the manifest');
+    'unreviewed Savings consumer source change: review the inventory, then run node scripts/catch-up-records.js and review the diff');
   assert.deepEqual(census(ROOT), MANIFEST.census, 'literal selector routes and raw packet reads');
 });
 
