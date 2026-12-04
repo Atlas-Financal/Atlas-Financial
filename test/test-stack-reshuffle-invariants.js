@@ -384,12 +384,13 @@ function waterfall(view, html) {
   const terms = [
     ['stackSummary.income.total.amount', s.income.total.amount],
     ['stackSummary.bills.other', s.bills.other],
-    ['budgetHold', view.budgetHold],
+    // OD-095: the Budget line prints the surplus's household term — the hold with the held
+    // posted cash folded in — so there is no separate unassigned row to print.
+    ['stackSummary.surplus.terms.household', t.household],
     ['stackSummary.bills.mortgage', s.bills.mortgage],
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
-  if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
   const printed = terms.map(([key, raw]) => {
     assert.ok(Number.isFinite(raw), key);
     const value = cell(html, key);

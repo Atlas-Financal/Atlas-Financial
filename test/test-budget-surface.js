@@ -509,7 +509,7 @@ async function stackPage() {
     'the page ran the same Forecast call: the same final, reserve and bills as above');
   const html = page.blockHtml('waterfall');
   const income = cellText(html, 'stackSummary.income.total.amount');
-  const reserve = cellText(html, 'budgetHold');
+  const reserve = cellText(html, 'stackSummary.surplus.terms.household');
   const surplus = cellText(html, 'stackSummary.surplus.amount');
   ok(income && !income.unpublished && income.text === fmt(EXPECT.income), `the waterfall prints Total income ${fmt(EXPECT.income)}`, income && income.text);
   ok(reserve && !reserve.unpublished && reserve.text === exact(EXPECT.household), `the waterfall prints the budget reserve ${exact(EXPECT.household)}`, reserve && reserve.text);
