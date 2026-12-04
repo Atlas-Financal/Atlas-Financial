@@ -1348,11 +1348,7 @@
       && /^\d{4}-\d{2}-\d{2}$/.test(item.lastDue) ? item.lastDue : null;
     return last ? dated.filter(x => x.date <= last) : dated;
   }
-  function cadenceOccurrences(item, start, end) {
-    // #2042: a null or non-object schedule expands to no dates, never throws
-    // on item.frequency, so a malformed income entry cannot take down a walk
-    // that iterates the raw income list (e.g. validateNativeRemainingCash).
-    if (!item || typeof item !== 'object') return [];
+  function cadenceOccurrences(item, start, end) { if (!item || typeof item !== 'object') return []; // #2042: a null or non-object schedule expands to no dates, never throws on item.frequency
     if (item.frequency === 'once') {
       return (item.date >= start && item.date <= end) ? [item.date] : [];
     }
@@ -4148,11 +4144,7 @@
 
   // plan, when supplied, lets a conflicting #823 supersede refuse; a
   // malformed declaration refuses on the row alone.
-  function streamAmount(stream, opts, plan) {
-    // #2042: a null or non-object income entry has no quantifiable amount.
-    // It reads as unknown (null), never throws on stream.id, so the rest of
-    // the plan still expands and publishes.
-    if (!stream || typeof stream !== 'object') return null;
+  function streamAmount(stream, opts, plan) { if (!stream || typeof stream !== 'object') return null; // #2042: a null or non-object income entry has no quantifiable amount; it reads as unknown, never throws on stream.id
     if (declaresOneOffSupersede(stream)
         && (!oneOffSupersedeShapeKey(stream) || (plan && oneOffSupersedeRefused(plan, stream)))) {
       return null;
@@ -4551,11 +4543,7 @@
     // no amount and never enters the public numeric event stream. Its
     // insertion position is recorded where source selection omits it.
     const omissions = debtTrace ? new Map() : null;
-    for (const s of plan.income) {
-      // #2042: a null or non-object income entry is skipped at the source:
-      // it contributes no event and never reaches occurrences(), so one
-      // malformed entry cannot take down the whole expansion.
-      if (!s || typeof s !== 'object') continue;
+    for (const s of plan.income) { if (!s || typeof s !== 'object') continue; // #2042: a null or non-object income entry is skipped at the source; it contributes no event and never reaches occurrences()
       const per = streamAmount(s, opts, plan);
       if (!per && typeof opts.incomeOccurrenceAdjust !== 'function') continue;
       for (const date of occurrences(s, start, end)) {
@@ -15520,9 +15508,7 @@
   // next to the simulation it depends on, and let pages render the result.
   function incomeDeadline(plan, asOf, incomeId, opts) {
     const base = Object.assign({}, opts || {});
-    // #2042: a null or non-object income entry is skipped when looking a
-    // stream up by id, so one malformed entry cannot throw here.
-    const stream = (plan.income || []).find(s => s && s.id === incomeId);
+    const stream = (plan.income || []).find(s => s && s.id === incomeId); // #2042: skip a null or non-object entry when looking a stream up by id
     const buffer = base.targetBuffer != null
       ? base.targetBuffer : declaredBuffer(plan);
     const income = incomeReconciliationState(plan, asOf);
