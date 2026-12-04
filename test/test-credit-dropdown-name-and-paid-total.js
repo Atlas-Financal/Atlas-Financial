@@ -129,8 +129,10 @@ console.log('3. Mutants: each returned descriptor is caught');
   assert.notEqual(withLeft, wf, 'the Minimum / Left mutant applies');
   const caption = wf.replace('    return rows.map(row => {', "    return '<li class=\"wf-card wf-caption\" data-row=\"paid-caption\"><span class=\"wf-name\">Paid back / Target</span></li>' + rows.map(row => {");
   assert.notEqual(caption, wf, 'the caption mutant applies');
-  const dated = wf.replace("<b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;",
-    "<b>${escape(cardLabel(ctx, row && row.debtId))}</b><span class=\"wf-due\">Mar 5</span></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span></li>`;");
+  // The row now also carries the held-card line (`${hold}`, shown only for a card whose purchases are to confirm); the
+  // mutant keeps the same date and check insertions, anchored after it.
+  const dated = wf.replace("<b>${escape(cardLabel(ctx, row && row.debtId))}</b>${hold}</span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;",
+    "<b>${escape(cardLabel(ctx, row && row.debtId))}</b>${hold}<span class=\"wf-due\">Mar 5</span></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span></li>`;");
   assert.notEqual(dated, wf, 'the date and check mutant applies');
   for (const [label, source] of [['Minimum / Left', withLeft], ['caption', caption], ['date and check', dated]]) {
     const { fns, win } = load(source);
