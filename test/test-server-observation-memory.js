@@ -144,9 +144,9 @@ function startupPort(child) {
     });
   });
 }
-async function atlas(mock, { mcp = false, canonical = null } = {}) {
+async function atlas(mock, { mcp = false, canonical = null, preload = null } = {}) {
   const auth = mcp ? await oauthIssuer() : null;
-  const child = spawn(process.execPath, ['--require', __filename, path.join(ROOT, 'server.js')], {
+  const child = spawn(process.execPath, ['--require', __filename, ...(preload ? ['--require', preload] : []), path.join(ROOT, 'server.js')], {
     cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...environment(mock.base),
       PORT: '0', SITE_PASSWORD: PASS, SESSION_SECRET: SECRET,
       ATLAS_ASSISTANT_TOKEN: TOKEN, ATLAS_SYNTHETIC_OBSERVATION_PRELOAD: '1',

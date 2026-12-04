@@ -312,6 +312,7 @@ try {
       + '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 9a7 7 0 1 0 0 6M19 4v5h-5"'
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
       + '<span data-stack-cash-info></span></div></header>'
+      + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Current balance and funding evidence" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
@@ -410,6 +411,9 @@ try {
     const el = mount();
     const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
     el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
+    el.querySelector('[data-stack-refresh-status]').textContent =
+      state.data?.liveOverlay?.retainedRefresh?.attempt?.qualified === false
+        ? 'Refresh withheld. Showing the last complete refresh.' : '';
     const cashControls = el.querySelector('[data-stack-cash-info]');
     const restoreCash = cashControls.hidden && !saved;
     cashControls.hidden = !!saved;

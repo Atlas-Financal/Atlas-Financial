@@ -175,5 +175,21 @@ const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' â
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
 
+  const refreshFixture = fixture();
+  const checkedAt = '2026-08-20T11:00:00.000Z';
+  refreshFixture.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = checkedAt;
+  const qualified = await loadStackPage({ data: refreshFixture });
+  refreshFixture.liveOverlay.retainedRefresh = {
+    observedAt: checkedAt,
+    attempt: { checkedAt: '2026-08-20T12:00:00.000Z', qualified: false, reason: 'current-plan-withheld' },
+  };
+  const retained = await loadStackPage({ data: refreshFixture });
+  ok(retained.status() === 'rendered' && qualified.status() === 'rendered', 'both refresh responses render Stack');
+  const displayed = (page, hook) => page.document.getElementById('stack-root').querySelector(hook).textContent;
+  assert.equal(displayed(retained, '[data-stack-refresh-status]'), 'Refresh withheld. Showing the last complete refresh.');
+  assert.equal(displayed(qualified, '[data-stack-refresh-status]'), '');
+  assert.equal(displayed(retained, '[data-stack-updated]'), displayed(qualified, '[data-stack-updated]'));
+  assert.match(displayed(retained, '[data-stack-updated]'), /^as of Aug 20/);
+
   console.log(`test-stack-page-harness: ${checks} checks passed`);
 })().catch(error => { console.error(error); process.exit(1); });

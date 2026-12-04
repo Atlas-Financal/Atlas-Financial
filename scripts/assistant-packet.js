@@ -1034,6 +1034,21 @@ function projectSourceCheck(input) {
   return unavailable('invalid-source-check');
 }
 
+function retainedRefreshMetadata(retained, check) {
+  const attempt = require('./live-plan').projectRetainedAttempt(retained.attempt);
+  // Join the worker's rejection only to its own served receipt, including after a cold restore.
+  if (attempt?.reason === 'current-plan-withheld' && retained.attempt.qualified === false
+    && check?.retained === true && check.qualified === false && Array.isArray(check.displayHolds)
+    && check.reason === attempt.reason && check.source === attempt.source
+    && check.checkedAt === attempt.checkedAt && check.attemptedAt === attempt.attemptedAt) {
+    const codes = ['operating-plan-unavailable', 'card-purchase-coverage-unconfirmed']
+      .filter(code => check.displayHolds.includes(code));
+    if (codes.length) attempt.displayHolds = codes;
+  }
+  return { schema: retained.schema, observedAt: retained.observedAt, asOf: retained.asOf, attempt,
+    ...(retained.figureTrust === 'estimated' ? { figureTrust: 'estimated' } : {}) };
+}
+
 function metadataBlock(data, opts, advice, settlement) {
   const salaryMatcherDiagnostic = SalaryDiagnostic.project(
     data?.liveOverlay?.observationReceipt?.salaryMatcherDiagnostic);
@@ -1076,7 +1091,7 @@ function metadataBlock(data, opts, advice, settlement) {
       liveOverlayReason: overlay && overlay.reason ? overlay.reason : null,
       confidence,
       writesCanonicalState: false,
-      ...(overlay?.retainedRefresh ? { retainedRefresh: clone(overlay.retainedRefresh) } : {}),
+      ...(overlay?.retainedRefresh ? { retainedRefresh: retainedRefreshMetadata(overlay.retainedRefresh, opts.sourceCheck?.check) } : {}),
     },
     coverage: {
       summary: (data && data.meta && data.meta.coverage) || null,

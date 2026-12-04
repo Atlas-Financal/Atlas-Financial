@@ -265,11 +265,17 @@ function planWithheld(data) {
 // A complete source cohort can still leave the whole picture on hold. Refresh
 // trust already projects Forecast's card-coverage refusal under its own ID.
 // Use it only to choose the picture; ready estimates remain eligible.
-function displayWithheld(data) {
-  if (planWithheld(data)) return true;
+function displayHoldCodes(data) {
+  const codes = [];
+  if (planWithheld(data)) codes.push('operating-plan-unavailable');
   const limits = data?.refreshTrust?.coverageLimits;
-  return data?.liveOverlay?.applied === true && Array.isArray(limits)
-    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed');
+  if (data?.liveOverlay?.applied === true && Array.isArray(limits)
+    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed')) codes.push('card-purchase-coverage-unconfirmed');
+  return codes;
+}
+
+function displayWithheld(data) {
+  return displayHoldCodes(data).length > 0;
 }
 
 function lastKnownCardActivity(previous, display, current) {
@@ -526,4 +532,4 @@ function create() {
   });
 }
 module.exports = { SCHEMA, sourceInputs, amountFixedDerivation, billPaymentHistory, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayWithheld, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, create };
