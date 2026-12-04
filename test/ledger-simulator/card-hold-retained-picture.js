@@ -98,6 +98,15 @@ async function checkRefreshAndReplay(multi = false) {
       const credit = period => period.stackSummary.credit;
       const coldData = await fetch(makeTwin('2026-09-19'));
       assert.equal(coldData.liveOverlay.scopedCardRefresh, true, 'missing prior line does not prevent independent release');
+      // A first scoped refresh after startup has no prior memory slot: publishing it must initialise memory, not throw
+      // (the worker swallows that throw, which would silently drop the retained evidence and display).
+      {
+        const fresh = Memory.create();
+        const coldInput = makeTwin('2026-09-19');
+        fresh.publish('latest-source', { schema: Memory.SCHEMA, payload: { ...coldInput.payload, fetchedAt: coldData.liveOverlay.fetchedAt } }, { context: 'cold-scoped',
+          householdAccountId: 'invented-household', lastBudgetAccountId: 'invented-household', credentialSource: 'env',
+          data: coldData, checkedAt: coldData.liveOverlay.fetchedAt }, undefined, Forecast.cardActivityForDisplay(coldData));
+      }
       const cold = credit(report(coldData));
       const relevant = lines => lines.filter(line => ['travelvisa', 'mbna'].includes(line.id));
       assert.equal(relevant(cold.lines).length, 2);
@@ -137,8 +146,9 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(credit(current).totals.target.amount, null);
       const page = await loadStackPage({ data: scoped, periods: { monthly: [] } });
       assert.equal(page.status(), 'rendered');
-      assert.equal((page.blockHtml('credit').match(/Purchases to confirm/g) || []).length, 2);
-      assert.match(page.blockHtml('credit'), /As of 2026-09-19/);
+      // Owner ruling (2026-12-02): the Credit rows stay bare, name and paid / total. A held card shows its last
+      // reliable figure or a dash; the note and the date live only in the refresh-status line below.
+      assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small/);
       const shell = page.document.getElementById('stack-root');
       assert.match(shell.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
       assert.match(shell.querySelector('[data-stack-refresh-status]').textContent, /Purchases to confirm|purchases to confirm/);

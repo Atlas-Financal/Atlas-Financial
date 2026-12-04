@@ -190,10 +190,7 @@
       } else {
         figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
       }
-      const when = line?.cardActivityHold === true && typeof line.cardActivityAsOf === 'string'
-        && /^\d{4}-\d{2}-\d{2}$/.test(line.cardActivityAsOf) ? ' · As of ' + line.cardActivityAsOf : '';
-      const hold = line?.cardActivityHold === true ? '<small>' + escape('Purchases to confirm' + when) + '</small>' : '';
-      return `<li class="wf-card" data-row="card" data-debt-id="${escape(row && row.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, row && row.debtId))}</b>${hold}</span>`
+      return `<li class="wf-card" data-row="card" data-debt-id="${escape(row && row.debtId)}"><span class="wf-name"><b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`
         + `<span class="wf-amt wf-card-figures">${figure}</span></li>`;
     }).join('');
   }

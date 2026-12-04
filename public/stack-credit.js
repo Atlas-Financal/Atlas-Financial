@@ -155,7 +155,6 @@
     const r = readLine(line, view);
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
       + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
-      + (line.cardActivityHold === true ? '<small>' + esc(holdNote(line, day => day)) + '</small>' : '')
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
       + `<span class="stack-credit-fig stack-n">${figureHtml(r)}</span>`
