@@ -820,13 +820,15 @@ if (!isMainThread) {
         // its shell) as before. A replay of that withheld observation (an
         // ordinary page load) takes the same fallback, but is not a new
         // provider check.
-        if (result?.data && completeDisplay && ObservationMemory.displayWithheld(result.data)) {
+        const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
+        if (displayHolds.length) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
           if (unresolvedIncomeHold(result.data)) attempt.incomeHold = true;
           if (job.evidence) attempt.source = null;
           const clear = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt, false);
           if (clear && !ObservationMemory.displayWithheld(clear.data)) {
-            job.displayCheck = clear.check;
+            // Only this attempt selected an older picture. Keep its candidate codes off that picture.
+            job.displayCheck = { ...clear.check, displayHolds };
             job.servedRetained = true;
             return finishJob(job, null, clear.data);
           }

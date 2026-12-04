@@ -1941,17 +1941,20 @@ const RETAINED_ATTEMPT_REASONS = Object.freeze(['stale-live-cash-evidence', 'mis
   'live-refresh-timeout', 'live-refresh-invalidated', 'live-refresh-busy', 'current-observation-unavailable',
   'current-plan-withheld']);
 
+function projectRetainedAttempt(raw) {
+  const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)
+    && Number.isFinite(Date.parse(value)) ? value : null;
+  const reasons = new Set(RETAINED_ATTEMPT_REASONS);
+  return raw ? { source: raw.source === 'provider' ? 'provider' : null,
+    qualified: false, checkedAt: timestamp(raw.checkedAt), attemptedAt: timestamp(raw.attemptedAt),
+    reason: reasons.has(raw.reason) ? raw.reason : 'current-observation-unavailable' } : null;
+}
+
 // Display only: preserve one complete worker publication wholesale. A failed
 // attempt contributes provenance, never balances, transactions or coverage.
 // The retained original financial date remains Forecast's sole planning basis.
 function withLatestCompleteRefresh(retained, attempt, estimated = false) {
-  const raw = attempt || retained.attempt;
-  const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)
-    && Number.isFinite(Date.parse(value)) ? value : null;
-  const reasons = new Set(RETAINED_ATTEMPT_REASONS);
-  const receipt = raw ? { source: raw.source === 'provider' ? 'provider' : null,
-    qualified: false, checkedAt: timestamp(raw.checkedAt), attemptedAt: timestamp(raw.attemptedAt),
-    reason: reasons.has(raw.reason) ? raw.reason : 'current-observation-unavailable' } : null;
+  const receipt = projectRetainedAttempt(attempt || retained.attempt);
   const next = clone(retained.data);
   next.liveOverlay.retainedRefresh = {
     schema: 'atlas-latest-complete-refresh/v1',
@@ -2540,6 +2543,7 @@ const api = {
   applyForServer,
   withLatestCompleteRefresh,
   RETAINED_ATTEMPT_REASONS,
+  projectRetainedAttempt,
   withoutCompleteRefresh,
   retainableSavingsEvidence,
   failedRefreshWithCarriedSavings,
