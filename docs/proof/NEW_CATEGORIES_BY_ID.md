@@ -10,19 +10,20 @@ label only. Each is in exactly one place:
 
 | Case | Where it is |
 |---|---|
-| The group has a plan row (`lunchMoneyCategoryGroupId`), or the name is one the plan's own rows answer to | The incumbent row, as before. Never listed again. |
-| An eligible id with no mapping | A named detail under **Other spending**, active or not, with no target of its own. A group lists its children beneath it; the group's figure is theirs, deducted once. |
-| An id the owner-approved map names | Its own **dedicated row**. Its purchases leave Other in the same pass. |
+| The group has a plan row (`lunchMoneyCategoryGroupId`), or the name is one a plan row found by its name alone answers to (or the read did not carry the category's group) | The incumbent row, as before. Never listed again. |
+| An eligible id with no mapping | A named detail under **Other spending**, active or not, with no target of its own. A group lists its children beneath it; the group's figure is theirs, deducted once. A live group with nothing in it yet is listed too, at 0; an archived empty one is not. |
+| An id the owner-approved map names | Its own **dedicated row**. Its purchases leave Other in the same pass, and a card purchase it holds is offset in Credit exactly as one held in Other is, so mapping never changes the combined deduction. |
 | Income, transfer, bill, interest, card-minimum or excluded categories | Never listed. |
 
 An archived category is listed only while it still holds spending in the open period, under
 its last name, and an archived id given a row shows no row without spending. A rename changes
 only the label; the id keeps its row. A different id with an old name is a new, unmapped entry.
+Ownership is by id, not by name. A mapped id renamed to a name a plan row answers to keeps its dedicated row, and a new id whose name only matches a row that a Lunch Money group owns is read by its id: its purchases are published under the plan's neutral no-group label (the one a category known to be in no group already gets, OD-018), so they reach Other spending or the dedicated row and never the incumbent row. Names Forecast keys an identity on (income, transfers, bills, interest, the owners' names, what the plan excludes, a card's minimum category) are never new categories, whatever their id.
 A closed period keeps its saved close: it is read from the capture, never rebuilt from the
 current catalog.
 
 A dedicated row plans nothing unless Lunch Money holds a budget for it: the group's own budget
-when set, otherwise the sum of its live children's, never both. A child split out on its own
+when set, otherwise the sum of the live children it still owns, never both: a child on its own row, or one not listed at all, is no part of the group's figure. A child split out on its own
 row, when only its group's budget is known, gets no share of it. With no target the row holds
 what is spent. Its class stays `unclassified` until the owner chooses; the class is published
 for the page and changes no essential reserve.

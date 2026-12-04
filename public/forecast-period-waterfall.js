@@ -150,6 +150,9 @@
       return entry && entry.row && managedRows.has(entry.row) ? entry.row : null;
     };
     const managedRecon = new Map();
+    // Card charges a dedicated row holds: the Credit line already counts them where that row's hold deducts them, as it
+    // does a charge held in Other spending (otherCardCharges), so mapping a category never changes the combined deduction.
+    const managedCardCharges = new Map();
     const detailSpent = new Map();
     const alreadyBudgeted = new Set();
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
@@ -206,6 +209,7 @@
           if (managedId) {
             if (!managedRecon.has(managedId)) managedRecon.set(managedId, []);
             managedRecon.get(managedId).push(row);
+            if (counted > 0 && tx.accountRole === 'revolving-credit') managedCardCharges.set(tx, managedId);
             if (isDuplicate && row.pending === true) possibleDuplicateCategories.add(managedId);
             continue;
           }
@@ -497,8 +501,11 @@
       const leaf = entry => ({ ref: entry.ref, label: entry.label, spent: spentOf(entry) });
       for (const entry of discovery.entries) {
         if (entry.kind === 'group') {
-          const children = discovery.entries.filter(c => c.kind === 'category' && c.parentRef === entry.ref && shown(c)).map(leaf);
-          if (!children.length || !unfiled(entry)) continue;
+          const kids = discovery.entries.filter(c => c.kind === 'category' && c.parentRef === entry.ref);
+          const children = kids.filter(shown).map(leaf);
+          // A live group with no children yet is named before it has any activity; an archived one, or one whose
+          // children are all hidden archived categories, is not.
+          if (!unfiled(entry) || !(children.length || (!kids.length && !entry.archived))) continue;
           otherDetails.push({ ref: entry.ref, label: entry.label,
             spent: detailKnown ? roundCent(children.reduce((sum, c) => sum + c.spent, 0)) : null, children });
         } else if (entry.parentRef === null && shown(entry)) otherDetails.push(leaf(entry));
@@ -641,6 +648,11 @@
         recon: [], pendingRecon: [], alsoCounted: [], spentCountedElsewhere: null });
     }
     if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
+    // A dedicated row offsets Credit only while its own hold is a measured one entering this deduction: never a withheld
+    // or scoped row, and never when the period's targets are unavailable.
+    if (!targetsInvalid && !ledgerTargetWithheld) for (const [tx, rowId] of managedCardCharges) {
+      if (items.some(row => row.id === rowId && row.managedCategory === true && !row.withheldReason && row.hold > 0)) otherCardCharges.add(tx);
+    }
     return {
       items, otherCardCharges, heldSpend, movedCash,
       // An invalid declared target or an included unavailable ledger target has

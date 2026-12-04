@@ -12,11 +12,15 @@
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const Forecast = require('../../public/forecast');
+const { world: household } = require('./household');
+const { observation } = require('./replay');
 
 const SETTINGS = { budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' };
 const OCCURRENCES = budgeted => ['2026-09', '2026-10', '2026-11', '2026-12'].map(m => ({
   start_date: m + '-01', end_date: m + '-' + (m.endsWith('09') || m.endsWith('11') ? '30' : '31'), budgeted }));
 const payday = monthly => Math.round(monthly * 14 / 30.4375 * 100) / 100;
+const round2 = v => Math.round(v * 100) / 100;
+const OLD_ARCHIVED_CHILD = 311;
 const GROUP = 9300, KAYAK = 301, CLIMB = 302, POTTERY = 303, BAKERY = 304, OLD_ARCHIVED = 305, KAYAK_AGAIN = 306;
 
 // opts: rows (the owner-approved map), kayakName, extra categories, budgets { categoryId: monthly }, purchases.
@@ -36,7 +40,7 @@ function world(opts = {}) {
     { id: 108, name: 'Payroll', is_income: true },
   ];
   w.budget = [{ id: 'groceries', label: 'Groceries', class: 'essential', plannedPayday: 90, confidence: 'confirmed',
-    from: ['Groceries'], lunchMoneyCategoryGroupId: 9100 }];
+    from: ['Groceries'], lunchMoneyCategoryGroupId: 9100 }, ...(opts.extraBudget || [])];
   w.transactions = [
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     ...(opts.purchases || []).map(([id, amount, date]) => H.lm({ date: date || '2026-10-12', amount,
@@ -154,11 +158,89 @@ async function proveNewCategoriesById() {
   const published = JSON.stringify([served.categoryDiscovery, served.transactions.map(tx => tx.categoryRef)]);
   assert.ok(/cat-[0-9a-f]{12}/.test(published), 'control: the packet carries references');
   for (const id of [KAYAK, CLIMB, POTTERY, GROUP, OLD_ARCHIVED]) {
-    assert.ok(!new RegExp('\b' + id + '\b').test(published), 'no Lunch Money id ' + id + ' in the published discovery');
+    assert.ok(!new RegExp('\\b' + id + '\\b').test(published), 'no Lunch Money id ' + id + ' in the published discovery');
   }
-  assert.ok(!/categoryIds|"id":s*d/.test(published), 'and none of the private map');
+  assert.ok(!/categoryIds|"id":\s*\d/.test(published), 'and none of the private map');
 
-  // 10. A closed past period keeps its saved close. Captured with the mapping, it still shows the dedicated row under
+  // 11. A group and one of its children both mapped. The group's target is its own budget, else the children it still
+  // owns: a child on its own row is not summed into the group's figure as well (it would be held twice). Children that
+  // are not listed at all (a name-keyed identity, an archived category) are no part of it either.
+  const both = [{ rowId: 'outdoors', categoryIds: [GROUP] }, { rowId: 'kayaking', categoryIds: [KAYAK] }];
+  const bothMapped = current({ purchases: [[KAYAK, 12], [CLIMB, 4]], rows: both, budgets: { [KAYAK]: 30, [CLIMB]: 40 } });
+  assert.equal(bothMapped.byId('kayaking').planned, payday(30), 'the split-out child holds its own 30');
+  assert.equal(bothMapped.byId('outdoors').planned, payday(40), 'the group holds only the child it owns (40), not 30 + 40 (old behaviour: 70)');
+  assert.equal(bothMapped.byId('kayaking').spent, 12, 'the child\'s 12 is on its own row');
+  assert.equal(bothMapped.byId('outdoors').spent, 4, 'and the group keeps the 4 it owns');
+  assert.equal(bothMapped.byId('kayaking').hold + bothMapped.byId('outdoors').hold, round2(payday(30) + payday(40)),
+    'the two rows hold 70 between them, once');
+  const ownedOnly = current({ purchases: [[CLIMB, 4]], rows: groupRows, budgets: { [KAYAK]: 30, [CLIMB]: 40, 310: 25, [OLD_ARCHIVED_CHILD]: 15 },
+    extraCategories: [{ id: 310, name: 'Interest charge', group_id: GROUP }, { id: OLD_ARCHIVED_CHILD, name: 'Invented old paddle', group_id: GROUP, archived: true }] });
+  assert.equal(ownedOnly.byId('outdoors').planned, payday(70), 'an unlisted identity (25) and an archived child (15) add nothing to the group\'s 30 + 40');
+
+  // 12. Ownership is by id, not by name. A mapped id renamed to a name an incumbent row answers to keeps its row (and
+  // the incumbent keeps its own); a new id with such a name is read by its id, never counted on the incumbent row.
+  const named = [{ rowId: 'kayaking', label: 'Invented kayaking', categoryIds: [KAYAK] }];
+  const toGroupOwned = current({ purchases: [[KAYAK, 12], [201, 6]], rows: named, kayakName: 'Groceries' });
+  assert.equal(toGroupOwned.byId('kayaking').spent, 12, 'renamed to a group-owned row\'s label: the mapped id keeps its 12 (old behaviour: no row)');
+  assert.equal(toGroupOwned.byId('groceries').spent, 6, 'and Groceries keeps only its own category\'s 6');
+  assert.equal(toGroupOwned.other.spent, 0, 'nothing in Other');
+  const pets = [{ id: 'pets', label: 'Invented pets', class: 'discretionary', plannedPayday: 20, confidence: 'confirmed', from: ['Invented pets'] }];
+  const toNameOnly = current({ purchases: [[KAYAK, 12]], rows: named, kayakName: 'Invented pets', extraBudget: pets });
+  assert.equal(toNameOnly.byId('kayaking').spent, 12, 'renamed to a name-only row\'s name: the owner\'s mapping by id still wins');
+  assert.equal(toNameOnly.byId('pets').spent, 0, 'the name-only row does not take it');
+  const newId = current({ purchases: [[310, 9], [201, 6]], extraCategories: [{ id: 310, name: 'Groceries', group_id: null }] });
+  assert.equal(newId.other.spent, 9, 'a new id named like a group-owned row is not that row\'s: its 9 is in Other (old behaviour: dropped, counted on Groceries)');
+  assert.equal(detail(newId, 'Groceries').spent, 9, 'listed under its own name, unmapped');
+  assert.equal(newId.byId('groceries').spent, 6, 'Groceries keeps only the category it owns by id');
+  assert.equal(newId.byId('groceries').planned, 90, 'and its target');
+  // In a group the plan names no row for, a category is still read by its name, as before: a row found by its name alone
+  // keeps it, and an id named like a group-owned row's label is read by its id instead.
+  const unclaimed = { id: 9500, name: 'Invented misc group', is_group: true };
+  const inUnclaimed = current({ purchases: [[310, 9], [201, 6]], extraCategories: [unclaimed, { id: 310, name: 'Groceries', group_id: 9500 }] });
+  assert.equal(inUnclaimed.other.spent, 9, 'a new id named like Groceries, in a group the plan names no row for: its 9 is in Other (old behaviour: counted on Groceries by its name)');
+  assert.equal(inUnclaimed.byId('groceries').spent, 6, 'Groceries keeps only the category it owns by id');
+  assert.equal(detail(inUnclaimed, 'Invented misc group').children.map(c => c.label).join(), 'Groceries', 'listed under its own name, beneath its group');
+  const incumbentByName = current({ purchases: [[310, 9]], extraBudget: pets, extraCategories: [unclaimed, { id: 310, name: 'Invented pets', group_id: 9500 }] });
+  assert.ok(!detailLabels(incumbentByName).includes('Invented pets'),
+    'control: a category a row finds by its name alone is that incumbent row, never listed again as a new category (existing mappings unchanged)');
+
+  // 13. A live group with nothing in it yet is named before any activity, with no spending and no target of its own; an
+  // archived empty group is not.
+  const emptyGroups = current({ extraCategories: [{ id: 9400, name: 'Invented empty group', is_group: true },
+    { id: 9401, name: 'Invented retired group', is_group: true, archived: true }] });
+  const empty = detail(emptyGroups, 'Invented empty group');
+  assert.ok(empty, 'a new empty group is listed (old behaviour: it disappeared)');
+  assert.equal(empty.spent, 0, 'at 0, nothing invented');
+  assert.deepEqual(empty.children, [], 'with nothing beneath it');
+  assert.equal(emptyGroups.other.planned, null, 'and no target');
+  assert.ok(!detailLabels(emptyGroups).includes('Invented retired group'), 'an archived empty group is not');
+
+  // 14. Mapping a category never changes what the household sets aside. A 12.34 purchase on a second card counts once
+  // either way: the Budget hold and Surplus are the same unmapped and mapped, so Credit still offsets the charge the
+  // dedicated row holds. Surplus: pay 2,314.42 − kiln 65.76 − bell 13.14 − card minimum 34.37 − second minimum 11.03 −
+  // line minimum 80.90 − hold 493.73 (the 481.39 base plus the 12.34) = 1,615.49.
+  const onCard = async rows => {
+    const ev = { start: 3, rows: [{ id: 775002, key: 'second', cents: 1234, payee: 'Invented merchant', label: 'Uncategorized', when: 3, sync: 3,
+      raw: { category_id: 9901 } }], entries: [{ id: 775002, key: 'second', cents: 1234, day: 3 }],
+      configure: w => { w.categories.push({ id: 9901, name: 'Invented sailing', group_id: null }); if (rows) w.categoryRows = rows; } };
+    const observed = await observation(73, 3, [ev], undefined, household(73, 3, [ev]));
+    assert.ok(observed.qualified, 'the invented reading qualifies');
+    const d = observed.data;
+    const view = Forecast.recommend(d.plan, d.meta.asOf, Forecast.budgetRecommendInputs(d, { periods: [], settlementEvidence: null }))
+      .payPeriodViews.find(p => p.role === 'active');
+    const line = view.stackSummary.credit.lines.find(l => l.id === 'cashback');
+    return { hold: Math.round(view.budgetHold * 100), surplus: Math.round(view.stackSummary.surplus.amount * 100),
+      offset: (line.deduction || line.amount).countedOffset, spent: view.householdBudget.find(r => r.id === (rows ? 'sailing' : 'other-spending')).spent };
+  };
+  const cardUnmapped = await onCard(null);
+  const cardMapped = await onCard([{ rowId: 'sailing', categoryIds: [9901] }]);
+  assert.equal(cardUnmapped.hold, 49373, 'unmapped: the Budget hold is 481.39 + 12.34');
+  assert.equal(cardUnmapped.surplus, 161549, 'unmapped: Surplus is 1,615.49');
+  assert.equal(cardMapped.spent, 12.34, 'mapped: the 12.34 is on its own row');
+  assert.equal(cardMapped.hold, 49373, 'mapped: the Budget hold is the same');
+  assert.equal(cardMapped.surplus, 161549, 'mapped: Surplus is the same (old behaviour: 1,614.18, the charge deducted again through Credit)');
+  assert.equal(cardMapped.offset, cardUnmapped.offset, 'the charge Credit already counts is the same mapped or not');
+  // 10. (Last: the closing capture needs a committed tree.) A closed past period keeps its saved close. Captured with the mapping, it still shows the dedicated row under
   // its saved name after the category is renamed and the mapping is gone: never rebuilt from today's catalog.
   const dated = o => {
     const w = world({ ...o, purchases: [[KAYAK, 12, '2026-10-02']] });
@@ -187,6 +269,7 @@ async function proveNewCategoriesById() {
   assert.equal(savedRow.spent, 12, 'with the 12 it closed with');
   assert.equal(savedRow.label, 'Invented kayaking', 'under the name it closed with, not the later rename');
   assert.equal((closed.householdBudget || []).find(r => r && r.otherSpending), undefined, 'and no Other spending is rebuilt beside it');
+
   return { moved: after.byId('kayaking').spent, other: after.other.spent };
 }
 

@@ -6615,19 +6615,25 @@ function assertCategoryRows(mapDoc, plan) {
   return block.rows;
 }
 
-// The names the plan's own rows answer to: a row's label, owner line and aliases, and what the plan excludes. A
-// category answering to one of them is the incumbent row's, found by its name as before, never a new category.
-function planConfiguredCategoryNames(plan) {
-  const names = new Set();
-  const add = v => { if (typeof v === 'string' && v.trim()) names.add(v.trim().toLowerCase()); };
+// The names the plan's own rows answer to, in three kinds. A row's label, owner line and aliases: when the row is found
+// by its name alone ("nameOnly"), a category answering to one of them is that incumbent row's, never a new category;
+// when the row is owned by a Lunch Money group id ("groupOwned"), the group is the owner and a name that merely matches
+// is a label, not ownership. What the plan excludes ("excluded") is a name-keyed identity Forecast owns, as the
+// non-budget list is.
+function planConfiguredCategoryNames(plan, groupOwnedRowIds) {
+  const nameOnly = new Set(), groupOwned = new Set(), excluded = new Set();
+  const norm = v => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
   const budget = (plan && plan.budget) || {};
   for (const row of (Array.isArray(budget.categories) ? budget.categories : [])) {
     if (!row) continue;
-    add(row.id); add(row.label); add(row.ownerLine);
-    for (const from of (Array.isArray(row.from) ? row.from : [])) add(from);
+    const into = groupOwnedRowIds.has(row.id) ? groupOwned : nameOnly;
+    for (const v of [row.id, row.label, row.ownerLine, ...(Array.isArray(row.from) ? row.from : [])]) { const n = norm(v); if (n) into.add(n); }
   }
-  for (const row of (Array.isArray(budget.excluded) ? budget.excluded : [])) { if (row) { add(row.from); add(row.label); } }
-  return names;
+  for (const row of (Array.isArray(budget.excluded) ? budget.excluded : [])) {
+    if (!row) continue;
+    for (const v of [row.from, row.label]) { const n = norm(v); if (n) excluded.add(n); }
+  }
+  return { nameOnly, groupOwned, excluded };
 }
 
 // Would a purchase in a category with this name reach Other spending? Asked of Forecast's own classifier, as the
@@ -6652,15 +6658,18 @@ function reachesOtherSpending(label, plan, asOf) {
     && !Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls);
 }
 
-// { block, refs }: the packet's categoryDiscovery block (null when the read carries no catalog) and, for each
-// discovered category id, the reference its purchases carry.
+// { block, refs, neutral }: the packet's categoryDiscovery block (null when the read carries no catalog), for each
+// discovered category id the reference its purchases carry, and the ids whose purchases must not be read by their name
+// (see below).
 function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asOf) {
   const mapped = assertCategoryRows(mapDoc, plan);
   const refs = new Map();
-  if (!Array.isArray(rawCategories) || !asOf) return { block: null, refs };
+  const neutral = new Set();
+  if (!Array.isArray(rawCategories) || !asOf) return { block: null, refs, neutral };
   const catalog = categoryIndexFromPayload({ categories: rawCategories });
   const rowIdByGroup = groupRowIdsForPlan(plan);
-  const configuredNames = planConfiguredCategoryNames(plan);
+  const configuredNames = planConfiguredCategoryNames(plan, new Set(rowIdByGroup.values()));
+  const neutralLabel = noGroupLabelForPlan(plan);
   const rowOfId = new Map();
   for (const row of mapped) for (const id of row.categoryIds) rowOfId.set(String(id), row.rowId);
   const eligible = cat => !cat.isIncome && !cat.excludeFromTotals && !cat.excludeFromBudget;
@@ -6671,16 +6680,32 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
   for (const cat of catalog.values()) {
     if (!eligible(cat) || planClaimed(cat) || !categoryLabelOk(cat.name)) continue;
     if (cat.isGroup) { groupEntries.set(cat.id, cat); continue; }
-    // Names an incumbent rule owns outside the plan's rows (income, transfers, bills, interest, the owners' own
-    // names) and a card's minimum-payment category are never new categories.
+    // Name-keyed identities Forecast owns (income, transfers, bills, interest, the owners' own names, what the plan
+    // excludes) and a card's minimum-payment category are never new categories, whatever their id. A row found by its
+    // name alone is its category's incumbent, unless the owner mapped that id: ownership by id decides, so the
+    // mapped id keeps its identity and row if it is renamed to an incumbent's name. A name that merely matches a
+    // group-owned row's label is not that row's; the category is read by its id.
     const known = cat.name.trim().toLowerCase();
-    if (configuredNames.has(known) || NON_BUDGET_CATEGORY_LABELS.has(known) || MinimumCategory.categoryDebt(cat)
-      || !reachesOtherSpending(cat.name, plan, asOf)) continue;
+    if (configuredNames.excluded.has(known) || NON_BUDGET_CATEGORY_LABELS.has(known) || MinimumCategory.categoryDebt(cat)) continue;
+    // A category whose group the read did not carry says nothing about membership, so the incumbent label path stays in
+    // charge (#1878): every name an incumbent row answers to is that row's, unless the owner mapped the id.
+    const membershipKnown = Object.hasOwn(cat, 'groupId');
+    if (!rowOfId.has(cat.id) && (configuredNames.nameOnly.has(known) || (!membershipKnown && configuredNames.groupOwned.has(known)))) continue;
+    // Forecast files a purchase by the label it reads, so a purchase in a category whose name an incumbent row answers
+    // to is published under the plan's neutral label (the one a category known to be in no group already gets, OD-018)
+    // and reaches Other spending, or the dedicated row, as the id says; the entry keeps the category's own name.
+    const collides = configuredNames.nameOnly.has(known) || configuredNames.groupOwned.has(known);
+    if (!reachesOtherSpending(collides ? neutralLabel : cat.name, plan, asOf)) continue;
+    if (collides) neutral.add(cat.id);
     kids.push(cat);
   }
   const usedGroups = new Set(kids.map(cat => cat.groupId).filter(id => id != null && groupEntries.has(id)));
+  const hasChildren = new Set([...catalog.values()].filter(c => !c.isGroup && c.groupId != null).map(c => c.groupId));
   for (const [id, cat] of groupEntries) {
-    if (!usedGroups.has(id) && !rowOfId.has(id)) continue;
+    // A live group with nothing in it yet is listed before it has any activity; one whose children all belong to an
+    // incumbent is not (its children are listed or owned elsewhere), and an archived empty one is not.
+    const emptyLive = cat.archived !== true && !hasChildren.has(id);
+    if (!usedGroups.has(id) && !rowOfId.has(id) && !emptyLive) continue;
     entries.push({ ref: categoryRefOf('group', id), label: cat.name, kind: 'group', parentRef: null,
       archived: cat.archived === true, row: rowOfId.get(id) || null });
   }
@@ -6707,13 +6732,17 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
     const groupIds = new Set(live.filter(id => catalog.get(id).isGroup));
     // A category inside a mapped group is already in that group's figure.
     const counted = live.filter(id => catalog.get(id).isGroup || !groupIds.has(catalog.get(id).groupId));
+    // A group's children count toward its target only while the row owns them: a child on its own row, or one that is
+    // not listed at all (a name-keyed identity, a card minimum, archived), is no part of this row's figure.
+    const ownedRefs = new Set(entries.filter(entry => entry.kind === 'category' && entry.row === row.rowId && !entry.archived)
+      .map(entry => entry.ref));
     const periods = budgets && counted.length ? budgets.ordered.map(({ start, end }) => {
       const key = start + '|' + end;
       const values = counted.map(id => {
         const own = (budgets.byCategory.get(id) || new Map()).get(key);
         if (typeof own === 'number') return own;
         if (!catalog.get(id).isGroup) return null;
-        const childValues = [...(budgets.children.get(id) || [])].map(child => (budgets.byCategory.get(child) || new Map()).get(key))
+        const childValues = [...(budgets.children.get(id) || [])].filter(child => ownedRefs.has(categoryRefOf('category', child))).map(child => (budgets.byCategory.get(child) || new Map()).get(key))
           .filter(v => typeof v === 'number');
         return childValues.length ? childValues.reduce((a, b) => a + b, 0) : null;
       }).filter(v => typeof v === 'number');
@@ -6722,7 +6751,7 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
     rows.push({ id: row.rowId, label: named, class: row.class || 'unclassified', archived: live.length === 0,
       target: periods && periods.some(p => p.budgeted !== null) ? { periods } : null });
   }
-  return { block: { source: 'provider-observe:lunchmoney', status: 'read', entries, rows }, refs };
+  return { block: { source: 'provider-observe:lunchmoney', status: 'read', entries, rows }, refs, neutral };
 }
 
 function categoryDiscoveryLooksSanitized(block) {
@@ -7356,7 +7385,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       savingsPostingEvidence,
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
-      categoryLabel: categoryLabelForPacket(tx, opts.plan, groupRowIds, noGroupLabel),
+      categoryLabel: tx.categoryId != null && discovery.neutral.has(tx.categoryId) ? noGroupLabel
+        : categoryLabelForPacket(tx, opts.plan, groupRowIds, noGroupLabel),
       ...(tx.categoryId != null && discovery.refs.has(tx.categoryId) ? { categoryRef: discovery.refs.get(tx.categoryId) } : {}),
       displayedPayee: sanitizedMerchantIdentity(tx.payee),
       ...(displayedNote ? { displayedNote } : {}),
