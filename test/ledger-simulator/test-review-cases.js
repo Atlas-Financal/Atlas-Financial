@@ -190,14 +190,14 @@ async function main() {
     const es = [build(seed, 'category-' + ids[name], 3)],
       v = (await replay(seed, 3, es)).view;
     const buy = es[0].purchases[0];
-    const counted = v.buys.filter((r) => buy.ids.includes(r.id));
+    const counted = v.buys.filter((r) => buy.ids.includes(r.id) && !r.reclassifiedCashDebit);
     assert.equal(counted.length, excluded.has(name) ? 0 : 1, name);
     assert.ok(!findings(3, es, v, { baseline: base }).some((f) => f.check === 'purchase-once'), name);
     if (excluded.has(name)) {
       const amount = buy.versions[0].cents;
-      assert.equal(v.heldRows.find((r) => buy.ids.includes(r.id))?.cents, amount);
+      assert.equal([...v.heldRows, ...v.unassignedCashRows].find((r) => buy.ids.includes(r.id))?.cents, amount);
       assert.ok(
-        findings(3, es, { ...v, heldRows: [] }, { baseline: base }).some(
+        findings(3, es, { ...v, heldRows: [], unassignedCashRows: [] }, { baseline: base }).some(
           (f) => f.cause === 'classification/hold'
         )
       );

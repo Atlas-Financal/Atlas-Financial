@@ -11,9 +11,12 @@ const row = (html, key) => html.match(new RegExp('<li[^>]*data-row="' + key + '"
 const value = html => html.match(/data-source="budgetHold"[^>]*>([^<]*)<\/span>/)?.[1];
 
 async function proveBudgetReserveParity() {
+  // Each case carries one invented posted 93.72 debit that fits no other row; it is a line item under Other spending.
+  // Row 1: spent 1,127.91 is over target, so the reserve rises by the debit and the balance is unchanged (it was deducted separately before).
+  // Row 2: spent 230.98 is under the 925 target, so the reserve holds and the balance rises by the debit (381.28 + 93.72).
   for (const [other, reserve, target, balance, invalidTarget] of [
-    [1034.19, '$1,509.19', '$925', -202.91, false],
-    [137.26, '$925', '$925', 381.28, false],
+    [1034.19, '$1,602.91', '$925', -202.91, false],
+    [137.26, '$925', '$925', 475, false],
     [137.26, '', '', null, true],
   ]) {
     const input = build(other);
@@ -34,7 +37,7 @@ async function proveBudgetReserveParity() {
     if (target) assert.ok(heading.includes(target), 'the card keeps the plan target in its spent/target header');
     else assert.doesNotMatch(cardReserve, /\$0/, 'an unpublished reserve does not show a false zero');
     const view = page.context().recommendation.payPeriodViews.find(view => view.start === input.start);
-    assert.equal(view.balanceAfterDeductions ?? null, balance, 'the financial deduction itself did not move');
+    assert.equal(view.balanceAfterDeductions ?? null, balance, 'the Budget deduction counts the unassigned debit once');
     if (reserve) await proveNoReserveOnRecordedBases(page, input.start);
   }
 }

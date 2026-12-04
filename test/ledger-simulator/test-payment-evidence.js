@@ -28,7 +28,7 @@ async function proveScheduledPaymentEvidence() {
     row.cents = ambiguous.entries[0].cents = terms(seed).bill;
     row.notes = 'Invented kiln';
     const { view } = await replay(seed, day, [ambiguous], fault);
-    assert.ok(view.heldRows.some((entry) => entry.id === row.id));
+    assert.ok([...view.heldRows, ...view.unassignedCashRows].some((entry) => entry.id === row.id));
     const candidate = { ...view, moves: [
       { kind: 'pay', id: 'kiln', date: date(day), cents: row.cents },
       { kind: 'moneyMovementRequired' },

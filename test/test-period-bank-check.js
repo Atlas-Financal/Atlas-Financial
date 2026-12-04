@@ -76,16 +76,22 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   ok(cur.start === '2026-08-14' && cur.timelineRole === 'current', '1: published on the current period row');
 }
 
-// ---- 2 and 3 (audit): a transfer-labelled debit Atlas ignored reads as unexplained, and is listed, not explained
+// ---- 2 and 3 (audit): a transfer-labelled debit Atlas ignored reads as unexplained, and is listed, not explained.
+// A posted CAD debit that fits no other row is now counted under Other spending (D6), so it is no longer ignored; the ignored
+// case is a Transfer-labelled credit with no proven other side, which Atlas still does not count.
 {
-  const t = world({ legs: [{ amount: 400 }] }); // a 400.00 debit on Bills, category Transfer
-  eq(t.bc.gap, -400, '2: a 400 e-transfer Atlas ignored reads -400.00');
-  eq([t.bc.lists.atTheBankNotCounted.length, t.bc.lists.atTheBankNotCounted[0].amount], [1, 400], '2: it is in list A: at the bank, not counted');
+  const counted = world({ legs: [{ amount: 400 }] }); // a 400.00 posted CAD debit on Bills, category Transfer
+  eq(counted.bc.gap, 0, '2: a 400 posted debit Atlas counts under Other spending leaves no gap');
+  eq(counted.bc.lists.atTheBankNotCounted.length, 0, '2: it is counted, so it is not in list A');
+  law(counted.bc, '2');
+  const t = world({ legs: [{ amount: -400 }] }); // a 400.00 credit on Bills, category Transfer
+  eq(t.bc.gap, 400, '2: a 400 e-transfer credit Atlas ignored reads +400.00');
+  eq([t.bc.lists.atTheBankNotCounted.length, t.bc.lists.atTheBankNotCounted[0].amount], [1, -400], '2: it is in list A: at the bank, not counted');
   law(t.bc, '2');
   const g = world({ legs: [{ amount: 400, category: 11 }] }); // the same row filed Groceries: the ledger now accounts for it
   eq(g.bc.gap, 0, '2: the same row filed as Groceries counts: 0.00');
-  const two = world({ legs: [{ amount: 250 }, { amount: 150, date: '2026-08-18' }] }); // a savings move and an extra card payment, both Transfer
-  eq([two.bc.gap, two.bc.lists.atTheBankNotCounted.length], [-400, 2], '3: a savings move 250 and a card payment 150, both labelled Transfer: -400.00, two rows in list A');
+  const two = world({ legs: [{ amount: -250 }, { amount: -150, date: '2026-08-18' }] }); // two credits, both Transfer
+  eq([two.bc.gap, two.bc.lists.atTheBankNotCounted.length], [400, 2], '3: two credits of 250 and 150, both labelled Transfer and ignored: +400.00, two rows in list A');
   law(two.bc, '3');
 }
 
@@ -120,7 +126,8 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   eq(world({ legs: pair }).bc.gap, 0, '10: a proven A to B pair of 200 nets to zero: 0.00');
   eq(world({ legs: pair }).bc.lists.atTheBankNotCounted.length, 0, '10: the proven pair is counted (moved between accounts), so neither leg is listed as uncounted');
   law(world({ legs: pair }).bc, '10');
-  eq(world({ legs: [pair[0]] }).bc.gap, -200, '10: one leg without its partner reads -200.00');
+  eq(world({ legs: [pair[0]] }).bc.gap, -200, '10: one leg without its partner reads -200.00; an own-account transfer with its other side unposted stays out of Other spending');
+  eq(world({ legs: [pair[1]] }).bc.gap, 200, '10: a credit leg without its partner is not counted: reads +200.00');
 }
 
 // ---- 13: the edge day: the saved balance carries no cut, so rows dated the opening day are neither counted nor guessed at
@@ -321,7 +328,7 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   // a reversal whose parent payment the card ledger could not confirm (its legs are claimed by a second record): neither leg counts
   const clash = reverse(seedExplicit(), 20); clash.data.plan.cardPurchaseCoverage.payments.push({ ...structuredClone(clash.data.plan.cardPurchaseCoverage.payments[0]), id: 'invented-reused-legs' });
   const clashBank = bankOf(clash);
-  eq([clashBank.gap, clashBank.lists.atTheBankNotCounted.map(row => row.amount).sort((x, y) => x - y)], [-60, [-20, 80]], '20.4: a reversal whose parent payment is not confirmed is not accepted: the payment and its cash return both stay in list A');
+  eq([clashBank.gap, clashBank.lists.atTheBankNotCounted.map(row => row.amount).sort((x, y) => x - y)], [20, [-20]], '20.4: a reversal whose parent payment is not confirmed is not accepted: its cash return stays in list A; the unconfirmed 80 payment is a posted debit counted under Other spending (D6), so it is no longer listed');
   const aggRows = [['card', 80, null, 'purchase'], ['bills', 25, null, 'cash'], ['card', -25, null, 'credit']];
   const aggBank = rows => { const x = aggWorld.world(rows), live = Live.fromObservation(x), d = live.data, packet = d.liveOverlay.currentPeriodActuals;
     const advice = F.recommend(d.plan, x.asOf, { debts: d.debts, currentPeriodActuals: packet, observedCash: d.liveOverlay.observedCash, representedEvents: d.liveOverlay.representedEvents, periodHistory: [rec2026(500, 0)] });
@@ -423,7 +430,7 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   eq(paid.bc.gap, 0, '9: an 80 card payment from Bills that the card ledger accepted is counted: 0.00');
   law(paid.bc, '9');
   const unpaid = world({ legs: [{ amount: 80 }], cards: card(false) });
-  eq(unpaid.bc.gap, -80, '9: the same payment with no accepted pair is not counted: -80.00');
+  eq(unpaid.bc.gap, 0, '9: the same payment with no accepted pair is a posted debit that fits no other row, so it counts under Other spending (D6): 0.00');
 }
 
 // ---- 17: the saved block is served closed, and nothing renders it yet

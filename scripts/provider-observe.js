@@ -6890,6 +6890,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // it; emitted row id -> its provider id. Internal to this pass; never emitted.
   const groupChildIds = new Map(), providerIdOfRow = new Map();
   const bankDescriptions = new Map();
+  const atmNoteIds = new Set();
   const transferDescriptors = new Map();
   const join = [];
   const currencyUnconfirmed = [];
@@ -7141,6 +7142,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         : (tx.tagIds || []).includes(String(link.tagId)))));
     // Bounded display-only note, computed before the raw note is stripped.
     const displayedNote = displayedItemNote(tx.notes || tx.note);
+    if ((tx.notes || tx.note) === 'ATM Cash Withdrawal') atmNoteIds.add(localId);
     const bankDescription = bankDescriptionText(tx.originalName);
     if (bankDescription) bankDescriptions.set(localId, bankDescription);
     const payeeDestination = payeeCardDestination(tx, mapping, flags);
@@ -7567,6 +7569,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     for (const link of own) refs.add(link.ref);
     linkedChargeRefs.set(key, refs);
   }
+  const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
+    ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
+  }, asOf);
   for (let index = 0; index < txs.length; index++) {
     let row = txs[index];
     if (!row) continue;
@@ -7624,11 +7629,24 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // A Savings-paid purchase is still listed on the Budget (Savings audit PR 1),
     // and so is a held outflow under To confirm (rank 18; it was listed as
     // Other spending before, so it keeps the same identity fields).
-    if (!Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls)
-        && cls.kind !== 'savings-paid' && cls.kind !== 'held-outflow') {
+    // A row the Budget moves under Other spending (D6) shows only a closed
+    // label, so it is redacted here even though its kind is a held outflow.
+    if (unassignedCashIds.has(row.id) || (!Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls)
+        && cls.kind !== 'savings-paid' && cls.kind !== 'held-outflow')) {
       // Build the public shape directly. Deleting interior properties leaves
       // dictionary-mode rows for every subsequent validation and Forecast read.
       const { displayedPayee, originalMerchant, displayedNote, ...redacted } = row;
+      // Only the exact authorized ledger note may supply this closed label.
+      if (atmNoteIds.has(row.id) && unassignedCashIds.has(row.id)) redacted.unassignedCashAtm = true;
+      // Forecast re-reads this row from the packet and a configured cancelled-service match needs a merchant.
+      // Keep the plan's own configured key for that match (plan text, never ledger text), so removing the
+      // ledger text never changes how the row is classified.
+      if (unassignedCashIds.has(row.id)) {
+        const service = Forecast.classifyCurrentPeriodTransaction.cancelledServiceForTransaction(row, opts.plan);
+        const key = service && (service.merchantKeys || []).find(value => Forecast.classifyCurrentPeriodTransaction
+          .cancelledServiceForTransaction({ ...row, originalMerchant: value }, opts.plan) === service);
+        if (key) redacted.originalMerchant = key;
+      }
       txs[index] = redacted;
       row = redacted;
     }

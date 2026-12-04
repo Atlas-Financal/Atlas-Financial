@@ -2,24 +2,26 @@
 const assert=require('node:assert/strict'),F=require('../public/forecast'),fx=require('./fixtures/other-period-target');
 function period(f){return F.recommend(f.plan,f.date,{...f.plan.defaults,debts:[],currentPeriodActuals:f.packet}).payPeriodViews.find(p=>p.timelineRole==='current');}
 for(const [spent,cents] of [[0,0],[137.26,13726],[450,45000],[618.73,61873]]){
+ const D=9372,c2=cents+D,total=c2/100;// the invented 93.72 posted debit is a line item under Other (D6)
  const f=fx.build(spent),before=JSON.stringify(f.packet),p=period(f),r=p.householdBudget.find(x=>x.id==='other-spending');
- assert.ok(r);assert.equal(r.planned,450);assert.equal(r.spent,spent);
- assert.equal(r.hold,Math.max(45000,cents)/100,'consume once: no 450 + actual');
- assert.equal(r.remaining,(45000-cents)/100);assert.equal(r.overspend,Math.max(0,cents-45000)/100);
- assert.equal(p.budgetHold,(47500+Math.max(45000,cents))/100,'six invented category plans sum 475; independent max policy');
+ assert.ok(r);assert.equal(r.planned,450);assert.equal(r.spent,total,'Other spent is the observed Other plus the 93.72 posted unassigned debit');
+ assert.equal(r.hold,Math.max(45000,c2)/100,'consume once: no 450 + actual');
+ assert.equal(r.remaining,(45000-c2)/100);assert.equal(r.overspend,Math.max(0,c2-45000)/100);
+ assert.equal(p.budgetHold,(47500+Math.max(45000,c2))/100,'six invented category plans sum 475; independent max policy');
  // The fixture's invented 93.72 posted chequing debit is filed as Transfer with no proven
- // other side: it is held To confirm and leaves the remainder once (rank 18).
- assert.equal(p.predictedEndingBalanceTerms.heldOutflowSpending,93.72);
- assert.equal(p.balanceAfterDeductions,(140000-47500-Math.max(45000,cents)-9372)/100,'active deduction chain consumes the once-only reserve, not target plus actual; the unproven transfer leaves once');
+ // other side: it is a line item under Other spending, so no separate held term remains.
+ assert.ok(!p.predictedEndingBalanceTerms.heldOutflowSpending);
+ assert.equal(p.balanceAfterDeductions,(140000-47500-Math.max(45000,c2))/100,'active deduction chain consumes the once-only reserve, not target plus actual; the unassigned debit is inside it, counted once');
  assert.equal(p.budgetProgress.household.planned.amount,925,'original total includes one Other plan');
- assert.equal(p.budgetProgress.household.actual.amount,(11037+cents)/100);
+ assert.equal(p.budgetProgress.household.actual.amount,(11037+c2)/100);
  assert.equal(JSON.stringify(f.packet),before,'budget target does not rewrite actual evidence');
- assert.equal(r.recon.length,spent===0?0:1,'transaction membership remains original residual only');
- if(spent)assert.equal(r.recon[0].displayedPayee,'invented-other');
+ assert.equal(r.recon.length,spent===0?1:2,'membership is the original residual plus the one unassigned debit');
+ assert.equal(r.recon.filter(x=>x.reclassifiedCashDebit===true).length,1);
+ if(spent)assert.ok(r.recon.some(x=>x.displayedPayee==='invented-other'));
  const clone=fx.clone(f);delete clone.plan.budget.categories.at(-1).plannedPayday;delete clone.plan.budget.categories.at(-1).targetEffectiveFrom;
  const baseline=period(clone).householdBudget.find(x=>x.id==='other-spending');assert.deepEqual(r.recon,baseline?.recon||[]);
  assert.equal(p.fromTodayFunding.status,'ready');
- assert.equal(p.fromTodayFunding.remainingHousehold,(36463+Math.max(0,45000-cents))/100,'from today reserves only unused plan');
+ assert.equal(p.fromTodayFunding.remainingHousehold,(36463+Math.max(0,45000-c2))/100,'from today reserves only unused plan');
  const opts={...f.plan.defaults,debts:[],currentPeriodActuals:f.packet};
  const allocation=F.paydayAllocation(f.plan,f.date,opts);
  const otherCash=allocation.essentials.items.find(row=>row.id==='other-spend');
@@ -34,7 +36,7 @@ for(const [spent,cents] of [[0,0],[137.26,13726],[450,45000],[618.73,61873]]){
  assert.equal(action.categories.some(row=>row.id==='uncategorised'),false,'the same residual is not charged under a second identity');
 }
 const old=fx.build(137.26,'2026-09-20'),r=period(old).householdBudget.find(x=>x.id==='other-spending');
-assert.equal(r.planned,null);assert.equal(r.hold,137.26,'prior active period retains actual-only reserve');
+assert.equal(r.planned,null);assert.equal(r.hold,230.98,'prior active period retains actual-only reserve, including the 93.72 unassigned debit');
 const current=fx.build(),advice=F.recommend(current.plan,current.date,{...current.plan.defaults,debts:[],currentPeriodActuals:current.packet});
 const past=advice.payPeriodViews.find(p=>p.timelineRole==='past'&&p.start==='2026-09-11');
 assert.ok(past,'the covered prior completed Sep 11-24 period is exercised');
@@ -73,8 +75,8 @@ for(const date of ['2026-08-19','2026-09-24']){
 }
 const completed=fx.build(137.26,'2026-10-18'),completedAdvice=F.recommend(completed.plan,completed.date,{...completed.plan.defaults,debts:[],currentPeriodActuals:completed.packet});
 const completedOther=completedAdvice.payPeriodViews.find(p=>p.start===fx.effective).householdBudget.find(x=>x.id==='other-spending');
-assert.deepEqual([completedOther.planned,completedOther.spent,completedOther.hold,completedOther.remaining],[450,137.26,137.26,null],
- 'after-policy completed periods retain dated plan but only deduct observed consumption, with no current reserve');
+assert.deepEqual([completedOther.planned,completedOther.spent,completedOther.hold,completedOther.remaining],[450,230.98,230.98,null],
+ 'after-policy completed periods retain dated plan but only deduct observed consumption (137.26 plus the 93.72 unassigned debit), with no current reserve');
 assert.equal(completedAdvice.payPeriodViews.find(p=>p.start===fx.effective).budgetProgress.household.planned.amount,null,
  'configured dated target does not establish the original completed-period household plan');
 const next=advice.payPeriodViews.find(p=>p.timelineRole==='next');
@@ -94,7 +96,7 @@ pending.packet.transactions.push(pendingTx);
 const pendingCash=F.paydayAllocation(pending.plan,pending.date,{currentPeriodActuals:pending.packet,debts:[]}).essentials.items.find(row=>row.id==='other-spend');
 assert.deepEqual([pendingCash.posted,pendingCash.pending,pendingCash.required],[137.26,17.43,295.31],
  'known pending Other consumes category capacity once while its physical cash remains separately protected');
-assert.equal(period(pending).householdBudget.find(row=>row.id==='other-spending').spent,154.69,'calendar and cash consume identical eligible posted/pending evidence');
+assert.equal(period(pending).householdBudget.find(row=>row.id==='other-spending').spent,248.41,'the calendar adds the 93.72 unassigned debit to the posted and pending evidence the cash walk consumes (137.26 + 17.43)');
 const canonical=require('../data.json'),category=canonical.plan.budget.categories.find(x=>x.id==='other-spend');
 assert.equal(category.plannedPayday,450);assert.equal(category.plannedMonthly,null);assert.equal(category.futurePayPeriodReserve,undefined);
 assert.equal(category.targetEffectiveFrom,fx.effective);assert.equal(category.targetSource,'owner-stated-2026-10-04');
