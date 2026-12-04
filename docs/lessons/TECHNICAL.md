@@ -147,7 +147,7 @@ Forecast, not a second authority. Rules:
   #2141 7400261967 (the full packet read takes about 45–60 s and the
   client hangs up at 60 s; use the server logs); PR #2161 7411327854
   (DOT: the retained read emits closed scope and aggregate hold codes,
-  not card identities; the open #2146 log emits closed kind sets, not
+  not card identities; the #2146 log emits closed kind sets, not
   card IDs).
 - **Fact:** Source qualification and display publication are separate. A
   qualified refresh can still be held at display time. The retained status
@@ -162,8 +162,10 @@ Forecast, not a second authority. Rules:
   refresh. A checker that waits on the full packet records a timeout as a
   failure.
 - **How to apply:** read the authenticated retained status and the server
-  logs for the refresh attempt. Treat `displayHolds` as belonging to the
-  newest attempt and `retainedAsOf` as the older picture. Report only the
+  logs for the refresh attempt. Use the attempt-specific server logs to
+  establish which attempt a hold belongs to; otherwise report
+  `displayHolds` as the cached display status only, and `retainedAsOf`
+  as the older picture. Report only the
   supported closed fields (`status`, `current: false`, `retainedAsOf`,
   `displayHold`, `displayHolds`); never name a card as holding from the
   retained status. When the evidence is inconclusive, leave attribution
