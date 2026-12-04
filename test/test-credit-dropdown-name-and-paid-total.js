@@ -171,4 +171,58 @@ console.log('4. Only the Bills minimum is published (no Credit line): every row 
   ok(!descriptor(dropdown) && !DATE.test(text(dropdown)), 'the fallback adds no descriptor word, check, caption or date');
 }
 
+console.log('5. A held card (its refresh withheld the purchases to confirm) renders as bare as any other card');
+{
+  // Alpha keeps its last reliable figure and Charlie shows a dash; both are held with a dated reading. Neither row may say so:
+  // the refresh-status line in the shell names the held cards, the rows do not (owner ruling, 2026-12-02).
+  const heldLines = LINES.map(line => (['invAlpha', 'invCharlie'].includes(line.id)
+    ? { ...line, cardActivityHold: true, cardActivityAsOf: '2031-03-02' } : line));
+  const HELD = /Purchases to confirm|to confirm/i;
+  {
+    const { fns, win } = load();
+    const ctx = context(heldLines);
+    fns.credit(el(), ctx);
+    const opened = win.StackWaterfall.html(ctx, { creditOpen: true });
+    const rows = [...opened.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(m => text(m[1]));
+    ok(JSON.stringify(rows) === JSON.stringify(EXPECT_DROPDOWN), 'held cards read exactly "name paid / total" in the dropdown', JSON.stringify(rows));
+    const dropdown = opened.slice(opened.indexOf('<ul class="wf-cards"'), opened.indexOf('</ul>', opened.indexOf('<ul class="wf-cards"')));
+    ok(!HELD.test(text(dropdown)) && !descriptor(dropdown) && !DATE.test(text(dropdown)) && !/<small/.test(dropdown),
+      'a held card adds no note, date or second line to the dropdown');
+  }
+  {
+    const e = el();
+    const { fns } = load();
+    fns.credit(e, context(heldLines));
+    const rows = e.innerHTML.split('<li>').slice(1).map(text);
+    ok(JSON.stringify(rows) === JSON.stringify(EXPECT_STACK), 'held cards read exactly "name paid / total" in the Credit rows', JSON.stringify(rows));
+    const list = e.innerHTML.slice(e.innerHTML.indexOf('<ul class="stack-credit-list"'));
+    ok(!HELD.test(text(list)) && !descriptor(list) && !DATE.test(text(list)) && !/<small/.test(list),
+      'a held card adds no note, date or second line to the Credit rows');
+  }
+  // Mutants: the held note returning on either surface is caught by the same checks.
+  const cr = read('public/stack-credit.js');
+  const heldRow = cr.replace("+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}</b></span>`",
+    "+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}</b></span>${line.cardActivityHold === true ? '<small>Purchases to confirm \u00b7 As of 2031-03-02</small>' : ''}`");
+  assert.notEqual(heldRow, cr, 'the held-note row mutant applies');
+  {
+    const e = el();
+    const { fns } = load(undefined, heldRow);
+    fns.credit(e, context(heldLines));
+    const list = e.innerHTML.slice(e.innerHTML.indexOf('<ul class="stack-credit-list"'));
+    ok(HELD.test(text(list)) || /<small/.test(list), 'MUTANT: a restored held note on the Credit rows is caught');
+  }
+  const wf = read('public/stack-waterfall.js');
+  const heldWf = wf.replace("<b>${escape(cardLabel(ctx, row && row.debtId))}</b></span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;",
+    "<b>${escape(cardLabel(ctx, row && row.debtId))}</b>${line?.cardActivityHold === true ? '<small>Purchases to confirm \u00b7 As of 2031-03-02</small>' : ''}</span>`\n        + `<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;");
+  assert.notEqual(heldWf, wf, 'the held-note dropdown mutant applies');
+  {
+    const { fns, win } = load(heldWf);
+    const ctx = context(heldLines);
+    fns.credit(el(), ctx);
+    const opened = win.StackWaterfall.html(ctx, { creditOpen: true });
+    const dropdown = opened.slice(opened.indexOf('<ul class="wf-cards"'), opened.indexOf('</ul>', opened.indexOf('<ul class="wf-cards"')));
+    ok(HELD.test(text(dropdown)) || /<small/.test(dropdown), 'MUTANT: a restored held note in the dropdown is caught');
+  }
+}
+
 console.log(`\nAll ${checks} Credit dropdown name and paid / total checks passed`);

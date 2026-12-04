@@ -50,7 +50,8 @@
       // The card-target publication's own evidence (desk ruling (E)): the inputs the Credit tile read for itself.
       cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,
       // Only what the card publication reads of the overlay (its applied flag and per-account overlays).
-      cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays } : null,
+      cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays,
+        ...(overlay.scopedCardRefresh === true ? { scopedCardRefresh: true } : {}) } : null,
       ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
       ...(overlay?.applied === true && !overlay.retainedRefresh && overlay.savingsItemOpenings
         ? { savingsItemOpenings: overlay.savingsItemOpenings } : {}),

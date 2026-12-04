@@ -73,7 +73,7 @@ const copies = {
   shipped: require('../public/forecast.js'),
   exposed: compile(replaceOnce(exposeForecastPageProbe(SOURCE, 'stackBills'), EXPORT, '  Forecast.__stack = { periodAssignedBillParts, stackBills, periodBillLoadPartsByPeriod };\n' + EXPORT, 'expose'), 'exposed'),
   without: compile(replaceOnce(SOURCE, 'publishStackSummary(recommend(plan, asOf, opts), plan, asOf, opts)', 'recommend(plan, asOf, opts)', 'pass off'), 'without'),
-  subtractsHeld: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(';', ' - stackCents((view.heldOutflowsToConfirm && view.heldOutflowsToConfirm.total) || 0);'), 'subtracts held'), 'subtracts-held'),
+  subtractsHeld: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(';', " - stackCents(view.householdBudget.find(r => r.id === 'other-spending')?.spent || 0);"), 'subtracts held'), 'subtracts-held'),
   noItem: compile(replaceOnce(SOURCE, CENTS, CENTS.replace(' - stackCents(item);', ';'), 'no item'), 'no-item'),
   noCredit: compile(replaceOnce(SOURCE, BILL_CENTS, BILL_CENTS.replace(' + creditCents', ''), 'no credit'), 'no-credit'),
   noMortgageTerm: compile(replaceOnce(SOURCE, BILL_CENTS, BILL_CENTS.replace(' + stackCents(mortgage)', ''), 'no mortgage term'), 'no-mortgage-term'),
@@ -154,16 +154,16 @@ console.log('1. Hand-derived invented worlds');
   for (const [label, spec, want] of cases) {
     const vs = views(copies.shipped, harnessArgs(spec));
     const cur = byStart(vs, '2026-10-09'), s = surplusOf(cur);
-    ok(cur && cur.incomeTotal === 1400 && cur.periodBillLoad === 0 && cur.budgetHold === 400 && cur.balanceAfterDeductions === want.bad,
+    ok(cur && cur.incomeTotal === 1400 && cur.periodBillLoad === 0 && cur.budgetHold === 400 + want.held && cur.balanceAfterDeductions === want.bad,
       `${label}: the published BAD is the hand figure ${want.bad}`, JSON.stringify(cur && [cur.incomeTotal, cur.periodBillLoad, cur.budgetHold, cur.balanceAfterDeductions]));
     ok(s && s.amount === want.surplus && s.projected === false && s.trust === 'calculated' && !('reason' in s),
-      `${label}: surplus ${want.surplus} (1,400 − 0 − 400${want.item ? ' − 200' : ''}${want.held ? ' − 400' : ''}), not projected, calculated`, JSON.stringify(s));
-    ok(s && s.terms && s.terms.income === 1400 && s.terms.bills === 0 && s.terms.mortgage === 0 && s.terms.credit === 0 && s.terms.household === 400
+      `${label}: surplus ${want.surplus} (1,400 − 0 − 400${want.item ? ' − 200' : ''}${want.held ? ' including posted cash' : ''}), not projected, calculated`, JSON.stringify(s));
+    ok(s && s.terms && s.terms.income === 1400 && s.terms.bills === 0 && s.terms.mortgage === 0 && s.terms.credit === 0 && s.terms.household === 400 + want.held
       && (want.item ? s.terms.savingsItemSpending === 200 : !('savingsItemSpending' in s.terms))
       && JSON.stringify(billsOf(cur)) === JSON.stringify(NO_BILLS),
-      `${label}: the terms are income 1,400, bills 0, mortgage 0, credit 0, household 400${want.item ? ', item 200' : ''}`, JSON.stringify(s && s.terms));
-    ok(s && s.amount === cur.balanceAfterDeductions && (s.terms.unexplainedPostedCash || 0) === want.held,
-      `${label}: surplus matches BAD and only the unplaced debit enters the posted cash subtotal`);
+      `${label}: the terms are income 1,400, bills 0, mortgage 0, credit 0, household ${400 + want.held}${want.item ? ', item 200' : ''}`, JSON.stringify(s && s.terms));
+    ok(s && s.amount === cur.balanceAfterDeductions && !Object.hasOwn(s.terms, 'unexplainedPostedCash'),
+      `${label}: surplus matches BAD and does not deduct posted Other twice`);
   }
   const vs = views(copies.shipped, harnessArgs({ held: true }));
   for (const start of ['2026-10-23', '2026-11-06']) {
@@ -351,8 +351,7 @@ function audit(F) {
       const held = (v.heldOutflowsToConfirm && finite(v.heldOutflowsToConfirm.total)) ? v.heldOutflowsToConfirm.total : 0;
       const beyond = (v.manualCardPaymentsBeyondMinimum && finite(v.manualCardPaymentsBeyondMinimum.total)) ? v.manualCardPaymentsBeyondMinimum.total : 0;
       if (held || beyond) r.heldOrBeyond++;
-      const unexplained = v.heldOutflowsToConfirm?.unexplainedPostedCash || 0;
-      if (Math.abs(s.amount - (v.balanceAfterDeductions + held + beyond - unexplained)) <= 0.005) r.identity++; else r.identityFail++;
+      if (Math.abs(s.amount - (v.balanceAfterDeductions + held + beyond)) <= 0.005) r.identity++; else r.identityFail++;
       if (s.trust !== (v.balanceAfterDeductionsTrust || 'calculated')) r.trustFail++;
     }
   }
@@ -465,7 +464,8 @@ async function unexplainedCashProof() {
     const page = await loadStackPage({ data, Forecast: F });
     const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
     ok(page.status() === 'rendered' && view.stackSummary.surplus.amount === expected
-      && (view.stackSummary.surplus.terms.unexplainedPostedCash ?? null) === unexplained,
+      && (view.householdBudget.find(r => r.id === 'other-spending')?.spent ?? 0) === (unexplained ?? 0)
+      && !Object.hasOwn(view.stackSummary.surplus.terms, 'unexplainedPostedCash'),
     `${label}: Stack publishes the independent ledger result`, JSON.stringify(view.stackSummary.surplus));
     const stackText = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'))?.[1];
     const shownAmount = text => Number(text?.replace(/−/g, '-').replace(/[^\d.-]/g, ''));
@@ -496,7 +496,7 @@ async function unexplainedCashProof() {
     const page = await loadStackPage({ data, Forecast: F });
     const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
     ok(view.stackSummary.surplus.amount === 972.25 && view.balanceAfterDeductions === 972.25
-      && view.stackSummary.surplus.terms.unexplainedPostedCash === 27.75,
+      && view.stackSummary.surplus.terms.household === 427.75,
     `${state} own-account receipt: only the external e-transfer is deducted`, JSON.stringify(view.stackSummary.surplus));
   }
 
@@ -512,7 +512,7 @@ async function unexplainedCashProof() {
   const owned = current(observed.data);
   // Payroll 1,400 minus the one 25 minimum, 400 household and 27.75 held.
   ok(owned.stackSummary.surplus.amount === 947.25 && owned.stackSummary.surplus.terms.credit === 25
-    && owned.stackSummary.surplus.terms.unexplainedPostedCash === 27.75,
+    && owned.stackSummary.surplus.terms.household === 427.75,
   'a card-named e-transfer stays in the existing Credit deduction', JSON.stringify(owned.stackSummary.surplus));
   const unreadable = structuredClone(observed.data);
   unreadable.liveOverlay.currentPeriodActuals.cardMinimumOwnership = 'unavailable';

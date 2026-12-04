@@ -81,7 +81,6 @@ const WATERFALL_DEDUCTIONS = {
   mortgage: 'stackSummary.bills.mortgage',
   credit: 'stackSummary.surplus.terms.credit',
   savingsItemSpending: 'stackSummary.surplus.terms.savingsItemSpending',
-  unexplainedPostedCash: 'stackSummary.surplus.terms.unexplainedPostedCash',
 };
 
 function reconcileWaterfall(html, surplus) {
@@ -170,7 +169,12 @@ async function observe(world, paid, held = 0) {
       assistant: dollarsToCents(ending.amount, 'assistant active deficit'),
       assistantStack: dollarsToCents(totals.stackSurplus.amount, 'assistant Stack deficit'),
       assistantPanel: dollarsToCents(totals.balanceAfterDeductions.amount, 'assistant panel deficit'),
-      heldByStack: dollarsToCents(view.stackSummary.surplus.terms.unexplainedPostedCash ?? 0, 'Stack held cash'),
+      postedOther: (view.householdBudget.find(row => row.id === 'other-spending')?.recon || [])
+        .filter(row => row.reclassifiedCashDebit === true)
+        .reduce((sum, row) => sum + dollarsToCents(row.amount, 'posted Other line'), 0),
+      budgetByStack: dollarsToCents(view.stackSummary.surplus.terms.household, 'Stack Budget deduction'),
+      budgetByPanel: dollarsToCents(view.predictedEndingBalanceTerms.householdBudgetHold, 'Classic Budget deduction'),
+      budgetByPacket: dollarsToCents(totals.stackSurplus.terms.household, 'packet Budget deduction'),
       heldByPanel: dollarsToCents(view.predictedEndingBalanceTerms.heldOutflowSpending ?? 0, 'Classic held cash'),
       namedDeficit: /data-row="surplus"[\s\S]*?Deficit after deductions/.test(waterfall),
     },
@@ -232,7 +236,9 @@ function agree(record, e) {
   all('deficit', e.deficit, deficit, ['page', 'published', 'assistant', 'assistantStack', 'assistantPanel']);
   // The row is named a deficit only while the figure is below zero; at 0 it reads as a surplus.
   assert.equal(deficit.namedDeficit, e.deficit < 0, 'deficit.namedDeficit');
-  all('deficit', e.held, deficit, ['heldByStack', 'heldByPanel']);
+  assert.equal(deficit.postedOther, e.held, 'deficit.postedOther');
+  assert.equal(deficit.heldByPanel, 0, 'deficit.heldByPanel');
+  all('deficit', PURCHASE + e.held, deficit, ['budgetByStack', 'budgetByPanel', 'budgetByPacket']);
   all('minimum', MINIMUM, minimum, ['sheet', 'credit', 'bills', 'assistant']);
   all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
   // This world has one remittance and it is no greater than the minimum.
@@ -254,8 +260,8 @@ async function proveCrossSurfaceConsistency() {
   const partialExpected = expected(1500);
   agree(partial, partialExpected);
   agree(await observe(world, 2500), expected(2500));
-  // The held posted outflow behind #1758 changes the deficit once and is
-  // already absent from observed Bills cash, not a second remaining bill.
+  // The D6 debit enters Budget once and is already absent from observed
+  // Bills cash, not a second remaining bill.
   agree(await observe(world, 2500, 5013), expected(2500, 5013));
   // The fallback still applies where the card's movement is unconfirmed (no
   // card-side receipt at all, so none of the purchases are counted above): the

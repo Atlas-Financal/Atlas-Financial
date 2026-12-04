@@ -133,7 +133,7 @@ function display(today, prior) {
   const card = credit?.lines?.find((l) => l.id === 'travelvisa'),
     line = credit?.lines?.find((l) => l.id === 'heloc');
   const ids = new Map(source.join.map((r) => [r.localId, Number(r.transactionId)]));
-  const row = (r) => ({ id: ids.get(r.id), cents: cents(r.amount), date: r.date, reason: r.includeReason });
+  const row = (r) => ({ id: ids.get(r.id), cents: cents(r.amount), date: r.date, reason: r.includeReason, ...(r.reclassifiedCashDebit === true ? { reclassifiedCashDebit: true } : {}) });
   const countedRows = (b) =>
     (b.recon || []).filter(
       (r) =>
@@ -266,11 +266,13 @@ function display(today, prior) {
       reasons: i.reasons,
     })),
     heldRows: (v?.heldOutflowsToConfirm?.recon || []).map(row),
+    unassignedCashRows: (budgets.find(b => b.id === 'other-spending')?.rows || []).filter(r => r.reclassifiedCashDebit),
     held: cents(v?.heldOutflowsToConfirm?.total) ?? 0,
     unresolved:
       !today.qualified ||
       Boolean(
         v?.heldOutflowsToConfirm?.recon?.length ||
+          budgets.some(b => b.rows.some(r => r.reclassifiedCashDebit)) ||
           credit?.unconfirmedPayments?.length ||
           goalLedger.unresolved?.evidence?.length ||
           packet?.transactions?.some((t) => t.pendingPostedAmbiguous)

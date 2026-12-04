@@ -81,6 +81,7 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
   function finding(cause, figure, expected, actual, habit, check) {
     failures.push({ cause, figure, expected, actual, habit, check });
   }
+  const unassigned = [...(v.heldRows || []), ...(v.unassignedCashRows || [])];
   const active = events.filter((e) => e.start <= day);
   const startDay = day - (day % 14);
   const inPeriod = (when) => when >= startDay && when <= day;
@@ -96,7 +97,7 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       debit = debits[0];
     const amount = debit?.cents,
       delta = baseline.amounts.bad - v.amounts.bad;
-    const heldIds = new Set(v.heldRows.map((r) => r.id));
+    const heldIds = new Set(unassigned.map((r) => r.id));
     const inOther = (id) => v.budgets.find((b) => b.id === 'other-spending')?.rows.find((r) => r.id === id);
     const t = terms(seed);
     if (
@@ -300,7 +301,7 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       for (const buy of e.purchases) {
         const versions = buy.versions.filter((r) => r.day <= day);
         if (!versions.length || !inPeriod(versions.at(-1).when)) continue;
-        const relevant = v.buys.filter((r) => buy.ids.includes(r.id));
+        const relevant = v.buys.filter((r) => buy.ids.includes(r.id) && !r.reclassifiedCashDebit);
         const amount = versions.at(-1).cents;
         const excluded = nonSpending.has(buy.label) || buy.key === 'studio';
         const expected = excluded ? 0 : amount;
@@ -321,7 +322,7 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
           baseline?.qualified &&
           ['weekly', 'bills'].includes(buy.key) &&
           sum(
-            v.heldRows.filter((r) => buy.ids.includes(r.id)),
+            unassigned.filter((r) => buy.ids.includes(r.id)),
             (r) => r.cents
           ) !== amount
         )
@@ -330,19 +331,19 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
             'excluded cash debit held once',
             amount,
             sum(
-              v.heldRows.filter((r) => buy.ids.includes(r.id)),
+              unassigned.filter((r) => buy.ids.includes(r.id)),
               (r) => r.cents
             ),
             e.habit,
             'purchase-once'
           );
-        if (buy.key === 'studio' && v.heldRows.some((r) => buy.ids.includes(r.id)))
+        if (buy.key === 'studio' && unassigned.some((r) => buy.ids.includes(r.id)))
           finding(
             'classification/external-held',
             'external debit held in household',
             0,
             sum(
-              v.heldRows.filter((r) => buy.ids.includes(r.id)),
+              unassigned.filter((r) => buy.ids.includes(r.id)),
               (r) => r.cents
             ),
             e.habit,

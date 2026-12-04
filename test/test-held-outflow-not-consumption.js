@@ -1,4 +1,5 @@
 'use strict';
+// Historical Rank 18 baseline, superseded for qualified posted cash by D6.
 /* Rank 18 (lead ruling under OD-021): a loan/mortgage payment or reversed
  * income is never household consumption. A Mortgage-labelled debit, or a
  * debit in an income category, that no other owner claims (represented bill,
@@ -25,6 +26,8 @@
  *
  * `node test/test-held-outflow-not-consumption.js`
  */
+// Current cases partition posted Other spending from the residual held term,
+// while preserving the independent proof for saved historical terms.
 const H = require('./acceptance/harness.js');
 const F = require('../public/forecast.js');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -80,32 +83,29 @@ for (const [name, extra, held, bad, close] of [
   const r = run(extra);
   const t = r.v.predictedEndingBalanceTerms || {}, c = r.v.plannedPeriodCloseTerms || {};
   ok(near(r.v.balanceAfterDeductions, bad), `BAD ${bad}: deducted once`, String(r.v.balanceAfterDeductions));
-  ok(near(t.heldOutflowSpending, held) && t.closes === true, `BAD terms name the held ${held} and close`, JSON.stringify(t));
-  ok(near(r.v.plannedPeriodClose, close) && near(c.heldOutflowSpending, held)
-    && /-and-held-outflow-spending$/.test(c.identity || ''), `close ${close}: the held ${held} is its own close term`, JSON.stringify(c));
-  ok(near(r.v.budgetHold, 400) && near(t.householdBudgetHold, 400), 'the budget hold stays 400: not consumption', String(r.v.budgetHold));
-  ok(r.other === 0, 'Other spending is 0', String(r.other));
-  ok(r.progress === 0, 'household budget progress actual is 0', String(r.progress));
+  const pending = extra.filter(row => row.is_pending === true);
+  const residual = pending.reduce((sum, row) => sum + Number(row.amount), 0);
+  const moved = held - residual;
+  ok(near(t.heldOutflowSpending || 0, residual) && t.closes === true, 'only pending remains held and the terms close');
+  ok(near(r.v.plannedPeriodClose, close) && near(c.heldOutflowSpending || 0, residual),
+    'the close deducts each cash amount exactly once');
+  ok(near(r.v.budgetHold, 400 + moved) && near(t.householdBudgetHold, 400 + moved), 'posted cash is in Budget hold');
+  ok(r.other === moved && r.progress === moved, 'Other and household progress include posted cash only');
   const list = r.v.heldOutflowsToConfirm;
-  ok(list && near(list.total, held) && list.recon.length === extra.length, `To confirm lists ${extra.length} row(s), total ${held}`,
-    JSON.stringify(list && { total: list.total, n: list.recon.length }));
-  // One fact: the listed rows (calendarHouseholdBudget) and the deducted term
-  // (heldOutflowCycleSpend) are separate walks; they must agree to the cent.
-  const listed = list ? Math.round(list.recon.reduce((sum, row) => sum + Number(row.amount) * 100, 0)) : null;
-  ok(listed === Math.round(held * 100) && Math.round((t.heldOutflowSpending || 0) * 100) === listed,
-    'the listed rows sum to exactly the deducted term', `${listed} vs ${t.heldOutflowSpending}`);
+  const listed = Math.round((list?.recon || []).reduce((sum, row) => sum + Number(row.amount) * 100, 0));
+  ok((list?.recon.length || 0) === pending.length && listed === Math.round(residual * 100),
+    'only the pending rows stay in To confirm');
   for (const tx of r.packet.transactions.filter(x => x.id !== r.packet.transactions[0].id)) {
     const cls = F.classifyCurrentPeriodTransaction(tx, r.plan, { packet: r.packet, currentPeriodActuals: r.packet });
     ok(cls.kind === 'held-outflow' && cls.householdSpending === false && cls.needsConfirmation === true,
-      `${tx.categoryLabel} row is held, never household spending`, `${cls.kind}/${cls.reason}`);
+      `${tx.categoryLabel} raw row remains unassigned, never marked as an identified payment`, `${cls.kind}/${cls.reason}`);
   }
 }
 
 console.log('\n=== a completed period: the listed rows and the deducted term still agree ===');
 {
   // As-of Oct 24, Oct 9-22 is a completed (lookback) period. A posted 400
-  // and a pending 50 Mortgage debit are both held: listed 400 + 50 = 450 and
-  // its term 450, to the cent.
+  // and a pending 50 Mortgage debit are partitioned, never counted twice.
   const w = H.baseWorld('2026-10-24');
   w.categories.push({ id: MORTGAGE, name: 'Mortgage' });
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
@@ -116,8 +116,9 @@ console.log('\n=== a completed period: the listed rows and the deducted term sti
     .payPeriodViews.find(r => r.start === '2026-10-09');
   const list = v.heldOutflowsToConfirm, t = v.predictedEndingBalanceTerms || {};
   const listed = list ? Math.round(list.recon.reduce((sum, row) => sum + Number(row.amount) * 100, 0)) : null;
-  ok(listed === 45000 && near(list.total, 450) && near(t.heldOutflowSpending, 450) && t.closes === true,
-    'completed period: rows 400 + 50 = 450 = the published total = the deducted term', JSON.stringify({ listed, total: list && list.total, term: t.heldOutflowSpending }));
+  const moved = v.householdBudget.find(r => r.id === 'other-spending');
+  ok(listed === 5000 && near(list.total, 50) && near(t.heldOutflowSpending, 50) && t.closes === true
+    && moved?.spent === 400, 'completed period: 400 posted in Other, 50 held, terms close');
 }
 
 console.log('\n=== lost coverage: the held row is still deducted once (#1323 review) ===');
@@ -127,7 +128,7 @@ console.log('\n=== lost coverage: the held row is still deducted once (#1323 rev
   // held row's twin (Other spending) was carried out of cash. The held term
   // must do the same, or the next period opens 400 too high.
   //   no debit:      next period opens 2,500 + 1,400 - 400 (hold) + ... = 3,000
-  //   400 held debit: 3,000 - 400 = 2,600 (as main), hold stays 400.
+  //   400 posted debit: 3,000 - 400 = 2,600, counted once in known Other.
   const nextOpening = (mode, extra) => {
     const w = world([H.lm({ date: '2026-10-11', amount: 62.4, category: 'Groceries', account: 'chequing-a', payee: 'Invented grocer' }), ...extra]);
     const { data, packet, error } = H.dataOf(w);
@@ -145,8 +146,8 @@ console.log('\n=== lost coverage: the held row is still deducted once (#1323 rev
     const control = nextOpening(mode, []), held = nextOpening(mode, [mortgage()]);
     ok(near(control.opening, 3000), `${mode}, control: next period opens at 3,000`, String(control.opening));
     ok(near(held.opening, 2600), `${mode}: the held 400 is carried out of cash once, next period opens at 2,600 (not 3,000)`, String(held.opening));
-    ok(near(held.hold, 400) && held.held && near(held.held.total, 400),
-      `${mode}: the hold stays 400 and To confirm deducts the 400`, JSON.stringify({ hold: held.hold, held: held.held && held.held.total }));
+    ok(near(held.hold, 800) && !held.held,
+      `${mode}: Budget reserves the 400 without a second deduction`, JSON.stringify({ hold: held.hold, held: held.held && held.held.total }));
   }
 }
 
@@ -191,9 +192,9 @@ function hasBrowser() {
     }));
     const none = await face([]);
     ok(none.extras === 0 && none.slot === null && none.note === null, 'control: no extra face slot and no To confirm note', JSON.stringify(none));
-    const held = await face([mortgage(), incomeDebit()]);
-    ok(held.extras === 1 && /To confirm\s*\$450\.00/.test(held.slot || ''), 'held: one face slot, To confirm $450.00, copied from the term', JSON.stringify(held));
-    ok(/To confirm \$450\.00 2 payments · not counted as spending/.test(held.note || ''), 'held: the browse note lists 2 payments, not spending', held.note);
+    const held = await face([mortgage({ pending: true })]);
+    ok(held.extras === 1 && /To confirm\s*\$400\.00/.test(held.slot || ''), 'held: one face slot, To confirm $400.00, copied from the term', JSON.stringify(held));
+    ok(/To confirm \$400\.00 1 payment · not counted as spending/.test(held.note || ''), 'held: the browse note lists one pending payment, not spending', held.note);
     await H.closeBrowser();
   }
   console.log(failures ? `\n${failures} FAILED` : '\nAll held-outflow checks passed');

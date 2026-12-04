@@ -105,6 +105,9 @@
     const withheldCategories = new Set(actualsReady ? (coverage.droppedCategoryRows || [])
       .filter(row => windowStart && row.date >= windowStart && (!through || row.date <= through))
       .map(row => row.categoryId) : []);
+    const scopedCategories = new Set(opts.scopedCardCategories || []);
+    for (const id of scopedCategories) withheldCategories.add(id);
+
     // A pending row that only looks like a posted one (same date, account,
     // amount and merchant) stays listed with a possible-duplicate warning.
     // A distinct authorization can contribute to estimated spending.
@@ -135,6 +138,7 @@
       }
     };
     const confirmationRecon = [];
+    const alreadyBudgeted = new Set();
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
     // id, the purchases that row shows in its Spent while the household counts them once, in another row.
     const shoppingRecon = [];
@@ -153,6 +157,7 @@
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       for (const { tx, cls, amount: amt } of householdBudgetSupportingRows(plan, packet, windowStart, through,
         Object.assign({}, opts, { categoryRefunds: true, recordBudgetGroupToConfirm: role === 'active' ? recordBudgetGroupToConfirm : null }))) {
+        alreadyBudgeted.add(tx);
         const catId = cls.atlasRow || cls.categoryId;
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
           const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
@@ -203,6 +208,7 @@
       for (const r of list) {
         if (withheldCategories.has(r.countedIn)) {
           withheldCategories.add(alsoId);
+          if (scopedCategories.has(r.countedIn)) scopedCategories.add(alsoId);
           if (unresolvedCashReplacementCategories.has(r.countedIn)) unresolvedCashReplacementCategories.add(alsoId);
         }
         if (possibleDuplicateCategories.has(r.countedIn)) possibleDuplicateCategories.add(alsoId);
@@ -225,16 +231,33 @@
         savingsPaidRows.push(reconTxFrom(tx, cls, { pendingPostedDuplicate: isDuplicate }));
       }
     }
-    // Rank 18: held outflows (To confirm, never spending). The rows the
-    // period's held term deducts once: household cash, not a replaced pending.
-    // Never part of any category, Other spending, or the hold below.
+    // D6 partitions the incumbent held term once. Only posted, qualified,
+    // still-unassigned cash leaves the term and enters the same Other reserve
+    // as the rest of Other spending. Pending and ambiguous rows stay held.
+    const heldCash = actualsReady || coverageLost ? heldOutflowCycleSpend(plan, asOf, opts, cycle)
+      : { cents: 0, count: 0 };
+    const movedCash = heldCash?.unassignedPosted || new Map();
+    let movedCents = 0;
+    for (const [tx, { cents, cls }] of movedCash) {
+      movedCents += cents;
+      if (alreadyBudgeted.has(tx)) continue;
+      const row = reconTxFrom(tx, { ...cls, atlasRow: OTHER_SPENDING_ID });
+      row.reclassifiedCashDebit = true;
+      row.amount = cents / 100;
+      row.displayedPayee = tx.unassignedCashAtm === true ? 'ATM Cash Withdrawal' : 'Unassigned cash debit';
+      delete row.displayedNote;
+      confirmationRecon.push(row);
+      confirmationSpent = roundCent(confirmationSpent + row.amount);
+    }
+    const heldSpend = heldCash && { cents: heldCash.cents - movedCents, count: heldCash.count - movedCash.size,
+      unexplainedPostedCashCents: heldCash.unexplainedPostedCashCents || 0 };
     const heldOutflowRows = [];
     if ((actualsReady || coverageLost) && windowStart && packet && Array.isArray(packet.transactions)) {
       const heldOf = heldOutflowReader(plan, packet, opts, through);
       for (const tx of packet.transactions) {
         if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
           || skipSplitParent(tx, packet) || tx.accountRole !== 'household-cash'
-          || isPossibleReplacementPending(tx, duplicateIds)) continue;
+          || movedCash.has(tx) || isPossibleReplacementPending(tx, duplicateIds)) continue;
         const amount = Number(tx.amount);
         if (!isFinite(amount) || !(amount > 0)) continue;
         const cls = heldOf(tx);
@@ -531,19 +554,27 @@
     // period's actuals coverage or other categories' rows.
     const ledgerTargetWithheld = items.some(row => row.withheldReason === 'ledger-budget-unavailable');
     // Only rows admitted to an Other hold that enters this period's deduction can offset Credit.
+    const scopedCardBudgetHold = scopedCategories.size > 0;
+    if (scopedCardBudgetHold) for (const row of items) {
+      if (!scopedCategories.has(row.id)) continue;
+      Object.assign(row, { spent: null, hold: null, remaining: null, overspend: null,
+        spentTrust: 'unavailable', remainingTrust: 'unavailable', withheldReason: 'card-purchase-coverage',
+        recon: [], pendingRecon: [], alsoCounted: [], spentCountedElsewhere: null });
+    }
     if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
     return {
-      items, otherCardCharges,
+      items, otherCardCharges, heldSpend, movedCash,
       // An invalid declared target or an included unavailable ledger target has
       // no quantity, so the total hold is unknown (null), never the other
       // categories' sum read as the whole.
-      hold: targetsInvalid || ledgerTargetWithheld ? null
+      hold: targetsInvalid || ledgerTargetWithheld || scopedCardBudgetHold ? null
         : roundCent(items.reduce((s, r) => s + (Number(r.hold) || 0), 0)),
       holdTrust,
       // Completed period whose spending this packet cannot prove: the hold above
       // is a placeholder 0, not a measured amount, and must not print as $0.00.
       holdUnproven: lookbackUnproven,
-      coverageLost: coverageLost || anyWithheld || targetsInvalid,
+      coverageLost: coverageLost || (!scopedCardBudgetHold && anyWithheld) || targetsInvalid,
+      ...(scopedCardBudgetHold ? { scopedCardBudgetHold: true } : {}),
       targetsInvalid,
       ledgerTargetWithheld,
       spentReady: actualsReady && !anyWithheld && !targetsInvalid,
@@ -645,6 +676,9 @@
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
+    const scopedCards = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
+      && cardCoverage.status === 'unavailable' && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
+      ? cardCoverage.refreshHoldCards || [] : [];
     const calendar = calendarBillSections(plan, asOf, calendarOpts);
     // ATLAS-077: the bill-load arms below only see plan bills. An
     // obligation whose effective occurrence amount is unknown (after
@@ -870,6 +904,10 @@
         } else {
           budgetOpts.cycle = picked.cycle;
         }
+      }
+      if (role === 'active' && scopedCards.length) {
+        budgetOpts.scopedCardCategories = scopedCards.filter(card => card.periodStart === budgetOpts.cycle?.start)
+          .map(card => card.budgetRow);
       }
       const budget = budgetOpts.skipHold
         ? {
@@ -1244,16 +1282,12 @@
         && (budget.spentReady === true || budget.coverageLost === true)
         ? savingsItemCycleSpend(plan, asOf, opts, budget.spendingCycle, budget.spentReady !== true)
         : { cents: 0, refs: new Set() };
-      // Rank 18: held outflows, on the item term's cycle. A held row's twin
-      // was Other spending, which the lost-coverage hold counts from the
-      // known rows (as it counts any known category row). So the held term is deducted
-      // whenever its rows are known: actuals ready, coverage lost, or one
-      // category withheld (#1323 review). Never twice: the row is out of
-      // Other and the hold on every path.
+      // The Budget walk already split qualified Other spending from the
+      // residual held cash. Use that residual, not a second deduction.
       const heldSpendComputed = (role === 'active' || lookback) && !planUnavailable
         && (budget.spentReady === true || budget.coverageLost === true);
       const heldSpend = heldSpendComputed
-        ? heldOutflowCycleSpend(plan, asOf, opts, budget.spendingCycle) : { cents: 0, count: 0 };
+        ? budget.heldSpend : { cents: 0, count: 0 };
       // Grok Bot (Plan #6, 1795043398.586159): manual-card payments beyond
       // the minimum, deducted once as their own term (never To confirm).
       const beyondMinimum = (role === 'active' || lookback) && !planUnavailable
@@ -1269,7 +1303,7 @@
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
           cardCoverage.unconfirmedCards || []) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
-      const cardAdjustmentCents = cardAdjusts ? cardCredit.adjustmentCents : 0;
+      const cardAdjustmentCents = !lookback && scopedCards.length ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && cardAdjustmentCents != null
         ? roundCent(afterBills - budget.hold - itemSpend.cents / 100 - heldSpend.cents / 100 - beyondMinimum.cents / 100
@@ -1746,8 +1780,8 @@
         budgetHold: planUnavailable ? null : budget.hold,
         budgetHoldTrust: !planUnavailable && budget.holdUnproven === true ? 'unavailable'
           : !planUnavailable && budget.holdTrust === 'estimated' ? 'estimated' : null,
-        ...(!planUnavailable && budget.ledgerTargetWithheld === true && budget.targetsInvalid !== true
-          ? { budgetHoldStatus: 'to-confirm' } : {}),
+        ...(!planUnavailable && ((budget.ledgerTargetWithheld === true && budget.targetsInvalid !== true)
+          || budget.scopedCardBudgetHold === true) ? { budgetHoldStatus: 'to-confirm' } : {}),
         // Published only when it fires, so every unaffected period keeps its incumbent shape.
         ...(!planUnavailable && budget.coverageLost === true ? { householdActualsUnavailable: true } : {}),
         balanceAfterDeductionsTrust: balanceAfterDeductionsTrust === 'calculated'

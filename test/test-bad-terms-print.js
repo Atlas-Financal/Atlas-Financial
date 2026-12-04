@@ -47,7 +47,7 @@ f.plan.bills=[{id:'invented-rent',label:'Invented rent',frequency:'biweekly',anc
  {id:'invented-hydro',label:'Invented hydro',frequency:'monthly',day:15,amount:88.21,confidence:'estimated',payingAccount:'chequing-a'}];
 const advice=F.recommend(f.plan,f.date,{...f.plan.defaults,debts:[],currentPeriodActuals:f.packet});
 const views=advice.payPeriodViews.filter(v=>v.timelineRole!=='past');
-const expected=[['current',140000,21234,109373,false],['next',140000,30055,92500,true],
+const expected=[['current',140000,21234,118745,false],['next',140000,30055,92500,true],
  ['future',140000,21234,92500,true],['future',140000,30055,92500,true]];
 assert.ok(views.length>=4);
 const cents=n=>Math.round(n*100);
@@ -58,10 +58,11 @@ expected.forEach(([role,income,bills,hold,future],i)=>{
  assert.equal(t.closes,true);
  assert.deepEqual([cents(t.periodIncome),cents(t.assignedBills),cents(t.householdBudgetHold)],[income,bills,hold],
   `${v.id}: published terms match invented inputs`);
- // The fixture's invented 93.72 posted chequing Transfer has no proven other side: it is
- // held To confirm and published as its own term, in the current period only (rank 18).
- const M=v.timelineRole==='current'?9372:0;
- assert.equal(cents(t.heldOutflowSpending||0),M,`${v.id}: the held term is published only when held`);
+ // The fixture's invented 93.72 posted chequing Transfer has no proven other side. It is a line item under
+ // Other spending, so it is inside the current period's Household hold (109,373 + 9,372 = 118,745) and
+ // no longer a separate held term (the balance is unchanged: it is deducted once).
+ const M=0;
+ assert.equal(cents(t.heldOutflowSpending||0),M,`${v.id}: no separate held term is published for a counted debit`);
  const R=cents(t.balanceAfterDeductions);
  assert.equal(income-bills-hold-M,R,`${v.id}: Income − Bills − Household − To confirm = Balance After Deductions to the cent`);
  // Trust stamps for these values.

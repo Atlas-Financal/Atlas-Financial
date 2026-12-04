@@ -12264,8 +12264,6 @@
   classifyCurrentPeriodTransaction.linkedCategoryRefund = linkedCategoryRefund;
   classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible =
     householdBudgetSupportingSpendEligible;
-  // Presentation reuse only. Overlay Spent disclosure calls this same
-  // helper so split-parent exclusion is not a second membership rule.
   classifyCurrentPeriodTransaction.skipSplitParent = skipSplitParent;
 
   function reconIdentityField(value) {
@@ -13118,10 +13116,7 @@
         issue('cash-evidence-untrusted', 'Transaction dates, CAD units or pending identity are untrusted.');
       }
     }
-    // A18: funding reads the same rows the Household Budget hold nets, so an
-    // identified category refund that comes back into Bills reduces direct
-    // funding exactly as it reduces Spent. Without it a purchase-and-refund
-    // pair stayed "funded" while Spent fell back, overstating the close.
+    // Category refunds and D6 cash consume the same Budget reserve on both paths.
     const supporting = cycle ? householdBudgetSupportingRows(plan, packet, cycle.start, through,
       Object.assign({}, opts, { categoryRefunds: true, includePendingGroupCash: true })) : [];
     const eligibleIds = new Set(supporting.map(({ tx }) => String(tx.id)));
@@ -13147,6 +13142,10 @@
       } else if (mov.amount < 0 && tx && isInternalTransferIdentity(tx) && !mov.internalTransfer
         && ['UNKNOWN', 'transfer'].includes(mov.classification)) {
         issue('unpaired-bills-transfer', 'A Bills transfer has no proven destination and funding purpose.');
+      } else if (budget?.movedCash?.has(tx)) {
+        const cents = budget.movedCash.get(tx).cents;
+        if (mov.amount >= 0 || savingsCents(-mov.amount) < cents) issue('cash-evidence-untrusted', 'Other Spending does not match the posted cash debit.');
+        else if (takeFunding(String(mov.id))) directFunding = roundCent(directFunding + cents / 100);
       }
     }
     for (const { tx, amount } of supporting) {
@@ -13685,10 +13684,11 @@
   // The ledger reading (A3 step 6b): public/forecast-ledger-reading.js. It loads before the Savings and card
   // purchase matching modules, which look two of its readers up when they load.
   const {
-    heldOutflowCycleSpend, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
+    heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
+  classifyCurrentPeriodTransaction.postedUnassignedCashIds = postedUnassignedCashIds;
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,

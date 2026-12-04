@@ -104,8 +104,8 @@ function proveRewardsRedemptionCardTarget() {
   assert.equal(standalone.line.target.amount, PURCHASE, 'the reward does not reduce the repayment target');
   assert.equal(standalone.line.paidBack.amount, 0, 'the equal Bills debit does not pair with the reward');
   assert.equal(standalone.line.minimumCovered.value, false, 'the reward does not cover the minimum');
-  assert.equal(standalone.view.heldOutflowsToConfirm.recon.some(row => row.amount === REDEMPTION), true,
-    'the unrelated Bills debit stays on its existing hold');
+  assert.equal(standalone.view.householdBudget.find(row => row.id === 'other-spending').recon.some(row => row.amount === REDEMPTION && row.reclassifiedCashDebit === true), true,
+    'the unrelated posted Bills debit enters Other without paying the card');
 
   const ordinary = ['card', -REDEMPTION, null, 'refund'];
   assert.equal(read(world, [purchase, ordinary]).view.unlinkedRefunds.total, REDEMPTION,
