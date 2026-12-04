@@ -1231,33 +1231,89 @@
     if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
     if (issues.length) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
     if (issues.length) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
-    // Display scoping is deliberately separate from readiness. All withheld
-    // evidence must break into complete, independently certified pairs, one
-    // per card; nothing here admits a replacement or establishes a reserve.
+    // Display-only proof for a native predecessor claimed by several
+    // postings. The existing coverage reference intentionally collides;
+    // use the original packet's complete certified group, not byRef's first
+    // row. No claimant is accepted as a replacement or a known purchase.
+    function nativePurchaseScope(ref, txs, codeRows) {
+      const size = txs.length, cycle = spendingCycle(plan, asOf), card = txs[0] && cardId(txs[0]);
+      if (!card || size < 3 || !cycle || codeRows.length !== size
+        || codeRows.filter(issue => issue.code === 'coverage-replacement-ambiguous').length !== 1
+        || codeRows.filter(issue => issue.code === 'coverage-identity-ambiguous').length !== size - 1
+        || txs.filter(tx => tx.pending === true).length !== 1) return null;
+      let budgetRow = null, upper = 0;
+      for (const tx of txs) {
+        const amount = money(tx);
+        if (tx.nativeCardReplacementCount !== size || tx.pendingPostedAmbiguous !== true
+          || tx.contradictoryEvidence === true || !unit(tx) || !(amount > 0)
+          || tx.accountRole !== 'revolving-credit' || cardId(tx) !== card || (tx.pending !== true && tx.pending !== false)
+          || transactionPendingState(tx) !== (tx.pending ? 'pending' : 'posted')
+          || tx.savingsPostingEvidence !== (tx.pending ? 'pending' : 'posted')
+          || tx.id == null || tx.id === '' || spendingCycle(plan, tx.date)?.start !== cycle.start
+          || paymentLike(tx) || tx.pendingBillCopy || tx.pendingMatchingCardPaidBill || tx.pendingPossibleCardPaidBill
+          || tx.representedBill || tx.nearDueBillCandidate || tx.linkedBillMisfit
+          || tx.parentId != null || tx.isGroup || tx.distinctPendingId != null
+          || tx.supersedesPendingId != null || tx.supersededByPostedId != null || tx.provedPayerReceipt) return null;
+        const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        if (cls.householdSpending !== true || cls.kind !== 'spend' || cls.needsConfirmation === true
+          || !cls.atlasRow || cls.alsoListedIn || (budgetRow && budgetRow !== cls.atlasRow)) return null;
+        budgetRow = cls.atlasRow;
+        upper += amount;
+        if (!Number.isSafeInteger(upper)) return null;
+      }
+      // Nothing can have been allocated to the collided ledger entry. The
+      // backing check below counts even the excluded candidates as a ceiling.
+      const incumbentTx = byRef.get(ref);
+      if (!txs.includes(incumbentTx)) return null;
+      const row = ledger.find(row => row.ref === ref), incumbent = money(incumbentTx);
+      if (!row || row.accountId !== card || savingsCents(row.amount) !== incumbent
+        || savingsCents(row.covered) !== 0 || savingsCents(row.refunded) !== 0
+        || savingsCents(row.remaining) !== incumbent) return null;
+      return { scope: { cardId: card, budgetRow, periodStart: cycle.start }, extraCents: upper - incumbent };
+    }
     const refreshHoldCards = (() => {
-      if (!aggregate || !validOpening || cardIssues.size || !issues.length || issues.length % 2
-        || issues.some(row => row.code !== 'coverage-replacement-ambiguous' || !row.ref)
+      if (!aggregate || !validOpening || cardIssues.size || !issues.length || issues.some(row => !row.ref)
         || destinationUnconfirmed.length || purposeUnconfirmed.length || sourceUnconfirmed.length
         || paymentReversalSeen || packet.observationAsOf !== asOf
         || !verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true))) return null;
-      const refs = issues.map(row => row.ref);
-      if (new Set(refs).size !== refs.length) return null;
-      const cohort = refs.map(ref => byRef.get(ref));
-      const groups = new Map();
-      for (const tx of cohort) {
-        const id = tx && cardId(tx);
-        if (typeof id !== 'string' || !id) return null;
-        if (!groups.has(id)) groups.set(id, []);
-        groups.get(id).push(tx);
+      const all = Array.isArray(packet.transactions) ? packet.transactions : [];
+      const refs = new Map();
+      for (const issue of issues) {
+        if (!refs.has(issue.ref)) refs.set(issue.ref, []);
+        refs.get(issue.ref).push(issue);
       }
-      const cards = [];
-      for (const [cardId, txs] of groups) {
+      const nativeGroups = [], pairRows = [];
+      for (const [ref, codeRows] of refs) {
+        if (codeRows.length === 1 && codeRows[0].code === 'coverage-replacement-ambiguous') {
+          pairRows.push(byRef.get(ref));
+          continue;
+        }
+        const txs = all.filter(tx => tx?.coverageRef === ref);
+        const proof = nativePurchaseScope(ref, txs, codeRows);
+        if (!proof) return null;
+        nativeGroups.push({ ...proof, txs });
+      }
+      const cohort = pairRows.concat(nativeGroups.flatMap(group => group.txs));
+      if (nativeGroups.length && (cohort.some(tx => !tx || all.filter(row => row && String(row.id) === String(tx.id)).length !== 1)
+        || all.some(row => row && !cohort.includes(row) && (row.nativeCardReplacementCount != null
+          || row.pendingPostedDuplicate === true || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true)))) return null;
+      const ceiling = nativeGroups.reduce((cents, group) => cents + group.extraCents, savingsCents(knownReserve));
+      if (nativeGroups.length && (!Number.isSafeInteger(ceiling) || savingsCents(billsBalance, true) < ceiling)) return null;
+      const cards = nativeGroups.map(group => group.scope);
+      const nativeCardIds = new Set(cards.map(card => card.cardId));
+      if (nativeCardIds.size !== cards.length) return null;
+      const pairs = new Map();
+      for (const tx of pairRows) {
+        const id = tx && cardId(tx);
+        if (typeof id !== 'string' || !id || nativeCardIds.has(id)) return null;
+        if (!pairs.has(id)) pairs.set(id, []);
+        pairs.get(id).push(tx);
+      }
+      for (const [cardId, txs] of pairs) {
         if (txs.length !== 2 || !boundedPurchaseTwin(txs,
           txs.map(tx => ledger.find(row => row.ref === tx.coverageRef)), false, cohort)) return null;
         const tx = txs.find(row => row.pending === false);
         const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
-        // Both candidates have this same Budget assignment (certified above).
-        // Keep their possible effect off that row and any combined deductions.
         cards.push({ cardId, budgetRow: cls.atlasRow, periodStart: spendingCycle(plan, tx.date).start });
       }
       return cards;
