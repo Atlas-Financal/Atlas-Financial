@@ -192,7 +192,7 @@ async function proveColdEmployerSavedClose() {
       const sparsePage = await loadStackPage({ data: sparse });
       assert.equal(sparsePage.selectedKey(), start);
       assertArchivedChip(sparsePage);
-      assert.doesNotMatch(sparsePage.blockHtml('waterfall'), /Invented payroll|Dale salary/);
+      assert.doesNotMatch(sparsePage.blockHtml('waterfall'), /Invented payroll|\+\$2,400\.25/);
       assert.match(sparsePage.blockHtml('waterfall'), /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
       // A separately stored extra card payment stays a separate archived term.
       const withCard = structuredClone(data);

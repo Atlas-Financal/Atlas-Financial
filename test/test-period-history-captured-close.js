@@ -68,7 +68,7 @@ const same = F.recommend(today.data.plan, '2030-02-20', { debts: [], periods: []
   .payPeriodViews.find(row => row.start === START);
 ok(same.capturedClose.planChangedSinceEarlierCapture === null, 'no earlier capture: the change is unknown, not asserted');
 
-test('the held Stack uses the dated complete close and marks the plan change', async () => {
+test('the held Stack uses the dated complete close and keeps its capture date', async () => {
   const complete = structuredClone(records[1]);
   complete.content.closingState = 'complete-at-capture';
   for (const archive of [[records[0], complete], [complete]]) {
@@ -78,7 +78,7 @@ test('the held Stack uses the dated complete close and marks the plan change', a
     const html = page.blockHtml('waterfall');
     assert.match(html, /data-budget-captured-close/);
     assert.match(html, /2030-02-16/);
-    assert.equal(html.includes('data-budget-captured-plan-changed'), archive.length > 1);
+    assert.doesNotMatch(html, /data-budget-captured-plan-changed/, 'the held publication does not carry a baseline comparison');
   }
   const provisional = await loadHeldStackPage(today.data, records);
   assert.equal(provisional.status(), 'rendered');

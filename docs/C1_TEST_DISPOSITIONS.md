@@ -33,6 +33,21 @@ Not covered by this table: whether each Forecast function a `REPOINT` suite call
 | `REPOINTED` | A `REPOINT` suite already repointed. This includes the B3 pilot and renderer guards, and the bill payment evidence table below. | 27 |
 | `SPLIT-DONE` | A `SPLIT`, `RETIRE-AFTER-PROOF` or markup-bearing `REPOINT` suite whose classic markup assertions have retired in a batch PR with a named replacement (S4 batch B1: the Household Budget Spent family). Forecast-level assertions remain; a source-text check on `plan.js` may stay until S7. | 25 |
 
+## Saved-close renderer replacement (#2088)
+
+The temporary calendar renderer had one production caller. Stack drew it only
+when Forecast accepted a complete archive as the display for a held operating
+plan. Its compact, from-today and current/future Savings modes were exercised
+by tests but had no live caller after S7.
+
+| Former checks | Disposition |
+|---|---|
+| Held archived balance, terms, qualified income rows, bills and saved category amounts | Repointed to the assembled Stack page in `test/ledger-simulator/cold-employer-saved-close.js`, `test/test-income-drawer-ties-to-headline.js`, `test/test-bills-unknown-amount-drawer.js`, `test/test-saved-close-no-todays-figures.js` and `test/test-saved-close-plan-labels.js`. The cold case checks figures against the base and catches a blank timeline chip. |
+| Incomplete and absent close | The cold Stack case checks both separately through the authenticated archive path. A partial capture never substitutes for the held plan. |
+| Archived timeline dash | Parity case. The archive publishes its Balance After Deductions and omits the bill split used by the separate timeline surplus. Same-period dated retention belongs to #1796. |
+| Regular Stack periods and category evidence | Existing Stack waterfall, period timeline, card/sheet proofs and independently reconciled Forecast assertions remain. The changed tests use Stack selectors wherever the behavior belongs to the current interface. |
+| Old compact layout, graphs, wording, receipt/proposal drawers and other controls with no live caller | Retired with the calendar helpers. Forecast publication checks and independent supplied-cent reconciliations remain for the financial behavior. The source guard and demo asset digests cover the live Stack consumer. |
+
 ## S7 disposition audit
 
 Audited main `c3499919cf6068e47d8b0c58f4c5ba97c0627bc1` against the test files, suite registrations and harness imports. All 48 rows marked `REPOINTED` or `SPLIT-DONE` had their files on main. There were no `RETIRED` rows. The Loads and Markup asserts columns record the original inventory. The current dispositions and next actions are in the two rightmost columns.

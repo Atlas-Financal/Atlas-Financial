@@ -14,7 +14,6 @@
  */
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const Assistant = require('../scripts/assistant-packet.js');
 const { sourceText } = require('./test-source-text');
@@ -36,41 +35,6 @@ function grab(src, re, label) {
   const match = re.exec(src);
   if (!match) throw new Error('missing ' + label);
   return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const bootSrc = read('public/stack-boot.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, money2 });`,
-    { Forecast: F }
-  );
 }
 
 const PAYDAY = '2026-09-11';
@@ -221,8 +185,7 @@ function independentBad(income, bills, hold) {
   return roundCent(income - bills - hold);
 }
 
-const composer = loadComposer();
-const planSrc = read('public/stack-saved-close.js');
+const planSrc = read('public/stack-waterfall.js');
 const { readForecastSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 const accountFacts = read('docs/ACCOUNT_FACTS.md');
@@ -342,21 +305,6 @@ console.log('\n=== E. Waterfall arithmetic closes: Income − Bills − HB = BAD
       roundCent((Number(row.opening) || 0) + (row.incomeAdded || 0)
         - row.periodBillLoad - row.budgetHold)),
     'Balance After Deductions is not the superseded pooled payday-boundary leftover');
-}
-
-console.log('\n=== F. Household label is Balance After Deductions ===');
-{
-  const plan = fixturePlan();
-  const advice = recommend(plan, []);
-  const html = composer.calendarWaterfallHtml(
-    activeOf(advice), null, advice.paydayAllocation, plan
-  );
-  ok(/data-operating-prompt="Balance After Deductions"/.test(html),
-    'Q07 prompt is exactly Balance After Deductions');
-  ok(!/Predicted Ending Balance/.test(html),
-    'household waterfall no longer labels this figure Predicted Ending Balance');
-  ok(html.includes(composer.money2(activeOf(advice).afterHouseholdBudget)),
-    'Q07 reprints the Forecast remainder');
 }
 
 console.log('\n=== G. Spending below plan keeps the full planned reserve ===');
@@ -614,10 +562,6 @@ console.log('\n=== R. Budget/Plan reprints the Forecast BAD ===');
   const plan = fixturePlan();
   const advice = recommend(plan, [groceryTx(100), otherTx(40)]);
   const row = activeOf(advice);
-  const html = composer.calendarWaterfallHtml(row, null, advice.paydayAllocation, plan);
-  ok(/data-operating-prompt="Balance After Deductions"/.test(html)
-      && html.includes(composer.money2(row.afterHouseholdBudget)),
-    'Budget Q07 reprints Forecast Balance After Deductions');
   ok(near(advice.defaultView.predictedEndingBalance, row.afterHouseholdBudget)
       && advice.defaultView.predictedEndingBalanceIdentity === 'balance-after-deductions',
     'recommend.defaultView remainder equals the calendar BAD');
@@ -656,25 +600,6 @@ console.log('\n=== S. Long-horizon Forecast / Road Ahead arithmetic is unchanged
   const next = period(advice.defaultView, 'next-pay-period');
   ok(!next || !near(next.opening, advice.defaultView.predictedEndingBalance),
     'next period does not open from Balance After Deductions');
-}
-
-console.log('\n=== T. Household UI ends at BAD and hides the reconciliation fluff ===');
-{
-  const plan = fixturePlan();
-  const advice = recommend(plan, []);
-  const html = composer.calendarWaterfallHtml(
-    activeOf(advice), null, advice.paydayAllocation, plan
-  );
-  ok(/data-operating-prompt="Balance After Deductions"/.test(html),
-    'waterfall prints Balance After Deductions');
-  ok(!/data-operating-cash-explanation/.test(html)
-      && !/operatingCashExplanationHtml\(period\.operatingCashExplanation\)/.test(
-        grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml')),
-    'active household waterfall does not print the operating-cash explanation');
-  ok(!/data-operating-prompt="Opening balance"/.test(html),
-    'active household waterfall does not print payday-boundary opening as Q01');
-  ok(!/payday-boundary|Predicted Ending Balance|Bills ACCOUNT plus WEEKLY/i.test(html),
-    'household UI does not print the technical leftover identity under Q07');
 }
 
 console.log('\n=== Cross-account: Weekly/Savings balances do not change BAD; eligible spend does ===');

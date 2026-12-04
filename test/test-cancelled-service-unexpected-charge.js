@@ -114,18 +114,6 @@ function grab(src, re, label) {
   return match[0];
 }
 
-function loadMetricComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-  ].join('\n');
-  return vm.runInNewContext(`${source}\n({ householdBudgetMetric });`);
-}
-
 const merchantCases = [
   ['mailchimp', 'MAILCHIMP *M123'],
   ['calendly', 'CALENDLY'],
@@ -194,13 +182,6 @@ console.log('\n=== 3. posted debit is Other Spending once and carries disclosure
   ok(other && other.recon.length === 4
       && other.recon.every(row => row.unexpectedStatus === 'cancelled-service-charge'),
     'each recon row preserves the cancelled-service unexpected status');
-  const html = loadMetricComposer().householdBudgetMetric('Spent', other.spent, {
-    recon: other.recon,
-    id: other.id,
-  });
-  ok((html.match(/Unexpected charge from cancelled service/g) || []).length === 4
-      && /Unexpected charge from cancelled service: AICHATAPP/.test(html),
-    'the incumbent Spent drill-down visibly identifies the unexpected charge');
 }
 
 console.log('\n=== 4. pending to posted reconciliation remains one economic charge ===');

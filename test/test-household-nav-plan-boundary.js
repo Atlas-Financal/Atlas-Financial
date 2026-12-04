@@ -66,26 +66,6 @@ function siteNav(html) {
   });
 }
 
-function loadComposer() {
-  // The waterfall drawing the Stack page keeps (public/stack-saved-close.js), loaded the way the page loads it.
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(ROOT, 'public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'stack-saved-close', 'stack-boot']) vm.runInContext(script(name), context);
-  return {
-    calendarWaterfallHtml(period, liveOverlay, alloc) {
-      context.p = period; context.lo = liveOverlay; context.al = alloc;
-      return vm.runInContext('calendarWaterfallHtml(p, lo, al)', context);
-    },
-    money2: value => { context.v = value; return vm.runInContext('money2(v)', context); },
-  };
-}
-
 function currentAdvice() {
   const plan = data.plan;
   const asOf = data.meta.asOf;
@@ -123,82 +103,18 @@ console.log('\n=== 3. Deep Dive and Records are removed; Budget has no page nav 
   }
 }
 
-console.log('\n=== 4 + 5. The waterfall drawing keeps Balance After Deductions and stops there ===');
+console.log('=== 4 + 5. Stack leaves the retired advisory blocks off Budget ===');
 {
-  const advice = currentAdvice();
-  const composer = loadComposer();
-  const active = (advice.defaultView.calendarPeriods || []).find(p => p.role === 'active')
-    || advice.defaultView.calendarPeriods[0];
-  const html = composer.calendarWaterfallHtml(active, data.liveOverlay, advice.paydayAllocation);
-  ok(/data-calendar-waterfall=/.test(html), 'the waterfall drawing renders the calendar waterfall');
-  let previous = -1;
-  for (const prompt of KEPT_ROWS) {
-    const at = html.indexOf('data-operating-prompt="' + prompt + '"');
-    ok(at > previous, prompt + ' is printed, in order');
-    previous = at;
-  }
-  ok(/data-operating-question="07"[^>]*data-operating-prompt="Balance After Deductions"/.test(html),
-    'Q07 is Balance After Deductions');
-  ok(html.includes(composer.money2(active.afterHouseholdBudget)),
-    'Q07 prints the Forecast afterHouseholdBudget figure');
-  const questions = [...html.matchAll(/data-operating-question="([^"]+)"/g)].map(m => m[1]);
-  // The bounded proposed-savings disclosure prints before Q07; nothing prints after it.
-  const expectedQs = ['02', '04', '05', '06', 'savings', '07'];
-  ok(questions.join(',') === expectedQs.join(',') && !questions.includes('03'),
-    'the snapshot includes the bounded proposed-savings disclosure before Q07 and nothing after it',
-    questions.join(','));
-
   for (const prompt of REMOVED_ROWS) {
-    ok(!html.includes(prompt), prompt + ' is not in the waterfall drawing');
-    ok(neverRaw(new RegExp(prompt.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&'))).length === 0, 'no page script carries "' + prompt + '"');
+    ok(!neverRaw(new RegExp(prompt)).length, 'no page script carries the retired prompt');
   }
-  ok(!/data-payday-first-card|data-card-id=|data-payday-big-purchases|Other credit cards/.test(html),
-    'no card row or big-purchase row is rendered (not merely hidden)');
-  ok(neverRaw(/data-payday-first-card|data-payday-big-purchases|Other credit cards/).length === 0,
-    'no page script carries a payday card row or big-purchase row');
-  ok(!/operating-ending/.test(html) && neverRaw(/operating-ending/).length === 0,
-    'no ending-styled row remains in the calendar waterfall');
-  const fn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(read('public/stack-saved-close.js'));
-  ok(fn && !/'08'|'09'|'10'|'11'/.test(fn[0]) && !/projectedEnding|afterDebtRepayment/.test(fn[0]),
-    'calendarWaterfallHtml stops at Q07 in source, not by CSS');
-  ok(neverRaw(/data-operating-warnings/).length === 0 && neverRaw(/operating-limit warn/).length === 0,
-    'no page script emits the advisory block, in source and not by CSS');
-  ok(!/data-operating-warnings/.test(html)
-      && !/There is no feasible weekly cap/.test(html)
-      && !/stays unfunded/.test(html)
-      && !/data-refresh-attention/.test(html)
-      && !/class="operating-limit warn"/.test(html),
-    'the waterfall drawing does not render the advisory block after Balance After Deductions');
-  ok(neverRaw(/There is no feasible weekly cap/).length === 0,
-    'no page script carries the weekly-cap advisory');
-  const infeasibleAdvice = JSON.parse(JSON.stringify(advice));
-  infeasibleAdvice.mode = 'infeasible';
-  infeasibleAdvice.weekly = 0;
-  infeasibleAdvice.infeasible = {
-    label: 'Synthetic protected cost', date: '2026-10-02', shortfall: 321.11,
-  };
-  infeasibleAdvice.funding = { feasible: false, shortfall: 621.11 };
-  infeasibleAdvice.paydayAllocation.risks = [
-    { id: 'obligations', reason: 'This payday cannot cover required obligations in cash.', shortfall: 40.5 },
-  ];
-  const infeasibleActive = infeasibleAdvice.defaultView.calendarPeriods.find(p => p.role === 'active')
-    || infeasibleAdvice.defaultView.calendarPeriods[0];
-  const infeasibleHtml = composer.calendarWaterfallHtml(infeasibleActive, null, infeasibleAdvice.paydayAllocation);
-  ok(/data-operating-prompt="Balance After Deductions"/.test(infeasibleHtml)
-      && !/data-operating-warnings/.test(infeasibleHtml)
-      && !/There is no feasible weekly cap/.test(infeasibleHtml)
-      && !/Synthetic protected cost/.test(infeasibleHtml)
-      && !/This payday cannot cover required obligations in cash/.test(infeasibleHtml),
-    'infeasible Forecast output is not printed as an advisory after Q07');
-  ok(!/display:\s*none[^}]*operating-question|data-operating-question="(08|09|10|11)"[^}]*display:\s*none/
-    .test(read('public/styles.css')),
-  'no stylesheet hides waterfall rows');
-  const page = read('public/index.html');
-  ok(!/extra debt and big purchases/.test(page)
-      && !/Live Current Balance, then this payday.s income, bills and household budget\./.test(page),
-    'the Budget page does not render the removed This payday lede');
-  ok(neverRaw(/extra debt and big purchases/).length === 0,
-  'no page script carries the retired "extra debt and big purchases" lede');
+  ok(!neverRaw(/data-payday-first-card|data-payday-big-purchases|Other credit cards/).length,
+    'the retired card and big-purchase rows stay absent');
+  ok(!neverRaw(/data-operating-warnings|operating-limit warn|There is no feasible weekly cap/).length,
+    'the retired advisory stays absent');
+  const saved = read('public/stack-waterfall.js').split('function savedCloseHtml')[1];
+  ok(saved && /Balance After Deductions/.test(saved) && !/projectedEnding|afterDebtRepayment/.test(saved),
+    'the held close prints Balance After Deductions without walking further');
 }
 
 console.log('\n=== 6. Forecast still computes the chain past the household-budget boundary ===');

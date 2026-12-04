@@ -1175,24 +1175,8 @@ console.log('\n=== 13c. classification: Surrey Meat, eating out, Canadian Tire, 
     String(p2.budgetHold));
 }
 
-console.log('\n=== 14. the saved-close drawing prints Forecast; leftover is not computed there ===');
+console.log('=== 14. live observation leaves the stored plan alone ===');
 {
-  // The drawing the Stack page loads for a saved close (moved unchanged from the deleted classic page, C1 S7).
-  const planSrc = read('public/stack-saved-close.js');
-  const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(budgetFn && /householdBudgetCycleText/.test(budgetFn[0])
-      && /cycleUnresolved/.test(budgetFn[0])
-      && /operatingPlanUnavailable/.test(budgetFn[0])
-      && /calendarCurrentUnavailableHtml/.test(budgetFn[0])
-      && /period\.budgetHold/.test(budgetFn[0])
-      && /Protective spending reserve/.test(budgetFn[0])
-      && !/calendarHalfPlanned|sumCategoryActuals/.test(budgetFn[0]),
-    'calendarBudgetHtml prints Forecast cycle text / cycleUnresolved / operatingPlanUnavailable / budgetHold and does not recompute planned');
-  const unavailableFn = /function calendarCurrentUnavailableHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(unavailableFn && /operatingPlanNote/.test(unavailableFn[0])
-      && /data-operating-plan="unavailable"/.test(unavailableFn[0])
-      && /data-current-waterfall="unavailable"/.test(unavailableFn[0]),
-    'calendarCurrentUnavailableHtml is the current-waterfall unavailable copy');
   const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'live-plan.js'), 'utf8');
   ok(!/fs\.writeFileSync/.test(liveSrc),
     'live-plan.js still does not write data.json');

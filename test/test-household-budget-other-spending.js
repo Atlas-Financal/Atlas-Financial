@@ -8,9 +8,6 @@
  *
  * `node test/test-household-budget-other-spending.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 
 let failures = 0;
@@ -20,36 +17,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  // The drawing now lives in the saved-close script the Stack page loads (moved from the deleted classic page, C1 S7).
-  const planSrc = read('public/stack-saved-close.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function paydayBucketRow\([\s\S]*?\n\}$/m, 'paydayBucketRow'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-  ].join('\n');
-  return vm.runInNewContext(`${source}\n({ calendarBudgetHtml, money2 });`, { Forecast: F });
-}
-
-const composer = loadComposer();
-
 const PLANNED_IDS = [
   'groceries', 'fuel', 'household', 'pets', 'restaurants',
   'dale-guilt-free', 'amanda-guilt-free',
@@ -302,41 +269,14 @@ console.log('\n=== 4. incomplete actuals coverage does not invent Other spending
     'coverage that starts after the cycle origin does not manufacture Other spending');
 }
 
-console.log('\n=== 5. page prints structured Planned / Spent / Remaining and Other spending ===');
+console.log('=== 5. obsolete Other spending wording remains absent ===');
 {
-  const advice = recommend(fixtureTxs);
-  const active = period(advice.defaultView, 'this-pay-period');
-  const html = composer.calendarBudgetHtml(active);
-  ok(/household-budget-cycle/.test(html) && /Aug 28–Sep 10/.test(html)
-      && !/Spending cycle:/.test(html),
-    'cycle subtitle is the date range, not Spending cycle:');
-  ok(/data-budget-category="groceries"/.test(html)
-      && /\$450(?:\.00)?\/week/.test(html)
-      && /<dt>Planned<\/dt>/.test(html)
-      && /<dt>Spent<\/dt>/.test(html)
-      && /<dt>Remaining<\/dt>/.test(html)
-      && /household-budget-remaining/.test(html),
-    'Groceries is a scan block with weekly context and Planned / Spent / Remaining');
-  ok(/data-other-spending/.test(html)
-      && /Other spending/.test(html)
-      && /Not yet assigned to a budget category/.test(html)
-      && !/Spending outside the budget categories above/.test(html)
-      && !/Personal spending — needs confirmation/.test(html)
-      && !/needs confirmation/.test(html),
-    'Other spending is labelled as unassigned, not as a total of spending outside the planned rows');
   const { checkEngineSources, prohibitions } = require('./lib/engine-source-guard');
   // Every page script, the Stack page included, and the engine.
   const { neverRaw } = require('./lib/page-scripts');
   ok(neverRaw(prohibitions.obsoleteBudgetCopy).length === 0,
     'no page script publishes the obsolete totality copy');
   checkEngineSources(ok, prohibitions.obsoleteBudgetCopy, 'no Forecast module publishes the obsolete totality copy');
-  ok(!/planned this period/.test(html) && !/spent this period/.test(html),
-    'category rows are not sentence-dense this-period lines');
-  const css = read('public/styles.css');
-  ok(/\.household-budget-metrics \{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\) minmax\(0,\s*auto\)/.test(css)
-      && /min-width:\s*0/.test(css)
-      && /household-budget-metrics dd[\s\S]*tabular-nums/.test(css),
-    'CSS keeps a wrapping two-column metric grid with tabular amounts');
 }
 
 console.log('\n=== 6. Other spending counts named non-calendar spend once; copy makes no outside-total claim ===');
@@ -383,12 +323,6 @@ console.log('\n=== 6. Other spending counts named non-calendar spend once; copy 
       && reconIds.filter(id => id === 'tx-sport').length === 1
       && !budgetRow(active, 'health') && !budgetRow(active, 'sport'),
     'Health and sport txs are listed once in Other spending and have no planned row of their own');
-  const html = composer.calendarBudgetHtml(active);
-  ok(!/Spending outside the budget categories above/.test(html)
-      && !/all spending outside/.test(html)
-      && !/total (household )?spend(ing)? outside/.test(html)
-      && /Not yet assigned to a budget category/.test(html),
-    'printed copy does not claim a total of spending outside the planned categories');
 }
 
 console.log('\n=== 7. ATLAS-043: Coffee Shops is an Eating Out label alias, counted once ===');

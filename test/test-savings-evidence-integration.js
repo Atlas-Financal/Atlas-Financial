@@ -1,12 +1,11 @@
 'use strict';
 // The actual authenticated server, observer, reconciliation, applied overlay and
-// Forecast. All transport/evidence is local and synthetic. The renderer() helper
+// Forecast. All transport/evidence is local and synthetic. The shared Forecast helper
 // below still loads plan.js and is used only by test-household-path.js.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const vm = require('node:vm');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -43,28 +42,6 @@ function addPair(payload, directed = false) {
   payload.transactions.push({ ...payload.transactions[0], id: 91002, is_pending: false, status: 'cleared',
     plaid_metadata: { transaction_id: 'synthetic-posted-identity',
       ...(directed ? { pending_transaction_id: 'synthetic-pending-identity' } : {}) } });
-}
-// The Stack's own saved-close drawing (public/stack-saved-close.js) over the advice the Stack page asks Forecast for.
-// Used by test/test-household-path.js. The old Budget page's renderer was deleted with that page (C1 S7).
-function renderer() {
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(ROOT, 'public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context); vm.runInContext('App.boot = () => {};', context);
-  for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
-  return served => {
-    const advice = F.recommend(served.plan, served.meta.asOf, F.budgetRecommendInputs(served, {}));
-    assert.ok(advice);
-    const row = advice.payPeriodViews.find(p => p.fromTodayFunding);
-    context.row = row; context.alloc = advice.paydayAllocation; context.served = served;
-    const html = row ? vm.runInContext('calendarWaterfallHtml(row, served.liveOverlay, alloc, served.plan)', context) : '';
-    return { advice, row, proposal: row?.fromTodayFunding, html,
-      todayHtml: html.split('<section class="calendar-waterfall"')[0] };
-  };
 }
 async function withServer(input, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-savings-server-'));
@@ -173,5 +150,5 @@ async function main() {
   });
   console.log('PASS savings evidence integration: authenticated server -> observer -> reconciliation -> overlay -> Forecast; same/advancing dates, pending/posted changes, missing accounts');
 }
-module.exports = { fixture, addPair, renderer, withServer };
+module.exports = { fixture, addPair, forecastOf, withServer };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
