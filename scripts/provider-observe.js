@@ -6443,19 +6443,9 @@ function categoryLabelForPacket(tx, plan, rowIdByGroup, noGroupLabel) {
     .find(cat => cat && cat.id === rowId);
   return row && typeof row.label === 'string' && row.label ? row.label : tx.categoryLabel || null;
 }
-function sanitizedBudgetEvidence(raw, rawCategories, plan) {
-  if (raw == null) return null;
-  const unavailable = reason => ({ source: 'provider-observe:lunchmoney', status: 'unavailable', reason });
-  if (raw.status !== 'read') return unavailable('budget-read-failed');
-  const settings = raw.settings || {};
-  const granularity = settings.budget_period_granularity;
-  const quantity = settings.budget_period_quantity;
-  const anchorDate = parseIsoDate(settings.budget_period_anchor_date);
-  if (!BUDGET_GRANULARITIES.has(granularity) || !Number.isSafeInteger(quantity) || quantity < 1 || !anchorDate) {
-    return unavailable('budget-settings-invalid');
-  }
-  const rows = raw.summary && raw.summary.categories;
-  if (!Array.isArray(rows)) return unavailable('budget-summary-invalid');
+// Lunch Money's budget summary and category catalog, indexed once for the readers below: each category's budgeted
+// amount per period, each group's live children, what every id is (group, category or archived) and the periods seen.
+function budgetIndexOf(rows, rawCategories) {
   // category id -> (period key -> budgeted number | null); every period seen.
   const byCategory = new Map();
   const periods = new Map();
@@ -6501,6 +6491,22 @@ function sanitizedBudgetEvidence(raw, rawCategories, plan) {
     note(cat, archived(cat) ? 'archived' : cat.is_group === true ? 'group' : 'category');
   }
   const ordered = [...periods.values()].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  return { byCategory, children, kinds, ordered };
+}
+function sanitizedBudgetEvidence(raw, rawCategories, plan) {
+  if (raw == null) return null;
+  const unavailable = reason => ({ source: 'provider-observe:lunchmoney', status: 'unavailable', reason });
+  if (raw.status !== 'read') return unavailable('budget-read-failed');
+  const settings = raw.settings || {};
+  const granularity = settings.budget_period_granularity;
+  const quantity = settings.budget_period_quantity;
+  const anchorDate = parseIsoDate(settings.budget_period_anchor_date);
+  if (!BUDGET_GRANULARITIES.has(granularity) || !Number.isSafeInteger(quantity) || quantity < 1 || !anchorDate) {
+    return unavailable('budget-settings-invalid');
+  }
+  const rows = raw.summary && raw.summary.categories;
+  if (!Array.isArray(rows)) return unavailable('budget-summary-invalid');
+  const { byCategory, children, kinds, ordered } = budgetIndexOf(rows, rawCategories);
   const byRow = {};
   const categoriesRead = Array.isArray(rawCategories);
   for (const [rowId, named] of [...budgetRowGroupIds(plan)].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
