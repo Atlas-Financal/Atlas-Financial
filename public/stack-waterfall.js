@@ -169,6 +169,9 @@
   const cardCell = (view, amount, source, trust, format = repaymentMoney) => isAmount(amount)
     ? `<span class="n${est(view, trust)}" data-source="${source}">${escape(format(amount))}</span>`
     : `<span class="n" data-source="${source}" data-unpublished="true"></span>${DASH}`;
+  // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
+  const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
+    && target.reasons.includes('new-charges-unavailable');
   // Each figure can be known independently, read directly from the Credit stack's published values.
   function targetRows(ctx, view, breakdownRows, lines) {
     const rows = [...breakdownRows];
@@ -183,16 +186,24 @@
     // minimumPaid, the posted paying-side amount capped at that minimum, so a pending payment and an unpaired receipt
     // leave the paid cell unpublished. A published $0 minimum prints as $0 (an exact zero, not an unknown); a card
     // whose minimum is unpublished has no planned repayment to print, and a card with no published line has neither
-    // figure: two dashes.
+    // figure: two dashes. A line published before D3c carries no minimumPaid field at all: it keeps the figures it
+    // was published with, paid back over target. Presence is the key, never the amount: a minimumPaid that is
+    // present with its amount withheld stays on the D3c figures, its paid cell a dash.
     return rows.map(row => {
       const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
       const line = lines[lineIndex];
       let figure;
-      if (line) {
+      if (line && line.minimumPaid && typeof line.minimumPaid === 'object') {
         const path = `stackSummary.credit.lines.${lineIndex}`;
         const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;
         const paid = planned === null ? null : line.minimumPaid?.amount;
         figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, money)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
+      } else if (line) {
+        const path = `stackSummary.credit.lines.${lineIndex}`;
+        const cell = field => cardCell(view,
+          field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
+          `${path}.${field}.amount`, `${path}.${field}.trust`, field === 'paidBack' ? money : repaymentMoney);
+        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
       } else {
         figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
       }
@@ -203,14 +214,17 @@
 
   // The tile line is the sum of the dropdown's rows (D3c): what has been paid toward the period's planned
   // card repayments, capped per card, over the sum of those planned repayments — both published totals, so
-  // the line and its rows cannot disagree. A view that publishes no minimums total (a close saved before
-  // D3c, whose Credit totals carry paidBack only) keeps the line it was saved with: paid back over the
-  // Surplus's Credit term, a dash after the slash when that term is withheld.
+  // the line and its rows cannot disagree. The D3c figures key on the one total only D3c publishes,
+  // minimumsPaidCapped: a view saved before D3c carries minimumsDue (published earlier) but no capped total
+  // and no per-line minimumPaid, so it keeps the line it was saved with: paid back over the Surplus's Credit
+  // term, a dash after the slash when that term is withheld. A capped total that is present but withheld
+  // (its amount null) is a D3c view: the paid cell stays a dash, never the saved paid-back figure.
   function creditFigure(view) {
-    const due = readPath(view, DUE_SOURCE);
-    if (due && typeof due === 'object') {
-      const paidCell = cardCell(view, readPath(view, PAID_SOURCE)?.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
-      const dueCell = cardCell(view, due.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney);
+    const capped = readPath(view, PAID_SOURCE);
+    if (capped && typeof capped === 'object') {
+      const due = readPath(view, DUE_SOURCE);
+      const paidCell = cardCell(view, capped.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
+      const dueCell = cardCell(view, due?.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney);
       return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${dueCell}</span>`;
     }
     const paid = readPath(view, 'stackSummary.credit.totals.paidBack');

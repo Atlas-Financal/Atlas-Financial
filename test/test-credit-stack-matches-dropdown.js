@@ -236,8 +236,8 @@ console.log('5. Mutants: each must fail a check above');
   const el = completed(engine(file => (file === 'public/forecast-card-period.js' ? everyLine : read(file))));
   ok(everyLine !== msrc && el.headPaid === null, 'MUTANT: a head summed over every card is blanked by the quiet HELOC, which section 4 rejects', el.head);
   const wsrc = read('public/stack-waterfall.js');
-  const twice = wsrc.replace('const due = readPath(view, DUE_SOURCE);', 'const due = { amount: readPath(view, LINE_SOURCES.credit) };')
-    .replace('readPath(view, PAID_SOURCE)?.amount', 'readPath(view, LINE_SOURCES.credit)');
+  const twice = wsrc.replace('const capped = readPath(view, PAID_SOURCE);', 'const capped = { amount: readPath(view, LINE_SOURCES.credit) };')
+    .replace('const due = readPath(view, DUE_SOURCE);', 'const due = { amount: readPath(view, LINE_SOURCES.credit) };');
   const tw = current(real, file => (file === 'public/stack-waterfall.js' ? twice : read(file)));
   ok(twice !== wsrc && tw.line === '− Credit $6 / $6', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
 }
