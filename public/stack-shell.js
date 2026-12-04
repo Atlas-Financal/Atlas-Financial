@@ -439,11 +439,12 @@ try {
       const container = el.querySelector(`[data-stack-block="${name}"]`);
       const renderFn = renderers.get(name);
       if (!container || !renderFn) continue;
-      if (saved && name !== 'waterfall') {
-        container.innerHTML = '';
+      if (saved) {
+        if (name === 'waterfall') renderFn(container, { ...ctx, savedBudgetClose: saved });
+        else container.innerHTML = '';
         continue;
       }
-      try { renderFn(container, saved ? { ...ctx, savedBudgetClose: saved } : ctx); } catch (error) {
+      try { renderFn(container, ctx); } catch (error) {
         container.innerHTML = '';
         if (typeof console !== 'undefined') console.error('stack block ' + name + ' failed', error);
       }
