@@ -41,7 +41,10 @@
   // or card row moved no Bills cash); a pending row stays deducted, the
   // conservative side; a replaced pending and a split parent never count.
   function postedUnassignedCashCents(tx, cls) {
+    // Rule 17 (Grok Bot, 2026-12-04): a transfer between the owner's own accounts whose other side has not posted
+    // stays neutral and unconfirmed in its held term, never Other spending. Existing bank transfer evidence only.
     if (cls?.kind !== 'held-outflow' || cls.cardMinimumUnknown === true
+        || tx.internalTransferIdentity === true || tx.tfrDirection != null
         || tx.accountRole !== 'household-cash' || tx.pending !== false
         || tx.savingsPostingEvidence !== 'posted' || tx.currency?.toLowerCase() !== 'cad'
         || (cls.cardMinimumDisagreement === true && tx.outgoingETransferIdentity !== true
