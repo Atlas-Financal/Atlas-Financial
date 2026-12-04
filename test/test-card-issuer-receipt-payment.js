@@ -77,11 +77,12 @@ const charges = [purchase, interest];
 // What the household was shown before this repair, and what the same Credit line must read without any receipt.
 // On main (before #1723) the Credit deduction then fell back to the minimum as if nothing were counted (825.00). Since
 // #1723, the credit still stays unconfirmed and Spent withheld, but the known rows bound the deduction: the target is at
-// most 89.00 (80.00 + 9.00, the credit can only lower Spent) and 80.00 is counted, so 9.00, and Balance After Deductions
-// and Surplus read 1,000 - 25 - 150 - (9 - 25) = 841.00, estimated: the confirmed receipt's figures, with their caution.
+// most 89.00 (80.00 + 9.00, the credit can only lower Spent) and 80.00 is counted. OD-088 keeps the 16.00 of that
+// count which spilled onto the 25.00 minimum, because an unconfirmed credit is not a posted payment: deduction 25.00,
+// and Balance After Deductions and Surplus read 1,000 - 25 - 150 = 825.00, estimated.
 const withheldReading = (v, before = false, held = false) => {
   const l = lineOf(v);
-  const [deduction, counted, bad] = before ? [2500, null, 82500] : [900, 8000, 84100];
+  const [deduction, counted, bad] = before ? [2500, null, 82500] : [2500, 8000, 82500];
   ok(l.spent.amount === null && l.spent.reasons.includes('card-credit-purpose-unconfirmed')
     && kinds(l).includes('credit-unconfirmed') && !kinds(l).includes('payment')
     && cents(l.target.amount) === 2500 && l.target.reasons.includes('new-charges-unavailable')
@@ -92,7 +93,7 @@ const withheldReading = (v, before = false, held = false) => {
     && (!held ? cents(v.stackSummary.surplus.amount) === bad && v.stackSummary.surplus.trust === 'estimated'
       : v.stackSummary.surplus.amount === null && v.stackSummary.surplus.trust === 'unavailable'),
   before ? 'main: Spent unavailable (credit unconfirmed), target the 25.00 minimum, deduction 25.00, Balance After Deductions and Surplus 825.00 estimated'
-    : 'withheld: Spent unavailable (credit unconfirmed), target the 25.00 minimum; the known rows bound the deduction at 9.00; Balance After Deductions and Surplus 841.00 estimated (Surplus unavailable when the card coverage is held)',
+    : 'withheld: Spent unavailable (credit unconfirmed), target the 25.00 minimum; the unpaid minimum stays reserved, deduction 25.00; Balance After Deductions and Surplus 825.00 estimated (Surplus unavailable when the card coverage is held)',
   JSON.stringify([l.spent, l.target, l.deduction, v.balanceAfterDeductions]));
 };
 
@@ -117,15 +118,15 @@ console.log('1. The repair: the posted receipt is a card-side payment, so the pe
   ok(cents(l.target.amount) === 8900 && cents(l.target.newCharges) === 8900 && cents(l.target.minimum) === 2500
     && l.target.trust === 'calculated' && l.target.reasons.length === 0,
   'target max(25.00, 89.00, 0) = 89.00, calculated, no "new charges unavailable"', JSON.stringify(l.target));
-  ok(cents(l.deduction.alreadyCounted) === 8000 && cents(l.deduction.countedOffset) === 8000 && cents(l.deduction.amount) === 900
+  ok(cents(l.deduction.alreadyCounted) === 8000 && cents(l.deduction.countedOffset) === 6400 && cents(l.deduction.amount) === 2500
     && l.deduction.beyondMinimumPaid === 0 && cents(l.deduction.target) === 8900 && l.deduction.trust === 'calculated',
-  'deduction 89.00 - 80.00 already counted above (the nonzero offset) = 9.00', JSON.stringify(l.deduction));
-  ok(cents(v.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600 && cents(v.balanceAfterDeductions) === 84100
-    && v.balanceAfterDeductionsTrust == null, 'Balance After Deductions 1,000 - 25 - 150 - (9 - 25) = 841.00, card term -16.00, calculated',
+  'no posted payer payment: 9.00 still due plus 16.00 spilled onto the minimum stays reserved, deduction 25.00', JSON.stringify(l.deduction));
+  ok(!Object.hasOwn(v.predictedEndingBalanceTerms, 'cardRepaymentAdjustment') && cents(v.balanceAfterDeductions) === 82500
+    && v.balanceAfterDeductionsTrust == null, 'Balance After Deductions 1,000 - 25 - 150 = 825.00, the unpaid minimum not cancelled, calculated',
   JSON.stringify([v.predictedEndingBalanceTerms, v.balanceAfterDeductions, v.balanceAfterDeductionsTrust]));
   const s = v.stackSummary.surplus;
-  ok(cents(s.amount) === 84100 && cents(s.terms.credit) === 900 && s.trust === 'calculated',
-    'Surplus 841.00 = Balance After Deductions (nothing held, nothing beyond), its Credit term 9.00, calculated', JSON.stringify(s));
+  ok(cents(s.amount) === 82500 && cents(s.terms.credit) === 2500 && s.trust === 'calculated',
+    'Surplus 825.00 = Balance After Deductions (nothing held, nothing beyond), its Credit term the unpaid 25.00 minimum, calculated', JSON.stringify(s));
   // The receipt is a payment, not spending: nothing changes against the same ledger without it.
   const none = active(advise(charges));
   ok(JSON.stringify([none.balanceAfterDeductions, none.stackSummary.surplus, lineOf(none).spent, lineOf(none).target, lineOf(none).deduction])
@@ -202,9 +203,9 @@ const EDITS = [
 ];
 for (const [name, edit, staysOnTravel, extra] of EDITS) {
   const v = active(advise([...charges, receipt()], F, extra || {}, edit));
-  // #1723: still withheld and unconfirmed. Where the unconfirmed credit is the only gap, the known rows bound the Credit
-  // deduction (841.00, estimated, as withheldReading); any other gap keeps the minimum fallback (825.00).
-  ok(rowKind(v) === 'credit-unconfirmed' && (!staysOnTravel || (lineOf(v).spent.amount === null && cents(v.balanceAfterDeductions) === (lineOf(v).spent.reasons.every(r => r === 'card-credit-purpose-unconfirmed') ? 84100 : 82500))),
+  // #1723 and OD-088: still withheld and unconfirmed. The known rows bound the target, and the unpaid minimum
+  // stays reserved, so Balance After Deductions is 825.00 either way (the bounded spill and the minimum fallback).
+  ok(rowKind(v) === 'credit-unconfirmed' && (!staysOnTravel || (lineOf(v).spent.amount === null && cents(v.balanceAfterDeductions) === 82500)),
     'stays withheld, not a payment: ' + name, JSON.stringify([rowKind(v), lineOf(v).spent, v.balanceAfterDeductions]));
 }
 

@@ -824,8 +824,9 @@
   //   status   'upcoming' for a future period; else 'paid-back' when paid >=
   //            spent; else 'to-go', with toGo = spent - paid. Null with
   //            reasons when paid or spent is null.
-  //   minimumCovered  true when paid >= minimum, false when paid < minimum,
-  //            'unknown' when either is null.
+  //   minimumCovered  true when posted paying-side cash has reached the minimum,
+  //            false when it has not. A pending payment counts in Paid back and
+  //            does not cover the minimum (OD-088). 'unknown' when either is null.
   // Each figure is { amount, trust, reasons }; trust is the weakest input.
   // HELOC is one of the credit lines: its minimum only, since the card ledger
   // publishes no paid / spent for it.
@@ -998,16 +999,50 @@
         newCharges: charges === null ? null : charges / 100, minimum: minCents / 100,
         overLimitBy: over.reasons.includes('over-limit-unknown') || over.reasons.includes('over-limit-unavailable') ? null : over.cents / 100 };
     };
-    // The Credit deduction (desk ruling (E), #1573, Plan #6): "The Credit deduction is their sum minus the qualifying charges
-    // already counted above, each deducted from that sum only once." Per card:
+    // The Credit deduction (desk ruling (E), #1573, Plan #6, as amended by OD-088): the repayment target, minus the
+    // qualifying charges already counted above, each once, except an unpaid minimum. Per card:
     //   due = max(0, target − charges already counted above)
-    //   deduction = due − the part of the cash already paid beyond its minimum that covers due above the minimum
+    //   deduction = due + the minimum those charges spilled onto and a posted payment has not yet cancelled
+    //             − the part of the cash already paid beyond its minimum that covers due above the minimum
+    // Charges already counted offset the target above the minimum first. Only the spill onto the minimum would drop
+    // that minimum out of Surplus. OD-088: that spill stays reserved until a posted paying-side payment cancels it.
+    // A pending payment is not in payerPaid, so it does not cancel, and the minimum stays not yet paid. A card with
+    // nothing counted above is unchanged: its minimum was never spilled onto, and it stays the period outflow it is.
     // The charges already counted above are the card's charges inside Spent that the Household budget hold, the bills or
     // the item term already deduct, including unassigned purchases admitted to the Other spending hold. Cash paid beyond the minimum
     // (manualCardPaymentBeyondMinimum, its own named term) is deducted there in full; only the part of it that pays the
     // target above the minimum would be counted twice, so only that part is netted: a payment beyond the target stays the
     // cash it is. Floored at 0 (due): a refund never hands cash back through Credit. A withheld target withholds the deduction; withheld counted charges deduct none of them (the
     // target in full, the cautious side), estimated with their reason.
+    // Posted paying-side cash only. A withheld or counted-as-zero figure cancels nothing (the minimum stays reserved).
+    // OD-088: a figure that includes an in-flight debit does not cover the minimum. Use the posted
+    // payer amount. When that posted amount is withheld only because the in-flight debit is what
+    // shows the payer was observed, posted cash is 0, so the minimum stays not yet paid.
+    const postedCoverage = (progressFigure, posted) => {
+      const pendingIncluded = Array.isArray(progressFigure?.reasons) && progressFigure.reasons.includes('includes-pending');
+      if (!pendingIncluded) return progressFigure;
+      if (posted && typeof posted.amount === 'number' && Number.isFinite(posted.amount)) return posted;
+      const postedReasons = Array.isArray(posted?.reasons) ? posted.reasons : [];
+      const onlyUnobserved = postedReasons.every(reason => reason === 'paying-account-not-observed' || reason === 'no-confirmed-paying-side-payments');
+      return onlyUnobserved
+        ? { amount: 0, trust: 'estimated', reasons: ['no-confirmed-paying-side-payments'] }
+        : { amount: null, trust: 'unavailable', reasons: postedReasons.length ? postedReasons : ['paying-account-not-observed'] };
+    };
+    const postedMinimumPaymentCents = id => {
+      const paid = published(id)?.payerPaid;
+      if (!paid || typeof paid.amount !== 'number' || !Number.isFinite(paid.amount)) return 0;
+      if (Array.isArray(paid.reasons) && paid.reasons.includes('paid-unavailable-counted-as-zero')) return 0;
+      const value = cents(paid.amount);
+      return value != null && value > 0 ? value : 0;
+    };
+    // The part of the minimum still reserved because counted charges spilled onto it and no posted payment has cancelled
+    // that spill. target − countedOffset − beyondNetted stays equal to the deduction: countedOffset gives those cents back.
+    const unpaidMinimumSpill = (targetCents, countedCents, minimumCents, cardId) => {
+      const countedKnown = countedCents > 0 ? countedCents : 0;
+      const above = Math.max(0, targetCents - minimumCents);
+      const spill = Math.min(minimumCents, Math.max(0, countedKnown - above));
+      return spill - Math.min(spill, postedMinimumPaymentCents(cardId));
+    };
     const beyondOf = id => {
       const v = beyondMinimumPaid instanceof Map ? beyondMinimumPaid.get(id) : null;
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
@@ -1034,12 +1069,13 @@
         const dueBound = Math.max(0, high - countedKnown);
         const minCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
         const nettedBound = Math.min(beyondPaid, Math.max(0, dueBound - minCents));
+        const keptBound = unpaidMinimumSpill(high, countedKnown, minCents, card.id);
         // Never surer than its inputs (ChatGPT Stand-in, #1845): the target's own trust (an unavailable minimum stays
         // unavailable) and at best estimated, since the credit's purpose is unconfirmed.
-        return { amount: (dueBound - nettedBound) / 100, trust: weakest(target.trust, 'estimated'),
+        return { amount: (dueBound - nettedBound + keptBound) / 100, trust: weakest(target.trust, 'estimated'),
           reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(heldCard ? ['already-counted-unavailable'] : [], target.reasons))],
           target: high / 100, alreadyCounted: heldCard ? null : countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
-          countedOffset: Math.min(high, countedKnown) / 100, beyondNetted: nettedBound / 100 };
+          countedOffset: (Math.min(high, countedKnown) - keptBound) / 100, beyondNetted: nettedBound / 100 };
       }
       const counted = scoped(card.id) ? null : card.chargesCounted || null;
       const countedCents = card.id === 'heloc' ? 0 : counted && counted.amount !== null ? cents(counted.amount) : null;
@@ -1059,12 +1095,13 @@
       const potOffset = Math.max(0, cents(target.amount) - targetCents);
       const due = Math.max(0, targetCents - (countedCents || 0));
       const netted = Math.min(beyond, Math.max(0, due - minimumCents));
-      const amount = due - netted;
+      const kept = unpaidMinimumSpill(targetCents, countedCents || 0, minimumCents, card.id);
+      const amount = due - netted + kept;
       // The two parts of target − deduction, published so a reader can show them without subtracting totals (OD-033; desk,
-      // Plan #6: no catch-all offset): countedOffset = min(target, alreadyCounted), the part of the target the charges already
-      // counted above cover (withheld counted charges cover none of it); beyondNetted = the part of the cash paid beyond the
-      // minimum netted here. target − countedOffset − beyondNetted = amount, per line.
-      const offset = Math.min(targetCents, countedCents || 0);
+      // Plan #6: no catch-all offset): countedOffset = min(target, alreadyCounted) less the unpaid minimum spill those
+      // charges no longer cancel (OD-088); beyondNetted = the part of the cash paid beyond the minimum netted here.
+      // target − countedOffset − beyondNetted = amount, per line.
+      const offset = Math.min(targetCents, countedCents || 0) - kept;
       return { amount: amount / 100,
         trust: weakest(target.trust, countedCents === null ? 'estimated' : card.id === 'heloc' ? target.trust : counted.trust),
         reasons, target: target.amount, alreadyCounted: countedCents === null ? null : countedCents / 100,
@@ -1125,16 +1162,18 @@
       const targetCovered = remainderUnavailable || chargesUnavailable || (overLimitUnknown && !(towardCents < targetCents))
         ? { value: 'unknown', trust: 'unavailable', reasons: coverageReasons.slice() }
         : { value: targetCents > 0 && remainderCents === 0, trust: weakest(target.trust, progress.trust), reasons: [] };
-      // OD-056: a qualified pending Bills debit contributes at estimated strength until it posts or disappears.
+      // OD-056: a qualified pending Bills debit contributes to Paid back at estimated strength until it posts or
+      // disappears. OD-088: that pending debit does not cover the minimum. The dropdown's check reads this flag.
       const paidForMinimum = progress;
-      const covered = issuerUnknown || paidForMinimum.amount === null || minimum.amount === null
-        || paidForMinimum.reasons.includes('paid-unavailable-counted-as-zero') ? 'unknown'
-        : cents(paidForMinimum.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
+      const coveragePaid = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);
+      const covered = issuerUnknown || coveragePaid.amount === null || minimum.amount === null
+        || (Array.isArray(coveragePaid.reasons) && coveragePaid.reasons.includes('paid-unavailable-counted-as-zero')) ? 'unknown'
+        : cents(coveragePaid.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         minimumCovered: { value: covered,
-          trust: covered === 'unknown' ? 'unavailable' : weakest(paidForMinimum.trust, minimum.trust),
-          reasons: covered === 'unknown' ? [...new Set(paidForMinimum.reasons.concat(minimum.reasons,
+          trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
+          reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] } };
       if (!scoped(card.id)) return line;
       const toConfirm = { amount: null, trust: 'unavailable', reasons: [CARD_ACTIVITY_UNEXPECTED] };

@@ -178,10 +178,10 @@ console.log('7. The Stack bills split: the carry is its card\'s minimum (T3 revi
     'the carried row is the Travel card\'s minimum (5.00), not "other"', J([row && row.stackBillPart, split]));
 }
 {
-  // Credit (Desk ruling E): a 50.00 card purchase this period, synced card: target max(5.00 carried
-  // minimum, 50.00) = 50.00, all of it already in the groceries hold, so the deduction is 0 and the adjustment takes the
-  // 5.00 minimum back once: 1,000 − 5.00 − 150 + 5.00 = 850.00. Counted as "other", the 5.00 was deducted beside the
-  // purchase it repays (845.00).
+  // OD-088: a 50.00 card purchase this period, synced card: target max(5.00 carried
+  // minimum, 50.00) = 50.00, all of it already in the groceries hold. The whole 5.00 spills onto the
+  // unpaid carried minimum, and no payment has posted this period, so the minimum stays:
+  // 1,000 − 5.00 − 150 = 845.00, and the cancelling adjustment is absent.
   const Live = require('../scripts/live-plan');
   const x = world([...pay(20, '2026-09-26'), ['card', 50, '2026-10-03', 'purchase']], { ...OPTS, edit: w => {
     w.payload.accounts[3].last_fetch = w.asOf + 'T17:00:00Z'; w.payload.accounts[3].plaid_last_successful_update = w.asOf + 'T17:00:00Z'; } });
@@ -189,8 +189,8 @@ console.log('7. The Stack bills split: the carry is its card\'s minimum (T3 revi
   const r = F.recommend(o.data.plan, x.asOf, { debts: o.data.debts, currentPeriodActuals: ov.currentPeriodActuals,
     cardPeriodBalanceEvidence: ov.cardPeriodBalanceEvidence, cardLiveOverlay: { applied: true, overlays: ov.overlays } });
   const v = r.payPeriodViews.find(p => p.start === '2026-10-02');
-  ok(v && cents(v.balanceAfterDeductions) === 85000 && cents(v.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -500,
-    'Credit nets the carried minimum once beside the purchase it repays: 850.00, adjustment −5.00',
+  ok(v && cents(v.balanceAfterDeductions) === 84500 && !Object.hasOwn(v.predictedEndingBalanceTerms, 'cardRepaymentAdjustment'),
+    'the unpaid carried minimum still counts beside the purchase: 845.00, no cancelling adjustment',
     J(v && [v.balanceAfterDeductions, v.predictedEndingBalanceTerms.cardRepaymentAdjustment]));
 }
 

@@ -46,7 +46,7 @@ async function proveNotedPaymentOtherReceipt() {
   }
   const pending = await read({ payer: 'pending', receipt: 6200 });
   assert.deepEqual([pending.remaining, pending.paid, pending.covered, pending.otherPaid, pending.pageClose, pending.packetClose],
-    [20, 62, true, 0, null, null], 'Credit includes the in-flight debit while Bills awaits posting');
+    [20, 62, false, 0, null, null], 'Credit includes the in-flight debit while Bills awaits posting, and the minimum stays not yet paid');
   const receiptOnly = await read({ payer: 'absent', receipt: 6200 });
   assert.deepEqual([receiptOnly.remaining, receiptOnly.paid, receiptOnly.otherPaid, receiptOnly.withheldBasis],
     [20, 0, 0, 'card-payment-source-unconfirmed'], 'a receipt alone establishes no payer');
