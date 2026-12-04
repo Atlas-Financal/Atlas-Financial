@@ -148,6 +148,45 @@ async function proveNewCategoriesById() {
     'a mapping that reuses an existing row id is refused');
   assert.throws(() => current({ rows: [{ rowId: 'a-row', categoryIds: [KAYAK] }, { rowId: 'b-row', categoryIds: [KAYAK] }] }),
     /category-rows-invalid/, 'one id on two rows is refused');
+  // 9. Nothing raw leaves the provider reader: the packet carries Atlas references and names, never a Lunch Money id.
+  H.resetCaptures();
+  const served = H.dataOf(world({ purchases: [[KAYAK, 12]], rows })).packet;
+  const published = JSON.stringify([served.categoryDiscovery, served.transactions.map(tx => tx.categoryRef)]);
+  assert.ok(/cat-[0-9a-f]{12}/.test(published), 'control: the packet carries references');
+  for (const id of [KAYAK, CLIMB, POTTERY, GROUP, OLD_ARCHIVED]) {
+    assert.ok(!new RegExp('\b' + id + '\b').test(published), 'no Lunch Money id ' + id + ' in the published discovery');
+  }
+  assert.ok(!/categoryIds|"id":s*d/.test(published), 'and none of the private map');
+
+  // 10. A closed past period keeps its saved close. Captured with the mapping, it still shows the dedicated row under
+  // its saved name after the category is renamed and the mapping is gone: never rebuilt from today's catalog.
+  const dated = o => {
+    const w = world({ ...o, purchases: [[KAYAK, 12, '2026-10-02']] });
+    H.productionOpening(w);
+    const own = w.planPatch;
+    w.canonicalAsOf = '2026-09-20';
+    w.planPatch = plan => {
+      own(plan);
+      plan.opening = { asOf: '2026-09-20', representedEvents: [] };
+      for (const row of plan.startingCash.breakdown) row.evidenceDate = '2026-09-20';
+    };
+    return w;
+  };
+  const later = dated({ kayakName: 'Invented paddling' });
+  later.capturedHistory = [dated({ rows })];
+  H.resetCaptures();
+  const { data, error } = H.dataOf(later);
+  assert.equal(error, null, 'the live overlay is applied');
+  assert.ok(data.periodHistory.some(rec => rec.content.kind === 'closing' && rec.content.period.start === '2026-09-25'),
+    'positive control: the closed period was captured with its dedicated row');
+  const advice = Forecast.recommend(data.plan, data.plan.opening.asOf, Forecast.budgetRecommendInputs(data, {}));
+  const closed = (advice.payPeriodViews || []).find(v => v.start === '2026-09-25');
+  assert.ok(closed && closed.capturedClose, 'the closed period is read from the saved close');
+  const savedRow = (closed.householdBudget || []).find(r => r && r.id === 'kayaking');
+  assert.ok(savedRow, 'the saved close keeps the dedicated row (it is not rebuilt from the current catalog)');
+  assert.equal(savedRow.spent, 12, 'with the 12 it closed with');
+  assert.equal(savedRow.label, 'Invented kayaking', 'under the name it closed with, not the later rename');
+  assert.equal((closed.householdBudget || []).find(r => r && r.otherSpending), undefined, 'and no Other spending is rebuilt beside it');
   return { moved: after.byId('kayaking').spent, other: after.other.spent };
 }
 
