@@ -114,7 +114,7 @@ if (!isMainThread) {
       .catch(() => parentPort.postMessage({ error: 'live-refresh-unavailable' }));
   } else {
     StageTiming.run(async () => {
-      const data = await Live.applyForServer(workerData.canonical, process.env, { signal: controller.signal,
+      let data = await Live.applyForServer(workerData.canonical, process.env, { signal: controller.signal,
         priorPostedBillReceipts: workerData.priorPostedBillReceipts,
         evidence: workerData.evidence,
         ...(workerData.provedPayerReceipts ? { provedPayerReceipts: workerData.provedPayerReceipts } : {}),
@@ -127,19 +127,43 @@ if (!isMainThread) {
         if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
           const forecast = require('../public/forecast');
           let advice;
-          if (data.liveOverlay.currentPeriodActuals?.savingsLinks || process.env.ATLAS_PERIOD_HISTORY_CAPTURE === 'on') {
+          const savingsOrHistory = data.liveOverlay.currentPeriodActuals?.savingsLinks
+            || process.env.ATLAS_PERIOD_HISTORY_CAPTURE === 'on';
+          const cardHold = Memory.displayHoldCodes(data).includes('card-purchase-coverage-unconfirmed');
+          const recommend = input => StageTiming.sync('forecastMs', () => forecast.recommend(input.plan,
+            forecast.budgetAsOf(input), forecast.budgetRecommendInputs(input)));
+          if (savingsOrHistory || cardHold) {
             try {
-              advice = StageTiming.sync('forecastMs', () => forecast.recommend(data.plan, forecast.budgetAsOf(data),
-                forecast.budgetRecommendInputs(data)));
-              transferPeriods = advice.payPeriodViews.filter(view => !view.capturedClose
-                && view.stackSummary?.surplus?.basis === 'posted-payday-transfer')
-                .map(view => ({ start: view.start, amount: view.stackSummary.surplus.amount }));
-              if (data.liveOverlay.currentPeriodActuals?.savingsLinks) savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
+              advice = recommend(data);
+              const scope = advice.cardPurchaseCoverage?.refreshHoldCards;
+              if (cardHold && scope?.length && advice.cardPurchaseCoverage.cardMinimumPayments?.status !== 'unavailable') {
+                const candidate = { ...data, liveOverlay: { ...data.liveOverlay, scopedCardRefresh: true } };
+                const scoped = recommend(candidate);
+                const current = scoped.payPeriodViews.find(view => view.role === 'active');
+                const lines = current?.stackSummary?.credit?.lines;
+                // Let Forecast prove the view uses the certified scope and
+                // withholds the dependent deductions before admitting it.
+                if (scoped.scopedCardRefresh === true && current?.budgetHold === null
+                  && current.balanceAfterDeductions === null && current.stackSummary?.surplus?.amount === null
+                  && scope.every(card => lines?.some(line => line.id === card.cardId && line.cardActivityHold === true))) {
+                  data = candidate;
+                  advice = scoped;
+                }
+              }
+              if (savingsOrHistory) {
+                transferPeriods = advice.payPeriodViews.filter(view => !view.capturedClose
+                  && view.stackSummary?.surplus?.basis === 'posted-payday-transfer')
+                  .map(view => ({ start: view.start, amount: view.stackSummary.surplus.amount }));
+                if (data.liveOverlay.currentPeriodActuals?.savingsLinks) savingsDisplay = forecast.savingsLinkTarget.taggedDisplay(data, advice);
+              }
             } catch (_) { /* A display projection cannot refuse current source evidence. */ }
           }
           try {
             if (check.evidence && check.credentialSource === 'env' && check.householdAccountId) {
               cardActivity = StageTiming.sync('forecastMs', () => forecast.cardActivityForDisplay(data, advice));
+              if (cardActivity && data.liveOverlay.scopedCardRefresh === true) {
+                cardActivity.cards = cardActivity.cards.filter(line => line.cardActivityHold !== true);
+              }
             }
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
@@ -821,7 +845,9 @@ if (!isMainThread) {
         // ordinary page load) takes the same fallback, but is not a new
         // provider check.
         const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
-        if (displayHolds.length) {
+        const scopedCardRefresh = displayHolds.length === 1 && displayHolds[0] === 'card-purchase-coverage-unconfirmed'
+          && result.data.liveOverlay.scopedCardRefresh === true;
+        if (displayHolds.length && !scopedCardRefresh) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
           if (unresolvedIncomeHold(result.data)) attempt.incomeHold = true;
           if (job.evidence) attempt.source = null;

@@ -24,7 +24,7 @@ function useInventedFiles() {
 
 if (!isMainThread) useInventedFiles();
 
-async function checkRefreshAndReplay() {
+async function checkRefreshAndReplay(multi = false) {
   const { world } = require('../fixtures/card-coverage-aggregate-world');
   const Helpers = require('../test-server-observation-memory');
   const Memory = require('../../scripts/server-observation-memory');
@@ -41,7 +41,16 @@ async function checkRefreshAndReplay() {
     Forecast.budgetRecommendInputs(data, { periods: { monthly: [] } }));
   const billsRow = data => data.plan.startingCash.breakdown.find(row => row.id === 'chequing-a');
   const available = advice => advice.payPeriodViews.find(row => row.role === 'active').fromTodayFunding.availableNow;
-  const fixture = (rows, balance, edit) => world(rows, { edit(input) {
+  const fixture = (rows, balance, edit, asOf = '2026-09-20', extraCards = false) => world(rows, { asOf, twoCards: extraCards, edit(input) {
+    if (extraCards) {
+      input.data.debts.push({ ...input.data.debts[0], id: 'triangle', label: 'Independent invented card',
+        balance: 220, rate: 0, limit: 1000 });
+      input.accountMap.mappings.push({ providerAccountId: '3007',
+        canonical: { collection: 'debts', id: 'triangle' }, atlasRole: 'revolving-credit' });
+      input.payload.accounts.push({ ...input.payload.accounts[3], id: 3007, name: 'Independent invented card', balance: 220 });
+      input.payload.transactions.push({ id: 7770001, account_id: 3007, date: '2026-09-19', amount: 8, payee: 'Invented transit',
+        category_name: 'Groceries', currency: 'cad', is_pending: false, status: 'reviewed' });
+    }
     input.identity = identity;
     input.payload.tags = [];
     input.payload.categories = [];
@@ -49,10 +58,13 @@ async function checkRefreshAndReplay() {
     input.payload.accounts[0].balance = balance;
     input.payload.accounts[3].balance = 400 + rows
       .filter(row => row[0] === 'card' && !row[4]?.is_pending).reduce((sum, row) => sum + row[1], 0);
+    if (extraCards) input.payload.accounts[4].balance = 160 + rows
+      .filter(row => row[0] === 'card2' && !row[4]?.is_pending).reduce((sum, row) => sum + row[1], 0);
     input.payload.accounts.forEach(account => { account.last_fetch = input.asOf + 'T17:00:00Z'; });
     edit?.(input);
   } });
-  const baseline = fixture(clearRows, 500);
+  const baseline = multi ? fixture([...clearRows, ['card2', 33, '2026-09-19', 'purchase']], 500, undefined, '2026-09-19', true)
+    : fixture(clearRows, 500);
   // The retained-picture decision also sees #1770's later-day overlay. Start
   // with a dated opening row whose value the current reading will replace.
   Object.assign(billsRow(baseline.data), { value: 480, evidenceDate: baseline.data.plan.opening.asOf });
@@ -65,7 +77,7 @@ async function checkRefreshAndReplay() {
   let minute = 20, now, env;
   Date.now = () => Date.parse(now);
   const fetch = input => {
-    now = `2026-09-20T18:${minute++}:00Z`;
+    now = `${input.asOf}T18:${minute++}:00Z`;
     mock.payload(input.payload);
     env = { ...Helpers.environment(mock.base), ATLAS_LIVE_OVERLAY_NOW: now,
       ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...baseline.accountMap, scope: 'live' }),
@@ -74,6 +86,85 @@ async function checkRefreshAndReplay() {
   };
 
   try {
+    if (multi) {
+      const makeTwin = (asOf, shared = false) => fixture([
+        purchase(71), purchase(71, pending), ['card2', 46, null, 'purchase'], ['card2', 46, null, 'purchase', pending],
+      ], 610, x => {
+        for (const i of [3, 4]) x.payload.accounts[i].balance_last_update = '2026-09-17T17:00:00Z';
+        if (shared) x.payload.transactions.push({ id: 7770002, account_id: 3002, date: x.asOf, amount: -19,
+          payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', currency: 'cad', is_pending: false, status: 'reviewed' });
+      }, asOf, true);
+      const report = data => reports(data).payPeriodViews.find(row => row.role === 'active');
+      const credit = period => period.stackSummary.credit;
+      const coldData = await fetch(makeTwin('2026-09-19'));
+      assert.equal(coldData.liveOverlay.scopedCardRefresh, true, 'missing prior line does not prevent independent release');
+      const cold = credit(report(coldData));
+      const relevant = lines => lines.filter(line => ['travelvisa', 'mbna'].includes(line.id));
+      assert.equal(relevant(cold.lines).length, 2);
+      for (const line of relevant(cold.lines)) {
+        assert.equal(line.cardActivityHold, true);
+        assert.equal(line.cardActivityAsOf, undefined);
+        assert.equal(line.spent.amount, null, 'no prior observation: no false zero');
+        assert.equal(line.target.amount, null);
+      }
+      const clear = await fetch(baseline);
+      const earlier = credit(report(clear));
+      const scoped = await fetch(makeTwin('2026-09-20'));
+      assert.equal(scoped.liveOverlay.scopedCardRefresh, true, 'both exact twin pairs are attributable');
+      assert.equal(scoped.liveOverlay.fetchedAt, now);
+      assert.equal(scoped.liveOverlay.retainedRefresh, undefined);
+      assert.equal(billsRow(scoped).value, 610);
+      assert.ok(Date.parse(scoped.liveOverlay.fetchedAt) > Date.parse(clear.liveOverlay.fetchedAt));
+      const current = report(scoped), lines = credit(current).lines;
+      assert.equal(current.balanceAfterDeductions, null);
+      assert.equal(current.stackSummary.surplus.amount, null);
+      assert.equal(current.budgetHold, null);
+      assert.equal(current.householdBudget.find(row => row.id === 'groceries').spent, null);
+      assert.deepEqual(current.householdBudget.find(row => row.id === 'groceries').recon, []);
+      assert.equal(current.fromTodayFunding.availableNow, null);
+      for (const line of relevant(lines)) {
+        const prior = earlier.lines.find(c => c.id === line.id);
+        assert.equal(line.cardActivityHold, true);
+        assert.equal(line.cardActivityAsOf, '2026-09-19');
+        assert.equal(line.spent.amount, prior.spent.amount);
+        assert.equal(line.target.amount, prior.target.amount);
+        assert.equal(line.deduction.amount, null);
+        assert.equal(line.targetCovered.value, 'unknown');
+      }
+      const independent = lines.find(line => line.id === 'triangle');
+      assert.equal(independent.cardActivityHold, undefined);
+      assert.equal(independent.spent.amount, 8);
+      assert.equal(credit(current).totals.target.amount, null);
+      const page = await loadStackPage({ data: scoped, periods: { monthly: [] } });
+      assert.equal(page.status(), 'rendered');
+      assert.equal((page.blockHtml('credit').match(/Purchases to confirm/g) || []).length, 2);
+      assert.match(page.blockHtml('credit'), /As of 2026-09-19/);
+      const shell = page.document.getElementById('stack-root');
+      assert.match(shell.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
+      assert.match(shell.querySelector('[data-stack-refresh-status]').textContent, /Purchases to confirm|purchases to confirm/);
+      assert.match(shell.querySelector('[data-stack-refresh-status]').textContent, /Invented.*Invented/i);
+      assert.doesNotMatch(shell.querySelector('[data-stack-refresh-status]').textContent, /Independent invented card/i);
+      const { buildPacket } = require('../../scripts/assistant-packet');
+      const packet = buildPacket({ data: scoped, periods: { monthly: [] }, questionsMarkdown: '' });
+      for (const line of relevant(packet.current.creditRepayments.lines)) {
+        assert.equal(line.paidBack, null, 'a current-value packet field cannot republish a dated card amount');
+        assert.equal(line.target, null);
+        assert.equal(line.retainedAsOf, '2026-09-19');
+      }
+      assert.ok(Number.isFinite(packet.current.creditRepayments.lines.find(line => line.id === 'triangle').target));
+      const wrongPeriod = structuredClone(scoped);
+      wrongPeriod.liveOverlay.lastKnownCardActivity.start = '2026-09-04';
+      wrongPeriod.liveOverlay.lastKnownCardActivity.end = '2026-09-17';
+      for (const line of relevant(credit(report(wrongPeriod)).lines)) {
+        assert.equal(line.paidBack.amount, null, 'the preceding period cannot supply current Credit');
+        assert.equal(line.target.amount, null);
+        assert.equal(line.cardActivityAsOf, undefined);
+      }
+      const shared = await fetch(makeTwin('2026-09-20', true));
+      assert.equal(shared.liveOverlay.scopedCardRefresh, undefined, 'an ambiguous destination stays a whole-picture hold');
+      assert.equal(shared.liveOverlay.retainedRefresh.attempt.qualified, false);
+      return;
+    }
     const cold = await fetch(fixture(ambiguous, 590));
     assert.equal(cold.liveOverlay.retainedRefresh, undefined, 'a cold card hold has no full picture');
     const coldAdvice = reports(cold);
@@ -87,7 +178,6 @@ async function checkRefreshAndReplay() {
 
     for (const [name, input, issue] of [
       ['ambiguous copies', fixture(ambiguous, 590), 'coverage-replacement-ambiguous'],
-      ['stale card stock', fixture(twin, 596, x => { x.payload.accounts[3].balance_last_update = '2026-09-17T17:00:00Z'; }), 'coverage-replacement-ambiguous'],
       ['unreadable units', fixture([purchase(60, { currency: 'usd' })], 591), 'coverage-currency-or-amount-unconfirmed'],
       ['unpaired payment', fixture([...clearRows, ['weekly', -20, null, 'cash']], 592), 'coverage-payment-destination-unconfirmed'],
     ]) {
@@ -112,6 +202,15 @@ async function checkRefreshAndReplay() {
     const billsCard = page.blockHtml('cards').split('data-stack-card="billsacct"')[1]?.split('</summary>')[0];
     assert.match(billsCard, /\$500\b/);
     assert.doesNotMatch(billsCard, /\bnow\b/);
+
+    const staleOne = fixture(twin, 596, x => {
+      x.payload.accounts[3].balance_last_update = '2026-09-17T17:00:00Z';
+    });
+    const scopedSingle = await fetch(staleOne);
+    assert.equal(scopedSingle.liveOverlay.scopedCardRefresh, true, 'a uniquely identified twin releases independent evidence');
+    assert.equal(billsRow(scopedSingle).value, 596);
+    assert.equal(scopedSingle.liveOverlay.retainedRefresh, undefined);
+    assert.equal(available(reports(scopedSingle)), null, 'releasing observed cash must not release spending permission');
 
     // Explicit declared history bounds reach the observer directly. The
     // localhost transport above supplies the requested window instead.
@@ -154,7 +253,7 @@ async function checkRefreshAndReplay() {
 
 async function proveCardHoldRetainedPicture() {
   const restoreFiles = useInventedFiles();
-  try { await checkRefreshAndReplay(); }
+  try { await checkRefreshAndReplay(); await checkRefreshAndReplay(true); }
   finally { restoreFiles(); }
 }
 

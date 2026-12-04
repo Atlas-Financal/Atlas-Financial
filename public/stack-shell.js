@@ -205,6 +205,10 @@ try {
     const overlay = d && d.liveOverlay;
     const syncAt = overlay && overlay.applied === true && overlay.currentPeriodActuals
       ? instant(overlay.currentPeriodActuals.lastSuccessfulSyncAt) : null;
+    if (overlay?.scopedCardRefresh === true && overlay.applied === true) {
+      const acceptedAt = instant(overlay.fetchedAt);
+      if (acceptedAt) return acceptedAt;
+    }
     if (syncAt) return syncAt;
     return overlay && overlay.retainedRefresh ? instant(overlay.retainedRefresh.observedAt) : null;
   }
@@ -411,8 +415,14 @@ try {
     const el = mount();
     const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
     el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
-    el.querySelector('[data-stack-refresh-status]').textContent =
-      state.data?.liveOverlay?.retainedRefresh?.attempt?.qualified === false
+    const overlay = state.data?.liveOverlay;
+    const affected = overlay?.scopedCardRefresh === true
+      ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
+        .filter(line => line.cardActivityHold === true)
+        .map(line => StackBlocks.cardName(state.data, line.id, line.label)) : null;
+    el.querySelector('[data-stack-refresh-status]').textContent = affected?.length
+      ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
+      : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
     const cashControls = el.querySelector('[data-stack-cash-info]');
     const restoreCash = cashControls.hidden && !saved;

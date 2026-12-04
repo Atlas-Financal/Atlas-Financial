@@ -71,6 +71,36 @@
   const cardLineUnconfirmed = line => !!line && Array.isArray(line.stillToPayBack && line.stillToPayBack.reasons)
     && line.stillToPayBack.reasons.includes('card-activity-unexpected');
 
+  // The retained line is a dated display only. It cannot contribute to the
+  // current Credit term, head totals or the future cash walk.
+  const cardHoldReason = 'card-purchase-coverage-unconfirmed';
+  const cardHoldAmount = () => ({ amount: null, trust: 'unavailable', reasons: [cardHoldReason] });
+  const cardHoldCheck = () => ({ value: 'unknown', trust: 'unavailable', reasons: [cardHoldReason] });
+  function scopedCreditLine(line, held) {
+    if (heldLineComplete(line, held) && savingsDate(held.asOf)) {
+      const { observedAt, asOf, ...dated } = held;
+      return { ...estimateStackCredit(dated), deduction: cardHoldAmount(), cardActivityHold: true,
+        targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck(), status: null,
+        activityObservedAt: observedAt, cardActivityAsOf: asOf };
+    }
+    return { id: line.id, label: line.label, status: null, statusReasons: [cardHoldReason],
+      cardActivityHold: true, transactions: [],
+      ...Object.fromEntries(['paid', 'spent', 'net', 'balance', 'minimum', 'target', 'deduction', 'paidToward',
+        'paidBack', 'stillToPayBack', 'toGo'].map(key => [key, cardHoldAmount()])),
+      targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck() };
+  }
+  function scopedCreditTotals(totals) {
+    return Object.fromEntries(Object.entries(totals).map(([key, value]) => {
+      if (key === 'completeness') return [key, 'none'];
+      if (key === 'reasons') return [key, [cardHoldReason]];
+      if (/Trust$|^trust$/.test(key)) return [key, 'unavailable'];
+      if (typeof value === 'number') return [key, null];
+      if (value && Object.hasOwn(value, 'amount')) return [key, cardHoldAmount()];
+      if (value && Object.hasOwn(value, 'value')) return [key, cardHoldCheck()];
+      return [key, value];
+    }));
+  }
+
   function publishStackSummary(result, plan, asOf, opts) {
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view || typeof view !== 'object') continue;
@@ -102,7 +132,21 @@
       // publish, a retained line would disagree with its minimum-only fallback.
       // Current and upcoming views only (basis 'targets'): a completed view's minimums breakdown (BUILD 7) never takes
       // retained lines, as before it published none.
-      if (creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start === view.start && activity.end === view.end) {
+      const scopedIds = new Set(result?.scopedCardRefresh === true
+        ? (result.cardPurchaseCoverage?.refreshHoldCards || []).filter(card => card.periodStart === view.start).map(card => card.cardId) : []);
+      if (credit && scopedIds.size) {
+        const dated = activity?.start === view.start && activity.end === view.end
+          && Array.isArray(activity.cards) ? activity.cards : [];
+        credit = { ...credit,
+          lines: credit.lines.map(line => scopedIds.has(line.id)
+            ? scopedCreditLine(line, dated.find(card => card.id === line.id)) : line),
+          totals: scopedCreditTotals(credit.totals) };
+        // Still list the independent and affected rows, but never add dated
+        // and current values together into a newly dated Credit deduction.
+        creditBreakdown = { basis: 'targets', total: cardHoldAmount(), stillToPayBack: cardHoldAmount(),
+          rows: credit.lines.map(line => ({ debtId: line.id, amount: line.stillToPayBack?.amount ?? null,
+            trust: line.stillToPayBack?.trust || 'unavailable' })) };
+      } else if (creditBreakdown && creditBreakdown.basis === 'targets' && activity?.start === view.start && activity.end === view.end) {
         credit = { ...credit, lines: credit.lines.map(line => {
           const candidate = activity.cards.find(card => card.id === line.id);
           // #1669's thin card feed and BUILD 7's payer gap, under one rule (heldCardLineStandsIn above).

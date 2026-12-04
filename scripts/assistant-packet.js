@@ -1144,7 +1144,14 @@ function currentCreditRepayments(lines) {
   return {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
-    lines: lines.map(({ id, label, paidBack, target }) => {
+    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf }) => {
+      if (cardActivityHold === true) {
+        // The hosted Budget page can show the dated card reading; this
+        // packet's current-only fields must not repeat it as the new reading.
+        return { id, label, paidBack: null, paidBackIncludesPending: false, target: null,
+          newChargesUnavailable: true, status: 'to-confirm', ...(cardActivityAsOf
+            ? { retainedAsOf: cardActivityAsOf } : {}) };
+      }
       // Stack withholds a zero target when Forecast could not establish new charges.
       const chargesUnknown = target?.reasons?.includes('new-charges-unavailable') === true;
       return {
@@ -1593,7 +1600,7 @@ function currentStackBudgetCategories(advice, action) {
   if (!Array.isArray(rows)) return unavailable('current-period-categories-unavailable');
   const details = new Map((action?.categories || []).map(row => [row.id, row]));
   return rows.filter(row => row && row.label && !row.informational).map(row => {
-    const detail = details.get(row.id);
+    const detail = row.withheldReason === 'card-purchase-coverage' ? null : details.get(row.id);
     return {
       id: row.id, label: row.label, class: detail?.class || null,
       planned: money(row.planned), spent: money(row.spent),

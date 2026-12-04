@@ -519,9 +519,18 @@ function create() {
         const prior = kept?.householdAccountId === retained.householdAccountId ? kept.savingsDisplay : null;
         retained.savingsDisplay = lastKnownSavingsDisplay(prior, savingsDisplay, retained.checkedAt);
       }
-      let cardActivity = kept && (!retained || retained.householdAccountId === slot.cardActivity?.householdAccountId)
+      const scoped = retained?.data.liveOverlay.scopedCardRefresh === true && !planWithheld(retained.data);
+      let cardActivity = (kept || scoped) && (!retained || retained.householdAccountId === slot.cardActivity?.householdAccountId)
         ? slot.cardActivity : null;
-      if (retained && clearDisplay === retained) cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
+      if (scoped && !cardActivity && kept?.householdAccountId === retained.householdAccountId
+        && kept.credentialSource === 'env' && kept.lastBudgetAccountId === kept.householdAccountId) {
+        // A restored clear picture can supply its own prior card lines after
+        // this fresh read has confirmed the same household and context.
+        try { cardActivity = lastKnownCardActivity(null, kept, Forecast.cardActivityForDisplay(kept.data)); }
+        catch (_) { /* No qualified prior line. */ }
+      }
+      if (retained && (clearDisplay === retained || scoped))
+        cardActivity = lastKnownCardActivity(cardActivity, retained, activity);
       const receipts = evidence.postedBillReceipts?.length ? structuredClone(evidence.postedBillReceipts) : null;
       const postedBills = receipts && billContext ? { ...billContext, receipts } : null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
