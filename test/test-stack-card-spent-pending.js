@@ -262,14 +262,15 @@ console.log('10. A pending payment counts in Paid, never toward the minimum (lea
   const aloneLine = F.stackCreditLines(publish(alone), bills(25)).lines.find(l => l.id === 'travelvisa');
   ok(cents(aloneLine.paid.amount) === 6000 && cents(aloneLine.paidToward.amount) === 0 && aloneLine.minimumCovered.value === false,
     'a pending 60 payment alone against a 25 minimum: Paid 60, paid toward the minimum 0, not covered', JSON.stringify([aloneLine.paid, aloneLine.paidToward, aloneLine.minimumCovered]));
-  // MUTANT: covered read from the pending-inclusive Paid turns the pending payment alone into a covered minimum.
+  // MUTANT: dropping the OD-088 posted gate and reading the pending-inclusive Paid turns the pending
+  // payment alone into a covered minimum.
   const fs = require('node:fs'), Module = require('module'), pathMod = require('node:path');
   const file = require.resolve('../public/forecast-card-period.js');
   const src = fs.readFileSync(file, 'utf8');
-  const target = 'const paidForMinimum = progress;';
+  const target = 'const coveragePaid = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);';
   ok(src.includes(target), 'the mutant targets the posted-only minimum rule');
   const m = new Module(file, null); m.filename = file; m.paths = Module._nodeModulePaths(pathMod.dirname(file));
-  m._compile(src.replace(target, 'const paidForMinimum = paid;'), file);
+  m._compile(src.replace(target, 'const coveragePaid = paid;'), file);
   ok(m.exports.stackCreditLines(publish(alone), bills(25)).lines.find(l => l.id === 'travelvisa').minimumCovered.value === true,
     'MUTANT: reading the pending-inclusive Paid makes the pending payment alone cover the minimum, which the check above rejects');
 }

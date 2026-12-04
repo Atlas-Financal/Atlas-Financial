@@ -39,7 +39,8 @@ async function proveNotedPendingCardPayment() {
     ['posted', completed, AMOUNT, true, 'calculated'],
     ['native posted replacement', replaced, AMOUNT, true, 'calculated'],
     ['withdrawn before posting', withdrawn, 0, false, 'estimated'],
-    ['pending with the exact card note', scheduled, AMOUNT, true, 'estimated'],
+    // OD-088: a pending payment counts in Paid back and does not cover the minimum.
+    ['pending with the exact card note', scheduled, AMOUNT, false, 'estimated'],
   ]) {
     assert.equal(result.view.amounts.cardPaid, paid * 100, label + ': simulator Budget Paid back');
     assert.equal(result.card.minimumCovered.value, covered, label + ': minimum coverage');
