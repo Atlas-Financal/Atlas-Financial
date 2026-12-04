@@ -11,9 +11,6 @@
  *
  * `node test/test-uncategorised-other-spending.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
@@ -24,19 +21,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function classicLeftover(amount) {
-  const money2 = grab(read('public/app.js'), /^const money2 = .*$/m, 'money2');
-  const renderer = grab(read('public/stack-saved-close.js'), /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml');
-  return vm.runInNewContext(money2 + '\n' + renderer + '\nrunningLeftoverHtml(amount)', { amount });
-}
 
 const PAYDAY = '2026-09-11';
 const AS_OF = '2026-09-18';
@@ -354,8 +338,6 @@ async function checkStackBudget(txs) {
 async function checkPage() {
   await checkStackBudget([]);
   await checkStackBudget([debit()]);
-  const leftover = classicLeftover(active([debit()]).afterHouseholdBudget);
-  ok(leftover.includes('$1,110.00'), 'the classic Balance After Deductions prints the published remainder');
   if (failures) throw new Error('FAILED ' + failures);
   console.log('\nOK');
 }

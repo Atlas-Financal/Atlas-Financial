@@ -185,6 +185,27 @@ async function proveColdEmployerSavedClose() {
       assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
       assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
       assert.doesNotMatch(html, /733\.11|3,333\.11|6,789\.12|\$2,600\.00|data-live-current-balance|data-account-last-updated/);
+      // Older archives may keep incomeTotal and omit the qualified Income
+      // headline. As on the base, that keeps the Income drawer withheld.
+      const sparse = structuredClone(data);
+      delete sparse.periodHistory[0].content.publication.available;
+      const sparsePage = await loadStackPage({ data: sparse });
+      assert.equal(sparsePage.selectedKey(), start);
+      assertArchivedChip(sparsePage);
+      assert.doesNotMatch(sparsePage.blockHtml('waterfall'), /Invented payroll|Dale salary/);
+      assert.match(sparsePage.blockHtml('waterfall'), /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
+      // A separately stored extra card payment stays a separate archived term.
+      const withCard = structuredClone(data);
+      const terms = withCard.periodHistory[0].content.publication.predictedEndingBalanceTerms;
+      const publication = withCard.periodHistory[0].content.publication;
+      terms.manualCardPaymentBeyondMinimum = 35;
+      publication.balanceAfterDeductions = publication.predictedEndingBalance = terms.balanceAfterDeductions = 1914.83;
+      const cardPage = await loadStackPage({ data: withCard });
+      const cardHtml = cardPage.blockHtml('waterfall');
+      const printedCardRows = cardHtml.match(/data-bad-term="manualCardPaymentBeyondMinimum"[^>]*>/g) || [];
+      assert.equal(printedCardRows.length, 1);
+      assert.match(cardHtml, /data-bad-term="manualCardPaymentBeyondMinimum" data-bad-term-trust="estimated"[^]*?\$35\.00/);
+      assert.doesNotMatch(html, /data-bad-term="manualCardPaymentBeyondMinimum"/);
       page.selectPeriod(activeStart);
       assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|733\.11/);
       const calls = mock.calls.length;

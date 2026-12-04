@@ -348,7 +348,7 @@
       const status = bill.settlementBasis === 'schedule-trust-on-due'
         ? 'Settled by schedule · payment not observed' : bill.status;
       const figures = [['Planned', bill.planned], ['Actual', bill.actual], ['Remaining', bill.remaining]];
-      return detail([bill.label, formatDate(bill.date), status].filter(Boolean).map(escape).join(' · '),
+      return detail([globalThis.StackBlocks.billName(bill.label), formatDate(bill.date), status].filter(Boolean).map(escape).join(' · '),
         known(bill.movement, bill.displayAmountTrust) ? (bill.movement > 0 ? '+' : '') + dollars(bill.movement) : 'Unavailable',
         figures.map(([label, value]) => row(label, dollars(value))).join(''));
     }).map(bill => `<li>${bill}</li>`).join('');
@@ -372,7 +372,8 @@
         ${balance ? '' : '<span class="wf-dash" role="img" aria-label="not available">—</span>'}<span class="n" data-budget-result-amount>${escape(balance)}</span>
       </div>
       ${view.openingKnown ? `<ul class="wf-math">${row('Opening balance · ' + formatDate(view.start), dollars(view.opening))}</ul>` : ''}
-      ${detail('Income', known(view.available, view.incomeTrust) ? dollars(view.available) : 'Unavailable', incomeRows)}
+      ${known(view.available, view.incomeTrust) ? detail('Income', dollars(view.available), incomeRows)
+        : `<ul class="wf-math">${row('Income', 'Unavailable')}</ul>`}
       ${detail('Bills', known(view.periodBillLoad, view.periodBillLoadTrust) ? dollars(view.periodBillLoad) : 'Unavailable', billRows)}
       <ul class="wf-math">${row('Balance after bills', known(afterBills, view.afterBillsTrust) ? dollars(afterBills) : 'Unavailable')}</ul>
       ${detail('Household budget', dollars(view.budgetHold), categories)}
