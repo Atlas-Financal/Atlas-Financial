@@ -679,8 +679,22 @@
       && isStackFigure(view.incomeTotal) && isStackFigure(other) && isStackFigure(mortgage)
       && Array.isArray(cardMinimums) && isStackFigure(unexplained) && unexplained >= 0
       && view.operatingPlanUnavailable !== true;
+    // OD-095: the folded Budget figure — the hold plus the held posted-cash residual.
+    // It is computable whenever the hold is a figure and the held computation itself
+    // completed: the held publication is absent (nothing is held, so the residual is
+    // zero) or its total is a figure (absent unexplainedPostedCash then means a zero
+    // residual). When the held total is unknown the residual is unknown too, and no
+    // folded figure exists — an unknown residual never becomes 0 inside one.
+    const foldedHousehold = isStackFigure(view.budgetHold)
+      && (view.heldOutflowsToConfirm == null || isStackFigure(view.heldOutflowsToConfirm.total))
+      && isStackFigure(unexplained) && unexplained >= 0
+      ? (stackCents(view.budgetHold) + stackCents(unexplained)) / 100 : null;
     if (!known) {
+      // A surplus withheld for an unrelated gap still carries the folded Budget
+      // figure as budgetReserve, so the two Budget readings (the waterfall line and
+      // the Budget card's reserve row) print it instead of losing the residual.
       return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
+        ...(foldedHousehold !== null ? { budgetReserve: foldedHousehold } : {}),
         ...(budgetToConfirm ? { status: 'to-confirm' } : {}),
         reason: STACK_SURPLUS_UNAVAILABLE };
     }

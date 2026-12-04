@@ -19,8 +19,10 @@
  *   Bills          stackSummary.bills.other
  *   Budget         stackSummary.surplus.terms.household — the Household budget hold with the
  *                  held posted cash no category claims folded into it (OD-095); when the surplus
- *                  terms are not published (a withheld surplus, a saved close) the line reads
- *                  budgetHold itself, the hold the surplus deducts
+ *                  itself is withheld for an unrelated gap but both Budget inputs are published,
+ *                  the line reads the same folded figure from stackSummary.surplus.budgetReserve;
+ *                  otherwise (a saved close, an unknown residual) it reads budgetHold itself,
+ *                  the hold the surplus deducts
  *   Mortgage       stackSummary.bills.mortgage
  *   Credit         stackSummary.credit.totals.paidBack / stackSummary.surplus.terms.credit.
  *                  Each dropdown row reads its payment, target, minimum and remainder from the selected period.
@@ -63,11 +65,18 @@
     savingsItem: 'stackSummary.surplus.deductions.savingsItemSpending',
   });
   // The Budget line reads the surplus's household term when Forecast published it as a
-  // figure; otherwise (a withheld surplus, a saved close) it reads the hold itself, as it
-  // always has.
-  const lineSource = (view, key) => key === 'budget' && !isAmount(readPath(view, LINE_SOURCES.budget))
-    ? 'budgetHold'
-    : view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
+  // figure; when the surplus itself is withheld but Forecast still published the folded
+  // Budget figure (surplus.budgetReserve), it reads that; otherwise (a saved close, an
+  // unknown residual) it reads the hold itself, as it always has.
+  const BUDGET_RESERVE_SOURCE = 'stackSummary.surplus.budgetReserve';
+  const lineSource = (view, key) => {
+    if (key === 'budget') {
+      if (isAmount(readPath(view, LINE_SOURCES.budget))) return LINE_SOURCES.budget;
+      if (isAmount(readPath(view, BUDGET_RESERVE_SOURCE))) return BUDGET_RESERVE_SOURCE;
+      return 'budgetHold';
+    }
+    return view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
+  };
   // B5: the published trust of each row's figure, for the shell's one trust treatment (StackBlocks.estClass).
   const TRUST_SOURCES = Object.freeze({
     dale: 'stackSummary.income.dale.trust',
@@ -111,7 +120,8 @@
 
   // The Credit line's trust is its breakdown's where Forecast publishes one (the targets), else the bills split's.
   // The Budget line read from the surplus's terms carries the surplus's trust (Balance After
-  // Deductions' own, never stronger than the hold's); read from the hold itself it keeps the hold's.
+  // Deductions' own, never stronger than the hold's); read from the folded reserve or the
+  // hold itself it keeps the hold's.
   function trustSource(view, key) {
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
     if (key === 'budget' && isAmount(readPath(view, LINE_SOURCES.budget))) return 'stackSummary.surplus.trust';
