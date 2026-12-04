@@ -121,7 +121,7 @@ if (!isMainThread) {
         onObservation: value => { check = value; },
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
-      let cardActivity = null, savingsDisplay = null, transferPeriods = [];
+      let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
         if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
@@ -135,6 +135,10 @@ if (!isMainThread) {
           if (savingsOrHistory || cardHold) {
             try {
               advice = recommend(data);
+              if (cardHold) {
+                try { displayHoldDetail = CoverageDiagnostics.displayHoldDetail(advice.cardPurchaseCoverage); }
+                catch (_) { /* Diagnostics only. */ }
+              }
               const scope = advice.cardPurchaseCoverage?.refreshHoldCards;
               if (cardHold && scope?.length && advice.cardPurchaseCoverage.cardMinimumPayments?.status !== 'unavailable') {
                 const candidate = { ...data, liveOverlay: { ...data.liveOverlay, scopedCardRefresh: true } };
@@ -168,7 +172,7 @@ if (!isMainThread) {
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods };
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -847,6 +851,12 @@ if (!isMainThread) {
         const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
         const scopedCardRefresh = displayHolds.length === 1 && displayHolds[0] === 'card-purchase-coverage-unconfirmed'
           && result.data.liveOverlay.scopedCardRefresh === true;
+        if (!job.evidence && displayHolds.length) {
+          // Only completed provider work that cleared the publication fences.
+          // Replays, joins and callers falling back do not log new attempts.
+          const line = CoverageDiagnostics.displayHold(displayHolds, result.displayHoldDetail, scopedCardRefresh);
+          if (line) { try { console.log(JSON.stringify(line)); } catch (_) { /* Diagnostics only. */ } }
+        }
         if (displayHolds.length && !scopedCardRefresh) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
           if (unresolvedIncomeHold(result.data)) attempt.incomeHold = true;
