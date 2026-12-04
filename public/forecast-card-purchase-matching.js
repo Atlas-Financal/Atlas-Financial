@@ -4,11 +4,11 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastCardPurchaseMatching = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createCardPurchaseMatching({
-    BILLS_ACCOUNT_ID, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
+    BILLS_ACCOUNT_ID, CARD_BILLS_NOTE_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
     CARD_COVERAGE_AGGREGATE_RULE, CARD_CREDIT_PURPOSE_ESTIMATE_BASIS,
     CARD_DESTINATION_ESTIMATE_BASIS, CARD_ESTIMATE_REASONS, CARD_PAYMENT_NOTE_CARD_IDS,
     CARD_PAYMENT_SOURCE_ESTIMATE_BASIS, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
-    CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, DESIGNATED_RESERVE_ID,
+    CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS, DESIGNATED_RESERVE_ID,
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
     addDays, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
@@ -133,6 +133,8 @@
     // Posted card payment credits with no household cash leg (source
     // unconfirmed): counted toward no card, listed To confirm.
     const sourceUnconfirmed = [];
+    const billsNoteOnlyPeriods = new Set();
+    const paymentPeriodKey = (account, start) => account + '@' + start;
     const opening = policy && policy.opening;
     const validOpening = opening && opening.confirmed === true && savingsDate(opening.asOf)
       && (aggregate || opening.asOf <= asOf) && opening.currency === 'cad'
@@ -349,6 +351,7 @@
         if (policy[key] != null && !(Array.isArray(policy[key]) && policy[key].length === 0)) issue('coverage-records-invalid');
       }
       const periodOf = date => { const cycle = spendingCycle(plan, date); return cycle && cycle.start || null; };
+      const ambiguousPaymentPeriods = new Set();
       // Owner fact (Dale 2026-11-04, via the lead): manual cards with no
       // transaction feed and no new purchases. Their required inflow is the
       // minimum only; a posted household debit carrying that card's payment
@@ -475,10 +478,11 @@
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
-      const notePays = leg => billsNoteCard(leg.tx) || (leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
+      const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true
         && !cardPaymentDestinationConflict(leg.tx)
         && CARD_PAYMENT_NOTE_CARD_IDS.has(leg.tx.cardPaymentNoteDestination)
-        && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null);
+        && debtRows.some(d => d.id === leg.tx.cardPaymentNoteDestination) ? leg.tx.cardPaymentNoteDestination : null;
+      const notePays = leg => billsNoteCard(leg.tx) || incumbentNotePays(leg);
       // Mutually unique pairing. The card leg fixes the card and the period,
       // except that a noted debit's own date fixes it (notePays).
       // onMissing, when given, takes a posted counted leg with no cash leg
@@ -522,7 +526,18 @@
             if (onMissing && !conflictingCash) onMissing(leg);
             else issue(missing, leg.tx.coverageRef);
           }
-          else issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
+          else {
+            issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
+            // A first-proof note can be allocated even when nearby payer
+            // candidates compete. That ambiguity still vetoes a closed
+            // minimum remainder for the affected card and period.
+            if (missing === 'coverage-payment-source-unconfirmed') {
+              for (const row of [leg, ...cash]) {
+                const start = periodOf(row.tx.date);
+                if (start) ambiguousPaymentPeriods.add(paymentPeriodKey(leg.account, start));
+              }
+            }
+          }
         }
         return pairs;
       };
@@ -612,6 +627,10 @@
         const account = notePays(leg);
         if (leg.paired || leg.tx.date < origin || !account) continue;
         leg.paired = true;
+        if (!incumbentNotePays(leg)) {
+          const start = periodOf(leg.tx.date);
+          if (start) billsNoteOnlyPeriods.add(paymentPeriodKey(account, start));
+        }
         notePaid.push({ card: { tx: leg.tx, account, cents: leg.cents }, cash: leg, date: leg.tx.date });
       }
       const paid = [...creditPairs, ...notePaid, ...payDown].filter(fundedLeg(true));
@@ -790,7 +809,12 @@
           if (start === currentPeriodStart && previousPeriodStart && !(period.minimums || []).some(m => m.statement)) {
             period.minimums = period.minimums || [];
             const previous = state.periods.get(previousPeriodStart);
+            const previousKey = paymentPeriodKey(account, previousPeriodStart);
+            const incompleteFirstProof = billsNoteOnlyPeriods.has(previousKey)
+              && (ambiguousPaymentPeriods.has(previousKey)
+                || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === previousPeriodStart));
             for (const m of (previous && previous.minimums) || []) {
+              if (incompleteFirstProof) continue;
               // Grok Bot (rule 17, #1620 7201859819): "partly paid" rests on confirmed card-payment notes only, never on
               // a transfer's amount: every payment that covered part of it must be noted to this card.
               if (m.carriedFrom || !(m.covered > 0) || !(m.covered < m.cents)
@@ -1182,7 +1206,11 @@
       && !sourceUnconfirmed.length && !paymentReversalSeen && packet.observationAsOf === asOf
       && boundedPurchaseTwin(twinTxs, twinRows, false)
       && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
-    const boundedTwin = twinShape && boundedPurchaseTwin(twinTxs, twinRows, true);
+    // A debit proves its own payment, not the identity of an ambiguous
+    // purchase on the same card. Extra note evidence is not extra stock.
+    const boundedTwin = twinShape
+      && !billsNoteOnlyPeriods.has(paymentPeriodKey(cardId(twinTxs[0]), spendingCycle(plan, asOf)?.start))
+      && boundedPurchaseTwin(twinTxs, twinRows, true);
     if (boundedTwin) issues.length = 0;
     function boundedPurchaseTwin(txs, rows, balanceReading, cohort = txs) {
       const posted = txs.find(tx => tx?.pending === false && transactionPendingState(tx) === 'posted');
@@ -1406,6 +1434,10 @@
       // The twin's own basis wins over a shortfall beside it: both hold every proposal.
       ...(boundedTwin ? { trust: 'estimated', estimateBasis: CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
         estimateReason: CARD_PURCHASE_TWIN_ESTIMATE_REASON } : {}),
+      // The new first-proof entry counts now, but it is not an observed issuer movement.
+      ...(billsNoteOnlyPeriods.size && !issues.length && !verifiedShortfall && !boundedTwin && !destinationEstimate
+        ? { trust: 'estimated', estimateBasis: CARD_BILLS_NOTE_ESTIMATE_BASIS,
+          estimateReason: CARD_STRICT_ESTIMATE_REASONS[CARD_BILLS_NOTE_ESTIMATE_BASIS] } : {}),
       ...(destinationEstimate ? { trust: 'estimated', estimateBasis,
         estimateReason: CARD_ESTIMATE_REASONS[estimateBasis],
         toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,

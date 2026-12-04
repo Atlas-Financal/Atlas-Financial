@@ -95,8 +95,23 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
   const mirror = ['card', -105, null, 'credit', { payee: 'Invented issuer receipt', category_name: 'Credit Card Payment' }];
   for (const category of ['Credit Card Payment', 'Transfer']) {
     for (const postedMirror of [[], [mirror]]) {
-      travelPaidOnce(run(world([purchase, generic(category), ...postedMirror])),
-        category + ', exact Bills note' + (postedMirror.length ? ' and later mirror' : ', no mirror'));
+      const s = run(world([purchase, generic(category), ...postedMirror]));
+      travelPaidOnce(s, category + ', exact Bills note' + (postedMirror.length ? ' and later mirror' : ', no mirror'));
+      check(s.coverage.trust === (postedMirror.length ? undefined : 'estimated'), category + ': first proof retains its grade');
+      if (!postedMirror.length) {
+        check(s.advice.paydayAllocation.spendPermission === null, 'unmirrored note cannot authorize spending proposals');
+        check(s.period.fromTodayFunding.trust === 'estimated', 'available cash keeps its estimate tag');
+        if (category === 'Credit Card Payment') {
+          const packet = require('../scripts/assistant-packet').buildPacket({
+            data: s.observed.data, periods: { monthly: [] }, questionsMarkdown: '',
+          });
+          const basis = 'card-bills-note-first-evidence';
+          const estimate = packet.forecast.cardCoverageEstimate;
+          check(JSON.stringify(estimate) === JSON.stringify({ basis,
+            reason: s.coverage.estimateReason, toConfirmCount: 0 }),
+          'the packet shares only the closed estimate, not another payment or raw evidence');
+        }
+      }
     }
   }
   for (const [why, debit] of [

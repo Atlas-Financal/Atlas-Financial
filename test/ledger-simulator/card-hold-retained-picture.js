@@ -292,6 +292,16 @@ async function checkRefreshAndReplay(multi = false) {
         assert.equal(view.stackSummary.surplus.amount, null, 'replacement ambiguity still withholds combined cash');
       }
 
+      // Moving the first-proof note onto the affected card cannot
+      // certify an unresolved twin. Unlike the disjoint-card control
+      // above, the combined total is still unknowable.
+      const sameCard = fixture([...twin, ['bills', 8, null, 'cash', {
+        payee: 'Invented generic debit', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa',
+      }]], 602);
+      const sameProof = reports(Live.fromObservation(sameCard).data);
+      assert.ok(sameProof.cardPurchaseCoverage.issues.some(issue => issue.code === 'coverage-replacement-ambiguous'));
+      assert.equal(sameProof.payPeriodViews.find(row => row.role === 'active').stackSummary.surplus.amount, null);
+
       const underBacked = nativeCandidate(undefined, 120);
       assert.equal(reports(Live.fromObservation(underBacked).data).cardPurchaseCoverage.refreshHoldCards, undefined,
         'verified Bills stock must back every candidate, not just the incumbent first copy');

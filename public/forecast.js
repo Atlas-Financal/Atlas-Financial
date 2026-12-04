@@ -378,6 +378,7 @@
     get calendarIncomeContribution() { return calendarIncomeContribution; },
     get capitalisingCashMinimumOccurrences() { return capitalisingCashMinimumOccurrences; },
     get CARD_BILLS_SHORTFALL_ESTIMATE_BASIS() { return CARD_BILLS_SHORTFALL_ESTIMATE_BASIS; },
+    get CARD_BILLS_NOTE_ESTIMATE_BASIS() { return CARD_BILLS_NOTE_ESTIMATE_BASIS; },
     get CARD_BILLS_SHORTFALL_ESTIMATE_REASON() { return CARD_BILLS_SHORTFALL_ESTIMATE_REASON; },
     get CARD_ESTIMATE_CAUSE() { return CARD_ESTIMATE_CAUSE; },
     get CARD_ESTIMATE_REASONS() { return CARD_ESTIMATE_REASONS; },
@@ -13654,6 +13655,7 @@
   const CARD_ROWS_ESTIMATE_BASIS = 'card-coverage-rows-unconfirmed';
   // A verified Bills balance can be insufficient to fund the card reserve.
   const CARD_BILLS_SHORTFALL_ESTIMATE_BASIS = 'card-bills-backing-shortfall';
+  const CARD_BILLS_NOTE_ESTIMATE_BASIS = 'card-bills-note-first-evidence';
   const CARD_BILLS_SHORTFALL_ESTIMATE_REASON = 'Budget funding schedule unavailable.';
   // One unresolved pending/posted purchase twin held at its upper reserve
   // (both copies unpaid). Its reason is the existing funding-schedule line.
@@ -13662,6 +13664,7 @@
   // Strict estimate bases: the cautious figures stay visible, and no payment,
   // weekly, extra-debt, transfer or funding proposal rests on them.
   const CARD_STRICT_ESTIMATE_REASONS = Object.freeze({
+    [CARD_BILLS_NOTE_ESTIMATE_BASIS]: 'The Bills debit already counts as the payment. Funding proposals that need an updated issuer balance are unavailable.',
     [CARD_BILLS_SHORTFALL_ESTIMATE_BASIS]: CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
     [CARD_PURCHASE_TWIN_ESTIMATE_BASIS]: CARD_PURCHASE_TWIN_ESTIMATE_REASON,
   });
