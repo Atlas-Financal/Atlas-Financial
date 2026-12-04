@@ -7142,7 +7142,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         : (tx.tagIds || []).includes(String(link.tagId)))));
     // Bounded display-only note, computed before the raw note is stripped.
     const displayedNote = displayedItemNote(tx.notes || tx.note);
-    if (tx.notes === 'ATM Cash Withdrawal') atmNoteIds.add(localId);
+    if ((tx.notes || tx.note) === 'ATM Cash Withdrawal') atmNoteIds.add(localId);
     const bankDescription = bankDescriptionText(tx.originalName);
     if (bankDescription) bankDescriptions.set(localId, bankDescription);
     const payeeDestination = payeeCardDestination(tx, mapping, flags);
@@ -7629,8 +7629,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // A Savings-paid purchase is still listed on the Budget (Savings audit PR 1),
     // and so is a held outflow under To confirm (rank 18; it was listed as
     // Other spending before, so it keeps the same identity fields).
-    if (!Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls)
-        && cls.kind !== 'savings-paid' && cls.kind !== 'held-outflow') {
+    // A row the Budget moves under Other spending (D6) shows only a closed
+    // label, so it is redacted here even though its kind is a held outflow.
+    if (unassignedCashIds.has(row.id) || (!Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls)
+        && cls.kind !== 'savings-paid' && cls.kind !== 'held-outflow')) {
       // Build the public shape directly. Deleting interior properties leaves
       // dictionary-mode rows for every subsequent validation and Forecast read.
       const { displayedPayee, originalMerchant, displayedNote, ...redacted } = row;

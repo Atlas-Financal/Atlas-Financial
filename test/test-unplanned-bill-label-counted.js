@@ -139,7 +139,7 @@ function lateEngine(w) {
   const otherRow = view.householdBudget.find(r => r.id === 'other-spending') || {};
   const held = view.heldOutflowsToConfirm || null;
   return { advice, bad: view.balanceAfterDeductions, other: otherRow, held, terms: view.predictedEndingBalanceTerms || null,
-    lender: (otherRow.recon || []).find(t => t.displayedPayee === 'Invented lender') };
+    lender: (otherRow.recon || []).find(t => t.displayedPayee === 'Unassigned cash debit') };
 }
 function other(s) { return (s.household.match(/Other spending.*?(?=To confirm|Info: protective spending reserve|$)/) || [''])[0]; }
 // The To confirm block (rank 18): held outflows, never spending.
@@ -240,8 +240,8 @@ const cases = [
     // enters Other once, so BAD is 1,400 - 800.
     bad: 600, other: 400, page: '$600.00',
     async check(s) {
-      H.expectMatch(other(s), /Invented lender/, 'the debit is listed in Other spending');
-      H.expectExcludes(toConfirm(s), 'Invented lender', 'the debit is not listed separately');
+      H.expectMatch(other(s), /Unassigned cash debit/, 'the debit is listed in Other spending under the generic label');
+      H.expectExcludes(s.household, 'Invented lender', 'the ledger payee is not published');
     },
   },
   {
@@ -370,10 +370,10 @@ function hasBrowser() {
   if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
     console.log('  SKIP  rendered-page cases: Playwright Chromium is not available here');
   } else {
-    await report('page: the late Mortgage debit prints its ledger name under Other spending', () => H.withBudget(lateMortgageWorld(), async p => {
+    await report('page: the late Mortgage debit prints the generic label under Other spending', () => H.withBudget(lateMortgageWorld(), async p => {
       const s = await H.snap(p);
-      H.expectMatch(other(s), /Invented lender/, 'the debit is listed in Other spending');
-      H.expectExcludes(toConfirm(s), 'Invented lender', 'the debit is not counted in a second row');
+      H.expectMatch(other(s), /Unassigned cash debit/, 'the debit is listed in Other spending under the generic label');
+      H.expectExcludes(s.household, 'Invented lender', 'the ledger payee is not published');
     }));
     for (const c of cases) {
       await report('page: ' + c.name, () => H.withBudget(c.world(), async p => {
