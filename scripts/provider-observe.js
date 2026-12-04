@@ -5260,6 +5260,34 @@ function savingsPoolObservations(data, normalized, accountMap) {
   return { asOf, accounts };
 }
 
+// OD-089: a pending debit the ledger has already sorted to a savings item is not
+// an unresolved pool movement. It counts as paid on its item and leaves the pot
+// once (Forecast reads the sorted row itself), so it no longer marks the whole
+// pool "pending". Anything else pending on the account (an unsorted debit, a
+// credit, a replaced or mismatch-flagged row) keeps the hold, and so does a
+// pending row with no evidence entry. Only the observer's own link evidence
+// decides; nothing is matched here.
+function releaseSortedPendingSavingsState(pools, packet) {
+  if (!pools || !Array.isArray(pools.accounts) || !packet || !Array.isArray(packet.transactions)
+      || !packet.savingsLinks || !Array.isArray(packet.savingsLinks.evidence)) return;
+  const evidence = new Map(packet.savingsLinks.evidence.map(row => [row.transactionRef, row]));
+  for (const account of pools.accounts) {
+    if (!account || account.pendingState !== 'pending') continue;
+    const onAccount = packet.transactions.filter(tx => tx && String(tx.atlasAccountId || tx.accountId || tx.account) === account.accountId);
+    const pendingRows = onAccount.filter(tx => tx.pending === true);
+    if (!pendingRows.length) continue;
+    const sorted = tx => {
+      const row = evidence.get(tx.id);
+      return !!row && row.state === 'pending' && row.direction === 'charge' && row.reason == null
+        && typeof row.occurrenceKey === 'string' && row.occurrenceKey !== '' && tx.amount > 0
+        && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null;
+    };
+    if (!pendingRows.every(sorted)) continue;
+    account.pendingState = onAccount.some(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence)) ? 'unknown'
+      : packet.pendingCoverage === 'complete' ? 'clear' : 'unknown';
+  }
+}
+
 function observe(input) {
   return observeCore(input, null);
 }
@@ -5559,6 +5587,7 @@ function observeCore(input, capture) {
     absentPendingIds,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
+  releaseSortedPendingSavingsState(assembled.savingsPools, actualsPass.packet);
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
   }

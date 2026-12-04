@@ -223,7 +223,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   }
 }
 
-module.exports = { proveSavingsItemRemaining };
+module.exports = { proveSavingsItemRemaining, update, opened, SEED, ITEM };
 if (require.main === module) {
   proveSavingsItemRemaining({ served: process.argv.includes('--served') }).finally(() => H.closeBrowser())
     .catch(error => { console.error(error); process.exitCode = 1; });

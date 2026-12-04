@@ -124,7 +124,8 @@
     const displayName = tx => {
       const payee = tx.displayedPayee || tx.originalMerchant || '';
       const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
-      return label + (tx.pending ? ' · Pending' : '');
+      // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
+      return label;
     };
     const spendHtml = (spend, funding) => {
       const remainingHtml = funding ? row('Remaining', num(funding.remaining.amount) ? txMoney(funding.remaining.amount) : '—') : '';
@@ -134,7 +135,9 @@
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
       const overspend = funding?.overspend?.amount;
       const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
-      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(spend.recon, displayName);
+      // A pending refund has not settled and is not counted, so it is not listed either.
+      const lines = (spend.recon || []).filter(r => !(r && r.pending === true && num(r.amount) && r.amount < 0));
+      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;

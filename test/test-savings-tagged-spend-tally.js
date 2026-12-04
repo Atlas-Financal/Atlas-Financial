@@ -77,11 +77,11 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   assert.equal(item(twinLedger.ledger).spent.pendingCents, 0, 'the posted twin is not also counted as pending');
   const pending = tagged([raw({ is_pending: true })]);
   const held = item(ledgerOf(pending).ledger);
-  assert.equal(cents(held.paid), null, 'Paid still withholds on pending evidence');
+  assert.equal(cents(held.paid), 1234, 'OD-089: a sorted pending charge counts as paid');
   assert.equal(cents(held.spent), 1234, 'the tally counts the pending purchase');
   assert.equal(held.spent.pendingCents, 1234, 'and labels it pending');
   const { item: costItem } = costOf(pending);
-  assert.equal(costItem.commitmentCost.confirmedLinkedPaid.status, 'unavailable', 'Paid fact stays withheld on the row');
+  assert.equal(costItem.commitmentCost.confirmedLinkedPaid.amount, 12.34, 'the row Paid fact counts the pending charge');
   const { recon, ...fact } = costItem.commitmentCost.taggedSpend;
   assert.deepEqual(fact, { status: 'known', amount: 12.34, range: null, pendingAmount: 12.34, hasPurchases: true });
   assert.deepEqual(recon.map(row => [row.date, row.amount, row.pending]), [['2026-10-03', 12.34, true]]);
@@ -172,7 +172,7 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
     [0, true, 2], 'a returned purchase still opens the signed rows at a net of zero');
   const pendingRefund = tagged([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04', is_pending: true })]);
   const held = item(ledgerOf(pendingRefund).ledger);
-  assert.deepEqual([cents(held.paid), cents(held.spent)], [null, 10000], 'pending refund withheld from Paid and not yet netted');
+  assert.deepEqual([cents(held.paid), cents(held.spent)], [10000, 10000], 'a pending refund is never credited: Paid and the tally stay at the posted charge');
   assert.equal(held.spent.pendingRefundCents, 3000, 'the un-netted pending refund is labelled');
 }
 { // The tally stops two weeks after the item's own date (2026-10-21 + 14d),
