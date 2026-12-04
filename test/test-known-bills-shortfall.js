@@ -141,11 +141,15 @@ try {
 
     // The card purchase, Budget and Credit offset reconcile without using the
     // Bills shortfall or available cash. The waterfall keeps the same terms.
+    // The purchase, when there is one, sits inside the 150 groceries hold. It does not cancel the unpaid
+    // 25 minimum (OD-088). Surplus is 1,000 − 25 − 150 = 825 either way. Ruling E reduced the minimum by
+    // the purchase and published 835 when that purchase was 10.
     const stack = active.stackSummary;
     const cardSpent = view => view.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount;
     assert.equal(cardSpent(active), reserve > 0 ? reserve : cardSpent(noCharges.active));
     assert.equal(active.householdBudget.find(row => row.id === 'groceries').spent, reserve);
-    assert.equal(stack.surplus.amount, 1000 - 150 - (25 - reserve));
+    // 1,000 − 25 − 150 = 825. The purchase does not reduce the unpaid minimum.
+    assert.equal(stack.surplus.amount, 1000 - 25 - 150);
     const page = { URLSearchParams,
       document: { addEventListener() {}, getElementById() { return null; } } };
     page.window = page;
