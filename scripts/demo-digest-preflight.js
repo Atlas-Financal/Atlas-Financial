@@ -65,10 +65,10 @@ function preflight(main, head) {
   const incumbent = list(main, checker);
   // Old heads can legitimately use an older inventory from main history.
   if (!strictCheck(head, [incumbent, list(base, checker)])) {
-    return '::warning::The PR head already fails the strict demo digest check.';
+    return '::warning::The PR head already fails the strict demo digest check. Run node scripts/catch-up-records.js and review the diff.';
   }
   if (!strictCheck(combined, [incumbent])) {
-    return `::warning::Head passes. Combined tree ${combined} has stale or missing approvals. Review and regenerate on the combined source.`;
+    return `::warning::Head passes. Combined tree ${combined} has stale or missing approvals. Review and regenerate on the combined source: node scripts/catch-up-records.js, then review the diff.`;
   }
   return `::notice::Head and combined tree ${combined} pass the strict demo digest check.`;
 }

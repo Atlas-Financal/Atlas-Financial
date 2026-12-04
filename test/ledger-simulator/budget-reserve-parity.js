@@ -8,7 +8,10 @@ const { build } = require('../fixtures/other-period-target');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const row = (html, key) => html.match(new RegExp('<li[^>]*data-row="' + key + '"[^>]*>[\\s\\S]*?</li>'))?.[0] || '';
-const value = html => html.match(/data-source="budgetHold"[^>]*>([^<]*)<\/span>/)?.[1];
+// The Budget figure's published source, wherever OD-095 puts it: the folded surplus term,
+// the folded reserve a withheld surplus carries, or the hold itself. The case's expectations
+// are unchanged — both Budget readings are still held to the one reserve figure.
+const value = html => html.match(/data-source="(?:budgetHold|stackSummary\.surplus\.terms\.household|stackSummary\.surplus\.budgetReserve)"[^>]*>([^<]*)<\/span>/)?.[1];
 
 async function proveBudgetReserveParity() {
   // Each case carries one invented posted 93.72 debit that fits no other row; it is a line item under Other spending.

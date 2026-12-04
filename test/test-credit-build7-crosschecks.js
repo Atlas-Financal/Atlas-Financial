@@ -127,7 +127,7 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
   ok(cents(v1.balanceAfterDeductions) === 84100 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
     'Balance After Deductions agrees: the bills hold the 25 minimum, so the card term is 9 - 25 = -16');
   const p = page(one.rec, one.data, v1.start);
-  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'budgetHold', 'stackSummary.bills.mortgage',
+  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage',
     'stackSummary.surplus.terms.credit'].map(p.cell);
   ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0)
     && p.cell('stackSummary.surplus.amount') === 841, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and Credit is the printed Surplus 841',
