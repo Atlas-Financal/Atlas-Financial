@@ -985,6 +985,34 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
+  // Explicit diagnostic read for the already-authorized assistant route.
+  // It neither starts nor waits for a worker/restore, and has no figures.
+  // Missing/incompatible/cold state is unavailable, never a new observation.
+  function readRetainedStatus(canonical, env) {
+    try {
+      const Live = require('./live-plan');
+      if (activeWrites || Live.overlayModeFromEnv(env) !== 'live' || !Credentials.envToken(env)) return null;
+      const context = displayKey(canonical, env);
+      const retained = observations.readClearDisplay(context);
+      if (!retained || retained.credentialSource !== 'env'
+        || retained.lastBudgetAccountId !== retained.householdAccountId) return null;
+      const asOf = retained.data?.meta?.asOf;
+      if (typeof asOf !== 'string' || Forecast.financialDate(asOf) !== asOf) return null;
+      const newest = observations.readDisplay(context);
+      const compatible = newest && newest.credentialSource === 'env'
+        && newest.householdAccountId === retained.householdAccountId
+        && newest.lastBudgetAccountId === retained.householdAccountId;
+      const displayHolds = compatible ? ObservationMemory.displayHoldCodes(newest.data) : [];
+      return {
+        schema: 'atlas-assistant-retained-status/v1',
+        status: 'retained-picture-available', current: false, retainedAsOf: asOf,
+        displayHold: !displayHolds.length ? 'not-observed'
+          : newest.data.liveOverlay.scopedCardRefresh === true && displayHolds.length === 1
+            && displayHolds[0] === 'card-purchase-coverage-unconfirmed' ? 'scoped-card' : 'whole-display',
+        displayHolds,
+      };
+    } catch (_) { return null; }
+  }
   // Unserved private settlement acquisition. Memory-replay only: the
   // retained source observation for this exact context is re-evaluated
   // by a distinct private job through the same worker lifecycle, caps,
@@ -1125,6 +1153,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS };
 }
