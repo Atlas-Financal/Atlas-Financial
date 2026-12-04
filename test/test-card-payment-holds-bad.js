@@ -1,17 +1,10 @@
 'use strict';
-// #1723 (desk ruling (E) stands; LEAD 15's corrected ruling on #1723): a card
-// payment posting with nothing else changed moves neither Balance After
-// Deductions nor the Stack surplus.
-//
-// Hand-written ledger (expected figures from the rows, never from Forecast):
-// pay 1,000; a 25 card minimum due today; 300 of card grocery purchases, all of
-// it in the Household budget hold. Under (E) the card needs max(25, 300) = 300,
-// already counted, so Balance After Deductions = Stack surplus = 1,000 - 300 = 700.
-//
-// The payment's card-side receipt arrives as a credit whose purpose the ledger
-// does not confirm. Atlas matches nothing (rule 17): Spent stays withheld, and
-// the Credit deduction is bounded by the card's known rows (estimated) instead
-// of falling back to the minimum as if nothing were counted.
+// #1723, read with OD-088. Pay 1,000; a 25 card minimum due today; 300 of card grocery purchases, all of
+// them in the Household budget hold. The unpaid minimum still counts: Balance After Deductions and the
+// Stack surplus are 1,000 − 300 − 25 = 675. A posted payment cancels only the part of that minimum it
+// covers (20 leaves 695; the minimum or more leaves 700). The card-side receipt is an unconfirmed credit.
+// Atlas matches nothing (rule 17): Spent stays withheld, and the bounded deduction does not take the
+// minimum off a second time.
 //
 // Path: the invented observation -> the real live plan -> Forecast.recommend ->
 // the real Stack page scripts (the waterfall). The simulator case
@@ -40,7 +33,9 @@ let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; console.log('  PASS  ' + label); };
 const text = h => (h || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
-const BAD = 1000 - Math.max(25, 300);
+const MINIMUM = 25;
+const RESERVED = 1000 - 300 - MINIMUM;
+const released = amount => 1000 - 300 - Math.max(0, MINIMUM - Math.min(amount, MINIMUM));
 const PURCHASES = [['card', 300, null, 'purchase']];
 const payment = amount => [['bills', amount, null, 'cash'], ['card', -amount, null, 'credit']];
 
@@ -64,17 +59,18 @@ async function serve(rows) {
 (async () => {
   console.log('1. No payment yet');
   const none = await serve(PURCHASES);
-  eq([none.bad, none.surplus], [BAD, BAD], 'both figures are pay less max(minimum, purchases)');
-  eq(none.surplusLine, 'Surplus after deductions +$700', 'the Stack waterfall prints that surplus');
+  eq([none.bad, none.surplus], [RESERVED, RESERVED], 'both figures keep the unpaid minimum: 1,000 − 300 − 25 = 675');
+  eq(none.surplusLine, 'Surplus after deductions +$675', 'the Stack waterfall prints that surplus');
 
   // 300 returns the card to exactly its stored balance (ChatGPT Stand-in, #1845 blocker 1): the dated exact MATCH is proven since #1849.
   for (const amount of [20, 25, 100, 300]) {
+    const expected = released(amount);
     console.log(`2. A ${amount} card payment posts, nothing else changed`);
     const paid = await serve([...PURCHASES, ...payment(amount)]);
     eq(paid.spent, null, 'the unconfirmed card-side credit still withholds Spent (nothing matched)');
-    eq([paid.bad, paid.surplus], [BAD, BAD], 'neither figure moves');
-    eq(paid.surplusLine, none.surplusLine, 'the waterfall surplus reads the same');
-    eq(paid.close, none.close, 'the Bills close is unchanged too');
+    eq([paid.bad, paid.surplus], [expected, expected], 'the posted payment cancels only the minimum it covers');
+    eq(paid.surplusLine, 'Surplus after deductions +$' + expected, 'the waterfall surplus is that figure');
+    eq(paid.close - none.close, expected - RESERVED, 'the Bills close moves with the released minimum');
   }
 
   console.log('3. The bounded deduction is never surer than its inputs (ChatGPT Stand-in, #1845 blocker 2)');
@@ -89,13 +85,13 @@ async function serve(rows) {
       const l = M.stackCreditLines(pub, { cardMinimums: [{ debtId: 'inv', amount: 25 }], trust }, [], new Map()).lines.find(x => x.id === 'inv');
       return [l.target.trust, l.deduction.amount, l.deduction.trust];
     };
-    eq(read('calculated'), ['estimated', 0, 'estimated'], 'a calculated minimum: the bounded deduction is estimated');
-    eq(read('unavailable'), ['unavailable', 0, 'unavailable'], 'an unavailable minimum: the deduction stays unavailable, never promoted');
+    eq(read('calculated'), ['estimated', 25, 'estimated'], 'a calculated minimum stays reserved, and the bounded deduction is estimated');
+    eq(read('unavailable'), ['unavailable', 25, 'unavailable'], 'an unavailable minimum: the deduction stays unavailable, never promoted');
   }
 
   console.log('4. Control: a further 50 purchase is spending');
   const more = await serve([...PURCHASES, ['card', 50, null, 'purchase']]);
-  eq([more.bad, more.surplus], [BAD - 50, BAD - 50], 'both figures fall by 50');
+  eq([more.bad, more.surplus], [RESERVED - 50, RESERVED - 50], 'both figures fall by 50');
 
   console.log(`\n${checks} checks passed`);
 })().catch(error => { console.error(error); process.exit(1); });

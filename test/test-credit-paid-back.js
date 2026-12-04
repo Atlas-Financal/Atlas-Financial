@@ -62,7 +62,8 @@ const RECONCILED = { paymentAllocation: { status: 'reconciled' } };
 // it, the beyond-minimum term). Target max(25, 0, 100) = 100 (estimated: a payment could have hidden part of the overage).
 // due = 100 − 0 = 100; netted min(50, max(0, 100 − 25)) = 50; deduction 50. Paid back 75; still to pay back 100 − 75 = 25.
 // Card B: min 25, 150 of purchases (all in the Household budget hold) and a 50 refund on the card: Spent 100, target
-// max(25, 100, 0) = 100; 150 already counted above; due max(0, 100 − 150) = 0; deduction 0. Nothing paid back: 100 still.
+// max(25, 100, 0) = 100; 150 already counted above. The 25 above the 75 that sits over the minimum spills onto the
+// minimum. Nothing is paid back, so OD-088 keeps that 25 in the deduction. Still to pay back stays 100.
 const worked = pub([
   ['a', [row('payment', -75, RECONCILED)], 75],
   ['b', [row('charge', 150), row('refund', -50)]],
@@ -75,9 +76,9 @@ const A = credit.lines.find(l => l.id === 'a'), B = credit.lines.find(l => l.id 
 ok(cents(A.target.amount) === 10000 && cents(A.deduction.amount) === 5000 && cents(A.deduction.alreadyCounted) === 0
   && cents(A.deduction.beyondNetted) === 5000 && cents(A.paidBack.amount) === 7500,
   'card A: target 100.00, nothing counted above, 50.00 beyond netted, deduction 50.00, paid back 75.00', JSON.stringify([A.target.amount, A.deduction, A.paidBack]));
-ok(cents(B.target.amount) === 10000 && cents(B.deduction.amount) === 0 && cents(B.deduction.alreadyCounted) === 15000
-  && cents(B.deduction.countedOffset) === 10000 && cents(B.paidBack.amount) === 0,
-  'card B: target 100.00, 150.00 counted above (100.00 of it covers the target), deduction 0, paid back 0', JSON.stringify([B.target.amount, B.deduction]));
+ok(cents(B.target.amount) === 10000 && cents(B.deduction.amount) === 2500 && cents(B.deduction.alreadyCounted) === 15000
+  && cents(B.deduction.countedOffset) === 7500 && cents(B.paidBack.amount) === 0,
+  'card B: target 100.00, 150.00 counted above, 25.00 spilled onto the unpaid minimum, deduction 25.00, paid back 0', JSON.stringify([B.target.amount, B.deduction]));
 ok(cents(A.stillToPayBack.amount) === 2500 && cents(B.stillToPayBack.amount) === 10000,
   'Still to pay back: A 100.00 − 75.00 = 25.00; B 100.00 − 0 = 100.00', JSON.stringify([A.stillToPayBack, B.stillToPayBack]));
 ok(A.targetCovered.value === false && B.targetCovered.value === false, 'neither card has paid back its target: no green on either row');
@@ -94,11 +95,11 @@ ok(drop.rows.length === 2 && drop.rows.every(r => {
 ok(!Object.hasOwn(drop, 'alreadyCounted') && Object.keys(drop).sort().join() === 'basis,rows,stillToPayBack,total,trust'
   && cents(A.deduction.alreadyCounted) === 0 && cents(B.deduction.alreadyCounted) === 15000,
   'proof 2: the dropdown has no "Already counted above" row; each card keeps its own counted charges on its line (0.00, 150.00)', JSON.stringify(Object.keys(drop)));
-// Proof 3: the Credit line is Σ each line's deduction (50 + 0), (E) unchanged.
-ok(cents(drop.total) === cents(A.deduction.amount) + cents(B.deduction.amount) && cents(drop.total) === 5000,
-  'proof 3: the Credit line is Σ deductions, 50.00 + 0 = 50.00', String(drop.total));
+// Proof 3: the Credit line is Σ each line's deduction (50 + 25). OD-088 keeps card B's unpaid minimum.
+ok(cents(drop.total) === cents(A.deduction.amount) + cents(B.deduction.amount) && cents(drop.total) === 7500,
+  'proof 3: the Credit line is Σ deductions, 50.00 + 25.00 = 75.00', String(drop.total));
 ok(cents(drop.rows[0].amount) + cents(drop.rows[1].amount) !== cents(drop.total),
-  'the rows are display only and do not add up to the Credit line (25 + 100 ≠ 50), which the caption says');
+  'the rows are display only and do not add up to the Credit line (25 + 100 ≠ 75), which the caption says');
 // Grok Bot condition 3: one payment, one row. A's 75 is paid back on A alone; B shows none.
 ok(cents(A.paidBack.amount) + cents(B.paidBack.amount) === 7500, 'condition 3: the one 75.00 payment shows as paid back on card A only');
 // Grok Bot condition 1: a pending payment is not paid back.

@@ -8,9 +8,11 @@
 //   Spent = the 65.00 purchase; the 20.00 redemption is neither spending nor a payment, so Paid = 0.
 //   Target = max(minimum 25, new charges 65, over-limit 0) = 65; Still to pay back = 65 − 0 = 65.
 //   Purchase reserve = 65 (the redemption pays none of it).
-//   Deduction = max(0, 65 − 65 counted in the hold) = 0; card term 0 − 25 = −25.
-//   Balance After Deductions = 1,000 − 25 − 150 − (−25) = 850, the same as with no redemption.
-//   On main: Spent withheld, target 25 (estimated), Balance After Deductions 825.
+//   The 65.00 purchase is already in the 150.00 groceries hold. It spills onto the whole 25.00 minimum.
+//   No posted payment cancels that spill (OD-088), and the redemption is not a payment, so the deduction
+//   stays 25.00 and the card term is 0.
+//   Balance After Deductions = 1,000 − 25 − 150 = 825, the same as with no redemption.
+//   Ruling E cancelled that minimum (card term −25) and published 850.
 //
 // A pending redemption, or a credit without the bank's redemption description, still withholds Spent.
 const assert = require('node:assert/strict');
@@ -66,7 +68,8 @@ function read(world, rows, cardBalance) {
 
 function proveRewardsRedemptionCardTarget() {
   const world = inventedWorld();
-  const bad = INCOME - MINIMUM - GROCERIES - (Math.max(0, Math.max(MINIMUM, PURCHASE) - PURCHASE) - MINIMUM);
+  // 1,000 − 25 minimum − 150 groceries. The 65 purchase is inside the hold and does not cancel the unpaid minimum.
+  const bad = INCOME - MINIMUM - GROCERIES;
   for (const [name, rows] of [['no redemption (control)', []], ['a posted 20.00 rewards redemption', [redemption()]]]) {
     const { view, line } = read(world, [purchase, ...rows]);
     assert.equal(line.spent.amount, PURCHASE, name + ': Spent is the purchase only');

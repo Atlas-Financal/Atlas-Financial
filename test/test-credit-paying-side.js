@@ -69,7 +69,7 @@ function unconfirmedText(page, id) {
 const sumOf = (credit, key) => credit.lines.reduce((sum, line) =>
   sum + Math.round((line[key].amount ?? 0) * 100), 0) / 100;
 
-function checkPayment(page, amount, trust, reason, cardId = 'travelvisa') {
+function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covered = amount >= 20) {
   const { credit } = page;
   const line = credit.lines.find(item => item.id === cardId);
   for (const figure of [line.paidToward, line.paidBack, credit.totals.minimumsPaid]) {
@@ -82,7 +82,6 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa') {
     assert.ok(credit.totals.minimumsPaid.reasons.includes(reason));
   }
   assert.equal(line.minimum.amount, 20);
-  const covered = amount >= 20;
   assert.equal(line.minimumCovered.value, covered);
   assert.equal(credit.totals.minimumsCoveredCount, Number(covered));
   const row = page.card.split('<li>').find(item => item.includes('data-stack-sheet="card:' + cardId + '"'))?.split('</li>')[0];
@@ -403,7 +402,8 @@ test('OD-056 counts a named pending Bills payment once until posted or withdrawn
   const pending = payment(EXACT, { amount: 20, pending: true });
   const posted = payment(EXACT, { amount: 20, id: 'posted' });
   const first = await render(FIRST, [pending]);
-  checkPayment(first, 20, 'estimated');
+  // OD-088: Paid back includes the pending 20, and the minimum stays not yet paid.
+  checkPayment(first, 20, 'estimated', undefined, 'travelvisa', false);
   assert.equal(first.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.trust, 'estimated');
   checkPayment(await render(THIRD, [posted]), 20, 'calculated');
   checkPayment(await render(THIRD, [
@@ -417,7 +417,8 @@ test('the named pending debit itself proves the payer was observed without a cas
   const page = await render(FIRST, [pending], packet => {
     packet.syncEvidence = packet.syncEvidence.filter(account => !['household-cash', 'household-reserve'].includes(account.role));
   });
-  checkPayment(page, 20, 'estimated');
+  // OD-088: the pending debit proves the payer was observed, and it does not cover the minimum.
+  checkPayment(page, 20, 'estimated', undefined, 'travelvisa', false);
 });
 
 test('a named pending reversal withholds progress on the same card', async () => {
