@@ -181,15 +181,16 @@
     // label, no Minimum, no Left, no check, no date). Since D3c (owner, Dale, 2026-12-03) the row's two figures are the
     // card's planned repayment (its published minimum for the period) and what has been paid toward it: Forecast's
     // minimumPaid, the posted paying-side amount capped at that minimum, so a pending payment and an unpaired receipt
-    // leave the paid cell unpublished. A card with no minimum due has no planned repayment to print, and a card with no
-    // published line has neither figure: two dashes.
+    // leave the paid cell unpublished. A published $0 minimum prints as $0 (an exact zero, not an unknown); a card
+    // whose minimum is unpublished has no planned repayment to print, and a card with no published line has neither
+    // figure: two dashes.
     return rows.map(row => {
       const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
       const line = lines[lineIndex];
       let figure;
       if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
-        const planned = isAmount(line.minimum?.amount) && line.minimum.amount > 0 ? line.minimum.amount : null;
+        const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;
         const paid = planned === null ? null : line.minimumPaid?.amount;
         figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, money)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
       } else {

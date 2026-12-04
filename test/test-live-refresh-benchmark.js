@@ -56,7 +56,10 @@ const snapshots = {
     // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
     // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
     // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    forecast: 'c9111b0d6391f45c18731c6451c9b7e41f1c7907d40aca3d3ab8e265e9fd215c',
+    // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
+    // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
+    // other figure moved. The data publication is unchanged.
+    forecast: 'dce31aa3b252a84f34914bdfb90099cf17864b73586b2a353bb1c98b05c78519',
   },
   cards: {
     data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
@@ -87,7 +90,10 @@ const snapshots = {
     // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
     // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
     // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    forecast: '141e949a102122519758aa87eb41de59f7d79744ff81814880879b8f135b7efa',
+    // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
+    // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
+    // other figure moved. The data publication is unchanged.
+    forecast: 'ddbaf821f1ab2952bdf39f90d6f4b2150080eb1b2ea81b31625ead1441d9f147',
   },
   history: {
     data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
@@ -118,7 +124,10 @@ const snapshots = {
     // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
     // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
     // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    forecast: 'dd43d52c1ab62b22e4f2e31361cd8bdaf6600fc963243ea2d5f62ca3eb7fe117',
+    // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
+    // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
+    // other figure moved. The data publication is unchanged.
+    forecast: 'f9429f970aac644a49a92563ba6c37a37c5f48cdfcef2c89c6e2580ae93193e6',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

@@ -108,7 +108,7 @@ function agree(p, label, expectedDropdownIds) {
   for (const [id] of open) ok(p.drop.has(id), `${label}: ${id} has its dropdown row`);
   // Since D3c a dropdown row prints the line's published planned repayment figures, not the tile's paid back / target:
   // minimumPaid over minimum, both dashes when the card has no minimum due.
-  const plannedOf = fig => (fig && fig.target != null && fig.target > 0 ? Math.round(fig.target) : null);
+  const plannedOf = fig => (fig && fig.target != null ? Math.round(fig.target) : null);
   for (const [id, d] of p.drop) {
     const fig = p.lineFig && p.lineFig.get(id);
     if (!fig) continue;

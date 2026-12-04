@@ -1297,16 +1297,17 @@
   // waterfall's Credit line the sum of its dropdown's rows.
   function minimumsPaidCappedTotal(lines, unconfirmedPayments) {
     const unconfirmed = Array.isArray(unconfirmedPayments) ? unconfirmedPayments : [];
-    const minimumOff = lines.filter(line => line.minimum.amount === null && !line.minimum.reasons.includes('no-minimum-due-in-period'));
+    const minimumOff = lines.filter(line => !line.minimum || (line.minimum.amount === null
+      && !(line.minimum.reasons || []).includes('no-minimum-due-in-period')));
     if (minimumOff.length) return { amount: null, trust: 'unavailable', reasons: ['minimums-due-withheld'] };
-    const dueLines = lines.filter(line => cents(line.minimum.amount) > 0);
-    const unseen = dueLines.filter(line => line.minimumPaid.amount === null);
+    const dueLines = lines.filter(line => cents(line.minimum?.amount) > 0);
+    const unseen = dueLines.filter(line => line.minimumPaid?.amount == null);
     let total = unseen.length
-      ? { amount: null, trust: 'unavailable', reasons: [...new Set(['minimum-paid-unavailable'].concat(unseen.flatMap(line => line.minimumPaid.reasons.filter(r => r !== 'minimum-paid-unavailable'))))] }
+      ? { amount: null, trust: 'unavailable', reasons: [...new Set(['minimum-paid-unavailable'].concat(unseen.flatMap(line => (line.minimumPaid?.reasons || []).filter(r => r !== 'minimum-paid-unavailable'))))] }
       : { amount: dueLines.reduce((sum, line) => sum + cents(line.minimumPaid.amount), 0) / 100,
         trust: dueLines.length ? weakest(...dueLines.map(line => line.minimumPaid.trust))
-          : lines.length ? weakest(...lines.map(line => line.minimumPaid.trust)) : 'unavailable',
-        reasons: [...new Set(dueLines.flatMap(line => line.minimumPaid.reasons))] };
+          : lines.length ? weakest(...lines.map(line => line.minimumPaid?.trust)) : 'unavailable',
+        reasons: [...new Set(dueLines.flatMap(line => line.minimumPaid?.reasons || []))] };
     if (unconfirmed.length) total = { ...total, trust: weakest(total.trust, 'estimated'),
       reasons: [...new Set(total.reasons.concat('card-payment-destination-unconfirmed', unconfirmed.map(payment => payment.reason).filter(Boolean)))] };
     if (unconfirmed.some(payment => payment.amount < 0)) total = { amount: null, trust: 'unavailable',

@@ -125,7 +125,7 @@ async function run() {
     // A published null is a dash (null), never rounded to 0. Since D3c the row prints the line's minimumPaid
     // against its minimum; a card with no minimum due has no planned repayment, so both cells are dashes.
     const shown = amount => (amount == null ? null : Math.round(amount));
-    const planned = line.minimum.amount != null && line.minimum.amount > 0 ? line.minimum.amount : null;
+    const planned = line.minimum.amount != null ? line.minimum.amount : null;
     ok(row.paid === (planned === null ? null : shown(line.minimumPaid.amount))
       && row.target === shown(planned)
       && !/Left|Minimum|Paid back|Target|✓/.test(row.text),
@@ -242,7 +242,7 @@ async function run() {
     'const paid = planned === null ? null : line.minimumPaid?.amount;',
     'const paid = line.paidBack?.amount;'
   ).replace(
-    'const planned = isAmount(line.minimum?.amount) && line.minimum.amount > 0 ? line.minimum.amount : null;',
+    'const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;',
     'const planned = line.target?.amount;'
   ).replaceAll('minimumPaid.amount', 'paidBack.amount').replace(
     '`${path}.minimum.amount`, `${path}.minimum.trust`', '`${path}.target.amount`, `${path}.target.trust`');

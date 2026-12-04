@@ -80,16 +80,17 @@ function assertKeepsPayment(page) {
   assert.equal(page.row.includes('Minimum covered'), false);
   assert.match(page.row, /\$25/);
   assert.ok(page.drop, 'the waterfall lists the card');
-  assert.match(page.drop, /lines\.\d+\.paidBack\.amount">\$25<\/span>[\s\S]*lines\.\d+\.target\.amount">\$117<\/span>/);
+  assert.match(page.drop, /lines\.\d+\.minimumPaid\.amount">\$25<\/span>[\s\S]*lines\.\d+\.minimum\.amount">\$25<\/span>/);
   assert.doesNotMatch(page.drop, /Left|Minimum|\$92/);
-  // BUILD 7 (OD-052, OD-057): the carried receipt counts once in the head and in the Credit line too (by hand: $25 paid
-  // back of the $117 target; $92 still to pay back), and the Surplus still takes the deduction.
+  // BUILD 7 (OD-052, OD-057): the carried receipt counts once in the head (by hand: $25 paid back of the $117
+  // target; $92 still to pay back), and the Surplus still takes the deduction. Since D3c the dropdown row and
+  // the Credit line print the planned repayment instead: the $25 payment covers the $25 minimum in full.
   const s = page.view.stackSummary;
   assert.equal(s.credit.totals.paidBack.amount, 25);
   assert.equal(s.credit.totals.target.amount, 117);
   assert.match(page.tile, /data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/);
   assert.equal(s.creditBreakdown.stillToPayBack.amount, 92);
-  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$25</);
+  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</);
   assert.equal(s.surplus.terms.credit, s.creditBreakdown.total);
 }
 
@@ -162,11 +163,11 @@ test('a reversal still removes the proved payment', async () => {
   assert.ok(page.line.paidBack.reasons.includes('payment-direction-unresolved'));
   assert.equal(page.line.stillToPayBack.amount, null);
   assert.equal(page.line.minimumCovered.value, 'unknown');
-  // BUILD 7: the reversal withholds the head's paid side and the Credit line's remainder (dashes), never $0.
+  // BUILD 7: the reversal withholds the head's paid side and the Credit line's paid figure (dashes), never $0.
   assert.equal(page.view.stackSummary.credit.totals.paidBack.amount, null);
   assert.equal(page.view.stackSummary.creditBreakdown.stillToPayBack.amount, null);
   assert.match(page.tile, /data-stack-credit-total><span class="stack-credit-dash"/);
-  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.paidBack\.amount" data-unpublished="true">/);
+  assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount" data-unpublished="true">/);
 });
 
 test('restoring the category return ahead of the proved receipt drops Paid back', async () => {
