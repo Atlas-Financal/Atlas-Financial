@@ -145,6 +145,12 @@
   // The visible text stays the number alone; role="img" makes the name the one announcement.
   const balanceAttrs = line => `role="img" aria-label="Last balance ${esc(money(amountOf(line.balance)))}"`;
 
+  function holdNote(line, date) {
+    if (line.cardActivityHold !== true) return '';
+    const when = typeof line.cardActivityAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(line.cardActivityAsOf)
+      ? ' · As of ' + date(line.cardActivityAsOf) : '';
+    return 'Purchases to confirm' + when;
+  }
   function lineHtml(line, view, ctx) {
     const r = readLine(line, view);
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
@@ -230,6 +236,7 @@
     const soft = (text, cls) => { const tokens = cls.trim(); return `<span class="${tokens}">${escape(text)}</span>`; };
     const tx = Array.isArray(line.transactions) ? line.transactions : [];
     return head('Credit', line.label || '')
+      + (line.cardActivityHold === true ? '<p>' + escape(holdNote(line, formatDate)) + '</p>' : '')
       + (r.x != null || r.target != null || r.min != null || !balanceShown(line)
         ? `<div class="stack-sheet-big stack-credit-big stack-n">${figureHtml(r)}</div>`
         : `<div class="stack-sheet-big stack-n${est(view, trustOf(line.balance))}" data-stack-credit-balance ${balanceAttrs(line)}>${escape(formatMoney(amountOf(line.balance)))}</div>`)

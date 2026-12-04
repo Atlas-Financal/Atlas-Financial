@@ -1172,7 +1172,7 @@
       && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
     const boundedTwin = twinShape && boundedPurchaseTwin(twinTxs, twinRows, true);
     if (boundedTwin) issues.length = 0;
-    function boundedPurchaseTwin(txs, rows, balanceReading) {
+    function boundedPurchaseTwin(txs, rows, balanceReading, cohort = txs) {
       const posted = txs.find(tx => tx?.pending === false && transactionPendingState(tx) === 'posted');
       const pending = txs.find(tx => tx?.pending === true && transactionPendingState(tx) === 'pending');
       if (!posted || !pending || rows.some(row => !row)) return false;
@@ -1188,7 +1188,7 @@
       // Both rows appear once, and nothing else in the packet is a possible replacement.
       const all = Array.isArray(packet.transactions) ? packet.transactions : [];
       if ([posted, pending].some(tx => all.filter(row => row && String(row.id) === String(tx.id)).length !== 1)
-        || all.some(row => row && !txs.includes(row) && (row.pendingPostedDuplicate === true
+        || all.some(row => row && !cohort.includes(row) && (row.pendingPostedDuplicate === true
           || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true))) return false;
       // The household budget's own 1:1 pairing names each as the other's partner.
       const pairs = new Map();
@@ -1231,6 +1231,37 @@
     if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
     if (issues.length) for (const leg of purposeUnconfirmed) issue('coverage-payment-or-credit-purpose-unconfirmed', leg.tx.coverageRef);
     if (issues.length) for (const leg of sourceUnconfirmed) issue('coverage-payment-source-unconfirmed', leg.tx.coverageRef);
+    // Display scoping is deliberately separate from readiness. All withheld
+    // evidence must break into complete, independently certified pairs, one
+    // per card; nothing here admits a replacement or establishes a reserve.
+    const refreshHoldCards = (() => {
+      if (!aggregate || !validOpening || cardIssues.size || !issues.length || issues.length % 2
+        || issues.some(row => row.code !== 'coverage-replacement-ambiguous' || !row.ref)
+        || destinationUnconfirmed.length || purposeUnconfirmed.length || sourceUnconfirmed.length
+        || paymentReversalSeen || packet.observationAsOf !== asOf
+        || !verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true))) return null;
+      const refs = issues.map(row => row.ref);
+      if (new Set(refs).size !== refs.length) return null;
+      const cohort = refs.map(ref => byRef.get(ref));
+      const groups = new Map();
+      for (const tx of cohort) {
+        const id = tx && cardId(tx);
+        if (typeof id !== 'string' || !id) return null;
+        if (!groups.has(id)) groups.set(id, []);
+        groups.get(id).push(tx);
+      }
+      const cards = [];
+      for (const [cardId, txs] of groups) {
+        if (txs.length !== 2 || !boundedPurchaseTwin(txs,
+          txs.map(tx => ledger.find(row => row.ref === tx.coverageRef)), false, cohort)) return null;
+        const tx = txs.find(row => row.pending === false);
+        const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        // Both candidates have this same Budget assignment (certified above).
+        // Keep their possible effect off that row and any combined deductions.
+        cards.push({ cardId, budgetRow: cls.atlasRow, periodStart: spendingCycle(plan, tx.date).start });
+      }
+      return cards;
+    })();
     // One basis per kind of unconfirmed row; more than one kind is the
     // combined basis.
     const estimateKinds = [[destinationUnconfirmed, CARD_DESTINATION_ESTIMATE_BASIS],
@@ -1327,6 +1358,7 @@
       // A single same-card purchase twin that stays withheld because today's balance reading does not back it
       // (#1846). It names the card; the trajectory reads it with the card's carried pending.
       ...(twinShape && !boundedTwin ? { purchaseTwinHeld: { cardId: cardId(twinTxs[0]) } } : {}),
+      ...(refreshHoldCards ? { refreshHoldCards } : {}),
       payments: publishedPayments, issues: issues.map(({ code }) => ({ code })),
       carryForward: aggregate ? 'period-shortfall-carries-until-later-payments-or-refunds'
         : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };
