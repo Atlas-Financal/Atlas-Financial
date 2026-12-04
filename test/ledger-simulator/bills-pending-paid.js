@@ -1,0 +1,221 @@
+'use strict';
+// A sorted pending bill payment counts as paid once. Expected dollars are
+// written by hand from the invented inputs below.
+//
+// World: as of 2026-10-14. Pay period Oct 9-22. Pay 1400 on the Bills account.
+// Household budget hold 400. Invented power bill 90 due Oct 12, claimed by
+// the Utilities category the ledger already confirmed. Invented net bill 40,
+// claimed by Internet. No savings pool.
+// Unpaid power: Bills paid 0, Surplus 910, Bills close 1510.
+// Power paid in full once: Bills paid 90, Surplus still 910, Bills close 1600.
+const assert = require('node:assert/strict');
+const F = require('../../public/forecast');
+const H = require('../acceptance/harness');
+
+const FETCHED = '2026-10-14T18:00:00.000Z';
+const POWER = {
+  id: 'power', label: 'Invented power', payee: 'Invented power company',
+  amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed',
+  rule: {
+    lunchMoneyRecurringIds: ['777'],
+    lunchMoneyItemNames: ['Invented power'],
+    lunchMoneyCategoryIds: [{ id: 104, name: 'Utilities' }],
+  },
+};
+const NET = {
+  id: 'net', label: 'Invented net', payee: 'Invented net company',
+  amount: 40, frequency: 'monthly', day: 12, confidence: 'confirmed',
+  rule: {
+    lunchMoneyItemNames: ['Invented net'],
+    lunchMoneyCategoryIds: [{ id: 105, name: 'Internet' }],
+  },
+};
+
+function debit(fields) {
+  return H.lm({ date: '2026-10-12', amount: 90, category: 'Utilities', account: 'chequing-a',
+    payee: 'Invented power company', ...fields });
+}
+
+function world(bills, txs) {
+  const w = H.baseWorld('2026-10-14');
+  w.bills = bills;
+  w.transactions = [
+    H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+    ...txs,
+  ];
+  return w;
+}
+
+function picture(w) {
+  H.resetCaptures();
+  const { data, packet, error } = H.dataOf(w);
+  assert.equal(error, null);
+  const asOf = F.budgetAsOf(data);
+  const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
+  const view = advice.payPeriodViews.find(row => row.role === 'active');
+  const bill = id => {
+    const row = (view.bills || []).find(item => item.id === id);
+    assert.ok(row, id);
+    return {
+      status: row.status,
+      remaining: row.remaining,
+      actual: row.actual,
+      evidence: row.stackBillPaymentEvidence,
+      paid: row.stackBillPaid === true,
+      pending: row.paymentPending === true,
+      tie: row.billPaymentPendingTie === true,
+      sorted: row.sortedPendingPayment === true,
+      partial: row.partlyPaidRemainder === true,
+      trust: row.stackBillAmountTrust,
+      verified: row.billPaymentVerified === true,
+    };
+  };
+  const ids = new Set((w.bills || []).map(item => item.id));
+  return {
+    bills: Object.fromEntries([...ids].sort().map(id => [id, bill(id)])),
+    actuals: (packet.representedActuals || []).filter(row => ids.has(row.id)).map(row => ({
+      id: row.id,
+      pending: row.pending === true,
+      sorted: row.sortedPending === true,
+      unsorted: row.unsortedPending === true,
+      mismatch: row.pendingMismatch === true,
+      actual: row.actual,
+    })),
+    copies: (packet.transactions || []).filter(row => row.amount > 0 && row.atlasAccountId === 'chequing-a').map(row => ({
+      pending: row.pending === true,
+      copy: row.pendingBillCopy === true,
+      bill: row.representedBill === true,
+      amount: row.amount,
+    })),
+    paid: view.stackSummary.bills.paid,
+    paidTrust: view.stackSummary.bills.paidTrust,
+    surplus: view.stackSummary.surplus.amount,
+    billsEnd: view.billsAccountPeriodBalance && view.billsAccountPeriodBalance.amount,
+  };
+}
+
+function sortedPendingCountsAsPaid() {
+  // (a) The ledger already sorted this pending debit to the power bill by its confirmed category.
+  // Paid mark, Bills paid and the Bills close all take it once. Surplus stays the one-bill figure.
+  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81010 })])), {
+    bills: {
+      power: { status: 'PAID', remaining: 0, actual: 90, evidence: 'sorted-pending', paid: true,
+        pending: false, tie: false, sorted: true, partial: false, trust: 'estimated', verified: false },
+    },
+    actuals: [{ id: 'power', pending: true, sorted: true, unsorted: false, mismatch: false, actual: 90 }],
+    copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
+    paid: 90, paidTrust: 'estimated', surplus: 910, billsEnd: 1600,
+  });
+
+}
+
+function unsortedPendingDoesNotClear() {
+  // (b) Payee only. The category on the row is not the one this bill claims, so the ledger has not sorted it.
+  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81012, category: 'Groceries' })])), {
+    bills: {
+      power: { status: 'still due', remaining: 90, actual: null, evidence: 'none', paid: false,
+        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
+    },
+    actuals: [{ id: 'power', pending: true, sorted: false, unsorted: true, mismatch: false, actual: 90 }],
+    copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
+    paid: 0, paidTrust: 'calculated', surplus: 910, billsEnd: null,
+  });
+
+}
+
+function mismatchPendingDoesNotClear() {
+  // (c) The same sorted note, and the ledger has flagged the pending row as gone (the pre-authorisation fell off).
+  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81014, notes: 'bill paid: Invented power',
+    raw: { atlasPendingAbsentAt: FETCHED } })])), {
+    bills: {
+      power: { status: 'still due', remaining: 90, actual: null, evidence: 'none', paid: false,
+        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
+    },
+    actuals: [{ id: 'power', pending: true, sorted: false, unsorted: false, mismatch: true, actual: 90 }],
+    copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
+    paid: 0, paidTrust: 'calculated', surplus: 910, billsEnd: null,
+  });
+
+}
+
+function postedReplacesPendingOnce() {
+  // (d) The posted row replaces the pending row. Bills paid, Surplus and the Bills close match the posted payment alone.
+  const posted = picture(world([POWER], [debit({ id: 81020, notes: 'bill paid: Invented power' })]));
+  const replaced = picture(world([POWER], [
+    debit({ pending: true, id: 81021, notes: 'bill paid: Invented power' }),
+    debit({ id: 81022, notes: 'bill paid: Invented power', raw: { pending_transaction_id: '81021' } }),
+  ]));
+  assert.deepEqual(posted, {
+    bills: {
+      power: { status: 'PAID', remaining: 0, actual: 90, evidence: 'posted-verified', paid: true,
+        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: true },
+    },
+    actuals: [{ id: 'power', pending: false, sorted: false, unsorted: false, mismatch: false, actual: 90 }],
+    copies: [{ pending: false, copy: false, bill: true, amount: 90 }],
+    paid: 90, paidTrust: 'calculated', surplus: 910, billsEnd: 1600,
+  });
+  assert.deepEqual(replaced.bills, posted.bills);
+  assert.deepEqual(replaced.actuals, posted.actuals);
+  assert.deepEqual([replaced.paid, replaced.paidTrust, replaced.surplus, replaced.billsEnd],
+    [posted.paid, posted.paidTrust, posted.surplus, posted.billsEnd]);
+  assert.deepEqual(replaced.copies, [
+    { pending: true, copy: true, bill: false, amount: 90 },
+    { pending: false, copy: false, bill: true, amount: 90 },
+  ]);
+
+}
+
+function partialPendingLeavesRemainder() {
+  // (e) A sorted pending debit of 40 against the 90 plan leaves 50 outstanding and does not count the plan as paid.
+  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81030, amount: 40, notes: 'bill paid: Invented power' })])), {
+    bills: {
+      power: { status: 'still due', remaining: 50, actual: 40, evidence: 'pending', paid: false,
+        pending: false, tie: false, sorted: false, partial: true, trust: 'calculated', verified: false },
+    },
+    actuals: [{ id: 'power', pending: true, sorted: true, unsorted: false, mismatch: false, actual: 40 }],
+    copies: [{ pending: true, copy: false, bill: true, amount: 40 }],
+    paid: 0, paidTrust: 'calculated', surplus: 910, billsEnd: 1550,
+  });
+
+}
+
+function ambiguousPendingClearsNeither() {
+  // (f) One debit names both bills. It clears neither, and it is not spent a second time beside them.
+  // Two unpaid bills: 1400 - 400 - 90 - 40 = 870.
+  assert.deepEqual(picture(world([POWER, NET], [debit({ pending: true, id: 81040,
+    notes: 'bill paid: Invented power\nbill paid: Invented net' })])), {
+    bills: {
+      net: { status: 'still due', remaining: 40, actual: null, evidence: 'none', paid: false,
+        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
+      power: { status: 'still due', remaining: 90, actual: null, evidence: 'none', paid: false,
+        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
+    },
+    actuals: [],
+    copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
+    paid: 0, paidTrust: 'calculated', surplus: 870, billsEnd: null,
+  });
+}
+
+function proveBillsPendingPaid() {
+  sortedPendingCountsAsPaid();
+  unsortedPendingDoesNotClear();
+  mismatchPendingDoesNotClear();
+  postedReplacesPendingOnce();
+  partialPendingLeavesRemainder();
+  ambiguousPendingClearsNeither();
+}
+
+module.exports = {
+  proveBillsPendingPaid,
+  sortedPendingCountsAsPaid,
+  unsortedPendingDoesNotClear,
+  mismatchPendingDoesNotClear,
+  postedReplacesPendingOnce,
+  partialPendingLeavesRemainder,
+  ambiguousPendingClearsNeither,
+};
+
+if (require.main === module) {
+  proveBillsPendingPaid();
+  console.log('PASS bills-pending-paid');
+}

@@ -289,8 +289,10 @@ console.log('5. A pending row that drops off restores the deduction');
     'above range: the pending row never linked, and once gone the bill is still due at its plan', show([day1, day2]));
   const tiedPending = run([pay(48.20, { notes: NOTE, pending: true, id: 880102 })]);
   const gone = run([]);
-  ok(tiedPending.evidence === 'pending-tied' && tiedPending.other === 0 && gone.status !== 'PAID' && gone.surplus === S0 && gone.other === 0,
-    'inside the range: a pending tied row reads pending; once it drops off the deduction is back at plan', show([tiedPending, gone]));
+  ok(tiedPending.evidence === 'sorted-pending' && tiedPending.status === 'PAID' && tiedPending.check === true
+    && tiedPending.remaining === 0 && tiedPending.other === 0 && tiedPending.surplus === S0
+    && gone.status !== 'PAID' && gone.surplus === S0 && gone.other === 0,
+    'inside the range: a sorted pending payment of the plan counts as paid once; once it drops off the deduction is back at plan', show([tiedPending, gone]));
 }
 
 console.log('6. The served page (the real Stack renderers)');

@@ -80,7 +80,7 @@ console.log('1. Pending on the due date, then posted two days later with no prov
 {
   const s = serve([debit('2026-10-15', { pending: true }), debit('2026-10-17')]);
   ok(s.balance === 900, 'the payment is deducted once: balance after deductions 900, never 800', String(s.balance));
-  ok(s.remaining === 100 && s.bill.status === 'pending', 'the bill stays reserved once and reads Payment pending, not Paid',
+  ok(s.remaining === 100 && s.bill.status === 'still due', 'the bill stays reserved once and is not Paid',
     JSON.stringify([s.remaining, s.bill.status]));
   const posted = s.rows.find(r => !r.pending);
   ok(posted && !spends(posted) && posted.cls.reason === 'near-due-bill-unconfirmed' && posted.cls.billCandidate
@@ -102,7 +102,7 @@ console.log('3. Unchanged cases');
   const none = serve([]);
   ok(none.balance === 900 && none.remaining === 100 && none.bill.status === 'still due', 'no payment: still due, reserved, balance 900');
   const pending = serve([debit('2026-10-15', { pending: true })]);
-  ok(pending.balance === 900 && pending.remaining === 100 && pending.bill.status === 'pending', 'pending only: Payment pending, reserved, 900');
+  ok(pending.balance === 900 && pending.remaining === 100 && pending.bill.status === 'still due', 'pending only, payee only: still due, reserved, 900');
   const late = serve([debit('2026-10-17')]);
   ok(late.balance === 900 && late.remaining === 100 && late.rows[0].cls.reason === 'near-due-bill-unconfirmed',
     'a posted payment two days late on its own: held To confirm, reserved, 900');
@@ -157,7 +157,7 @@ console.log('5. Pending on the due date, then a posted debit at a different amou
     const s = serve([debit('2026-10-15', { pending: true }), debit('2026-10-16', { amount })]);
     const posted = s.rows.find(r => !r.pending && r.amount === amount);
     ok(s.balance === balance, `posted ${label}: balance after deductions ${balance}, never 900`, String(s.balance));
-    ok(s.remaining === 100 && s.bill.status === 'pending', `posted ${label}: the bill stays reserved once and reads Payment pending`,
+    ok(s.remaining === 100 && s.bill.status === 'still due', `posted ${label}: the bill stays reserved once and is not Paid`,
       JSON.stringify([s.remaining, s.bill.status]));
     ok(posted && spends(posted), `posted ${label}: the posted debit is household spending, not held on the bill`, JSON.stringify(posted && posted.cls));
   }
