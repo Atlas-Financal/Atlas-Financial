@@ -6635,10 +6635,11 @@ function planConfiguredCategoryNames(plan, groupOwnedRowIds) {
 // dropped-row test does, so no name list is kept here. A name an incumbent rule already owns (a budget row, income,
 // a transfer, a bill, a card payment) is not discovered.
 function reachesOtherSpending(label, plan, asOf) {
-  // A name-keyed identity can depend on the account the purchase sits on (an interest charge is a card's), so the
-  // question is asked on a household cash account and on a revolving card: listed only when it reaches Other on both.
-  return [{ role: 'household-cash', id: 'chequing-b' }, { role: 'revolving-credit', id: 'travelvisa' }]
-    .every(where => reachesOtherSpendingOn(label, plan, asOf, where));
+  // Asked on a household cash account only. A category is a name and an id, not an account: whether a purchase in it
+  // is an exclusion (a card's interest, a card payment) is decided later, per purchase, by the account and evidence it
+  // carries, and such a purchase never reaches Other or a dedicated row. Asking about a hypothetical card here would
+  // hide an eligible cash category whose name merely resembles one.
+  return reachesOtherSpendingOn(label, plan, asOf, { role: 'household-cash', id: 'chequing-b' });
 }
 function reachesOtherSpendingOn(label, plan, asOf, where) {
   const asCharge = { payee: '', original_name: '', originalName: '', displayedPayee: '', originalMerchant: '',

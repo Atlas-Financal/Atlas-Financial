@@ -174,8 +174,8 @@ async function proveNewCategoriesById() {
   assert.equal(bothMapped.byId('kayaking').hold + bothMapped.byId('outdoors').hold, round2(payday(30) + payday(40)),
     'the two rows hold 70 between them, once');
   const ownedOnly = current({ purchases: [[CLIMB, 4]], rows: groupRows, budgets: { [KAYAK]: 30, [CLIMB]: 40, 310: 25, [OLD_ARCHIVED_CHILD]: 15 },
-    extraCategories: [{ id: 310, name: 'Interest charge', group_id: GROUP }, { id: OLD_ARCHIVED_CHILD, name: 'Invented old paddle', group_id: GROUP, archived: true }] });
-  assert.equal(ownedOnly.byId('outdoors').planned, payday(70), 'an unlisted identity (25) and an archived child (15) add nothing to the group\'s 30 + 40');
+    extraCategories: [{ id: 310, name: 'Invented excluded', group_id: GROUP, exclude_from_budget: true }, { id: OLD_ARCHIVED_CHILD, name: 'Invented old paddle', group_id: GROUP, archived: true }] });
+  assert.equal(ownedOnly.byId('outdoors').planned, payday(70), 'a child the ledger excludes from budgets (25) and an archived child (15) add nothing to the group\'s 30 + 40');
 
   // 12. Ownership is by id, not by name. A mapped id renamed to a name an incumbent row answers to keeps its row (and
   // the incumbent keeps its own); a new id with such a name is read by its id, never counted on the incumbent row.
@@ -219,18 +219,19 @@ async function proveNewCategoriesById() {
   // either way: the Budget hold and Surplus are the same unmapped and mapped, so Credit still offsets the charge the
   // dedicated row holds. Surplus: pay 2,314.42 − kiln 65.76 − bell 13.14 − card minimum 34.37 − second minimum 11.03 −
   // line minimum 80.90 − hold 493.73 (the 481.39 base plus the 12.34) = 1,615.49.
-  const onCard = async rows => {
+  const onCard = async (rows, name = 'Invented sailing') => {
     const ev = { start: 3, rows: [{ id: 775002, key: 'second', cents: 1234, payee: 'Invented merchant', label: 'Uncategorized', when: 3, sync: 3,
       raw: { category_id: 9901 } }], entries: [{ id: 775002, key: 'second', cents: 1234, day: 3 }],
-      configure: w => { w.categories.push({ id: 9901, name: 'Invented sailing', group_id: null }); if (rows) w.categoryRows = rows; } };
+      configure: w => { w.categories.push({ id: 9901, name, group_id: null }); if (rows) w.categoryRows = rows; } };
     const observed = await observation(73, 3, [ev], undefined, household(73, 3, [ev]));
     assert.ok(observed.qualified, 'the invented reading qualifies');
     const d = observed.data;
     const view = Forecast.recommend(d.plan, d.meta.asOf, Forecast.budgetRecommendInputs(d, { periods: [], settlementEvidence: null }))
       .payPeriodViews.find(p => p.role === 'active');
     const line = view.stackSummary.credit.lines.find(l => l.id === 'cashback');
+    const row = view.householdBudget.find(r => r.id === (rows ? 'sailing' : 'other-spending'));
     return { hold: Math.round(view.budgetHold * 100), surplus: Math.round(view.stackSummary.surplus.amount * 100),
-      offset: (line.deduction || line.amount).countedOffset, spent: view.householdBudget.find(r => r.id === (rows ? 'sailing' : 'other-spending')).spent };
+      offset: (line.deduction || line.amount).countedOffset, spent: row ? row.spent : 0 };
   };
   const cardUnmapped = await onCard(null);
   const cardMapped = await onCard([{ rowId: 'sailing', categoryIds: [9901] }]);
@@ -239,16 +240,36 @@ async function proveNewCategoriesById() {
   assert.equal(cardMapped.spent, 12.34, 'mapped: the 12.34 is on its own row');
   assert.equal(cardMapped.hold, 49373, 'mapped: the Budget hold is the same');
   assert.equal(cardMapped.surplus, 161549, 'mapped: Surplus is the same (old behaviour: 1,614.18, the charge deducted again through Credit)');
+  // Controls: the account and evidence decide. A card purchase under a label that resembles a card's interest stays out of Budget
+  // mapped or not (hold unchanged at 481.39, no row), and one under a merely bill-like label keeps its mapped row.
+  const interestUnmapped = await onCard(null, 'Interest charge');
+  const interestMapped = await onCard([{ rowId: 'sailing', categoryIds: [9901] }], 'Interest charge');
+  assert.equal(interestUnmapped.hold, 48139, 'card interest label, unmapped: the Budget hold is the base 481.39');
+  assert.equal(interestMapped.hold, 48139, 'mapped: unchanged');
+  assert.equal(interestMapped.surplus, interestUnmapped.surplus, 'and so is Surplus');
+  assert.equal(interestMapped.spent, 0, 'the mapped row holds none of it');
+  const billLabel = await onCard([{ rowId: 'sailing', categoryIds: [9901] }], 'Insurance');
+  assert.equal(billLabel.spent, 12.34, 'a card purchase under a bill-like label keeps its mapped row');
+  assert.equal(billLabel.hold, 49373, 'with the hold counted once');
   assert.equal(cardMapped.offset, cardUnmapped.offset, 'the charge Credit already counts is the same mapped or not');
+  // 16. The exclusion is the purchase's, by its own account and evidence, never the category's name. An eligible cash
+  // category renamed to a label that resembles a card's interest keeps its row and class (the 12 is an ordinary cash
+  // purchase).
+  const interestNamed = current({ purchases: [[KAYAK, 12]], kayakName: 'Interest charge',
+    rows: [{ rowId: 'kayaking', label: 'Invented kayaking', class: 'discretionary', categoryIds: [KAYAK] }] });
+  assert.equal(interestNamed.byId('kayaking').spent, 12, 'the cash purchase keeps its mapped row after the rename (old behaviour: generic Other, row and class lost)');
+  assert.equal(interestNamed.byId('kayaking').categoryClass, 'discretionary', 'and its class');
+  assert.equal(interestNamed.other.spent, 0, 'nothing in Other');
+
   // 15. Exclusions are Forecast's, settled by what its classifier does with the purchase, not by a name list. A new id
   // that only shares the label of an exclusion identity but classifies as an ordinary unclassified purchase is
-  // discovered (named under Other, mappable by its id); real exclusions stay out (a transfer, a card's interest, an owner's name).
+  // discovered (named under Other, mappable by its id); real exclusions stay out (a transfer, a card payment).
   const labelled = current({ purchases: [[320, 8], [321, 3], [322, 2], [323, 1]], extraCategories: [
     { id: 320, name: 'Uncategorized', group_id: null }, { id: 321, name: 'Transfer', group_id: null },
-    { id: 322, name: 'Insurance', group_id: null }, { id: 323, name: 'Dale', group_id: null }] });
+    { id: 322, name: 'Insurance', group_id: null }, { id: 323, name: 'Credit card payment', group_id: null }] });
   assert.equal(detail(labelled, 'Uncategorized').spent, 8, 'a new id sharing an unclassified label is named under Other with its 8 (old behaviour: dropped)');
   assert.equal(detail(labelled, 'Insurance').spent, 2, 'a label that merely resembles a bill, with no bill evidence, is an ordinary purchase that reaches Other: named, with its 2');
-  for (const real of ['Transfer', 'Dale']) assert.ok(!detailLabels(labelled).includes(real), real + ' is a real exclusion: never a new category');
+  for (const real of ['Transfer', 'Credit card payment']) assert.ok(!detailLabels(labelled).includes(real), real + ' is a real exclusion: never a new category');
   const mappedLabel = current({ purchases: [[320, 8]], extraCategories: [{ id: 320, name: 'Uncategorized', group_id: null }],
     rows: [{ rowId: 'misc-box', label: 'Misc box', categoryIds: [320] }] });
   assert.equal(mappedLabel.byId('misc-box').spent, 8, 'and the owner can map it by its id: the 8 moves out of Other');
