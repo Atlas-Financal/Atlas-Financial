@@ -6631,10 +6631,10 @@ function reachesOtherSpending(label, plan, asOf) {
     isIncome: false, excludeFromTotals: false, excludeFromBudget: false, accountRole: 'household-cash' }, plan, {});
   if (!cls) return false;
   if (cls.kind === 'unclassified' || cls.needsConfirmation === true) return cls.kind !== 'held-outflow';
-  if (cls.kind !== 'spend' || cls.householdSpending !== true) return false;
-  const rowId = cls.atlasRow || cls.categoryId;
-  return !(rowId && (Forecast.CALENDAR_PERIOD_BUDGET_IDS.includes(rowId) || rowId === Forecast.SHOPPING_ROW_ID
-    || rowId === 'uncategorised'));
+  // A household spend no Budget row prints (a named category with no calendar row, or one the plan does not name) is
+  // filed in Other spending; a spend an incumbent row prints is that row's.
+  return cls.kind === 'spend' && cls.householdSpending === true
+    && !Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls);
 }
 
 // { block, refs }: the packet's categoryDiscovery block (null when the read carries no catalog) and, for each
