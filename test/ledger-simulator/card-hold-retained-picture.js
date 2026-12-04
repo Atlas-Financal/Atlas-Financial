@@ -98,15 +98,13 @@ async function checkRefreshAndReplay(multi = false) {
       const credit = period => period.stackSummary.credit;
       const coldData = await fetch(makeTwin('2026-09-19'));
       assert.equal(coldData.liveOverlay.scopedCardRefresh, true, 'missing prior line does not prevent independent release');
-      // A first scoped refresh after startup has no prior memory slot: publishing it must initialise memory, not throw
-      // (the worker swallows that throw, which would silently drop the retained evidence and display).
-      {
-        const fresh = Memory.create();
-        const coldInput = makeTwin('2026-09-19');
-        fresh.publish('latest-source', { schema: Memory.SCHEMA, payload: { ...coldInput.payload, fetchedAt: coldData.liveOverlay.fetchedAt } }, { context: 'cold-scoped',
-          householdAccountId: 'invented-household', lastBudgetAccountId: 'invented-household', credentialSource: 'env',
-          data: coldData, checkedAt: coldData.liveOverlay.fetchedAt }, undefined, Forecast.cardActivityForDisplay(coldData));
-      }
+      const coldAt = now, calls = mock.calls.length;
+      const coldReplay = await Refresh.serve(baseline.data, env, { preferObservation: true });
+      assert.equal(mock.calls.length, calls, 'first accepted scoped observation can replay without checking the provider again');
+      assert.equal(coldReplay.liveOverlay.fetchedAt, coldAt, 'cold replay keeps the genuine observation date');
+      assert.equal(coldReplay.liveOverlay.scopedCardRefresh, true);
+      assert.equal(billsRow(coldReplay).value, 610, 'cold replay keeps the new Bills balance');
+      assert.equal(coldReplay.liveOverlay.lastKnownCardActivity, undefined, 'cold replay has no old card figures');
       const cold = credit(report(coldData));
       const relevant = lines => lines.filter(line => ['travelvisa', 'mbna'].includes(line.id));
       assert.equal(relevant(cold.lines).length, 2);

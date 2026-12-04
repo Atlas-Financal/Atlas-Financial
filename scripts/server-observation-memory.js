@@ -520,8 +520,10 @@ function create() {
         retained.savingsDisplay = lastKnownSavingsDisplay(prior, savingsDisplay, retained.checkedAt);
       }
       const scoped = retained?.data.liveOverlay.scopedCardRefresh === true && !planWithheld(retained.data);
-      let cardActivity = (kept || scoped) && (!retained || retained.householdAccountId === slot?.cardActivity?.householdAccountId)
-        ? slot?.cardActivity ?? null : null;
+      const priorCardActivity = slot?.cardActivity;
+      let cardActivity = priorCardActivity && (kept || scoped)
+        && (!retained || retained.householdAccountId === priorCardActivity.householdAccountId)
+        ? priorCardActivity : null;
       if (scoped && !cardActivity && kept?.householdAccountId === retained.householdAccountId
         && kept.credentialSource === 'env' && kept.lastBudgetAccountId === kept.householdAccountId) {
         // A restored clear picture can supply its own prior card lines after
