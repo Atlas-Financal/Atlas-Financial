@@ -169,7 +169,7 @@ function trip() {
   const x = fixture();
   x.plan.commitments.find(c => c.id === 'near').amount = 500;
   x.plan.commitments.find(c => c.id === 'far').amount = 700;
-  x.map.savingsLinks.links = [link('category')];
+  x.map.savingsLinks.links = [link('tag')];
   x.payload.transactions = [];
   return x;
 }
@@ -215,19 +215,23 @@ function trip() {
   assert.deepEqual([item(ledgerOf(x), NEAR).net, item(ledgerOf(x), NEAR).unpaid].map(cents), [null, null]);
 }
 {
-  // Pre-item purchase: the item's anchor is confirmed later; the history
-  // covers the purchase. No creation-date cutoff, no invented payment date.
+  // A tagged purchase dated before anchorConfirmedAt is not item evidence.
+  // The old ledger charged this 100. That figure existed only because a
+  // category link had no item-life cutoff.
   const x = trip();
   x.plan.savingsEarmarks.history[0].confirmedAt = '2026-10-04';
   x.payload.transactions = [raw({ id: 'early', amount: '100.00', date: '2026-10-02' })];
+  assert.equal(observe(x).savingsLinks.evidence[0].reason, 'before-item-life');
   const near = item(ledgerOf(x), NEAR);
-  assert.deepEqual([near.paid, near.unpaid].map(cents), [10000, 40000]);
+  assert.equal(cents(near.paid), null);
   assert(!JSON.stringify(near).includes('paidOn'));
   // Incomplete history makes it Unknown: the link reaches before the window.
   x.map.savingsLinks.links[0].effectiveFrom = '2026-09-01';
   const gap = ledgerOf(x);
   assert.equal(gap.items[0].paid.cents, null);
   assert(gap.items[0].reasons.includes('history-incomplete'));
+  // On or after the life start, covered history still counts a purchase from before the current period.
+  x.plan.savingsEarmarks.history[0].confirmedAt = '2026-09-01';
   x.payload.transactionWindow.startDate = '2026-09-01';
   x.payload.transactions.push(raw({ id: 'sept', amount: '25.00', date: '2026-09-15' }));
   assert.equal(cents(item(ledgerOf(x), NEAR).paid), 12500, 'covered history counts purchases before the current period');
@@ -251,17 +255,20 @@ function trip() {
   x.payload.transactions = [raw({ id: 'c1', amount: '80.00', tag_ids: [] })];
   const both = ledgerOf(x);
   assert.deepEqual(both.items.map(row => cents(row.paid)), [null, null]);
+  assert.equal(both.unresolved.evidence[0].reason, 'category-only-link', 'a category match does not pick a pot');
   assert.equal(both.unresolved.evidence.length, 1, 'the purchase stays visible for review');
   x.map.savingsLinks.links.push(link('tag'));
   x.payload.transactions = [raw({ id: 'c1', amount: '80.00' })];
   const tagged = ledgerOf(x);
   assert.deepEqual([cents(item(tagged, NEAR).paid), cents(item(tagged, FAR).paid)], [8000, 0], 'exactly one allocation of 80');
-  // Ambiguous link: the category points to A and the tag points to B.
+  // The category points at near and the tag points at far. The tag wins.
+  // The old ledger left both Unknown; that conflict existed only because a category could compete with a tag.
   x.map.savingsLinks.links = [link('category'), link('tag', 'far', '2026-10-28')];
   x.payload.transactions = [raw({ id: 'c1', amount: '60.00' })];
   const ambiguous = ledgerOf(x);
-  assert.deepEqual(ambiguous.items.map(row => cents(row.paid)), [null, null], 'no guessed allocation, no duplicate total');
-  assert.equal(ambiguous.unresolved.evidence[0].reason, 'conflicting-links');
+  assert.deepEqual([cents(item(ambiguous, NEAR).paid), cents(item(ambiguous, FAR).paid)], [0, 6000],
+    'the tag wins; the other item\'s category is ignored');
+  assert.equal(ambiguous.unresolved.evidence.length, 0);
   // Category and tag agreeing count once.
   x.map.savingsLinks.links = [link('category'), link('tag')];
   assert.equal(cents(item(ledgerOf(x), NEAR).paid), 6000, 'category plus tag counted once');
@@ -269,8 +276,8 @@ function trip() {
 {
   // Prepaid from chequing: pool 1,000; needs 500 then 700; 100 prepaid.
   const x = trip();
-  x.map.savingsLinks.links = [link('category'), link('tag', 'far', '2026-10-28')];
-  x.payload.transactions = [raw({ id: 'c1', amount: '100.00', tag_ids: [], account_id: 'invented-account-a' })];
+  x.map.savingsLinks.links = [link('tag'), { ...link('tag', 'far', '2026-10-28'), tagId: 'invented-far-tag' }];
+  x.payload.transactions = [raw({ id: 'c1', amount: '100.00', account_id: 'invented-account-a' })];
   const before = JSON.stringify(x.plan);
   const ledger = ledgerOf(x, { pool: { cashCents: 100000, liabilities: [] } });
   assert.equal(observe(x).transactions.find(t => t.id === 'tx-1').atlasAccountId, 'chequing-a');
@@ -287,9 +294,9 @@ function trip() {
 {
   // Confirmed, then late spending; the unpaid sibling stays visible.
   const x = trip();
-  x.map.savingsLinks.links = [link('category'), link('tag', 'far', '2026-10-28')];
+  x.map.savingsLinks.links = [link('tag'), { ...link('tag', 'far', '2026-10-28'), tagId: 'invented-far-tag' }];
   x.plan.commitments.find(c => c.id === 'near').settledOn = '2026-10-03';
-  x.payload.transactions = [raw({ id: 'late', amount: '90.00', date: '2026-10-04', tag_ids: [] })];
+  x.payload.transactions = [raw({ id: 'late', amount: '90.00', date: '2026-10-04' })];
   const ledger = ledgerOf(x);
   const near = item(ledger, NEAR), far = item(ledger, FAR);
   assert(near, 'a settled item keeps its late spend (retained identity, not only future events)');
@@ -298,7 +305,7 @@ function trip() {
   assert(far && !far.closed && cents(far.unpaid) === 70000, 'a group-level confirmation never hides an unpaid sibling (trap)');
   // Owner partial overlapping linked transactions, through the plan ledger.
   delete x.plan.commitments.find(c => c.id === 'near').settledOn;
-  x.payload.transactions = [raw({ id: 'c1', amount: '50.00', tag_ids: [] }), raw({ id: 'r1', amount: '-20.00', tag_ids: [] })];
+  x.payload.transactions = [raw({ id: 'c1', amount: '50.00' }), raw({ id: 'r1', amount: '-20.00' })];
   const confirmation = { occurrenceKey: NEAR, status: 'partial', cents: 5000, confirmedOn: '2026-10-04' };
   assert.equal(cents(item(ledgerOf(x, { confirmations: [{ ...confirmation, overlapRefs: ['tx-1'] }] }), NEAR).paid), 3000);
   assert.equal(cents(item(ledgerOf(x, { confirmations: [confirmation] }), NEAR).paid), null);
@@ -463,8 +470,8 @@ for (const [mutate, items, unknown, label] of [
     [['near@2026-10-21', 47.66, 47.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 47.34]], [],
     'bare tag ID: 12.34 once'],
   [x => { x.plan.savingsEarmarks.history[0].confirmedAt = '2026-10-04'; },
-    [['near@2026-10-21', 47.66, 47.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 47.34]], [],
-    'pre-anchor purchase still counts'],
+    [['home-cost@2026-10-25', 24, null], ['far@2026-10-28', 170, null]], [['near@2026-10-21', null]],
+    'a purchase dated before the item life does not count'],
   [x => { x.map.savingsLinks.links.push(link('tag', 'missing')); },
     [['home-cost@2026-10-25', 24, null], ['far@2026-10-28', 170, null]], [['near@2026-10-21', null]],
     'an unresolved hit makes near Unknown and withholds allocation'],

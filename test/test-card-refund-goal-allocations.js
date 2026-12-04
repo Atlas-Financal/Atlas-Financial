@@ -21,7 +21,8 @@ function build(refund) {
     { id: 'christmas', label: 'Invented Christmas', date: '2026-12-20', amount: 500, confidence: 'confirmed', sinkingFund: true },
   ];
   w.savingsPool = {};
-  w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+  w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+  w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
     effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
   w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
   w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,
@@ -30,13 +31,13 @@ function build(refund) {
     opening: { asOf: '2026-10-09', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } }; };
   w.transactions = [
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    H.lm({ date: '2026-10-10', amount: 150, category: 'Trip', account: 'savings', payee: 'Invented airline' }),
-    H.lm({ date: '2026-10-11', amount: 80, category: 'Trip', account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
+    H.lm({ date: '2026-10-10', amount: 150, category: 'Trip', tagIds: [201], account: 'savings', payee: 'Invented airline' }),
+    H.lm({ date: '2026-10-11', amount: 80, category: 'Trip', tagIds: [201], account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
     H.lm({ date: '2026-10-13', amount: payment, account: 'savings', payee: 'Invented card payment', category: 'Transfer',
       raw: { category_name: 'Credit Card Payment' } }),
     H.lm({ date: '2026-10-13', amount: -payment, account: 'travelvisa', providerAccountId: 9004, payee: 'PAYMENT - THANK YOU',
       raw: { category_name: 'Credit Card Payment' } })];
-  if (refund) w.transactions.push(H.lm({ date: '2026-10-12', amount: -20, category: 'Trip',
+  if (refund) w.transactions.push(H.lm({ date: '2026-10-12', amount: -20, category: 'Trip', tagIds: [201],
     account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }));
   const { data } = H.dataOf(H.productionOpening(w));
   const advice = F.recommend(data.plan, data.meta.asOf, { ...data.liveOverlay, debts: data.debts });

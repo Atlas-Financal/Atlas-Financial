@@ -11,7 +11,7 @@
  * no bills, as-of Oct 14. Hand arithmetic for the printed face:
  *   control:        bills 0, household 400, BAD 1,400 - 400 = 1,000
  *   400 mortgage:   To confirm 400, BAD 1,000 - 400 = 600
- *   + linked 200:   Savings items 200, BAD 600 - 200 = 400
+ *   + tagged 200:   the tag is on the pot, not a face term; BAD stays 600
  * The shares below are computed here from the printed text, not from the
  * page's own --w, and must agree to the hundredth of a percent.
  *
@@ -34,9 +34,10 @@ function world({ held = false, item = false } = {}) {
   if (item) {
     w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }];
     w.savingsPool = { value: 1000 };
-    w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+    w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+    w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
       effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
+    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, tagIds: [201], account: 'chequing-a', payee: 'Invented outfitter' }));
   }
   return w;
 }
@@ -80,8 +81,9 @@ function hasBrowser() {
     ['control: no extra term', world(), ['s-bills', 's-house', 's-bad'], { 's-bills': 0, 's-house': 400, 's-bad': 1000 }],
     ['To confirm on the face', world({ held: true }), ['s-bills', 's-house', 's-held', 's-bad'],
       { 's-bills': 0, 's-house': 400, 's-held': 400, 's-bad': 600 }],
-    ['To confirm and Savings items on the face', world({ held: true, item: true }), ['s-bills', 's-house', 's-held', 's-item', 's-bad'],
-      { 's-bills': 0, 's-house': 400, 's-held': 400, 's-item': 200, 's-bad': 400 }],
+    ['To confirm on the face; a tagged purchase is not a second deduction', world({ held: true, item: true }),
+      ['s-bills', 's-house', 's-held', 's-bad'],
+      { 's-bills': 0, 's-house': 400, 's-held': 400, 's-bad': 600 }],
   ];
   for (const [label, w, order, hand] of cases) {
     console.log(`\n=== ${label} ===`);

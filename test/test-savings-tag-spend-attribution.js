@@ -178,8 +178,8 @@ function taggedCardWorld(rows) {
   [0, 100, 100, undefined], 'the expired tag supplies no Budget membership');
   assert.deepEqual([cost(independent).taggedSpend.amount, cost(independent).confirmedLinkedPaid.amount,
     independent.classOf(100).kind, independent.period.plannedPeriodCloseTerms.savingsItemSpending],
-  [0, 100, 'savings-item', 100], 'an independently qualified category still owns the spending');
-  assert.equal(independent.period.plannedPeriodClose, closed.period.plannedPeriodClose, 'either ownership deducts the charge once');
+  [0, 100, 'unclassified', undefined], 'a category beside an expired tag does not own the spending');
+  assert.equal(independent.period.plannedPeriodClose, closed.period.plannedPeriodClose, 'a category does not deduct the charge the expired tag also misses');
 }
 
 {

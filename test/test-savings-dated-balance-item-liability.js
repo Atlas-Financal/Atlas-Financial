@@ -18,7 +18,7 @@ const H = require('./acceptance/harness');
 const F = require('../public/forecast');
 const { refundWorld } = require('./ledger-simulator/savings-refund-posting');
 
-const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+const TRIP_LINK = { tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
 
 // A 600 trip (Nov 20, linked to the Trip category) and a 600 gift (Dec 10).
@@ -32,9 +32,14 @@ function world(savings, balanceDate, purchases, { card = false, aggregate = true
     { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
   ];
   w.savingsPool = {};
+  w.tags = [{ id: 201, name: 'invented-trip-tag' }];
   w.links = [TRIP_LINK];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    ...purchases.map(p => H.lm({ category: 'Trip', payee: 'Invented airline', ...p }))];
+    ...purchases.map(p => {
+      const category = p.category || 'Trip';
+      const tagIds = Object.hasOwn(p, 'tagIds') ? p.tagIds : (category === 'Trip' ? [201] : undefined);
+      return H.lm({ payee: 'Invented airline', ...p, category, ...(tagIds ? { tagIds } : {}) });
+    })];
   if (card) {
     w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
     w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,

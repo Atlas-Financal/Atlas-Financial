@@ -43,8 +43,9 @@ const PAYMENT = { categoryLabel: 'Credit card payment' };
 // c: { purchase, pending, cash, carried, pay: [amount, [[ref, cents$]], other, purpose],
 //      reverse, refund, unrecorded, noOpening, noPolicy, link }
 // A4b: link: true attributes the card purchase (and its refund) to goal a
-// through the provider-observe link publication shape; link: 'shape'
-// applies the same window, anchor and goal reference without any link.
+// by the item's tag (the only pot tie). link: 'shape' applies the same
+// window, anchor and goal reference without any link. A category id is
+// not a pot tie, so this fixture does not use one.
 function build(c = {}) {
   const x = input();
   x.plan.budget.categories = [{ id: 'groceries', label: 'Groceries', class: 'essential',
@@ -64,7 +65,7 @@ function build(c = {}) {
     x.plan.savingsEarmarks.history = [{ revision: 1, confirmedAt: '2026-10-01', source: 'Invented anchor confirmation',
       pools: [{ poolId: 'club-pool', allocations: [] }, { poolId: 'home-pool', allocations: [] }] }];
     if (c.link === true) P.savingsLinks = { source: 'provider-observe:lunchmoney', mode: 'foundation', asOf: x.asOf,
-      version: 1, anchorRevision: 1, links: [{ ref: 'link-1', type: 'category', goalRef: { kind: 'commitment', id: 'a' },
+      version: 1, anchorRevision: 1, links: [{ ref: 'link-1', type: 'tag', tagId: 201, goalRef: { kind: 'commitment', id: 'a' },
         occurrenceDate: '2026-12-18', effectiveFrom: '2026-10-02', effectiveThrough: '2026-12-31' }],
       evidence: [{ transactionRef: 'tx-1', date: '2026-10-05', linkRefs: ['link-1'], direction: 'charge',
         state: c.pending ? 'pending' : 'posted', reason: null, occurrenceKey: 'a@2026-12-18' },
@@ -72,6 +73,7 @@ function build(c = {}) {
         state: 'posted', reason: null, occurrenceKey: 'a@2026-12-18' }] : [])] };
   }
   if (c.purchase) T.push(cardRow(c.link ? 'tx-1' : 'CARD-1', '2026-10-05', c.purchase, 'cov-1', { pending: !!c.pending,
+    ...(c.link === true ? { tagIds: [201] } : {}),
     ...(c.groupRefund ? { displayedPayee: 'Example grocer' } : {}) }));
   if (c.cash) { T.push(billsRow('CASH-1', '2026-10-05', c.cash, 'cash-1')); stock -= c.cash; }
   if (c.pay) {
@@ -91,7 +93,8 @@ function build(c = {}) {
   }
   if (c.refund) {
     T.push(cardRow(c.link ? 'tx-2' : 'REF-1', '2026-10-06', -c.refund, 'ref-1',
-      c.groupRefund ? { isGroup: true, displayedPayee: 'Example grocer' } : undefined));
+      { ...(c.link === true ? { tagIds: [201] } : {}),
+        ...(c.groupRefund ? { isGroup: true, displayedPayee: 'Example grocer' } : {}) }));
     x.plan.cardPurchaseCoverage.refunds.push({ confirmed: true, purchaseRef: 'cov-1', refundRef: 'ref-1' });
   }
   if (c.unrecorded) {
@@ -436,18 +439,27 @@ test('a represented bill naming a transaction absent from the packet is untraced
 });
 
 // ----------------------------------------------------------------- A4b
-// The same card purchase, now attributed to goal a (1500, 2026-12-18). It
-// leaves the household hold, but the card ledger still owns it: the
-// obligation is withheld once through the seed, the close (its item term)
-// and every later sweep, exactly as the unlinked purchase. Savings is never
-// a second owner (no E): its stock is unchanged, and goal a's remaining
-// need falls by the item's net spend N, so the 2026-12-18 debit is 1500 - N.
+// The same card purchase, now attributed to goal a (1500, 2026-12-18) by
+// the item's tag. It leaves the household hold. A tagged purchase is paid
+// from the pot, so the snapshot close does not also deduct it (no item
+// term). With a savings policy the card obligation is still withheld once
+// in the next opening and every later sweep. Savings is never a second
+// owner (no E): its stock is unchanged, and goal a's remaining need falls
+// by the item's net spend N, so the 2026-12-18 debit is 1500 - N. While any
+// of that card charge is unpaid, the savings allocation is withheld.
 // With P the card obligation still owed from Bills and N the item's net:
-//   Budget chain = ledger(P) (unchanged hand ledger above);
+//   later openings and sweeps = ledger(P); the snapshot close stays 80;
 //   Savings closes 119, 1199 - P, 2199 - P, 2199 - P, 699 - P + N.
 // Guard (owner fact: Savings pays the card): while any of the item's card
 // charge is still owed, the dependent Savings allocation is withheld and the
 // known stock stays visible; the Budget chain is unchanged.
+function assertTaggedSnapshot(a, label) {
+  assert.equal(cents(view(a, STARTS[0]).plannedPeriodClose), 8000, label + ': snapshot close omits the tagged purchase');
+  const terms = view(a, STARTS[0]).plannedPeriodCloseTerms;
+  assert.equal(terms.savingsItemSpending, undefined, label + ': not an item-term deduction');
+  assert.equal(terms.earlierCardPurchaseReserve, undefined, label + ': not an earlier card reserve');
+  assert.equal(cents(terms.budgetHold), 0, label + ': left the household hold');
+}
 function assertItemSavingsHeld(a, label) {
   for (const c of closes(a)) { assert.equal(c.status, 'unavailable', label + ': Savings close withheld'); assert.equal(c.stock, null); }
   assert.match(a.savingsFunding.backing.reason || '', /unpaid card charge attributed to a Savings item/, label + ': named reason');
@@ -476,21 +488,23 @@ test('A4b: an unpaid item card purchase is withheld once by the card; Savings is
   const a = run({ purchase: 42.5, link: true });
   assert.equal(a.cardPurchaseCoverage.status, 'ready');
   assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 4250, 'the card ledger still holds the purchase');
-  assertBudget(a, 42.5, 'linked unpaid'); assertItemSavingsHeld(a, 'linked unpaid');
-  const terms = view(a, STARTS[0]).plannedPeriodCloseTerms;
-  assert.equal(cents(terms.savingsItemSpending), 4250, 'the close deducts it through its item term');
-  assert.equal(terms.earlierCardPurchaseReserve, undefined, 'and never again as an earlier card reserve');
-  assert.equal(cents(terms.budgetHold), 0, 'it left the household hold');
+  assertBudget(a, 42.5, 'linked unpaid', { activeClose: false });
+  assertTaggedSnapshot(a, 'linked unpaid');
+  assertItemSavingsHeld(a, 'linked unpaid');
 });
 
 test('A4b: paid from Bills, the same item purchase reaches the same position (settlement moves nothing twice)', () => {
   const a = run({ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]], link: true });
   assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 0);
-  assertBudget(a, 42.5, 'linked paid'); assertItemSavings(a, 42.5, 42.5, 'linked paid');
-  // Partial backfill: 32.50 still owed to the card; same position.
+  assertBudget(a, 42.5, 'linked paid', { activeClose: false });
+  assertTaggedSnapshot(a, 'linked paid');
+  assertItemSavings(a, 42.5, 42.5, 'linked paid');
+  // Partial backfill: 32.50 still owed to the card; same sweep position.
   const part = run({ purchase: 42.5, pay: [10, [['cov-1', 10]]], link: true });
   assert.equal(cents(part.cardPurchaseCoverage.reservedCash), 3250);
-  assertBudget(part, 42.5, 'linked partial'); assertItemSavingsHeld(part, 'linked partial');
+  assertBudget(part, 42.5, 'linked partial', { activeClose: false });
+  assertTaggedSnapshot(part, 'linked partial');
+  assertItemSavingsHeld(part, 'linked partial');
 });
 
 test('A4b: a refund nets against the item and relieves only what the card no longer owes', () => {
@@ -507,17 +521,35 @@ test('A4b: a refund nets against the item and relieves only what the card no lon
 test('A4b: a pending item card purchase stays protected; its item totals and Savings stay withheld', () => {
   const a = run({ purchase: 42.5, pending: true, link: true });
   assert.equal(cents(a.cardPurchaseCoverage.reservedCash), 4250);
-  assertBudget(a, 42.5, 'linked pending');
+  assertBudget(a, 42.5, 'linked pending', { activeClose: false });
+  assertTaggedSnapshot(a, 'linked pending');
   for (const c of closes(a)) { assert.equal(c.status, 'unavailable'); assert.equal(c.stock, null); }
 });
 
-test('A4b: no Savings policy, the linked purchase is protected once by the close and its carry', () => {
-  for (const [c, P] of [[{ purchase: 42.5 }, 42.5], [{ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]] }, 42.5],
-    [{ purchase: 42.5, carried: 30 }, 72.5]]) {
-    const a = run({ ...c, noPolicy: true, link: true });
-    assert.equal(a.savingsFunding, undefined, 'no Savings consumer');
-    assertBudget(a, P, 'linked no policy P=' + P);
-  }
+test('A4b: no Savings policy, a tagged purchase is not a close deduction; a carried purchase still is', () => {
+  // A category link used to deduct the current purchase once as an item
+  // term even with no savings policy. A tag does not lower the close, and
+  // without a policy there is no funding walk to withhold it in the sweep.
+  // The card ledger still reserves an unpaid current purchase. A carried
+  // purchase is still deducted once as the earlier-card reserve.
+  const current = run({ purchase: 42.5, noPolicy: true, link: true });
+  assert.equal(current.savingsFunding, undefined, 'no Savings consumer');
+  assert.equal(cents(current.cardPurchaseCoverage.reservedCash), 4250);
+  assertBudget(current, 0, 'linked no policy current');
+  assertTaggedSnapshot(current, 'linked no policy current');
+  const paid = run({ purchase: 42.5, pay: [42.5, [['cov-1', 42.5]]], noPolicy: true, link: true });
+  assert.equal(paid.savingsFunding, undefined, 'no Savings consumer');
+  assert.equal(cents(paid.cardPurchaseCoverage.reservedCash), 0);
+  assertBudget(paid, 0, 'linked no policy paid');
+  assertTaggedSnapshot(paid, 'linked no policy paid');
+  const mixed = run({ purchase: 42.5, carried: 30, noPolicy: true, link: true });
+  assert.equal(mixed.savingsFunding, undefined, 'no Savings consumer');
+  assert.equal(cents(mixed.cardPurchaseCoverage.reservedCash), 7250);
+  assertBudget(mixed, 30, 'linked no policy carried');
+  const terms = view(mixed, STARTS[0]).plannedPeriodCloseTerms;
+  assert.equal(cents(terms.earlierCardPurchaseReserve), 3000, 'the carried purchase is still deducted once');
+  assert.equal(terms.savingsItemSpending, undefined, 'the current tagged purchase is not a second deduction');
+  assert.equal(cents(terms.budgetHold), 0, 'the tagged purchase left the household hold');
 });
 
 test('A4b: reload idempotence: the same linked observation twice publishes the same figures', () => {
@@ -536,7 +568,8 @@ test('A4b (Codex P1): with matching-only card coverage, a linked card purchase s
     const est = a => { const t = view(a, STARTS[1]).cardMatchingEstimate; return t && [cents(t.opening), cents(t.paydaySweep)]; };
     assert.deepEqual(est(plain), noPolicy ? est(plain) : [3750, 103750], label + ': control');
     assert.deepEqual(est(linked), est(plain), label + ': the owed 42.50 never returns as transferable cash');
-    assert.equal(cents(view(linked, STARTS[0]).plannedPeriodClose), cents(view(plain, STARTS[0]).plannedPeriodClose), label + ': close');
+    assert.equal(cents(view(linked, STARTS[0]).plannedPeriodClose), 8000, label + ': tagged purchase stays off the snapshot close');
+    if (!noPolicy) assert.equal(cents(view(plain, STARTS[0]).plannedPeriodClose), 3750, label + ': an unlinked purchase still leaves the snapshot once');
   }
 });
 
@@ -544,15 +577,16 @@ test('A4b (lead note 6): a linked card charge with an unflagged pending twin is 
   // A posted 42.50 card charge and its pending twin (same date, card,
   // amount and merchant; no observer replacement flag), both attributed to
   // goal a, with no coverage opening. The household pairing counts the
-  // posted side once, so the item card row must too: 37.50 / 1037.50, the
-  // same as without the twin (21172c31 held both: -5.00 / 995.00).
+  // posted side once. The snapshot close stays at 80 (a tagged purchase is
+  // not an item term). The estimate still holds 37.50 / 1037.50, the same
+  // as without the twin (21172c31 held both: -5.00 / 995.00).
   const est = twin => {
     const x = build({ purchase: 42.5, link: true, noOpening: true });
     const P = x.opts.currentPeriodActuals;
     P.transactions.find(t => t.id === 'tx-1').displayedPayee = 'Invented outfitter';
     if (twin) {
       P.transactions.push(cardRow('tx-3', '2026-10-05', 42.5, 'cov-3',
-        { pending: true, savingsPostingEvidence: 'pending', displayedPayee: 'Invented outfitter' }));
+        { pending: true, savingsPostingEvidence: 'pending', displayedPayee: 'Invented outfitter', tagIds: [201] }));
       P.savingsLinks.evidence.push({ transactionRef: 'tx-3', date: '2026-10-05', linkRefs: ['link-1'], direction: 'charge',
         state: 'pending', reason: null, occurrenceKey: 'a@2026-12-18' });
     }
@@ -560,8 +594,8 @@ test('A4b (lead note 6): a linked card charge with an unflagged pending twin is 
     const t = view(a, STARTS[1]).cardMatchingEstimate;
     return [cents(view(a, STARTS[0]).plannedPeriodClose), t && cents(t.opening), t && cents(t.paydaySweep)];
   };
-  assert.deepEqual(est(false), [3750, 3750, 103750], 'no twin');
-  assert.deepEqual(est(true), [3750, 3750, 103750], 'the pending twin is not a second card obligation');
+  assert.deepEqual(est(false), [8000, 3750, 103750], 'no twin');
+  assert.deepEqual(est(true), [8000, 3750, 103750], 'the pending twin is not a second card obligation');
 });
 
 // Aggregate rule twins (owner, #787 6641053911). The same observed rows with
@@ -600,17 +634,17 @@ test('aggregate rule: a payment above the period purchases pays existing debt, n
   assert.deepEqual(budgetChain(a).sweeps, [103000, 100000, 0, 0, 0], 'the sweep loses the purchase and the 7.50 once each');
 });
 
-test('aggregate rule: an item card purchase is deducted once by its item term, paid or unpaid', () => {
+test('aggregate rule: an item card purchase is withheld once in the sweep, and the snapshot close does not deduct it again', () => {
   const unpaid = run({ purchase: 42.5, link: true, aggregate: true });
   assert.equal(cents(unpaid.cardPurchaseCoverage.reservedCash), 4250);
-  assertBudget(unpaid, 42.5, 'aggregate linked unpaid'); assertItemSavingsHeld(unpaid, 'aggregate linked unpaid');
-  const terms = view(unpaid, STARTS[0]).plannedPeriodCloseTerms;
-  assert.equal(cents(terms.savingsItemSpending), 4250, 'the item term deducts it');
-  assert.equal(terms.earlierCardPurchaseReserve, undefined, 'never again as an earlier card reserve');
-  assert.equal(cents(terms.budgetHold), 0, 'and not through the household hold');
+  assertBudget(unpaid, 42.5, 'aggregate linked unpaid', { activeClose: false });
+  assertTaggedSnapshot(unpaid, 'aggregate linked unpaid');
+  assertItemSavingsHeld(unpaid, 'aggregate linked unpaid');
   const paid = run({ purchase: 42.5, unrecorded: 42.5, link: true, aggregate: true });
   assert.equal(cents(paid.cardPurchaseCoverage.reservedCash), 0);
-  assertBudget(paid, 42.5, 'aggregate linked paid'); assertItemSavings(paid, 42.5, 42.5, 'aggregate linked paid');
+  assertBudget(paid, 42.5, 'aggregate linked paid', { activeClose: false });
+  assertTaggedSnapshot(paid, 'aggregate linked paid');
+  assertItemSavings(paid, 42.5, 42.5, 'aggregate linked paid');
 });
 
 test('aggregate rule: a Savings-funded card payment is a coverage inflow (owner, via the lead)', () => {

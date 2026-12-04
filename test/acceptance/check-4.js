@@ -140,8 +140,9 @@ const scenarios = [
     async run(H) {
       const w = ownerWorld(H);
       w.commitments[0] = confirm(w.commitments[0], '2026-10-10');
-      w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'tickets' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-      w.transactions.push(H.lm({ date: '2026-10-12', amount: 90, category: 'Trip', payee: 'Invented box office' }));
+      w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'tickets' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+      w.transactions.push(H.lm({ date: '2026-10-12', amount: 90, category: 'Trip', tagIds: [201], payee: 'Invented box office' }));
       await H.withBudget(w, async p => {
         const { s, row } = await itemText(H, p, 'Invented tickets');
         H.expectMatch(row, /Paid/, 'still Paid');

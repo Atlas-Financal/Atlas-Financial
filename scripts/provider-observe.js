@@ -7560,7 +7560,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // Only the item the charge itself resolves to; every candidate when the
     // charge cannot be resolved (conservative).
     const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
-      type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag', ...link.target })));
+      type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag', ...link.target })), row.date);
     const own = resolution.status === 'linked'
       ? hits.filter(link => link.target && link.target.occurrenceKey === resolution.occurrenceKey) : hits;
     const refs = linkedChargeRefs.get(key) || new Set();
@@ -7596,7 +7596,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (hits.length && !isSplitParent(row) && !isReplacedPending(row)) {
       // One resolution authority; category and tag agreeing is one link.
       const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
-        type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag', ...link.target })));
+        type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag', ...link.target })), row.date);
       // Signed: a classified refund nets against its item. Income, transfers
       // and other credits stay nonconsumption; zero is never evidence. A
       // debit in an income category is unconfirmed spending, never item
@@ -7609,9 +7609,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         postingReason = 'nonconsumption';
       else if (row.pendingPostedAmbiguous || row.pendingPostedDuplicate && row.pending === true) postingReason = 'replacement-unresolved';
       else if (!['posted', 'pending'].includes(row.savingsPostingEvidence)) postingReason = 'posting-unconfirmed';
-      const reason = resolution.status === 'linked' ? postingReason : 'conflicting-links';
-      // No creation-date or anchor cutoff: a pre-item purchase in the
-      // covered history is evidence (blueprint section 3).
+      const reason = resolution.status === 'linked' ? postingReason
+        : (resolution.reason === 'category-only-link' || resolution.reason === 'before-item-life'
+          ? resolution.reason : 'conflicting-links');
+      // A tag match dated before the item's anchorConfirmedAt is before-item-life
+      // and is not evidence for that item. A purchase on or after that date,
+      // including one before the current period, remains evidence.
       savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
         linkRefs: hits.map(link => link.ref), direction: row.amount < 0 ? 'refund' : 'charge',
         state: reason ? 'unresolved' : row.savingsPostingEvidence,

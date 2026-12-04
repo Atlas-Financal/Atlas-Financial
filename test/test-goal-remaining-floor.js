@@ -18,7 +18,7 @@ function goals(amount, refs) {
   x.plan.commitments.find(c => c.id === 'near').amount = 500;
   x.plan.commitments.find(c => c.id === 'far').amount = 700;
   if (refs) x.plan.savingsEarmarks.pools[0].goalRefs = refs;
-  x.map.savingsLinks.links = [link('category')];
+  x.map.savingsLinks.links = [link('tag')];
   x.payload.transactions = [raw({ id: 'c1', amount })];
   const inv = F.savingsInventory(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: observe(x) });
   assert.equal(inv.status, 'ready');

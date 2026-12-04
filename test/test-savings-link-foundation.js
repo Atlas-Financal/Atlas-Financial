@@ -74,9 +74,9 @@ if (require.main === module) {
 }
 {
   const x = fixture(); x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28');
-  assert.equal(matches(x)[0].state, 'unresolved');
-  assert.equal(matches(x)[0].reason, 'conflicting-links');
-  assert.equal(matches(x)[0].occurrenceKey, null);
+  assert.equal(matches(x)[0].state, 'posted', 'the tag wins over the other item\'s category');
+  assert.equal(matches(x)[0].reason, null);
+  assert.equal(matches(x)[0].occurrenceKey, 'far@2026-10-28');
 }
 {
   // A2(4): an unresolved link keeps its published reason; attribution, figures and the publication stay untouched.
@@ -92,7 +92,7 @@ if (require.main === module) {
     const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
     const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf: x.asOf, advice });
     assert.equal(packet.savingsLinks.evidence[0].state, 'unresolved');
-    assert.equal(packet.savingsLinks.evidence[0].reason, 'conflicting-links');
+    assert.equal(packet.savingsLinks.evidence[0].reason, 'category-only-link');
     assert.equal(packet.savingsLinks.evidence[0].occurrenceKey, null);
     assert.equal(F.classifyCurrentPeriodTransaction(packet.transactions[0], x.plan,
       { packet, currentPeriodActuals: packet }).kind, 'unclassified', 'no item attribution is earned');
@@ -108,14 +108,17 @@ if (require.main === module) {
   });
   x.map.savingsLinks.links[1].occurrenceDate = '2027-10-25';
   assert(evidence(x).links.every(row => row.status === 'linked'), 'both native annual occurrences exist');
-  assert.equal(matches(x)[0].state, 'unresolved', 'two valid occurrences of one item are still a conflict');
+  assert.equal(matches(x)[0].state, 'posted', 'the tag occurrence wins when a category names another occurrence');
+  assert.equal(matches(x)[0].occurrenceKey, 'home-cost@2027-10-25');
 }
 {
   const x = fixture(); x.map.savingsLinks.version = 4;
   assert.equal(evidence(x).version, 4, 'the exact acquired mapping version is retained');
   x.plan.savingsEarmarks.history[0].confirmedAt = '2026-10-04';
-  // A4a: no creation-date or anchor cutoff; covered history is evidence.
-  assert.equal(matches(x)[0].state, 'posted', 'a purchase before the anchor confirmation is still item evidence');
+  // The purchase is dated before this anchor. The old evidence stayed posted;
+  // that result existed only because a link had no item-life cutoff.
+  assert.equal(matches(x)[0].state, 'unresolved', 'a purchase before the item life start is not item evidence');
+  assert.equal(matches(x)[0].reason, 'before-item-life');
   x.plan.savingsEarmarks.history[0].confirmedAt = '2026-10-06';
   assert.equal(matches(x)[0].state, 'unresolved', 'an anchor confirmed after the observation is not yet confirmed');
 }
@@ -278,7 +281,6 @@ for (const mutate of [
   const far = 'far@2026-10-28';
   for (const [mutate, kind, occurrenceKey, unknown] of [
     [x => { x.payload.transactions = [raw({ is_pending: true })]; }, 'savings-item', near, [near]],
-    [x => { x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28'); }, 'savings-item', far, [near, far]],
     [x => { x.payload.transactions = [raw({ kind: 'transfer' })]; }, 'transfer', null, [near]],
     [x => { x.map.savingsLinks.anchorRevision = 2; }, 'savings-item', near, [near]],
     [x => {
@@ -297,6 +299,23 @@ for (const mutate of [
       'the touched items are Unknown: ' + unknown.join(', '));
     assert.equal(view.savingsFunding.backing.status, 'unavailable', 'no allocation is guessed around an Unknown need');
     assert.equal(view.savingsFunding.stock.amount, 119, 'the independently known pool stays visible');
+  }
+  {
+    // Tag names far and the category names near. The 12.34 charge reduces far
+    // only (170 - 12.34 = 157.66). Due-date order then saves near 60, home 24
+    // and far 35 of the 119 pool. The old reading withheld both items.
+    const candidate = fixture();
+    candidate.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28');
+    const packet = observe(candidate);
+    const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: [] });
+    const spending = F.classifyCurrentPeriodTransaction(packet.transactions.find(t => t.id === 'tx-1'), candidate.plan,
+      { packet, currentPeriodActuals: packet });
+    assert.deepEqual([spending.kind, spending.occurrenceKey ?? null], ['savings-item', far],
+      'Budget spending follows the tag when a category names another item');
+    assert.deepEqual(view.savingsFunding.unresolved.map(i => i.key), [], 'the ignored category does not withhold either item');
+    assert.deepEqual(view.savingsFunding.backing.items.map(i => [i.key, i.needed, i.saved]),
+      [['near@2026-10-21', 60, 60], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 157.66, 35]],
+      'the charge reduces the tagged item only and the pool still fills by due date');
   }
 
 }

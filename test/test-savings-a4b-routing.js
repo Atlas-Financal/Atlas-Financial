@@ -36,11 +36,13 @@ const CATEGORIES = [{ id: 101, name: 'Groceries' }, { id: 106, name: 'Trip' }, {
 let nextId = 800000;
 function lm(f) {
   const account = ACCOUNTS.find(a => a.id === (f.account || 'chequing-b'));
+  const tagIds = Object.hasOwn(f, 'tagIds') ? f.tagIds
+    : (f.category === 'Trip' && f.noTag !== true ? [201] : null);
   const row = { id: f.id != null ? f.id : ++nextId, date: f.date, amount: f.amount.toFixed(2), currency: 'cad',
     payee: f.payee || 'Invented payee', original_name: f.payee || 'INVENTED PAYEE', notes: null,
     category_id: f.category ? CATEGORIES.find(c => c.name === f.category).id : null,
     plaid_account_id: account.providerId, is_pending: f.pending === true, status: f.pending ? 'pending' : 'cleared',
-    tags: [], ...(f.tagIds ? { tag_ids: f.tagIds } : {}), ...(f.raw || {}) };
+    tags: [], ...(tagIds && tagIds.length ? { tag_ids: tagIds } : {}), ...(f.raw || {}) };
   return row;
 }
 const link = (kind, id, goalId, date) => ({ [kind === 'tag' ? 'tagId' : 'categoryId']: id,
@@ -51,7 +53,7 @@ function world({ trip = 600, gift = 600, savings = 1000 } = {}) {
     commitments: [
       { id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: trip, confidence: 'confirmed', sinkingFund: true },
       { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: gift, confidence: 'confirmed', sinkingFund: true }],
-    links: [link('category', 106, 'trip', '2026-11-20')],
+    links: [link('tag', 201, 'trip', '2026-11-20')],
     tags: [{ id: 201, name: 'invented-trip-tag' }],
     transactions: [lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })] };
 }
@@ -211,15 +213,23 @@ const cls = (p, payee) => {
 {
   // Category and tag both name the trip: 60 counts once, never 120.
   const w = world({ trip: 500, gift: 700 });
-  w.links.push(link('tag', 201, 'trip', '2026-11-20'));
+  w.links.push(link('category', 106, 'trip', '2026-11-20'));
   w.transactions.push(lm({ date: '2026-10-11', amount: 60, category: 'Trip', tagIds: [201], payee: 'Invented ferry' }));
   assert.deepEqual(facts(page(w), 'trip'), { saved: 440, needed: 440, still: 0, paid: 60, unpaid: 440 });
 }
 {
-  // A purchase made before the item period, inside covered history.
+  // A purchase dated before the item's own life (the anchor) is not that item's
+  // spending. The old reading counted it only because a category match had no life cutoff.
   const w = world({ trip: 500, gift: 700 });
   w.transactions.push(lm({ date: '2026-09-05', amount: 100, category: 'Trip', payee: 'Invented early booking' }));
-  assert.deepEqual(facts(page(w), 'trip').paid, 100, 'no creation-date cutoff');
+  assert.equal(facts(page(w), 'trip').paid, 'unavailable', 'a purchase before the item life is not Paid');
+}
+{
+  // The life start is inclusive, and a purchase on that date still counts when
+  // it is before the current pay period.
+  const w = world({ trip: 500, gift: 700 });
+  w.transactions.push(lm({ date: '2026-10-01', amount: 100, category: 'Trip', payee: 'Invented opening booking' }));
+  assert.equal(facts(page(w), 'trip').paid, 100, 'a purchase on the item life start still counts');
 }
 
 // ------------------------------------------------- Savings versus chequing
@@ -237,23 +247,27 @@ const cls = (p, payee) => {
   assert.deepEqual([stock(c), row(c, 'gift').saved, row(c, 'gift').stillToFund], [1000, 600, 100]);
 }
 
-// ------------------------- the active close deducts an item purchase once
+// ------------------------- a tagged purchase is on the pot, not the close
 {
-  // Leaving the household hold must not lose the cash. Chequing purchase:
-  // the close deducts it through its item term, equal to the unlinked
-  // control where the hold deducted it. Savings-account purchase: it is in
-  // observed Savings, so the household close equals the no-purchase world.
+  // The trip tag assigns the 100. A tagged purchase is paid from the pot and
+  // does not lower this period's close. The old close item term of 100
+  // existed only when a category link made the purchase an untagged item
+  // member. An unlinked purchase stays in the household hold and is deducted
+  // once there. A Savings-account purchase is already in observed Savings.
   const close = p => { const v = p.advice.payPeriodViews.find(view => view.start <= AS_OF && view.end >= AS_OF);
     return [v.plannedPeriodClose, v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0]; };
   const snap = o => ({ ...world({ trip: 500, gift: 700, ...o }), snapshot: 2000 });
   const viaChequing = snap();
   viaChequing.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
-  const linked = close(page(viaChequing)), unlinked = close(page({ ...viaChequing, links: null }));
-  assert.equal(linked[1], 100, 'the close names the 100 item term');
-  assert.equal(linked[0], unlinked[0], 'chequing item purchase: the close deducts it exactly once, as before');
+  const linkedPage = page(viaChequing);
+  const linked = close(linkedPage), unlinked = close(page({ ...viaChequing, links: null }));
   const none = close(page(snap()));
   assert.equal(typeof none[0], 'number', 'the dated payday snapshot gives a known close');
-  assert.equal(Math.round((none[0] - linked[0]) * 100), 10000, 'the close is 100 below the no-purchase world');
+  assert.equal(linked[1], 0, 'a tagged purchase is not a close item term');
+  assert.equal(linked[0], none[0], 'the tagged chequing purchase does not lower the close');
+  assert.equal(Math.round((none[0] - unlinked[0]) * 100), 10000, 'the unlinked purchase is still deducted once, by the household hold');
+  assert.deepEqual(facts(linkedPage, 'trip'), { saved: 400, needed: 400, still: 0, paid: 100, unpaid: 400 },
+    'the 100 is on the trip pot, so it is not dropped');
   const viaSavings = snap({ savings: 900 });
   viaSavings.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
   const s = close(page(viaSavings));
@@ -262,11 +276,11 @@ const cls = (p, payee) => {
 
 // ------------------------------------- withheld evidence stays Unknown, visible
 {
-  // Ambiguous: the category names two items. Neither receives the 80; the
-  // purchase stays in Household/Other once and both items keep their need.
+  // A shared category names two items and the purchase carries no item tag.
+  // Neither receives the 80; the purchase stays in Household/Other once.
   const w = world({ trip: 300, gift: 300 });
-  w.links.push(link('category', 106, 'gift', '2026-12-10'));
-  w.transactions.push(lm({ date: '2026-10-11', amount: 80, category: 'Trip', payee: 'Invented outfitter' }));
+  w.links = [link('category', 106, 'trip', '2026-11-20'), link('category', 106, 'gift', '2026-12-10')];
+  w.transactions.push(lm({ date: '2026-10-11', amount: 80, category: 'Trip', noTag: true, payee: 'Invented outfitter' }));
   const p = page(w);
   assert.equal(cls(p, 'Invented outfitter').kind !== 'savings-item', true, 'unresolved attribution is not membership');
   assert.deepEqual([row(p, 'trip').needed, row(p, 'gift').needed, row(p, 'trip').saved, row(p, 'gift').saved],
@@ -346,7 +360,7 @@ const cls = (p, payee) => {
   // fact is Unknown ('unavailable'), never 'unconfigured' as if no link
   // existed; the unlinked gift keeps 'unconfigured'.
   const w = world({ trip: 500, gift: 700 });
-  w.links = [link('category', 106, 'trip', '2026-11-21')];
+  w.links = [link('tag', 201, 'trip', '2026-11-21')];
   const p = page(w);
   assert.equal(row(p, 'trip').commitmentCost.confirmedLinkedPaid.status, 'unavailable', 'named but unresolved: Unknown');
   assert.equal(row(p, 'gift').commitmentCost.confirmedLinkedPaid.status, 'unconfigured', 'unlinked: unconfigured');
@@ -361,7 +375,7 @@ const cls = (p, payee) => {
   // walked past an Unknown need). The original cost 500 and stock 1,000
   // stay known and visible.
   const w = world({ trip: 500, gift: 700 });
-  w.links = [link('category', 106, 'trip', '2026-11-21')];
+  w.links = [link('tag', 201, 'trip', '2026-11-21')];
   w.transactions.push(lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
   const p = page(w), trip = row(p, 'trip'), gift = row(p, 'gift');
   assert.deepEqual([trip.needed, trip.saved, trip.stillToFund], [null, null, null], 'trip need and allocation withheld');
@@ -371,20 +385,28 @@ const cls = (p, payee) => {
   assert.equal(stock(p), 1000, 'the known stock stays visible');
 }
 
-// ------- Atlas P2 on 4d90a156: a completed period keeps its item deduction
+// ------- a completed period does not deduct a tagged purchase again
 {
-  // A posted 100 Trip purchase from chequing on Sep 30, inside the completed
-  // Sep 25 - Oct 8 pay period. Its household actuals exclude the item
-  // purchase, so its Balance After Deductions deducts it once under the
-  // item term: equal to the unlinked control, never 100 higher.
+  // A posted 100 Trip purchase from chequing on Oct 5, inside the completed
+  // Sep 25 - Oct 8 pay period and on the item's life. The tag puts the 100
+  // on the pot. It is not a historical item term, so the completed remainder
+  // matches the no-purchase world. The unlinked control still deducts the
+  // 100 once through the household hold. The old equality of the two
+  // remainders existed only because a category link deducted an item term
+  // equal to that hold. A purchase before the item life is not this term.
   const lookback = p => p.advice.payPeriodViews.find(v => v.start === '2026-09-25' && v.end === '2026-10-08');
   const w = world({ trip: 500, gift: 700 });
-  w.transactions.push(lm({ date: '2026-09-30', amount: 100, category: 'Trip', payee: 'Invented airline' }));
-  const linked = lookback(page(w)), plain = lookback(page({ ...w, links: null }));
-  assert(linked && plain, 'the completed period is published');
+  w.transactions.push(lm({ date: '2026-10-05', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+  const linkedPage = page(w);
+  const linked = lookback(linkedPage), plain = lookback(page({ ...w, links: null }));
+  const none = lookback(page(world({ trip: 500, gift: 700 })));
+  assert(linked && plain && none, 'the completed period is published');
   assert.equal(typeof plain.balanceAfterDeductions, 'number');
-  assert.equal(linked.balanceAfterDeductions, plain.balanceAfterDeductions, 'attribution never makes the expense vanish');
-  assert.equal(linked.predictedEndingBalanceTerms.savingsItemSpending, 100, 'deducted once as the item term');
+  assert.equal(linked.predictedEndingBalanceTerms?.savingsItemSpending, undefined, 'a tagged purchase is not a historical item term');
+  assert.equal(linked.balanceAfterDeductions, none.balanceAfterDeductions, 'the tagged purchase does not lower the completed remainder');
+  assert.equal(Math.round((linked.balanceAfterDeductions - plain.balanceAfterDeductions) * 100), 10000,
+    'the unlinked purchase is still deducted once');
+  assert.equal(facts(linkedPage, 'trip').paid, 100, 'the 100 is on the trip pot');
   assert.equal(linked.predictedEndingBalanceTerms.closes, true, 'the published terms reconcile');
 }
 

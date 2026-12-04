@@ -18,7 +18,9 @@ const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
 const F = require('../public/forecast');
 
-const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+const TRIP_LINK = { tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+  effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
+const TRIP_CATEGORY = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
 const GIFT_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'gift' }, occurrenceDate: '2026-12-10',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
@@ -33,9 +35,14 @@ function world(savings, purchases, { links = [TRIP_LINK], settled = true } = {})
     { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
   ];
   w.savingsPool = {};
+  w.tags = [{ id: 201, name: 'invented-trip-tag' }];
   w.links = links;
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    ...purchases.map(p => H.lm({ date: '2026-10-12', category: 'Trip', payee: 'Invented airline', ...p }))];
+    ...purchases.map(p => {
+      const { noTag, ...rest } = p;
+      return H.lm({ date: '2026-10-12', category: 'Trip', payee: 'Invented airline',
+        ...(noTag ? {} : { tagIds: [201] }), ...rest });
+    })];
   return w;
 }
 function engine(w, extra = {}) {
@@ -100,7 +107,7 @@ unknown('pending linked Savings debit', world(500, [{ amount: 500, account: 'sav
 unknown('chequing-only linked debit', world(1000, [{ amount: 500, account: 'chequing-b' }]));
 unknown('held reserve (not the item\'s pool account) linked debit', world(1000, [{ amount: 500, account: 'savings-dont-touch' }]));
 unknown('Savings and chequing debits together', world(700, [{ amount: 300, account: 'savings' }, { amount: 200, account: 'chequing-b' }]));
-unknown('ambiguous link (one category names two occurrences)', world(500, [{ amount: 500, account: 'savings' }], { links: [TRIP_LINK, GIFT_LINK] }));
+unknown('ambiguous link (one category names two occurrences)', world(500, [{ amount: 500, account: 'savings', noTag: true }], { links: [TRIP_CATEGORY, GIFT_LINK] }));
 {
   const w = world(500, [{ amount: 500, account: 'savings' }]);
   w.coverage = { complete: false, hasMore: true };

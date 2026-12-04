@@ -1,22 +1,22 @@
 'use strict';
-/* A savings-linked purchase is counted once when the period's actuals are
- * ready, and when actuals coverage is lost (or one category is withheld) the
- * figures that would need it are withheld rather than published without it.
- * BACKLOG #1323 follow-up, verified 2026-11-18.
+/* A tag-linked purchase is counted once on its pot when the period's actuals
+ * are ready. It does not also lower the close: a tagged purchase is paid
+ * from the pot. When actuals coverage is lost (or one category is withheld)
+ * the close and Balance After Deductions stay withheld.
+ * BACKLOG #1323 follow-up, verified 2026-11-18, retargeted when pot
+ * assignment became the item tag.
  *
- * Why this holds (public/forecast.js):
- *  - the savings-item term is deducted only when spentReady; under lost
- *    coverage it is 0, and the linked charge sits in no category, so neither
- *    the hold nor the item term carries it;
- *  - a linked charge needs a Savings pool, and a pool with an allocation
- *    policy puts the next opening on the S1 seed (current Bills stock less
- *    the remaining household requirement). That seed needs complete
- *    transaction coverage for the stock AND a known spent on every category,
- *    so under lost coverage it is null and the close and next opening are
- *    withheld, never a figure missing the charge.
- * An unlinked category purchase IS counted by the lost-coverage hold
- * (max(plan, known posted)); this test pins that too, so no comment can again
- * claim the two are treated alike.
+ * Why this holds:
+ *  - ready: the tag classifies the charge as a savings item, so the hold
+ *    stays 400. The item term stays 0. The close stays 3,500. The pot
+ *    records paid 200 (need 600 - 200 = 400, saved 400).
+ *  - lost coverage: the close and Balance After Deductions are withheld.
+ *    The lost-coverage hold seeds the known 200 into Other (hold 600)
+ *    while the pot still records paid 200. The old "in neither the hold
+ *    nor the item term" figure existed when a category link removed the
+ *    charge from every category.
+ *  - a category purchase with no item tag is not a savings item. The hold
+ *    counts it. An unlinked category purchase is counted the same way.
  *
  * Mutant (recorded on the PR): making the S1 seed non-null under lost coverage
  * (drop the transactionCoverage gate on the stock and the spent-known gate on
@@ -37,14 +37,16 @@ const ok = (cond, label, detail = '') => {
 // 1. Harness world: pay 1,400 on Oct 9, Groceries 300 + Restaurants 100
 // (hold 400), a 62.40 grocery purchase, a Savings pool, a trip linked by the
 // Trip category (106), as of Oct 14. Hand arithmetic for the active close:
-// 2,500 opening + 1,400 - 400 hold = 3,500; a linked 200 adds an item term of
-// 200 (3,300); an unlinked 200 Restaurants raises the hold to 500, since
-// Restaurants becomes max(100, 200) (3,400).
+// 2,500 opening + 1,400 - 400 hold = 3,500. A tagged 200 does not add an
+// item term, so the close stays 3,500 and the pot records paid 200. An
+// unlinked 200 Restaurants raises the hold to 500, since Restaurants
+// becomes max(100, 200).
 function run(extra, mode, pool = true) {
   const w = H.baseWorld();
   w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }];
   if (pool) w.savingsPool = { value: 1000 };
-  w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+  w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+  w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
     effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     H.lm({ date: '2026-10-11', amount: 62.4, category: 'Groceries', account: 'chequing-a', payee: 'Invented grocer' }), ...extra];
@@ -57,25 +59,33 @@ function run(extra, mode, pool = true) {
       packet.droppedCategoryRows = [{ date: '2026-10-11', categoryId: 'groceries' }];
     }
   }
-  const views = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: packet }).payPeriodViews;
+  const advice = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: packet });
+  const views = advice.payPeriodViews;
   const active = views.find(v => v.start === '2026-10-09'), next = views.find(v => v.start === '2026-10-23');
   const linkedRow = packet.transactions.find(t => Number(t.amount) === 200);
+  const pub = F.savingsFundingPublication(advice.savingsFunding, { asOf: w.asOf, advice });
+  const paid = pub && pub.rows && pub.rows.find(row => row.key === 'commitment:trip')?.commitmentCost?.confirmedLinkedPaid;
   return { active, next, hold: active.budgetHold,
     item: (active.predictedEndingBalanceTerms || {}).savingsItemSpending || 0,
-    kind: linkedRow ? F.classifyCurrentPeriodTransaction(linkedRow, data.plan, { packet }).kind : null };
+    kind: linkedRow ? F.classifyCurrentPeriodTransaction(linkedRow, data.plan, { packet }).kind : null,
+    paid: paid && paid.status === 'known' ? paid.amount : null };
 }
-const linked = () => H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' });
+const linked = () => H.lm({ date: '2026-10-12', amount: 200, category: 106, tagIds: [201], account: 'chequing-a', payee: 'Invented outfitter' });
+const categoryOnly = () => H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' });
 const unlinked = () => H.lm({ date: '2026-10-12', amount: 200, category: 'Restaurants', account: 'chequing-a', payee: 'Invented diner' });
 
 console.log('1. A linked charge: counted once when ready, withheld (never omitted) when coverage is lost');
 {
   const control = run([], 'ready'), r = run([linked()], 'ready');
   ok(r.kind === 'savings-item', 'the linked purchase classifies as a savings item', r.kind);
-  ok(control.active.plannedPeriodClose === 3500 && r.active.plannedPeriodClose === 3300 && r.item === 200 && r.hold === 400,
-    'ready: hold 400, item term 200, close 3,500 - 200 = 3,300', JSON.stringify({ close: r.active.plannedPeriodClose, item: r.item, hold: r.hold }));
+  ok(control.active.plannedPeriodClose === 3500 && r.active.plannedPeriodClose === 3500 && r.item === 0 && r.hold === 400 && r.paid === 200,
+    'ready: hold 400, item term 0, close stays 3,500, and the pot records paid 200',
+    JSON.stringify({ close: r.active.plannedPeriodClose, item: r.item, hold: r.hold, paid: r.paid }));
   for (const mode of ['coverage lost', 'one category withheld']) {
     const l = run([linked()], mode), u = run([unlinked()], mode);
-    ok(l.item === 0 && l.hold === 400, `${mode}: the linked charge is in neither the hold nor the item term`, JSON.stringify({ item: l.item, hold: l.hold }));
+    ok(l.item === 0 && l.hold === 600 && l.paid === 200,
+      `${mode}: the item term stays 0, the pot still records paid 200, and the lost-coverage hold seeds the 200`,
+      JSON.stringify({ item: l.item, hold: l.hold, paid: l.paid }));
     ok(l.active.plannedPeriodClose == null && l.active.balanceAfterDeductions == null,
       `${mode}: the close and Balance After Deductions are withheld, not published without the charge`,
       JSON.stringify({ close: l.active.plannedPeriodClose, bad: l.active.balanceAfterDeductions }));
@@ -84,13 +94,13 @@ console.log('1. A linked charge: counted once when ready, withheld (never omitte
   }
 }
 
-// 1b. Negative case: the same Trip-category charge with no Savings pool is
-// not a savings item. It is ordinary Other spending, so the hold counts it
-// in every mode: 400 + 200 = 600. The carried next opening drops by exactly
-// the 200 (control 3,000, with the charge 2,800), lost coverage included.
-console.log('\n1b. No Savings pool: the charge is ordinary spending, counted in every mode');
+// 1b. A Trip-category charge with no item tag does not assign a pot, whether
+// or not a Savings pool exists. It is ordinary Other spending, so the hold
+// counts it in every mode: 400 + 200 = 600. The carried next opening drops
+// by exactly the 200 (control 3,000, with the charge 2,800).
+console.log('\n1b. A category with no item tag is ordinary spending, counted in every mode');
 for (const mode of ['ready', 'coverage lost', 'one category withheld']) {
-  const n = run([linked()], mode, false), c = run([], mode, false);
+  const n = run([categoryOnly()], mode, false), c = run([], mode, false);
   ok(n.kind !== 'savings-item' && n.item === 0 && n.hold === 600,
     `${mode}: not a savings item; the hold counts it (400 + 200 = 600)`, JSON.stringify({ kind: n.kind, item: n.item, hold: n.hold }));
   ok(n.next != null && c.next != null && c.next.opening === 3000 && n.next.opening === 2800,

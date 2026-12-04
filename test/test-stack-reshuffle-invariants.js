@@ -826,9 +826,10 @@ async function savings() {
     { id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }
   ];
   w.savingsPool = { value: 1000 };
+  w.tags = [{ id: 201, name: 'invented-trip-tag' }];
   w.links = [
     {
-      categoryId: 106,
+      tagId: 201,
       goalRef: { kind: 'commitment', id: 'trip' },
       occurrenceDate: '2026-11-20',
       effectiveFrom: '2026-09-01',
@@ -837,7 +838,7 @@ async function savings() {
   ];
   w.transactions = [
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' })
+    H.lm({ date: '2026-10-12', amount: 200, category: 106, tagIds: [201], account: 'chequing-a', payee: 'Invented outfitter' })
   ];
   H.productionOpening(w);
   const { data } = Live.fromObservation({
@@ -850,7 +851,8 @@ async function savings() {
   assert.equal(page.status(), 'rendered');
   const ctx = page.context(),
     view = ctx.recommendation.payPeriodViews.find((v) => v.start === page.selectedKey());
-  assert.deepEqual([view.stackSummary.surplus.terms.savingsItemSpending, view.stackSummary.surplus.amount], [200, 800]);
+  assert.equal(view.stackSummary.surplus.terms.savingsItemSpending, undefined);
+  assert.equal(view.stackSummary.surplus.amount, 1000);
   waterfall(view, page.sandbox.StackWaterfall.html(ctx, { creditOpen: true }));
 }
 // Two provider-input mutations, then two corrupted Forecast outputs. Exercise

@@ -422,9 +422,9 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
   // my savings account. That's it. ... Savings amount. Funds. Every savings item in order." The card pours the
   // reported total of both savings accounts as reported, nearest due first, and adds none of the Savings
   // allocator's holds; the allocator's own figures keep them. Hand-derived on the invented world of
-  // test-savings-dated-balance-item-liability: a 600 trip due Nov 20 (linked to the Trip category) and a 600 gift
+  // test-savings-dated-balance-item-liability: a 600 trip due Nov 20 (linked by its tag) and a 600 gift
   // due Dec 10, as of Oct 14.
-  const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+  const TRIP_LINK = { tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
     effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
   const linked = (savings, balanceDate, purchases, { card = false } = {}) => {
     const w = H.baseWorld();
@@ -436,9 +436,14 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
       { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
     ];
     w.savingsPool = {};
+    w.tags = [{ id: 201, name: 'invented-trip-tag' }];
     w.links = [TRIP_LINK];
     w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-      ...purchases.map(p => H.lm({ category: 'Trip', payee: 'Invented airline', ...p }))];
+      ...purchases.map(p => {
+        const category = p.category || 'Trip';
+        const tagIds = Object.hasOwn(p, 'tagIds') ? p.tagIds : (category === 'Trip' ? [201] : undefined);
+        return H.lm({ payee: 'Invented airline', ...p, category, ...(tagIds ? { tagIds } : {}) });
+      })];
     if (card) {
       w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
       w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,

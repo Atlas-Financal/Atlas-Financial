@@ -14082,13 +14082,15 @@
     const members = packet ? savingsItemMembership(plan, packet) : null;
     if (!members || !members.size || !cycle || !savingsDate(cycle.start) || !Array.isArray(budget.items)) return budget;
     const through = savingsDate(cycle.end) && cycle.end < asOf ? cycle.end : asOf;
-    // One pending-replacement predicate with savingsItemCycleSpend (note 6).
+    // A pending replacement of a posted charge is not a second card
+    // obligation. That holds when the tie is a tag, the same as when it
+    // was a category: the posted side is the one charge.
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
     const recon = packet.transactions.filter(tx => {
       if (!tx || !isRevolvingCardAccount(tx) || tx.date < cycle.start || tx.date > through
           || skipSplitParent(tx, packet) || !(savingsCents(Number(tx.amount), true) > 0)) return false;
       const member = savingsItemMember(tx, plan, { packet });
-      return member && (member.tagged || !isPossibleReplacementPending(tx, duplicateIds));
+      return member && !isPossibleReplacementPending(tx, duplicateIds);
     })
       .map(tx => ({ id: tx.id, amount: Number(tx.amount), pending: tx.pending === true }));
     if (!recon.length) return budget;

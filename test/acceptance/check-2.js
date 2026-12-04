@@ -144,8 +144,9 @@ const scenarios = [
       const w = savingsWorld(H);
       w.accounts.find(a => a.id === 'savings').value = 500;
       w.commitments = [{ ...w.commitments[0], settledOn: '2026-10-12' }];
-      w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-      w.transactions.push(H.lm({ date: '2026-10-12', amount: 500, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+      w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+      w.transactions.push(H.lm({ date: '2026-10-12', amount: 500, category: 'Trip', tagIds: [201], account: 'savings', payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectIncludes(s.savings, 'Reported combined savings: $500.00', 'observed cash after the purchase');
@@ -163,8 +164,9 @@ const scenarios = [
       const w = savingsWorld(H);
       w.accounts.find(a => a.id === 'savings').value = 300;
       w.commitments = [{ ...w.commitments[0], settledOn: '2026-10-12' }];
-      w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-      w.transactions.push(H.lm({ date: '2026-10-12', amount: 700, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+      w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+      w.transactions.push(H.lm({ date: '2026-10-12', amount: 700, category: 'Trip', tagIds: [201], account: 'savings', payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectIncludes(s.savings, 'Reported combined savings: $300.00', 'observed cash after the purchase');
@@ -181,8 +183,9 @@ const scenarios = [
       const w = savingsWorld(H);
       w.commitments[0].amount = 500;
       w.commitments[1].amount = 700; // blueprint inputs: needs 500 then 700
-      w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'chequing-b', payee: 'Invented airline' }));
+      w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], account: 'chequing-b', payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectIncludes(s.savings, 'Reported combined savings: $1,000.00', 'Savings cash unchanged by a chequing purchase');
@@ -267,8 +270,9 @@ const scenarios = [
     async run(H) {
       const w = savingsWorld(H);
       w.accounts.find(a => a.id === 'savings').balanceDate = '2026-10-10';
-      w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-      w.transactions.push(H.lm({ date: '2026-10-12', amount: 500, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+      w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+      w.transactions.push(H.lm({ date: '2026-10-12', amount: 500, category: 'Trip', tagIds: [201], account: 'savings', payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectIncludes(s.savings, 'Reported combined savings: $1,000.00', 'the dated report stays visible');
@@ -287,14 +291,15 @@ const scenarios = [
     async run(H) {
       const w = savingsWorld(H);
       w.accounts.find(a => a.id === 'savings').balanceDate = '2026-10-10';
-      w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+      w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
       w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
       w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,
         pending: 0, rate: 0, limit: 2000, statementCloseDay: 17 }];
       w.planPatch = plan => { plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period',
         opening: { asOf: '2026-10-09', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } }; };
       w.transactions.push(
-        H.lm({ date: '2026-10-11', amount: 500, category: 'Trip', account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
+        H.lm({ date: '2026-10-11', amount: 500, category: 'Trip', tagIds: [201], account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
         H.lm({ date: '2026-10-12', amount: 500, account: 'savings', payee: 'Invented card payment', category: 'Transfer',
           raw: { category_name: 'Credit Card Payment' } }),
         H.lm({ date: '2026-10-12', amount: -500, account: 'travelvisa', providerAccountId: 9004, payee: 'PAYMENT - THANK YOU',
@@ -329,7 +334,8 @@ const scenarios = [
           { id: 'christmas', label: 'Invented Christmas', date: '2026-12-20', amount: 500, confidence: 'confirmed', sinkingFund: true },
           { id: 'fees', label: 'Invented team fees', date: '2026-11-01', amount: 200, confidence: 'confirmed', sinkingFund: true, settledOn: '2026-10-12' },
         ];
-        w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+        w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+        w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
           effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
         w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
         w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,
@@ -337,14 +343,14 @@ const scenarios = [
         w.planPatch = plan => { plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period',
           opening: { asOf: '2026-10-09', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } }; };
         w.transactions.push(
-          H.lm({ date: '2026-10-10', amount: 150, category: 'Trip', account: 'savings', payee: 'Invented airline' }),
-          H.lm({ date: '2026-10-11', amount: 80, category: 'Trip', account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
+          H.lm({ date: '2026-10-10', amount: 150, category: 'Trip', tagIds: [201], account: 'savings', payee: 'Invented airline' }),
+          H.lm({ date: '2026-10-11', amount: 80, category: 'Trip', tagIds: [201], account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
           H.lm({ date: '2026-10-13', amount: e.payment, account: 'savings', payee: 'Invented card payment', category: 'Transfer',
             raw: { category_name: 'Credit Card Payment' } }),
           H.lm({ date: '2026-10-13', amount: -e.payment, account: 'travelvisa', providerAccountId: 9004, payee: 'PAYMENT - THANK YOU',
             raw: { category_name: 'Credit Card Payment' } }),
           H.lm({ date: '2026-10-13', amount: 18, category: 'Uncategorised', payee: 'Invented kiosk' }));
-        if (e.refund) w.transactions.push(H.lm({ date: '2026-10-12', amount: -20, category: 'Trip',
+        if (e.refund) w.transactions.push(H.lm({ date: '2026-10-12', amount: -20, category: 'Trip', tagIds: [201],
           account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }));
         await H.withBudget(H.productionOpening(w), async (p, packets, built) => {
           const result = built[0], opening = result.data.plan.opening;

@@ -487,19 +487,32 @@
       remaining: { amount: Math.max(0, remainingCents) / 100, trust },
       ...(remainingCents < 0 ? { overspend: { amount: -remainingCents / 100, trust } } : {}) };
   };
-  // A4a: the single resolution of one transaction's matched links. Every
-  // matched link must be linked. A unique tag decides, provided any category
-  // candidates include it; otherwise one category occurrence decides. Two
-  // tags, disjoint candidates or an unlinked hit stay unresolved: no guess.
-  savingsLinkTarget.resolve = function resolveSavingsLinkHits(hits) {
-    const unresolved = { status: 'unresolved', reason: 'conflicting-links', occurrenceKey: null };
-    if (!Array.isArray(hits) || !hits.length || hits.some(hit => !hit || hit.status !== 'linked'
-        || typeof hit.occurrenceKey !== 'string' || !['category', 'tag'].includes(hit.type))) return unresolved;
-    const keys = type => [...new Set(hits.filter(hit => hit.type === type).map(hit => hit.occurrenceKey))];
-    const tags = keys('tag'), categories = keys('category');
-    const key = tags.length === 1 && (!categories.length || categories.includes(tags[0])) ? tags[0]
-      : !tags.length && categories.length === 1 ? categories[0] : null;
-    return key ? { status: 'linked', reason: null, occurrenceKey: key } : unresolved;
+  // The tie from a transaction to a savings item is the exact tag. A category
+  // link stays stored, and it never picks the pot. One usable tag occurrence
+  // decides, and a category hit on another item is ignored. Two tag
+  // occurrences, or a tag whose target is not linked, stay conflicting-links.
+  // When a purchase date is supplied, that date must be on or after every
+  // deciding tag's anchorConfirmedAt (the item's own life start). A missing
+  // life start on an otherwise linked tag withholds the purchase: the date
+  // cannot be shown to fall inside the item's life. A date is omitted only
+  // by a caller that is not assigning the pot.
+  savingsLinkTarget.resolve = function resolveSavingsLinkHits(hits, date) {
+    const unresolved = (reason = 'conflicting-links') => ({ status: 'unresolved', reason, occurrenceKey: null });
+    if (!Array.isArray(hits) || !hits.length) return unresolved();
+    if (hits.some(hit => !hit || !['category', 'tag'].includes(hit.type))) return unresolved();
+    const tags = hits.filter(hit => hit.type === 'tag');
+    if (!tags.length) return unresolved('category-only-link');
+    const usable = hit => hit.status === 'linked' && typeof hit.occurrenceKey === 'string';
+    if (tags.some(hit => !usable(hit))) return unresolved();
+    const tagKeys = [...new Set(tags.map(hit => hit.occurrenceKey))];
+    if (tagKeys.length !== 1) return unresolved();
+    if (date != null) {
+      const lifeStarts = tags.map(hit => typeof hit.anchorConfirmedAt === 'string' && savingsDate(hit.anchorConfirmedAt)
+        ? hit.anchorConfirmedAt : null);
+      if (lifeStarts.some(start => start == null) || !savingsDate(date) || lifeStarts.some(start => date < start))
+        return unresolved('before-item-life');
+    }
+    return { status: 'linked', reason: null, occurrenceKey: tagKeys[0] };
   };
   // Publish a fresh allowlisted copy, rechecking native/anchor identity. Never
   // expose provider IDs or treat exact attribution as financial consumption.
@@ -547,14 +560,22 @@
           || !['posted', 'pending', 'unresolved'].includes(row.state)
           || !['charge', 'refund'].includes(row.direction)
           || (row.state === 'unresolved') !== (row.reason !== null)
-          || ![null, 'conflicting-links', 'nonconsumption', 'replacement-unresolved', 'posting-unconfirmed', 'refund-unlinked'].includes(row.reason)) return result;
+          || ![null, 'conflicting-links', 'category-only-link', 'before-item-life', 'nonconsumption', 'replacement-unresolved', 'posting-unconfirmed', 'refund-unlinked'].includes(row.reason)) return result;
       const links = result.links.filter(link => row.linkRefs.includes(link.ref));
-      const resolution = savingsLinkTarget.resolve(links);
+      const resolution = savingsLinkTarget.resolve(links, row.date);
       const direction = cents > 0 ? 'charge' : cents < 0 ? 'refund' : null;
+      // Only the deciding tag link has to cover the purchase date. A category
+      // link that lost to the tag does not veto it.
+      const deciding = resolution.status === 'linked'
+        ? links.filter(link => link.type === 'tag' && link.occurrenceKey === resolution.occurrenceKey) : [];
       const qualified = row.state !== 'unresolved' && resolution.status === 'linked'
         && resolution.occurrenceKey === row.occurrenceKey && row.direction === direction
-        && links.every(link => row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
-      const reason = row.state === 'unresolved' ? row.reason : qualified ? null : 'conflicting-links';
+        && deciding.length > 0
+        && deciding.every(link => row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
+      const named = resolution.reason === 'category-only-link' || resolution.reason === 'before-item-life';
+      const reason = qualified ? null
+        : row.state === 'unresolved' && row.reason !== 'conflicting-links' ? row.reason
+        : named ? resolution.reason : 'conflicting-links';
       result.evidence.push({ transactionRef: row.transactionRef, date: row.date, linkRefs: [...row.linkRefs],
         direction: row.direction, state: reason ? 'unresolved' : row.state, reason,
         occurrenceKey: reason ? null : row.occurrenceKey });

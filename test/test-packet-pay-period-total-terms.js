@@ -47,8 +47,8 @@ function check(name, fn) { fn(); passed += 1; console.log('  ok ' + name); }
 
 // The harness household: pay 1,400 on Oct 9, Groceries 300 + Eating out 100
 // (hold 400), as of Oct 14. Optional: a 400 debit in a Mortgage category with
-// no mortgage bill (held To confirm), and a 200 debit in a category linked to
-// a Savings item (linked savings spending).
+// no mortgage bill (held To confirm), and a 200 debit carrying a Savings
+// item's tag. The tag assigns the pot. It is not a pay-period item term.
 const MORTGAGE = 116;
 function householdWorld({ held = false, item = false } = {}) {
   const w = H.baseWorld();
@@ -58,9 +58,10 @@ function householdWorld({ held = false, item = false } = {}) {
   if (item) {
     w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }];
     w.savingsPool = { value: 1000 };
-    w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+    w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+    w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
       effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
+    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, tagIds: [201], account: 'chequing-a', payee: 'Invented outfitter' }));
   }
   return w;
 }
@@ -117,18 +118,19 @@ check('control household: three periods, each total from income, bills and the h
   assert.equal(p.forecast.predictedEndingBalance.amount, now.balanceAfterDeductions.amount);
 });
 
-check('held outflows and linked savings spending are named terms of the current period', () => {
+check('held outflows are a named term; a tagged savings purchase is not a second one', () => {
   const s = reconciles(packetOfHousehold(householdWorld({ held: true, item: true })));
   const bad = s.periods[0].balanceAfterDeductions;
-  // 1,400 - 0 - 400 - 200 (linked savings) - 400 (held To confirm) = 400.
-  assert.equal(bad.amount, 400);
+  // 1,400 - 0 - 400 - 400 (held To confirm) = 600. The tagged 200 is on the
+  // pot, not a pay-period term. The old 400 existed only because a category
+  // link created a 200 item term.
+  assert.equal(bad.amount, 600);
   assert.deepEqual(bad.terms, { periodIncome: 1400, assignedBills: 0, householdBudgetHold: 400,
-    savingsItemSpending: 200, heldOutflowSpending: 400 });
-  // The posted hold and linked item each leave the same pay-period remainder once.
+    heldOutflowSpending: 400 });
   const surplus = s.periods[0].stackSurplus;
   assert.equal(surplus.amount, bad.amount);
   assert.deepEqual(surplus.terms, { income: 1400, bills: 0, household: 400, mortgage: 0, credit: 0,
-    savingsItemSpending: 200, unexplainedPostedCash: 400 });
+    unexplainedPostedCash: 400 });
   // Bills ending balance: 2,000 observed - 400 household still to come = 1,600.
   const ending = s.periods[0].billsEndingBalance;
   assert.equal(ending.amount, 1600);
@@ -188,8 +190,9 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
 
 async function checkPrintedSurplus() {
   const { loadStackPage } = require('./lib/budget-page-harness');
-  for (const [options, expected] of [[{}, 1000], [{ held: true, item: true }, 400]]) {
-    // Pay 1400 less budget 400. The second world also has debits of 400 and 200.
+  for (const [options, expected] of [[{}, 1000], [{ held: true, item: true }, 600]]) {
+    // Pay 1400 less budget 400. The second world also holds a 400 debit.
+    // Its tagged 200 purchase is not a surplus term.
     const { data } = H.dataOf(householdWorld(options));
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');

@@ -17,9 +17,10 @@ function refundWorld(state) {
     { id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 500, confidence: 'confirmed', sinkingFund: false },
     { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
   ];
-  w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+  w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+  w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
     effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-  const linked = { category: 'Trip', account: 'savings', payee: 'Invented store' };
+  const linked = { category: 'Trip', account: 'savings', payee: 'Invented store', tagIds: [201] };
   w.transactions = [
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a' }),
     H.lm({ ...linked, date: '2026-10-12', amount: 500 }),

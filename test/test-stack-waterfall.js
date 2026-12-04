@@ -467,17 +467,20 @@ console.log('12. Surplus subtracts linked savings-item spending, so the waterfal
     w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
     w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }];
     w.savingsPool = { value: 1000 };
-    w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
+    w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+    w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, tagIds: [201], account: 'chequing-a', payee: 'Invented outfitter' }));
     const { data, packet, error } = H.dataOf(w);
     if (error) throw error;
     const rec = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: packet });
     const cur = rec.payPeriodViews.find(v => v.start === '2026-10-09');
     const render = (v, mod) => (mod || W).html({ data, plan: data.plan, recommendation: rec, selectedPeriodKey: v.start, Forecast: F }, {});
     const s = sumsOnScreen(render(cur));
-    ok(cur && cur.stackSummary.surplus.terms.savingsItemSpending === 200 && cur.stackSummary.surplus.amount === 800
-      && s.total === 1400 && s.surplus === 800 && s.minus.includes(200) && reconciles(s),
-    'on the real Forecast publication: the printed rows add up to the published +$800 Surplus', JSON.stringify([cur && cur.stackSummary.surplus, s]));
+    ok(cur && cur.stackSummary.surplus.terms && !('savingsItemSpending' in cur.stackSummary.surplus.terms)
+      && cur.stackSummary.surplus.amount === 1000
+      && s.total === 1400 && s.surplus === 1000 && !s.minus.includes(200) && reconciles(s),
+    'on the real Forecast publication: a tagged purchase is not a surplus term, so the printed rows add up to +$1,000',
+    JSON.stringify([cur && cur.stackSummary.surplus, s]));
     let checked = 0, withheld = 0;
     const broke = [];
     for (const v of rec.payPeriodViews) {

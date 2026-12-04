@@ -1,8 +1,9 @@
 'use strict';
 // Check 3 — Trip spending belongs only to its trip.
 // Spec: #787 6622324225 (check 3 scenarios), the adopted A4/A5 blueprint
-// #787 6620986508 §3 edge cases, §5 traps. Owner rule R3: category spending
-// counts against the item, whichever account paid; refunds net against it.
+// #787 6620986508 §3 edge cases, §5 traps. A savings pot is chosen by the item
+// tag. A category alone does not pick the pot. A purchase before the item's
+// confirmed anchor does not count. Refunds still net against the tagged item.
 // Invented numbers only; expectations hand-derived from those rules.
 //
 // Item links use the A4a (#840) private account-map shape:
@@ -19,7 +20,7 @@ function tripWorld(H) {
   w.commitments = [{ id: 'trip', label: 'Invented trip', date: TRIP_DATE, amount: 500, confidence: 'confirmed', sinkingFund: true }];
   w.savingsPool = {};
   w.tags = [{ id: 201, name: 'invented-trip-tag' }, { id: 202, name: 'invented-camp-tag' }];
-  w.links = [link('category', 106)];
+  w.links = [link('tag', 201)];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   return w;
 }
@@ -39,7 +40,7 @@ const scenarios = [
     id: '3.1', basis: 'spec', name: 'prepaid 100 from chequing counts against the trip: Paid 100, need 400, Savings not withdrawn',
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectFigure(H.goal(s, 'Invented trip'), 'Paid', '$100.00', 'trip Paid is 100');
@@ -52,7 +53,7 @@ const scenarios = [
     id: '3.2', basis: 'blueprint', name: 'the trip purchase is not also in Household or Other',
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expect(H.goal(s, 'Invented trip'), 'positive control: the trip goal row is listed');
@@ -67,8 +68,8 @@ const scenarios = [
     id: '3.3', basis: 'spec', name: 'refund of 30 nets against the trip: Paid 70, need and allocation adjust once',
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented airline' }),
-        H.lm({ date: '2026-10-12', amount: -30, category: 'Trip', payee: 'Invented airline' }));
+      w.transactions.push(H.lm({ date: '2026-10-10', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented airline' }),
+        H.lm({ date: '2026-10-12', amount: -30, category: 'Trip', tagIds: [201], payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectFigure(H.goal(s, 'Invented trip'), 'Paid', '$70.00', 'net paid is 100 - 30');
@@ -82,8 +83,8 @@ const scenarios = [
     id: '3.4', basis: 'blueprint', name: 'identified reversal of 100 returns the need to 500',
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented airline' }),
-        H.lm({ date: '2026-10-11', amount: -100, category: 'Trip', payee: 'Invented airline' }));
+      w.transactions.push(H.lm({ date: '2026-10-10', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented airline' }),
+        H.lm({ date: '2026-10-11', amount: -100, category: 'Trip', tagIds: [201], payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectFigure(H.goal(s, 'Invented trip'), 'Paid', '$0.00', 'net paid is 0');
@@ -92,15 +93,15 @@ const scenarios = [
     },
   },
   {
-    id: '3.5', basis: 'blueprint', name: 'purchase made before the item period still counts (no creation cutoff)',
-    // A Sep 5 purchase inside covered history with an explicit link: Paid 100.
+    id: '3.5', basis: 'blueprint', name: 'a purchase before the item life does not count',
+    // A Sep 5 purchase is inside covered history and inside the link window,
+    // but before the item anchor. It is not Paid. The old category rule counted it.
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-09-05', amount: 100, category: 'Trip', payee: 'Invented early booking' }));
+      w.transactions.push(H.lm({ date: '2026-09-05', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented early booking' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
-        H.expectFigure(H.goal(s, 'Invented trip'), 'Paid', '$100.00', 'pre-period purchase counts');
-        H.expectMatch(H.goal(s, 'Invented trip'), /\$400\.00/, 'need is 400');
+        H.expectMatch(H.figure(H.goal(s, 'Invented trip'), 'Paid'), /Unknown|Unavailable/, 'a purchase before the item life is not Paid');
       });
     },
   },
@@ -139,7 +140,7 @@ const scenarios = [
     },
   },
   {
-    id: '3.8', basis: 'blueprint', name: 'category says A and tag says B: no allocation, no duplicate',
+    id: '3.8', basis: 'blueprint', name: 'category says A and tag says B: the tag wins',
     async run(H) {
       const w = tripWorld(H);
       w.commitments.push({ id: 'camp', label: 'Invented camp', date: TRIP_DATE, amount: 300, confidence: 'confirmed', sinkingFund: true });
@@ -147,8 +148,8 @@ const scenarios = [
       w.transactions.push(H.lm({ date: '2026-10-11', amount: 60, category: 'Trip', tagIds: [202], payee: 'Invented outfitter' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
-        H.expectMatch(H.figure(H.goal(s, 'Invented trip'), 'Paid'), /Unknown|Unavailable/, 'trip attribution is Unknown');
-        H.expectMatch(H.figure(H.goal(s, 'Invented camp'), 'Paid'), /Unknown|Unavailable/, 'camp attribution is Unknown');
+        H.expectFigure(H.goal(s, 'Invented camp'), 'Paid', '$60.00', 'the camp tag wins');
+        H.expectFigure(H.goal(s, 'Invented trip'), 'Paid', '$60.00', 'the trip category does not take the purchase', true);
         H.expect(await listedCount(H, p, 'Invented outfitter') <= 1, 'no duplicate Household and item total');
         H.expectIncludes(s.all, 'Invented outfitter', 'the purchase stays visible');
       });
@@ -160,7 +161,7 @@ const scenarios = [
     // independently known pool (1,000 Savings) stays on the page.
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-10-11', amount: 40, category: 'Trip', payee: 'Invented anonymous', omitId: true }));
+      w.transactions.push(H.lm({ date: '2026-10-11', amount: 40, category: 'Trip', tagIds: [201], payee: 'Invented anonymous', omitId: true }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectMatch(H.figure(H.goal(s, 'Invented trip'), 'Paid'), /Unknown|Unavailable/, 'no credit for an unidentified row');
@@ -177,7 +178,7 @@ const scenarios = [
     async run(H) {
       const w = tripWorld(H);
       w.accounts.find(a => a.id === 'savings').value = 900;
-      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'savings', payee: 'Invented airline' }));
+      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], account: 'savings', payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const s = await H.snap(p);
         H.expectIncludes(s.savings, 'Reported combined savings: $900.00', 'observed stock is the only debit');
@@ -214,7 +215,7 @@ const scenarios = [
       w.planPatch = plan => { plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period',
         opening: { asOf: '2026-10-09', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } }; };
       w.transactions.push(
-        H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
+        H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }),
         H.lm({ date: '2026-10-12', amount: 100, account: 'savings', payee: 'Invented card payment', category: 'Transfer',
           raw: { category_name: 'Credit Card Payment' } }),
         H.lm({ date: '2026-10-12', amount: -100, account: 'travelvisa', providerAccountId: 9004, payee: 'PAYMENT - THANK YOU',
@@ -234,7 +235,7 @@ const scenarios = [
     // chequing through its own term. Hand-worked: 1,400 - 0 - 400 - 100 = 900.
     async run(H) {
       const w = tripWorld(H);
-      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' }));
+      w.transactions.push(H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented airline' }));
       await H.withBudget(w, async p => {
         const terms = await p.page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-bad-term]')]
           .map(e => [e.getAttribute('data-bad-term'), {
@@ -256,7 +257,7 @@ const scenarios = [
     // airline; its Lunch Money id is internal and must not be the only label.
     async run(H) {
       const w = tripWorld(H);
-      const tx = H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', payee: 'Invented airline' });
+      const tx = H.lm({ date: '2026-10-11', amount: 100, category: 'Trip', tagIds: [201], payee: 'Invented airline' });
       w.transactions.push(tx);
       await H.withBudget(w, async p => {
         const detail = await p.page.evaluate(() => [...document.querySelectorAll('[data-savings-link-evidence]')]

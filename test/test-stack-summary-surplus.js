@@ -124,9 +124,10 @@ function world({ held = false, item = false, bills = false, hydro = 90, heloc = 
   if (item) {
     w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true }];
     w.savingsPool = { value: 1000 };
-    w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
+    w.tags = [{ id: 201, name: 'invented-trip-tag' }];
+    w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
       effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, account: 'chequing-a', payee: 'Invented outfitter' }));
+    w.transactions.push(H.lm({ date: '2026-10-12', amount: 200, category: 106, tagIds: [201], account: 'chequing-a', payee: 'Invented outfitter' }));
   }
   return w;
 }
@@ -148,8 +149,8 @@ console.log('1. Hand-derived invented worlds');
   const cases = [
     ['control', {}, { bad: 1000, surplus: 1000, item: 0, held: 0 }],
     ['a held 400 debit', { held: true }, { bad: 600, surplus: 600, item: 0, held: 400 }],
-    ['a linked 200 item', { item: true }, { bad: 800, surplus: 800, item: 200, held: 0 }],
-    ['a held 400 debit and a linked 200 item', { held: true, item: true }, { bad: 400, surplus: 400, item: 200, held: 400 }],
+    ['a linked 200 item', { item: true }, { bad: 1000, surplus: 1000, item: 0, held: 0 }],
+    ['a held 400 debit and a linked 200 item', { held: true, item: true }, { bad: 600, surplus: 600, item: 0, held: 400 }],
   ];
   for (const [label, spec, want] of cases) {
     const vs = views(copies.shipped, harnessArgs(spec));
@@ -393,7 +394,10 @@ console.log('4. Every existing field is byte-equal');
 console.log('5. Mutants are caught');
 const hand = (F, spec, extra) => byStart(views(F, harnessArgs(spec, extra)), '2026-10-09');
 ok(surplusOf(hand(copies.subtractsHeld, { held: true })).amount === 200, 'subtracting the posted held debit twice is caught (200 instead of 600)');
-ok(surplusOf(hand(copies.noItem, { item: true })).amount !== 800, 'dropping the item term is caught (the item world reads 1,000)');
+ok(surplusOf(hand(copies.shipped, { item: true })).amount === 1000,
+  'a tagged purchase is not a surplus term; the old 800 was the category item term');
+ok(surplusOf(hand(copies.noItem, { item: true })).amount === 1000,
+  'with no item term published, dropping that subtraction changes nothing');
 ok(surplusOf(hand(copies.noCredit, { bills: true })).amount !== 555, 'dropping the credit term is caught (the bills world reads 590)');
 ok(surplusOf(hand(copies.noMortgageTerm, { bills: true })).amount !== 555, 'dropping the mortgage term is caught (the bills world reads 855)');
 ok(billsOf(hand(copies.mortgageInOther, { bills: true })).mortgage !== 300, 'a mortgage counted in other is caught');
