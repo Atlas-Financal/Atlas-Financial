@@ -2386,7 +2386,7 @@
           || tx.coverageCurrencyConflict === true
           || typeof txAccount !== 'string' || !txAccount || tx.accountRole === 'unmapped'
           || (tx.atlasAccountId && tx.account && tx.atlasAccountId !== tx.account)
-          || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous || tx.contradictoryEvidence) return null;
+          || tx.pendingPostedAmbiguous || tx.contradictoryEvidence) return null;
         return { date: tx.date, amount: tx.amount, account: txAccount };
       };
       const projected = found.map(project);

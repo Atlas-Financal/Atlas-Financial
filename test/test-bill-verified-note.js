@@ -162,8 +162,8 @@ console.log('3. What verifies nothing');
 {
   // The note on a pending payment: pending, plan, no check.
   const p = october(run([pay('2026-10-12', 40, { pending: true, notes: NOTE })]));
-  ok(p.evidence === 'pending' && p.counted === 90 && !p.cardCheck && p.paidConfirmed === false,
-    'the note on a pending payment: not confirmed, counted at the plan', JSON.stringify([p.evidence, p.counted]));
+  ok(p.evidence === 'none' && p.counted === 90 && !p.cardCheck && p.paidConfirmed === false,
+    'the note on an unsorted pending payment: not confirmed, counted at the plan', JSON.stringify([p.evidence, p.counted]));
   // The note on September's payment (another occurrence): October stays unverified.
   const q = october(run([pay('2026-10-12', 40)], { september: pay('2026-09-12', 90, { notes: NOTE }) }));
   ok(q.evidence === 'posted-differs' && q.counted === 90 && !q.cardCheck, 'the note on another occurrence\'s payment: October not confirmed, at the plan');

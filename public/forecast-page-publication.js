@@ -450,6 +450,8 @@
       if (row.billPaymentVerified === true) return posted === cents ? 'posted-verified' : 'posted-differs';
       return posted === cents && posted === stackBillPlannedCents(row) ? 'posted-equal' : 'posted-differs';
     }
+    // A sorted pending bill payment (OD-089) is paid. It is never more certain than estimated, and it draws no Pending mark.
+    if (row.sortedPendingPayment === true) return 'sorted-pending';
     // A pending payment that carries the bill-paid tie (billPaymentPendingTie): paid, marked pending, estimated at most.
     if (row.billPaymentPendingTie === true) return 'pending-tied';
     return billPaidState(row) === 'paid' ? 'pending' : 'none';
@@ -458,7 +460,7 @@
   // amount's trust below, the page's paid check (stackBillPaid) and stackSummary.bills.paid all read it,
   // so paid is the sum of the checked rows by construction.
   function stackBillPaidEvidence(evidence) {
-    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied';
+    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending';
   }
   function publishStackBillParts(view, bills) {
     const rows = Array.isArray(view.bills) ? view.bills : [];
@@ -476,7 +478,8 @@
       mark.row.stackBillPaid = stackBillPaidEvidence(evidence);
       // A tied pending payment is never more certain than estimated, nor than the plan it is counted at.
       const plan = billScheduleDisplayTrust(mark.row);
-      const trust = evidence === 'pending-tied' ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
+      const trust = evidence === 'pending-tied' || evidence === 'sorted-pending'
+        ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
         : stackBillPaidEvidence(evidence) ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
       // Never more certain than the row's own word: no word stays no word.
       if (trust != null) mark.row.stackBillAmountTrust = trust;

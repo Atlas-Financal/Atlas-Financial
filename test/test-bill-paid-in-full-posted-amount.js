@@ -15,7 +15,7 @@
  *   2b. Tied from the item's side (the row carries no recurring id): found under the rule's item is tied; under another
  *      item, under two items, twice under one, with pagination doubt, or with no read, is not.
  *   3. A tied fixed bill (amountFixed, D2) keeps no remainder; an untied one keeps it.
- *   4. A pending payment tied by the note line: counted as paid but read as pending on the card (no Paid, no check), estimated at most, counted at the plan; gone once the
+ *   4. A short sorted pending payment leaves its remainder and is not counted as the plan. A payee-only pending payment does not clear the bill. Gone once the
  *      pending row is gone.
  *   5. Controls: an untied payee-only payment of another amount stays unpaid at the plan; a category-only link stays
  *      unpaid; an untied payment equal to the plan is still checked (unchanged); a card minimum is unchanged.
@@ -147,19 +147,24 @@ console.log('3. A tied fixed bill keeps no remainder (D2); an untied one keeps i
     'tied 40 on the fixed 90 bill: PAID at 40, nothing remaining, checked', JSON.stringify([tiedFixed.row.status, tiedFixed.remaining, tiedFixed.counted]));
 }
 
-console.log('4. A tied pending payment counts as paid, marked pending, estimated at most');
+console.log('4. A short sorted pending payment leaves the remainder and is not counted as the plan');
 {
   const p = october(run([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  ok(p.evidence === 'pending-tied' && !p.check && /Bill [$]90, payment pending/.test(p.li) && p.trust === 'estimated' && p.counted === 90,
-    'pending tied by the note line: counted as paid, estimated, at the plan 90, but the card reads Pending, not Paid, until it posts', JSON.stringify([p.evidence, p.check, p.trust, p.counted]));
-  ok(p.paid === 90 && p.paidTrust === 'estimated', 'summed in bills.paid at estimated', JSON.stringify([p.paid, p.paidTrust]));
-  ok(p.row.status === 'pending', 'the row itself still reads pending: settlement and totals unchanged', p.row.status);
+  ok(p.row.status === 'still due' && p.row.remaining === 6 && p.row.actual === 84 && p.row.partlyPaidRemainder === true
+    && p.evidence !== 'pending-tied' && p.evidence !== 'sorted-pending' && !p.check
+    && !/Payment pending|Paid/.test(p.li),
+    'pending 84 of the plan 90, tied by the note: 6 remains, and the card says neither Paid nor Payment pending',
+    JSON.stringify([p.row.status, p.row.remaining, p.evidence, p.check, p.paid]));
+  ok(p.paid === 0, 'a short pending payment is not summed as the plan in bills.paid', JSON.stringify([p.paid, p.paidTrust]));
   const recPending = october(run([pay('2026-10-12', 84, { pending: true, ...tied })]));
-  ok(recPending.evidence === 'pending' && !recPending.check && recPending.paid === 0, 'a pending row with a recurring id is not tied (the note line alone ties a pending row)', recPending.evidence);
+  ok(recPending.row.remaining === 6 && recPending.paid === 0 && !recPending.check && recPending.evidence !== 'pending-tied',
+    'a short pending row with the recurring id leaves the same remainder and is not the full plan', recPending.evidence);
   const foundPending = october(run([pay('2026-10-12', 84, { id: 880002, pending: true })], { recurring: itemRead([[RECURRING, [880002]]]) }));
-  ok(foundPending.evidence === 'pending' && !foundPending.check, 'a pending row listed under the item is not tied either', foundPending.evidence);
+  ok(foundPending.evidence === 'none' && foundPending.row.status === 'still due' && foundPending.row.remaining === 90 && !foundPending.check && foundPending.paid === 0,
+    'a pending row only listed under the item is not a sorted payment', foundPending.evidence);
   const untiedPending = october(run([pay('2026-10-12', 84, { pending: true })]));
-  ok(untiedPending.evidence === 'pending' && !untiedPending.check && untiedPending.paid === 0, 'control: an untied pending payment is pending, not paid');
+  ok(untiedPending.evidence === 'none' && untiedPending.row.status === 'still due' && untiedPending.row.remaining === 90 && !untiedPending.check && untiedPending.paid === 0,
+    'control: a payee-only pending payment does not clear the bill');
   const gone = october(run([]));
   ok(gone.evidence === 'none' && !gone.check && gone.paid === 0, 'once the pending row is gone with no posted twin, nothing is counted');
 }
