@@ -147,8 +147,9 @@ function pageOptions(data, periods) {
     currentPeriodActuals: overlay && overlay.applied === true ? overlay.currentPeriodActuals : null,
     // The card-target publication's own evidence (desk ruling (E), #1573).
     cardPeriodBalanceEvidence: overlay && overlay.applied === true ? overlay.cardPeriodBalanceEvidence || null : null,
-    // Only what the card publication reads of the overlay (its applied flag and per-account overlays).
-    cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays } : null,
+    // The same narrowly scoped, applied card evidence the Budget page uses.
+    cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays,
+      ...(overlay.scopedCardRefresh === true ? { scopedCardRefresh: true } : {}) } : null,
     ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
     operatingPlan: overlay && overlay.operatingPlan,
     observedCash: overlay && overlay.observedCash,

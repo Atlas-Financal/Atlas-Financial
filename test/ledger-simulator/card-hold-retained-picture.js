@@ -142,10 +142,25 @@ async function checkRefreshAndReplay(multi = false) {
       assert.equal(independent.cardActivityHold, undefined);
       assert.equal(independent.spent.amount, 8);
       assert.equal(credit(current).totals.target.amount, null);
-      const page = await loadStackPage({ data: scoped, periods: { monthly: [] } });
+      const periods = { monthly: [] };
+      const page = await loadStackPage({ data: scoped, periods });
       assert.equal(page.status(), 'rendered');
       // Owner ruling (2026-12-02): the Credit rows stay bare, name and paid / total. A held card shows its last
       // reliable figure or a dash; the note and the date live only in the refresh-status line below.
+      // The figures check also runs Forecast itself before combining its
+      // count with the rendered-page capture. Compare the actual captured
+      // period fields, not just the option names or the shell's own values.
+      const Snapshot = require('../../scripts/figures-snapshot');
+      const rendered = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+      const prefix = 'period.' + rendered.start + '.';
+      const observed = Snapshot.buildFiguresSnapshot(scoped, periods);
+      assert.equal(observed[prefix + 'budgetHold'], rendered.budgetHold, 'the collector observes the scoped reserve');
+      assert.equal(observed[prefix + 'balanceAfterDeductions'], rendered.balanceAfterDeductions);
+      assert.ok(Number.isFinite(Snapshot.buildFiguresSnapshot(clear, periods)[prefix + 'budgetHold']),
+        'ordinary qualified refresh still publishes its independently verified budget reserve');
+      assert.equal(Object.hasOwn(Snapshot.pageOptions(clear, periods).cardLiveOverlay, 'scopedCardRefresh'), false);
+      const unapplied = { ...scoped, liveOverlay: { ...scoped.liveOverlay, applied: false } };
+      assert.equal(Snapshot.pageOptions(unapplied, periods).cardLiveOverlay, null, 'an unapplied overlay cannot admit scope');
       assert.doesNotMatch(page.blockHtml('credit'), /Purchases to confirm|As of|<small/);
       const shell = page.document.getElementById('stack-root');
       assert.match(shell.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
