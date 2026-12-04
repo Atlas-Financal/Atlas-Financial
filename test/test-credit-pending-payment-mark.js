@@ -54,8 +54,8 @@ async function renderCard(pending) {
 (async () => {
   console.log('1. Pending card payment is marked as pending on the row, aria-label, and sheet');
   const pend = await renderCard(true);
-  ok(pend.card.paidBack.reasons.includes('includes-pending') && pend.card.paidBack.amount === 20 && pend.card.minimumCovered.value === true,
-    'control: Forecast publishes paidBack $20 with includes-pending and minimumCovered true',
+  ok(pend.card.paidBack.reasons.includes('includes-pending') && pend.card.paidBack.amount === 20 && pend.card.minimumCovered.value === false,
+    'control: Forecast publishes paidBack $20 with includes-pending, and the minimum stays not yet paid (OD-088)',
     JSON.stringify({ amount: pend.card.paidBack.amount, reasons: pend.card.paidBack.reasons, covered: pend.card.minimumCovered.value }));
   ok(/\u2026\s*\+\$20\s*\/\s*\$20/.test(pend.rowText),
     'Credit row visible text shows the pending mark beside +$20 / $20', pend.rowText);

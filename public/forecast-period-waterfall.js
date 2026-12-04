@@ -1459,10 +1459,11 @@
       const earlierCardReserve = role === 'active' && !lookback && !planUnavailable && cardCoverage.status === 'ready'
         ? readyCloseCardReserveCents(plan, asOf, opts, cardCoverage,
           assignedBillRows.filter(row => billBelongsOnPaydayWaterfall(row, openingAsOf, openingSource)), itemSpend?.refs) : 0;
-      // #1829, desk ruling (E) (#1573): the close takes the same card term Balance After Deductions takes, from the one
-      // card-target publication (periodCardCredit), so a card minimum is never counted beside the purchases it repays.
-      // A card needs max(minimum, target) this period, not both: the bill load already holds the minimum and the hold the
-      // counted purchases, and cardRepaymentAdjustment = Credit − the minimums. A withheld adjustment withholds the close.
+      // The close takes the same card term Balance After Deductions takes, from the one card-target publication
+      // (periodCardCredit). The bill load already holds the scheduled minimum and the hold the counted purchases.
+      // cardRepaymentAdjustment = Credit − the minimums. OD-088: an unpaid minimum the purchases spilled onto stays in
+      // that Credit deduction until a posted payment cancels it, so the adjustment does not remove it early. A withheld
+      // adjustment withholds the close.
       const cashAfterHouseholdBudget = cashAfterBills != null && !annualSavingsUnknown && !annualSnapshotCarryUnknown
         && earlierCardReserve != null && itemSpend != null && heldSpend != null && beyondMinimum != null && budget.hold != null
         && cardAdjustmentCents != null

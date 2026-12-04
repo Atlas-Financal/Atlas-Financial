@@ -13,6 +13,9 @@ const F = require('../../public/forecast');
 // dollars), written from the invented household, not read back from Forecast:
 // the invented row is 12.34, so the Household budget hold, and so Surplus,
 // moves by exactly that amount against the control reading.
+// The control Surplus keeps the unpaid minimums (OD-088): pay 2,314.42 − kiln 65.76 − bell 13.14 − card
+// minimum 34.37 − second minimum 11.03 − line minimum 80.90 − hold 481.39 = 1,627.83. The day-0 groceries
+// (2.11 and 2.12) are already in that hold and do not cancel those minimums. Ruling E had published 1,632.06.
 const SEED = 73, DAY = 3;
 const UNEXPECTED = 'coverage-pay-down-card-activity-unexpected';
 const ROW = { id: 774001, key: 'manual', cents: 1234, payee: 'Invented merchant' };
@@ -39,7 +42,8 @@ async function proveOneUnexpectedCardRowKeepsBudget() {
   assert.equal(control.advice.cardPurchaseCoverage.status, 'ready');
   assert.equal(control.advice.cardPurchaseCoverage.unconfirmedCards, undefined, 'B: no card is To confirm');
   assert.deepEqual(control.advice.cardPurchaseCoverage.issues, [], 'B: no coverage issue');
-  assert.equal(dollars(control.summary.surplus.amount), 163206, 'B: Surplus');
+  // 2,314.42 − 65.76 − 13.14 − 34.37 − 11.03 − 80.90 − 481.39 = 1,627.83.
+  assert.equal(dollars(control.summary.surplus.amount), 162783, 'B: Surplus');
   assert.equal(dollars(control.view.billsAccountPeriodBalance.amount), 590914, 'B: Bills close');
   assert.equal(dollars(control.advice.paydayAllocation.available), 896779, 'B: payday allocation');
   assert.equal(control.advice.paydayAllocation.weeklyCap, 1235, 'B: weekly cap');
@@ -61,7 +65,8 @@ async function proveOneUnexpectedCardRowKeepsBudget() {
     [null, 'unavailable', ['card-activity-unexpected']], 'A: that card\'s Credit row reads To confirm');
   assert.equal(mbna.targetCovered.value, 'unknown', 'A: and its covered flag is unknown');
   // Budget targets, Surplus, payday allocation and every Savings item keep publishing.
-  assert.equal(dollars(spent.summary.surplus.amount), 161972, 'A: Surplus publishes (163206 less the invented 1234)');
+  // The row is budget spending on a card with no minimum: 1,627.83 − 12.34 = 1,615.49.
+  assert.equal(dollars(spent.summary.surplus.amount), 161549, 'A: Surplus publishes (162783 less the invented 1234)');
   assert.equal(spent.summary.surplus.trust, 'estimated', 'A: Surplus keeps its tag');
   assert.equal(dollars(spent.view.billsAccountPeriodBalance.amount), 589680, 'A: Bills close publishes, 590914 less the invented 1234 held as owed');
   assert.ok(!spent.view.operatingPlanUnavailable, 'A: the operating plan is not withheld');

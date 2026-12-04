@@ -537,6 +537,8 @@ function generated(p) {
     bill = cents(p.bill);
   const hold = cents(p.hold) + cents(p.otherHold),
     surplus = 100000 - cents(p.mortgage) - bill - hold;
+  // OD-088: the purchases spill onto the whole minimum. A posted payment cancels only what it paid.
+  const unpaidMinimum = Math.max(0, 2500 - paid);
   const base = observe(p, 'base');
   assert.equal(cents(base.l.spent.amount), purchases[0]);
   surfaces(base);
@@ -554,7 +556,7 @@ function generated(p) {
     assert.deepEqual(
       [cents(r.s.bills.paid), cents(r.view.budgetHold), cents(r.s.surplus.amount)],
       // #1980: the unlinked twins hold the card coverage (they may be two purchases), so no surplus amount is published.
-      [bill, hold, name === 'twins' ? null : surplus],
+      [bill, hold, name === 'twins' ? null : surplus - unpaidMinimum],
       name
     );
     if (name === 'twins') {
@@ -589,9 +591,14 @@ function generated(p) {
       [charges, charges - paid, paid >= 2500, false], name
     );
     const extraHold = ['external', 'business'].includes(name) ? 0 : purchases[1];
+    // An excluded purchase is not counted above, so it fills the target above the minimum first.
+    // Budgeted charges spill onto the minimum only by what that excluded amount leaves open.
+    // A posted payment cancels that spill and nothing more. The other three count both purchases, so the whole minimum spills.
+    const spilled = extraHold === 0 ? Math.min(2500, Math.max(0, 2500 - purchases[1])) : 2500;
+    const keptMinimum = Math.max(0, spilled - paid);
     assert.deepEqual(
       [cents(r.s.bills.paid), cents(r.view.budgetHold), cents(r.s.surplus.amount)],
-      [bill, hold + extraHold, surplus - purchases[1]], name
+      [bill, hold + extraHold, surplus - purchases[1] - keptMinimum], name
     );
     assert.deepEqual(
       [l.spent.trust, l.target.trust, l.stillToPayBack.trust, l.deduction.trust, r.s.surplus.trust],
@@ -620,11 +627,12 @@ function generated(p) {
     );
     assert.equal(l.stillToPayBack.trust, 'estimated', name + ' remainder trust');
     assert.equal(cents(r.view.budgetHold), hold);
-    // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row, so the
-    // Credit deduction is bounded by it under desk ruling (E): max(0, minimum - known charges), not the whole minimum.
-    // A reshuffle that loses the counted charges themselves (as a transfer or payment) still deducts the minimum.
+    // #1723: a reshuffle that leaves only an unconfirmed card credit (the refund) keeps the known charge row.
+    // OD-088: that charge spills onto the minimum, and the posted payment cancels only what it paid.
+    // A reshuffle that loses the counted charges themselves (manual) still deducts the whole minimum:
+    // nothing spilled, so the payment does not release it.
     if (HELD_RESHUFFLE.has(name)) assert.equal(r.s.surplus.amount, null, name + ' surplus withheld');
-    else assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? Math.max(0, 2500 - purchases[0]) : 2500), name + ' surplus');
+    else assert.equal(cents(r.s.surplus.amount), surplus - (name === 'refund' ? unpaidMinimum : 2500), name + ' surplus');
     surfaces(r);
   }
   for (const name of ['payerRecategorized', 'plainRecategorized']) {

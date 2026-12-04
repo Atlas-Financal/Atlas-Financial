@@ -6,6 +6,9 @@
 // from the invented world, never read back from the code under test:
 // Bills 500, a 25 card minimum due today, a 150 grocery allowance, period
 // income 1000, card posted balance 400 before this period.
+// The unpaid 25 minimum counts against Surplus until a posted payment cancels it (OD-088). A purchase
+// inside the 150 allowance does not cancel it: Surplus is 1,000 − 25 − 150 = 825. Ruling E cancelled
+// that minimum once the purchase was in the Budget and published 850.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -136,7 +139,8 @@ try {
     assert(advice.currentPeriodAction.bills.some(bill => bill.id === 'travel' && bill.remaining === 25),
       'the scheduled minimum is still an independent fact');
     assert.equal(active.stackSummary.surplus.terms.income, 1000);
-    assert.equal(active.stackSummary.surplus.amount, 1000 - 150, 'either reading leaves groceries inside 150');
+    // Groceries stay inside the 150 allowance. The unpaid 25 minimum still counts: 1,000 − 25 − 150 = 825.
+    assert.equal(active.stackSummary.surplus.amount, 1000 - 25 - 150, 'either reading leaves groceries inside 150');
     assert.notEqual(active.stackSummary.surplus.trust, 'calculated');
     assert.equal(active.stackSummary.credit.lines.find(row => row.id === 'travelvisa').spent.amount, 60);
     // From today, when its own gates allow it, is never above the cautious bound.
@@ -244,8 +248,9 @@ try {
     const crossing = scenario(twin(100));
     assert.equal(crossing.coverage.estimateBasis, TWIN);
     assert.equal(crossing.coverage.reservedCash, 200);
-    // Balance After Deductions depends on the reading here: 850 for one charge,
-    // 800 for two. Neither is published from the twin, and nothing funds from it.
+    // Balance After Deductions depends on the reading here: 825 for one charge
+    // (1,000 − 25 − 150; the charge is inside the allowance and the minimum stays),
+    // 775 for two (1,000 − 25 − 200). Neither is published from the twin, and nothing funds from it.
     const packet = packetOf(crossing);
     assert.equal(packet.forecast.predictedEndingBalance.status, 'unavailable');
     assert.equal(packet.forecast.payPeriodTotals.status, 'unavailable');
