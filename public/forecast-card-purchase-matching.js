@@ -1364,6 +1364,9 @@
       [purposeUnconfirmed, CARD_CREDIT_PURPOSE_ESTIMATE_BASIS], [sourceUnconfirmed, CARD_PAYMENT_SOURCE_ESTIMATE_BASIS]]
       .filter(([rows]) => rows.length > 0).map(([, basis]) => basis);
     const destinationEstimate = !issues.length && estimateKinds.length > 0;
+    // A different unconfirmed movement can add To-confirm detail, never
+    // authorize proposals the note-only evidence could not support alone.
+    const noteEstimate = billsNoteOnlyPeriods.size > 0 && !issues.length && !verifiedShortfall && !boundedTwin;
     const estimateBasis = !destinationEstimate ? null
       : estimateKinds.length === 1 ? estimateKinds[0] : CARD_ROWS_ESTIMATE_BASIS;
     // Opening carry can fall inside a cycle. Only a corresponding visible
@@ -1435,12 +1438,12 @@
       ...(boundedTwin ? { trust: 'estimated', estimateBasis: CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
         estimateReason: CARD_PURCHASE_TWIN_ESTIMATE_REASON } : {}),
       // The new first-proof entry counts now, but it is not an observed issuer movement.
-      ...(billsNoteOnlyPeriods.size && !issues.length && !verifiedShortfall && !boundedTwin && !destinationEstimate
+      ...(noteEstimate
         ? { trust: 'estimated', estimateBasis: CARD_BILLS_NOTE_ESTIMATE_BASIS,
           estimateReason: CARD_STRICT_ESTIMATE_REASONS[CARD_BILLS_NOTE_ESTIMATE_BASIS] } : {}),
-      ...(destinationEstimate ? { trust: 'estimated', estimateBasis,
-        estimateReason: CARD_ESTIMATE_REASONS[estimateBasis],
-        toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
+      ...(destinationEstimate && !noteEstimate
+        ? { trust: 'estimated', estimateBasis, estimateReason: CARD_ESTIMATE_REASONS[estimateBasis] } : {}),
+      ...(destinationEstimate ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
           question: cardPaymentDestinationConflict(leg.tx)
             ? 'To confirm: which card did this pay? Its payee, category and note don\'t agree on one card.'
             : 'To confirm: which card did this pay?',

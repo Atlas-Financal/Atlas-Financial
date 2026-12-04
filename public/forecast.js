@@ -70,7 +70,7 @@
     get cardCoverageHolderMatches() { return cardCoverageHolderMatches; },
     get cardCoverageNoAdvice() { return cardCoverageNoAdvice; },
     get cardCoverageState() { return cardCoverageState; },
-    get cardCoverageTrust() { return cardCoverageTrust; },
+    cardCoverageTrust,
     get cardEstimateCause() { return cardEstimateCause; },
     get cardMatchEstimateEligible() { return cardMatchEstimateEligible; },
     get cardMatchPeriodRemaining() { return cardMatchPeriodRemaining; },
@@ -13657,12 +13657,10 @@
   const CARD_BILLS_SHORTFALL_ESTIMATE_BASIS = 'card-bills-backing-shortfall';
   const CARD_BILLS_NOTE_ESTIMATE_BASIS = 'card-bills-note-first-evidence';
   const CARD_BILLS_SHORTFALL_ESTIMATE_REASON = 'Budget funding schedule unavailable.';
-  // One unresolved pending/posted purchase twin held at its upper reserve
-  // (both copies unpaid). Its reason is the existing funding-schedule line.
+  // Hold both possible purchase-twin debits unpaid; the reason is the existing funding-schedule line.
   const CARD_PURCHASE_TWIN_ESTIMATE_BASIS = 'card-purchase-replacement-unresolved';
   const CARD_PURCHASE_TWIN_ESTIMATE_REASON = CARD_BILLS_SHORTFALL_ESTIMATE_REASON;
-  // Strict estimate bases: the cautious figures stay visible, and no payment,
-  // weekly, extra-debt, transfer or funding proposal rests on them.
+  // Strict estimates show cautious figures without authorizing spending or funding proposals.
   const CARD_STRICT_ESTIMATE_REASONS = Object.freeze({
     [CARD_BILLS_NOTE_ESTIMATE_BASIS]: 'The Bills debit already counts as the payment. Funding proposals that need an updated issuer balance are unavailable.',
     [CARD_BILLS_SHORTFALL_ESTIMATE_BASIS]: CARD_BILLS_SHORTFALL_ESTIMATE_REASON,
@@ -13671,8 +13669,7 @@
   function cardStrictEstimateBasis(coverage) {
     return !!coverage && Object.hasOwn(CARD_STRICT_ESTIMATE_REASONS, coverage.estimateBasis || '');
   }
-  // No action prompt either: a strict basis, or a withheld coverage whose
-  // issues include an unresolved pending/posted replacement.
+  // No action prompts under a strict estimate or an unresolved replacement hold.
   function cardCoverageNoAdvice(coverage) {
     return cardStrictEstimateBasis(coverage) || (!!coverage && coverage.status === 'unavailable'
       && (coverage.issues || []).some(row => row?.code === 'coverage-replacement-ambiguous'));

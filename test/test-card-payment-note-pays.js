@@ -114,6 +114,43 @@ for (const [name, extra] of [['no note', {}], ['unknown card', { notes: 'card pa
       }
     }
   }
+  // A separate unresolved cash movement or card credit must stay visible
+  // without downgrading the strict first-evidence restriction.
+  const unknownDebit = ['bills', 5, null, 'cash', { payee: 'Invented unassigned transfer' }];
+  const unknownCredit = ['card2', -5, null, 'refund', { category_name: 'Invented unknown credit' }];
+  const noSource = ['card2', -5, null, 'credit', { payee: 'Invented unmatched issuer credit' }];
+  for (const [why, unresolved, unresolvedBasis] of [
+    ['unassigned Bills debit', unknownDebit, 'card-payment-destination-unconfirmed'],
+    ['unexplained issuer credit', unknownCredit, 'card-credit-purpose-unconfirmed'],
+    ['issuer credit with no payer', noSource, 'card-payment-source-unconfirmed'],
+  ]) {
+    const s = run(world([purchase, generic('Credit Card Payment'), unresolved], { twoCards: true }));
+    const { paydayAllocation: allocation } = s.advice;
+    check(allocation.spendPermission === null && allocation.weeklyCap === null,
+      why + ': alongside the note it never authorizes spending (got ' + allocation.spendPermission
+      + ' and ' + allocation.weeklyCap + ')');
+    const basis = 'card-bills-note-first-evidence';
+    check(s.coverage.status === 'ready' && s.coverage.trust === 'estimated' && s.coverage.estimateBasis === basis,
+      why + ': the strict estimate still owns the combined deduction');
+    check(s.coverage.payments.length === 1 && s.coverage.payments[0].amount === 105
+      && s.coverage.payments[0].accountLabel === 'Invented card' && s.coverage.reservedCash === 0,
+      why + ': only the named debit is counted, once');
+    check(s.coverage.toConfirm.length === 1 && s.coverage.toConfirm[0].basis === unresolvedBasis
+      && s.coverage.toConfirm[0].amount === 5, why + ': the independent To-confirm detail remains');
+    check(s.period.fromTodayFunding.availableNow === (unresolved === unknownDebit ? 320 : 325),
+      why + ': cash already reflected in the opening is not deducted twice');
+    const packet = require('../scripts/assistant-packet').buildPacket({
+      data: s.observed.data, periods: { monthly: [] }, questionsMarkdown: '',
+    });
+    check(JSON.stringify(packet.forecast.cardCoverageEstimate) === JSON.stringify({ basis,
+      reason: s.coverage.estimateReason, toConfirmCount: 1 }),
+    why + ': the assistant packet reads both the strict gate and the unresolved count');
+  }
+  const arrived = run(world([purchase, generic('Credit Card Payment'), unknownDebit, mirror], { twoCards: true }));
+  check(arrived.coverage.payments.length === 1 && arrived.coverage.toConfirm.length === 1
+    && arrived.coverage.estimateBasis === 'card-payment-destination-unconfirmed',
+  'when the linked receiving entry appears, only the unrelated movement still needs confirmation');
+
   for (const [why, debit] of [
     ['amount-derived note', generic('Credit Card Payment', TRAVEL + ' (by amount)')],
     ['unknown note', generic('Credit Card Payment', 'card payment: Invented unknown card')],
