@@ -311,11 +311,8 @@ function taggedCardWorld(rows) {
     const billsCash = data.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value;
     assert.notEqual(result.classOf(-100).kind, 'savings-item');
     assert.equal(result.classOf(-4).kind, 'savings-item');
-    // Only the payment above the scheduled HELOC minimum fits no row; it is a line item under Other spending (D6).
-    assert.ok(!result.period.plannedPeriodCloseTerms.heldOutflowSpending, 'no separate held term remains');
-    assert.deepEqual(result.period.householdBudget.find(row => row.id === 'other-spending').recon
-      .filter(row => row.reclassifiedCashDebit === true).map(row => row.amount), [100 - 70],
-    'only the payment above the scheduled HELOC minimum is listed under Other spending');
+    assert.equal(result.period.plannedPeriodCloseTerms.heldOutflowSpending, 100 - 70,
+      'only the payment above the scheduled HELOC minimum is a held outflow');
     return [billsCash, heloc.balance.amount, heloc.paidBack.amount, cost(result).taggedSpend.amount,
       result.period.plannedPeriodCloseTerms.savingsItemSpending, result.period.balanceAfterDeductions, result.period.plannedPeriodClose];
   };

@@ -126,8 +126,8 @@ const noNumbers = bc => !/\d\.\d\d|"gap":-?\d/.test(JSON.stringify({ ...bc, acco
   eq(world({ legs: pair }).bc.gap, 0, '10: a proven A to B pair of 200 nets to zero: 0.00');
   eq(world({ legs: pair }).bc.lists.atTheBankNotCounted.length, 0, '10: the proven pair is counted (moved between accounts), so neither leg is listed as uncounted');
   law(world({ legs: pair }).bc, '10');
-  eq(world({ legs: [pair[0]] }).bc.gap, 0, '10: a debit leg without its partner is counted under Other spending (D6): 0.00');
-  eq(world({ legs: [pair[1]] }).bc.gap, 200, '10: a credit leg without its partner is still not counted: reads +200.00');
+  eq(world({ legs: [pair[0]] }).bc.gap, -200, '10: one leg without its partner reads -200.00; an own-account transfer with its other side unposted stays out of Other spending');
+  eq(world({ legs: [pair[1]] }).bc.gap, 200, '10: a credit leg without its partner is not counted: reads +200.00');
 }
 
 // ---- 13: the edge day: the saved balance carries no cut, so rows dated the opening day are neither counted nor guessed at
