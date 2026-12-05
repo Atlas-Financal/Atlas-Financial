@@ -36,7 +36,7 @@
   normalizeCategoryLabel, obligationCycleAmount, obligationHasAmountSchedule, obligationNamedCycle,
   occurrenceTrustFields, occurrences, openingCashState, operatingEventAmount, operatingPayPeriodWindows,
   outgoingETransfersPublication, payPeriodTimelineBound, paydayCalendar, paydaySettlementState,
-  pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, pendingUnknown, periodBadTrustCardPart,
+  pendingBillReplacement, pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, pendingUnknown, periodBadTrustCardPart,
   periodOriginDate, periodWaterfallCombinedTrust, periodWaterfallTotalTrust, planDefaultView, planNextPeriodView,
   planPastPeriodViews, planPaydayCarryoverTrend, planSpendPaydayFunding, planWeekViews, plannedDebt,
   postedAccountMovements, postedBillsAccountCash, postedHouseholdChequingCash, prependSavedOnlyCloses, projectDebts,
@@ -2427,7 +2427,7 @@
           || tx.coverageCurrencyConflict === true
           || typeof txAccount !== 'string' || !txAccount || tx.accountRole === 'unmapped'
           || (tx.atlasAccountId && tx.account && tx.atlasAccountId !== tx.account)
-          || tx.pendingPostedAmbiguous || tx.contradictoryEvidence) return null;
+          || (tx.pendingPostedDuplicate && !pendingBillReplacement(tx)) || tx.pendingPostedAmbiguous || tx.contradictoryEvidence) return null;
         return { date: tx.date, amount: tx.amount, account: txAccount };
       };
       const projected = found.map(project);
