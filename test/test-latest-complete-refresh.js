@@ -560,11 +560,11 @@ async function controllerProof() {
     const site = await helpers.atlas(mock);
     try {
       const request = async force => {
-        const response = await fetch(site.base + '/data.json' + (force ? '?refresh=force' : ''), { headers: { cookie: site.cookie } });
+        const response = await helpers.settledBrowserPage(site, force);
         return { response, data: await response.json() };
       };
       eq((await request(false)).response.status, 200, 'cold failed ordinary route serves unavailable packet');
-      eq((await request(true)).response.status, 503, 'no complete refresh forced route stays unavailable');
+      eq((await request(true)).data.liveOverlay.operatingPlan, 'unavailable', 'failed cold check does not invent a complete picture');
       mock.mode('ok'); mock.payload({ ...Fixture.payload(), tags: [] });
       const first = await request(true); eq(first.response.status, 200, 'complete authenticated route succeeds');
       mock.mode('laterFailure'); const forced = await request(true);
