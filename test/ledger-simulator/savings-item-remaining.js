@@ -7,6 +7,7 @@ const F = require('../../public/forecast');
 const Live = require('../../scripts/live-plan');
 const Memory = require('../../scripts/server-observation-memory');
 const H = require('../acceptance/harness');
+const { nativeRefundGroup } = require('./savings-refund-posting');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { walk } = require('../lib/served-visibility');
 const { build } = require('./habits');
@@ -50,6 +51,10 @@ async function update(memory, event, day, openingCents, historyDays = 120) {
   for (const goal of input.data.plan.commitments) goal.sinkingFund = true;
   input.accountMap.savingsLinks.links.find(link => link.goalRef.id === 'loom').effectiveFrom = date(-40);
   input.historyDays = historyDays;
+  if (event.refundGroup) {
+    const members = event.refundGroup.map(id => input.payload.transactions.find(row => row.id === id));
+    if (members.every(Boolean)) input.payload.transactions.push(nativeRefundGroup(members));
+  }
   const withdrawn = event.entries.filter(entry => entry.key === 'pool' && entry.day <= day)
     .reduce((sum, entry) => sum + entry.cents, 0);
   const stock = (openingCents - withdrawn) / 100;
@@ -98,6 +103,7 @@ async function proveEarlierItemActivity() {
   const event = build(SEED, 'savings-refund', 1);
   const target = build(SEED, 'savings-card', 2);
   const [earlierPurchase, refund] = event.rows;
+  event.refundGroup = [earlierPurchase.id, refund.id];
   assert.equal(earlierPurchase.cents, 2151);
   refund.cents = -earlierPurchase.cents;
   refund.when = 3;

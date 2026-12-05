@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 
 // #1808 (Dale, #821 7263574345), amended by #2181 (LEAD 15, B5): on the Stack Savings card an item row is funded / needed
 // until a purchase is tagged to it. Once spending is tagged, the row prints what its opened sheet prints, in plain words:
@@ -40,6 +42,7 @@ function served(rows) {
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     ...rows.map(([date, amount]) => H.lm({ date, amount, payee: 'Invented merchant', tags: [TAG] })),
   ];
+  if (rows.length === 2) w.transactions.push(nativeRefundGroup(w.transactions.slice(1)));
   const observation = H.dataOf(w);
   assert.ifError(observation.error);
   const data = observation.data;

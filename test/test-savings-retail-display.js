@@ -5,6 +5,7 @@ const O = require('../scripts/provider-observe');
 const Refresh = require('../scripts/server-live-refresh');
 const H = require('./acceptance/harness');
 const Mock = require('./test-server-observation-memory');
+const { nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 const DAY = '2026-10-14';
 const DATE = '2026-11-12';
 const TAG = 731;
@@ -190,7 +191,8 @@ async function browser({ first, reloaded }, paid, grouped, complete, partial) {
 
   const debt = world();
   debt.accounts.push({ id: 'heloc', providerId: 9088, role: 'heloc', collection: 'debts', label: 'Invented line', value: 400 });
-  debt.transactions.push(purchase({ amount: -15, payee: 'Invented merchant return' }),
+  const refund = purchase({ amount: -15, payee: 'Invented merchant return' });
+  debt.transactions.push(refund, nativeRefundGroup([debt.transactions[1], refund]),
     purchase({ amount: -40, providerAccountId: 9088, account: 'heloc', originalName: 'EF789 TFR-FR INVENTED', payee: 'Invented receiving settlement' }));
   const debtData = observed(debt);
   const debtPacket = debtData.liveOverlay.currentPeriodActuals;
