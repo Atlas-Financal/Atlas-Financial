@@ -895,9 +895,9 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
     if (!localId) continue;
     const rule = rules.find(item => item && item.eventId === hits[0].id);
     const evidence = transactionIdentityEvidence(tx, rule);
-    // The ledger sort already on the row (transactionIdentityEvidence): a recurring link, an item or
-    // "bill paid:" note, or a confirmed single-bill category. A payee match alone is not that sort.
-    const sorted = evidence === 'recurring' || evidence === 'item-note' || evidence === 'category';
+    // The ledger sort already on the row (transactionIdentityEvidence): a recurring link, or an item or
+    // "bill paid:" note. A payee match alone is not that sort, and neither is a category alone (pending-twin-counts-once case 1).
+    const sorted = evidence === 'recurring' || evidence === 'item-note';
     const householdBill = ((plan && plan.bills) || []).some(bill => bill && bill.id === hits[0].id)
       && !isCardPaidPlanBill(plan, hits[0].id);
     const fellOff = !!(absent && tx.providerTransactionId != null && absent.has(String(tx.providerTransactionId)));
