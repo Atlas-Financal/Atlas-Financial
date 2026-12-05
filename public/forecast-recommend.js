@@ -2741,7 +2741,7 @@
       for (const row of plan.startingCash?.breakdown || []) {
         if (!row || !openingCash.accounts.includes(row.id)) continue;
         rowsOfUnknown++;
-        if (row.laggedBehind === true && row.unknown !== true && typeof row.evidenceDate === 'string') markedLagging++;
+        if (row.laggedBehind === true && row.unknown !== true && typeof row.laggedEvidenceDate === 'string') markedLagging++;
       }
       if (rowsOfUnknown === openingCash.accounts.length && markedLagging === rowsOfUnknown) openingCash.lagOnly = true;
       base.openingCash = openingCash;

@@ -417,7 +417,7 @@ function assertFreshLivePacket(data, report, liveAsOf) {
       || unresolvedReplacementUnknownForDebt(debt, pendingRows, report, liveAsOf);
     if (!fresh) fail(`pending-freshness-unproven: ${locator}`);
   }
-  return lagging.map(row => row.id);
+  return lagging;
 }
 
 // A same-day refresh is withheld when a required cash balance it reads is a
@@ -1740,9 +1740,11 @@ function overlayLiveState(input) {
   // page and in any retained picture, while figures that do not depend on the
   // cash total keep printing. Applied after the opening write rule above,
   // which guards every other overlay.
-  for (const id of laggingCash) {
-    const row = cashRow(next, id);
-    if (row) { row.value = null; row.laggedBehind = true; }
+  // The marker carries the PROVIDER's qualified reading date (never a date for the canonical
+  // row, which keeps whatever date it had, dated or not), so the lag proof does not depend on it.
+  for (const lag of laggingCash) {
+    const row = cashRow(next, lag.id);
+    if (row) { row.value = null; row.laggedBehind = true; row.laggedEvidenceDate = lag.evidenceDate; }
   }
   const allRefused = refused.concat(postingRefused).sort((a, b) =>
     String(a.locator || a.reason).localeCompare(String(b.locator || b.reason))

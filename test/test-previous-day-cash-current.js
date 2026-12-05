@@ -731,7 +731,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const { clockAt = at, ...rest } = options;
     now = clockAt; mock.payload(answer); let check = null; const before = mock.calls.length;
     try {
-      const data = await quiet(() => Refresh.serve(canonical(), { ...serverEnv, ATLAS_LIVE_OVERLAY_NOW: at }, { ...rest, onCheck(value) { check = value; } }));
+      const data = await quiet(() => Refresh.serve((rest.canonicalFor || canonical)(), { ...serverEnv, ATLAS_LIVE_OVERLAY_NOW: at }, { ...rest, onCheck(value) { check = value; } }));
       await Promise.all(exits);
       return { data, check, calls: mock.calls.length - before };
     } catch (error) { await Promise.all(exits); return { error: error.code || error.message, calls: mock.calls.length - before }; }
@@ -784,6 +784,26 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq([lagReplay.calls, lagReplay.check.source, lagReplay.check.qualified], [0, 'memory', true],
       '#2196: the one-behind cohort replays from memory with no provider request');
     eq(lagSplit(lagReplay), lagSplit(lagCold), '#2196: the retained replay publishes the same split as the cold read (the rendered independent figures are proved in the simulator presentation case)');
+    // Atlas, #2196 (final): the same admitted provider evidence, only the canonical chequing-b
+    // row's date varied (undated vs dated), cold and retained: the PUBLISHED income and Household
+    // are present on both, and the combined cash stays withheld. No canonical date is invented.
+    const published = r => {
+      const advice = F.recommend(r.data.plan, r.data.meta.asOf, F.budgetRecommendInputs(r.data, {}));
+      const v = (advice.payPeriodViews || []).find(view => view.role === 'active');
+      const has = value => value != null && Number.isFinite(Number(value));
+      return [v && has(v.incomeTotal), v && has(v.budgetHold), v && v.operatingPlanUnavailable === true,
+        F.spendableHouseholdCash(r.data.plan)];
+    };
+    const datedCanonical = () => { const d = canonical(); for (const row of d.plan.startingCash.breakdown) if (row.id === 'chequing-b') row.evidenceDate = '2026-08-18'; return d; };
+    const undatedCanonical = () => { const d = canonical(); for (const row of d.plan.startingCash.breakdown) if (row.id === 'chequing-b') delete row.evidenceDate; return d; };
+    for (const [label, factory] of [['dated', datedCanonical], ['undated', undatedCanonical]]) {
+      const proc = freshProcess();
+      const cold = await serve(proc, mixedAnswer, REQUEST, { preferObservation: true, canonicalFor: factory });
+      const warm = await serveFixed(proc, mixedAnswer, '2026-08-20T18:02:00.000Z', REQUEST, { preferObservation: true, canonicalFor: factory });
+      eq([published(cold), published(warm), warm.calls, warm.check.source],
+        [[true, true, false, null], [true, true, false, null], 0, 'memory'],
+        '#2196: ' + label + ' canonical row, cold and retained: income and Household published, cash withheld');
+    }
     eq([lagSplit(lagCold)[0], lagSplit(lagCold)[1]], [null, null],
       '#2196: no cash total is published from the one-behind cohort, cold or replayed');
     const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });

@@ -801,9 +801,31 @@ console.log('\n=== 11c. #1714: one cash account a day behind keeps the period ==
     observedCash: result.data.liveOverlay.observedCash,
   });
   const current = (advice.payPeriodViews || []).find(p => p && p.timelineRole === 'current');
-  ok(current && Number.isFinite(Number(current.stackSummary
-    && current.stackSummary.surplus && current.stackSummary.surplus.amount)),
-    'the current period surplus prints');
+  // Atlas, #2196 (final): both sides must be asserted as PUBLISHED values, never through numeric
+  // coercion of null. Withheld: everything built on the combined cash. Kept: income and Household.
+  const present = value => value != null && Number.isFinite(Number(value));
+  const split = view => [present(view && view.incomeTotal), present(view && view.budgetHold),
+    view && view.stackSummary && view.stackSummary.surplus && present(view.stackSummary.surplus.amount),
+    view && view.operatingPlanUnavailable === true];
+  ok(JSON.stringify(split(current)) === JSON.stringify([true, true, false, false]),
+    'undated canonical row: income and Household hold are published, surplus is withheld, plan not held',
+    split(current));
+  ok(typeof bRow.laggedEvidenceDate === 'string' && bRow.evidenceDate == null,
+    'the lag marker carries the provider\'s qualified date; the canonical row is not given one');
+  // Same admitted provider evidence, only the canonical row's date varied: the dated variant must
+  // publish the identical split.
+  const datedCanonical = clone(liveData);
+  for (const row of datedCanonical.plan.startingCash.breakdown) if (row.id === 'chequing-b') row.evidenceDate = '2026-08-13';
+  const datedResult = overlay(datedCanonical, { fetchedAt: FETCHED_AT,
+    tweaks: { cashBalanceDateById: { 'chequing-b': '2026-08-20T17:55:00.000Z' } } });
+  const datedAdvice = Forecast.recommend(datedResult.data.plan, LIVE_AS_OF, {
+    debts: datedResult.data.debts, currentPeriodActuals: datedResult.data.liveOverlay.currentPeriodActuals,
+    operatingPlan: datedResult.data.liveOverlay.operatingPlan, observedCash: datedResult.data.liveOverlay.observedCash });
+  const datedCurrent = (datedAdvice.payPeriodViews || []).find(p => p && p.timelineRole === 'current');
+  ok(JSON.stringify(split(datedCurrent)) === JSON.stringify(split(current))
+    && datedCurrent.incomeTotal === current.incomeTotal && datedCurrent.budgetHold === current.budgetHold,
+    'dated and undated canonical rows publish the same income and Household for the same provider evidence',
+    [split(datedCurrent), split(current)]);
   // This fixture's opening rows are undated, so no per-row evidence date is
   // asserted here; the dated-row stale failure is proven by the simulator
   // gate case. The trust packet is the comparison: the lagging case differs
