@@ -1064,10 +1064,11 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
   ok(frozenResult.plan.opening.paydaySnapshot?.opening===independent,'a valid recorded payday snapshot remains usable without a new original-cash reconstruction');
 }
 
-console.log('\n=== 11. dated cash opening loses its first gap day once the 120-day read cannot reach it (pinned boundary; repair is the next consumer) ===');
+console.log('\n=== 11. dated cash opening keeps its first gap day after the 120-day read passes it (#2206: the live reader sizes for the opening, bounded at one year) ===');
 {
-  // FOUNDATION — NOT COMPLETION. This pins today's boundary; it does not
-  // fix it. All figures and dates below are invented and worked by hand,
+  // 11a-11e pin the fixed-span boundary the reader used to hit; 11g-11i
+  // prove the repair (the live reader sizes its read for the dated cash
+  // opening). All figures and dates below are invented and worked by hand,
   // independent of the code under test:
   //   Opening as-of 2026-08-19, so the first gap day is 2026-08-20.
   //   2026-08-20 + 120 days: Aug 21–31 = 11, + Sep 30 = 41, + Oct 31 = 72,
@@ -1174,9 +1175,10 @@ console.log('\n=== 11. dated cash opening loses its first gap day once the 120-d
 
   // 11b. The adaptive live reader can never ask for more than 120 days,
   // however old the requirement it is sizing for.
+  // The card-opening requirement is still capped at 120 days (no dated
+  // cash opening in this plan, so only the card requirement is in play).
   const oldRequirement = {
     cardPurchaseCoverage: { opening: { confirmed: true, asOf: '2026-08-01' } },
-    opening: { asOf: CUT_OPENING },
     income: cutCanonical().plan.income,
   };
   const cappedDays = O.postedHistoryDaysForCarriedSettlement({
@@ -1184,16 +1186,15 @@ console.log('\n=== 11. dated cash opening loses its first gap day once the 120-d
   });
   ok(cappedDays === 120
       && O.lunchMoneyTransactionsUrl(at(FIRST_WITHHELD), cappedDays).startDate === '2026-08-21',
-    'on 2026-12-19 the live reader caps at 120 days and cannot reach 2026-08-20', String(cappedDays));
-  // Today's reader sizes nothing for the dated cash opening: on a plan
-  // whose only old date is that opening it asks for far less than the
-  // gap. The repair is expected to change this line.
+    'on 2026-12-19 a card-opening requirement still caps at 120 days', String(cappedDays));
+  // The dated cash opening is sized separately: on 2026-12-19 the live
+  // reader asks for 121 days, which starts on the first gap day.
   const cashOnlyDays = O.postedHistoryDaysForCarriedSettlement({
     now: at(FIRST_WITHHELD), plan: cutCanonical().plan, debts: [],
   });
-  ok(cashOnlyDays < 120
-      && O.lunchMoneyTransactionsUrl(at(FIRST_WITHHELD), cashOnlyDays).startDate > CUT_FIRST_GAP_DAY,
-    'today the live reader does not size its read for the dated cash opening (repair changes this)',
+  ok(cashOnlyDays === 121
+      && O.lunchMoneyTransactionsUrl(at(FIRST_WITHHELD), cashOnlyDays).startDate === CUT_FIRST_GAP_DAY,
+    'on 2026-12-19 the live reader sizes its read for the dated cash opening (121 days, starts 2026-08-20)',
     String(cashOnlyDays));
 
   // 11c. Last ready day, through the real observe → overlay → Forecast path.
@@ -1209,7 +1210,7 @@ console.log('\n=== 11. dated cash opening loses its first gap day once the 120-d
       && near(ready.active.balanceAfterDeductions, CUT_AFTER_DEDUCTIONS),
     '2026-12-18: opening 975, income added 4000, planned close 4775, Balance After Deductions 3800');
 
-  // 11d. First withheld day: the same ledger, one day later.
+  // 11d. A fixed 120-day read on the first day past the boundary (the old reach).
   const withheld = cutRun(FIRST_WITHHELD, 120);
   ok(withheld.url.startDate === '2026-08-21' && withheld.gap !== true,
     '2026-12-19: the observer withholds the gap attestation from a read that starts 2026-08-21');
@@ -1250,7 +1251,58 @@ console.log('\n=== 11. dated cash opening loses its first gap day once the 120-d
   ok(nextPayday.active && nextPayday.active.start === '2027-01-01'
       && nextPayday.gap !== true && !nextPayday.snap
       && nextPayday.active.openingKnown === false,
-    'the next payday (2027-01-01) is still withheld: the withholding lasts until the opening is repaired');
+    'a fixed 120-day read on the next payday (2027-01-01) is still withheld; only the live sizing below keeps it');
+
+  // 11g. The repair, through the real sizing: the same ledger, the days the
+  // fixed read lost, now read with the live span.
+  const liveRun = day => cutRun(day, O.postedHistoryDaysForCarriedSettlement({
+    now: at(day), plan: cutCanonical().plan, debts: [],
+  }));
+  const fixed19 = liveRun(FIRST_WITHHELD);
+  ok(fixed19.url.startDate === CUT_FIRST_GAP_DAY && fixed19.gap === true
+      && fixed19.snap && near(fixed19.snap.opening, CUT_MORNING)
+      && fixed19.active && fixed19.active.openingKnown === true
+      && near(fixed19.active.opening, CUT_MORNING)
+      && near(fixed19.active.incomeAdded, CUT_PAYROLL)
+      && near(fixed19.active.plannedPeriodClose, CUT_CLOSE)
+      && near(fixed19.active.balanceAfterDeductions, CUT_AFTER_DEDUCTIONS),
+    '2026-12-19 with live sizing: opening 975, income added 4000, planned close 4775 stay available');
+
+  // 11h. The next payday, 2027-01-01. Hand-worked: opening cash 900 + 150
+  // credit - 75 debit + the 4000 payroll that landed on 2026-12-18 inside
+  // the gap = 4975. The 2027-01-01 payroll has no ledger row in this fixture.
+  const next = liveRun('2027-01-02');
+  ok(next.gap === true && next.snap && next.snap.periodStart === '2027-01-01'
+      && near(next.snap.opening, 4975)
+      && next.active && next.active.openingKnown === true && near(next.active.opening, 4975),
+    '2027-01-02 with live sizing: the next payday opening is 4975 (900 + 150 - 75 + 4000)');
+
+  // 11i. The bound: one year. A read of 366 days fetched on 2027-08-21
+  // still starts 2026-08-20; one day later it starts 2026-08-21 and the
+  // proof is withheld again, with the page saying so.
+  const lastInBound = O.postedHistoryDaysForCarriedSettlement({
+    now: at('2027-08-21'), plan: cutCanonical().plan, debts: [],
+  });
+  const pastBound = O.postedHistoryDaysForCarriedSettlement({
+    now: at('2027-08-22'), plan: cutCanonical().plan, debts: [],
+  });
+  ok(O.CASH_OPENING_HISTORY_DAYS === 366
+      && lastInBound === 366
+      && O.lunchMoneyTransactionsUrl(at('2027-08-21'), lastInBound).startDate === CUT_FIRST_GAP_DAY,
+    'one year after the opening the read still reaches the first gap day (366 days)', String(lastInBound));
+  ok(pastBound === 366
+      && O.lunchMoneyTransactionsUrl(at('2027-08-22'), pastBound).startDate === '2026-08-21',
+    'past one year the read stays at 366 days and no longer reaches the first gap day', String(pastBound));
+
+  // 11j. No dated cash opening gap to prove: sizing is unchanged.
+  const samePayday = cutCanonical().plan;
+  samePayday.opening = { asOf: CUT_PAYDAY, representedEvents: [] };
+  const noOpening = cutCanonical().plan;
+  delete noOpening.opening;
+  const ordinaryDays = O.postedHistoryDaysForCarriedSettlement({ now: at(FIRST_WITHHELD), plan: noOpening, debts: [] });
+  ok(ordinaryDays < 30
+      && O.postedHistoryDaysForCarriedSettlement({ now: at(FIRST_WITHHELD), plan: samePayday, debts: [] }) === ordinaryDays,
+    'an opening dated on the payday needs no gap read: sizing equals a plan with no dated opening', String(ordinaryDays));
 }
 
 if (failures) {
