@@ -1852,9 +1852,15 @@
     const cardUnknown = result && result.cardPurchaseCoverage?.status === 'unavailable';
     const scheduledUnknown = !!(opts && opts.scheduledAmounts
       && opts.scheduledAmounts.status === 'unavailable');
-    if (!result || !opts || (opts.operatingPlan !== 'unavailable' && !cardUnknown && !scheduledUnknown)) return result;
+    // #2196: an opening unknown only because one required account reads a day behind keeps
+    // the independent current-period evidence (income, bills, Household budget) and withholds
+    // exactly what is built on the opening cash, as a scoped card refresh does.
+    const lagOpening = !!(opts && opts.operatingPlan !== 'unavailable' && opts.openingCash?.status === 'unavailable'
+      && opts.openingCash.lagOnly === true);
+    if (!result || !opts || (opts.operatingPlan !== 'unavailable' && !cardUnknown && !scheduledUnknown && !lagOpening)) return result;
     const note = opts.operatingPlan === 'unavailable'
       ? opts.operatingPlanNote || 'Current plan unavailable. The dated opening is stale.'
+      : lagOpening ? opts.openingCash.reason
       : cardUnknown ? result.cardPurchaseCoverage.reason
       : opts.scheduledAmounts.reason;
     if (opts.operatingPlan === 'unavailable') result.operatingPlanUnavailable = true;
@@ -1888,7 +1894,7 @@
       result.paydayAllocation.spendPermission = null;
       result.paydayAllocation.weeklyCap = null;
     }
-    if (scopedCardRefresh) {
+    if (scopedCardRefresh || lagOpening) {
       // A qualified new source can publish its independent evidence. None of
       // the balance, reserve or permission aliases that rely on the unresolved
       // card movement may look current. Preserve dated closes and observed cash.
@@ -1896,6 +1902,9 @@
         ...(result.payPeriodViews || []), result.nextPeriodView, ...(result.weekViews || [])]);
       for (const view of views) {
         if (!view || view.role === 'lookback' || view.timelineRole === 'past' || view.capturedClose) continue;
+        // A later period already released as a cash-only estimate keeps its own estimated
+        // figures; the unknown-opening pass below owns it.
+        if (lagOpening && !scopedCardRefresh && view.currentCashUnconfirmed) continue;
         for (const key of ['available', 'afterHouseholdBudget', 'balanceAfterDeductions', 'predictedEndingBalance',
           'predictedEndingBalanceTerms', 'predictedEndingBalanceIdentity', 'plannedPeriodClose', 'projectedEnding',
           'paydaySweep', 'afterDebtRepayment', 'afterBigPurchases']) {
@@ -1906,7 +1915,9 @@
         if (view.extraDebt) view.extraDebt = { ...view.extraDebt, allocated: null, status: 'unavailable', reason: note };
         for (const row of view.bigPurchases || []) if (row && Object.hasOwn(row, 'setAsideThisPayday')) row.setAsideThisPayday = null;
       }
-      withholdBudgetPeriodFunding(result.payPeriodViews, result.defaultView?.asOf, note);
+      // A lag-only opening keeps the From-today publication's own evidence failures (they name
+      // the lagging account); its figures are already withheld by that publication.
+      if (!lagOpening || scopedCardRefresh) withholdBudgetPeriodFunding(result.payPeriodViews, result.defaultView?.asOf, note);
       const active = result.payPeriodViews?.find(view => view.role === 'active');
       if (active?.fromTodayFunding) active.fromTodayFunding.availableNow = null;
       const allocation = result.paydayAllocation;
@@ -2724,8 +2735,19 @@
     // figure: the whole current operating plan is withheld, the same way.
     const openingCash = openingCashState(plan);
     if (openingCash.status === 'unavailable') {
+      // #2196: unknown ONLY because required accounts read a day behind (the overlay marks each
+      // withheld row): a narrower state. Every other unknown opening keeps the whole-plan hold.
+      let rowsOfUnknown = 0, markedLagging = 0;
+      for (const row of plan.startingCash?.breakdown || []) {
+        if (!row || !openingCash.accounts.includes(row.id)) continue;
+        rowsOfUnknown++;
+        if (row.laggedBehind === true && row.unknown !== true && typeof row.laggedEvidenceDate === 'string') markedLagging++;
+      }
+      if (rowsOfUnknown === openingCash.accounts.length && markedLagging === rowsOfUnknown) openingCash.lagOnly = true;
       base.openingCash = openingCash;
-      base.operatingPlan = 'unavailable';
+      // #2196: a lag-only unknown opening keeps the current plan's independent figures;
+      // the opening and everything walked from it stay withheld through openingCash.
+      if (openingCash.lagOnly !== true) base.operatingPlan = 'unavailable';
       if (income.status !== 'unavailable') base.operatingPlanNote = openingCash.reason;
     }
     if (base.paydayViewAsOf && (base.operatingPlan !== 'live' || plan.opening?.asOf !== asOf

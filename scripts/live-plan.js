@@ -173,7 +173,7 @@ function sanitizeLiveFailureReason(message) {
   if (/HTTP \d+|request failed|ENOTFOUND|ECONNREFUSED|provider unavailable/i.test(raw)) {
     return 'provider-unavailable';
   }
-  const known = raw.match(/^(missing-live-cash-evidence|stale-live-cash-evidence|pending-freshness-unproven|same-day-event-representation-unknown)(?::|\s|$)/);
+  const known = raw.match(/^(missing-live-cash-evidence|stale-live-cash-evidence|unknown-live-cash-evidence|conflicting-live-cash-evidence|pending-freshness-unproven|same-day-event-representation-unknown)(?::|\s|$)/);
   if (known) return known[1];
   if (/token|Bearer|LUNCHMONEY|Authorization|ATLAS_PROVIDER_ACCOUNT_MAP_JSON/i.test(raw)) {
     return 'live-observation-unavailable';
@@ -338,24 +338,72 @@ function pendingRowsForDebt(report, id) {
   ));
 }
 
+// #1714: an untrustworthy required-cash row fails under its own code, so
+// the reason no longer misleads. A conflicting row is a conflict; anything
+// else untrustworthy (unknown, missing value) is unknown.
+function cashEvidenceFailureCode(row) {
+  if (row && row.status === 'CONFLICT') return 'conflicting-live-cash-evidence';
+  return 'unknown-live-cash-evidence';
+}
+
 function assertFreshLivePacket(data, report, liveAsOf) {
   if (!liveAsOf) fail('Live overlay is missing a household financial date.');
+  // #1714: a new day's reading is no longer all or nothing for cash. An
+  // account with a trustworthy reading dated the previous household day lags
+  // by one day: the overlay keeps the accounts that did read today, and the
+  // lagging account keeps its dated opening value — its item shows to
+  // confirm through the incumbent stale-cash evidence failures, and the
+  // refresh-trust packet reads partially-current. OD-068 freshness still
+  // holds for the lagging account: its yesterday balance is never treated
+  // as today's. A lag is tolerated only when at least one required account
+  // did read today; a cohort with no fresh reading keeps the incumbent
+  // refusal, so a coherent previous-day cohort still reaches the OD-068
+  // previous-day view. A missing account still refuses the whole overlay,
+  // and an unknown or conflicting row now fails under its own code instead
+  // of the misleading `stale-live-cash-evidence`.
+  const previousDay = Forecast.addDays(liveAsOf, -1);
+  const required = [];
   for (const id of POSTED_CASH) {
     if (id === 'savings' && !O.savingsCashRequired(data && data.plan, liveAsOf)) continue;
+    required.push(id);
+  }
+  let freshCount = 0;
+  const lagging = [];
+  for (const id of required) {
     const locator = `cash:${id}`;
     const rows = postedRowsForLocator(report, locator);
     const fresh = rows.find(row => (
       trustworthyNumeric(row) && liveEvidenceDate(row) === liveAsOf
     ));
-    if (!fresh) {
-      const sample = rows.find(row => trustworthyNumeric(row)) || rows[0];
-      if (!sample) fail(`missing-live-cash-evidence: ${locator}`);
-      const dated = liveEvidenceDate(sample) || 'unknown (no usable balance date)';
+    if (fresh) { freshCount++; continue; }
+    const previous = rows.find(row => (
+      trustworthyNumeric(row) && previousDay && liveEvidenceDate(row) === previousDay
+    ));
+    if (previous) { lagging.push({ id, evidenceDate: previousDay }); continue; }
+    const sample = rows.find(row => trustworthyNumeric(row)) || rows[0];
+    if (!sample) fail(`missing-live-cash-evidence: ${locator}`);
+    const dated = liveEvidenceDate(sample) || 'unknown (no usable balance date)';
+    if (!trustworthyNumeric(sample)) {
       // Keep the cohort refusal used by currentness and replay. The trust
       // projector can explain the particular evidence refusal separately.
-      const refusal = trustworthyNumeric(sample) ? null : postedRefuseReason(sample);
-      fail(`stale-live-cash-evidence: ${locator} dated ${dated}; MATCH is not freshness`, refusal);
+      fail(`${cashEvidenceFailureCode(sample)}: ${locator} dated ${dated}`, postedRefuseReason(sample));
     }
+    // Keep the cohort refusal used by currentness and replay. The trust
+    // projector can explain the particular evidence refusal separately.
+    fail(`stale-live-cash-evidence: ${locator} dated ${dated}; MATCH is not freshness`);
+  }
+  // A cohort with no fresh reading is not a partial advance: the incumbent
+  // refusal (and the OD-068 previous-day view behind it) still owns it.
+  if (freshCount === 0 && lagging.length) {
+    const first = lagging[0];
+    fail(`stale-live-cash-evidence: cash:${first.id} dated ${first.evidenceDate}; MATCH is not freshness`);
+  }
+  // #1714 finish line: exactly ONE required account one day behind. A second
+  // lagging account is outside the bounded case and keeps the incumbent
+  // refusal (Atlas, #2196 blocker 2).
+  if (lagging.length > 1) {
+    const second = lagging[1];
+    fail(`stale-live-cash-evidence: cash:${second.id} dated ${second.evidenceDate}; MATCH is not freshness`);
   }
   const mappedDebts = new Set(((report && report.mapped) || [])
     .filter(row => row && row.collection === 'debts' && row.atlasId)
@@ -369,6 +417,7 @@ function assertFreshLivePacket(data, report, liveAsOf) {
       || unresolvedReplacementUnknownForDebt(debt, pendingRows, report, liveAsOf);
     if (!fresh) fail(`pending-freshness-unproven: ${locator}`);
   }
+  return lagging;
 }
 
 // A same-day refresh is withheld when a required cash balance it reads is a
@@ -1570,8 +1619,9 @@ function overlayLiveState(input) {
   const { proposed, refused } = proposeOverlay(report, historicalOpeningAsOf, liveAsOf);
   const postingRefused = refuseNonLiveRepresented(
     report, historicalOpeningAsOf, liveAsOf, data.plan);
+  let laggingCash = [];
   if (historicalOpeningAsOf && liveAsOf && liveAsOf > historicalOpeningAsOf) {
-    assertFreshLivePacket(data, report, liveAsOf);
+    laggingCash = assertFreshLivePacket(data, report, liveAsOf);
   } else if (historicalOpeningAsOf && liveAsOf && liveAsOf === historicalOpeningAsOf) {
     // A period-close capture records the period that just ended: a balance
     // dated its closing day is current for that close.
@@ -1680,6 +1730,21 @@ function overlayLiveState(input) {
   if (overlaidReady) {
     const cash = Forecast.startingCashAmount(next.plan);
     if (typeof cash !== 'number' || !Number.isFinite(cash)) fail('Forecast cannot consume the overlaid starting cash.');
+  }
+  // #1714 / Atlas, #2196 blocker 1: the lagging account's dated balance may
+  // still hold money that a transfer already moved into the account that
+  // read today, so adding the two counts that money twice. Its balance is
+  // therefore unknown for the new day (its date stays, so the item still
+  // shows to confirm): Forecast's own unknown-opening rule then withholds
+  // the combined spendable cash and every figure built on it, in the served
+  // page and in any retained picture, while figures that do not depend on the
+  // cash total keep printing. Applied after the opening write rule above,
+  // which guards every other overlay.
+  // The marker carries the PROVIDER's qualified reading date (never a date for the canonical
+  // row, which keeps whatever date it had, dated or not), so the lag proof does not depend on it.
+  for (const lag of laggingCash) {
+    const row = cashRow(next, lag.id);
+    if (row) { row.value = null; row.laggedBehind = true; row.laggedEvidenceDate = lag.evidenceDate; }
   }
   const allRefused = refused.concat(postingRefused).sort((a, b) =>
     String(a.locator || a.reason).localeCompare(String(b.locator || b.reason))
@@ -1937,6 +2002,7 @@ function serveCanonicalOrFixture(canonical, env) {
 // 2026-11-19: no banner). 'current-plan-withheld': today's refresh completed
 // but its plan is withheld as a whole (Dale, 2026-11-18).
 const RETAINED_ATTEMPT_REASONS = Object.freeze(['stale-live-cash-evidence', 'missing-live-cash-evidence',
+  'unknown-live-cash-evidence', 'conflicting-live-cash-evidence',
   'pending-freshness-unproven', 'posted-window-truncated', 'posted-window-unproven',
   'provider-unavailable', 'provider-request-timeout', 'live-refresh-unavailable',
   'live-refresh-timeout', 'live-refresh-invalidated', 'live-refresh-busy', 'current-observation-unavailable',

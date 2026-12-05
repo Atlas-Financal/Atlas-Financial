@@ -997,12 +997,17 @@
       // Only a cash-only problem releases a later period: an unresolved
       // income occurrence or card minimum reaches that period's own income,
       // bills and Household, so every period stays withheld exactly as before.
-      if (opts.operatingPlan === 'unavailable' && role === 'future' && unavailableOpeningLost
+      // #2196: an opening unknown only because a required account reads a day behind keeps the
+      // active period's independent figures; the opening chain is lost exactly as above, so a
+      // later period is the same cash-only estimate and nothing is walked from the missing cash.
+      const lagOpening = opts.operatingPlan !== 'unavailable' && opts.openingCash?.status === 'unavailable'
+        && opts.openingCash.lagOnly === true;
+      if ((opts.operatingPlan === 'unavailable' || lagOpening) && role === 'future' && unavailableOpeningLost
           && cashOnlyUnconfirmed === undefined) {
         cashOnlyUnconfirmed = opts.incomeReconciliation?.status !== 'unavailable'
           && cardMinimumState(plan, asOf, opts).status !== 'unavailable';
       }
-      const unconfirmedOpeningFuture = opts.operatingPlan === 'unavailable'
+      const unconfirmedOpeningFuture = (opts.operatingPlan === 'unavailable' || lagOpening)
         && role === 'future' && unavailableOpeningLost && cashOnlyUnconfirmed === true;
       const planUnavailable = opts.operatingPlan === 'unavailable' && !unconfirmedOpeningFuture
         && (role === 'active' || (role === 'future' && unavailableOpeningLost));
@@ -1627,7 +1632,7 @@
       const visaPaymentBackfill = planUnavailable ? [] : publishedVisaPayments(plan, asOf, opts).filter(row =>
         row && row.date && row.date >= window.start && row.date <= window.end);
       carryTrust = null;
-      if (planUnavailable) {
+      if (planUnavailable || (lagOpening && role === 'active')) {
         previousEnding = null;
         unavailableOpeningLost = true;
         openingChainLost = true;
