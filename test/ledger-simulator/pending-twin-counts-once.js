@@ -134,7 +134,8 @@ function expectTwoPurchases(result, expected, label) {
 }
 
 // 1. A category alone does not prove a pending debit paid the bill.
-// Budget and Savings may show the spending, but Savings backing is unproved.
+// Budget and Savings show the spending. OD-089: a ledger-sorted pending charge on
+// a savings item counts as paid there (500 - 70 = 430), exactly as its posted twin.
 async function casePendingOnly() {
   const result = await read([
     budgetRow({ id: 1001, pending: true }),
@@ -150,8 +151,8 @@ async function casePendingOnly() {
     billActual: null,
     billRemaining: 90,
     savingsSpent: '$70',
-    savingsSaved: null,
-    savingsNeeded: null,
+    savingsSaved: 430,
+    savingsNeeded: 430,
   }, 'case 1 category-only pending debit does not settle the bill');
 }
 

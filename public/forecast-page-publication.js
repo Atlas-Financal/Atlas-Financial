@@ -260,13 +260,14 @@
   const savingsFigureCents = v => Math.round(v * 100);
   const stackWeakerTrust = (a, b) => a === 'unavailable' || b === 'unavailable' ? 'unavailable'
     : STACK_TRUST_RANK[b] > STACK_TRUST_RANK[a] ? b : a;
-  function stackSavingsBalance(funding) {
+  function stackSavingsBalance(funding, pendingOutflowCents = 0) {
     const stock = funding && funding.stock && funding.stock.reportedStock;
     if (!stock || typeof stock !== 'object') return { cents: null, trust: 'unavailable', reason: 'balance-unavailable' };
     const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };
     if (stock.status !== 'ready' || !isSavingsFigure(stock.amount) || !Object.hasOwn(fresh, stock.freshness))
       return { cents: null, trust: 'unavailable', reason: 'balance-unavailable' };
-    const cents = savingsFigureCents(stock.amount);
+    // OD-089: a sorted pending charge from Savings has left the pot already.
+    const cents = pendingOutflowCents == null ? null : savingsFigureCents(stock.amount) - pendingOutflowCents;
     if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, trust: 'unavailable', reason: 'balance-negative' };
     return { cents, trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness };
   }
@@ -307,7 +308,7 @@
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
       .map(row => paidKeys.size && Array.isArray(row.members)
         ? { ...row, members: row.members.filter(key => !paidKeys.has(key)) } : row);
-    const balance = !bounded ? { cents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding);
+    const balance = !bounded ? { cents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding, savingsLinkTarget.pendingItemOutflowCents(plan, opts));
     const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason, ...(offCard.size ? ['items-two-weeks-after-date-left'] : [])];
     // The unpaid rows must name every unpaid item exactly once. Check before
     // removing members by date, so a hidden mismatch still withholds figures.
