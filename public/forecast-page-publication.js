@@ -674,7 +674,9 @@
       ? published(view.balanceAfterDeductions, view.paydayTransferDate) : null;
     const saved = proved;
     // Only a later qualified observation can replace a sealed result, even if the
-    // original had no transfer. An older served record may have only its capture time.
+    // original had no transfer — and only with an earlier pair or a same-day
+    // correction, never with a later pair while the earlier proof stands.
+    // An older served record may have only its capture time.
     const sealedAt = view.paydayTransferReadAt ?? (proved ? null : view.capturedClose?.capturedAt);
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
@@ -692,6 +694,11 @@
     // window cannot replace it, and the window must cover the move's own date.
     const transferDate = paired.reduce((earliest, row) => (row.date < earliest ? row.date : earliest), paired[0].date);
     if (!(window.startDate <= transferDate && transferDate <= window.endDate) || transferDate > asOf) return saved;
+    // A retained earlier transfer is already proved: a newer cohort's later
+    // in-window pair does not replace it. Only a superseding archive
+    // correction moves the proved date; a same-day correction (same date, new
+    // amount) and an even earlier pair (the earliest-move rule) still apply.
+    if (proved && transferDate > view.paydayTransferDate) return proved;
     const cents = paired.filter(row => row.date === transferDate)
       .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
     return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;

@@ -740,8 +740,16 @@ function planAppend(rows, candidate) {
   if (paydayCorrection(candidate.content)) {
     // Under the store lock, compare the latest surplus revision, including a sweep
     // already on the first close. Unrelated account changes cannot create a revision.
+    // A proof is the same only when its date AND amount match: a later qualified
+    // observation proving an earlier transfer of the same amount is a new revision,
+    // not a duplicate — cold reopen must carry the earlier date. The fetchedAt
+    // guard still drops a stale replay of the same proof.
     const latest = samePeriod.filter(row => row.content.kind === 'closing' || paydayCorrection(row.content)).at(-1);
-    if (latest && (paydayTransferAmount(latest.content) === paydayTransferAmount(candidate.content)
+    const latestAmount = latest ? paydayTransferAmount(latest.content) : null;
+    const candidateAmount = paydayTransferAmount(candidate.content);
+    const sameProof = latestAmount !== null && latestAmount === candidateAmount
+      && latest.content.publication?.paydayTransferDate === candidate.content.publication?.paydayTransferDate;
+    if (latest && (sameProof
         || latest.content.provenance.fetchedAt >= candidate.content.provenance.fetchedAt)) {
       return { status: 'duplicate', row: latest };
     }
