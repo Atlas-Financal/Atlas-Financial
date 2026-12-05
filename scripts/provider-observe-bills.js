@@ -220,33 +220,80 @@ function identifiedHistoryPayments(history, opts) {
   //     levels is a readable number, and the children add up to the parent to the cent;
   //   * a reconciled group whose parent names exactly one bill, and no row of which names any other (children may name
   //     the same bill or nothing), is that bill's one payment: the parent is counted and the children are left out;
-  //   * a reconciled group that names two bills, or whose parent names none (a cross-account parent has no account of
-  //     its own), keeps each child's own evidence: the children are read as their own rows and the parent is left out
-  //     (review of 38093610, blocker 1; review of 3fd29ce1);
+  //   * if an identified parent and its children name different bills, the incumbent path reads the children (review
+  //     of 38093610, blocker 1; review of 3fd29ce1). An unidentified true group is subject to the separate proof below;
   //   * a group that does not reconcile (a child missing, extra, repeated or unreadable, or a different total) is no
   //     single record: every bill its rows identify reads `duplicated`, never a partial or doubled total (blocker 2).
   // A parent read alone stays one payment; a child whose parent is not in the read stays its own row. Atlas reads the
   // provider's group identity only; it matches nothing (rule 17).
   const cents = v => Math.round(Number(v) * 100);
   const readable = v => typeof v === 'number' && Number.isFinite(v);
-  const identityOf = tx => {
+  const hitsOf = tx => {
     const mapping = mappingFor(mapDoc, tx.providerAccountId);
     const accountId = mapping && mapping.canonical && mapping.canonical.id;
-    return Array.from(new Set(rules.filter(rule => rule.atlasAccountId === accountId
-      && ruleMatchesTransactionIdentity(tx, rule) && ruleCurrencyQualified(tx, rule)).map(rule => rule.eventId)));
+    return rules.filter(rule => rule.atlasAccountId === accountId
+      && ruleMatchesTransactionIdentity(tx, rule) && ruleCurrencyQualified(tx, rule));
   };
+  const idsOf = hits => Array.from(new Set(hits.map(rule => rule.eventId)));
+  const unsupportedHit = rule => AMOUNT_FIXED_EXCLUDED_SETTLES.has(rule.settlesWhen) || rule.transactionKind === 'transfer';
+  const identityOf = tx => idsOf(hitsOf(tx));
   const parents = new Map();
+  const unidentifiedParents = new Map();
+  const allIds = new Map();
   for (const tx of normalized) {
-    if (tx && tx.pending !== true && tx.isGroup === true && tx.providerTransactionId != null) {
-      parents.set(String(tx.providerTransactionId), tx);
-    }
+    if (!tx || tx.providerTransactionId == null) continue;
+    const key = String(tx.providerTransactionId);
+    allIds.set(key, (allIds.get(key) || 0) + 1);
+    if (tx.pending !== true && tx.isGroup === true) parents.set(key, tx);
+    if (tx.isLedgerGroup === true && tx.splitIdentity !== true && !identityOf(tx).length) unidentifiedParents.set(key, tx);
   }
   const childrenOf = new Map();
+  const unidentifiedMembers = new Map();
+  const addMember = (byParent, key, tx) => {
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(tx);
+  };
   for (const tx of normalized) {
-    if (!tx || tx.pending === true || tx.parentId == null || !parents.has(String(tx.parentId))) continue;
+    if (!tx || tx.parentId == null) continue;
     const key = String(tx.parentId);
-    if (!childrenOf.has(key)) childrenOf.set(key, []);
-    childrenOf.get(key).push(tx);
+    if (unidentifiedParents.has(key)) addMember(unidentifiedMembers, key, tx);
+    else if (tx.pending !== true && parents.has(key)) addMember(childrenOf, key, tx);
+  }
+  // Rule 17 (#1838): for a true group whose parent names no bill, only the
+  // complete provider-listed set of posted children naming the same bill
+  // can identify the parent's one payment. Suppress both levels otherwise.
+  // Keep the affected month distinct from no payment and from a failed read.
+  const unconfirmedGroups = new Map();
+  const datedCadDebit = tx => parseIsoDate(tx.date) && tx.date <= end
+    && tx.currency === 'cad' && readable(tx.amount) && tx.amount > 0;
+  const uniquelyPosted = tx => tx.savingsPostingEvidence === 'posted' && tx.pending === false
+    && tx.contradictoryEvidence !== true && allIds.get(tx.providerTransactionId) === 1
+    && datedCadDebit(tx);
+  for (const [key, members] of unidentifiedMembers) {
+    const parent = unidentifiedParents.get(key);
+    const listed = parent.groupChildIds;
+    const present = new Set(members.map(child => child.providerTransactionId));
+    const childHits = members.map(child => datedCadDebit(child) ? hitsOf(child) : []);
+    const childIds = childHits.map(idsOf);
+    const id = childIds[0][0];
+    if (parent.parentId == null && uniquelyPosted(parent) && Array.isArray(listed)
+      && listed.length > 0 && listed.length === members.length && present.size === members.length
+      && new Set(listed).size === listed.length && listed.every(id => present.has(id))
+      && members.every(child => child.isGroup !== true && child.splitIdentity !== true && uniquelyPosted(child))
+      && members.reduce((sum, child) => sum + cents(child.amount), 0) === cents(parent.amount)
+      && bills.has(id) && childIds.every(ids => ids.length === 1 && ids[0] === id)
+      && childHits.every(hits => !hits.some(unsupportedHit))) {
+      if (!payments.has(id)) payments.set(id, []);
+      payments.get(id).push({ date: parent.date, cents: cents(parent.amount) });
+      continue;
+    }
+    childIds.forEach((ids, i) => {
+      const date = parseIsoDate(parent.date) || parseIsoDate(members[i].date);
+      for (const id of ids) if (date && bills.has(id)) {
+        if (!unconfirmedGroups.has(id)) unconfirmedGroups.set(id, new Set());
+        unconfirmedGroups.get(id).add(date);
+      }
+    });
   }
   const unreconciled = new Set();
   const parentStands = new Set();
@@ -276,6 +323,7 @@ function identifiedHistoryPayments(history, opts) {
   }
   for (const tx of normalized) {
     if (!tx || tx.pending === true || tx.contradictoryEvidence === true) continue;
+    if (unidentifiedParents.has(tx.providerTransactionId) || unidentifiedParents.has(tx.parentId)) continue;
     const child = tx.parentId != null && parents.has(String(tx.parentId));
     const groupKey = child ? String(tx.parentId)
       : tx.isGroup === true && tx.providerTransactionId != null && childrenOf.has(String(tx.providerTransactionId))
@@ -286,17 +334,14 @@ function identifiedHistoryPayments(history, opts) {
     const amount = lunchMoneyDebitAmount(tx.amount);
     if (!date || date > end || !(Number.isFinite(amount) && amount > 0)) continue;
     if (typeof tx.currency !== 'string' || tx.currency.trim().toLowerCase() !== 'cad') continue;
-    const mapping = mappingFor(mapDoc, tx.providerAccountId);
-    const accountId = mapping && mapping.canonical && mapping.canonical.id;
-    const hits = rules.filter(rule => rule.atlasAccountId === accountId
-      && ruleMatchesTransactionIdentity(tx, rule) && ruleCurrencyQualified(tx, rule));
-    const ids = Array.from(new Set(hits.map(rule => rule.eventId)));
+    const hits = hitsOf(tx);
+    const ids = idsOf(hits);
     if (!ids.length) continue;
     // A row two plan rows' rules identify belongs to neither.
     if (ids.length > 1) { ids.forEach(id => ambiguous.set(id, (ambiguous.get(id) || []).concat([date]))); continue; }
     if (!bills.has(ids[0])) continue;
     if (groupKey != null && unreconciled.has(groupKey)) { duplicated.add(ids[0]); continue; }
-    if (hits.some(rule => AMOUNT_FIXED_EXCLUDED_SETTLES.has(rule.settlesWhen) || rule.transactionKind === 'transfer')) {
+    if (hits.some(unsupportedHit)) {
       unsupported.add(ids[0]); continue;
     }
     if (tx.providerTransactionId == null || idSeen.get(tx.providerTransactionId) !== 1) { duplicated.add(ids[0]); continue; }
@@ -304,7 +349,7 @@ function identifiedHistoryPayments(history, opts) {
     payments.get(ids[0]).push({ date, cents: Math.round(amount * 100) });
   }
   for (const rows of payments.values()) rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  return { plan, window, end, bills, identified, payments, ambiguous, unsupported, duplicated };
+  return { plan, window, end, bills, identified, payments, ambiguous, unsupported, duplicated, unconfirmedGroups };
 }
 
 function derivedAmountFixedBills(history, opts) {
@@ -373,6 +418,8 @@ function billPaymentHistory(history, opts) {
       // The months those rows fall in, so the page marks them left out, not unpaid (lead on #1379).
       entry.excludedAmbiguousMonths = Array.from(new Set(left.map(date => date.slice(0, 7)))).sort();
     }
+    const unconfirmed = [...(found.unconfirmedGroups.get(id) || [])].filter(date => date >= from && date <= asOf);
+    if (unconfirmed.length) entry.unconfirmedGroupMonths = Array.from(new Set(unconfirmed.map(date => date.slice(0, 7)))).sort();
     out.bills.push(entry);
   }
   return out;

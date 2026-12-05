@@ -81,7 +81,10 @@ console.log('4. A reconciled group whose levels do not name the same one bill ke
     w.bills = BILLS; w.transactions = []; w.amountHistory = { transactions: rows };
     const r = H.dataOf(w);
     if (r.error) throw r.error;
-    const of = id => { const e = r.data.liveOverlay.billPaymentHistory.bills.find(b => b.billId === id); return [e.status, e.payments.map(p => p.amount)]; };
+    const of = id => {
+      const e = r.data.liveOverlay.billPaymentHistory.bills.find(b => b.billId === id);
+      return [e.status, e.payments.map(p => p.amount), ...(e.unconfirmedGroupMonths ? [e.unconfirmedGroupMonths] : [])];
+    };
     return { utility: of('utility'), phone: of('phone') };
   };
   const kidOf = (id, amount, payee, account = 'chequing-a') => ({ ...H.lm({ id, date: DATE, amount, account, payee, category: 'Utilities' }),
@@ -103,8 +106,8 @@ console.log('4. A reconciled group whose levels do not name the same one bill ke
     'the parent and one child name the utility, the other child nothing: one 90 payment, never a partial 30');
   // Cross-account: one child on chequing-a pays the utility, the other is on savings; the parent has no account of its own.
   const cross = [kidOf(8302, 30, 'Invented utility'), kidOf(8303, 60, 'Invented transfer', 'savings')];
-  eq(two([groupOf(90, 'Invented utility', cross, false), ...cross]).utility, ['complete', [30]],
-    'a cross-account group: the utility keeps its child\'s 30, never "No payment identified"');
+  eq(two([groupOf(90, 'Invented utility', cross, false), ...cross]).utility, ['complete', [], ['2026-09']],
+    'an unidentified cross-account parent with only one identified child stays to confirm, not a partial payment');
 }
 
 console.log('5. An unreadable child amount never passes the reconciliation as zero (review blocker 2)');
