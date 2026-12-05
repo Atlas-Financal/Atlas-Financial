@@ -975,10 +975,12 @@
   function daysInMonth(y, m) { // m is 1-based
     return new Date(Date.UTC(y, m, 0)).getUTCDate();
   }
+  const dayOk = value => (typeof value === 'number' || typeof value === 'string')
+    && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
   // The nth of every month, clamped to shorter months (day 31 → 30 Sep).
-  // Walks until `end`, not a fixed month count: the Plan window is 13 weeks,
-  // but the exported calendar reuses this same expander over a longer horizon.
+  // Walk to `end` so the same expander serves both the Plan and the longer exported calendar.
   function monthlyDates(day, start, end, firstDue) {
+    if (!dayOk(day)) return [];
     const out = [];
     let [y, m] = start.split('-').map(Number);
     for (;;) {
@@ -3207,8 +3209,6 @@
     const amount = parsed != null && parsed > 0
       ? parsed : null;
     const isoDay = value => typeof value === 'string' && realCalendarDate(value);
-    const dayOk = value => (typeof value === 'number' || typeof value === 'string')
-      && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 31;
     // These declarations withhold the whole bill, regardless of which cadence term is active.
     const authoredUndated = carrier !== 'commitment' && !!row.needsDate;
     const invalidBillStart = carrier !== 'commitment' && row.firstDue != null && row.firstDue !== '' && !isoDay(row.firstDue);
@@ -3240,16 +3240,14 @@
   const PLAN_FREQUENCIES = new Set(['once', 'biweekly', 'monthly', 'quarterly', 'yearly']);
   // Why an income stream cannot be quantified from its own declaration, or
   // null when it can (or declares nothing to judge). The amount is read as
-  // every other scheduled amount is: a finite number or a non-blank numeric
-  // string; a boolean, array, object or non-numeric text is not an amount.
+  // all scheduled amounts are: a finite number or a non-blank numeric string.
   // The own `amount` is judged only when it is the amount `streamAmount`
   // uses: an override (valid or not; an invalid one is named elsewhere) or a
   // scenario monthly figure takes precedence over it.
   function planIncomeInvalidReason(stream, start, end, opts) {
     if (!PLAN_FREQUENCIES.has(stream.frequency)) return 'plan-frequency-invalid';
-    // Only an active biweekly term needs an anchor. A cutover can leave the
-    // prior term valid even when the replacement has no usable date.
-    if (stream.frequency === 'biweekly' || stream.timingBefore?.frequency === 'biweekly') {
+    // An unusable day or anchor matters only in the cadence term active in this window.
+    if (['biweekly', 'monthly'].includes(stream.frequency) || ['biweekly', 'monthly'].includes(stream.timingBefore?.frequency)) {
       const first = isoDay(stream.firstDue) && stream.firstDue > start ? stream.firstDue : start;
       const last = isoDay(stream.lastDue) && stream.lastDue < end ? stream.lastDue : end;
       const prior = stream.timingBefore;
@@ -3258,6 +3256,8 @@
         const currentActive = !cutover || last >= cutover;
         if (currentActive && stream.frequency === 'biweekly' && !isoDay(stream.anchor)) return 'income-anchor-invalid';
         if (cutover && first < cutover && prior.frequency === 'biweekly' && !isoDay(prior.anchor)) return 'income-anchor-invalid';
+        if ((currentActive && stream.frequency === 'monthly' && !dayOk(stream.day))
+            || (cutover && first < cutover && prior.frequency === 'monthly' && !dayOk(prior.day))) return 'income-monthly-day-invalid';
       }
     }
     // H2-12: a yearly income stream on a day its month never has is unknown, not silently dropped.
