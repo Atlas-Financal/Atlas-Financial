@@ -58,9 +58,11 @@ const nameAndFigures = row => assert.doesNotMatch(row, /Minimum|Left|Paid back|T
 
 async function proveCreditDropdownPaymentDetails() {
   // A confirmed minimum of 25 with a posted 24.63 payment: the row prints the paid figure over the planned
-  // repayment (since D3c the row is minimumPaid over the minimum; 24.63 rounds to the same $25 here), no remainder.
+  // repayment. Since the ade9f272 repair (Atlas-reviewed on #2151), a fractional paid figure prints with its
+  // cents — $24.63 / $25 — so a part-payment never reads as the full minimum; this pin previously expected
+  // the whole-dollar rounding ($25 / $25) and is restated for that repair. No remainder is shown.
   const partial = await render(await read(5, 24.63), date(0));
-  assert.match(partial.row, /Invented card \$25 \/ \$25$/);
+  assert.match(partial.row, /Invented card \$24\.63 \/ \$25$/);
   nameAndFigures(partial.row);
   assert.equal(partial.paidGreen, false);
 
