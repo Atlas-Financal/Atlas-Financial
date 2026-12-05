@@ -228,14 +228,48 @@
         + '<span class="stack-sheet-txa stack-n">' + h.esc(h.txMoney(payment.amount)) + '</span></li>'
       ).join('') + '</ul></section>';
   }
+  function cardTransactionsHtml(line, tx, h) {
+    const { esc: escape, txMoney, date: formatDate } = h;
+    const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
+    const heading = '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>';
+    const list = (rows, payer = false) => rows.length ? '<ul class="stack-sheet-tx">' + rows.map(t => {
+      // Paying-side rows carry no ledger text. Card-side receipts still show their
+      // existing evidence type, never as a second payment in the main list.
+      const printed = txMoney(t.amount);
+      const shown = payer ? '+' + printed : t.payment ? printed.replace(/^−/, '+') : printed;
+      const paymentLabel = t.amount < 0 && !t.pending ? 'Card-side receipt' : 'Card-side entry';
+      return `<li class="${payer ? 'is-sent' : t.payment ? 'is-pay' : ''}${t.pending ? ' is-pending' : ''}">`
+        + `<span class="stack-sheet-txd">${escape(formatDate(t.date))}</span><span class="stack-sheet-txl">`
+        + `${t.pending ? PENDING_DOT : ''}${escape(payer ? 'Payment sent' : t.payment && paymentTitle ? paymentTitle : t.name || '')}`
+        + (!payer && t.payment ? `<br><small>${paymentLabel}</small>` : '') + '</span>'
+        + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
+    }).join('') + '</ul>' : '';
+    const activity = line.activity;
+    // Saved lines from before D10 do not have a payer list. Don't manufacture one
+    // from their card receipts, or claim they establish the current movements.
+    if (!activity) return heading + (line.cardActivityHold === true
+      ? '<p>' + dash + '</p>' + (tx.length ? '<details><summary>Earlier card-side evidence</summary>' + list(tx) + '</details>' : '')
+      : list(tx));
+    const section = (id, title, rows, empty, payer, pending = null) => {
+      const waiting = Array.isArray(pending) && pending.length
+        ? list(pending.map(row => ({ ...row, pending: true })), true) : '';
+      return `<section data-credit-activity="${id}"><h5>${title}</h5>`
+        + (Array.isArray(rows) ? list(rows, payer) || (waiting ? '' : '<p>' + empty + '</p>')
+          : '<p>' + dash + '</p>') + waiting + '</section>';
+    };
+    const dated = line.activityObservedAt && !line.cardActivityHold && activity.asOf
+      ? '<p>As of ' + escape(formatDate(activity.asOf)) + '</p>' : '';
+    return heading + dated
+      + section('charges', 'Charges out', activity.charges, 'No charges recorded.')
+      + section('payments', 'Payments in', activity.payments, 'No attributed posted payments.', true, activity.pendingPayments)
+      + (Array.isArray(activity.cardSide) && activity.cardSide.length ? '<details data-credit-card-side-evidence><summary>Card-side evidence (not additional payments)</summary>'
+        + list(activity.cardSide) + '</details>' : '');
+  }
   function sheetHtml(line, h, view) {
     const heloc = line.id === 'heloc';
     const r = readLine(line, view);
     // The sheet's own helpers (stack-sheet.js): escape and the shell's money and date formats.
-    const { esc: escape, money: formatMoney, txMoney, date: formatDate, head } = h;
-    // A card-side payment credit (published payment: true) is titled by the one display constant (DisplayName,
-    // display only); every other row keeps its published name.
-    const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
+    const { esc: escape, money: formatMoney, date: formatDate, head } = h;
     const rowHtml = (label, valueHtml) => `<div><dt>${escape(label)}</dt><dd class="stack-n">${valueHtml}</dd></div>`;
     // cls is the shell's trust treatment (StackBlocks.estClass: now always ''), a class token from this file's fixed vocabulary.
     const soft = (text, cls) => { const tokens = cls.trim(); return `<span class="${tokens}">${escape(text)}</span>`; };
@@ -254,22 +288,7 @@
       + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
       + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '')
       + '</dl>'
-      + (heloc ? '' : '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>' + (tx.length
-        ? '<ul class="stack-sheet-tx">' + tx.map(t => {
-          // A payment onto the card is published negative with payment: true; its printed value's minus sign becomes "+".
-          const printed = txMoney(t.amount);
-          const shown = t.payment ? printed.replace(/^−/, '+') : printed;
-          // The published row does not say whether its paying-side payment was counted.
-          const paymentLabel = t.amount < 0 && !t.pending ? 'Card-side receipt' : 'Card-side entry';
-          // A pending row is dimmed and carries a hollow dot named "pending" (no printed word, owner rule B5), so it reads as
-          // pending even when every row in the list is pending and there is no posted row to compare it with.
-          return `<li class="${t.payment ? 'is-pay' : ''}${t.pending ? ' is-pending' : ''}">`
-            + `<span class="stack-sheet-txd">${escape(formatDate(t.date))}</span><span class="stack-sheet-txl">`
-            + `${t.pending ? PENDING_DOT : ''}${escape(t.payment && paymentTitle ? paymentTitle : t.name || '')}`
-            + (t.payment ? `<br><small>${paymentLabel}</small>` : '') + '</span>'
-            + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
-        }).join('') + '</ul>'
-        : '') + unconfirmedPaymentsHtml(view?.stackSummary?.credit?.unconfirmedPayments, h));
+      + (heloc ? '' : cardTransactionsHtml(line, tx, h) + unconfirmedPaymentsHtml(view?.stackSummary?.credit?.unconfirmedPayments, h));
   }
 
   window.StackCredit = {
