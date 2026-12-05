@@ -45,6 +45,7 @@ const DEFAULT_IDENTITY = path.join(ROOT, 'docs', 'connectivity', 'transaction-id
 const DEFAULT_DATA = path.join(ROOT, 'data.json');
 const LIVE_BASE = 'https://api.lunchmoney.dev/v2';
 const TOKEN_ENV = 'LUNCHMONEY_ACCESS_TOKEN';
+const PAYROLL_ITEM_NAME_ENV = 'ATLAS_LUNCHMONEY_PAYROLL_RECURRING_ITEM_NAME';
 const MAP_JSON_ENV = 'ATLAS_PROVIDER_ACCOUNT_MAP_JSON';
 const MAP_PATH_ENV = 'ATLAS_LIVE_OVERLAY_MAP';
 const API_BASE_ENV = 'ATLAS_LUNCHMONEY_API_BASE';
@@ -1070,6 +1071,16 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
   const categoriesPayload = reads.categories, tagsPayload = reads.tags;
   const txPage = reads.transactions, pendingPage = reads.pending;
   const recurringItems = reads.recurring, lunchMoneyBudgets = reads.budgets;
+  // Resolve the owner's private item name at acquisition, before replay drops
+  // descriptions. The selected ID is private source evidence, not a payday.
+  const recurringRead = recurringItems?.status === 'read' ? recurringItems.read : null;
+  const nameSetting = env[PAYROLL_ITEM_NAME_ENV];
+  const payrollItemName = typeof nameSetting === 'string' ? nameSetting.trim() : '';
+  const namedItems = payrollItemName && recurringRead?.complete === true
+    && recurringRead.unexpectedPaginationEvidence === false
+    ? recurringRead.items.filter(item => item.description === payrollItemName) : [];
+  const payrollRecurringItemId = namedItems.length === 1 && namedItems[0].status === 'reviewed'
+    ? namedItems[0].providerId : null;
   const amountHistory = reads.amountHistory;
   const activePendingIds = new Set();
   const activePlaidIds = new Set();
@@ -1116,6 +1127,7 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
       truncated: pendingPage.truncated === true,
     },
     recurringItems,
+    ...(payrollRecurringItemId ? { payrollRecurringItemId } : {}),
     lunchMoneyBudgets,
     ...(amountHistory ? { amountHistory } : {}),
   };
@@ -3634,6 +3646,7 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
 
 const {
   earlyPayrollNoteDate,
+  explicitPayrollReceipt,
   nearPaydayRule,
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
@@ -3742,7 +3755,31 @@ function lmMatchedCardMinimum(tx, rule) {
 //     with its own recurring link and exact verified tag. A credit rule's paired receipt settles at its actual
 //     amount: Lunch Money paired it, and Forecast publishes the represented
 //     actual, so no scheduled-amount guard is asked (Q1, lead 2026-11-18).
-function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow, recurringSchedules = []) {
+const PRIVATE_PAYROLL_ITEM = Symbol('private-payroll-recurring-item');
+function withPrivatePayrollItem(rules, itemId) {
+  if (typeof itemId !== 'string' || !/^[1-9]\d{0,9}$/.test(itemId)
+    || rules.some(rule => ruleLunchMoneyRecurringIds(rule).includes(itemId))) return rules;
+  const payroll = rules.filter(rule => rule?.eventId === 'payroll');
+  if (payroll.length !== 1 || payroll[0].direction !== 'credit' || payroll[0].earlyPayrollNote !== true
+    || payroll[0].transactionKind || payroll[0].settlementFrom
+    || ruleLunchMoneyRecurringIds(payroll[0]).length) return rules;
+  // The raw item ID never joins the public rules used to emit recurring
+  // schedules. The dated-note and all unrelated rules stay as configured.
+  return stampRuleSetClaims(rules.map(rule => rule === payroll[0]
+    ? { ...rule, [PRIVATE_PAYROLL_ITEM]: true, lunchMoneyRecurringIds: [itemId],
+      settlementFrom: SETTLEMENT_FROM_LM_MATCHED }
+    : rule && { ...rule }));
+}
+
+// The unnamed recurring inventory also carries provider IDs. The privately
+// selected employer item belongs to neither browser recurring inventory.
+function recurringWithoutPrivatePayroll(source, itemId) {
+  if (!itemId || source?.status !== 'read' || !Array.isArray(source.read?.items)) return source;
+  return { ...source, read: { ...source.read, items: source.read.items.filter(item => item.providerId !== itemId) } };
+}
+
+function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow,
+  recurringSchedules = [], originalTransactions = transactions) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_MATCHED.delete(tx);
   const rules = (identityRules || []).filter(rule => rule && rule.settlementFrom === SETTLEMENT_FROM_LM_MATCHED
     && rule.eventId && (rule.direction === 'debit' || rule.direction === 'credit')
@@ -3768,7 +3805,13 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     const matched = expected.filter(d => !missing.includes(d)).sort();
     const found = m.foundTransactions;
     if (!found.every(f => f && f.transactionId != null && isDate(f.date))) continue;
-    const linked = (transactions || []).filter(tx => tx && ruleMatchesTransactionIdentity(tx, rule));
+    const privatePayroll = rule[PRIVATE_PAYROLL_ITEM] === true;
+    if (privatePayroll && (txWindow?.complete !== true || txWindow.hasMore === true || txWindow.truncated === true
+      || !realIsoDay(txWindow.startDate) || !realIsoDay(txWindow.endDate) || txWindow.startDate > txWindow.endDate)) continue;
+    const linked = (transactions || []).filter(tx => tx && (privatePayroll
+      ? LM_FOUND_ITEM.get(tx) === id && !LM_FOUND_AMBIGUOUS.has(tx)
+        && (tx.recurringId == null || String(tx.recurringId) === id) && !identityEvidenceExcluded(tx, rule)
+      : ruleMatchesTransactionIdentity(tx, rule)));
     // Grok Bot's guard (LM-matched route): when Lunch Money lists one
     // transaction more than once, it has matched it to several due dates.
     // None of the matched dates reads Paid and no linked payment of the rule
@@ -3796,6 +3839,16 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
       return ruleCurrencyQualified(tx, rule) && (rule.direction === 'credit' ? amount < 0 : amount > 0);
     };
     if (!foundTx.every(accepted) || foundTx.length !== matched.length) continue;
+    // The item list is provider evidence of the due dates. Posted-day ties
+    // cannot choose which receipt goes to which date, so refuse the whole
+    // private payroll pairing rather than ordering tied rows by an ID.
+    if (privatePayroll && (new Set(foundTx.map(tx => tx.date)).size !== foundTx.length
+      || foundTx.some((tx, i) => found[i].date !== tx.date || noteItemNames(tx.notes).length
+        || provedPayerReceiptClaims.has(tx)
+        || !explicitPayrollReceipt({ asOf: txWindow.endDate, transactionWindow: txWindow }, rule, tx,
+          mappingFor(accountMap, tx.providerAccountId),
+          originalTransactions.filter(row => hasPostedReceipt(row)
+            && String(row.providerTransactionId) === String(tx.providerTransactionId)).length === 1)))) continue;
     const pairs = foundTx.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))
       || String(a.providerTransactionId).localeCompare(String(b.providerTransactionId)))
       .map((tx, i) => ({ tx, date: matched[i] }));
@@ -3807,6 +3860,12 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     // 7073788253, blockers 1 and 2: one contract on both matching paths).
     const consistent = pairs.every(({ tx, date }) => {
       const occ = scheduledOccurrence(plan, rule.eventId, date);
+      if (privatePayroll) {
+        const marker = earlyPayrollNoteDate({ asOf: txWindow.endDate, transactionWindow: txWindow, plan },
+          rule, tx, mappingFor(accountMap, tx.providerAccountId), true);
+        return realIsoDay(date) && occ.length === 1 && occ[0].date === date && occ[0].kind === 'income'
+          && Number.isFinite(occ[0].amount) && occ[0].amount > 0 && (marker === undefined || marker === date);
+      }
       return occ.length === 1 && (rule.direction === 'credit'
         || billDebitWithinRange(rule, lunchMoneyDebitAmount(tx.amount), occ[0].amount)
         || aboveRangeTiedBillDebit(rule, tx, plan, mappingFor(accountMap, tx.providerAccountId),
@@ -4048,7 +4107,10 @@ function representedEventHitGroups(input) {
         && !identityEvidenceExcluded(tx, rule)
         ? earlyPayrollNoteDate(input, rule, tx, mapping, uniquePosted) : undefined;
       if (markedPayday === null) continue;
-      if (!markedPayday && !overlap
+      const nativePayroll = rule[PRIVATE_PAYROLL_ITEM] === true ? LM_MATCHED.get(tx) : null;
+      const providerPayday = nativePayroll?.eventId === rule.eventId ? nativePayroll.date : null;
+      if (providerPayday && (!uniquePosted || tx.pendingReplacementHit || tx.pendingPostedAmbiguous)) continue;
+      if (!markedPayday && !providerPayday && !overlap
         && !(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
       if (!ruleCurrencyQualified(tx, rule)) continue;
       if (rule.direction === 'credit' && !(amount < 0)) continue;
@@ -5474,8 +5536,9 @@ function observeCore(input, capture) {
   });
   claimProvedPayerReceipts(collapsed.transactions, input.provedPayerReceipts, mapDoc, input.data && input.data.plan);
   stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
-  stampLunchMoneyMatched(collapsed.transactions, identityRules, planForIdentity, mapDoc,
-    input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules);
+  const matchingRules = withPrivatePayrollItem(identityRules, input.payload?.payrollRecurringItemId);
+  stampLunchMoneyMatched(collapsed.transactions, matchingRules, planForIdentity, mapDoc,
+    input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules, preCollapseTransactions);
   stampPendingReplacementHits(normalized.transactions, collapsed.transactions, {
     accountMap: mapDoc,
     plan: planForIdentity,
@@ -5499,7 +5562,7 @@ function observeCore(input, capture) {
     transactions: collapsed.transactions,
     accountMap: mapDoc,
     plan: planForIdentity,
-    identityRules,
+    identityRules: matchingRules,
     transactionWindow: normalized.transactionWindow,
     asOf: scheduleTrustAsOf,
     salaryDiagnostic,
@@ -5556,7 +5619,7 @@ function observeCore(input, capture) {
   });
   const sameDay = sameDayDiscrepancies(result);
   const incomeUncertainty = futureIncomeUncertainty({ transactions: collapsed.transactions,
-    accountMap: mapDoc, plan: planForIdentity, identityRules,
+    accountMap: mapDoc, plan: planForIdentity, identityRules: matchingRules,
     transactionWindow: normalized.transactionWindow, asOf: scheduleTrustAsOf }, hitGroups.unique, hitGroups.ambiguous);
   const assembled = {
     writesCanonicalState: false,
@@ -5607,7 +5670,8 @@ function observeCore(input, capture) {
     asOf: dateOnly(normalized.fetchedAt),
     // N2: account sync fields reach the coverage stamp without joining the public report.
     accounts: normalized.accounts,
-    recurringItems: input.payload && input.payload.recurringItems,
+    recurringItems: recurringWithoutPrivatePayroll(input.payload?.recurringItems,
+      matchingRules !== identityRules ? input.payload.payrollRecurringItemId : null),
     lunchMoneyBudgets: input.payload && input.payload.lunchMoneyBudgets,
     lunchMoneyCategories: input.payload && input.payload.categories,
     // Part (b): the refusals of this observation's one review, never re-derived.

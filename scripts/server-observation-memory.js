@@ -216,6 +216,10 @@ function sourceInputs(payload) {
     transactionWindow: pick(payload.transactionWindow, WINDOW),
     pendingCoverage: pick(payload.pendingCoverage, PENDING),
     ...(Object.hasOwn(payload, 'recurringItems') ? { recurringItems: recurring(payload.recurringItems) } : {}),
+    // Private acquire/replay evidence only; the configured name and all
+    // provider descriptions stay out. The replay key binds the environment.
+    ...(typeof payload.payrollRecurringItemId === 'string' && /^[1-9]\d{0,9}$/.test(payload.payrollRecurringItemId)
+      ? { payrollRecurringItemId: payload.payrollRecurringItemId } : {}),
     ...(Object.hasOwn(payload, 'lunchMoneyBudgets') ? { lunchMoneyBudgets: budgets(payload.lunchMoneyBudgets) } : {}),
     ...(Object.hasOwn(payload, 'amountFixedDerivation')
       ? { amountFixedDerivation: amountFixedDerivation(payload.amountFixedDerivation) } : {}),

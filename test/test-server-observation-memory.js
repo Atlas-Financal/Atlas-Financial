@@ -79,6 +79,9 @@ async function provider({ accountId = null } = {}) {
       if (url.pathname === '/v2/manual_accounts') return send(200, { manual_accounts: [] });
       if (url.pathname === '/v2/categories') return send(200, { categories: mode === 'malformed' ? {} : payload.categories });
       if (url.pathname === '/v2/tags') return send(200, { tags: payload.tags });
+      if (url.pathname === '/v2/recurring_items' && Array.isArray(payload.recurringItems)) {
+        return send(200, { recurring_items: payload.recurringItems });
+      }
       if (url.pathname === '/v2/budgets/settings') return send(200, { budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' });
       if (url.pathname === '/v2/summary') return send(200, { aligned: false, categories: [] });
       if (url.pathname === '/v2/transactions') {
