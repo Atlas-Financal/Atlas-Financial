@@ -643,10 +643,9 @@
     if (!day || day < '2026-09-01' || day > asOf) return null;
     const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
-    const saved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
-      ? published(view.balanceAfterDeductions) : null;
-    // Only a later qualified observation can replace a sealed result, even if the
-    // original had no transfer. An older served record may have only its capture time.
+    // A saved close's own result is the surplus field it saved (OD-099), read by stackSurplus, never its Balance After
+    // Deductions: a retained transfer date does not publish a figure here, so a close without the field stays blank.
+    const saved = null;
     const sealedAt = view.paydayTransferReadAt ?? (saved ? null : view.capturedClose?.capturedAt);
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;

@@ -40,12 +40,11 @@ function savedClose() {
   assert.equal(projection.content.period.start, CLOSING);
   return projection;
 }
-// The same saved close, with Balance After Deductions deliberately made a different figure and no transfer evidence.
+// The same saved close, with Balance After Deductions deliberately made a different figure, its ordinary transfer date kept.
 function withDifferentBad(projection, edit) {
   const copy = JSON.parse(JSON.stringify(projection));
   const pub = copy.content.publication;
   pub.balanceAfterDeductions = pub.afterHouseholdBudget = DIFFERENT_BAD;
-  delete pub.paydayTransferDate;
   edit?.(pub);
   return copy;
 }
