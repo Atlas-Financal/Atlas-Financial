@@ -3,7 +3,8 @@ const { stripUnconfirmedBills } = require('./lib/unconfirmed-bills-addition');
 const { stripMissingDeposit, omitTrustOnPeriods } = require('./lib/missing-deposit-addition');
 const { stripPaydaySchedule: stripPayday } = require('./lib/payday-schedule-addition');
 const { stripBankCheck } = require('./lib/bank-check-addition');
-const stripPaydaySchedule = advice => stripBankCheck(stripPayday(advice).advice);
+const { stripUpcomingAnnualBills } = require('./lib/upcoming-annual-bills-addition');
+const stripPaydaySchedule = advice => { const out = stripBankCheck(stripPayday(advice).advice); stripUpcomingAnnualBills(out.advice); return out; };
 // Independent invented original plans/observations. No production data or
 // proposed assignments become contribution evidence.
 const assert=require('node:assert/strict');
