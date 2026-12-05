@@ -12,6 +12,7 @@
   // when another movement is unresolved. Keep it out of ordinary line
   // fields and aggregates; only the shared display hold may read it.
   const provedSentByLine = new WeakMap();
+  const purchaseCarryByCard = new WeakMap();
   const confirmedPaymentSent = line => provedSentByLine.get(line) || null;
   const BALANCE_VERDICTS = ['stale', 'current', 'not-assessed', 'undated', 'after-as-of'];
   const cardIdentities = [['travelvisa', 'Travel'], ['cashback', 'Cash Back'], ['tdcc', 'Emerald'],
@@ -690,6 +691,19 @@
             direction: change > 0 ? 'up' : change < 0 ? 'down' : 'flat', trust: 'calculated', completeness: 'complete' };
         }
       }
+      if (role === 'current' && id !== 'heloc') {
+        const carry = input.purchaseRepaymentCarry?.get(id);
+        if (carry?.start === start) {
+          const observedDate = card.postedMovement.observation?.date;
+          const currentBalance = balanceOf(card, { role, asOf });
+          const remainingCarry = carry.cents === null ? null : Math.max(0, carry.cents - (carry.settledCents || 0));
+          const backed = currentBalance.asOf === observedDate && observedDate >= start
+            && currentBalance.trust === FRESH_BALANCE_TRUST
+            && remainingCarry !== null && remainingCarry <= Math.max(0, cents(currentBalance.amount));
+          // A balance can veto a carry, never measure it or supply a payment.
+          purchaseCarryByCard.set(card, backed ? carry : { ...carry, cents: null });
+        }
+      }
       card.reasons = [...new Set(issues)];
       return card;
     });
@@ -1122,8 +1136,30 @@
     };
     const lines = cards.concat([heloc]).map(card => {
       const minimum = minimumOf(card.id);
-      const target = targetOf(card, minimum);
-      const deduction = deductionOf(card, target);
+      const baseTarget = targetOf(card, minimum);
+      const baseDeduction = deductionOf(card, baseTarget);
+      const carry = purchaseCarryByCard.get(published(card.id));
+      let target = baseTarget;
+      let deduction = baseDeduction;
+      if (carry) {
+        const minCents = cents(baseTarget.minimum) || 0;
+        const ownMinimum = Math.max(0, minCents - carry.minimumOverlap);
+        const newCharges = cents(baseTarget.newCharges);
+        const currentTarget = cents(baseTarget.amount);
+        const combined = carry.cents === null || currentTarget === null || newCharges === null ? null
+          : carry.cents + Math.max(newCharges, ownMinimum);
+        if (combined === null || !Number.isSafeInteger(combined)) {
+          target = { ...baseTarget, amount: null, trust: 'unavailable',
+            reasons: [...new Set(baseTarget.reasons.concat('previous-card-purchases-to-confirm'))] };
+        } else {
+          const amount = Math.max(currentTarget, combined) / 100;
+          target = { ...baseTarget, amount, priorPurchaseRepayment: carry.cents / 100 };
+          // This target contains old purchases already reserved by the earlier-period cash term.
+          // Only the incremental target is offset; the existing current charges, minimum and cash terms stand.
+          deduction = { ...baseDeduction, target: amount,
+            priorPurchaseOffset: (cents(amount) - currentTarget) / 100 };
+        }
+      }
       const balance = balanceOf(published(card.id), publication);
       const paid = card.paid, spent = card.spent;
       const known = paid.amount !== null && spent.amount !== null;
@@ -1148,7 +1184,16 @@
       const progress = hasUnassignedReversal && targetOpen
         ? { amount: null, trust: 'unavailable', reasons: [...new Set(paidBack.reasons.concat('payment-direction-unresolved'))] }
         : paidBack;
-      const towardCents = cents(progress.amount);
+      // Keep the ordinary paid-back display. Only a confirmed minimum payment on a posted receipt pair
+      // retires the carry. An allocation to new purchases cannot retire more than the new part of the target.
+      const newTargetCents = !carry || target.amount === null || carry.cents === null ? 0
+        : Math.max(0, cents(target.amount) - carry.cents);
+      const repaymentProgress = carry && !hasUnassignedReversal
+        ? (carry.settledCents === null ? withheldPaid(['previous-card-purchases-to-confirm'])
+          : { amount: (carry.settledCents + Math.min(Math.max(0, newTargetCents - Math.max(0, carry.settledCents - carry.cents)),
+            carry.currentPurchaseSettledCents)) / 100, trust: 'calculated', reasons: [] })
+        : progress;
+      const towardCents = cents(repaymentProgress.amount);
       // A lower-bound target cannot establish full repayment. Withhold a remainder that
       // Stack would round to zero while the full target is unknown.
       const chargesUnavailable = target.reasons.includes('new-charges-unavailable');
@@ -1166,14 +1211,14 @@
       const unknownZeroTarget = chargesUnavailable && targetCents === 0;
       const remainderUnavailable = remainderCents === null || unknownZeroTarget || ((chargesUnavailable || overLimitUnknown) && remainderCents > 0 && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
-        .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? progress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitReasons))];
+        .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? repaymentProgress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitReasons))];
       const stillToPayBack = remainderUnavailable
         ? { amount: null, trust: 'unavailable', reasons: coverageReasons }
-        : { amount: remainderCents / 100, trust: weakest(target.trust, progress.trust), reasons: [] };
+        : { amount: remainderCents / 100, trust: weakest(target.trust, repaymentProgress.trust), reasons: [] };
       // A lower-bound target can show the target is not yet covered, never that it is.
       const targetCovered = remainderUnavailable || chargesUnavailable || (overLimitUnknown && !(towardCents < targetCents))
         ? { value: 'unknown', trust: 'unavailable', reasons: coverageReasons.slice() }
-        : { value: targetCents > 0 && remainderCents === 0, trust: weakest(target.trust, progress.trust), reasons: [] };
+        : { value: targetCents > 0 && remainderCents === 0, trust: weakest(target.trust, repaymentProgress.trust), reasons: [] };
       // OD-056: a qualified pending Bills debit contributes to Paid back at estimated strength until it posts or
       // disappears. OD-088: that pending debit does not cover the minimum. The dropdown's check reads this flag.
       const paidForMinimum = progress;

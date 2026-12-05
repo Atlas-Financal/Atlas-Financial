@@ -22,9 +22,13 @@ function transfer(id, cents, { when = 14, from = 'bills', to = 'pool', pending =
 }
 
 async function read(events, time) {
-  const input = world(73, 14, events);
-  if (time) input.payload.fetchedAt = date(14) + time;
-  const reading = await observation(73, 14, events, null, input);
+  return readAt(14, events, time);
+}
+
+async function readAt(day, events, time) {
+  const input = world(73, day, events);
+  if (time) input.payload.fetchedAt = date(day) + time;
+  const reading = await observation(73, day, events, null, input);
   assert.ok(reading.qualified);
   return { input: { data: input.data, periods: [], identity: input.identity,
     accountMap: input.accountMap, payload: input.payload }, data: reading.data };
@@ -163,11 +167,87 @@ async function provePaydayTransferSurplus() {
   truncated.liveOverlay.currentPeriodActuals.transactionWindow.truncated = true;
   assert.equal(await archivedWith(truncated), 35.79);
 
+  // Atlas BLOCKERS FOUND on #2192 at 0e2826b9 (record 7440002113), direction 2:
+  // a newer cohort with only a later in-window pair does not replace the
+  // retained earlier proved date (the archive's latest correction here is
+  // 35.79 on the earlier date; the 45.89 live figure is not yet archived).
+  const laterOnly = await readAt(17, [transfer(20, 9999, { when: 17 })], 'T21:00:00.000Z');
+  assert.equal(await archivedWith(laterOnly.data), 35.79);
+
+  // Dot BLOCKERS FOUND on #2192 at aa187a4b (record 7442009123), direction 2
+  // continued: capturing that later-only observation must not replace the
+  // earlier proof on cold reopen. The later-only reading is fetched on day 17,
+  // so its capture runs on a day-17 clock — the day-14 clock would reject a
+  // source newer than itself before any correction is attempted.
+  const nowLater = () => new Date(date(17) + 'T22:00:00Z');
+  const captureLater = reading => Capture.captureOnce({ input: reading.input, store, now: nowLater });
+  await captureLater(laterOnly);
+  await captureLater(laterOnly);
+  assert.deepEqual(candidates.filter(c => c.content.kind === 'actual-correction')
+    .map(c => c.content.publication.balanceAfterDeductions), [12.34, 35.79]);
+  const emptyLaterOnly = (await read([])).data;
+  const coldLaterOnly = await loadHistory(store, emptyLaterOnly);
+  const coldSaved = await view(coldLaterOnly.withHistory(emptyLaterOnly));
+  assert.equal(coldSaved.surplus.amount, 35.79);
+  assert.match(coldSaved.html, /Transferred Oct 23/);
+
   await capture(newer);
   await capture(late);
   await capture(newer);
   assert.deepEqual(candidates.filter(c => c.content.kind === 'actual-correction')
     .map(c => c.content.publication.balanceAfterDeductions), [12.34, 35.79, 45.89]);
+
+  // #1796 (Dale, #821 7431852402): a paired transfer up to 3 days after
+  // payday closes the period; one day later does not.
+  const day3 = await readAt(17, [transfer(11, 4321, { when: 17 })], 'T18:15:00.000Z');
+  const third = await view(day3.data);
+  assert.equal(third.surplus.amount, 43.21);
+  assert.equal(third.surplus.basis, 'posted-payday-transfer');
+  assert.equal(third.surplus.asOf, date(17));
+  assert.match(third.chip, /data-stack-chip-amount>\+\$43\.21<\/span>/);
+  const day4 = await readAt(18, [transfer(11, 4321, { when: 18 })], 'T18:15:00.000Z');
+  const fourth = await view(day4.data);
+  assert.equal(fourth.surplus.amount, null);
+  assert.notEqual(fourth.surplus.basis, 'posted-payday-transfer');
+
+  // Atlas BLOCKERS FOUND on #2192 at 0e2826b9 (record 7440002113), direction 1,
+  // warm to cold: a later qualified observation proves an earlier transfer of
+  // the same amount; the archive keeps the earlier date.
+  const rows2 = [], candidates2 = [];
+  const store2 = {
+    async read(query) {
+      return query ? rows2.find(row => row.revisionId === query.revisionId) : rows2.map(History.metadata);
+    },
+    async append({ candidate }) {
+      const projected = Pg.project(candidate);
+      const decision = History.contract.planAppend(rows2, candidate);
+      if (decision.status === 'duplicate') return { status: 'duplicate' };
+      rows2.push({ ...projected, ...decision.chain, revisionId: String(rows2.length + 1) });
+      candidates2.push(candidate);
+      return { status: 'appended' };
+    },
+  };
+  const now2 = () => new Date(date(17) + 'T22:00:00Z');
+  const capture2 = reading => Capture.captureOnce({ input: reading.input, store: store2, now: now2 });
+  const close2 = History.captureClosing(pending.input, { now: now2 });
+  await store2.append({ candidate: close2 });
+  const plus3 = await readAt(17, [transfer(11, 4321, { when: 17 })], 'T18:15:00.000Z');
+  const warmPlus3 = await view(plus3.data);
+  assert.equal(warmPlus3.surplus.amount, 43.21);
+  assert.equal(warmPlus3.surplus.asOf, date(17));
+  await capture2(plus3);
+  const earlier = await readAt(17, [transfer(11, 4321, { when: 17 }), transfer(12, 4321, { when: 14 })], 'T19:15:00.000Z');
+  const warmEarlier = await view(earlier.data);
+  assert.equal(warmEarlier.surplus.amount, 43.21);
+  assert.equal(warmEarlier.surplus.asOf, date(14));
+  await capture2(earlier);
+  assert.deepEqual(candidates2.filter(c => c.content.kind === 'actual-correction')
+    .map(c => [c.content.publication.paydayTransferDate, c.content.publication.balanceAfterDeductions]),
+    [[date(17), 43.21], [date(14), 43.21]]);
+  const reader2 = await loadHistory(store2, empty);
+  const cold = await view(reader2.withHistory(empty));
+  assert.equal(cold.surplus.amount, 43.21);
+  assert.equal(cold.surplus.asOf, date(14));
 }
 
 module.exports = { provePaydayTransferSurplus };
