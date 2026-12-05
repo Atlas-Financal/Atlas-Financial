@@ -14,7 +14,8 @@ const CLOSING = '2026-10-09', NEW = '2026-10-23';
 const MIDNIGHT = '2026-10-23T07:00:00Z', RELOAD = '2026-10-23T07:01:00Z';
 const INCOME = 1400, SAVED_SWEEP = 87.65, LATER_SWEEP = 55.5;
 
-// legs: 'both' = a posted Bills debit and its posted savings credit; 'bills' = the Bills debit alone.
+// legs: 'both' = a posted Bills debit and its posted savings credit; 'bills' = the Bills debit alone; 'savings' = the
+// savings credit alone. Each leg and its balance effect are controlled independently.
 function reading(instant, sweep, legs = 'both', learned = false) {
   const w = H.baseWorld(NEW);
   w.budget[0].plannedPayday = 300;
@@ -26,12 +27,12 @@ function reading(instant, sweep, legs = 'both', learned = false) {
       H.lm({ date: '2026-10-22', amount: -10, account: 'savings', category: 'Transfer', payee: 'AB986 TFR-FR 7701' }));
   }
   if (sweep) {
-    w.transactions.push(H.lm({ date: NEW, amount: sweep, account: 'chequing-a', category: 'Transfer', payee: learned ? 'AB987 TFR-TO 8801' : 'AB987 TFR-TO ACCT' }));
-    if (legs === 'both') w.transactions.push(
+    if (legs !== 'savings') w.transactions.push(H.lm({ date: NEW, amount: sweep, account: 'chequing-a', category: 'Transfer', payee: learned ? 'AB987 TFR-TO 8801' : 'AB987 TFR-TO ACCT' }));
+    if (legs !== 'bills') w.transactions.push(
       H.lm({ date: NEW, amount: -sweep, account: 'savings', category: 'Transfer', payee: learned ? 'AB987 TFR-FR 7701' : 'AB987 TFR-FR ACCT' }));
   }
-  w.accounts.find(a => a.id === 'chequing-a').value += INCOME - (sweep || 0);
-  if (sweep && legs === 'both') w.accounts.find(a => a.id === 'savings').value += sweep;
+  w.accounts.find(a => a.id === 'chequing-a').value += INCOME - (sweep && legs !== 'savings' ? sweep : 0);
+  if (sweep && legs !== 'bills') w.accounts.find(a => a.id === 'savings').value += sweep;
   H.productionOpening(w);
   const payload = H.rawPayload(w);
   payload.fetchedAt = instant;
@@ -59,7 +60,7 @@ test('the saved close surplus wins over a later live posted transfer in the wind
   assert.equal(surplus.amount, SAVED_SWEEP);
 });
 
-test('a Bills debit with no posted receiving side is not proof of a surplus', async () => {
+test('one posted leg alone (the Bills debit or the savings receipt) is not proof of a surplus', async () => {
   const legacy = savedClose();
   delete legacy.content.publication.closeStackSurplus;
   delete legacy.content.publication.paydayTransferDate;
@@ -69,4 +70,7 @@ test('a Bills debit with no posted receiving side is not proof of a surplus', as
   const oneSided = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP, 'bills', true), [structuredClone(legacy)]));
   assert.notEqual(oneSided.amount, LATER_SWEEP, 'the Bills side alone is not accepted');
   assert.equal(oneSided.amount, null);
+  const savingsOnly = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP, 'savings', true), [structuredClone(legacy)]));
+  assert.notEqual(savingsOnly.amount, LATER_SWEEP, 'the savings receipt alone is not accepted either');
+  assert.equal(savingsOnly.amount, null);
 });
