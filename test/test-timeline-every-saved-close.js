@@ -22,7 +22,6 @@
 //
 // `node test/test-timeline-every-saved-close.js`
 const assert = require('node:assert/strict');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -186,11 +185,10 @@ async function stackPageCase() {
   ok(page.periodKeys()[0] === '2026-06-05', 'the timeline prints the saved period first: ' + page.periodKeys().slice(0, 2).join(' '));
   const view = page.context().recommendation.payPeriodViews[0];
   ok(view.start === '2026-06-05' && view.capturedClose?.savedOnly === true, 'the first view is the saved close');
-  page.sandbox.view = view; page.sandbox.plan = page.context().plan;
-  let html = null, error = null;
-  try { html = vm.runInContext('calendarWaterfallHtml(view,null,null,plan,false)', page.sandbox); } catch (e) { error = e; }
-  ok(error === null && typeof html === 'string' && html.length > 0, 'the period sheet renders: ' + (error && error.message));
-  ok(/data-budget-captured-close/.test(html), 'it reads as a saved close');
+  ok(page.selectPeriod(view.start) === view.start, 'the saved period is selectable');
+  const html = page.blockHtml('waterfall');
+  ok(/data-source="stackSummary\.income\.total\.amount">\$200<\/span>/.test(html),
+    'the Stack waterfall opens the saved period and prints its stored income');
   H.resetCaptures();
 }
 

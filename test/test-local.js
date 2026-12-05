@@ -61,7 +61,7 @@ async function main() {
   ok(r.status === 302, 'GET /app.js redirects to login', `status ${r.status}`);
 
   // Every page and script of the multi-page layout sits behind the same gate.
-  for (const p of ['/deepdive.html', '/modellers.html', '/records.html', '/stack-shell.js', '/forecast.js', '/stack-saved-close.js', '/periods.json']) {
+  for (const p of ['/deepdive.html', '/modellers.html', '/records.html', '/stack-shell.js', '/forecast.js', '/stack-waterfall.js', '/periods.json']) {
     r = await fetch(`${BASE}${p}`, { redirect: 'manual' });
     ok(r.status === 302, `GET ${p} redirects to login`, `status ${r.status}`);
   }

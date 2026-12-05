@@ -10,13 +10,10 @@
  *   - Forecast: the opening amount Forecast publishes for the current pay period (opening, openingAsOf) is the plan's
  *     own cash with the plan's own as-of, and the overlay says which it is: liveOverlay.applied === true means the cash
  *     is the refresh's observation, never the trusted opening's cash, whatever its date.
- *   - The Stack page: its one unavailable-period line (calendarCurrentUnavailableHtml in public/stack-saved-close.js,
- *     "Dated balance — not current") prints exactly the amount Forecast published for that period, names no
- *     "Last trusted opening", states no trusted-opening date, and so never sets any amount beside a date.
+ *   - The assembled Stack page leaves the unavailable operating figures and any unpaired opening off the waterfall.
  *
  *   node test/test-unavailable-opening-honest.js
  */
-const vm = require('node:vm');
 const F = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
 const shaw = require('./fixtures/shaw-posted-identity');
@@ -44,22 +41,21 @@ const TRUSTED_CHEQUING = chequing(x.data);              // 500 + 100, the canoni
 const refreshed = Live.fromObservation(x);
 const REFRESH_DAY = refreshed.data.meta.asOf;            // 2031-04-15
 const REFRESH_CHEQUING = chequing(refreshed.data);       // 482.77 + 100, today's cash from the refresh
-const money = n => '$' + n.toFixed(2);
 // Any date the line could carry: a month name, or an ISO date.
-const DATE_WORDS = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d|\b\d{4}-\d{2}-\d{2}\b/;
 
 // What Forecast publishes for the current pay period of a served document: the same input builder the page uses.
 const forecastOf = doc => {
   const advice = F.recommend(doc.plan, doc.meta.asOf, F.budgetRecommendInputs(doc, {}));
   return { advice, current: advice.payPeriodViews.find(v => v.timelineRole === 'current') };
 };
-// What the Stack page prints for that period in its unavailable-period line, from the page's own Forecast call.
-async function stackLine(doc) {
+async function checkStack(doc) {
   const page = await loadStackPage({ data: doc });
-  const period = page.status() === 'rendered' ? page.context().recommendation.payPeriodViews.find(v => v.timelineRole === 'current') : null;
-  const html = period ? vm.runInContext('calendarCurrentUnavailableHtml', page.sandbox)(period) : '';
-  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  return { page, period, html, text };
+  ok(page.status() === 'rendered', 'the Stack page renders under the operating hold');
+  const html = page.blockHtml('waterfall');
+  ok(/wf-dash/.test(html), 'the operating waterfall shows an unavailable figure');
+  const all = html + page.blockHtml('cards') + page.blockHtml('credit');
+  ok(!/Last trusted|data-last-trusted-opening/.test(all), 'the page does not pair cash with the older trusted opening date');
+  return page;
 }
 // The pairing rules every unavailable-plan document must meet.
 function pairingHolds(doc, label, expect) {
@@ -94,15 +90,7 @@ function pairingHolds(doc, label, expect) {
     const { advice } = forecastOf(served);
     ok(advice.paydayAllocation.cashBasis.datedOpening === false && advice.paydayAllocation.cashBasis.liveAdvanced === true,
       'Forecast\'s cash basis names it a live advance, not the dated opening');
-    const { page, html, text } = await stackLine(served);
-    ok(page.status() === 'rendered' && /data-operating-plan="unavailable"/.test(html), 'the Stack page renders its unavailable-period line');
-    ok(!/data-last-trusted-opening/.test(html) && !/Last trusted/.test(text) && !/data-spendable-cash/.test(html),
-      'the Stack prints no "Last trusted opening" amount block');
-    ok(text.includes(money(current.opening)) && !text.includes(money(TRUSTED_CHEQUING)),
-      'it prints only the amount Forecast published, never an unpaired trusted-opening cash', text);
-    ok(!DATE_WORDS.test(text), 'no date sits beside the amount: the refresh cash is never shown with the trusted date');
-    ok(!/Last trusted financial opening is/.test(text + page.blockHtml('waterfall') + page.blockHtml('cards')),
-      'no sentence states the trusted opening date');
+    await checkStack(served);
   }
 
   console.log('\n=== 3. dated-only unavailable document (no refresh): amount and date both the trusted opening\'s ===');
@@ -113,9 +101,7 @@ function pairingHolds(doc, label, expect) {
     const current = pairingHolds(dated, 'dated', { applied: false, amount: TRUSTED_CHEQUING });
     ok(current.openingAsOf === TRUSTED, 'the trusted opening cash is paired with the trusted opening date', current.openingAsOf);
     ok(forecastOf(dated).advice.paydayAllocation.cashBasis.datedOpening === true, 'Forecast\'s cash basis names it the dated opening');
-    const { html, text } = await stackLine(dated);
-    ok(/data-operating-plan="unavailable"/.test(html) && text.includes(money(TRUSTED_CHEQUING)) && !/Last trusted/.test(text),
-      'the Stack prints the trusted opening cash, labelled a dated balance that is not current', text);
+    await checkStack(dated);
     const noOverlayDate = { ...dated, liveOverlay: { applied: false, operatingPlan: 'unavailable',
       operatingPlanNote: 'Current plan unavailable. The dated opening is stale.' } };
     const bare = forecastOf(noOverlayDate).current;
@@ -142,11 +128,7 @@ function pairingHolds(doc, label, expect) {
     const served = Live.withoutCompleteRefresh(sameRefresh.data);
     const current = pairingHolds(served, 'same day', { applied: true, amount: SAME_REFRESH_CASH });
     ok(current.opening !== TRUSTED_CHEQUING, 'the date alone would pair it with the trusted date, but the cash is not the trusted opening\'s');
-    const { html, text } = await stackLine(served);
-    ok(/data-operating-plan="unavailable"/.test(html) && !/data-last-trusted-opening/.test(html) && !/Last trusted/.test(text) && !/data-spendable-cash/.test(html),
-      'the Stack prints no "Last trusted opening" amount block');
-    ok(text.includes(money(SAME_REFRESH_CASH)) && !text.includes(money(TRUSTED_CHEQUING)) && !DATE_WORDS.test(text),
-      'it prints only the published amount, with no date beside it', text);
+    await checkStack(served);
   }
 
   console.log('\n=== 4. a good refresh is unchanged: no unavailable page and no Last trusted opening ===');

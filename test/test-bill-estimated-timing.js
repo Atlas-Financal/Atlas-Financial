@@ -30,10 +30,15 @@ const sb = {
 };
 sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout, clearTimeout });
 vm.createContext(sb);
-for (const f of ['public/app.js', ...CORE_ENGINE_PATHS, 'public/stack-saved-close.js', 'public/stack-boot.js'])
+for (const f of ['public/app.js', ...CORE_ENGINE_PATHS, 'public/stack-boot.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sb, { filename: f });
+  if (f === 'public/app.js') vm.runInContext('App.boot=()=>{};', sb);
+}
 const page = name => vm.runInContext(name, sb);
 const Detail = require('../public/bill-detail');
+const { loadHeldStackPage } = require('./lib/budget-page-harness');
+const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
+const test = require('node:test');
 
 // The rendered page as a person or screen reader meets it: visible and
 // hidden text plus readable attributes/labels. Machine-only trust
@@ -45,22 +50,30 @@ const renderedCopy = html => [
 ].join(' ');
 const noEstimated = (html, msg) => check(!/\bestimated\b/i.test(renderedCopy(html)), msg);
 
-console.log('1. The glance bill line drops "(estimated timing)" and keeps the date');
-{
-  const row = { id: 'invented-space', label: 'Invented rehearsal space (estimated timing)', date: '2026-11-01', status: 'planned' };
-  const line = page('glanceLineLabel')(row, 'Due');
-  check(line.includes('Invented rehearsal space') && !line.includes('estimated timing'), 'the label prints without the timing qualifier: ' + line);
-  check(line.includes('Nov 1'), 'the scheduled date still prints: ' + line);
-  noEstimated(line, 'the glance line carries no "estimated"');
-  const spaced = page('glanceLineLabel')({ ...row, label: 'Invented rehearsal space ( estimated timing )' }, 'Due');
-  check(!/estimated timing/i.test(spaced), 'a spaced qualifier is dropped too: ' + spaced);
-}
+test('the saved bill keeps its date and drops the timing qualifier', async () => {
+  const data = input({ day: NEXT }).data;
+  const row = { id: 'invented-space', label: 'Invented rehearsal space ( estimated timing )', date: START,
+    status: 'planned', planned: 80, confidence: 'confirmed' };
+  const archive = { schema: 'atlas-private-period-history-projection/v1', capturedAt: NEXT + 'T18:00:00Z',
+    content: { kind: 'closing', closingState: 'complete-at-capture', asOf: END,
+      period: { start: START, end: END, timezone: 'America/Vancouver' },
+      publication: { incomeTotal: 100, incomeTrust: 'calculated', budgetHold: 0, balanceAfterDeductions: 20,
+        periodBillLoad: 80, periodBillLoadTrust: 'calculated', bills: [row] },
+    },
+  };
+  const page = await loadHeldStackPage(data, [archive]);
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectedKey(), START);
+  const html = page.blockHtml('waterfall');
+  assert.match(html, /Invented rehearsal space[^<]*Feb 1/);
+  noEstimated(html, 'the saved bill line avoids estimate wording in text and accessible labels');
+});
 
 console.log('2. The bill detail evidence heading drops it too');
 {
   const row = { id: 'invented-space', label: 'Invented rehearsal space (estimated timing)',
     date: '2026-11-01', status: 'planned', settlement: 'unverified', planned: 80, actual: 0, remaining: 80 };
-  const html = Detail.html(row, {}, { label: page('glanceLineLabel')(row, 'Due'), amount: '$80.00', status: 'planned' });
+  const html = Detail.html(row, {}, { label: 'Invented rehearsal space', amount: '$80.00', status: 'planned' });
   check(!/estimated timing/i.test(html), 'the detail carries no "estimated timing"');
   check(html.includes('Invented rehearsal space'), 'the bill name still prints');
   noEstimated(html, 'the bill detail carries no "estimated" in text or readable attributes');
@@ -84,4 +97,3 @@ console.log('3. Hidden rendered estimate tags are gone');
 }
 
 console.log(`\nAll bill estimated-timing checks passed (${checks}).`);
-process.exit(0);

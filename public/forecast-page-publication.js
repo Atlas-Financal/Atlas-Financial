@@ -134,6 +134,11 @@
       // retained lines, as before it published none.
       const scopedIds = new Set(result?.scopedCardRefresh === true
         ? (result.cardPurchaseCoverage?.refreshHoldCards || []).filter(card => card.periodStart === view.start).map(card => card.cardId) : []);
+      // An unsorted pending purchase with a proved account leaves the existing
+      // cautious cash deduction intact, but cannot publish that card's target.
+      if (view.role === 'active' && !view.capturedClose) {
+        for (const id of result?.cardPurchaseCoverage?.pendingUnsortedCards || []) scopedIds.add(id);
+      }
       const sharedHold = result?.sharedCardRefresh === true && view.role !== 'lookback' && !view.capturedClose;
       if (credit && (sharedHold || scopedIds.size)) {
         const dated = activity?.start === view.start && activity.end === view.end

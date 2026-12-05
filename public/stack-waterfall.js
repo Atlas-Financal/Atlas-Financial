@@ -345,9 +345,110 @@
 </section>`;
   }
 
+  // The held-plan close is a Forecast view of its own. Keep the archived
+  // Balance After Deductions distinct from the timeline's Stack surplus.
+  function savedCloseHtml(view, Forecast) {
+    const dollars = value => isAmount(value) ? money2(value) : 'Unavailable';
+    const known = (value, trust) => isAmount(value) && ['calculated', 'estimated'].includes(trust);
+    const row = (label, value, attributes = '') => '<li class="wf-line"><span class="lab">'
+      + escape(label) + '</span><span class="n"' + attributes + '>' + escape(value) + '</span></li>';
+    const detail = (label, value, rows) => `<details class="wf-saved-detail">
+      <summary class="wf-line"><span class="lab">${label}</span><span class="n">${escape(value)}</span></summary>
+      <ul class="wf-math">${rows}</ul></details>`;
+    const formatDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '')
+      ? dueFormat.format(new Date(value + 'T12:00:00Z')) : '';
+    const close = view.capturedClose;
+    const captured = Forecast.financialDate(close.capturedAt);
+    const note = close.planChangedSinceEarlierCapture
+      ? 'Plan changed after this period’s earlier capture. Close captured ' + (captured || 'on an unknown date') + '.'
+      : 'Shown as captured when this period closed (' + (captured || 'date unknown') + ').';
+    const amount = view.predictedEndingBalance ?? view.afterHouseholdBudget;
+    const trust = known(amount, view.balanceAfterDeductionsTrust) ? view.balanceAfterDeductionsTrust : 'unavailable';
+    const balance = trust === 'unavailable' ? '' : dollars(amount);
+
+    const terms = view.predictedEndingBalanceTerms;
+    const published = terms?.identity === 'balance-after-deductions' && terms.closes === true;
+    const term = (key, label, trust) => {
+      const value = published ? terms[key] : null;
+      const stamp = known(value, trust) ? trust : 'unavailable';
+      return row(label, stamp === 'unavailable' ? 'Unavailable' : dollars(value),
+        ` data-bad-term="${key}" data-bad-term-trust="${stamp}"`);
+    };
+    const deductionTerms = [
+      ['savingsItemSpending', 'Savings item spending (linked purchases not paid from Savings)'],
+      ['heldOutflowSpending', 'To confirm (not spending)'],
+      ['manualCardPaymentBeyondMinimum', 'Card payments beyond the minimum'],
+    ];
+    const resultRows = term('periodIncome', 'Period income', view.incomeTrust)
+      + term('assignedBills', 'Assigned bills (incl. required debt minimums)', view.periodBillLoadTrust)
+      + term('householdBudgetHold', 'Household (spending observed, incl. Other)', view.budgetHoldTrust)
+      + deductionTerms.filter(([key]) => published && Object.hasOwn(terms, key))
+        .map(([key, label]) => term(key, label, view.displayFigureTrust)).join('')
+      + term('balanceAfterDeductions', 'Balance After Deductions', view.balanceAfterDeductionsTrust);
+
+    const income = (view.income || []).map(receipt => {
+      const value = receipt.status === 'received' ? Forecast.incomeReceivedAmount(receipt)
+        : [receipt.actual, receipt.amount, receipt.planned].some(isAmount)
+          ? Forecast.calendarIncomeContribution(receipt) : null;
+      const label = [receipt.label, formatDate(receipt.date), receipt.status].filter(Boolean).join(' · ');
+      const original = receipt.planned ?? receipt.amount;
+      return row(label, isAmount(value) && value > 0 ? '+' + dollars(value) : dollars(value))
+        + (receipt.status === 'received' && isAmount(original) ? row('Original plan', dollars(original)) : '');
+    }).join('');
+    const other = Object.hasOwn(view, 'otherIncome') ? view.otherIncome?.amount : 0;
+    const incomeRows = !income && other === 0 ? '<li>No income in this period.</li>'
+      : income + row('Other income', dollars(other), ' data-other-income-amount')
+        + (isAmount(other) ? '' : '<li data-other-income-unobserved>Other income is not observed for this period.</li>');
+
+    const bills = (view.bills || []).map(bill => {
+      const carried = bill.status === 'carried' || bill.settlement === 'carried';
+      const status = carried ? 'carried at close' : bill.status;
+      const face = bill.settlementBasis === 'schedule-trust-on-due'
+        ? 'Settled by schedule \u00b7 payment not observed' : status;
+      const label = [globalThis.StackBlocks.billName(bill.label), formatDate(bill.date), face].filter(Boolean).join(' \u00b7 ');
+      const amount = known(bill.movement, bill.displayAmountTrust)
+        ? (bill.movement > 0 ? '+' : '') + dollars(bill.movement) : 'Unavailable';
+      // The existing bill-detail renderer can print the saved occurrence and
+      // its payment state. The held observation cannot contribute evidence.
+      return '<li>' + BillDetail.html(bill, null, { label, amount, status }) + '</li>';
+    }).join('');
+    const billRows = bills + (view.bills?.length && view.periodBillLoadTrust !== 'unavailable'
+      ? [['Total bills this period', view.totalBillsThisPeriod], ['Paid bills this period', view.paidBills]]
+        .filter(([, value]) => isAmount(value)).map(([label, value]) => row(label, dollars(value))).join('')
+      : '');
+
+    const categories = (view.householdBudget || []).map(category => {
+      const fields = [['Planned', category.planned], ['Spent', category.spent], ['Remaining', category.remaining]];
+      const figures = fields.filter(([, value]) => isAmount(value)).map(([label, value]) => row(label, dollars(value))).join('');
+      return `<li data-budget-category="${escape(category.id)}"><strong>${escape(category.label)}</strong>
+        ${isAmount(category.plannedWeekly) ? `<span>${escape(dollars(category.plannedWeekly))}/week</span>` : ''}
+        <ul class="wf-math">${figures}</ul></li>`;
+    }).join('');
+    const afterBills = view.afterBills ?? view.afterRemainingBills;
+    return `<section class="stack-waterfall" data-block="waterfall" data-period="${escape(view.start)}" data-saved-close>
+      <p class="wf-asof" data-budget-captured-close${close.planChangedSinceEarlierCapture ? ' data-budget-captured-plan-changed' : ''}>${escape(note)}</p>
+      <div class="wf-slab${amount < 0 ? ' neg' : ''}" data-budget-period-result data-budget-result-trust="${trust}">
+        <div class="sl">Balance After Deductions</div>
+        ${balance ? '' : '<span class="wf-dash" role="img" aria-label="not available">—</span>'}<span class="n" data-budget-result-amount>${escape(balance)}</span>
+      </div>
+      ${view.openingKnown ? `<ul class="wf-math">${row('Opening balance · ' + formatDate(view.start), dollars(view.opening))}</ul>` : ''}
+      ${known(view.available, view.incomeTrust) ? detail('Income', dollars(view.available), incomeRows)
+        : `<ul class="wf-math">${row('Income', 'Unavailable')}</ul>`}
+      <div data-payday-period-bills>${detail('Bills', known(view.periodBillLoad, view.periodBillLoadTrust) ? dollars(view.periodBillLoad) : 'Unavailable', billRows)}</div>
+      <ul class="wf-math">${row('Balance after bills', known(afterBills, view.afterBillsTrust) ? dollars(afterBills) : 'Unavailable')}</ul>
+      ${detail('Household budget', dollars(view.budgetHold), categories)}
+      <ul class="wf-math">${row('Proposed savings', 'Unavailable')}</ul>
+      ${detail('Balance After Deductions', balance || 'Unavailable', resultRows)}
+    </section>`;
+  }
+
   // The shell's block entry point.
   function render(container, ctx) {
     if (!container) return;
+    if (ctx.savedBudgetClose) {
+      container.innerHTML = savedCloseHtml(ctx.savedBudgetClose, ctx.Forecast);
+      return;
+    }
     const state = container.__stackWaterfall || (container.__stackWaterfall = { creditOpen: false });
     container.innerHTML = html(ctx, state);
     if (!state.listening && typeof container.addEventListener === 'function') {

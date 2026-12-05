@@ -18,7 +18,7 @@ const ok = (cond, label) => { assert.ok(cond, label); checks++; console.log('  P
 
 const PAGE_SCRIPTS = [
   'app.js', 'bill-detail.js', 'client-timing.js', 'display-name.js', 'stack-boot.js', 'stack-cards.js', 'stack-credit.js',
-  'stack-saved-close.js', 'stack-sheet.js', 'stack-shell.js', 'stack-waterfall.js',
+  'stack-sheet.js', 'stack-shell.js', 'stack-waterfall.js',
 ].map(name => 'public/' + name);
 
 const files = pageScripts().map(s => s.file);

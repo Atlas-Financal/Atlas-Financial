@@ -5,9 +5,6 @@ const Detail = require('../public/bill-detail');
 const Live = require('../scripts/live-plan');
 const fixture = require('./fixtures/card-purchase-coverage-data');
 const { loadStackPage } = require('./lib/budget-page-harness');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 
 // Independent publication regression: an observed purchase is not evidence
 // that its household coverage is known. No real owner rows or cents are used.
@@ -44,34 +41,21 @@ function transfer(amount, confirm = true) {
   if (confirm) fixture.confirm(x, 'invented-explicit-allocation', 80002, 80003, [[80001, amount]]);
   return x;
 }
-const source = fs.readFileSync(path.join(__dirname, '../public/stack-saved-close.js'), 'utf8');
-const metric = source.match(/^function householdBudgetMetric\([\s\S]*?\n\}/m)[0];
-const render = vm.runInNewContext(metric + '\n householdBudgetMetric', {
-  money2: amount => '$' + amount.toFixed(2), fmtDate: date => date
-});
-const html = r => render('Spent', r.category.spent, { recon: r.category.recon, id: 'groceries' });
 const unconfirmed = run(unknown);
 assert.equal(unconfirmed.tx.cardPurchaseCoverage.status, 'unconfirmed');
 assert.equal(unconfirmed.tx.cardPurchaseCoverage.remaining, null);
-assert.match(html(unconfirmed), /Coverage unconfirmed/);
-assert.doesNotMatch(html(unconfirmed), /still to cover/);
 
 const purchase = run(fixture());
 assert.equal(purchase.tx.cardPurchaseCoverage.status, 'awaiting-coverage');
 assert.equal(purchase.tx.cardPurchaseCoverage.remaining, 80);
 assert.equal(purchase.category.remaining, 150 - 80);
 assert.equal(purchase.period.liveCurrentBalance, 500);
-assert.match(html(purchase), /is-card-coverage-open/);
-assert.match(html(purchase), /Card purchase/);
-assert.match(html(purchase), /\$80.00 still to cover/);
 
 const partial = run(transfer(12.10)), full = run(transfer(41.35));
 assert.equal(partial.tx.cardPurchaseCoverage.remaining, 29.25, '4135 - 1210 = 2925 cents');
 assert.equal(partial.advice.cardPurchaseCoverage.reservedCash, 29.25);
-assert.match(html(partial), /\$29.25 still to cover/);
 assert.equal(full.tx.cardPurchaseCoverage.status, 'resolved');
 assert.equal(full.tx.cardPurchaseCoverage.remaining, 0);
-assert.doesNotMatch(html(full), /is-card-coverage-open/);
 for (const r of [partial, full]) {
   assert.equal(r.category.spent, 41.35, 'original purchase stays one category expense');
   assert.equal(r.category.remaining, 108.65);
@@ -86,15 +70,12 @@ assert.equal(full.live.data.debts[0].balance, 400);
 const ambiguous = run(transfer(41.35, false));
 assert.equal(ambiguous.tx.cardPurchaseCoverage.status, 'unconfirmed');
 assert.equal(ambiguous.tx.cardPurchaseCoverage.remaining, null);
-assert.match(html(ambiguous), /Coverage unconfirmed/);
-assert.doesNotMatch(html(ambiguous), /Coverage resolved|still to cover/);
 
 const pending = fixture(); pending.payload.transactions[0].is_pending = true;
 const pendingResult = run(pending);
 assert.equal(pendingResult.category.spent, 80);
 assert.equal(pendingResult.tx.pending, true);
 assert.equal(pendingResult.tx.cardPurchaseCoverage.remaining, 80);
-assert.match(html(pendingResult), /Pending/);
 const pendingPair = transfer(41.35); pendingPair.payload.transactions[2].is_pending = true;
 assert.equal(run(pendingPair).tx.cardPurchaseCoverage.status, 'unconfirmed');
 const declared = transfer(41.35);
@@ -281,12 +262,14 @@ assert.equal(blocked.advice.cardPurchaseCoverage.earlierPeriods.cards.length, 0,
 const cash = fixture(); cash.payload.transactions[0].account_id = 3002;
 assert.equal(run(cash).tx.cardPurchaseCoverage, undefined);
 const malicious = fixture(); malicious.payload.transactions[0].payee = 'Invented <img onerror=alert(1)>';
-assert.doesNotMatch(html(run(malicious)), /<img/);
 for (const r of [purchase, partial, full, unconfirmed]) {
   assert.doesNotMatch(JSON.stringify(r.tx.cardPurchaseCoverage), /coverageRef|purchaseRef|transaction|80001/);
 }
 // The original purchase stays visible once, even when repayment changes the amount still to cover.
 async function checkStackPurchases() {
+  const poisoned = await loadStackPage({ data: run(malicious).live.data });
+  assert.equal(poisoned.status(), 'rendered');
+  assert.doesNotMatch(poisoned.sandbox.StackSheet.html(poisoned.context(), 'budget:groceries'), /<img/);
   for (const result of [partial, full]) {
     const page = await loadStackPage({ data: result.live.data });
     assert.equal(page.status(), 'rendered');

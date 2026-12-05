@@ -1,8 +1,5 @@
 'use strict';
-/* Decision-desk authority guard for the one formatter that survived the classic page's deletion (C1 S7): the cash
- * glance the saved-close drawing prints. The other formatters, the readability layer and the spend decision went with
- * the classic page. Forecast owns the corresponding funding decisions.
- */
+/* The held saved-close view is a printer of archived figures. */
 const fs = require('fs');
 const path = require('path');
 const { sourceText } = require('./test-source-text');
@@ -20,18 +17,14 @@ const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file)
 
 console.log('=== Decision-desk authority boundaries ===');
 {
-  const drawingSrc = read('public/stack-saved-close.js');
-  const helpers = [
-    'function cashGlanceHtml',
-  ];
-  for (const name of helpers) {
-    const fn = new RegExp(name + '\\([\\s\\S]*?\\n\\}').exec(drawingSrc);
-    ok(!!fn, `${name} is a bounded formatter`);
-    ok(fn && !/\bForecast\.[A-Za-z]+\s*\(/.test(fn[0]),
-      `${name} calls no Forecast function`);
-    ok(fn && !/\.reduce\(|monthlyFromWeekly|projectDebts|fundingSequence/.test(fn[0]),
-      `${name} does not total, convert, or walk debts`);
-  }
+  const drawingSrc = read('public/stack-waterfall.js');
+  const print = /  function savedCloseHtml\([^]*?\n  \}/.exec(drawingSrc)?.[0];
+  ok(!!print, 'the held saved close has a bounded formatter');
+  const calls = [...(print || '').matchAll(/\bForecast\.([A-Za-z]+)\s*\(/g)].map(([, name]) => name).sort();
+  ok(JSON.stringify(calls) === JSON.stringify(['calendarIncomeContribution', 'financialDate', 'incomeReceivedAmount']),
+    'the formatter uses only the published receipt selectors and capture date formatting');
+  ok(print && !/\.reduce\(|monthlyFromWeekly|projectDebts|fundingSequence/.test(print),
+    'the formatter does not total, convert, or walk debts');
 }
 
 if (failures) {
