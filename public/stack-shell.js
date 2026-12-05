@@ -192,7 +192,7 @@ try {
   const provedSurplus = view => {
     const surplus = view && view.stackSummary && view.stackSummary.surplus;
     return surplus && surplus.basis === 'posted-payday-transfer' && surplus.projected === false && surplus.trust === 'calculated'
-      && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount) && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+      && surplusOf(view) !== null && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
       ? surplus : null;
   };
   function withholdUnavailableHistory(recommendation) {
