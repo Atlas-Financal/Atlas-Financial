@@ -26,12 +26,13 @@
 //        shows exactly the publication's own amounts, with only the quiet
 //        "as of" line dating it and no banner or reason (OD-025, Dale
 //        2026-11-19). With no printable date for the picture the page shows
-//        its own retry state instead, never a blank page.
+//        the normal shell with no figures and a usable Refresh button.
 //   7.   A failing draw shows the page's own retry state (stack-shell.js
 //        showRetry), for a held page and for a retained picture alike.
 //
 // Invented data only.
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const Live = require('../scripts/live-plan');
 const F = require('../public/forecast.js');
@@ -174,12 +175,32 @@ async function shellHolds(d, why) {
       check(page.status() === 'rendered' && !NO_BANNER.test(everything(page)) && !everything(page).includes('<b>x</b>')
         && !everything(page).includes(reason), 'reason ' + JSON.stringify(reason) + ' prints no line');
     }
-    // A picture that cannot be dated is never shown undated: the page shows its own retry state, not a blank page.
+    // An undated picture is never shown, and the same shell can accept a later qualified render.
     const badTime = JSON.parse(JSON.stringify(picture));
     badTime.liveOverlay.retainedRefresh.observedAt = '<img src=x onerror=alert(1)>';
     const bad = await loadStackPage({ data: badTime });
-    check(bad.status() === 'fell-back' && /data-stack-retry-state/.test(bad.document.__root.innerHTML) && !/<img/.test(bad.document.__root.innerHTML),
-      'an unreadable time is never printed raw; the page shows its retry state instead of an undated picture');
+    const held = page => {
+      const root = page.document.__root;
+      check(page.status() === 'no-recommendation' && page.errors.length === 0 && !/data-stack-retry-state/.test(root.innerHTML),
+        'an undated picture does not publish and does not put the tab into terminal retry');
+      check(/data-stack-refresh aria-label="Refresh"/.test(root.innerHTML)
+        && root.querySelector('[data-stack-refresh-status]').textContent === 'Refresh withheld. The last refresh time is unavailable.'
+        && updatedLine(page) === '', 'the normal Refresh stays available without a borrowed date');
+      check(!/<img/.test(root.innerHTML) && !root.querySelector('[data-stack-cash-info]').innerHTML
+        && !BLOCKS.some(name => amounts(root.querySelector('[data-stack-block="' + name + '"]').innerHTML).length),
+        'no raw timestamp, balances or period figures appear');
+    };
+    const rerender = (page, data) => {
+      vm.runInContext(`Object.assign(App.data, ${JSON.stringify(data)}); App.rerender();`, page.sandbox);
+    };
+    held(bad);
+    rerender(shown, badTime);
+    held(shown);
+    for (const page of [bad, shown]) {
+      rerender(page, picture);
+      check(page.status() === 'rendered' && updatedLine(page) === 'as of Sep 20, 10 a.m.',
+        'the next dated picture renders in the same tab, dated by its own observation');
+    }
     // No retained picture (a cold restart with the provider down): the dashes of section 1 are the fallback.
     const cold = await loadStackPage({ data: Live.withoutCompleteRefresh(base) });
     check(cold.status() === 'rendered' && amounts(cold.blockHtml('waterfall')).length === 0 && cold.blockHtml('waterfall').length > 200,
