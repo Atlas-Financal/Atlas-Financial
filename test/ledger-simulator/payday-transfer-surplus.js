@@ -169,9 +169,10 @@ async function provePaydayTransferSurplus() {
 
   // Atlas BLOCKERS FOUND on #2192 at 0e2826b9 (record 7440002113), direction 2:
   // a newer cohort with only a later in-window pair does not replace the
-  // retained earlier proved date.
+  // retained earlier proved date (the archive's latest correction here is
+  // 35.79 on the earlier date; the 45.89 live figure is not yet archived).
   const laterOnly = await readAt(17, [transfer(20, 9999, { when: 17 })], 'T21:00:00.000Z');
-  assert.equal(await archivedWith(laterOnly.data), 45.89);
+  assert.equal(await archivedWith(laterOnly.data), 35.79);
 
   await capture(newer);
   await capture(late);
