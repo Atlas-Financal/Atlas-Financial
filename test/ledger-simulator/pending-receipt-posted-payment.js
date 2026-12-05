@@ -43,7 +43,7 @@ async function read(rows) {
   const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
   const credit = advice.payPeriodViews.find(view => view.role === 'active').stackSummary.credit;
   const card = credit.lines.find(line => line.id === 'travelvisa');
-  return { view: result.view, card, paid: result.view.amounts.cardPaid, covered: card.minimumCovered.value };
+  return { ledger: advice.cardPurchaseCoverage, view: result.view, card, paid: result.view.amounts.cardPaid, covered: card.minimumCovered.value };
 }
 
 async function provePendingReceiptPostedPayment() {
@@ -54,6 +54,15 @@ async function provePendingReceiptPostedPayment() {
     assert.equal(result.paid, AMOUNT * 100, label + ': Budget Paid back counts the posted payment once');
     assert.equal(result.covered, true, label + ': the minimum is covered');
     assert.deepEqual(result.view.coverageIssues, absent.view.coverageIssues, label + ': no new coverage issue');
+  }
+  // The ledger's own reading, which the figures above no longer depend on alone (#1982: Bills also follows Credit's
+  // posted paying-side reading): the pending receipt must not claim the posted noted debit, so the noted payment is
+  // reconciled to the minimum exactly as with the receipt absent.
+  for (const [label, result] of [['absent', absent], ['pending', pending], ['posted', posted]]) {
+    assert.deepEqual(result.ledger.minimumCoverage.map(row => [row.status, row.covered]),
+      absent.ledger.minimumCoverage.map(row => [row.status, row.covered]), label + ': the ledger reads the same coverage');
+    assert.ok(result.ledger.minimumCoverage.some(row => row.status === 'covered-by-payment' && row.covered === AMOUNT),
+      label + ': the ledger itself reconciles the noted payment to the minimum');
   }
   // The money left on Bills is the figure the household reads: the same with
   // the receipt absent, pending or posted, so the payment is held out once.

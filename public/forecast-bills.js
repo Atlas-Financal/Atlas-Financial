@@ -294,9 +294,12 @@
     // A payment the reconciler allocated, and found not to satisfy the minimum (purchase backfill, a household purpose),
     // is not counted here: only a payment the ledger leaves unallocated can release the minimum.
     const coverage = known || probeCardCoverage(plan, asOf, opts);
-    // Credit's reading is followed only while the ledger itself is ready: a ledger that withholds over an unconfirmed
-    // payment purpose keeps the minimum reserved, as before.
-    if (!coverage || coverage.status !== 'ready') return ledger;
+    // Credit's reading is followed only while the ledger is ready (or withholds only over a destination or pair Credit
+    // resolves): a ledger withholding over an unconfirmed payment purpose keeps the minimum reserved, as before.
+    // The only withholding it looks past is a destination or pair the ledger cannot name, which Credit resolves (OD-044).
+    const unresolved = coverage && coverage.status !== 'ready'
+      ? (coverage.issues || []).filter(issue => !['coverage-payment-pair-ambiguous', 'coverage-payment-destination-unconfirmed'].includes(issue && issue.code)) : null;
+    if (!coverage || (coverage.status !== 'ready' && (!unresolved || unresolved.length || !(coverage.issues || []).length))) return ledger;
     const backfill = coverage && Array.isArray(coverage.payments)
       ? coverage.payments.reduce((sum, row) => sum + (row && row.status === 'reconciled' && row.satisfiesMinimum === false
         ? savingsCents(row.amount) || 0 : 0), 0) : 0;
