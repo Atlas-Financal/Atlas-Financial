@@ -16,7 +16,7 @@
  *      item, under two items, twice under one, with pagination doubt, or with no read, is not.
  *   3. A tied fixed bill (amountFixed on the served plan, standing in for the future Dale-approved
  *      derivation -- Rule 17, #1832: history never derives it) keeps no remainder; an untied one keeps it.
- *   4. A short sorted pending payment (note line or recurring link) leaves its remainder and is not counted as the plan; an unsorted pending payment is unchanged (pending, not paid). Gone once the
+ *   4. A short sorted pending payment (note line or recurring link) invents no remainder on a bill not marked fixed and is not counted as the plan; an unsorted pending payment is unchanged (pending, not paid). Gone once the
  *      pending row is gone.
  *   5. Controls: an untied payee-only payment of another amount stays unpaid at the plan; a category-only link stays
  *      unpaid; an untied payment equal to the plan is still checked (unchanged); a card minimum is unchanged.
@@ -155,15 +155,14 @@ console.log('3. A tied fixed bill keeps no remainder (D2); an untied one keeps i
 console.log('4. A short sorted pending payment leaves the remainder and is not counted as the plan');
 {
   const p = october(run([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  ok(p.row.status === 'still due' && p.row.remaining === 6 && p.row.actual === 84 && p.row.partlyPaidRemainder === true
-    && p.evidence !== 'pending-tied' && p.evidence !== 'sorted-pending' && !p.check
-    && !/Payment pending|Paid/.test(p.li),
-    'pending 84 of the plan 90, tied by the note: 6 remains, and the card says neither Paid nor Payment pending',
+  // Lead ruling (B5, 2026-12-05, #1832 notice): only a bill marked fixed keeps a remainder; this one is not marked fixed.
+  ok(p.row.status === 'PAID' && p.row.remaining === 0 && p.row.actual === 84 && p.row.partlyPaidRemainder !== true && !p.check,
+    'pending 84 of the plan 90, tied by the note, bill not marked fixed: no remainder is invented, and it is not the paid check',
     JSON.stringify([p.row.status, p.row.remaining, p.evidence, p.check, p.paid]));
   ok(p.paid === 0, 'a short pending payment is not summed as the plan in bills.paid', JSON.stringify([p.paid, p.paidTrust]));
   const recPending = october(run([pay('2026-10-12', 84, { pending: true, ...tied })]));
-  ok(recPending.row.remaining === 6 && recPending.paid === 0 && !recPending.check && recPending.evidence !== 'pending-tied',
-    'a short pending row with the recurring id leaves the same remainder and is not the full plan', recPending.evidence);
+  ok(recPending.row.remaining === 0 && recPending.paid === 0 && !recPending.check && recPending.evidence !== 'pending-tied',
+    'a short pending row with the recurring id likewise invents no remainder and is not the full plan', recPending.evidence);
   const foundPending = october(run([pay('2026-10-12', 84, { id: 880002, pending: true })], { recurring: itemRead([[RECURRING, [880002]]]) }));
   ok(foundPending.evidence === 'pending' && !foundPending.check, 'a pending row listed under the item is not tied either', foundPending.evidence);
   const untiedPending = october(run([pay('2026-10-12', 84, { pending: true })]));

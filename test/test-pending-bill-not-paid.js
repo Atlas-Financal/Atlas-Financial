@@ -48,8 +48,10 @@ async function hydroRow(data) {
 (async () => {
   console.log('1. A short sorted pending payment is not Paid and not Payment pending');
   const pending = await hydroRow(served([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  ok(pending.row.status === 'still due' && pending.row.remaining === 6 && pending.row.stackBillPaid !== true,
-    'control: 6 remains and the row is not the paid check', JSON.stringify([pending.row.status, pending.row.remaining, pending.row.stackBillPaid]));
+  // Lead ruling (B5, 2026-12-05, #1832 notice): this bill is not marked fixed, so a short sorted pending payment invents
+  // no remainder (as a short posted payment does not); it is not the paid check either.
+  ok(pending.row.status === 'PAID' && pending.row.remaining === 0 && pending.row.stackBillPaid !== true,
+    'control: no remainder is invented for a bill not marked fixed, and the row is not the paid check', JSON.stringify([pending.row.status, pending.row.remaining, pending.row.stackBillPaid]));
   ok(/aria-label="Planned [$]90"/.test(pending.li), 'the row amount is the plan, named Planned');
   ok(!/Payment pending|Pending/.test(pending.li), 'the row carries no Pending mark');
   ok(!/Paid/.test(pending.li) && !pending.li.includes('sc-check') && !pending.li.includes('✓'), 'the row says nothing of Paid and draws no paid check');
