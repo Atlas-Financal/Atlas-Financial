@@ -253,7 +253,8 @@ function startAtlas(env) {
     let stdout = '';
     let stderr = '';
     let settled = false;
-    const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    const preload = env.ATLAS_LIVE_OVERLAY_NOW ? ['--require', path.join(__dirname, 'fixtures', 'live-refresh-fixture-clock.js')] : [];
+    const child = spawn(process.execPath, [...preload, path.join(ROOT, 'server.js')], {
       cwd: ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -1030,9 +1030,9 @@ const App = (() => {
       const collect = Promise.all(wants.slice(1).map((promise, i) => promise.then(value => { optional[i] = value; })));
       let follows = null, initializing = false;
       wants[0].then(async d => {
-        const fastBudget = !forceRefresh && opts.periods && opts.history
-          && (backgroundRefresh || d?.liveOverlay?.applied === true || d?.liveOverlay?.retainedRefresh);
-        if (!backgroundRefresh && !fastBudget) await collect;
+        // Only a server-announced background check changes the boot order.
+        // A complete data response still hands all inputs to the first render.
+        if (!backgroundRefresh) await collect;
         const [p, h] = optional;
         if (controller.signal.aborted) throw new Error('load cancelled');
         // An accepted check is not a completed observation. Keep the current
@@ -1061,7 +1061,7 @@ const App = (() => {
         });
         await SettlementSave.initialized(attempt);
         if (backgroundRefresh) follows = d;
-        if (backgroundRefresh || fastBudget) {
+        if (backgroundRefresh) {
           // A late optional feed is not a fresh Budget observation.
           collect.then(() => {
             if (activeLoad !== attempt || !initializing || !DATA) return;
