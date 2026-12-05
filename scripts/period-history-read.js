@@ -124,10 +124,12 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     } catch (_) { /* The existing history status and unavailable figure still apply. */ }
     finally { clearTimeout(timer); }
   }
-  function withHistory(data) {
+  function withHistory(data, { deferRefresh = false } = {}) {
     try {
       if (!env || env[FLAG] !== 'on' || !data || typeof data !== 'object') return data;
-      refresh();
+      // A cold browser response must not race the owned refresh for the
+      // archive session. Previously loaded records remain safe to attach.
+      if (!deferRefresh) refresh();
       // The archive is in use, so a saved close is expected for a completed period. When it
       // cannot be read (first load after a restart, a failed read, an integrity failure) the
       // document says so, by a sanitized code only, instead of letting Forecast rebuild the

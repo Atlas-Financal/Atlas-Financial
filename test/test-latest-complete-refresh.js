@@ -252,8 +252,8 @@ async function controllerProof() {
       eq(dated.data.plan, current.data.plan, 'scheduled amount: the complete plan remains intact');
       eq(dated.data.plan.bills.find(row => row.id === 'internet').amount, null, 'scheduled Unknown remains null');
     }
-    // A complete source with a card hold remains eligible for replay, while
-    // the served picture and its date stay with the earlier clear display.
+    // A qualified card-only hold publishes independent facts now and on
+    // replay, but is not the clear fallback for a later provider failure.
     {
       const warm = await seed(), unknownCanonical = Fixture.canonical();
       delete unknownCanonical.plan.cardPurchaseCoverage;
@@ -273,13 +273,29 @@ async function controllerProof() {
         'card backing: the newest source really has a different invented balance');
 
       const held = await read(laterEnv, { forceRefresh: true }, unknownCanonical);
-      sameCohort(held, warm, 'card backing: held while serving the last full picture');
-      eq(held.check.reason, 'current-plan-withheld', 'card backing: the attempt is a display hold');
+      const assertScoped = (reading, label) => {
+        eq(reading.data.liveOverlay.scopedCardRefresh, true, label + ': the card hold is scoped');
+        eq(reading.data.liveOverlay.retainedRefresh, undefined, label + ': not the earlier whole picture');
+        eq(reading.data.liveOverlay.fetchedAt, now, label + ': current source date');
+        eq(reading.data.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value, 1215 + 300,
+          label + ': independent Bills cash advanced');
+        const forecast = F.recommend(reading.data.plan, F.budgetAsOf(reading.data), F.budgetRecommendInputs(reading.data));
+        const view = forecast.payPeriodViews.find(row => row.role === 'active');
+        eq(forecast.sharedCardRefresh, true, label + ': no invented exact card attribution');
+        eq(view.balanceAfterDeductions, null, label + ': dependent balance unavailable');
+        eq(view.stackSummary.surplus.amount, null, label + ': Surplus unavailable');
+        eq(view.fromTodayFunding.availableNow, null, label + ': no spending permission');
+        const credit = view.stackSummary.credit;
+        yes(credit?.lines.length > 0 && credit.lines.every(line => line.cardActivityHold
+          && line.paidBack.amount === null && line.target.amount === null), label + ': no guessed card values');
+      };
+      eq(held.check.qualified, true, 'card backing: qualified attempt still publishes');
+      assertScoped(held, 'card backing: live');
       const beforeReplay = mock.calls.length;
       const replay = await read(laterEnv, { preferObservation: true }, unknownCanonical);
       eq(mock.calls.length, beforeReplay, 'card backing: ordinary replay makes no provider request');
-      eq([replay.check.source, replay.check.checkedAt], [null, now], 'card backing: replay retains the newest source timestamp');
-      sameCohort(replay, warm, 'card backing: replay serves the earlier full picture');
+      eq([replay.check.source, replay.check.checkedAt], ['memory', now], 'card backing: replay retains the newest source timestamp');
+      assertScoped(replay, 'card backing: replay');
 
       mock.mode('failure');
       const failed = await read(laterEnv, { forceRefresh: true }, unknownCanonical);
@@ -544,11 +560,11 @@ async function controllerProof() {
     const site = await helpers.atlas(mock);
     try {
       const request = async force => {
-        const response = await fetch(site.base + '/data.json' + (force ? '?refresh=force' : ''), { headers: { cookie: site.cookie } });
+        const response = await helpers.settledBrowserPage(site, force);
         return { response, data: await response.json() };
       };
       eq((await request(false)).response.status, 200, 'cold failed ordinary route serves unavailable packet');
-      eq((await request(true)).response.status, 503, 'no complete refresh forced route stays unavailable');
+      eq((await request(true)).data.liveOverlay.operatingPlan, 'unavailable', 'failed cold check does not invent a complete picture');
       mock.mode('ok'); mock.payload({ ...Fixture.payload(), tags: [] });
       const first = await request(true); eq(first.response.status, 200, 'complete authenticated route succeeds');
       mock.mode('laterFailure'); const forced = await request(true);

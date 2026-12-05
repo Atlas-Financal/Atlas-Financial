@@ -429,7 +429,8 @@ async function servedAtlasData(req, res, options = {}) {
     else {
       const canonical = loadCanonicalData();
       try {
-        served = await ServerLiveRefresh.serve(canonical, environment, { ...options, onServedPath, signal: controller.signal });
+        const serve = options.browserPage ? ServerLiveRefresh.servePage : ServerLiveRefresh.serve;
+        served = await serve(canonical, environment, { ...options, onServedPath, signal: controller.signal });
       } catch (err) {
         // A failed refresh the controller rejects (Manual Refresh, timeout)
         // still keeps the dated Savings evidence when it is retained; with
@@ -580,7 +581,7 @@ app.post('/client-timing', (req, res) => {
 app.get('/data.json', async (req, res) => {
   // Only this session-authenticated browser route may prefer process memory.
   // Assistant/current and MCP retain the incumbent live-read preference.
-  if (req.query.refresh !== undefined && req.query.refresh !== 'force') {
+  if (req.query.refresh !== undefined && !['force', 'status'].includes(req.query.refresh)) {
     return res.status(400).json({ error: 'invalid refresh option' });
   }
   try {
@@ -588,9 +589,16 @@ app.get('/data.json', async (req, res) => {
     // fixture|live) may replace posted/pending for today's live plan only.
     // Production read-only Lunch Money uses live mode plus owner-supplied
     // secrets. Default without that flag remains the canonical file.
+    const forceRefresh = req.query.refresh === 'force';
+    const browserPage = !baseSource && LivePlan.overlayModeFromEnv(environment) === 'live';
+    const refreshStatusOnly = req.query.refresh === 'status';
+    if (refreshStatusOnly && !browserPage) return res.status(400).json({ error: 'invalid refresh option' });
+    let refreshing = false;
     await settlementHttp.browserData(req, async () => {
       const served = await servedAtlasData(req, res, {
-        preferObservation: true, forceRefresh: req.query.refresh === 'force',
+        browserPage, preferObservation: true, forceRefresh,
+        refreshStatusOnly,
+        onBackgroundRefresh() { refreshing = true; },
         onCheck(check) {
           if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
           res.set('X-Atlas-Observation-Qualified', check.qualified ? 'true' : 'false');
@@ -598,9 +606,16 @@ app.get('/data.json', async (req, res) => {
           if (check.retained && check.attemptedAt) res.set('X-Atlas-Observation-Attempted-At', check.attemptedAt);
         },
       });
-      if (!res.destroyed) await periodHistoryRead.prepareBudgetHold(served);
+      if (!res.destroyed && !browserPage) await periodHistoryRead.prepareBudgetHold(served);
       return served;
-    }, served => { if (!res.destroyed) res.json(periodHistoryRead.withHistory(served)); });
+    }, served => {
+      if (res.destroyed) return;
+      if (refreshing) {
+        res.set('X-Atlas-Refresh-State', 'running');
+        if (forceRefresh) res.status(202);
+      }
+      res.json(periodHistoryRead.withHistory(served, { deferRefresh: browserPage && refreshing }));
+    });
   } catch (err) {
     if (err.code === 'SETTLEMENT_RUNTIME_UNAVAILABLE' || err.code === 'SETTLEMENT_COMPOSITION_UNAVAILABLE') {
       if (!res.destroyed) res.status(503).json({ error: 'data unavailable' });

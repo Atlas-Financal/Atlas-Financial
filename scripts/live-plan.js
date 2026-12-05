@@ -1808,7 +1808,7 @@ function forecastFrom(data, opts) {
 
 function failedOverlay(canonical, reason, extra) {
   const sanitized = sanitizeLiveFailureReason(reason);
-  logLiveFailure(sanitized);
+  if (extra?.quiet !== true) logLiveFailure(sanitized);
   const next = clone(canonical);
   if (next.plan) delete next.plan.cardMinimumCategoryEvidence;
   if (next.plan) applyDerivedAmountFixed(next.plan, null);

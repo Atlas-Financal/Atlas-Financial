@@ -56,6 +56,7 @@ function recordingDocument() {
   const created = [];
   const documentElement = make('html');
   const doc = {
+    created,
     getElementById: id => (id === 'stack-root' ? doc.__root || null : getById(id)),
     createElement(tag) { const el = make(); el.tagName = String(tag).toUpperCase(); created.push(el); return el; },
     createElementNS: () => make(),

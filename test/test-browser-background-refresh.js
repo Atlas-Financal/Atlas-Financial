@@ -1,0 +1,155 @@
+'use strict';
+
+// The browser must complete even while the real refresh worker is held on
+// an invented provider. Its socket closes before that provider is released.
+const assert = require('node:assert/strict');
+const { atlas, provider, until } = require('./test-server-observation-memory');
+const Fixture = require('./fixtures/budget-surface-data');
+
+async function main() {
+  const mock = await provider({ accountId: 424242 });
+  mock.hold();
+  const site = await atlas(mock);
+  const request = query => fetch(site.base + '/data.json' + (query || ''), {
+    headers: { cookie: site.cookie, connection: 'close' }, signal: AbortSignal.timeout(5000),
+  });
+  const meCalls = () => mock.calls.filter(url => url === '/v2/me').length;
+  try {
+    assert.equal((await fetch(site.base + '/data.json')).status, 401);
+    assert.equal((await fetch(site.base + '/data.json?refresh=status')).status, 401);
+    const idle = await request('?refresh=status');
+    assert.equal(idle.status, 200);
+    assert.equal(idle.headers.get('X-Atlas-Refresh-State'), null);
+    await idle.arrayBuffer();
+    assert.equal(meCalls(), 0, 'a status read cannot start a provider refresh');
+    const cold = await request();
+    assert.equal(cold.status, 200, 'cold browser request completes before the provider answers');
+    assert.equal(cold.headers.get('X-Atlas-Refresh-State'), 'running');
+    const shell = await cold.json();
+    assert.equal(shell.liveOverlay.applied, false);
+    assert.equal(shell.liveOverlay.operatingPlan, 'unavailable');
+    await until(() => meCalls() === 1, 'one server-owned cold refresh');
+    const alsoCold = await request();
+    await alsoCold.arrayBuffer();
+    assert.equal(alsoCold.headers.get('X-Atlas-Refresh-State'), 'running');
+    assert.equal(meCalls(), 1, 'the second browser does not start another provider read');
+    mock.release();
+    let first;
+    await until(async () => {
+      const next = await request();
+      first = await next.json();
+      return next.headers.get('X-Atlas-Observation-Qualified') === 'true'
+        && !next.headers.has('X-Atlas-Refresh-State');
+    }, 'the next open receives the qualified result after both clients left');
+    assert.equal(first.liveOverlay.applied, true);
+    assert.equal(first.liveOverlay.retainedRefresh, undefined, 'a fresh result is not displayed as failed');
+
+    const updated = { ...Fixture.payload(), tags: [] };
+    updated.accounts[0].balance += 7;
+    mock.payload(updated);
+    mock.hold();
+    const forced = await request('?refresh=force');
+    assert.equal(forced.status, 202, 'button acknowledges a pending read, not a completed refresh');
+    assert.equal(forced.headers.get('X-Atlas-Refresh-State'), 'running');
+    const before = await forced.json();
+    assert.equal(before.liveOverlay.retainedRefresh.asOf, first.meta.asOf, 'keeps the dated retained picture');
+    await until(() => meCalls() === 2, 'manual request begins one provider check');
+    const warm = await request();
+    assert.equal(warm.status, 200);
+    assert.equal(warm.headers.get('X-Atlas-Refresh-State'), 'running');
+    assert.deepEqual((await warm.json()).plan, first.plan, 'the held worker cannot delay or replace the warm picture');
+    assert.equal(meCalls(), 2, 'the warm request joins without creating another provider check');
+    const bills = data => data.plan.startingCash.breakdown.find(x => x.id === 'chequing-a').value;
+    const { loadStackPage } = require('./lib/budget-page-harness');
+    let optionalReads = 0, samePageReloads = 0, publications = 0, statusReads = 0;
+    const interactive = await loadStackPage({ data: first, globals: {
+      location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { samePageReloads++; } },
+      setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 25 : ms); },
+      fetch(url) {
+        const route = String(url);
+        if (route === '/periods.json' || route === '/balance-history.json') {
+          optionalReads++;
+          return new Promise(() => {});
+        }
+        if (route === '/data.json') return request();
+        if (route === '/data.json?refresh=status') { statusReads++; return request('?refresh=status'); }
+        throw new Error('unexpected test request');
+      },
+    } });
+    assert.equal(optionalReads, 2, 'both optional feeds are in flight');
+    await until(() => interactive.status() === 'rendered',
+      'the dated Budget renders while provider, periods and history are held');
+    const root = interactive.document.__root;
+    assert.match(root.querySelector('[data-stack-updated]').textContent, /Aug/, 'the first usable view has an evidence date');
+    const app = require('node:vm').runInContext('App', interactive.sandbox);
+    assert.equal(bills(app.data), bills(first));
+    app.register(data => { if (bills(data) === bills(first) + 7) publications++; });
+    await until(() => statusReads > 0, 'the open page checks the existing job while the provider is held');
+    assert.equal(meCalls(), 2);
+    mock.release();
+    await until(() => publications === 1, 'the same page receives the qualified update without waiting for optional feeds');
+    assert.ok(statusReads > 0);
+    assert.equal(interactive.document.__root, root);
+    assert.equal(samePageReloads, 0);
+    const finalReads = statusReads;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(statusReads, finalReads, 'the completed read terminates polling');
+    assert.equal(publications, 1, 'only one qualified data update renders');
+
+    await until(async () => {
+      const next = await request();
+      return bills(await next.json()) === bills(first) + 7
+        && next.headers.get('X-Atlas-Observation-Qualified') === 'true'
+        && !next.headers.has('X-Atlas-Refresh-State');
+    }, 'next open receives the manual refresh result');
+    assert.equal(meCalls(), 2);
+
+    // Exercise the real app.js with an accepted forced response in the Stack
+    // recording DOM. Keep the pending worker separate from its terminal response.
+    let reloads = 0, manualStatusReads = 0, forceReads = 0;
+    let finishStatus;
+    const terminal = new Promise(resolve => { finishStatus = resolve; });
+    const page = await loadStackPage({ data: first, globals: {
+      location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { reloads++; } },
+      fetch(url) {
+        const route = String(url);
+        if (route === '/data.json?refresh=status') { manualStatusReads++; return terminal; }
+        if (route === '/data.json?refresh=force') forceReads++;
+        return Promise.resolve({ ok: true, status: route.includes('refresh=force') ? 202 : 200,
+          json: async () => route.includes('periods') ? { monthly: [] } : structuredClone(first) });
+      },
+    } });
+    assert.equal(page.status(), 'rendered');
+    const manual = page.document.created.find(node => node.hasAttribute('data-manual-refresh'));
+    assert.ok(manual?.listeners.click?.length, 'real App refresh handler is attached');
+    manual.listeners.click.forEach(fn => fn());
+    await until(() => page.document.created.some(node => node.textContent === 'Check for updated data'),
+      'accepted refresh offers a later check');
+    assert.equal(reloads, 0, 'no reload before the background result');
+    assert.equal(page.status(), 'rendered', 'the old page remains mounted');
+    const notice = page.document.created.find(node => node.textContent.includes('Refresh running in the background'));
+    assert.ok(notice, 'the accepted manual check is shown as running');
+    const manualApp = require('node:vm').runInContext('App', page.sandbox);
+    const installed = manualApp.data;
+    await until(() => manualStatusReads === 1, 'the manual button follows the one worker');
+    finishStatus({ ok: true, headers: new Headers({ 'X-Atlas-Observation-Qualified': 'false' }),
+      json: async () => ({ liveOverlay: { applied: false } }) });
+    await until(() => /Refresh withheld/.test(notice.textContent), 'a terminal unqualified result replaces the running notice');
+    assert.doesNotMatch(notice.textContent, /running/);
+    assert.equal(manualApp.data, installed, 'the terminal status cannot overwrite or redate the installed Budget');
+    assert.equal(page.status(), 'rendered');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(manualStatusReads, 1, 'terminal failure stops status polling');
+    assert.equal(forceReads, 1, 'terminal failure never starts another provider refresh');
+    assert.equal(reloads, 0, 'terminal failure does not reload the page');
+    page.document.created.filter(node => node.textContent === 'Check for updated data').at(-1).listeners.click.forEach(fn => fn());
+    assert.equal(reloads, 1, 'the household can still explicitly reopen');
+    console.log('Browser opens without waiting; refresh survives closed clients and the accepted button does not reload early.');
+  } finally {
+    mock.release();
+    await site.close();
+    await mock.close();
+  }
+}
+
+main().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

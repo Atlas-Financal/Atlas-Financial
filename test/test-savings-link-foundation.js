@@ -241,6 +241,11 @@ for (const mutate of [
   // The derived packet's disagreements list comes from scripts/card-minimum-category.js, which the
   // historical observer also loads, so both reports carry it; no owner record, so it is empty.
   assert.deepEqual(fresh.cardMinimumCategoryEvidence.disagreements, [], 'no owner record, so no disagreement');
+  // New Lunch Money categories (OD-091) add exactly two things that only name a category: the discovery block and a
+  // reference on a row in a discovered category. Everything else is the pre-change shape.
+  assert.ok(fresh.currentPeriodActuals.categoryDiscovery, 'control: the discovery block is published');
+  delete fresh.currentPeriodActuals.categoryDiscovery;
+  for (const tx of fresh.currentPeriodActuals.transactions || []) delete tx.categoryRef;
   assert.deepEqual(fresh, historical,
     'no-link entire observer report retains the independently loaded pre-change shape');
   const opts = { ...x.opts, currentPeriodActuals: p, debts: [] };
@@ -260,7 +265,11 @@ for (const mutate of [
     { packet: p, currentPeriodActuals: p }).kind, 'savings-item', 'exclusive item membership');
   // Bills audit of 57cb421: full-load BAD proved, then restored exactly.
   const legacy = require('./bad-full-load-legacy');
-  const currentPub = legacy(stripPaydaySchedule(stripUnconfirmedBills(JSON.parse(JSON.stringify(F.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: plain })))).advice).advice);
+  // Other Spending's named details (OD-091) carry no figure and the frozen engine predates them.
+  const withoutOtherDetails = value => Array.isArray(value) ? value.map(withoutOtherDetails)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
+      .filter(([key]) => !(key === 'details' && value.otherSpending === true)).map(([key, v]) => [key, withoutOtherDetails(v)])) : value;
+  const currentPub = legacy(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(JSON.parse(JSON.stringify(F.recommend(x.plan, x.asOf, { ...opts, currentPeriodActuals: plain }))))).advice).advice);
   // Home insurance is a savings item only, never a Bills row (owner direction, #2121).
   assert.deepEqual(currentPub,
     legacy.frozenWithoutSavingsOnlyBills(legacy.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(baseline)))))), currentPub, ['home-cost']), 'no-link publication byte shape unchanged');
