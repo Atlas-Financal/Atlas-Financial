@@ -662,6 +662,16 @@
   }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
+    // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
+    // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
+    if (view.capturedClose) {
+      const kept = view.closeStackSurplus;
+      if (kept && isStackFigure(kept.amount) && (kept.trust === 'calculated' || kept.trust === 'estimated')
+          && typeof kept.basis === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(kept.asOf)) {
+        return { amount: kept.amount, terms: null, trust: kept.trust, projected: false, basis: kept.basis, asOf: kept.asOf };
+      }
+      return { amount: null, terms: null, trust: 'unavailable', projected: false, reason: STACK_SURPLUS_UNAVAILABLE };
+    }
     const terms = view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
     const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;

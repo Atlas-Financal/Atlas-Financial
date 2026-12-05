@@ -183,10 +183,21 @@ function isCapturedEngineCommit(candidate, commit) {
   const receipt = capturedEngineCommits.get(candidate);
   return !!receipt && receipt.commit === commit && receipt.captureId === candidate.captureId;
 }
-function selectedPublication(advice, period) {
+function selectedPublication(advice, period, kind, asOf) {
   const row = (advice.payPeriodViews || []).find(p => p.start === period.start && p.end === period.end);
   if (!row) fail('history-forecast-period-unavailable');
   const publication = safeJson(row);
+  // OD-099 (Dale, 2026-12-05): a close keeps the exact Stack surplus the page published for the period, with its basis, date
+  // and trust tag, because Balance After Deductions is a different figure and cannot stand in for it. Written only when
+  // that surplus was published (a figure tagged calculated or estimated, not a recorded snapshot of another capture); a
+  // close without it keeps no surplus. The tag is copied as published, never made stronger.
+  const surplus = publication.stackSummary && publication.stackSummary.surplus;
+  if (kind === 'closing' && surplus && typeof surplus.amount === 'number' && Number.isFinite(surplus.amount)
+      && (surplus.trust === 'calculated' || surplus.trust === 'estimated') && surplus.basis !== 'last-recorded-snapshot') {
+    publication.closeStackSurplus = { amount: surplus.amount,
+      basis: typeof surplus.basis === 'string' ? surplus.basis : 'period-formula',
+      asOf: /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf) ? surplus.asOf : asOf, trust: surplus.trust };
+  }
   // Stack Wallet's stackSummary is derived from this same period's published
   // figures (Forecast publishStackSummary), so it is not saved: the record
   // keeps exactly the fields it saved before, every earlier contentKey is
@@ -458,7 +469,7 @@ function capture(input, { now = () => new Date() } = {}) {
   const cycle = Forecast.spendingCycle(refreshed.data.plan, clean.periodStart ? date(clean.periodStart) : asOf);
   if (!cycle || (clean.periodStart && cycle.start !== clean.periodStart)) fail('history-period-invalid');
   const period = { start: date(cycle.start), end: date(cycle.end), timezone: Forecast.HOUSEHOLD_TIMEZONE };
-  const publication = selectedPublication(advice, period);
+  const publication = selectedPublication(advice, period, kind, asOf);
   if (kind === 'original' && (asOf !== period.start
       || Forecast.financialDate(capturedAt) !== period.start
       || Forecast.financialDate(fetchedAt) !== period.start
@@ -802,7 +813,7 @@ function replayPublication(row) {
   }
   if (digest(row.content.engine.files) !== digest(fingerprintFiles(row.content.engine.files.map(file => file.path)))) fail('history-engine-version-unavailable');
   const c = row.content;
-  const actual = selectedPublication(Forecast.recommend(c.evidence.refreshedData.plan, c.asOf, c.evidence.forecastOptions), c.period);
+  const actual = selectedPublication(Forecast.recommend(c.evidence.refreshedData.plan, c.asOf, c.evidence.forecastOptions), c.period, c.kind, c.asOf);
   if (digest(actual) !== digest(c.publication)) fail('history-replay-mismatch');
   return actual;
 }
