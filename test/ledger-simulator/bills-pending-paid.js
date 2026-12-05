@@ -210,6 +210,15 @@ function overPlanPendingKeepsPlan() {
   assert.deepEqual([p.paid, p.surplus, p.billsEnd], [90, 910, 1480]);
 }
 
+function otherAccountDoesNotSettle() {
+  // (h) The same note, but the pending debit left the Weekly account, not Bills: only the debit's own account shows who
+  // paid (#1916), so it settles nothing and stays linked, unpaid and marked pending.
+  const p = picture(world([POWER], [debit({ pending: true, id: 81060, account: 'chequing-b', notes: 'bill paid: Invented power' })]));
+  assert.deepEqual([p.bills.power.status, p.bills.power.paid, p.bills.power.sorted, p.bills.power.pending], ['pending', false, false, true]);
+  assert.deepEqual(p.actuals.map(row => [row.sorted, row.unsorted]), [[false, true]]);
+  assert.deepEqual([p.paid, p.surplus], [0, 910]);
+}
+
 function proveBillsPendingPaid() {
   sortedPendingCountsAsPaid();
   unsortedPendingDoesNotClear();
@@ -217,6 +226,7 @@ function proveBillsPendingPaid() {
   postedReplacesPendingOnce();
   partialPendingLeavesRemainder();
   overPlanPendingKeepsPlan();
+  otherAccountDoesNotSettle();
   ambiguousPendingClearsNeither();
 }
 

@@ -13207,7 +13207,7 @@
     // carry / noncategory card bills enter this separate cash term.
     const additionalCardCash = coverage.status === 'ready' && finite(coverage.reservedCash)
       ? roundCent(Math.max(0, coverage.reservedCash - categoryCardCash)) : coverage.status === 'incumbent' ? 0 : null;
-    let futureIncome = 0, remainingBills = 0, otherOutflows = 0;
+    let futureIncome = 0, remainingBills = 0, otherOutflows = sortedPendingOut; // a sorted pending bill payment: out of Bills at posting
     const futureCashKeys = new Set(), evidence = [], coveredMinimums = [];
     const addCash = (key, amount, kind, source) => {
       if (futureCashKeys.has(key)) { issue('future-cash-identity-reused', 'A remaining cash occurrence is duplicated.'); return; }
@@ -13369,7 +13369,7 @@
       }
     }
     const amount = issues.length || cash == null || remainingHousehold == null || additionalCardCash == null ? null
-      : roundCent(cash + futureIncome - remainingBills - remainingHousehold - otherOutflows - sortedPendingOut - additionalCardCash);
+      : roundCent(cash + futureIncome - remainingBills - remainingHousehold - otherOutflows - additionalCardCash);
     const publication = { source: 'Forecast.billsAccountPeriodBalance', scope: 'bills-only', accountId: BILLS_ACCOUNT_ID,
       currency: 'CAD', asOf: day, start: cycle && cycle.start, end: cycle && cycle.end,
       status: amount == null ? 'unavailable' : 'ready', trust: amount == null ? 'unknown' : 'estimated', amount,
