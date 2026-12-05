@@ -217,12 +217,14 @@
     // whose minimum is unpublished has no planned repayment to print, and a card with no published line has neither
     // figure: two dashes. A line published before D3c carries no minimumPaid field at all: it keeps the figures it
     // was published with, paid back over target. Presence is the key, never the amount: a minimumPaid that is
-    // present with its amount withheld stays on the D3c figures, its paid cell a dash.
+    // present with its amount withheld stays on the D3c figures, its paid cell a dash. A line under the
+    // card-activity hold is the exception: the hold withholds the card's published picture, so it keeps the
+    // legacy figures — paid back over a target row that stays unpublished (LEAD ruling, 2026-12-05).
     return rows.map(row => {
       const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
       const line = lines[lineIndex];
       let figure;
-      if (line && line.minimumPaid && typeof line.minimumPaid === 'object' && paidField(line) !== 'confirmedPaymentSent') {
+      if (line && line.minimumPaid && typeof line.minimumPaid === 'object' && paidField(line) !== 'confirmedPaymentSent' && line.cardActivityHold !== true) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
         const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;
         const paid = planned === null ? null : line.minimumPaid?.amount;
