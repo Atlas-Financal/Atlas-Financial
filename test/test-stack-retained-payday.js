@@ -44,6 +44,8 @@ function assertScheduledStacks(page) {
   const credit = stripMarkup(page.blockHtml('credit'));
   assert.match(waterfall, /Budget \$730/, 'the scheduled Budget shows');
   assert.match(cards, /Groceries/, 'the Budget lines show');
+  assert.match(cards, /Savings/, 'the Savings strip shows');
+  assert.match(cards, /Invented (first|second|third) club cost/, 'the savings goals are named');
   assert.match(credit, /Credit paid back/, 'the Credit stack shows');
   assert.match(waterfall, /Surplus after deductions —/, 'the surplus stays unavailable');
   assert.match(cards, /Bills — /, 'what was paid stays unavailable');
@@ -55,6 +57,23 @@ function textOn(page, selector) {
 test('the retained Budget crosses payday by its calendar, not by advancing the evidence', async () => {
   const canonical = Fixture.canonical();
   canonical.plan.income = canonical.plan.income.filter(row => row.id === 'payroll');
+  // Invented savings goals, one inside each payday-crossing period below, so the Savings strip is on the page.
+  canonical.plan.commitments = [
+    ...(canonical.plan.commitments || []),
+    { id: 'club-a', label: 'Invented first club cost', group: 'club', date: '2026-09-05', amount: 60, confidence: 'confirmed',
+      adjustable: false, sinkingFund: true },
+    { id: 'club-b', label: 'Invented second club cost', group: 'club', date: '2026-09-18', amount: 170, confidence: 'confirmed',
+      adjustable: false, sinkingFund: true },
+    { id: 'club-c', label: 'Invented third club cost', group: 'club', date: '2026-10-30', amount: 90, confidence: 'confirmed',
+      adjustable: false, sinkingFund: true },
+  ];
+  canonical.plan.savingsEarmarks = { version: 1, currency: 'CAD', history: [], pools: [
+    { id: 'club-pool', accountId: 'savings', label: 'Invented club pool', role: 'purpose-reserve', purpose: 'Invented club',
+      goalRefs: [{ kind: 'group', id: 'club' }] },
+  ], allocationPolicy: { order: 'due-date-first-combined-pool', effectiveFrom: OLD_END, source: 'Independent invented owner policy' } };
+  canonical.plan.savingsPoolObservation = { asOf: OLD_END, accounts: [
+    { accountId: 'savings', value: 95, currency: 'CAD', source: 'provider-observe:lunchmoney', evidenceDate: OLD_END, pendingState: 'clear' },
+  ] };
   const mock = await provider({ accountId: 731001 });
   const refresh = require('../scripts/server-live-refresh');
   const RealNow = Date.now;
