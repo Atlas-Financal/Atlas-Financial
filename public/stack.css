@@ -46,6 +46,8 @@ html.stack-view [data-boot-notice][data-force-refresh].is-loading {
 }
 html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
+html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
+html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh,
 html.stack-view .stack-root .budget-cash-how {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 22px;
