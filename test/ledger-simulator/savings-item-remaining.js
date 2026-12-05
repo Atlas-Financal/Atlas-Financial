@@ -23,7 +23,11 @@ function cardPurchase() {
   const event = build(SEED, 'savings-covered', 1);
   const [purchase] = event.purchases;
   assert.equal(purchase.versions[0].cents, CHARGE);
-  for (const row of event.rows) if (purchase.ids.includes(row.id)) row.tags = [72102];
+  for (const row of event.rows) {
+    if (purchase.ids.includes(row.id)) row.tags = [72102];
+    if (row.key === 'pool') row.payee = 'QQ129 TFR-TO C/C';
+  }
+  event.onlyItemOnCard = true;
   return event;
 }
 
@@ -51,6 +55,14 @@ async function update(memory, event, day, openingCents, historyDays = 120) {
   for (const goal of input.data.plan.commitments) goal.sinkingFund = true;
   input.accountMap.savingsLinks.links.find(link => link.goalRef.id === 'loom').effectiveFrom = date(-40);
   input.historyDays = historyDays;
+  if (event.onlyItemOnCard) {
+    // Control: the qualified Savings payment covers only the item purchase,
+    // not the simulator's earlier ordinary purchase on the same card.
+    const id = providerId('card');
+    input.payload.transactions = input.payload.transactions.filter(row => row.id !== 415000 || row.plaid_account_id !== id);
+    const card = input.payload.plaid_accounts.find(row => row.id === id);
+    card.balance = (Number(card.balance) - 2.11).toFixed(2);
+  }
   if (event.refundGroup) {
     const members = event.refundGroup.map(id => input.payload.transactions.find(row => row.id === id));
     if (members.every(Boolean)) input.payload.transactions.push(nativeRefundGroup(members));
@@ -125,7 +137,7 @@ async function proveEarlierItemActivity() {
   const sparse = Memory.create();
   await update(sparse, event, 0, 29000);
   const refunded = await opened(await update(sparse, event, 3, 29000));
-  assert.equal(refunded.card[0], 38.15, 'the earlier refund restores its share of the pot');
+  assert.equal(refunded.card[0], 9.16, 'after the earlier refund, the later item still reserves its own card purchase');
   assert.equal(refunded.terms.get('Spent'), '$28.99');
   expectWithheld(refunded);
 }
@@ -140,7 +152,7 @@ async function proveOverspentItemRemaining() {
     await update(memory, event, 0, opening);
 
     // The same tagged purchase remains spent when its funding move posts.
-    for (const day of [1, 3]) {
+    for (const day of [1, 4]) {
       const result = await opened(await update(memory, event, day, opening));
       assert.deepEqual(['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label)),
         [funded, '$28.99', '$0']);
@@ -158,23 +170,23 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   // for loom. Its $28.99 purchase leaves $9.16, before and after the card payment.
   const before = await update(memory, event, 0, 29000);
   const charged = await update(memory, event, 1, 29000);
-  const moved = await update(memory, event, 3, 29000);
+  const moved = await update(memory, event, 4, 29000);
   const shortened = await update(memory, event, 6, 29000, 30);
   // Even a complete read after the payment is not the earlier item allocation.
-  const coldAfterPayment = await update(Memory.create(), event, 3, 29000);
+  const coldAfterPayment = await update(Memory.create(), event, 4, 29000);
   const coldShortWindow = await update(Memory.create(), event, 6, 29000, 30);
   const switched = Memory.create();
   await update(switched, event, 0, 29000);
   switched.observeBudget('different-invented-household');
   const afterSwitch = await update(switched, event, 1, 29000);
-  const retained = Live.withLatestCompleteRefresh({ data: moved, checkedAt: date(3) + 'T18:00:00Z' }, {
+  const retained = Live.withLatestCompleteRefresh({ data: moved, checkedAt: date(4) + 'T18:00:00Z' }, {
     source: 'provider', checkedAt: date(5) + 'T18:00:00Z', reason: 'current-observation-unavailable',
   });
   assert.ok(shortened.liveOverlay.retainedSavingsSpend?.rows.some(row => row.key === ITEM));
   assert.ok(retained.liveOverlay.retainedRefresh);
   const [original, afterCharge, afterMove] = await Promise.all([before, charged, moved].map(opened));
-  assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [38.15, 222.86], [9.16, 222.86]],
-    'the current allocation stays on the card at every reading');
+  assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [9.16, 222.86], [9.16, 222.86]],
+    'the reservation affects only its item and is not deducted again when settled');
   // Cold zero can show its current allocation. A second empty qualified
   // reading then proves an opening on an earlier day and zero spent since.
   assert.deepEqual([...original.terms], [['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '—']]);
