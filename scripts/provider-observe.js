@@ -1628,6 +1628,7 @@ const COVER_STATEMENT_CYCLE_OR_LATEST_DUE = 'covers-statement-cycle-or-latest-du
 // incumbent postingDateRule applies unchanged.
 const SETTLEMENT_FROM_LM_MATCHED = 'lunchmoney-matched-occurrences';
 const LM_MATCHED_RELATION = 'lunchmoney-matched-occurrence';
+const EARLY_PAYROLL_NOTE_RELATION = 'dated-early-payroll-note';
 // The recurring read reaches this far past the transaction window's end, so
 // Lunch Money can report the next expected occurrence a payment made early
 // was matched to. Same GET, wider end date.
@@ -3618,6 +3619,7 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
 }
 
 const {
+  earlyPayrollNoteDate,
   nearPaydayRule,
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
@@ -4022,17 +4024,27 @@ function representedEventHitGroups(input) {
         && rule.settlesWhen !== SETTLES_WHEN_TWO_LEG_SUM
         && rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED
         && transactionIdentityEvidence(tx, rule, false, true) === 'recurring';
-      if (!overlap && !(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
+      // A dated payroll note is its own authority, never a fabricated recurring link. Do not
+      // use a marked credit with a competing provider/item identity, or let a malformed note settle by resemblance.
+      const markedPayday = !linkedTo && !foundItem && !LM_FOUND_AMBIGUOUS.has(tx)
+        && !noteItemNames(tx.notes).length && !provedPayerReceiptClaims.has(tx)
+        && !identityEvidenceExcluded(tx, rule)
+        ? earlyPayrollNoteDate(input, rule, tx, mapping, uniquePosted) : undefined;
+      if (markedPayday === null) continue;
+      if (!markedPayday && !overlap
+        && !(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
       if (!ruleCurrencyQualified(tx, rule)) continue;
       if (rule.direction === 'credit' && !(amount < 0)) continue;
       if (rule.direction === 'debit' && !(amount > 0)) continue;
       if (rule.postingDateRule === DUE_OR_UP_TO_TWO_DAYS_AFTER && !(Number.isFinite(amount) && amount > 0)) continue;
-      for (const scheduledDate of coveringScheduledDates(input.plan, rule, tx.date, tx, input.transactions)) {
+      const dates = markedPayday ? [markedPayday] : coveringScheduledDates(input.plan, rule, tx.date, tx, input.transactions);
+      for (const scheduledDate of dates) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
-        const relation = postingDateRelation(scheduledDate, tx.date, rule, tx);
-        if (!relation) continue;
+        const relation = markedPayday ? EARLY_PAYROLL_NOTE_RELATION : postingDateRelation(scheduledDate, tx.date, rule, tx);
+        if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
+          && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
         if (rule.settlesWhen === SETTLES_WHEN_AMOUNT_AT_LEAST) {
           const need = Math.abs(Number(scheduled[0].amount));
           if (!(Math.abs(amount) + IDENTITY_AMOUNT_EPSILON >= need)) continue;
@@ -4041,7 +4053,7 @@ function representedEventHitGroups(input) {
         // exact-scheduled-amount guard is not asked; the receipt settles at its actual amount. A debit rule keeps
         // the guard (Codex P2 on #1292). Without that pairing the incumbent guard applies unchanged.
         if (rule.settlesWhen === SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT
-          && !(relation === LM_MATCHED_RELATION && rule.direction === 'credit')) {
+          && !(rule.direction === 'credit' && (relation === LM_MATCHED_RELATION || markedPayday))) {
           const need = Math.abs(Number(scheduled[0].amount));
           if (!(isFinite(need) && isFinite(amount)
             && Math.abs(Math.abs(amount) - need) <= IDENTITY_AMOUNT_EPSILON)) {
@@ -4244,7 +4256,8 @@ function representedEventHitGroups(input) {
   for (const [txId, siblings] of byTx) {
     const outstanding = siblings.filter(hit => hit && hit.date <= hit.postingDate);
     const upcoming = siblings.filter(hit => hit && hit.date > hit.postingDate);
-    if (outstanding.length && upcoming.length && !deliberateLinksDisagree(txId)) {
+    if (outstanding.length && upcoming.length && !deliberateLinksDisagree(txId)
+      && !siblings.some(hit => hit.postingDateRelation === EARLY_PAYROLL_NOTE_RELATION)) {
       for (const hit of upcoming) {
         droppedUpcoming.add(hit.id + '@' + hit.date + '@' + txId);
       }
