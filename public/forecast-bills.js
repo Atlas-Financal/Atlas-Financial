@@ -73,9 +73,11 @@
     return !!tx && tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true
       && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
   }
-  // Whether a pending Bills debit is a sorted pending bill payment the observer already bound to an occurrence (OD-089).
+  // Whether a pending Bills debit is a sorted pending bill payment the observer already bound to an occurrence (OD-089),
+  // or the pending copy of a payment that has posted: either is a bill payment, not an unassigned pending debit.
   function settlesSortedPendingBill(packet, tx) {
     if (!tx || tx.pending !== true || tx.id == null) return false;
+    if (tx.pendingBillCopy === true) return true;
     const id = String(tx.id);
     return (packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [])
       .some(row => row && row.sortedPending === true && row.pending === true
