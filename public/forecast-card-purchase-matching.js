@@ -91,6 +91,11 @@
     // Keep reference-keyed payment verdicts iterable as before. The same diagnostics
     // carry a separate lookup for the minimum allocations owned by this reconciler.
     const paymentAllocations = new Map(), issuerMinimumsByPeriod = new Map();
+    // #1875: private per-card inputs for the Credit target, not the minimum-first Bills reserve.
+    // The unpaid-purchase carry applies only to the current spending cycle's own window, with the as-of day inside it.
+    const carryWindow = !!opts.cycle && !!opts.window && opts.cycle.start === opts.window.start && opts.cycle.end === opts.window.end
+      && opts.window.start <= opts.asOf && opts.asOf <= opts.window.end;
+    const repaymentCarryCandidates = opts.paymentDiagnostics && carryWindow ? new Map() : null;
     const issuerRows = opts.paymentDiagnostics && (plan.obligations || []).filter(row =>
       row?.effect === 'payment' && Array.isArray(row.statementOccurrences)
       && row.statementOccurrences.some(record => record?.paymentsReflectedThrough));
@@ -787,7 +792,8 @@
         // remainder to carry into it.
         const previousEntry = periodList.find(([start]) => start === previousPeriodStart);
         if (previousEntry && currentPeriodStart && !state.periods.has(currentPeriodStart)
-          && (previousEntry[1].minimums || []).length) {
+          && ((previousEntry[1].minimums || []).length
+            || repaymentCarryCandidates && previousEntry[1].purchases.length)) {
           state.periods.set(currentPeriodStart, { purchases: [], refunds: [], payments: [], reversals: [], carryOnly: true });
           periodList.push([currentPeriodStart, state.periods.get(currentPeriodStart)]);
         }
@@ -874,6 +880,8 @@
             }
             amount -= toMinimum;
             pair.minimumCents = toMinimum; pair.minimumParts = minimumParts;
+            if (repaymentCarryCandidates && start === currentPeriodStart)
+              pair.confirmedMinimumCents = confirmedNote ? toMinimum : 0;
             const { taken, left } = consume(state, amount, 'covered', 'aggregate-coverage');
             // Household chequing only: a Savings (reserve) funded payment's cents
             // already left the Savings pool, never Balance After Deductions' cash.
@@ -932,6 +940,29 @@
             })));
           }
           const shortfall = state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0);
+          if (repaymentCarryCandidates && start === previousPeriodStart && purchased > 0) {
+            // Use the observed purchase cohort and gross settled card payments. The minimum-first
+            // cash ledger's shortfall can be larger, so reserve coverage is a bound, not the target.
+            const ordinary = period.purchases.every(row => {
+              const tx = byRef.get(row.ref);
+              const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+              return tx?.pending === false && tx.savingsPostingEvidence === 'posted'
+                && !tx.representedBill && kind.kind === 'spend' && kind.householdSpending === true
+                && !kind.tagged && !kind.needsConfirmation;
+            });
+            const pendingPriorPurchase = ordered.some(row => row.accountId === account && row.pending
+              && periodOf(row.date) === previousPeriodStart);
+            repaymentCarryCandidates.set(account, { start: currentPeriodStart, previousStart: previousPeriodStart,
+              purchased, priorPairs: sortedPayments, priorAmbiguous: !ordinary || pendingPriorPurchase
+                || period.refunds.length > 0 || period.reversals.length > 0 || ambiguousPaymentPeriods.has(paymentPeriodKey(account, start)),
+              coveredByPriorReserve: period.purchases.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0) });
+          } else if (repaymentCarryCandidates && start === currentPeriodStart && repaymentCarryCandidates.has(account)) {
+            Object.assign(repaymentCarryCandidates.get(account), {
+              activePairs: sortedPayments, activeRefundOrReversal: period.refunds.length > 0 || period.reversals.length > 0,
+              carriedMinimum: minimums.filter(row => row.carriedFrom).reduce((sum, row) => sum + row.cents, 0),
+              issuerStatement: minimums.some(row => row.statement),
+            });
+          }
           const paymentIndex = new Map(payments.map((row, index) => [row.id, index]));
           for (const minimum of minimums) {
             // The card ledger's fact for the bill authority to consume (an
@@ -1643,7 +1674,61 @@
     for (const [ref, link] of reversalLinks) {
       if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[1] === 'string') acceptedCashRefs.add(link.refs[1]);
     }
-    return { publication, annotations, paymentAllocations, householdVisibleRefs: visibleRefs, acceptedCashRefs, aggregateReversalCashRefs,
+    const purchaseRepaymentCarry = new Map();
+    for (const [account, proof] of repaymentCarryCandidates || []) {
+      // Use the exact accepted one-to-one posted pairs already checked above. A single named
+      // payer-side leg may count in its own publication, but it is not a receipt here (Rule 17).
+      const settled = (pairs, from, through, current = false) => {
+        let gross = 0, minimum = 0, purchases = 0;
+        for (const pair of pairs || []) {
+          const debit = pair.cash.tx, credit = pair.card.tx;
+          const allocation = paymentAllocations.get(credit.coverageRef);
+          if (debit === credit || pair.scheduled !== 0 || debit.pending !== false || credit.pending !== false
+            || debit.savingsPostingEvidence !== 'posted' || credit.savingsPostingEvidence !== 'posted'
+            || debit.date < from || debit.date > through || credit.date < from || credit.date > through
+            || allocation?.status !== 'reconciled') return null;
+          gross += pair.card.cents;
+          if (!Number.isSafeInteger(gross)) return null;
+          if (current) {
+            // Rule 17 (#2141): only this reconciler's allocation to a minimum with the
+            // debit's confirmed card note can retire a carry. A matched backfill is not
+            // that allocation. It may still cover this period's own purchases, once.
+            minimum += pair.confirmedMinimumCents;
+            for (const row of allocation.purchases) {
+              if (row.date < from || row.date > through) continue;
+              const cents = savingsCents(row.amount);
+              if (cents === null) return null;
+              purchases += cents;
+            }
+            if (!Number.isSafeInteger(minimum + purchases) || minimum + purchases > gross) return null;
+          }
+        }
+        return { gross, minimum, purchases };
+      };
+      const unresolved = (from, to) => {
+        const inPeriod = leg => leg.tx.date >= from && leg.tx.date <= to;
+        return destinationUnconfirmed.some(inPeriod)
+          || [...purposeUnconfirmed, ...sourceUnconfirmed].some(leg => leg.account === account && inPeriod(leg));
+      };
+      const previousEnd = addDays(proof.start, -1);
+      const paid = settled(proof.priorPairs, proof.previousStart, previousEnd);
+      const priorKnown = publication.status === 'ready' && !cardIssues.has(account) && !proof.priorAmbiguous
+        && !unresolved(proof.previousStart, previousEnd) && Number.isSafeInteger(proof.purchased) && paid !== null;
+      const carry = priorKnown ? Math.max(0, proof.purchased - paid.gross) : null;
+      if (carry === 0) continue;
+      const incumbentMinimum = proof.carriedMinimum || 0;
+      // This lane covers the additional purchase remainder, not the existing carried minimum.
+      if (carry !== null && carry <= incumbentMinimum) continue;
+      const qualified = carry !== null && !proof.issuerStatement
+        && Number.isSafeInteger(proof.coveredByPriorReserve) && proof.coveredByPriorReserve >= carry;
+      const currentPaid = proof.activeRefundOrReversal || unresolved(proof.start, asOf)
+        ? null : settled(proof.activePairs, proof.start, asOf, true);
+      purchaseRepaymentCarry.set(account, { start: proof.start, cents: qualified ? carry : null,
+        minimumOverlap: incumbentMinimum, settledCents: currentPaid?.minimum ?? null,
+        currentPurchaseSettledCents: currentPaid?.purchases ?? null });
+    }
+    return { publication, annotations, paymentAllocations, purchaseRepaymentCarry,
+      householdVisibleRefs: visibleRefs, acceptedCashRefs, aggregateReversalCashRefs,
       notedCreditPairs: noteReceipts, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
   }
 
