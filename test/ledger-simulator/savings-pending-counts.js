@@ -2,9 +2,9 @@
 
 // OD-089 (savings half). A ledger-sorted pending charge on a savings item counts
 // as paid, exactly as the posted charge it will become: Spent counts it, Funded
-// and Remaining publish, the pending line is an ordinary line, and the nearest-
-// due-first pour is neither stopped nor reduced by it. A pending row the ledger
-// has not sorted to the item counts nothing. Invented household only; Atlas
+// and Remaining publish, the pending line is an ordinary line, and a pending
+// card debit reserves its own funded share like a posted one. A pending row
+// the ledger has not sorted to the item counts nothing. Invented household only; Atlas
 // reads the tag and matches nothing else (rule 17).
 //
 // Hand-computed with the simulator's seed-37 terms: every item is planned at
@@ -107,7 +107,7 @@ async function proveSavingsPendingCounts() {
   const mixed = merge(purchase(1, { tag: LOOM_TAG, cents: 2899 }), purchase(2, { tag: LOOM_TAG, cents: 500, pending: true }));
   for (const day of await read(mixed, 29000, [2, 3])) {
     assert.deepEqual(terms(day), ['$38.15', '$33.99', '$4.16'], 'posted and pending lines both count');
-    assert.deepEqual(day.pour.get(ITEM), [38.15, 217.86], 'loom keeps its share and its need falls by both lines');
+    assert.deepEqual(day.pour.get(ITEM), [4.16, 217.86], 'both lines reserve loom’s own share and lower its need');
     assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], 'the earlier item is untouched');
     assert.ok(!/pending/i.test(day.text), 'no Pending badge or confirm wording');
     assert.ok(day.text.includes('$5') && day.text.includes('$28.99'), 'both lines are listed');
@@ -119,7 +119,7 @@ async function proveSavingsPendingCounts() {
   const unsorted = merge(purchase(1, { tag: LOOM_TAG, cents: 2899 }), purchase(2, { tag: null, cents: 500, pending: true }));
   for (const day of await read(unsorted, 29000, [2, 3])) {
     assert.deepEqual(terms(day), ['$38.15', '$28.99', '$9.16'], 'an unsorted pending row counts nothing');
-    assert.deepEqual(day.pour.get(ITEM), [38.15, 222.86]);
+    assert.deepEqual(day.pour.get(ITEM), [9.16, 222.86]);
     assert.ok(!day.text.includes('$5.00'), 'and is not listed on the item');
   }
 
@@ -130,28 +130,27 @@ async function proveSavingsPendingCounts() {
   for (const row of released.rows) row.until = 3;
   const [whilePending, afterRelease] = await read(released, 29000);
   assert.deepEqual(terms(whilePending), ['$38.15', '$28.99', '$9.16'], 'counted while the ledger shows it');
-  assert.deepEqual(whilePending.pour.get(ITEM), [38.15, 222.86]);
+  assert.deepEqual(whilePending.pour.get(ITEM), [9.16, 222.86]);
   assert.equal(afterRelease.terms.get('Spent'), '$0', 'released, it counts nothing');
   assert.deepEqual(afterRelease.pour.get(ITEM), [38.15, 251.85], 'the item is back to its full need');
 
   // (4) Two items, the earlier one underfunded: opening $100.00 funds kite at
   // $100.00 of its $251.85 and loom at $0. A pending $21.51 charge on kite lowers
-  // kite's need to 251.85 - 21.51 = 230.34 and the pot is unchanged (paid on a
-  // card), so kite still takes all $100.00 and loom stays at $0.00: an earlier
-  // item's charge or shortfall never reduces a LATER item's funding.
+  // kite's need to 251.85 - 21.51 = 230.34 while reserving 21.51 of the
+  // 100.00 it had. Kite's remaining share is 78.49; loom stays at zero.
   const underfunded = purchase(1, { tag: KITE_TAG, cents: 2151, pending: true });
   const [dayOne] = await read(underfunded, 10000, [1]);
-  assert.deepEqual(dayOne.pour.get(KITE), [100, 230.34]);
+  assert.deepEqual(dayOne.pour.get(KITE), [78.49, 230.34]);
   assert.deepEqual(dayOne.pour.get(ITEM), [0, 251.85], 'the later item is neither reduced nor held');
   const baseline = await read(purchase(1, { tag: KITE_TAG, cents: 2151, pending: false }), 10000, [1]);
   assert.deepEqual([...dayOne.pour], [...baseline[0].pour], 'pending and posted publish the same pour');
 
   // (5) The same earlier-item charge with a funded later item: opening $290.00,
-  // kite's pending $21.51. Kite's need falls to 230.34 and takes 230.34; loom gets
-  // the rest, 290.00 - 230.34 = 59.66, which is MORE than before, never less.
+  // kite's pending $21.51. Kite has 230.34 left and the other 21.51 is
+  // still reserved for kite. Loom keeps its original 38.15.
   const [funded] = await read(purchase(1, { tag: KITE_TAG, cents: 2151, pending: true }), 29000, [1]);
   assert.deepEqual(funded.pour.get(KITE), [230.34, 230.34]);
-  assert.deepEqual(funded.pour.get(ITEM), [59.66, 251.85]);
+  assert.deepEqual(funded.pour.get(ITEM), [38.15, 251.85]);
 
   // (6) The charge comes out of the Savings account itself while still pending
   // ($27.93, tagged loom). It has left the pot, so the pour shows the balance
@@ -215,7 +214,7 @@ async function proveSavingsPendingCounts() {
         continue;
       }
       assert.deepEqual(terms(day), once, name);
-      assert.deepEqual(day.pour.get(ITEM), [38.15, 222.86], name);
+      assert.deepEqual(day.pour.get(ITEM), [9.16, 222.86], name);
       assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], name);
       assert.equal(lines(day.text), 1, name + ': one line');
     }
