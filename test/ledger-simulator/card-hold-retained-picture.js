@@ -8,13 +8,17 @@ const { isMainThread } = require('node:worker_threads');
 const identity = { schema: 'atlas-provider-transaction-identity/v1', rules: [], billPaymentPayees: [] };
 
 // The localhost refresh worker and the simulator use the same invented inputs.
-function useInventedFiles() {
+function useInventedFiles(canonical) {
   const root = path.join(__dirname, '..', '..');
   const identityFile = path.join(root, 'docs', 'connectivity', 'transaction-identity.json');
   const read = fs.readFileSync;
   fs.readFileSync = (file, ...args) => {
     const absolute = typeof file === 'string' ? path.resolve(file) : file;
-    if (absolute === path.join(root, 'data.json')) throw new Error('Use the invented card world');
+    if (absolute === path.join(root, 'data.json')) {
+      if (!canonical) throw new Error('Use the invented card world');
+      const bytes = JSON.stringify(canonical);
+      return args[0] ? bytes : Buffer.from(bytes);
+    }
     if (absolute === path.join(root, 'public', 'periods.json')) return '{"monthly":[]}';
     if (absolute === identityFile) return JSON.stringify(identity);
     return read.call(fs, file, ...args);
@@ -345,6 +349,90 @@ async function checkRefreshAndReplay(multi = false) {
       assert.match(currentCash, /\$611\b/, 'Stack prints the current observed Bills balance');
       const mixedRoot = mixedPage.document.getElementById('stack-root');
       assert.match(mixedRoot.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
+
+      // Prove the independently confirmed gross payment on the authenticated
+      // page path with both hold codes, before and after its issuer mirror.
+      const accountMap = JSON.stringify({ ...baseline.accountMap, scope: 'live' });
+      const browserEnv = { ...Helpers.environment(mock.base), ATLAS_PROVIDER_ACCOUNT_MAP_JSON: accountMap,
+        SITE_PASSWORD: Helpers.PASS, SESSION_SECRET: 'invented-scoped-credit-session-secret',
+        NODE_OPTIONS: '--require "' + __filename.replace(/\\/g, '/') + '"' };
+      const restoreBrowserData = useInventedFiles(baseline.data);
+      const site = require('../../server').createApplication({ env: browserEnv }).listen(0, '127.0.0.1');
+      try {
+        await require('node:events').once(site, 'listening');
+        const base = 'http://127.0.0.1:' + site.address().port;
+        const login = await globalThis.fetch(base + '/login', { method: 'POST', redirect: 'manual',
+          body: new URLSearchParams({ password: Helpers.PASS }) });
+        assert.equal(login.status, 302);
+        const cookie = login.headers.get('set-cookie').split(';')[0];
+        const readPage = async input => {
+          now = `${input.asOf}T18:${minute++}:00Z`;
+          browserEnv.ATLAS_LIVE_OVERLAY_NOW = now;
+          mock.payload(input.payload);
+          const response = await globalThis.fetch(base + '/data.json?refresh=force', { headers: { cookie } });
+          // Remain a real end-to-end proof when the page-load PR (item 3)
+          // replies 202 first instead of waiting on the browser request.
+          if (response.status === 202) {
+            await response.arrayBuffer();
+            let page = null;
+            await Helpers.until(async () => {
+              const status = await globalThis.fetch(base + '/data.json?refresh=status', { headers: { cookie } });
+              page = await status.json();
+              return status.ok && status.headers.get('X-Atlas-Refresh-State') !== 'running'
+                && page.liveOverlay?.fetchedAt === now;
+            }, 'qualified browser result for scoped credit');
+            return page;
+          }
+          assert.equal(response.status, 200);
+          return response.json();
+        };
+        const prior = await readPage(baseline);
+        assert.equal(billsRow(prior).value, 500);
+        assert.equal(prior.liveOverlay.retainedRefresh, undefined);
+        for (const issuer of [false, true]) {
+          const source = namedDebit(issuer);
+          source.payload.transactions.push({ id: 7770002, account_id: 3002, date: source.asOf, amount: -19,
+            payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', currency: 'cad', is_pending: false, status: 'reviewed' });
+          const published = await readPage(source);
+          const after = reports(published);
+          const current = report(published);
+          const display = credit(current);
+          const line = display.lines.find(row => row.id === 'triangle');
+          assert.ok(published.liveOverlay.scopedCardRefresh, 'same-period shared coverage cannot retain the entire page');
+          assert.equal(current.start, report(prior).start, 'new Bills evidence stays in the same pay period');
+          assert.equal(published.liveOverlay.retainedRefresh, undefined);
+          for (const code of ['coverage-payment-destination-unconfirmed', 'coverage-replacement-ambiguous'])
+            assert.ok(after.cardPurchaseCoverage.issues.some(issue => issue.code === code));
+          assert.equal(after.cardPurchaseCoverage.payments.length, 1, 'the issuer mirror must not count twice');
+          assert.equal(line.confirmedPaymentSent?.amount, 8, 'one independently verified payment must appear on its own card line');
+          assert.equal(line.paidBack.amount, null, 'gross money sent is not the current paid-back total');
+          assert.equal(line.target.amount, null, 'an unproved target is not an exact denominator');
+          assert.equal(line.cardActivityHold, true);
+          assert.ok(display.lines.filter(row => row.id !== 'triangle').every(row => row.cardActivityHold
+            && row.confirmedPaymentSent === undefined));
+          assert.equal(display.totals.paidBack.amount, null, 'no partial sum as the combined total');
+          assert.equal(display.totals.target.amount, null);
+          assert.equal(current.stackSummary.surplus.amount, null);
+          assert.equal(current.balanceAfterDeductions, null);
+          assert.equal(current.fromTodayFunding.availableNow, null);
+          assert.equal(billsRow(published).value, 602);
+          const page = await loadStackPage({ data: published, periods: { monthly: [] } });
+          assert.equal(page.status(), 'rendered');
+          const cardHtml = page.blockHtml('credit').split('data-stack-sheet="card:triangle"')[1]?.split('</li>')[0];
+          assert.match(cardHtml, /Confirmed payment sent \$8/);
+          assert.match(cardHtml, /stack-credit-of.*not available/);
+          assert.doesNotMatch(cardHtml, /Paid back|is-good/);
+          const answer = buildPacket({ data: published, periods: { monthly: [] }, questionsMarkdown: '' })
+            .current.creditRepayments.lines.find(row => row.id === 'triangle');
+          assert.equal(answer.confirmedPaymentSent, 8);
+          assert.equal(answer.paidBack, null);
+          assert.equal(answer.target, null);
+        }
+      } finally {
+        site.closeAllConnections();
+        await new Promise(resolve => site.close(resolve));
+        restoreBrowserData();
+      }
 
       const sharedInput = makeTwin('2026-09-20', true);
       sharedInput.payload.accounts[0].balance = 625;

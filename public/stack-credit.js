@@ -114,15 +114,20 @@
     // what is left is the card's Still to pay back, in the Credit dropdown.
     const toward = amountOf(line.paidBack);
     if (toward != null) out.x = toward;
+    else if (line.cardActivityHold === true) {
+      out.x = amountOf(line.confirmedPaymentSent);
+      out.sentOnly = out.x != null;
+    }
     out.paidPending = toward != null && Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending');
     const covered = line.targetCovered && line.targetCovered.value === true && COVERAGE_TRUST.includes(line.targetCovered.trust);
-    if (out.x != null && covered && line.status !== 'upcoming') out.tone = 'good';
+    if (out.x != null && !out.sentOnly && covered && line.status !== 'upcoming') out.tone = 'good';
     return out;
   }
   // X is named for a screen reader: "Paid back $20" (or "Paid back $20, payment pending" when it includes a pending
   // payment). The visible figure stays the number (with the pending ellipsis when pending); role="img" makes the name
   // the announcement.
-  const xName = r => (r.x == null ? '' : 'Paid back ' + money(r.x) + (r.paidPending ? ', payment pending' : ''));
+  const xName = r => (r.x == null ? '' : (r.sentOnly ? 'Confirmed payment sent ' : 'Paid back ')
+    + money(r.x) + (r.paidPending ? ', payment pending' : ''));
   // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
   // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
   const signed = r => (r.x > 0 ? '+' + money(r.x) : money(r.x));
@@ -244,7 +249,8 @@
       + (r.min != null
         ? rowHtml('Minimum', soft(repaymentMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
         : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
-      + (!heloc && r.x != null ? rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '') + soft(formatMoney(r.x), est(view, trustOf(line.paidBack)))) : '')
+      + (!heloc && r.x != null ? rowHtml(r.sentOnly ? 'Confirmed payment sent' : 'Paid back',
+        (r.paidPending ? PENDING_MARK : '') + soft(formatMoney(r.x), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : line.paidBack)))) : '')
       + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
       + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '')
       + '</dl>'

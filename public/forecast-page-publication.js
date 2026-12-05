@@ -139,8 +139,14 @@
         const dated = activity?.start === view.start && activity.end === view.end
           && Array.isArray(activity.cards) ? activity.cards : [];
         credit = { ...credit,
-          lines: credit.lines.map(line => sharedHold || scopedIds.has(line.id)
-            ? scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id)) : line),
+          lines: credit.lines.map(line => {
+            if (!sharedHold && !scopedIds.has(line.id)) return line;
+            const held = scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id));
+            // This establishes what was sent, not how much ultimately
+            // remained paid back or what was owed. Do not reuse it in totals.
+            const sent = sharedHold && view.role === 'active' ? CardPeriodMovement.confirmedPaymentSent(line) : null;
+            return sent ? { ...held, confirmedPaymentSent: sent } : held;
+          }),
           totals: scopedCreditTotals(credit.totals) };
         // Still list the independent and affected rows, but never add dated
         // and current values together into a newly dated Credit deduction.
