@@ -1,15 +1,16 @@
 'use strict';
 /* Lead ask (c) on #1355: the derived amountFixed result must replay from observation memory, so that a
- * household with a fixed bill still serves browser reads from memory instead of a full live fetch. Memory keeps
+ * household still serves browser reads from memory instead of a full live fetch. Memory keeps
  * only the derivation record (source, status, window, bill ids), never the 200-day history rows.
+ * Rule 17 (#1832): the derivation names no bill from history, so the record replays with empty ids.
  *
  * Path: a loopback stand-in for the Lunch Money API -> Live.applyForServer (live fetch, observer, overlay)
  * -> ObservationMemory.sourceInputs evidence -> Live.applyForServer again with that evidence (warm read).
  *
  * Invented world: test/fixtures/budget-surface-data (plan date Aug 20, 2026) plus one invented $100 monthly RESP
  * bill due on the 15th, identified by the shipped RESP rule (TD WATERHOUSE I REP on chequing-a). The 200-day read
- * returns three completed $100 payments (May 15, Jun 15, Jul 15), so by hand the bill derives fixed. The Aug 15
- * occurrence is the current one, so its payment never decides.
+ * returns three completed $100 payments (May 15, Jun 15, Jul 15), which used to derive the bill fixed; under
+ * Rule 17 they do not. The Aug 15 occurrence is the current one, so its payment never decides.
  *
  * `node test/test-derived-amount-fixed-replay.js`
  */
@@ -72,17 +73,17 @@ async function stub(payload) {
     let observation = null;
     const live = await Live.applyForServer(canonical, env, { onObservation(value) { observation = value; } });
     const fixedLive = (live.plan.bills.find(b => b.id === 'resp') || {}).amountFixed === true;
-    ok(fixedLive && mock.calls.some(c => c.startsWith('/v2/transactions?2026-02')), 'live: the 200-day read derives the invented RESP bill fixed',
+    ok(!fixedLive && mock.calls.some(c => c.startsWith('/v2/transactions?2026-02')), 'live: the 200-day read derives no bill fixed',
       JSON.stringify([fixedLive, mock.calls.filter(c => c.startsWith('/v2/transactions'))]));
     ok(observation && observation.qualified === true && observation.evidence && observation.evidence.schema === Memory.SCHEMA,
-      'live: the observation qualifies and keeps replay evidence (a fixed bill no longer defeats replay)',
+      'live: the observation qualifies and keeps replay evidence (no bill is derived fixed, and replay still works)',
       JSON.stringify(observation && { qualified: observation.qualified, evidence: !!observation.evidence }));
     if (!observation || !observation.evidence) throw new Error('no evidence to replay');
     const kept = observation.evidence.payload;
     ok(!Object.hasOwn(kept, 'amountHistory') && kept.amountFixedDerivation
       && JSON.stringify(Object.keys(kept.amountFixedDerivation).sort()) === JSON.stringify(['billIds', 'obligationIds', 'source', 'status', 'window'])
-      && JSON.stringify(kept.amountFixedDerivation.billIds) === JSON.stringify(['resp']),
-      'memory keeps only the derivation record (source, status, window, bill and obligation ids), never the history rows',
+      && JSON.stringify(kept.amountFixedDerivation.billIds) === JSON.stringify([]),
+      'memory keeps only the derivation record (source, status, window, bill and obligation ids), never the history rows -- and the record names no bill',
       JSON.stringify(kept.amountFixedDerivation));
     // The bill sheet's series (Dale, 2026-11-18) keeps each identified payment's date and amount for replay, and
     // nothing else of the row: no payee, no provider id.
@@ -107,8 +108,8 @@ async function stub(payload) {
     extra.payload.amountFixedDerivation = { ...extra.payload.amountFixedDerivation, billIds: ['not-a-plan-bill', 'resp'] };
     const widened = await Live.applyForServer(canonical, env, { evidence: extra });
     const fixedIds = widened.plan.bills.filter(b => b.amountFixed === true).map(b => b.id);
-    ok(JSON.stringify(fixedIds) === JSON.stringify(['resp']) && !widened.plan.bills.some(b => b.id === 'not-a-plan-bill'),
-      'a well-formed record naming an extra bill id fixes only the plan\'s own bills and adds none', JSON.stringify(fixedIds));
+    ok(JSON.stringify(fixedIds) === JSON.stringify([]) && !widened.plan.bills.some(b => b.id === 'not-a-plan-bill'),
+      'a well-formed record naming an extra bill id fixes nothing: the sanitizer drops history-promoted ids', JSON.stringify(fixedIds));
   } finally { await mock.close(); }
   if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }
   console.log('\nAll derived amountFixed replay checks passed.');

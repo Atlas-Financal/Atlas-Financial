@@ -1,22 +1,23 @@
 'use strict';
 /* #1355 NEXT PR (e): period-history capture applies the derived amountFixed the way the live page does.
  *
- * A bill's amountFixed comes only from its Lunch Money payment history (provider-observe derivedAmountFixedBills).
- * Live reads that history as `amountHistory`; observation memory keeps only the outcome record
- * (`amountFixedDerivation`: source, status, window, bill ids), never the rows. Capture used to drop both, so a
- * captured period re-ran Forecast with no bill fixed: a fixed bill paid in part read PAID / "Partly paid" in the
- * capture where the live page held its remainder as still due.
+ * Rule 17 (#1832): matching payment history NEVER makes a bill fixed, so the derivation names no bill and a
+ * captured period equals the live publication with no bill fixed. Live reads that history as `amountHistory`;
+ * observation memory keeps only the outcome record (`amountFixedDerivation`: source, status, window, bill ids),
+ * never the rows. Capture used to drop both, so a captured period re-ran Forecast with no bill fixed: a fixed
+ * bill paid in part read PAID / "Partly paid" in the capture where the live page held its remainder as still due.
+ * Under Rule 17 that defect is gone by construction -- live fixes nothing either -- and this file proves the
+ * capture still equals live, the record still round-trips cleanly, and a forged record still fixes nothing.
  *
  * Invented world: test/acceptance/harness.js base world as of 2026-10-14 (current pay period Oct 9-22, the closed
  * one Sep 25-Oct 8), one invented hydro bill of $90, confirmed, identified by its own payee rule. Three earlier
- * posted $90 payments derive it fixed. By hand:
- *   - current period, $40 paid on Oct 12: the live page holds the bill still due, remaining 90 - 40 = 50;
- *   - closed period, $40 paid on Oct 2: the live close keeps the payment as paid and flags the partly paid
- *     remainder (partlyPaidRemainder: true).
+ * posted $90 payments used to derive it fixed; under Rule 17 they do not. By hand:
+ *   - current period, $40 paid on Oct 12: the live page reads the bill PAID at 40, nothing remaining;
+ *   - closed period, $40 paid on Oct 2: the live close keeps the payment as paid at 40, nothing remaining.
  * A captured record must equal the live publication of the same period, whichever form the caller holds:
  *   1. raw history (the operator CLI and the acceptance harness): capture derives the record, keeps only it;
  *   2. the memory record (the capture-on-refresh writer and the period-close auto-capture pass memory evidence);
- *   3. neither: no bill is fixed (the old result, which differs from live);
+ *   3. neither: no bill is fixed (the same as live now);
  *   4. a forged or malformed record fixes nothing; a record naming an extra bill id fixes only the plan's bills.
  * The stored payload never holds the history rows.
  *
@@ -100,11 +101,11 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   const input = worldInput(day);
   const live = livePeriod(input, start);
   const record = live.report.derivedAmountFixed;
-  ok(record && record.status === 'complete' && same(record.billIds, ['hydro']), 'live: the history derives the invented hydro bill fixed',
+  ok(record && record.status === 'complete' && same(record.billIds, []), 'live: the history derives no bill fixed',
     JSON.stringify(record));
   const bill = hydro(live.row);
-  ok(bill.status === 'still due' && bill.partlyPaidRemainder === true && bill.actual === 40 && bill.remaining === 50,
-    'the period keeps the 40 received and the 90 - 40 = 50 remainder', JSON.stringify(bill));
+  ok(bill.status === 'PAID' && bill.actual === 40 && bill.remaining === 0,
+    'the period keeps the 40 received and nothing remaining', JSON.stringify(bill));
 
   // 1. Raw history in the caller's payload: capture derives the record and keeps only it.
   const fromRaw = capture(kind, input);
@@ -126,12 +127,12 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
   ok(same(fromMemory.content.evidence.input.payload.amountFixedDerivation, stored.amountFixedDerivation),
     'memory record: it stores the same clean record as the raw-history capture');
 
-  // 3. Neither: no bill is fixed, so the capture differs from live (the result before this change).
+  // 3. Neither: no bill is fixed, so the capture equals live (the same as live now, under Rule 17).
   const bare = capture(kind, { ...input, payload: withoutHistory(input.payload) });
-  ok(!same(bare.content.publication, live.row) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
-    'no history and no record: no bill is fixed and the capture differs from live', JSON.stringify(hydro(bare.content.publication)));
+  ok(same(bare.content.publication, live.row) && !Object.hasOwn(bare.content.evidence.input.payload, 'amountFixedDerivation'),
+    'no history and no record: no bill is fixed and the capture equals live', JSON.stringify(hydro(bare.content.publication)));
   if (kind === 'first-observed') {
-    ok(hydro(bare.content.publication).status === 'PAID', 'no record: the part-paid bill reads PAID (the defect this closes)');
+    ok(hydro(bare.content.publication).status === 'PAID', 'no record: the part-paid bill reads PAID, as live does');
   }
 
   // 4. Only a clean record is trusted.
@@ -152,9 +153,10 @@ for (const [label, day, kind, start] of [['current period (first-observed)', 12,
     'a record naming an extra bill id fixes only the plan\'s own bill and adds none');
 }
 
-// #1369 landed after #1370: the record now also carries obligationIds. A part-paid fixed mortgage must round-trip.
+// #1369 landed after #1370: the record now also carries obligationIds. Rule 17 (#1832): no obligation derives
+// fixed from history either. A part-paid mortgage must round-trip the same way.
 // Invented: a biweekly $800 mortgage due Fri Oct 9 with three completed $800 payments (Aug 28, Sep 11, Sep 25), and
-// $300 paid on Oct 9. By hand the live page holds it still due for 800 - 300 = 500; the capture must equal it.
+// $300 paid on Oct 9. By hand the live page reads it PAID at 300 with nothing remaining; the capture must equal it.
 console.log('obligation (mortgage) record round-trips');
 {
   const mpay = (amount, date) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented mortgage co' });
@@ -174,14 +176,14 @@ console.log('obligation (mortgage) record round-trips');
   const live = livePeriod(input, start);
   const record = live.report.derivedAmountFixed;
   const mortgage = row => (row && row.bills || []).find(b => b.id === 'mortgage') || {};
-  ok(record && same(record.obligationIds, ['mortgage']) && same(record.billIds, []), 'live: the history derives the invented mortgage fixed',
+  ok(record && same(record.obligationIds, []) && same(record.billIds, []), 'live: the history derives no obligation fixed',
     JSON.stringify(record));
-  ok(mortgage(live.row).status === 'still due' && mortgage(live.row).remaining === 500 && mortgage(live.row).actual === 300,
-    'live: the part-paid fixed mortgage is still due for 800 - 300 = 500', JSON.stringify(mortgage(live.row)));
+  ok(mortgage(live.row).status === 'PAID' && mortgage(live.row).remaining === 0 && mortgage(live.row).actual === 300,
+    'live: the part-paid mortgage reads PAID at 300 with nothing remaining', JSON.stringify(mortgage(live.row)));
   const fromRaw = capture('first-observed', input);
   const stored = fromRaw.content.evidence.input.payload.amountFixedDerivation;
-  ok(same(fromRaw.content.publication, live.row) && same(stored.obligationIds, ['mortgage']) && !deepKeys(fromRaw).has('amountHistory'),
-    'raw history: the captured publication equals live, and the stored record keeps obligationIds and no history rows',
+  ok(same(fromRaw.content.publication, live.row) && same(stored.obligationIds, []) && !deepKeys(fromRaw).has('amountHistory'),
+    'raw history: the captured publication equals live, and the stored record names no obligation and no history rows',
     JSON.stringify(stored));
   const fromMemory = capture('first-observed', { ...input, payload: { ...withoutHistory(input.payload), amountFixedDerivation: record } });
   ok(same(fromMemory.content.publication, live.row), 'memory record: the captured publication equals live');
