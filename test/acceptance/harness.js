@@ -168,6 +168,8 @@ function accountMapOf(w, { captureCash = false } = {}) {
   return {
     schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney', scope: 'acceptance',
     ...(w.links ? { savingsLinks: { version: 1, anchorRevision: 1, links: w.links } } : {}),
+    // The owner-approved private map that gives chosen Lunch Money ids a dedicated Budget row (OD-091).
+    ...(w.categoryRows ? { categoryRows: { version: 1, rows: w.categoryRows } } : {}),
     // Reserve accounts are mapped only when a Savings pool is configured:
     // the observer refuses a reserve role without one.
     mappings: w.accounts.filter(a => !a.reserve || w.savingsPool || (captureCash && !a.held)).map(a => ({ providerAccountId: String(a.providerId), atlasRole: captureCash && a.reserve && !w.savingsPool ? 'household-cash' : a.role,
