@@ -8,56 +8,5 @@
     ],
     "days": 7
   },
-  "entries": [
-    {
-      "id": "bill-above-plan",
-      "invariant": "purchase-once",
-      "cause": "bill",
-      "figure": "bill still due and Other",
-      "habit": "bill-above",
-      "effect": "purchase-once",
-      "rootCause": "Consensus 4. A bill paid above its planned amount is not tied to its occurrence, so the bill stays due and the same debit also counts in Other spending.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "bill-above",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "backlog",
-        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2097"
-      },
-      "approval": {
-        "owner": "LEAD 15 (lead)",
-        "approvedOn": "2026-12-02",
-        "expiresOn": "2026-12-16",
-        "reason": "Consensus 4. A bill paid above its planned amount is not tied to its occurrence, so the bill stays due and the same debit also counts in Other spending."
-      }
-    },
-    {
-      "id": "bill-renamed",
-      "invariant": "purchase-once",
-      "cause": "bill",
-      "figure": "bill still due and Other",
-      "habit": "bill-renamed",
-      "effect": "purchase-once",
-      "rootCause": "Consensus 4. A bill paid under a new payee name stays due and the same debit also counts in Other spending.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "bill-renamed",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "backlog",
-        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2098"
-      },
-      "approval": {
-        "owner": "LEAD 15 (lead)",
-        "approvedOn": "2026-12-02",
-        "expiresOn": "2026-12-16",
-        "reason": "Consensus 4. A bill paid under a new payee name stays due and the same debit also counts in Other spending."
-      }
-    }
-  ]
+  "entries": []
 }

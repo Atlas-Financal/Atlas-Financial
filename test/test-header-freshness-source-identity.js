@@ -34,8 +34,6 @@ function grab(src, re, label) {
 }
 
 const appSrc = read('public/app.js');
-// The saved-close drawing (moved from plan.js, C1 S7) holds the Budget drawing functions grabbed below.
-const planSrc = read('public/stack-saved-close.js');
 
 const chip = vm.runInNewContext(
   [
@@ -48,28 +46,9 @@ const chip = vm.runInNewContext(
   {}
 );
 
-const composer = vm.runInNewContext(
-  [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function paydayBucketRow\([\s\S]*?\n\}$/m, 'paydayBucketRow'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    '\n({ calendarBudgetHtml, householdBudgetMetric, money2 });',
-  ].join('\n'),
-  { Forecast: F }
-);
-
 const AS_OF = '2026-09-19';
 const HISTORY_AS_OF = '2026-08-24';
 const GROCERY = 42.10;
-const GROCERY_PLANNED = 450;
 
 function syntheticPlan() {
   return {
@@ -117,39 +96,6 @@ function mixedOverlay(extraActuals) {
       transactions: [septemberTx],
     }, extraActuals || {}),
   };
-}
-
-function withheldPeriod() {
-  return {
-    id: 'this-pay-period',
-    role: 'active',
-    start: '2026-09-11',
-    end: '2026-09-24',
-    spendingCycle: { start: '2026-09-11', end: '2026-09-24', rangeLabel: '11 Sep – 24 Sep' },
-    householdBudget: [
-      { id: 'groceries', label: 'Groceries', planned: GROCERY_PLANNED, spent: null, remaining: GROCERY_PLANNED, recon: [] },
-    ],
-    budgetHold: GROCERY_PLANNED,
-  };
-}
-
-function block(html, id) {
-  const marker = `data-budget-category="${id}"`;
-  const at = html.indexOf(marker);
-  if (at < 0) return '';
-  const from = html.lastIndexOf('<div', at);
-  const next = html.indexOf('data-budget-category="', at + marker.length);
-  if (next < 0) return html.slice(from);
-  const to = html.lastIndexOf('<div', next);
-  return html.slice(from, to > from ? to : next);
-}
-
-function txIds(html) {
-  return [...html.matchAll(/data-tx-id="([^"]+)"/g)].map(m => m[1]);
-}
-
-function txDates(html) {
-  return [...html.matchAll(/datetime="([^"]+)"/g)].map(m => m[1]);
 }
 
 // Frozen copy of public/app.js boot wording on main cc62a7d, before this
@@ -200,16 +146,9 @@ console.log('\n=== 2. same fixture lists September overlay txs as Budget Spent =
 {
   ok(F.classifyCurrentPeriodTransaction(septemberTx, plan).categoryId === 'groceries',
     'Forecast classifies the September grocery tx as groceries');
-  const html = composer.calendarBudgetHtml(withheldPeriod(), mixedOverlay(), plan);
-  const groceries = block(html, 'groceries');
-  ok(/<details class="household-budget-spent-detail" data-budget-spent="groceries">/.test(groceries)
-      && txIds(groceries).join() === 'tx-groc-sep'
-      && txDates(groceries).join() === '2026-09-12'
-      && groceries.includes(composer.money2(GROCERY)),
-    'Budget Spent expands the September overlay grocery tx');
   const classified = F.classifyCurrentPeriodTransaction(septemberTx, plan);
   ok(classified.categoryId === 'groceries' && roundCent(septemberTx.amount) === GROCERY,
-    'independent Forecast membership + amount still equal the disclosed Spent row');
+    'independent Forecast membership and amount agree with the grocery fixture');
 }
 
 console.log('\n=== 3. repair distinguishes historical series from live overlay spending ===');
@@ -231,13 +170,6 @@ console.log('\n=== 3. repair distinguishes historical series from live overlay s
 
 console.log('\n=== 4. Spent amounts, membership, and dates stay unchanged ===');
 {
-  const html = composer.calendarBudgetHtml(withheldPeriod(), mixedOverlay(), plan);
-  const groceries = block(html, 'groceries');
-  ok(txIds(groceries).join() === 'tx-groc-sep'
-      && txDates(groceries).join() === '2026-09-12'
-      && groceries.includes(composer.money2(GROCERY))
-      && groceries.includes(composer.money2(GROCERY_PLANNED)),
-    'Spent disclosure still lists the same September tx, amount, and planned');
   const chipSrc = grab(appSrc, /^function formatSiteAsOfChip\([\s\S]*?\n\}$/m, 'formatSiteAsOfChip');
   const evidenceSrc = grab(appSrc, /^function liveSpendingEvidenceDate\([\s\S]*?\n\}$/m, 'liveSpendingEvidenceDate');
   ok(!/classifyCurrentPeriodTransaction|householdBudgetMetric/.test(chipSrc + evidenceSrc)

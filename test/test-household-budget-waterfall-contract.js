@@ -44,52 +44,6 @@ function grab(src, re, label) {
   return match[0];
 }
 
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const bootSrc = read('public/stack-boot.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(appSrc, /^const fmtDateLong = .*$/m, 'fmtDateLong'),
-    grab(planSrc, /^function paydayGlanceCashNote\([\s\S]*?\n\}$/m, 'paydayGlanceCashNote'),
-    grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate'),
-    grab(planSrc, /^function glanceUpdatedNote\([\s\S]*?\n\}$/m, 'glanceUpdatedNote'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function cashGlanceHtml\([\s\S]*?\n\}$/m, 'cashGlanceHtml'),
-    grab(planSrc, /^function runningLeftoverHtml\([\s\S]*?\n\}$/m, 'runningLeftoverHtml'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarCurrentUnavailableHtml\([\s\S]*?\n\}$/m, 'calendarCurrentUnavailableHtml'),
-    grab(planSrc, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml'),
-    grab(planSrc, /^function householdBudgetCycleText\([\s\S]*?\n\}$/m, 'householdBudgetCycleText'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-    grab(planSrc, /^function householdBudgetCategoryHtml\([\s\S]*?\n\}$/m, 'householdBudgetCategoryHtml'),
-    grab(planSrc, /^function calendarBudgetHtml\([\s\S]*?\n\}$/m, 'calendarBudgetHtml'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-    grab(planSrc, /^function calendarFromTodayEvidenceHtml\([\s\S]*?\n\}$/m, 'calendarFromTodayEvidenceHtml'),
-    grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m, 'calendarWaterfallHtml'),
-  ].join('\n');
-  const page = vm.runInNewContext(
-    `${source}\n({ calendarWaterfallHtml, calendarBudgetHtml, money2 });`,
-    { Forecast: F }
-  );
-  // The saved-close drawing prints one period's waterfall; this picks the selected period(s) the way the page did.
-  page.calendarWaterfallsHtml = (view, show) => {
-    const periods = (view && view.calendarPeriods) || [];
-    if (!periods.length) return '';
-    const activeId = (view && view.activeCalendarPeriodId) || (periods[0] && periods[0].id);
-    const pick = show || activeId;
-    const visible = pick === 'both' ? periods : periods.filter(p => p.id === pick);
-    const shown = visible.length ? visible : periods.filter(p => p.id === activeId);
-    return shown.map(period => page.calendarWaterfallHtml(period)).join('');
-  };
-  return page;
-}
-
 const PAYDAY = '2026-08-28';
 const MID = '2026-09-04';
 const FROZEN_OPENING = 5000;
@@ -235,7 +189,6 @@ function independentDogFoodPlanned(anchor, start) {
   return first === start ? 100 : 0;
 }
 
-const composer = loadComposer();
 
 function assertAfterBills(active, label) {
   ok(active && active.openingKnown === true && active.openingSource === 'snapshot'
@@ -580,11 +533,6 @@ console.log('=== 11. bills do not enter Household Budget actuals ===');
     'bill dollars do not inflate the Household Budget hold');
 }
 
-function displayedHouseholdBudgetTotal(html) {
-  const match = /data-household-budget-total-amount>([^<]+)</.exec(html || '');
-  return match ? match[1] : null;
-}
-
 console.log('=== 12. Plan renders Forecast leftovers; it does not recalculate them ===');
 {
   const spent = 1000;
@@ -599,19 +547,6 @@ console.log('=== 12. Plan renders Forecast leftovers; it does not recalculate th
   ok(near(active.budgetHold, expectedHold)
       && near(active.afterHouseholdBudget, expectedAfter),
     'operating pay period uses the owner contract through Forecast');
-  const html = composer.calendarWaterfallsHtml(advice.defaultView, 'this-pay-period');
-  ok(html && html.includes(composer.money2(active.afterHouseholdBudget))
-      && html.includes(composer.money2(active.afterBills)),
-    'page prints Forecast afterBills and afterHouseholdBudget');
-  const planSrc = read('public/stack-saved-close.js');
-  const waterfallFn = /function calendarWaterfallHtml\([\s\S]*?\n\}/.exec(planSrc);
-  const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(waterfallFn && /period\.afterHouseholdBudget/.test(waterfallFn[0])
-      && !/Math\.max\s*\(\s*row\.planned/.test(waterfallFn[0])
-      && !/budgetHold\s*=/.test(waterfallFn[0]),
-    'calendarWaterfallHtml prints Forecast afterHouseholdBudget and does not recompute hold');
-  ok(budgetFn && !/Math\.max\s*\(\s*.*planned/.test(budgetFn[0]),
-    'calendarBudgetHtml does not compute max(planned, spent)');
 }
 
 console.log('=== 13. Protective spending reserve is Forecast budgetHold, not a page sum ===');
@@ -649,70 +584,12 @@ console.log('=== 13. Protective spending reserve is Forecast budgetHold, not a p
       && near(active.afterHouseholdBudget, expectedAfter)
       && near(roundCent(active.afterBills - active.budgetHold), active.afterHouseholdBudget),
     'Forecast leftover identity: afterBills − budgetHold = afterHouseholdBudget');
-  const html = composer.calendarBudgetHtml(active);
-  const printed = displayedHouseholdBudgetTotal(html);
-  ok(/Protective spending reserve/.test(html)
-      && printed === composer.money2(active.budgetHold)
-      && printed === composer.money2(expectedHold),
-    'protective spending reserve prints Forecast budgetHold $1,675.00',
-    printed);
-  ok(/data-budget-category="groceries"/.test(html)
-      && /data-budget-category="fuel"/.test(html)
-      && /data-budget-category="restaurants"/.test(html)
-      && /data-other-spending/.test(html)
-      && /<dt>Planned<\/dt>/.test(html)
-      && /<dt>Spent<\/dt>/.test(html)
-      && /<dt>Remaining<\/dt>/.test(html),
-    'category rows and drilldowns remain on the section');
-  const waterfall = composer.calendarWaterfallsHtml(advice.defaultView, 'this-pay-period');
-  ok(displayedHouseholdBudgetTotal(waterfall) === composer.money2(expectedHold)
-      && waterfall.includes(composer.money2(active.afterBills))
-      && waterfall.includes(composer.money2(active.afterHouseholdBudget)),
-    'waterfall prints afterBills, Household Budget Total, and afterHouseholdBudget from Forecast');
-  const planSrc = read('public/stack-saved-close.js');
-  const budgetFn = /function calendarBudgetHtml\([\s\S]*?\n\}/.exec(planSrc);
-  ok(budgetFn && /period\.budgetHold/.test(budgetFn[0])
-      && /Protective spending reserve/.test(budgetFn[0])
-      && /data-household-budget-total/.test(budgetFn[0])
-      && !/\.reduce\s*\(/.test(budgetFn[0])
-      && !/row\.hold/.test(budgetFn[0])
-      && !/row\.planned/.test(budgetFn[0])
-      && !/row\.spent\s*[+\-]/.test(budgetFn[0])
-      && /row\.spent\s*!=\s*null/.test(budgetFn[0]),
-    'calendarBudgetHtml consumes period.budgetHold and does not sum category rows');
   const snapSrc = read('scripts/figures-snapshot.js');
   ok(/operating\.this\.householdBudgetTotal/.test(snapSrc)
       && /thisPeriod\.budgetHold/.test(snapSrc)
       && /operating\.next\.householdBudgetTotal/.test(snapSrc)
       && /nextPeriod\.budgetHold/.test(snapSrc),
     'figures snapshot keys Household Budget Total from Forecast budgetHold');
-}
-
-console.log('=== 14. unavailable and empty sections do not invent a total ===');
-{
-  const unavailable = composer.calendarBudgetHtml({
-    operatingPlanUnavailable: true,
-    budgetHold: 1825,
-    householdBudget: [{ id: 'groceries', label: 'Groceries', planned: 900 }],
-  });
-  ok(/data-operating-plan="unavailable"/.test(unavailable)
-      && !/Household Budget Total/.test(unavailable)
-      && !/data-household-budget-total/.test(unavailable),
-    'unavailable Household Budget section does not print a deduction total');
-  const emptyHold = composer.calendarBudgetHtml({
-    householdBudget: [],
-    budgetHold: 0,
-  });
-  ok(/No household budget lines on this plan/.test(emptyHold)
-      && displayedHouseholdBudgetTotal(emptyHold) === composer.money2(0),
-    'empty rows still print Forecast budgetHold $0.00');
-  const emptyNull = composer.calendarBudgetHtml({
-    householdBudget: [],
-    budgetHold: null,
-  });
-  ok(/No household budget lines on this plan/.test(emptyNull)
-      && !/Household Budget Total/.test(emptyNull),
-    'null budgetHold does not print Household Budget Total');
 }
 
 if (failures) {

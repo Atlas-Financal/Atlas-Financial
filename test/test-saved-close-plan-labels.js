@@ -26,10 +26,7 @@
 //   L7 control: an uncaptured completed period keeps its wording
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { loadStackPage } = require('./lib/budget-page-harness');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { loadStackPage, loadHeldStackPage, stripMarkup } = require('./lib/budget-page-harness');
 const F = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
@@ -57,19 +54,6 @@ const viewOf = advice => advice.payPeriodViews.find(row => row.start === START &
 const savedAdvice = advise([record]), past = viewOf(savedAdvice);
 const plainAdvice = advise(null), plain = viewOf(plainAdvice);
 
-// The saved-close rule has one reader, budgetSavedClose, and is spelled inline
-// in the two renderers that suites load without the rest of stack-saved-close.js. All
-// three must be the same rule, and those two must not need the reader.
-const planSource = fs.readFileSync(path.join(__dirname, '../public/stack-saved-close.js'), 'utf8');
-const body = name => (planSource.match(new RegExp('^function ' + name + '\\([\\s\\S]*?\\n\\}$', 'm')) || [''])[0];
-const RULE = "capturedClose?.source === 'period-history'";
-for (const name of ['budgetSavedClose', 'calendarBudgetHtml', 'calendarWaterfallHtml']) {
-  ok(body(name).includes(RULE), 'the saved-close rule is spelled in ' + name);
-}
-for (const name of ['calendarBudgetHtml', 'calendarWaterfallHtml', 'householdBudgetCategoryHtml']) {
-  ok(!/budgetSavedClose\(/.test(body(name)), name + ' loads on its own: it does not call budgetSavedClose');
-}
-
 // L1 what the close holds.
 const savedRow = id => saved.householdBudget.find(row => row.id === id);
 ok(past.capturedClose && past.capturedClose.source === 'period-history' && past.lookback === true, 'L1 the period is a saved close');
@@ -87,65 +71,6 @@ ok(saved.householdBudget.every(row => row.trust === 'calculated' && !['plannedTr
 ok(past.householdBudget.every(row => !['plannedTrust', 'confidence', 'trust'].some(key => Object.hasOwn(row, key))),
   'L1 the reprinted saved period carries no trust word on a household category row');
 ok(!plain.capturedClose, 'L1 control: without the archive the period is an uncaptured completed period');
-
-// The page, as the browser builds it.
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'stack-saved-close', 'stack-boot']) vm.runInContext(script(name), context);
-context.plan = today;
-const compact = period => { context.p = period; return vm.runInContext('calendarWaterfallHtml(p,null,null,plan,true)', context); };
-const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-// One block of the page: a waterfall step, a category in the Household sheet.
-const step = (html, number) => html.split('data-operating-question="' + number + '"')[1].split('data-operating-question="')[0];
-const category = (html, id) => html.split('data-budget-category="' + id + '"')[1].split('data-budget-category="')[0].split('</dl>')[0];
-
-const WHOLE_PLAN_UNAVAILABLE = /Historical original plan unavailable|Original plan: Unavailable|Actual and plan unknown/;
-// The Savings step is outside this outcome: a close saves no savings amounts,
-// so none is printed beside its own "unavailable" wording.
-const EVERY_AMOUNT_UNAVAILABLE = /Exact-period amounts and their evidence are unavailable/;
-const pages = { compact: compact(past) };
-
-for (const [name, html] of Object.entries(pages)) {
-  // L5 the whole page.
-  ok(!WHOLE_PLAN_UNAVAILABLE.test(text(html)), 'L5 ' + name + ': the page never calls the plan unavailable or unknown');
-  for (const number of ['02', '04', '06']) {
-    ok(!EVERY_AMOUNT_UNAVAILABLE.test(step(html, number)), 'L5 ' + name + ' step ' + number + ': never says every amount is unavailable');
-  }
-}
-
-// L5 compact page: each step names the missing comparison beside its saved
-// amounts, and never says a total is missing: the close saved its totals.
-const income = step(pages.compact, '02'), bills = step(pages.compact, '04'), household = step(pages.compact, '06');
-// The invented deposit is planned and never observed, so the close saved its income as estimated (the
-// completed-period income trust rule): the drawer total carries that saved tag, and the amount is unchanged.
-ok(/\+\$200\.00/.test(income) && /Payday balance \$200\.00/.test(text(income)), 'L5 the saved income line and total (200.00, tagged as saved) are on the page');
-ok(/Total bills this period \$30\.00/.test(text(bills)) && /Paid bills this period \$0\.00/.test(text(bills)),
-  'L5 the saved bill totals (30.00 this period, 0.00 paid) are on the page');
-ok(/Completed-period spending deduction \$12\.34/.test(text(household)), 'L5 the saved spending deduction (12.34) is on the page');
-for (const [name, block] of [['Income', income], ['Bills', bills]]) {
-  ok(/data-budget-progress-evidence="(income|bills)" data-budget-saved-close-comparison="not-saved"/.test(block)
-    && /<h3>Actual against plan<\/h3><p>Comparison: Not saved with this close\.<\/p>/.test(block),
-    'L5 ' + name + ': the evidence says the actual-against-plan comparison was not saved');
-}
-for (const [name, block] of [['Income', income], ['Bills', bills], ['Household budget', household]]) {
-  ok(/Comparison not saved/.test(text(block)) && /The comparison of actual against plan was not saved with this close/.test(text(block)),
-    'L5 ' + name + ': the step value reads "Comparison not saved"');
-  ok(/It did not save the comparison of actual against plan\./.test(block), 'L5 ' + name + ': the note names the comparison as the missing piece');
-  ok(!/data-budget-(actual|planned)-amount=/.test(block), 'L5 ' + name + ': no comparison amount is stamped for the face');
-}
-ok(/<h3>Household Budget Total<\/h3>/.test(household) && /data-household-budget-progress-total>[\s\S]{0,200}Comparison not saved/.test(household),
-  'L5 the Household Budget Total reads "Comparison not saved"');
-// L5 no surface says a total is missing, or is unknown, while it prints saved totals.
-const TOTAL_MISSING = /Total not saved|no period totals|Plan total: Not saved|Actual total: Not saved|Actual and plan unknown/;
-for (const [name, html] of Object.entries(pages)) {
-  ok(!TOTAL_MISSING.test(text(html)), 'L5 ' + name + ': never says a total was not saved, or is unknown');
-}
 
 // L2–L4. Boot the Stack with a real projected archive record and select the
 // saved period. The current document deliberately has a different plan.
@@ -202,29 +127,30 @@ test('Stack sheets retain each saved category amount, its own trust and missing 
   }
 });
 
-// L6 no dollar amount changes: every amount on the saved-close page is a
-// number the close saved (walked from the stored record, not from the page).
-const savedNumbers = new Set();
-(function walk(value) {
-  if (typeof value === 'number') savedNumbers.add(Math.abs(value).toFixed(2));
-  else if (value && typeof value === 'object') Object.values(value).forEach(walk);
-})(saved);
-for (const [name, html] of Object.entries(pages)) {
-  ok(!/\$80(\.00)?\b/.test(text(html)), "L6 " + name + ": today's groceries target (80) appears nowhere on the saved close");
-  const printed = (text(html).match(/\$[\d,]+\.\d\d/g) || []).map(token => token.replace(/[$,]/g, ''));
-  ok(printed.length > 0 && printed.every(amount => savedNumbers.has(amount)),
-    'L6 ' + name + ': every printed amount is one the close saved (' + printed.filter(amount => !savedNumbers.has(amount)).join(', ') + ')');
-}
-
-// L7 control: an uncaptured completed period is today's rebuild, so its
-// category targets are not that period's plan and the wording stands.
-const plainCompact = compact(plain), plainHousehold = step(plainCompact, '06');
-ok(/Historical original plan unavailable\./.test(category(plainHousehold, 'groceries'))
-  && !/<dt>Planned<\/dt>/.test(category(plainHousehold, 'groceries')), 'L7 uncaptured: groceries keeps "Historical original plan unavailable" and prints no Planned');
-ok(/Actual and plan unknown/.test(text(plainHousehold)) && !/data-budget-saved-close/.test(plainCompact)
-  && !/Comparison not saved|not saved with this close|was not saved\./.test(text(plainCompact)),
-  'L7 uncaptured: the household total keeps "Actual and plan unknown", and no saved-close wording appears');
-ok(!/\$80\.00/.test(category(plainHousehold, 'groceries')), "L7 uncaptured: today's groceries target (80) is not printed as that period's plan");
-ok(/Original plan: \$200\.00\./.test(text(step(plainCompact, '02'))), 'L7 uncaptured: Income keeps its published original plan (200.00)');
+test('the held page prints its saved figures beside the archived category plans', async () => {
+  const close = structuredClone(record);
+  close.content.closingState = 'complete-at-capture';
+  const page = await loadHeldStackPage(todayData, [close]);
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectedKey(), START);
+  const html = page.blockHtml('waterfall');
+  const text = stripMarkup(html);
+  assert.match(text, /Income \$200\.00/);
+  assert.match(text, /Total bills this period \$30\.00/);
+  assert.match(text, /Paid bills this period \$0\.00/);
+  assert.match(text, /Household budget \$12\.34/);
+  assert.match(text, /Groceries Planned \$40\.00 Spent \$12\.34/);
+  assert.doesNotMatch(text, /\$80\.00|Historical original plan unavailable|Actual and plan unknown/);
+  assert.doesNotMatch(html, /data-budget-(?:actual|planned)-amount=/);
+  const savedNumbers = new Set();
+  function collect(value) {
+    if (typeof value === 'number') savedNumbers.add(Math.abs(value).toFixed(2));
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+  }
+  collect(saved);
+  for (const token of text.match(/\$[\d,]+\.\d\d/g) || []) {
+    assert.ok(savedNumbers.has(token.replace(/[$,]/g, '')), 'the printed amount comes from the close');
+  }
+});
 
 console.log('Saved-close archive and saved-close drawing assertions: ' + checks);

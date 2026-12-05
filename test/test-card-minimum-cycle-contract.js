@@ -121,18 +121,6 @@ eq(F.expandEvents(p, '2026-10-08', '2026-10-08')[0].dateConfidence, 'confirmed',
     'Plan bill detail prints the published date');
   eq(/Published confidence|estimated/i.test(detail), false,
     'Plan bill detail omits confidence labels');
-  const planSrc = fs.readFileSync(require.resolve('../public/stack-saved-close.js'), 'utf8');
-  const grabPlan = re => { const m = re.exec(planSrc); eq(!!m, true, 'saved-close helper present'); return m[0]; };
-  const labelCtx = { Date, Intl };
-  vm.createContext(labelCtx);
-  vm.runInContext([
-    fs.readFileSync(require.resolve('../public/app.js'), 'utf8').match(/^const fmtDate = .*$/m)[0],
-    grabPlan(/^function glanceLineLabel\([\s\S]*?\n\}$/m),
-    'this.glanceLineLabel = glanceLineLabel;',
-  ].join('\n'), labelCtx);
-  eq(labelCtx.glanceLineLabel(amountOnlyRun.bill, 'still due'),
-    'Invented card minimum · Oct 7 · still due',
-    'Plan date line keeps the date and settlement after amount confirmation');
 }
 const duplicate = structuredClone(p);
 duplicate.obligations[0].statementOccurrences.push({ ...duplicate.obligations[0].statementOccurrences[0] });
@@ -364,26 +352,6 @@ eq([amountNext.date, -amountNext.amount, amountNext.confidence, amountNext.dateC
   ['2026-10-07', 91.23, 'confirmed', 'estimated'],
   'next card event keeps confirmed amount and estimated planning date');
 
-const planSrc = fs.readFileSync(require.resolve('../public/stack-saved-close.js'), 'utf8');
-const grabFn = (src, re) => { const m = re.exec(src); if (!m) throw new Error(String(re)); return m[0]; };
-const presentCtx = {};
-vm.createContext(presentCtx);
-vm.runInContext([
-  grab(/^const fmtDate = .*$/m),
-  grab(/^const fmtDateFull = .*$/m),
-  grab(/^const money2 = .*$/m), grab(/^const escapeHtml = .*$/m),
-  grabFn(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m),
-].join('\n'), presentCtx);
-eq(presentCtx.glanceLineLabel({
-  label: 'Invented card minimum', date: '2026-10-07',
-  confidence: 'confirmed', dateConfidence: 'estimated',
-}, 'still due'), 'Invented card minimum · Oct 7 · still due',
-  'Plan shows the retained planning date');
-eq(presentCtx.glanceLineLabel({
-  label: 'Invented card minimum', date: '2026-10-08',
-  confidence: 'confirmed', dateConfidence: 'confirmed',
-}, 'still due'), 'Invented card minimum · Oct 8 · still due',
-  'Plan does not mark a confirmed statement due date as estimated');
 const movedEstimatedNext = F.expandEvents(explicitEstimatedMove, '2026-10-05', '2026-10-31')
   .find(e => e.id === 'triangle');
 eq([movedEstimatedNext.date, movedEstimatedNext.confidence, movedEstimatedNext.dateConfidence],

@@ -19,12 +19,9 @@
  * Invented rows only; no household data.
  *   node test/test-linked-bill-misfit-check-parity.js
  */
-const { ENGINE_SCRIPTS } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const { readProviderObserveSource } = require('./lib/engine-source');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 let checks = 0;
@@ -61,68 +58,6 @@ const forecastNames = [...F.LINKED_BILL_MISFIT_CHECKS].sort();
 assert.deepEqual(forecastNames, observerNames,
   `Forecast's checks equal the observer's emitted checks (Forecast ${JSON.stringify(forecastNames)}, observer ${JSON.stringify(observerNames)})`);
 checks++;
-
-// 3. The page: no copy of its own, and it prints a note for exactly Forecast's
-// names. It is loaded in the page's own script order in a sandbox and its
-// row renderer (householdBudgetMetric) is driven with invented rows.
-const planSrc = fs.readFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), 'utf8');
-// The note's own code may compare against 'links disagree' and 'category'
-// (they change the wording); no other check name may appear there as a
-// literal, which is what a private copy of the list would need.
-const noteAt = planSrc.indexOf('const misfit = tx.linkedBillMisfit;');
-check(noteAt > 0, 'the saved-close drawing renders the linked-bill note');
-const noteCode = planSrc.slice(noteAt, planSrc.indexOf('const linkedMisfit = ', noteAt));
-for (const name of observerNames.filter(n => n !== 'links disagree' && n !== 'category')) {
-  check(!noteCode.includes(`'${name}'`), `stack-saved-close.js keeps no literal '${name}' in the linked-bill note code`);
-}
-check(/Forecast\.LINKED_BILL_MISFIT_CHECKS\.includes\(misfit\.check\)/.test(planSrc), 'stack-saved-close.js reads Forecast.LINKED_BILL_MISFIT_CHECKS');
-
-const mk = id => {
-  const el = { id, textContent: '', style: {}, attributes: {}, children: [], addEventListener() {}, setAttribute() {},
-    removeAttribute() {}, appendChild(c) { return c; }, append() {}, remove() {}, insertAdjacentHTML() {}, querySelectorAll: () => [] };
-  let h = ''; Object.defineProperty(el, 'innerHTML', { get: () => h, set(v) { h = String(v); } });
-  return el;
-};
-const sb = {
-  document: { getElementById: mk, createElement: () => mk('c'), createElementNS: () => mk('s'), querySelector: () => null,
-    querySelectorAll: () => [], documentElement: mk('html'), body: { scrollHeight: 0 } },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, addEventListener() {}, matchMedia: () => ({ addEventListener() {} }),
-  getComputedStyle: () => ({ getPropertyValue: () => '' }), requestAnimationFrame() {}, innerWidth: 1200, innerHeight: 800, scrollY: 0,
-  console: { log() {}, warn() {}, error() {}, info() {} }, fetch: () => new Promise(() => {}),
-};
-// No-op timers: only the row renderer is exercised, nothing is scheduled.
-sb.window = sb; sb.globalThis = sb; Object.assign(sb, { AbortController, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {} });
-vm.createContext(sb);
-for (const f of ['app.js', 'display-name.js', ...ENGINE_SCRIPTS, 'bill-detail.js', 'stack-boot.js', 'stack-saved-close.js']) {
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', f), 'utf8'), sb, { filename: 'public/' + f });
-}
-const metric = vm.runInContext('householdBudgetMetric', sb);
-const row = misfit => ({ id: 'tx-1', date: '2026-10-12', amount: 63.21, displayedPayee: 'Invented power co',
-  budgetRow: 'other-spending', linkedBillMisfit: misfit });
-const noteOf = misfit => {
-  const html = metric('Spent', 63.21, { recon: [row(misfit)] });
-  const m = /<span class="household-budget-tx-note" data-tx-linked-misfit="[^"]*">([^<]*)<\/span>/.exec(html);
-  return m ? m[1] : null;
-};
-// Expected wording per check, written out here (not read from the page).
-const expected = {
-  account: "Linked to Invented water but doesn't fit (account)",
-  currency: "Linked to Invented water but doesn't fit (currency)",
-  direction: "Linked to Invented water but doesn't fit (direction)",
-  date: "Linked to Invented water but doesn't fit (date)",
-  amount: "Linked to Invented water but doesn't fit (amount)",
-  'links disagree': "Linked to Invented water and Invented power but doesn't fit (links disagree)",
-  category: "Linked to Invented water but doesn't fit (category &ldquo;Invented utilities&rdquo;)",
-};
-for (const name of observerNames) {
-  const misfit = { id: 'water', label: 'Invented water', check: name,
-    ...(name === 'links disagree' ? { otherId: 'power', otherLabel: 'Invented power' } : {}),
-    ...(name === 'category' ? { categoryName: 'Invented utilities' } : {}) };
-  const note = noteOf(misfit);
-  check(note === expected[name], `the page prints the linked-bill note for '${name}' (${JSON.stringify(note)})`);
-}
-check(noteOf({ id: 'water', label: 'Invented water', check: 'not-a-check' }) === null,
-  'the page prints no note for a name outside Forecast\'s list');
 
 console.log(`linked-bill misfit check parity: ${checks} checks passed (${observerNames.length} names: ${observerNames.join(', ')})`);
 process.exit(0);

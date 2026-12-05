@@ -1,0 +1,171 @@
+'use strict';
+
+// D3c (owner, Dale, 2026-12-03; LEAD 15 record 7393686012 and the owner's worked example 7389636665).
+// The income tile's Credit dropdown shows each card's planned repayment (its minimum due this period) and
+// what has been paid toward it. The paid figure is capped at the planned repayment and counts only #2138's
+// evidence: a posted paying-side payment paired to that card. A pending payment does not count, and a
+// payment that lands on the card with no paying-side debit paired to it does not count. The tile line is
+// the sum: the capped paid total over the sum of the planned repayments. The Surplus and the Credit stack
+// are not this change's surface; where a case pins a Surplus figure it is #2138's arithmetic, unchanged.
+//
+// Invented aggregate card-coverage world (income 1,000.00, groceries hold 150.00, opening 500.00).
+// Every expected value below is hand-computed from those inputs, not read back from Forecast.
+const assert = require('node:assert/strict');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const Live = require('../../scripts/live-plan');
+
+function loadWorld() {
+  const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
+  const aggregate = require.resolve('../fixtures/card-coverage-aggregate-world');
+  const modules = [registry, require.resolve('../fixtures/card-backfill-data'), aggregate];
+  const previous = modules.map(id => [id, require.cache[id]]);
+  require.cache[registry] = { id: registry, loaded: true, exports: { rules: [], billPaymentPayees: [] } };
+  try {
+    return require(aggregate).world;
+  } finally {
+    for (const [id, entry] of previous) {
+      if (entry) require.cache[id] = entry;
+      else delete require.cache[id];
+    }
+  }
+}
+
+const purchase = ['card', 100, null, 'purchase'];
+// A pending payment is the noted Bills debit only (a pending card-side credit is a different case).
+const pendingPayment = amount => ['bills', amount, null, 'cash', {
+  notes: 'card payment: Travel Visa', is_pending: true, status: 'pending',
+}];
+// A posted payment is the Bills debit and the card receipt, paired to the card.
+function postedPayment(amount) {
+  return [
+    ['bills', amount, null, 'cash', {
+      payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer',
+      notes: 'card payment: Travel Visa',
+    }],
+    ['card', -amount, null, 'credit', {
+      payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer',
+    }],
+  ];
+}
+// A payment that lands on the card with no paying-side debit paired to it.
+const unpairedReceipt = amount => ['card', -amount, null, 'credit', {
+  payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer',
+}];
+
+const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null } = {}) {
+  const input = world(rows, { twoCards, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
+    candidate.data.plan.obligations[0].amount = minimum;
+    if (secondMinimum != null) {
+      candidate.data.plan.obligations.push({ id: 'mbna-minimum', label: 'Invented minimum', debtId: 'mbna',
+        effect: 'payment', frequency: 'once', date: candidate.asOf, amount: secondMinimum,
+        payingAccount: 'chequing-a', confidence: 'confirmed' });
+    }
+    for (const account of candidate.payload.accounts) {
+      account.last_fetch = candidate.asOf + 'T17:00:00Z';
+      account.plaid_last_successful_update = candidate.asOf + 'T17:00:00Z';
+    }
+  } });
+  const { data } = Live.fromObservation(input);
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  const ctx = page.context();
+  const view = ctx.recommendation.payPeriodViews.find(row => row.role === 'active');
+  const html = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
+  const rowOf = id => {
+    const match = html.match(new RegExp(`data-debt-id="${id}"[\\s\\S]*?</li>`));
+    return match ? text(match[0]) : null;
+  };
+  const tile = text(html.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/)[0]);
+  const line = id => view.stackSummary.credit.lines.find(row => row.id === id);
+  return { view, line, rowOf, tile };
+}
+
+async function proveCreditDropdownPlannedRepayment() {
+  const world = loadWorld();
+
+  // Case 1, the owner's worked example: minimum 20. A 100 grocery charge posts on the card.
+  // Before any payment: the row is the planned 20, unpaid (never 120: the charge is Budget spending).
+  // Surplus 1,000 − 150 hold − 20 minimum still counted (#2138) = 830.
+  const before = await read(world, [purchase]);
+  assert.equal(before.line('travelvisa').minimum.amount, 20);
+  assert.equal(before.line('travelvisa').minimumPaid.amount, 0, 'case 1: nothing paid toward the minimum yet');
+  assert.equal(before.line('travelvisa').minimumCovered.value, false);
+  assert.equal(before.view.stackSummary.credit.totals.minimumsDue.amount, 20);
+  assert.equal(before.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 0);
+  assert.match(before.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 1: the row is $0 / $20 before the payment');
+  assert.match(before.tile, /^− Credit \$0 \/ \$20$/, 'case 1: the tile line is $0 / $20');
+  assert.equal(before.view.stackSummary.surplus.amount, 830, 'case 1: Surplus 1,000 − 150 − 20 = 830 before the payment');
+
+  // Then a 100 payment to the card posts, paired to it: the paid figure is the capped 20, never 100,
+  // and the Surplus rises by exactly the 20 minimum the payment absorbed (#2138's arithmetic).
+  const after = await read(world, [purchase, ...postedPayment(100)]);
+  assert.equal(after.line('travelvisa').minimumPaid.amount, 20, 'case 1: the paid figure is capped at the planned 20');
+  assert.equal(after.line('travelvisa').minimumCovered.value, true);
+  assert.equal(after.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 20);
+  assert.match(after.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 1: the row is $20 / $20 after the payment');
+  assert.match(after.tile, /^− Credit \$20 \/ \$20$/, 'case 1: the tile line is still $20 in total');
+  assert.equal(after.view.stackSummary.surplus.amount, 850, 'case 1: Surplus 1,000 − 150 = 850 after the payment');
+  assert.equal(after.view.stackSummary.surplus.amount - before.view.stackSummary.surplus.amount, 20,
+    'case 1: the Surplus rises by the 20 minimum, no more');
+
+  // Case 2: two cards. Card A minimum 20 with the same 100 purchase counted in the Budget and a posted
+  // paired payment of 20; Card B minimum 35, no payment. Tile = 20 + 35 = 55, paid side 20.
+  // Surplus: A's spilled minimum is released by its posted payment, B's 35 still counts:
+  // 1,000 − 150 − 35 = 815 (before the payment it would be 795: only A's coverage moves it).
+  const two = await read(world, [purchase, ...postedPayment(20)], { twoCards: true, secondMinimum: 35 });
+  assert.equal(two.line('travelvisa').minimumPaid.amount, 20);
+  assert.equal(two.line('travelvisa').minimumCovered.value, true);
+  assert.equal(two.line('mbna').minimum.amount, 35);
+  assert.equal(two.line('mbna').minimumPaid.amount, 0);
+  assert.equal(two.line('mbna').minimumCovered.value, false);
+  assert.equal(two.view.stackSummary.credit.totals.minimumsDue.amount, 55, 'case 2: the planned sum is 20 + 35 = 55');
+  assert.equal(two.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 20);
+  assert.match(two.rowOf('travelvisa'), /Invented travelvisa \$20 \/ \$20$/, 'case 2: card A reads $20 / $20');
+  assert.match(two.rowOf('mbna'), /Invented mbna \$0 \/ \$35$/, 'case 2: card B reads $0 / $35');
+  assert.match(two.tile, /^− Credit \$20 \/ \$55$/, 'case 2: the tile line is $20 / $55');
+  assert.equal(two.view.stackSummary.surplus.amount, 815, 'case 2: Surplus 1,000 − 150 − 35 = 815; only A\'s coverage released cash');
+
+  // Case 3: a pending payment of the full 20 does not flip the line (paid back still shows it, marked
+  // pending, as before; the planned-repayment figure counts posted evidence only).
+  const pending = await read(world, [pendingPayment(20)]);
+  assert.equal(pending.line('travelvisa').paidBack.amount, 20, 'case 3: control — paid back includes the pending debit');
+  assert.ok(pending.line('travelvisa').paidBack.reasons.includes('includes-pending'));
+  assert.equal(pending.line('travelvisa').minimumPaid.amount, 0, 'case 3: a pending payment pays nothing toward the minimum');
+  assert.equal(pending.line('travelvisa').minimumCovered.value, false);
+  assert.match(pending.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 3: the row stays $0 / $20');
+  assert.match(pending.tile, /^− Credit \$0 \/ \$20$/, 'case 3: the tile line stays $0 / $20');
+  assert.equal(pending.view.stackSummary.surplus.amount, 830, 'case 3: no Surplus rise from a pending payment');
+
+  // Case 4: a 50 payment lands on the card with no paying-side debit paired to it: it cancels nothing.
+  const unpaired = await read(world, [unpairedReceipt(50)]);
+  assert.equal(unpaired.line('travelvisa').minimumPaid.amount, 0, 'case 4: an unpaired receipt pays nothing toward the minimum');
+  assert.equal(unpaired.line('travelvisa').minimumCovered.value, false);
+  assert.match(unpaired.rowOf('travelvisa'), /Invented travelvisa \$0 \/ \$20$/, 'case 4: the row stays $0 / $20');
+  assert.match(unpaired.tile, /^− Credit \$0 \/ \$20$/, 'case 4: the tile line stays $0 / $20');
+
+  // Case 5: a partial posted paired payment of 12 against the 20 minimum: paid-so-far 12 of 20,
+  // the remaining 8 still stands as owed (minimumCovered false, the minimum still counts in full).
+  const partial = await read(world, [...postedPayment(12)]);
+  assert.equal(partial.line('travelvisa').minimumPaid.amount, 12, 'case 5: the paid-so-far figure is the posted 12, under the cap');
+  assert.equal(partial.line('travelvisa').minimumCovered.value, false);
+  assert.match(partial.rowOf('travelvisa'), /Invented travelvisa \$12 \/ \$20$/, 'case 5: the row is $12 / $20');
+  assert.match(partial.tile, /^− Credit \$12 \/ \$20$/, 'case 5: the tile line is $12 / $20');
+
+  // Case 6 (control): a second card with no minimum due this period contributes 0 to the tile line
+  // and gets no paid/unpaid figure of its own.
+  const control = await read(world, [], { twoCards: true });
+  assert.equal(control.view.stackSummary.credit.totals.minimumsDue.amount, 20, 'case 6: the tile sum is card A\'s 20 alone');
+  assert.match(control.tile, /^− Credit \$0 \/ \$20$/, 'case 6: the tile line is $0 / $20');
+  const mbnaRow = control.rowOf('mbna');
+  assert.ok(mbnaRow === null || !/\$\d/.test(mbnaRow), 'case 6: no figure is invented for the card with no minimum due', mbnaRow);
+}
+
+module.exports = { proveCreditDropdownPlannedRepayment };
+
+if (require.main === module) {
+  proveCreditDropdownPlannedRepayment()
+    .then(() => console.log('PASS the Credit dropdown shows planned repayments and their capped paid figures'))
+    .catch(error => { console.error(error); process.exit(1); });
+}

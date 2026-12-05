@@ -546,8 +546,10 @@ async function proveStaleAndLimitCases() {
       why + ': the waterfall publishes the exact $0 remainder');
     const row = unresolved.creditBreakdown.rows.find(row => row.debtId === 'travelvisa');
     eq([row?.amount, row?.trust], [0, line.stillToPayBack.trust], why + ': the dropdown includes the unknown card');
-    yes(/\$0\b/.test(unresolved.dropdown) && !/data-unpublished="true"/.test(unresolved.dropdown),
-      why + ': the real waterfall renders $0 for the exact zero remainder');
+    // Since D3c the dropdown row is the planned repayment: this card has no minimum due (no obligation), so
+    // its row is two dashes; the exact $0 remainder itself stays published on the breakdown row above.
+    yes(/— \/ —/.test(unresolved.dropdown.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')),
+      why + ': the real waterfall gives the card with no minimum due a two-dash dropdown row');
     yes(unresolved.header.includes('data-stack-credit-total') && !unresolved.header.includes('stack-credit-x is-good'),
       why + ': the real Credit head never draws a covered total');
     eq(quiet.header.includes('stack-credit-x is-good'), sibling,

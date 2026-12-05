@@ -117,7 +117,7 @@ test('saved-close bill wording keeps the partial amount, excess amount and carry
   for (const [id, wording, file, original, broken] of [
     ['invented-short', /Partly paid \$47\.00 still to pay/i, 'bill-detail.js', "' still to pay'", "' paid in full'"],
     ['invented-over', /Paid over planned \$7\.00 excess/, 'bill-detail.js', "fact('Paid over planned',", "fact('Paid in full',"],
-    ['invented-carried', /Invented service.*carried at close/i, 'stack-saved-close.js', "? 'carried at close'", "? 'paid at close'"],
+    ['invented-carried', /Invented service.*carried at close/i, 'stack-waterfall.js', "? 'carried at close'", "? 'paid at close'"],
   ]) {
     await archivedProof(id, wording);
     await assert.rejects(() => archivedProof(id, wording, [file, original, broken]), /saved bill wording/);

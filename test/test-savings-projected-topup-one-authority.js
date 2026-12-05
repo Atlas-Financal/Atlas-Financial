@@ -163,40 +163,22 @@ for (const id of CLUB) {
   ok(b.lens !== b.expected, `${id}: lens mutant (cash-walk schedule) is caught`, `${b.lens / 100} ≠ ${b.expected / 100}`);
 }
 
-// 5. One figure: the Forecast payday lens against the saved-close drawing's waterfall.
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, setAttribute() {} });
-const ctx = vm.createContext({ Forecast: SHIPPED, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-ctx.window = ctx; ctx.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const script of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
-  if (script === 'bill-detail') vm.runInContext('App.boot=()=>{};', ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + script + '.js'), 'utf8'), ctx);
-}
-const amountIn = text => { const m = /\$(-?[\d,]+\.\d\d)/.exec(text || ''); return m ? cents(Number(m[1].replace(/,/g, ''))) : null; };
-let pagesChecked = 0;
+// The payday lens and the selected Budget publication share the same
+// proposal. Compare the published item contributions in independent cents.
+let budgetsChecked = 0;
 for (const input of inputs) {
-  const { data, opts, advice } = run(SHIPPED, input);
-  const next = advice.payPeriodViews.find(p => p.timelineRole === 'next');
-  if (!advice.savingsFunding?.periodViews || !next) continue;
-  ctx.src = { plan: data.plan, debts: [], asOf: data.meta.asOf, advice, liveOverlay: opts, weekly: 40, weeklyOverride: 40 };
-  ctx.daily = SHIPPED.savingsFundingPublication(advice.savingsFunding, { asOf: data.meta.asOf, advice, periodId: null });
-  ctx.period = next;
-  const waterfall = vm.runInContext('calendarWaterfallHtml(period,src.liveOverlay,null,src.plan,true,{daily:daily,inventory:src.advice.savingsInventory,asOf:src.asOf})', ctx);
-  const proposed = [...waterfall.matchAll(/This period — proposed<\/span><span>([^<]*)<\/span>/g)].map(m => amountIn(m[1]));
-  const waterfallTotal = proposed.length && proposed.every(v => v != null) ? proposed.reduce((s, v) => s + v, 0) : null;
-  // The payday lens as Forecast publishes it: the figure the previous page's payday panel printed.
-  const paydayLens = advice.savingsFunding.lenses.find(l => l.key === 'payday');
-  const lensPrinted = paydayLens && paydayLens.ready && paydayLens.proposal != null ? cents(paydayLens.proposal) : null;
-  const lensText = lensPrinted == null ? 'Unavailable' : String(lensPrinted);
-  pagesChecked++;
-  // A cost list with no proposed line (no cost this period) totals $0.
-  const total = waterfallTotal ?? (proposed.length === 0 && /data-budget-funding-item|Funding shortfall/.test(waterfall) ? 0 : null);
-  ok(lensPrinted === total || (lensPrinted == null && /Unavailable/.test(lensText) && total == null),
-    `${input.id}: the payday lens (Proposed this payday) = the waterfall's proposed total for ${next.start}`, `${lensPrinted} / ${total}`);
+  const { advice } = run(SHIPPED, input);
+  const next = advice.payPeriodViews.find(period => period.timelineRole === 'next');
+  const lens = advice.savingsFunding?.lenses.find(item => item.key === 'payday');
+  const funding = next?.plannedCostFunding;
+  if (!funding || !lens) continue;
+  const ready = ['ready', 'funding-gap'].includes(funding.status);
+  const total = ready ? funding.items.reduce((sum, row) => sum + cents(row.contribution), 0) : null;
+  const proposal = lens.ready && lens.proposal != null ? cents(lens.proposal) : null;
+  ok(proposal === total, input.id + ': the next period item total matches the payday proposal', proposal + ' / ' + total);
+  budgetsChecked++;
 }
-ok(pagesChecked >= 6, 'page corpus reached the payday lens', `${pagesChecked} pages`);
+ok(budgetsChecked >= 6, 'the corpus reached the payday and Budget publications');
 
 // 6. The payday lens: capped, legitimate zero and withheld funding, and the requirement a Budget shortfall names.
 let linkCapped = 0, linkZero = 0, linkWithheld = 0, gapNamed = 0;

@@ -373,29 +373,6 @@ for(const [spent,opts] of [[137.26,{}],[618.73,{}],[1034.19,{}],[814.63,{}],
 assert.equal(etransferPublications,6,'the added outgoing e-transfer publication was concretely checked once per frozen comparison');
 for(const r of advice.payPeriodViews.filter(r=>['next','future'].includes(r.timelineRole)))
   for(const k of ['income','bills','household','savings'])assert.equal(r.budgetProgress[k].actual.amount,null);
-// The saved-close renderer the Stack page keeps (stack-saved-close.js) consumes new publications, not old total/reserve
-// fields. The previous page's browse sections were removed with it (C1 S7).
-const stub=()=>({innerHTML:'',value:'',dataset:{},style:{},classList:{add(){},remove(){},toggle(){}},
-  addEventListener(){},querySelector(){return null},querySelectorAll(){return[]},appendChild(){},replaceChildren(){}});
-const context=vm.createContext({Forecast:F,console,setTimeout,clearTimeout,addEventListener(){},
-  document:{getElementById:stub,querySelectorAll(){return[]},addEventListener(){},documentElement:{dataset:{},style:{}}},
-  localStorage:{getItem(){return null},setItem(){}},location:{pathname:'/',search:''}});
-context.window=context;context.matchMedia=()=>({matches:false,addEventListener(){}});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8'),context);
-vm.runInContext('App.boot=()=>{};',context);
-for(const script of ['bill-detail','stack-saved-close','stack-boot'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/'+script+'.js'),'utf8'),context);
-context.progressPeriod=current;context.progressCtx={asOf,advice,plan:served.plan};
-const primary=vm.runInContext('calendarWaterfallHtml(progressPeriod,null,null,progressCtx.plan,true)',context);
-assert.match(primary,/data-budget-ratio="income"[\s\S]*?2,600\.00[\s\S]*?4,050\.00/);
-assert.match(primary,/data-budget-ratio="household"[\s\S]*?444\.49[\s\S]*?730\.00/);
-assert.match(primary,/data-budget-ratio="bills"[\s\S]*?1,400\.00[\s\S]*?1,665\.00[\s\S]*?partial evidence/);
-assert.match(primary,/data-budget-goal-fulfillment-evidence="school-trip"/);
-const primaryIncome=primary.split('data-operating-question="02"')[1].split('</summary>')[0];
-assert.ok(primaryIncome.includes('width:'+2600/4050*100+'%'));
-const householdBefore=clone(current.budgetProgress.household);delete householdBefore.delta;
-context.beforeDelta=householdBefore;context.afterDelta=current.budgetProgress.household;
-assert.equal(vm.runInContext("budgetProgressEvidenceHtml(beforeDelta,'household')",context),
-  vm.runInContext("budgetProgressEvidenceHtml(afterDelta,'household')",context),'native household sheet is byte-identical');
 // Actual incumbent Forecast -> the savings requirement published per goal, with a second-method
 // reconciliation from independently invented salary/bills/category/goal rows.
 const contributionData=require('./fixtures/savings-contribution-display-data')();
@@ -409,48 +386,11 @@ const contributionBefore=JSON.stringify(contributionData);
 const contributionAdvice=F.recommend(contributionData.plan,contributionData.meta.asOf,{});
 const contributionPublicationBefore=JSON.stringify(contributionAdvice);
 for(const [date,amount] of [['2026-08-14',875 - (1300 - 240 - 160 - 310)],['2026-08-28',590]]) {
-  context.contributionPeriod=contributionAdvice.payPeriodViews.find(row=>row.start===date);
-  context.contributionCtx={asOf:contributionData.meta.asOf,advice:contributionAdvice,plan:contributionData.plan};
-  assert.equal(context.contributionPeriod.budgetProgress.savings.goals.find(row=>row.id==='garden-course').required.amount,amount);
-  if(context.contributionPeriod.timelineRole==='current') {
-    const retained=vm.runInContext("budgetProgressEvidenceHtml(contributionPeriod.budgetProgress.savings,'savings')",context);
-    assert.match(retained,new RegExp('Required this period:[\\s\\S]*?'+amount.toFixed(2).replace('.','\\.')),'native independently reconciled requirement remains in evidence');
-    assert.match(retained,/Confirmed fulfilled this period: Unavailable/);
-  }
+  const period = contributionAdvice.payPeriodViews.find(row => row.start === date);
+  assert.equal(period.budgetProgress.savings.goals.find(row => row.id === 'garden-course').required.amount, amount);
 }
 assert.equal(JSON.stringify(contributionData),contributionBefore);
 assert.equal(JSON.stringify(contributionAdvice),contributionPublicationBefore,'presentation does not mutate any publication');
-// Explicitly sealed presenter-only future probes. The current engine does
-// NOT publish confirmed goal fulfillment; these are not attribution evidence.
-const sealedField=amount=>({amount,trust:'calculated',completeness:'complete'});
-const sealedGoal={id:'presenter-only',label:'Sealed presentation probe',required:sealedField(71.25),
-  fulfilled:sealedField(31.25),remaining:sealedField(40),status:'still-to-fund',reason:'Invented sealed presenter-only evidence.'};
-for(const [status,fulfilled,remaining] of [['still-to-fund',31.25,40],['funded',71.25,0],['funded',0,0]]) {
-  const goal={...sealedGoal,status,required:sealedField(status==='funded'&&fulfilled===0?0:71.25),fulfilled:sealedField(fulfilled),remaining:sealedField(remaining)};
-  context.goalEvidencePair={goals:[goal]};
-  const detail=vm.runInContext("budgetProgressEvidenceHtml(goalEvidencePair,'savings')",context);
-  assert.doesNotMatch(detail,/Not confirmed\./);
-  assert.match(detail,new RegExp('Remaining this period:[\\s\\S]*?'+remaining.toFixed(2).replace('.','\\.')));
-}
-const mixedGoal={...sealedGoal,status:'not-confirmed',
-  required:{amount:null,trust:'unavailable',completeness:'unavailable',reason:'Invented missing required evidence.'},
-  remaining:{amount:null,trust:'unavailable',completeness:'unavailable',reason:'Invented missing remaining evidence.'}};
-context.goalEvidencePair={goals:[mixedGoal]};
-const mixedDetail=vm.runInContext("budgetProgressEvidenceHtml(goalEvidencePair,'savings')",context);
-assert.match(mixedDetail,/Required this period: Unavailable[\s\S]*Invented missing required evidence/);
-assert.match(mixedDetail,/Confirmed fulfilled this period:[\s\S]*31\.25/);
-assert.match(mixedDetail,/Remaining this period: Unavailable[\s\S]*Invented missing remaining evidence/);
-const signedRemaining={...sealedGoal,remaining:sealedField(-8.75)};
-context.goalEvidencePair={goals:[signedRemaining]};
-assert.match(vm.runInContext("budgetProgressEvidenceHtml(goalEvidencePair,'savings')",context),/Remaining this period:[\s\S]*?[\u2212-]\$8\.75/);
-for(const [key,label] of [['required','Required'],['fulfilled','Confirmed fulfilled'],['remaining','Remaining']]) {
-  const partialGoal={...sealedGoal,[key]:{...sealedGoal[key],completeness:'partial',reason:'Invented partial '+key+' evidence.'}};
-  context.goalEvidencePair={goals:[partialGoal]};
-  const detail=vm.runInContext("budgetProgressEvidenceHtml(goalEvidencePair,'savings')",context);
-  assert.match(detail,new RegExp(label+' this period:[\\s\\S]*?'+partialGoal[key].amount.toFixed(2).replace('.','\\.')+'[\\s\\S]*?- partial evidence[\\s\\S]*?Invented partial '+key+' evidence'));
-}
-// Active Forecast plus the saved-close renderer: old target 450 is revised to an
-// independently invented 613.27 today, with no dated original-plan snapshot.
 const historicalData=fx.fundingHistorical('full','paid'),historicalBefore=JSON.stringify(historicalData);
 const historicalAdvice=F.recommend(historicalData.plan,asOf,{...historicalData.plan.defaults,debts:historicalData.debts,
   currentPeriodActuals:historicalData.liveOverlay.currentPeriodActuals});
@@ -463,23 +403,10 @@ for(const [data,published] of [[historicalData,historicalAdvice],[revisedData,re
   const history=published.payPeriodViews.find(r=>r.start==='2026-07-31');
   assert.equal(history.budgetProgress.household.actual.amount,47.25+19.50);
   assert.equal(history.budgetProgress.household.planned.amount,null);
-  context.historyPeriod=history;context.historyCtx={asOf,advice:published,plan:data.plan};
-  const nativeHistory=vm.runInContext('calendarBudgetHtml(historyPeriod)',context);
-  assert.match(nativeHistory,/data-budget-historical-original-plan="unavailable"/);
-  assert.match(nativeHistory,/Historical original plan unavailable/);
-  assert.doesNotMatch(nativeHistory,/<dt>Planned<|<dt>Remaining<|\$450\.00|\$613\.27|\/week/,
-    'full native evidence and its movable individual nodes do not print current targets as historical plans');
-  assert.match(nativeHistory,/Synthetic historical grocer[\s\S]*?47\.25/);
-  assert.match(nativeHistory,/Synthetic historical fuel[\s\S]*?19\.50/);
-  context.categoryProbe={...history.householdBudget.find(r=>r.id==='groceries'),remaining:566.02,overspend:42,plannedWeekly:306.64,projected:true};
-  const categoryEvidence=vm.runInContext('householdBudgetCategoryHtml(categoryProbe,{historicalOriginalPlanUnavailable:true})',context);
-  assert.doesNotMatch(categoryEvidence,/<dt>Planned<|<dt>Remaining<|613\.27|450\.00|566\.02|306\.64|Projected\./);
-  assert.match(categoryEvidence,/Historical original plan unavailable[\s\S]*Synthetic historical grocer[\s\S]*47\.25/);
-  assert.equal(JSON.stringify(published),sealedPublication,'context-specific native presentation preserves sealed Forecast publications');
+  const groceries = history.householdBudget.find(row => row.id === 'groceries');
+  assert.equal(groceries.spent, 47.25);
+  assert.equal(JSON.stringify(published), sealedPublication);
 }
-const currentNative=vm.runInContext('calendarBudgetHtml(progressPeriod)',context);
-assert.match(currentNative,/<dt>Planned<\/dt>[\s\S]*?450\.00/,'current authored targets retain native evidence');
-assert.doesNotMatch(currentNative,/data-budget-historical-original-plan/);
 assert.equal(JSON.stringify(historicalData),historicalBefore);assert.equal(JSON.stringify(revisedData),revisedBefore);
 const realEarly=fx.served({earlyInternet:true}),realEarlyBefore=JSON.stringify(realEarly);
 const earlyAdvice=F.recommend(realEarly.plan,asOf,{...realEarly.plan.defaults,debts:realEarly.debts,
@@ -490,30 +417,5 @@ assert.equal(earlyPeriod.bills.find(r=>r.id==='internet').date,'2026-08-24','sch
 assert.equal(earlyPeriod.budgetProgress.bills.actual.amount,1400+85);
 assert.equal(earlyPeriod.budgetProgress.bills.planned.amount,1400+120+60+85);
 assert.equal(earlyPeriod.paidBills,1400+85,'shared native paid authority agrees');
-context.earlyPeriod=earlyPeriod;context.earlyCtx={asOf,advice:earlyAdvice,plan:realEarly.plan};
-assert.equal(JSON.stringify(realEarly),realEarlyBefore);
-current.budgetProgress.household.actual.trust=null;
-context.nullTrustPair=current.budgetProgress.household;
-assert.match(vm.runInContext("budgetProgressValueHtml(nullTrustPair,'household')",context),/data-budget-ratio-actual><span class="budget-v3-unknown">Unknown/);
-current.budgetProgress.asOf='2026-08-19';
-assert.equal(vm.runInContext('budgetProgressFor(progressPeriod,progressCtx.asOf)',context),null,'stale publication cannot be reused');
-current.budgetProgress.asOf=asOf;
-assert.equal(vm.runInContext('budgetProgressFor(progressPeriod,null)',context),null,'explicit missing consumer as-of cannot use the fallback');
-assert.equal(vm.runInContext('budgetProgressFor(progressPeriod)',context),current.budgetProgress,'absent consumer argument follows the publisher stamp');
-current.budgetProgress.currency='USD';
-assert.equal(vm.runInContext('budgetProgressFor(progressPeriod,progressCtx.asOf)',context),null,'wrong-currency publication cannot use the CAD formatter');
-current.budgetProgress.currency='CAD';
-for(const [actual,planned,over,state] of [[25,0,true,'zero-plan'],[0,0,false,'zero-plan'],[-12,40,false,'deficit'],[55,40,true,'known']]){
-  context.progressPair={actual:{amount:actual,trust:'calculated',completeness:'complete'},planned:{amount:planned,trust:'calculated',completeness:'complete'}};
-  const bar=vm.runInContext("budgetProgressBarHtml(progressPair,'household')",context);
-  assert.equal(bar.includes('budget-progress-over'),over);assert.ok(bar.includes('data-budget-bar-state="'+state+'"'));
-  if(planned===0||actual<0)assert.doesNotMatch(bar,/width:|NaN|Infinity/);
-}
-for(const trust of [null,'unknown','unavailable','untrusted']){
-  context.progressPair={actual:{amount:25,trust,completeness:'complete'},planned:{amount:0,trust:'calculated',completeness:'complete'}};
-  assert.doesNotMatch(vm.runInContext("budgetProgressBarHtml(progressPair,'household')",context),/budget-progress-over|width:/);
-}
-context.progressPair={actual:{amount:-12,trust:'calculated',completeness:'complete'},planned:{amount:-1,trust:'calculated',completeness:'complete'}};
-assert.match(vm.runInContext("budgetProgressValueHtml(progressPair,'household')",context),/data-budget-ratio-plan><span class="budget-v3-unknown">Unknown/);
-assert.match(vm.runInContext("budgetProgressValueHtml(progressPair,'household')",context),/[\u2212-]\$12\.00/,'signed actual remains known while original plan is invalid');
-console.log('PASS Budget period progress: independent original plans and actuals, coverage/strict nulls, historical/future scope, pending, unknown contributions, immutable financial deductions and active consumers');
+assert.equal(JSON.stringify(realEarly), realEarlyBefore);
+console.log('PASS Budget period progress: independent original plans and actuals, coverage/strict nulls, historical/future scope, pending, unknown contributions, immutable financial deductions');

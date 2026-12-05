@@ -1174,12 +1174,21 @@
       const covered = issuerUnknown || coveragePaid.amount === null || minimum.amount === null
         || (Array.isArray(coveragePaid.reasons) && coveragePaid.reasons.includes('paid-unavailable-counted-as-zero')) ? 'unknown'
         : cents(coveragePaid.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
+      // The paid figure the income tile's Credit dropdown prints against the planned repayment (D3c, owner,
+      // 2026-12-03): the same posted paying-side evidence as the coverage check (coveragePaid), capped at the
+      // minimum, and withheld on exactly the coverage check's unknown terms — a pending payment, an unpaired
+      // receipt and an unobserved payer all leave it unpublished, never a $0 toward the minimum.
+      const minimumPaid = covered === 'unknown'
+        ? { amount: null, trust: 'unavailable', reasons: [...new Set(coveragePaid.reasons.concat(minimum.reasons,
+            issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] }
+        : { amount: Math.min(cents(coveragePaid.amount), cents(minimum.amount)) / 100,
+            trust: weakest(coveragePaid.trust, minimum.trust), reasons: [] };
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
-            issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] } };
+            issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] }, minimumPaid };
       if (!scoped(card.id)) {
         const posted = published(card.id)?.payerPaid;
         if (publication.role === 'current' && cents(posted?.amount) > 0
@@ -1249,6 +1258,8 @@
         : splitTrust;
     }
     totals.minimumsPaid = withUnassignedPayments(totals.minimumsPaid);
+    // The capped paid total (minimumsPaidCapped) is assigned by creditHeadTotals below, over these same
+    // lines, so the direct publication and the shown-lines recompute can never disagree.
     // The ledger cannot assign this credit back to a card. Withhold the head even when its due-card set is empty.
     if (hasUnassignedReversal) {
       totals.minimumsPaid = { amount: null, trust: 'unavailable',
@@ -1289,6 +1300,33 @@
       || (line.paidBack?.amount !== 0 && line.target.reasons?.includes('over-limit-payments-unproven') === true);
   }
 
+  // The capped paid total of the planned repayments (D3c): the sum of each due line's minimumPaid, over the
+  // same membership as minimumsDue (a published $0 minimum is not due). Withheld whole — never a partial
+  // sum — when a line's minimum is withheld for a reason other than no-minimum-due-in-period, or when any
+  // due line's capped figure is withheld. Unassigned payments weaken it as they weaken minimumsPaid, and an
+  // unidentified return withholds it. Computed over the lines given, so the publication layer's head
+  // recompute over the lines actually shown (a retained line standing in for a gap reading) keeps the
+  // waterfall's Credit line the sum of its dropdown's rows.
+  function minimumsPaidCappedTotal(lines, unconfirmedPayments) {
+    const unconfirmed = Array.isArray(unconfirmedPayments) ? unconfirmedPayments : [];
+    const minimumOff = lines.filter(line => !line.minimum || (line.minimum.amount === null
+      && !(line.minimum.reasons || []).includes('no-minimum-due-in-period')));
+    if (minimumOff.length) return { amount: null, trust: 'unavailable', reasons: ['minimums-due-withheld'] };
+    const dueLines = lines.filter(line => cents(line.minimum?.amount) > 0);
+    const unseen = dueLines.filter(line => line.minimumPaid?.amount == null);
+    let total = unseen.length
+      ? { amount: null, trust: 'unavailable', reasons: [...new Set(['minimum-paid-unavailable'].concat(unseen.flatMap(line => (line.minimumPaid?.reasons || []).filter(r => r !== 'minimum-paid-unavailable'))))] }
+      : { amount: dueLines.reduce((sum, line) => sum + cents(line.minimumPaid.amount), 0) / 100,
+        trust: dueLines.length ? weakest(...dueLines.map(line => line.minimumPaid.trust))
+          : lines.length ? weakest(...lines.map(line => line.minimumPaid?.trust)) : 'unavailable',
+        reasons: [...new Set(dueLines.flatMap(line => line.minimumPaid?.reasons || []))] };
+    if (unconfirmed.length) total = { ...total, trust: weakest(total.trust, 'estimated'),
+      reasons: [...new Set(total.reasons.concat('card-payment-destination-unconfirmed', unconfirmed.map(payment => payment.reason).filter(Boolean)))] };
+    if (unconfirmed.some(payment => payment.amount < 0)) total = { amount: null, trust: 'unavailable',
+      reasons: [...new Set(total.reasons.concat('payment-direction-unresolved'))] };
+    return total;
+  }
+
   function creditHeadTotals(lines, unconfirmedPayments) {
     const out = {};
     // Header paid-back and target cover the exact same set of cards (open targets, matching the Stack's Credit deduction).
@@ -1314,6 +1352,7 @@
         reasons: coverageLines.length ? [...new Set(coverageLines.flatMap(line => line.targetCovered.reasons))] : [] }
       : { value: coverageLines.every(line => line.targetCovered.value === true),
         trust: weakest(...coverageLines.map(line => line.targetCovered.trust)), reasons: [] };
+    out.minimumsPaidCapped = minimumsPaidCappedTotal(lines, unconfirmedPayments);
     return out;
   }
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no

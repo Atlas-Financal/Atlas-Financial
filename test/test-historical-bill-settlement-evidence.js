@@ -6,12 +6,8 @@
 // period's bill actual partial, through the real observation -> Forecast ->
 // captured closing -> rendered Budget path.
 // Entirely invented finances and identities; no data.json, no credentials.
-const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const History = require('../scripts/private-period-history');
 const Forecast = require('../public/forecast');
 const Live = require('../scripts/live-plan');
@@ -83,35 +79,6 @@ function closedView(source, mutate, periodHistory) {
 
 // The saved-close drawing (public/stack-saved-close.js) and its start-up file, loaded as the page loads them,
 // to print the completed period's Income section from the real view.
-function page() {
-  const root = path.join(__dirname, '..');
-  const stub = () => ({ innerHTML: '', textContent: '', hidden: false, value: '',
-    style: { setProperty() {}, getPropertyValue() { return ''; } }, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
-    appendChild() {}, insertAdjacentHTML() {}, closest() { return null; }, children: [] });
-  const els = new Map();
-  const context = vm.createContext({ Forecast, console, addEventListener() {}, setTimeout, clearTimeout,
-    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { if (!els.has(id)) els.set(id, stub()); return els.get(id); },
-      documentElement: { dataset: {}, style: {} }, createElement: stub, createElementNS: stub, body: stub() },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
-  vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of [CHEQUING_SCRIPT, 'bill-detail.js', 'stack-boot.js', 'stack-saved-close.js']) {
-    vm.runInContext(fs.readFileSync(path.join(root, 'public', f), 'utf8'), context);
-  }
-  return {
-    income(view) {
-      context.__view = view;
-      return vm.runInContext('calendarIncomeHtml(__view)', context);
-    },
-  };
-}
-const PAGE = page();
 
 let passed = 0;
 const check = (name, fn) => { fn(); passed++; console.log('  PASS  ' + name); };
@@ -442,7 +409,6 @@ check('control: a posted 25.00 Other Income receipt in the closed period is Rece
   assert.ok(row, 'control: the receipt is published as Other Income');
   assert.equal(row.status, 'received');
   assert.equal(row.alreadyInCash, true);
-  assert.match(PAGE.income(view), /other-income-tx-received">Received</);
 });
 check('a pending 25.00 Other Income receipt stays expected after the period closes', () => {
   const pending = [...GIFT.slice(0, 5), { ...GIFT[5], is_pending: true }];
@@ -453,9 +419,6 @@ check('a pending 25.00 Other Income receipt stays expected after the period clos
   assert.equal(row.alreadyInCash, false);
   assert.equal(row.remaining, 25, 'the 25.00 has not arrived');
   assert.notEqual(view.budgetProgress.income.actual.completeness, 'complete');
-  const html = PAGE.income(view);
-  assert.match(html, /other-income-tx-pending">Expected</);
-  assert.doesNotMatch(html, /other-income-tx-received">Received</);
 });
 check('a pending 30.00 bill debit matched by the observer is not PAID after the period closes', () => {
   const { view, row, packet, advice } = closedView(input({ billPending: true }));

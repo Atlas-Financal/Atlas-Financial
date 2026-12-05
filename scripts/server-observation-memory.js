@@ -89,6 +89,10 @@ function budgets(value) {
 // status, the history window's dates and the derived bill and obligation ids. The 200-day
 // history rows themselves are never retained. Anything not in exactly this
 // clean shape replays as unavailable, so it fixes no bill.
+// Rule 17 (#1832): a stored record can only carry ids history promotion
+// named -- no Dale-approved fixed-bills authority exists -- so a replay
+// drops them all. The record's shape and status stay truthful; it simply
+// fixes no bill until that authority exists.
 function amountFixedDerivation(value) {
   const day = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const window = value && value.window;
@@ -99,8 +103,7 @@ function amountFixedDerivation(value) {
       && value.obligationIds.every(id => typeof id === 'string' && id.length > 0)));
   if (!clean) return { source: 'lunchmoney-payment-history', status: 'unavailable', window: null, billIds: [], obligationIds: [] };
   return { source: value.source, status: 'complete', window: { startDate: window.startDate, endDate: window.endDate },
-    billIds: Array.from(new Set(value.billIds)).sort(),
-    obligationIds: Array.from(new Set(value.obligationIds || [])).sort() };
+    billIds: [], obligationIds: [] };
 }
 // The bill sheet's payment history (Dale, 2026-11-18): per plan row only its id
 // and its payments' dates and amounts, the six month keys and the read date.
@@ -213,6 +216,10 @@ function sourceInputs(payload) {
     transactionWindow: pick(payload.transactionWindow, WINDOW),
     pendingCoverage: pick(payload.pendingCoverage, PENDING),
     ...(Object.hasOwn(payload, 'recurringItems') ? { recurringItems: recurring(payload.recurringItems) } : {}),
+    // Private acquire/replay evidence only; the configured name and all
+    // provider descriptions stay out. The replay key binds the environment.
+    ...(typeof payload.payrollRecurringItemId === 'string' && /^[1-9]\d{0,9}$/.test(payload.payrollRecurringItemId)
+      ? { payrollRecurringItemId: payload.payrollRecurringItemId } : {}),
     ...(Object.hasOwn(payload, 'lunchMoneyBudgets') ? { lunchMoneyBudgets: budgets(payload.lunchMoneyBudgets) } : {}),
     ...(Object.hasOwn(payload, 'amountFixedDerivation')
       ? { amountFixedDerivation: amountFixedDerivation(payload.amountFixedDerivation) } : {}),

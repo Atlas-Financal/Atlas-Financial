@@ -102,36 +102,9 @@ assert.equal(settled.current.fromTodayFunding.contribution, 250,
   'posting the bill and reducing cash releases only its existing hold');
 
 (async () => {
-// Execute the actual Budget page with its actual helpers. DOM boot is held
-// for an explicit render, not replaced by a fake funding implementation.
-// The Stack page's own sandbox runs the saved-close drawing (public/stack-saved-close.js) that prints the from-today
-// evidence; no financial function is replaced.
-const context = (await loadStackPage({ data: first.overlay.data })).sandbox;
-context.row = first.current; context.plan = first.overlay.data.plan;
-context.overlay = first.overlay.data.liveOverlay; context.alloc = first.advice.paydayAllocation;
-const html = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context);
-assert.match(html, /From today · 2026-08-20/);
-assert.match(html, /data-from-today="2026-08-20"/);
-assert.match(html, /Proposed to set aside now<\/span><span>\$250\.00/);
-assert.match(html, /Current chequing cash<\/span><span>\$800\.00/);
-assert.match(html, /Remaining household needs<\/span><span>\$250\.00/);
-assert.match(html, /data-from-today-period="2026-08-28"/);
-assert.match(html, /no original funding snapshot/);
-assert.doesNotMatch(html, /Shared savings and silver are not added/);
-assert.match(html, /Actual saved and destination account: unknown/);
-assert.equal((html.match(/data-operating-question=/g) || []).length, 6,
-  'from-today proposal is outside the original payday arithmetic steps');
-context.row = structuredClone(first.current);
-context.row.fromTodayFunding.trust = 'estimated';
-assert.match(vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context),
-  /Proposed to set aside now<\/span><span>\$250\.00<\/span>/);
-
 const low = structuredClone(payload); low.accounts[0].balance = 100;
-const short = refresh(low); context.row = short.current;
-const shortHtml = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context);
-assert.match(shortHtml, /Proposals stop after the protected funding gap on 2026-08-20/);
-assert.match(shortHtml, /2026-08-28 · Unavailable proposed/);
-assert.doesNotMatch(shortHtml, /2026-08-28 · \$0\.00 proposed/);
+const short = refresh(low);
+assert.equal(short.current.fromTodayFunding.status,'funding-gap');
 
 // Review repairs go through the actual Budget entrypoint's recommend call,
 // including its real live-evidence options. Stop after that expensive call,
@@ -160,17 +133,12 @@ async function budgetRefresh(canonical, source, extraOpts = {}) {
   } };
   const stack = await loadStackPage({ data: served, Forecast: wrapped });
   assert.equal(stack.status(), 'rendered', 'the Stack page renders the served document');
-  const context = stack.sandbox;
   assert.ok(advice, 'the Stack page must call recommend');
   assert.deepEqual(passed.observedCash, served.liveOverlay.observedCash,
     'the Stack page must pass observed stock evidence, including incomplete packets');
   assert.equal(JSON.stringify({ canonical, source }), before);
   const current = advice.payPeriodViews.find(p => p.start <= served.meta.asOf && p.end >= served.meta.asOf);
-  context.row = current; context.plan = served.plan;
-  context.overlay = served.liveOverlay; context.alloc = advice.paydayAllocation;
-  const html = vm.runInContext('calendarWaterfallHtml(row, overlay, alloc, plan)', context);
-  return { overlay, advice, current, proposal: current.fromTodayFunding, html,
-    todayHtml: html.split('<section class="calendar-waterfall"')[0] };
+  return { overlay, advice, current, proposal: current.fromTodayFunding };
 }
 function reviewFixture() {
   const canonical = fixture();
@@ -210,9 +178,6 @@ for (const date of [AS_OF, '2026-08-25']) {
     assert.equal(result.proposal.operatingBills, 375);
     assert.equal(result.proposal.availableNow, 25);
     assert.equal(result.proposal.contribution, 25);
-    assert.match(result.todayHtml, /Proposed to set aside now<\/span><span>\$25\.00/);
-    assert.match(result.todayHtml, /2026-08-20.*225.00.*Named cost/);
-    assert.doesNotMatch(result.todayHtml, /Proposed to set aside now<\/span><span>\$250\.00/);
   }
 }
 
@@ -227,18 +192,12 @@ carry.canonical.plan.bills.push({ id: 'later-operations', label: 'Later operatin
 const blocked = await budgetRefresh(carry.canonical, carry.source);
 assert.equal(blocked.proposal.contribution, null);
 assert.equal(blocked.proposal.items.find(r => r.id === 'named-cost').cumulativeProposed, null);
-assert.match(blocked.todayHtml, /operating.*2026-09-24.*75.00.*100.00/i);
-assert.doesNotMatch(blocked.todayHtml, /Cumulative proposed \/ cost|data-from-today-cost/,
-  'a withheld proposal shows the reason, not a table of unavailable allocations');
-assert.doesNotMatch(blocked.todayHtml, /Proposed to set aside now|\$250\.00|\$350\.00|data-from-today-period/);
 carry.canonical.plan.bills.at(-1).amount = 525;
 assert.equal((await budgetRefresh(carry.canonical, carry.source)).proposal.status, 'ready');
 carry.canonical.plan.bills.at(-1).amount = 1000;
 carry.source.accounts[0].balance = 750;
 const blockedBeyondFirstGap = await budgetRefresh(carry.canonical, carry.source);
 assert.equal(blockedBeyondFirstGap.proposal.contribution, null);
-assert.match(blockedBeyondFirstGap.todayHtml, /operating.*2026-09-24/i);
-assert.doesNotMatch(blockedBeyondFirstGap.todayHtml, /Proposed to set aside now|\$25\.00/);
 
 // P1: either missing canonical stock and either missing provider stock must
 // withhold same-date and date-advancing instructions. An actual observed zero
@@ -272,9 +231,9 @@ for (const sameDate of [true, false]) {
       assert.equal(result.overlay.data.liveOverlay.observedCash.complete, false);
       assert.ok(!result.proposal || result.proposal.contribution === null, `${sameDate}/${id}/${missing}`);
       if (result.proposal) assert.equal(result.proposal.trust, 'unavailable');
-      assert.doesNotMatch(result.todayHtml, /Proposed to set aside now|\$250\.00/);
-      if (sameDate && missing === 'provider') assert.match(result.todayHtml, /data-savings-evidence-reason="cash-/);
-      else assert.equal(result.advice.operatingPlanUnavailable, true,
+      if (sameDate && missing === 'provider') {
+        assert.ok(result.proposal?.evidenceFailures.some(failure=>failure.code.startsWith('cash-')));
+      } else assert.equal(result.advice.operatingPlanUnavailable, true,
         'a missing opening row or an advancing refresh without complete cash withholds the operating plan');
     }
   }

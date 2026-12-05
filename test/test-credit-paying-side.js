@@ -215,7 +215,8 @@ function assertTransferRepayment(page) {
   assert.equal(due.stillToPayBack.amount, 0);
   const html = page.openWaterfall();
   assert.doesNotMatch(html, /Paid back \/ Target|Left|Minimum/);
-  assert.equal(cardFigure(html, due.id), '$43 / $20');
+  // Since D3c the dropdown row caps the paid figure at the planned repayment: $20 / $20 (the head still shows the full 43).
+  assert.equal(cardFigure(html, due.id), '$20 / $20');
 }
 
 test('the Credit dropdown keeps the amount paid and the minimum when charges are unavailable (#1873)', async () => {
@@ -252,7 +253,8 @@ test('a household transfer pair leaves the Credit head and waterfall at the note
   };
   const page = await render(FIRST, [payment(EXACT), internalDebit, internalCredit, purchase]);
   assertTransferRepayment(page);
-  assert.equal(cardFigure(page.openWaterfall(), purchase.atlasAccountId), '$0 / $71');
+  // The purchase gives Cash Back a 71 target but no minimum due: since D3c its dropdown row is two dashes.
+  assert.equal(cardFigure(page.openWaterfall(), purchase.atlasAccountId), '— / —');
 });
 
 test('an unpaired transfer and an unnoted card transfer stay unassigned', async () => {
@@ -820,8 +822,11 @@ function assertHandDerivedProgress(page) {
   // OD-052: the head is Σ Paid back (43 + 0) over Σ target (20 + 71), by hand.
   assert.equal(plain(page.card.match(/data-stack-credit-total>([\s\S]*?)<\/i>/)[1]), '$43 / $91');
   assert.equal(travel.minimumCovered.value, true);
-  assert.equal(cardFigure(page.openWaterfall(), 'travelvisa'), '$43 / $20');
-  assert.equal(cardFigure(page.openWaterfall(), 'cashback'), '$0 / $71');
+  // Since D3c the dropdown rows are paid toward the planned repayment over the planned repayment itself:
+  // Travel's 43 paid is capped at its 20 minimum. Cash Back's 71 is a target, not a minimum due, so it has
+  // no planned repayment and its dropdown row is two dashes (its $0 / $71 still shows on the Credit stack).
+  assert.equal(cardFigure(page.openWaterfall(), 'travelvisa'), '$20 / $20');
+  assert.equal(cardFigure(page.openWaterfall(), 'cashback'), '— / —');
   const breakdown = JSON.parse(JSON.stringify(publishedCredit(page).breakdown));
   // The two cards with a known remainder, then each other card whose target the stack prints as a dash: a dash row, no $0.
   assert.deepEqual(breakdown.filter(row => row.amount !== null), [

@@ -239,7 +239,7 @@ console.log('5. No new GET, and the flag is unchanged');
   const internetFixed = s.data.plan.bills.find(b => b.id === 'internet').amountFixed;
   ok(internetFixed !== true, 'internet (85.50 once in its last six) is not derived fixed: the derivation is unchanged');
   const phoneFixed = s.data.plan.bills.find(b => b.id === 'phone').amountFixed;
-  ok(phoneFixed === true, 'phone (five completed $50 payments) is still derived fixed');
+  ok(phoneFixed !== true, 'phone (five completed $50 payments) is not derived fixed either: history never fixes a bill (Rule 17, #1832)');
 }
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }

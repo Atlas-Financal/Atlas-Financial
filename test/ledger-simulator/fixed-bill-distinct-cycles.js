@@ -10,7 +10,7 @@ function proveFixedBillDistinctCycles() {
   const scenarios = [
     { label: 'one completed cycle', dates: ['2026-09-11', '2026-09-12', '2026-09-13'], fixed: false },
     { label: 'two completed cycles', dates: ['2026-08-12', '2026-09-12'], fixed: false },
-    { label: 'three completed cycles', dates: ['2026-07-12', '2026-08-12', '2026-09-12'], fixed: true },
+    { label: 'three completed cycles', dates: ['2026-07-12', '2026-08-12', '2026-09-12'], fixed: false },
   ];
   for (const { label, dates, fixed } of scenarios) {
     H.resetCaptures();
@@ -28,7 +28,8 @@ function proveFixedBillDistinctCycles() {
     const rec = Forecast.recommend(data.plan, w.asOf, Forecast.budgetRecommendInputs(data, { periods: [] }));
     const period = rec.defaultView.calendarPeriods.find(p => p.start <= w.asOf && w.asOf <= p.end);
     const row = period.bills.find(b => b.id === bill.id);
-    // The variable bill settled at 60. Only three independent cycles establish a price of 90, leaving 30 due.
+    // Rule 17 (#1832): matching history never makes a bill fixed. The variable bill settles at 60 in every
+    // case: three independent cycles no longer establish a price of 90, so nothing stays due.
     assert.deepEqual([row.status, row.actual, row.remaining], fixed ? ['still due', 60, 30] : ['PAID', 60, 0], label);
     assert.equal(data.plan.bills.find(b => b.id === bill.id).amountFixed, fixed ? true : undefined, label);
     if (!fixed) {

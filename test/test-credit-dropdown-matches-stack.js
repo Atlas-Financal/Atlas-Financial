@@ -1,9 +1,11 @@
 'use strict';
 /* #2004: Credit header paid-back and target cover the exact same set of cards,
   * exact minimum/target payment keeps Forecast's published $0 still to pay back (never withheld), zero "≥" marks
- * appear anywhere in the Credit dropdown, and each dropdown card's paid and target
- * match the Credit stack card by card with no second calculation. Since 2026-12-02 (owner, Dale) a dropdown
- * row is the card's name and paid / total only: it prints no "Left", "Minimum", caption, check or date.
+ * appear anywhere in the Credit dropdown, and the dropdown lists the same cards as the Credit stack with no
+ * second calculation. Since 2026-12-02 (owner, Dale) a dropdown row is the card's name and paid / total only:
+ * it prints no "Left", "Minimum", caption, check or date. Since D3c (owner, Dale, 2026-12-03) the row's two
+ * figures are the card's planned repayment and what has been paid toward it — the line's published minimum and
+ * minimumPaid — while the Credit stack keeps its paid back / target figures, unchanged.
  * All fixtures and figures are invented.
  */
 const assert = require('node:assert/strict');
@@ -45,8 +47,8 @@ function readWaterfallDropdown(wfHtml) {
   const rows = new Map();
   for (const m of wfHtml.matchAll(/<li class="wf-card" data-row="card" data-debt-id="([^"]+)">([\s\S]*?)<\/li>/g)) {
     const body = m[2];
-    const paid = (/data-source="stackSummary\.credit\.lines\.\d+\.paidBack\.amount">([^<]*)</.exec(body) || [])[1];
-    const target = (/data-source="stackSummary\.credit\.lines\.\d+\.target\.amount">([^<]*)</.exec(body) || [])[1];
+    const paid = (/data-source="stackSummary\.credit\.lines\.\d+\.minimumPaid\.amount">([^<]*)</.exec(body) || [])[1];
+    const target = (/data-source="stackSummary\.credit\.lines\.\d+\.minimum\.amount">([^<]*)</.exec(body) || [])[1];
     rows.set(m[1], {
       text: text(body),
       paid: paid == null ? null : dollars(paid),
@@ -120,13 +122,14 @@ async function run() {
     if (line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable')) assert.ok(drop1.has(line.id), `the dropdown keeps ${line.id}, whose target is a dash in the stack`);
     if (!drop1.has(line.id)) continue;
     const row = drop1.get(line.id);
-    // A published null is a dash (null), never rounded to 0; a $0 target that only means new charges are unknown is a dash too.
+    // A published null is a dash (null), never rounded to 0. Since D3c the row prints the line's minimumPaid
+    // against its minimum; a card with no minimum due has no planned repayment, so both cells are dashes.
     const shown = amount => (amount == null ? null : Math.round(amount));
-    const unknownZero = line.target.amount === 0 && line.target.reasons.includes('new-charges-unavailable');
-    ok(row.paid === shown(line.paidBack.amount)
-      && row.target === (unknownZero ? null : shown(line.target.amount))
+    const planned = line.minimum.amount != null ? line.minimum.amount : null;
+    ok(row.paid === (planned === null ? null : shown(line.minimumPaid.amount))
+      && row.target === shown(planned)
       && !/Left|Minimum|Paid back|Target|✓/.test(row.text),
-      `dropdown matches Credit stack card by card for ${line.id} (${row.paid}/${row.target}) and prints no descriptor`);
+      `dropdown shows the planned repayment card by card for ${line.id} (${row.paid}/${row.target}) and prints no descriptor`);
   }
 
   // 2. Exact minimum paid with unavailable new charges -> Forecast still publishes $0 to pay back (not withheld), and zero "≥".
@@ -146,7 +149,7 @@ async function run() {
   const tv2 = drop2.get('travelvisa');
   ok(tv2 && /\$25 \/ \$25/.test(tv2.text) && !/Left|Minimum/.test(tv2.text)
     && ctx2.recommendation.payPeriodViews.find(v => v.role === 'active').stackSummary.credit.lines.find(l => l.id === 'travelvisa').stillToPayBack.amount === 0,
-    'exact minimum paid shows "$25 / $25" with no descriptor, and Forecast still publishes $0 to pay back, not a withheld value');
+    'exact minimum paid shows "$25 / $25" (paid toward the minimum over the planned minimum) with no descriptor, and Forecast still publishes $0 to pay back, not a withheld value');
 
   // 3. Over-limit card with unproven payments -> zero "≥" marks (no "Left ≥ $0").
   console.log('3. Overpaid over-limit card with unproven payments prints no descriptor and zero "≥" marks');
@@ -171,8 +174,9 @@ async function run() {
   ok(tv3 && !/Left|Minimum|≥/.test(tv3.text), 'overpaid over-limit card shows its name and paid / total with no "Left" and no "≥"');
 
   // 4. Card with no minimum, unavailable new charges, and a named $20 posted payment:
-  // both the Credit stack and Credit dropdown display "—" for Target, never "$0".
-  console.log('4. Unknown zero target (no minimum, new-charges-unavailable, $20 paid) shows "—" in both Credit stack and dropdown');
+  // the Credit stack displays "—" for Target, never "$0". Since D3c the dropdown has no planned repayment for
+  // this card at all, so it reads "— / —"; the $20 still shows on the Credit stack, unchanged.
+  console.log('4. Unknown zero target (no minimum, new-charges-unavailable, $20 paid) shows "—" for Target in the stack and "— / —" in the dropdown');
   const unknownTargetWorld = agg.world([
     ['bills', 20, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa' }],
   ], {
@@ -193,8 +197,8 @@ async function run() {
     'Credit stack displays "—", not "$0", for Target when new-charges-unavailable');
   const wf4 = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
   const tvDrop4 = readWaterfallDropdown(wf4).get('travelvisa');
-  ok(tvDrop4 && /\$20 \/ —/.test(tvDrop4.text) && !/\/ \$0\b/.test(tvDrop4.text) && tvDrop4.target === null,
-    'Credit dropdown displays "$20 / —", not "$20 / $0", matching Credit stack');
+  ok(tvDrop4 && /— \/ —/.test(tvDrop4.text) && !/\$/.test(tvDrop4.text) && tvDrop4.paid === null && tvDrop4.target === null,
+    'Credit dropdown displays "— / —" for a card with no minimum due (D3c), never an invented planned figure');
 
   // 5. Mutation checks: each must fail a check above.
   console.log('5. Mutation checks');
@@ -227,23 +231,27 @@ async function run() {
 
   // Mutant C: restore "≥ " prefix in stack-waterfall.js.
   const wfSrc = readPublic('stack-waterfall.js');
-  const mutantCSrc = wfSrc.replace("${cell('target')}", "≥ ${cell('target')}");
+  const mutantCSrc = wfSrc.replace(' <i aria-hidden="true"> / </i> ${cardCell(view, planned', ' <i aria-hidden="true"> / </i> ≥ ${cardCell(view, planned');
   assert.notEqual(mutantCSrc, wfSrc, 'mutant C modifies stack-waterfall.js');
   vm.runInContext(mutantCSrc, page2.sandbox);
   const mutantCWf = page2.sandbox.StackWaterfall.html(ctx2, { creditOpen: true });
   ok(/\/ ≥ \$25/.test(readWaterfallDropdown(mutantCWf).get('travelvisa').text), 'MUTANT C caught: restoring ≥ mark is detected');
 
-  // Mutant D: remove isUnknownZero guard in stack-waterfall.js.
+  // Mutant D: restore the pre-D3c row figures (paidBack / target) in stack-waterfall.js.
   const mutantDSrc = wfSrc.replace(
-    "field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount",
-    'line[field]?.amount'
-  );
+    'const paid = planned === null ? null : line.minimumPaid?.amount;',
+    'const paid = line.paidBack?.amount;'
+  ).replace(
+    'const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;',
+    'const planned = line.target?.amount;'
+  ).replaceAll('minimumPaid.amount', 'paidBack.amount').replace(
+    '`${path}.minimum.amount`, `${path}.minimum.trust`', '`${path}.target.amount`, `${path}.target.trust`');
   assert.notEqual(mutantDSrc, wfSrc, 'mutant D modifies stack-waterfall.js');
   vm.runInContext(mutantDSrc, page4.sandbox);
   const mutantDWf = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
   const mutantDTv = readWaterfallDropdown(mutantDWf).get('travelvisa');
   ok(mutantDTv && /\$20 \/ \$0\b/.test(mutantDTv.text),
-    'MUTANT D caught: removing isUnknownZero guard prints "$20 / $0" instead of "$20 / —"');
+    'MUTANT D caught: restoring paidBack / target prints "$20 / $0" instead of the D3c "— / —"');
 
   console.log(`\nPASS Credit dropdown matches Credit stack (${checks})`);
 }

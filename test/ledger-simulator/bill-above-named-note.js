@@ -16,8 +16,9 @@
 // paid check (the row has no `bill verified` line). Counted twice (the old
 // behaviour) would take the whole debit off as well as the plan.
 //
-// The noteless `bill-above` witness is not this case: it has no ledger
-// identification and stays in known-failures.json (`bill-above-plan`).
+// #2097 uses the same journal debit with a different source of proof: the
+// posted recurring_id plus the exact bill verified tag. Under Rule 17 the
+// linked note can be blank. Neither field alone lifts the amount bound.
 const assert = require('node:assert/strict');
 const Forecast = require('../../public/forecast');
 const { world, date } = require('./household');
@@ -39,6 +40,8 @@ function inputWithItem(events) {
 function notedAboveRange() {
   const event = build(SEED, 'bill-above', DAY);
   assert.equal(event.rows.length, 1, 'the simulator bill-above habit is one debit');
+  delete event.rows[0].raw;
+  delete event.rows[0].tags;
   event.rows[0].notes = 'bill paid: ' + ITEM;
   return event;
 }
@@ -76,6 +79,20 @@ async function proveBillAboveNamedNote() {
   assert.equal(noted.kiln.stackBillPaid, false, 'no paid check without the exact bill verified line');
   assert.equal(noted.surplus, clean.surplus - (debit.cents - clean.planCents),
     'Surplus falls by the excess only: the debit and the bill count once (old behaviour: by the whole debit as well)');
+  const proven = await read([build(SEED, 'bill-above', DAY)]);
+  assert.equal(proven.kiln.stackBillPaid, true, 'confirmed native link earns the paid check');
+  assert.equal(proven.kiln.remaining, 0, 'confirmed native link settles the occurrence in full');
+  assert.equal(Math.round(proven.kiln.stackBillAmount * 100), debit.cents, 'actual includes the excess, uncapped');
+  assert.ok(!proven.budgeted.includes(debit.id), 'confirmed native link removes the debit from Other spending');
+  assert.equal(proven.surplus, clean.surplus - (debit.cents - clean.planCents), 'journal cost deducted once');
+  for (const missing of ['raw', 'tags']) {
+    const incomplete = build(SEED, 'bill-above', DAY);
+    delete incomplete.rows[0][missing];
+    const refused = await read([incomplete]);
+    assert.notEqual(refused.kiln.status, 'PAID', 'below the native admission threshold without ' + missing);
+    assert.equal(refused.kiln.stackBillPaid, false);
+    assert.ok(refused.budgeted.includes(debit.id), 'unproved amount or identity leaves the debit in Other');
+  }
   return { surplusClean: clean.surplus, surplusNoted: noted.surplus, debit: debit.cents, plan: clean.planCents };
 }
 

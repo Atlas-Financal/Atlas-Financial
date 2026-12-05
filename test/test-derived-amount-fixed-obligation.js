@@ -1,7 +1,10 @@
 'use strict';
 /* Lead ruling on #1355 (owner Dale named the mortgage): D2's fixed-amount remainder rule extends to a plain payment
- * obligation whose amount is derived fixed from its Lunch Money payment history, by the same derivation as bills
- * (provider-observe derivedAmountFixedBills, now also returning obligationIds). A card minimum (statement
+ * obligation whose amount is fixed. Rule 17 (#1832): matching payment history NEVER makes an obligation fixed --
+ * only a Dale-confirmed recurring item does, and none exists -- so for now no obligation derives fixed from its
+ * Lunch Money payment history. The D2 mechanics themselves stay: a served plan row carrying `amountFixed: true`
+ * (a future Dale-approved derivation) still keeps its remainder; that is pinned in test-bill-partial-remainder.js
+ * and in section 3's Forecast guard below. A card minimum (statement
  * occurrences), a capitalising or non-cash leg (the HELOC shape), a once obligation and a sent minimum are never
  * fixed.
  *
@@ -10,9 +13,9 @@
  *
  * Invented world: the acceptance harness base world as of Wed 2026-10-14 (pay period Oct 9-22) and one invented
  * biweekly $800 mortgage due Fri Oct 9, paid from chequing-a, identified by its payee. History: three completed
- * $800 payments (Aug 28, Sep 11, Sep 25), so by hand it derives fixed. Oct 9 is the current occurrence, so its own
- * payment never decides. By hand: paid 300 of 800 leaves 800 - 300 = 500 still to pay this period; unpaid leaves 800;
- * paid in full leaves 0.
+ * $800 payments (Aug 28, Sep 11, Sep 25), which used to derive it fixed and now do not. Oct 9 is the current
+ * occurrence, so its own payment never decides. By hand: paid 300 of 800 reads PAID with nothing held; unpaid
+ * leaves 800 still due; paid in full leaves 0.
  *
  * `node test/test-derived-amount-fixed-obligation.js`
  */
@@ -56,34 +59,31 @@ function world(paid, { history = HISTORY.map(d => pay(800, d)), obligation = MOR
   return { fixed: served.amountFixed === true, row, remaining: period.remainingBills, day0: rec.sim.daily[0].balance, held, rec };
 }
 
-console.log('1. A plain payment obligation derived fixed keeps its remainder (D2 for obligations)');
+console.log('1. A plain payment obligation is not derived fixed, so no remainder is held (Rule 17, #1832)');
 {
   const full = world(800), part = world(300), none = world(0);
-  ok(full.fixed && part.fixed && none.fixed, 'three completed $800 payments: the mortgage derives fixed (the current payment never decides)');
-  ok(part.row && part.row.status === 'still due' && part.row.actual === 300 && part.row.remaining === 500 && part.remaining === 500,
-    'paid 300 of 800: still due, 300 paid, 500 remaining, and this period holds 500', part.row && JSON.stringify([part.row.status, part.row.actual, part.row.remaining, part.remaining]));
+  ok(!full.fixed && !part.fixed && !none.fixed, 'three completed $800 payments: the mortgage does not derive fixed (history never fixes)');
+  ok(part.row && part.row.status === 'PAID' && part.row.actual === 300 && part.row.remaining === 0 && part.remaining === 0,
+    'paid 300 of 800: PAID, 300 paid, nothing remaining, nothing held', part.row && JSON.stringify([part.row.status, part.row.actual, part.row.remaining, part.remaining]));
   ok(full.row && full.row.status === 'PAID' && full.row.remaining === 0 && full.remaining === 0, 'paid in full: PAID, nothing held');
   ok(none.row && none.row.status === 'still due' && none.remaining === 800, 'unpaid: still due for 800, as before');
-  // The walk spreads what it holds about the same way for the remainder as for the whole payment, so by hand the
-  // remainder's share of the unpaid hold is about 500 / 800 = 0.625 (the weekly cap's rounding moves it by under
-  // 0.001); a double-counted payment would give about 200 / 800 = 0.25.
-  const share = (full.day0 - part.day0) / (full.day0 - none.day0);
-  ok(Math.abs(share - 500 / 800) < 0.005, 'with debts supplied (the Budget page\'s path) the cash walk holds 500 of 800, never 200',
-    String(share));
+  // Nothing is held for a part payment, so the cash walk opens the same as paid in full; the unpaid world holds 800.
+  ok(Math.abs(part.day0 - full.day0) < 1e-9, 'part-paid opens on the same cash as paid in full: no remainder is held',
+    `${part.day0} vs ${full.day0}`);
   const noDebts = world(300, { withDebts: false });
   ok(Math.abs(noDebts.day0 - part.day0) < 1e-9, 'the same hold with and without debts: the debt walk\'s cap does not count the payment twice',
     `${noDebts.day0} vs ${part.day0}`);
 }
 
-console.log('1b. With debts supplied, cash holds exactly the calendar row\'s remaining (Codex P1 / lead blocker on #1369)');
+console.log('1b. With debts supplied, cash holds nothing for a part-paid obligation (Rule 17, #1832)');
 {
-  // By hand: 800 - 300 = 500, 800 - 500 = 300, 800 - 600 = 200. The debt walk caps the event to that remainder;
-  // a payment measured twice would hold 200, 0 and 0.
-  for (const [paid, remaining] of [[300, 500], [500, 300], [600, 200]]) {
+  // By hand: paid 300, 500 or 600 of 800 all read PAID with nothing remaining; the cash walk holds nothing for any
+  // of them, and the row holds nothing either.
+  for (const [paid] of [[300], [500], [600]]) {
     const s = world(paid);
-    ok(s.row && s.row.status === 'still due' && s.row.remaining === remaining
-      && JSON.stringify(s.held) === JSON.stringify([remaining]) && s.remaining === remaining,
-      `paid ${paid} of 800: the row says ${remaining} remaining and cash holds exactly ${remaining}`,
+    ok(s.row && s.row.status === 'PAID' && s.row.remaining === 0
+      && JSON.stringify(s.held) === JSON.stringify([]) && s.remaining === 0,
+      `paid ${paid} of 800: PAID, nothing remaining, cash holds nothing`,
       JSON.stringify([s.row && s.row.remaining, s.held, s.remaining]));
   }
 }
@@ -121,11 +121,12 @@ console.log('3. Obligations that are never fixed');
     'the remainder rule takes a plain payment obligation, never a minimum, statement or cash-minimum event');
 }
 
-console.log('4. Replay memory keeps the obligation ids, and nothing else of the history');
+console.log('4. Replay memory drops the history-promoted ids, and nothing else of the history');
 {
   const rec = Memory.amountFixedDerivation({ source: 'lunchmoney-payment-history', status: 'complete',
     window: { startDate: '2026-03-28', endDate: '2026-10-14' }, billIds: [], obligationIds: ['mortgage'] });
-  ok(JSON.stringify(rec.obligationIds) === JSON.stringify(['mortgage']) && rec.status === 'complete', 'a clean record keeps obligationIds');
+  ok(rec.status === 'complete' && JSON.stringify(rec.obligationIds) === '[]' && JSON.stringify(rec.billIds) === '[]',
+    'a clean record keeps its shape and status but drops history-promoted obligationIds');
   const legacy = Memory.amountFixedDerivation({ source: 'lunchmoney-payment-history', status: 'complete',
     window: { startDate: '2026-03-28', endDate: '2026-10-14' }, billIds: ['x'] });
   ok(legacy.status === 'complete' && JSON.stringify(legacy.obligationIds) === '[]', 'a record without obligationIds (from #1355) fixes no obligation');

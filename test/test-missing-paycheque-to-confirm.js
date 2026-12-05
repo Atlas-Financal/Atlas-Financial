@@ -8,9 +8,6 @@
 // Invented data only: the Budget surface household with the payroll anchor and the observation day
 // moved; every expectation is a hand-counted date (Fri Aug 14, Mon Aug 17, Tue Aug 18, ...).
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const fx = require('./fixtures/budget-surface-data');
 const Live = require('../scripts/live-plan');
@@ -148,48 +145,6 @@ console.log('\n=== Other income is outside the rule ===');
   const gift = (period2.income || []).find(row => row.id === 'other-income:gift');
   ok(!!gift && !gift.depositStatus && !gift.pendingDepositHint && gift.status !== 'received',
     'an unreceived Other-income row is outside the rule: no deposit status, no hint', JSON.stringify(gift && [gift.status, gift.depositStatus, gift.pendingDepositHint]));
-}
-
-console.log('\n=== the saved-close drawing (public/stack-saved-close.js) says so ===');
-{
-  const scripts = ['app', 'bill-detail', 'stack-boot', 'stack-saved-close'];
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const name of scripts) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8'), context);
-    if (name === 'app') vm.runInContext('App.boot=()=>{};', context);
-  }
-  const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  const html = period => { context.period = period; return vm.runInContext('calendarIncomeHtml(period)', context); };
-  const held = html(world('2026-08-18', '2026-08-14').period);
-  ok(/data-income-status="to-confirm"/.test(held) && /to confirm/i.test(text(held)) && !/≈|estimated/i.test(text(held)) && /2,600\.00/.test(text(held)),
-    'the Income sheet prints the payroll as to confirm, estimated, with its planned 2,600.00', (text(held).match(/Dale salary[^]{0,120}/) || [''])[0]);
-  ok(!/to confirm/i.test(text(html(world('2026-08-17', '2026-08-14').period))), 'day 1: nothing about to confirm');
-  const hinted = text(html(world('2026-08-20', '2026-08-18', { post: '2026-08-19', pending: true }).period));
-  ok(/Possible pending deposit/.test(hinted) && /data-income-status="to-confirm"/.test(html(world('2026-08-20', '2026-08-18', { post: '2026-08-19', pending: true }).period)),
-    'a pending hint prints exactly "Possible pending deposit" beside a row that still reads to confirm');
-  ok(/Possible pending deposit/.test(text(html(world('2026-08-18', '2026-08-18', { post: '2026-08-18', pending: true }).period))) && !/to confirm/i.test((text(html(world('2026-08-18', '2026-08-18', { post: '2026-08-18', pending: true }).period)).match(/Dale salary[^+]*\+/) || [''])[0]),
-    'on the scheduled day the hint prints beside the paycheque row, which does not read to confirm');
-  // The hinted paycheque row, printed: its own status, its own estimate mark and its own amount, with the hint beside it. Nothing
-  // else on the sheet is an estimate here (the pending credit is dated before the cycle), so the mark can only come from this row.
-  const rowHtml = (period, id) => (html(period).match(new RegExp('<div class="operating-line" data-period-income="' + id + '"[^>]*>[\\s\\S]*?</div>')) || [''])[0];
-  const hintedRow = rowHtml(world('2026-08-20', '2026-08-18', { post: '2026-08-17', pending: true }).period, 'payroll');
-  const sheetHtml = html(world('2026-08-20', '2026-08-18', { post: '2026-08-17', pending: true }).period);
-  ok(/data-income-status="to-confirm"/.test(hintedRow) && !/data-income-status="pending"/.test(sheetHtml),
-    'the hinted paycheque row prints its own status as to confirm, never pending', hintedRow.slice(0, 160));
-  ok(/data-income-pending-hint>Possible pending deposit</.test(hintedRow), 'and the hint "Possible pending deposit" beside it');
-  ok(!/≈|estimated/i.test(text(hintedRow)) && /2,600\.00/.test(text(hintedRow)),
-    'the hinted row itself prints its plain planned 2,600.00', text(hintedRow));
-  // The payday balance printed beside it carries the estimate derived from this same row (the rule: the figures built on a held
-  // paycheque read estimated too), so it is the one other mark, and it names itself (data-payday-balance-trust).
-  const otherRows = sheetHtml.replace(hintedRow, '').replace(/<span class="est" data-payday-balance-trust>[^<]*<\/span>/g, '');
-  ok(!/class="est"/.test(otherRows) && !/data-income-status="estimated"/.test(otherRows),
-    'no other row on the sheet is an estimate, so the mark is this row\'s own', text(otherRows).slice(0, 200));
-
 }
 
 if (failures) { console.log(`\n${failures} CHECK(S) FAILED`); process.exit(1); }

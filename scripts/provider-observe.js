@@ -45,6 +45,7 @@ const DEFAULT_IDENTITY = path.join(ROOT, 'docs', 'connectivity', 'transaction-id
 const DEFAULT_DATA = path.join(ROOT, 'data.json');
 const LIVE_BASE = 'https://api.lunchmoney.dev/v2';
 const TOKEN_ENV = 'LUNCHMONEY_ACCESS_TOKEN';
+const PAYROLL_ITEM_NAME_ENV = 'ATLAS_LUNCHMONEY_PAYROLL_RECURRING_ITEM_NAME';
 const MAP_JSON_ENV = 'ATLAS_PROVIDER_ACCOUNT_MAP_JSON';
 const MAP_PATH_ENV = 'ATLAS_LIVE_OVERLAY_MAP';
 const API_BASE_ENV = 'ATLAS_LUNCHMONEY_API_BASE';
@@ -68,8 +69,10 @@ const SUPPORTED_LIVE_ROLES = {
 const REQUIRED_LIVE_CASH_IDS = Object.freeze(['chequing-a', 'chequing-b', 'savings']);
 const CURRENT_STATE_HISTORY_DAYS = 14;
 const RECONCILE_HISTORY_DAYS = 120;
-// Fixed-amount derivation (owner decision #821, 2026-11-18): one separate,
-// bounded GET of posted history that feeds only the derived amountFixed flag.
+// The 200-day history read (owner decision #821, 2026-11-18): one separate,
+// bounded GET of posted history. It feeds the bill sheet's payment history;
+// the fixed-amount derivation names no bill from it (Rule 17, #1832: only a
+// Dale-confirmed recurring item fixes a bill, and none exists).
 const AMOUNT_HISTORY_DAYS = 200;
 const BILL_PAYMENT_PENDING_DAYS = 90;
 const PENDING_COVERAGE_BASIS = 'is_pending-unbounded';
@@ -1068,6 +1071,16 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
   const categoriesPayload = reads.categories, tagsPayload = reads.tags;
   const txPage = reads.transactions, pendingPage = reads.pending;
   const recurringItems = reads.recurring, lunchMoneyBudgets = reads.budgets;
+  // Resolve the owner's private item name at acquisition, before replay drops
+  // descriptions. The selected ID is private source evidence, not a payday.
+  const recurringRead = recurringItems?.status === 'read' ? recurringItems.read : null;
+  const nameSetting = env[PAYROLL_ITEM_NAME_ENV];
+  const payrollItemName = typeof nameSetting === 'string' ? nameSetting.trim() : '';
+  const namedItems = payrollItemName && recurringRead?.complete === true
+    && recurringRead.unexpectedPaginationEvidence === false
+    ? recurringRead.items.filter(item => item.description === payrollItemName) : [];
+  const payrollRecurringItemId = namedItems.length === 1 && namedItems[0].status === 'reviewed'
+    ? namedItems[0].providerId : null;
   const amountHistory = reads.amountHistory;
   const activePendingIds = new Set();
   const activePlaidIds = new Set();
@@ -1114,6 +1127,7 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
       truncated: pendingPage.truncated === true,
     },
     recurringItems,
+    ...(payrollRecurringItemId ? { payrollRecurringItemId } : {}),
     lunchMoneyBudgets,
     ...(amountHistory ? { amountHistory } : {}),
   };
@@ -1628,6 +1642,7 @@ const COVER_STATEMENT_CYCLE_OR_LATEST_DUE = 'covers-statement-cycle-or-latest-du
 // incumbent postingDateRule applies unchanged.
 const SETTLEMENT_FROM_LM_MATCHED = 'lunchmoney-matched-occurrences';
 const LM_MATCHED_RELATION = 'lunchmoney-matched-occurrence';
+const EARLY_PAYROLL_NOTE_RELATION = 'dated-early-payroll-note';
 // The recurring read reaches this far past the transaction window's end, so
 // Lunch Money can report the next expected occurrence a payment made early
 // was matched to. Same GET, wider end date.
@@ -1900,6 +1915,9 @@ function lastBillVerification(notes) {
 }
 function billVerifiedMarker(notes) {
   return lastBillVerification(notes) === true;
+}
+function exactBillVerifiedTag(tags) {
+  return Array.isArray(tags) && tags.some(tag => tag?.name === 'bill verified');
 }
 
 function noteItemNames(notes) {
@@ -3334,12 +3352,12 @@ function cardMinimumNeedsConfirmation(plan, eventId, accountMap) {
 // exact-scheduled-amount, two-leg-sum, schedule trust) keep them, and an
 // occurrence with no positive scheduled amount has nothing to compare.
 const BILL_IDENTITY_AMOUNT_SHARE = 1.5;
-// `admission` ({ tx, plan, mapping }) is passed only where a posted debit is linked to its one occurrence
-// (representedEventHitGroups). Every other caller (the pending and off-day to-confirm candidates, Lunch Money's item
-// pairing, the identity hits other paths use, the linked-bill diagnostic) passes none and keeps the bound unchanged.
+// Only the posted occurrence graph offers an exception here. Other callers
+// (pending, off-day disclosure and diagnostics) keep the amount bound.
 function billDebitAmountConsistent(rule, amount, scheduledAmount, admission) {
   if (billDebitWithinRange(rule, amount, scheduledAmount)) return true;
-  return !!admission && aboveRangeTiedBillDebit(rule, admission.tx, admission.plan, admission.mapping);
+  return !!admission && aboveRangeTiedBillDebit(rule, admission.tx, admission.plan, admission.mapping,
+    { native: admission.native });
 }
 function billDebitWithinRange(rule, amount, scheduledAmount) {
   if (!rule || rule.direction !== 'debit' || rule.settlesWhen || rule.transactionKind === 'transfer') return true;
@@ -3350,26 +3368,35 @@ function billDebitWithinRange(rule, amount, scheduledAmount) {
 // Count a bill and its bank debit once (OD-071 rank 1, #1698; Dale, #821 7250055833; Grok Bot, rule 17, Plan #6
 // thread, ts 1795922955.712329). A debit above the bound is not this bill on its payee alone: it could be a catch-up,
 // two periods or another charge, so Grok Bot identifies it first. That identification is Grok Bot's deliberate note
-// line on the row itself, the exact "bill paid: <item name>" naming this bill's item (billPaidNoteNames). Lunch Money's
-// automatic recurring match alone does not lift the bound (the served-price contract, #1510 review 7073788253, is
-// unchanged). Then the one posted debit links to its one occurrence like any other, so the bill and the debit count
+// line on an unlinked row, the exact "bill paid: <item name>" (billPaidNoteNames). For a linked row (#2097, Rule 17,
+// #2141 7431826955), the native recurring_id is the identity and the exact bill verified tag confirms the larger
+// amount. The recurring link alone still does not lift the served-price bound. Then the one posted debit links to
+// its one occurrence like any other, so the bill and the debit count
 // once: the occurrence takes the posted amount, the excess above the plan stays in it (never suppressed), and the
 // debit leaves Other spending. It never settles more than that one occurrence (the link's uniqueness is unchanged;
 // beside any other candidate it is dropped, representedEventHitGroups), and it never invents Paid: the link carries no
-// paidTie (representedActuals), so the row reads "payment not confirmed" with no check until the exact "bill verified"
-// line is on the payment.
+// paidTie (representedActuals). A note-only tie reads "payment not confirmed" without a verification marker;
+// a qualifying tagged debit gets its check through the existing posted verification path.
 // Never: a pending row (its deduction stands until it posts; a pending row that drops off restores nothing it took), a
 // non-bill rule (card minimum, mortgage, other obligation), a transfer or schedule rule, a row whose own recurring link
 // names another item, an own-account transfer, an outgoing e-transfer, a card payment, a refund or credit. The display
 // payee, category, recurring match or amount alone never admit it.
-function aboveRangeTiedBillDebit(rule, tx, plan, mapping) {
+function aboveRangeTiedBillDebit(rule, tx, plan, mapping, { native = false, note = true } = {}) {
   if (!tx || typeof tx !== 'object' || tx.pending === true) return false;
   if (!rule || rule.direction !== 'debit' || rule.settlesWhen || rule.transactionKind) return false;
   if (!(plan && Array.isArray(plan.bills) && plan.bills.some(bill => bill && bill.id === rule.eventId))) return false;
   const amount = lunchMoneyDebitAmount(tx.amount);
   if (!(Number.isFinite(amount) && amount > 0) || tx.isIncome === true) return false;
   const noted = billPaidNoteNames(tx.notes || tx.note);
-  if (!(noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]))) return false;
+  const tiedByNote = note && noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]);
+  const linked = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+  const tiedByNative = native && hasPostedReceipt(tx) && !provedPayerReceiptClaims.has(tx)
+    && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed && tx.currency === 'cad'
+    && !tx.isGroup && tx.parentId == null && !tx.splitIdentity && !tx.pendingPostedAmbiguous
+    && linked && ruleLunchMoneyRecurringIds(rule).includes(linked)
+    && rule[RULE_SET_RECURRING_OWNERS]?.get(linked)?.size === 1
+    && exactBillVerifiedTag(tx.tags) && lastBillVerification(tx.notes || tx.note) !== false;
+  if (!tiedByNote && !tiedByNative) return false;
   if (aboveRangeIdentityConflict(rule, tx)) return false;
   if (transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)) return false;
   // The observer's own card-payment and own-account-transfer readings (the same flags the served row carries).
@@ -3618,6 +3645,8 @@ function stampPendingReplacementHits(preTransactions, collapsedTransactions, inp
 }
 
 const {
+  earlyPayrollNoteDate,
+  explicitPayrollReceipt,
   nearPaydayRule,
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,
@@ -3722,10 +3751,35 @@ function lmMatchedCardMinimum(tx, rule) {
 //   - the found count equals the matched-date count;
 //   - every matched date is exactly one scheduled occurrence of the bill;
 //   - each paired payment's amount is consistent with that occurrence (a
-//     debit rule only). A credit rule's paired receipt settles at its actual
+//     debit rule only), or the row independently proves the larger actual
+//     with its own recurring link and exact verified tag. A credit rule's paired receipt settles at its actual
 //     amount: Lunch Money paired it, and Forecast publishes the represented
 //     actual, so no scheduled-amount guard is asked (Q1, lead 2026-11-18).
-function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow, recurringSchedules = []) {
+const PRIVATE_PAYROLL_ITEM = Symbol('private-payroll-recurring-item');
+function withPrivatePayrollItem(rules, itemId) {
+  if (typeof itemId !== 'string' || !/^[1-9]\d{0,9}$/.test(itemId)
+    || rules.some(rule => ruleLunchMoneyRecurringIds(rule).includes(itemId))) return rules;
+  const payroll = rules.filter(rule => rule?.eventId === 'payroll');
+  if (payroll.length !== 1 || payroll[0].direction !== 'credit' || payroll[0].earlyPayrollNote !== true
+    || payroll[0].transactionKind || payroll[0].settlementFrom
+    || ruleLunchMoneyRecurringIds(payroll[0]).length) return rules;
+  // The raw item ID never joins the public rules used to emit recurring
+  // schedules. The dated-note and all unrelated rules stay as configured.
+  return stampRuleSetClaims(rules.map(rule => rule === payroll[0]
+    ? { ...rule, [PRIVATE_PAYROLL_ITEM]: true, lunchMoneyRecurringIds: [itemId],
+      settlementFrom: SETTLEMENT_FROM_LM_MATCHED }
+    : rule && { ...rule }));
+}
+
+// The unnamed recurring inventory also carries provider IDs. The privately
+// selected employer item belongs to neither browser recurring inventory.
+function recurringWithoutPrivatePayroll(source, itemId) {
+  if (!itemId || source?.status !== 'read' || !Array.isArray(source.read?.items)) return source;
+  return { ...source, read: { ...source.read, items: source.read.items.filter(item => item.providerId !== itemId) } };
+}
+
+function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow,
+  recurringSchedules = [], originalTransactions = transactions, payrollAsOf = null) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_MATCHED.delete(tx);
   const rules = (identityRules || []).filter(rule => rule && rule.settlementFrom === SETTLEMENT_FROM_LM_MATCHED
     && rule.eventId && (rule.direction === 'debit' || rule.direction === 'credit')
@@ -3751,7 +3805,14 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     const matched = expected.filter(d => !missing.includes(d)).sort();
     const found = m.foundTransactions;
     if (!found.every(f => f && f.transactionId != null && isDate(f.date))) continue;
-    const linked = (transactions || []).filter(tx => tx && ruleMatchesTransactionIdentity(tx, rule));
+    const privatePayroll = rule[PRIVATE_PAYROLL_ITEM] === true;
+    if (privatePayroll && (!realIsoDay(payrollAsOf) || txWindow?.complete !== true
+      || txWindow.hasMore === true || txWindow.truncated === true
+      || !realIsoDay(txWindow.startDate) || !realIsoDay(txWindow.endDate) || txWindow.startDate > txWindow.endDate)) continue;
+    const linked = (transactions || []).filter(tx => tx && (privatePayroll
+      ? LM_FOUND_ITEM.get(tx) === id && !LM_FOUND_AMBIGUOUS.has(tx)
+        && (tx.recurringId == null || String(tx.recurringId) === id) && !identityEvidenceExcluded(tx, rule)
+      : ruleMatchesTransactionIdentity(tx, rule)));
     // Grok Bot's guard (LM-matched route): when Lunch Money lists one
     // transaction more than once, it has matched it to several due dates.
     // None of the matched dates reads Paid and no linked payment of the rule
@@ -3779,6 +3840,16 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
       return ruleCurrencyQualified(tx, rule) && (rule.direction === 'credit' ? amount < 0 : amount > 0);
     };
     if (!foundTx.every(accepted) || foundTx.length !== matched.length) continue;
+    // The item list is provider evidence of the due dates. Posted-day ties
+    // cannot choose which receipt goes to which date, so refuse the whole
+    // private payroll pairing rather than ordering tied rows by an ID.
+    if (privatePayroll && (new Set(foundTx.map(tx => tx.date)).size !== foundTx.length
+      || foundTx.some((tx, i) => found[i].date !== tx.date || noteItemNames(tx.notes).length
+        || provedPayerReceiptClaims.has(tx)
+        || !explicitPayrollReceipt({ asOf: payrollAsOf, transactionWindow: txWindow }, rule, tx,
+          mappingFor(accountMap, tx.providerAccountId),
+          originalTransactions.filter(row => hasPostedReceipt(row)
+            && String(row.providerTransactionId) === String(tx.providerTransactionId)).length === 1)))) continue;
     const pairs = foundTx.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))
       || String(a.providerTransactionId).localeCompare(String(b.providerTransactionId)))
       .map((tx, i) => ({ tx, date: matched[i] }));
@@ -3790,8 +3861,16 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     // 7073788253, blockers 1 and 2: one contract on both matching paths).
     const consistent = pairs.every(({ tx, date }) => {
       const occ = scheduledOccurrence(plan, rule.eventId, date);
+      if (privatePayroll) {
+        const marker = earlyPayrollNoteDate({ asOf: payrollAsOf, transactionWindow: txWindow, plan },
+          rule, tx, mappingFor(accountMap, tx.providerAccountId), true);
+        return realIsoDay(date) && occ.length === 1 && occ[0].date === date && occ[0].kind === 'income'
+          && Number.isFinite(occ[0].amount) && occ[0].amount > 0 && (marker === undefined || marker === date);
+      }
       return occ.length === 1 && (rule.direction === 'credit'
-        || billDebitAmountConsistent(rule, lunchMoneyDebitAmount(tx.amount), occ[0].amount));
+        || billDebitWithinRange(rule, lunchMoneyDebitAmount(tx.amount), occ[0].amount)
+        || aboveRangeTiedBillDebit(rule, tx, plan, mappingFor(accountMap, tx.providerAccountId),
+          { native: true, note: false }));
     });
     if (!consistent) continue;
     for (const tx of linked) LM_MATCHED.set(tx, { eventId: rule.eventId, date: null });
@@ -4022,17 +4101,30 @@ function representedEventHitGroups(input) {
         && rule.settlesWhen !== SETTLES_WHEN_TWO_LEG_SUM
         && rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED
         && transactionIdentityEvidence(tx, rule, false, true) === 'recurring';
-      if (!overlap && !(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
+      // A dated payroll note is its own authority, never a fabricated recurring link. Do not
+      // use a marked credit with a competing provider/item identity, or let a malformed note settle by resemblance.
+      const markedPayday = !linkedTo && !foundItem && !LM_FOUND_AMBIGUOUS.has(tx)
+        && !noteItemNames(tx.notes).length && !provedPayerReceiptClaims.has(tx)
+        && !identityEvidenceExcluded(tx, rule)
+        ? earlyPayrollNoteDate(input, rule, tx, mapping, uniquePosted) : undefined;
+      if (markedPayday === null) continue;
+      const nativePayroll = rule[PRIVATE_PAYROLL_ITEM] === true ? LM_MATCHED.get(tx) : null;
+      const providerPayday = nativePayroll?.eventId === rule.eventId ? nativePayroll.date : null;
+      if (providerPayday && (!uniquePosted || tx.pendingReplacementHit || tx.pendingPostedAmbiguous)) continue;
+      if (!markedPayday && !providerPayday && !overlap
+        && !(reuse ? matchesIdentityFields(tx, rule, true) : ruleMatchesTransactionIdentity(tx, rule))) continue;
       if (!ruleCurrencyQualified(tx, rule)) continue;
       if (rule.direction === 'credit' && !(amount < 0)) continue;
       if (rule.direction === 'debit' && !(amount > 0)) continue;
       if (rule.postingDateRule === DUE_OR_UP_TO_TWO_DAYS_AFTER && !(Number.isFinite(amount) && amount > 0)) continue;
-      for (const scheduledDate of coveringScheduledDates(input.plan, rule, tx.date, tx, input.transactions)) {
+      const dates = markedPayday ? [markedPayday] : coveringScheduledDates(input.plan, rule, tx.date, tx, input.transactions);
+      for (const scheduledDate of dates) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
-        const relation = postingDateRelation(scheduledDate, tx.date, rule, tx);
-        if (!relation) continue;
+        const relation = markedPayday ? EARLY_PAYROLL_NOTE_RELATION : postingDateRelation(scheduledDate, tx.date, rule, tx);
+        if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
+          && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
         if (rule.settlesWhen === SETTLES_WHEN_AMOUNT_AT_LEAST) {
           const need = Math.abs(Number(scheduled[0].amount));
           if (!(Math.abs(amount) + IDENTITY_AMOUNT_EPSILON >= need)) continue;
@@ -4041,14 +4133,15 @@ function representedEventHitGroups(input) {
         // exact-scheduled-amount guard is not asked; the receipt settles at its actual amount. A debit rule keeps
         // the guard (Codex P2 on #1292). Without that pairing the incumbent guard applies unchanged.
         if (rule.settlesWhen === SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT
-          && !(relation === LM_MATCHED_RELATION && rule.direction === 'credit')) {
+          && !(rule.direction === 'credit' && (relation === LM_MATCHED_RELATION || markedPayday))) {
           const need = Math.abs(Number(scheduled[0].amount));
           if (!(isFinite(need) && isFinite(amount)
             && Math.abs(Math.abs(amount) - need) <= IDENTITY_AMOUNT_EPSILON)) {
             continue;
           }
         }
-        const admission = overlap ? undefined : { tx, plan: input.plan, mapping };
+        const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
+          native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         if (!billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission)) continue;
         if (rule.transactionKind === 'transfer') {
           const counterpartCount = countTransferCounterparts(tx, rule, input, amount,
@@ -4244,7 +4337,8 @@ function representedEventHitGroups(input) {
   for (const [txId, siblings] of byTx) {
     const outstanding = siblings.filter(hit => hit && hit.date <= hit.postingDate);
     const upcoming = siblings.filter(hit => hit && hit.date > hit.postingDate);
-    if (outstanding.length && upcoming.length && !deliberateLinksDisagree(txId)) {
+    if (outstanding.length && upcoming.length && !deliberateLinksDisagree(txId)
+      && !siblings.some(hit => hit.postingDateRelation === EARLY_PAYROLL_NOTE_RELATION)) {
       for (const hit of upcoming) {
         droppedUpcoming.add(hit.id + '@' + hit.date + '@' + txId);
       }
@@ -5442,16 +5536,18 @@ function observeCore(input, capture) {
     debts: (input.data && input.data.debts) || [],
   });
   claimProvedPayerReceipts(collapsed.transactions, input.provedPayerReceipts, mapDoc, input.data && input.data.plan);
-  stampLunchMoneyMatched(collapsed.transactions, identityRules, planForIdentity, mapDoc,
-    input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules);
   stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
+  const scheduleTrustAsOf = householdFinancialDate(input, observations);
+  const matchingRules = withPrivatePayrollItem(identityRules, input.payload?.payrollRecurringItemId);
+  stampLunchMoneyMatched(collapsed.transactions, matchingRules, planForIdentity, mapDoc,
+    input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules,
+    preCollapseTransactions, scheduleTrustAsOf);
   stampPendingReplacementHits(normalized.transactions, collapsed.transactions, {
     accountMap: mapDoc,
     plan: planForIdentity,
     identityRules,
     transactions: normalized.transactions,
   });
-  const scheduleTrustAsOf = householdFinancialDate(input, observations);
   // Observation has no selected current salary identity. Derive a diagnostic
   // target only if the incumbent native schedule provides one occurrence for
   // the slot in complete, current household-dated coverage. A broad history
@@ -5468,7 +5564,7 @@ function observeCore(input, capture) {
     transactions: collapsed.transactions,
     accountMap: mapDoc,
     plan: planForIdentity,
-    identityRules,
+    identityRules: matchingRules,
     transactionWindow: normalized.transactionWindow,
     asOf: scheduleTrustAsOf,
     salaryDiagnostic,
@@ -5525,7 +5621,7 @@ function observeCore(input, capture) {
   });
   const sameDay = sameDayDiscrepancies(result);
   const incomeUncertainty = futureIncomeUncertainty({ transactions: collapsed.transactions,
-    accountMap: mapDoc, plan: planForIdentity, identityRules,
+    accountMap: mapDoc, plan: planForIdentity, identityRules: matchingRules,
     transactionWindow: normalized.transactionWindow, asOf: scheduleTrustAsOf }, hitGroups.unique, hitGroups.ambiguous);
   const assembled = {
     writesCanonicalState: false,
@@ -5576,7 +5672,8 @@ function observeCore(input, capture) {
     asOf: dateOnly(normalized.fetchedAt),
     // N2: account sync fields reach the coverage stamp without joining the public report.
     accounts: normalized.accounts,
-    recurringItems: input.payload && input.payload.recurringItems,
+    recurringItems: recurringWithoutPrivatePayroll(input.payload?.recurringItems,
+      matchingRules !== identityRules ? input.payload.payrollRecurringItemId : null),
     lunchMoneyBudgets: input.payload && input.payload.lunchMoneyBudgets,
     lunchMoneyCategories: input.payload && input.payload.categories,
     // Part (b): the refusals of this observation's one review, never re-derived.
@@ -7434,8 +7531,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       : posting || 'unknown';
     // A note withdrawal still decides. The exact tag qualifies only on a proved posted debit.
     const billVerified = tx.pending !== true && (lastBillVerification(tx.notes || tx.note)
-      ?? (savingsPostingEvidence === 'posted' && amount > 0 && Array.isArray(derivedInput.tags)
-        && derivedInput.tags.some(tag => tag?.name === 'bill verified')));
+      ?? (savingsPostingEvidence === 'posted' && amount > 0 && exactBillVerifiedTag(derivedInput.tags)));
     const emittedRow = {
       id: localId,
       coverageRef: cardCoverageReference(tx),
@@ -7618,7 +7714,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // The bill-paid tie on every linked row (billPaidTie): Forecast then counts the occurrence paid in full at the
       // posted amount. The boolean only.
       // An occurrence linked through an above-range debit (aboveRangeTiedBillDebit) carries no paidTie: it counts once at
-      // the posted amount, unconfirmed, until the exact "bill verified" line (OD-071 rank 1, #1698).
+      // the posted amount. The existing posted verification marker decides the check (OD-071 rank 1, #1698; #2097).
       if (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
         && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
           opts.plan, opts.identityRules)) row.paidTie = true;

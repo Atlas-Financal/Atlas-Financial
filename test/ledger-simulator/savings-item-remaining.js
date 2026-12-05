@@ -88,7 +88,9 @@ async function opened(data) {
   const item = savings.items.find(row => row.id === ITEM);
   const html = page.sandbox.StackSheet.html(page.context(), 'savings:' + ITEM);
   const funding = savings.details.find(row => row.key === ITEM).itemFunding;
-  return { card: [item.saved, item.needed], terms: amounts(html), funding, text: walk(html).text };
+  // The Stack row as the household reads it: the one list item that opens this sheet.
+  const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + ITEM + '"[\\s\\S]*?</li>')) || [''])[0];
+  return { card: [item.saved, item.needed], terms: amounts(html), funding, text: walk(html).text, rowText: walk(rowHtml).text, rowHtml };
 }
 
 const expectWithheld = result => assert.equal(result.terms.get('Remaining'), '—',

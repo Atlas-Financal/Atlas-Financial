@@ -15,13 +15,9 @@
  *
  * `node test/test-income-recognition-owner-policy.js`
  */
-const fs = require('fs');
 // The "never" assertions read every page script, the Stack page included.
 const { neverRaw } = require('./lib/page-scripts');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -30,13 +26,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs((Number(a) || 0) - (Number(b) || 0)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
 
 function addCalendarDays(date, n) {
   const [y, m, d] = String(date).split('-').map(Number);
@@ -129,24 +118,6 @@ function income(period, id, date) {
     row && row.id === id && (!date || row.date === date));
 }
 
-function loadComposer() {
-  const app = read('public/app.js');
-  const plan = read('public/stack-saved-close.js'); // the drawing moved here from the deleted classic page (C1 S7)
-  const functions = [
-    'glanceSignedMoney', 'glanceMoney', 'glanceLineLabel',
-    'calendarCurrentUnavailableHtml', 'calendarIncomeHtml',
-  ];
-  const source = ['money', 'money2', 'escapeHtml', 'fmtDate'].map(name =>
-    grab(app, new RegExp(`^const ${name} = .*$`, 'm'))
-  ).concat(functions.map(name =>
-    grab(plan, new RegExp(`^function ${name}\\([\\s\\S]*?\\n\\}`, 'm'))
-  )).join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ calendarIncomeHtml });`,
-    { Forecast: F }
-  );
-}
-
 function unconfirmed(row) {
   if (!row) return false;
   if (row.status === 'received' || row.status === 'relied-upon') return false;
@@ -200,15 +171,6 @@ console.log('\n=== 2. Sep 11 Seaspan payday morning: Dale relied-upon without an
     'Payday balance still includes both salaries; recognition is status, not a new dollar');
   ok(near(period.currentBalance, OPENING),
     'Current Balance stays the synthetic opening; no deposit was invented');
-  const page = loadComposer();
-  const html = page.calendarIncomeHtml(period);
-  ok(html.includes('data-period-income="payroll" data-income-status="relied-upon"')
-      && /Dale salary/.test(html),
-    'page prints Forecast Dale status as relied upon');
-  ok(html.includes('data-period-income="amandaSalary15"')
-      && !html.includes('data-period-income="amandaSalary15" data-income-status="relied-upon"')
-      && !html.includes('data-period-income="amandaSalary15" data-income-status="received"'),
-    'page does not print Amanda as relied upon or received');
 }
 
 console.log('\n=== 3. Same-day Jan 15: Dale recognized, Amanda unconfirmed until evidence ===');
@@ -272,10 +234,6 @@ console.log('\n=== 5. The day before a Seaspan payday does not recognize Dale ==
 
 console.log('\n=== 6. Pages print Forecast; they do not own income recognition ===');
 {
-  const src = read('public/stack-saved-close.js');
-  const incomeFn = grab(src, /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
-  ok(/row\.status === 'relied-upon'/.test(incomeFn),
-    'the saved-close drawing prints Forecast relied-upon status');
   ok(neverRaw(/isDaleSeaspanPaydayRecognition|Seaspan payday/).length === 0,
   'no page script (classic or Stack) decides Seaspan payday recognition');
 }

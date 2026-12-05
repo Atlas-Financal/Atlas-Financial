@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { isMainThread } = require('node:worker_threads');
 const Fixture = require('../fixtures/budget-surface-data');
 const savingsFixture = require('../fixtures/planned-savings-clarity-data');
@@ -81,12 +80,6 @@ async function proveDatedSavingsStillVisible() {
   } } };
   const page = await loadStackPage({ data: retained });
   assert.equal(page.status(), 'rendered');
-  const html = vm.runInContext(`(() => {
-    const { data, recommendation } = StackBlocks.context();
-    const period = recommendation.payPeriodViews.find(view => view.timelineRole === 'current');
-    return calendarWaterfallHtml(period, data.liveOverlay, null, data.plan, true,
-      { inventory: recommendation.savingsInventory, asOf: data.meta.asOf });
-  })()`, page.sandbox);
   // Forecast's own publication, as the Stack page receives it: two dated account reports of 300.01 and 200.02
   // (500.03 together), each dated, with the two backed allocations of 169.37 and 45.67 (215.04 together).
   // (Read through JSON: the page's sandbox arrays are another realm's.)
@@ -94,10 +87,12 @@ async function proveDatedSavingsStillVisible() {
   assert.deepEqual(pools.map(pool => [pool.observedCash, pool.observedAsOf, pool.status]),
     [[300.01, data.meta.asOf, 'backed'], [200.02, data.meta.asOf, 'backed']]);
   assert.deepEqual(pools.map(pool => pool.allocations.map(row => row.backed)), [[169.37], [45.67]]);
-  // The saved-close drawing the Stack page ships (public/stack-saved-close.js) still shows both totals.
-  // Two dated account reports total 500.03; the two backed allocations total 215.04.
-  assert.match(html.split('data-operating-question="savings"')[1].split('</summary>')[0], /500\.03/);
-  assert.match(html, /data-budget-savings-total-saved>[^\n]*215\.04/);
+  // The removed calendar never drew this active period in production.
+  // Keep both independent totals checked on Forecast's dated publication.
+  const stock = page.context().recommendation.savingsInventory.reportedStock;
+  assert.equal(stock.amount, 500.03);
+  assert.equal(stock.asOf, data.meta.asOf);
+  assert.equal(pools.flatMap(pool => pool.allocations).reduce((sum, row) => sum + Math.round(100 * row.backed), 0), 21504);
 }
 
 async function proveHeldPayrollUsesRegime() {
@@ -168,6 +163,9 @@ async function proveEarlyEmployerPicture() {
     assert.equal(shown.active.stackSummary.income.total.trust, 'calculated');
     const clearTrust = { income: 'calculated', householdBudgetHold: null, surplus: 'estimated' };
     assert.deepEqual(publishedTrust(shown.active), clearTrust);
+    const priorOptions = Object.fromEntries(['simOptions', 'planOptions']
+      .map(key => [key, JSON.parse(JSON.stringify(shown.advice[key]))]));
+    for (const options of Object.values(priorOptions)) assert.equal(Object.hasOwn(options, 'retainedEarlyDepositNotice'), false);
 
     mock.mode('failure');
     const failed = await seeded.serve(canonical, env, { forceRefresh: true });
@@ -178,6 +176,7 @@ async function proveEarlyEmployerPicture() {
     assert.equal(failedView.active.stackSummary.income.total.trust, 'calculated');
     assert.deepEqual(publishedTrust(failedView.active), clearTrust);
     assert.deepEqual(displayedAmounts(failedView.waterfall), displayedAmounts(shown.waterfall));
+    assert.doesNotMatch(failedView.waterfall, /Early deposit to confirm/);
     mock.mode('ok');
 
     mock.payload(providerPayload(true));
@@ -219,11 +218,15 @@ async function proveEarlyEmployerPicture() {
         '#1713 retained income is at most estimated; the other published tags do not rise');
       assert.doesNotMatch(view.waterfall, /\bdata-(?:[\w-]+-)?trust="(?:calculated|verified|confirmed)"/);
       assert.equal(held.refreshTrust.exactFiguresAvailable, false);
-      assert.equal(JSON.stringify(view.advice.simOptions), JSON.stringify(shown.advice.simOptions));
-      assert.equal(JSON.stringify(view.advice.planOptions), JSON.stringify(shown.advice.planOptions));
+      for (const [key, priorOptionsForKey] of Object.entries(priorOptions)) {
+        assert.deepEqual(JSON.parse(JSON.stringify(view.advice[key])),
+          { ...priorOptionsForKey, retainedEarlyDepositNotice: true }, key + ' adds only the display notice');
+      }
       assert.match(view.waterfall, /\$2,600/);
       assert.deepEqual(displayedAmounts(view.waterfall), displayedAmounts(shown.waterfall));
-      assert.doesNotMatch(view.waterfall, /Early deposit to confirm|733\.11|3,333\.11/);
+      assert.match(view.waterfall, /Early deposit to confirm/);
+      assert.deepEqual(structuredClone(view.active.stackSummary.income.earlyDeposit), { status: 'to-confirm', planned: [] });
+      assert.doesNotMatch(view.waterfall, /data-row="income-plan-to-confirm"|733\.11|3,333\.11/);
     }
 
     mock.payload(providerPayload(false, '17:57'));

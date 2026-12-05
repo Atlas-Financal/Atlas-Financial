@@ -37,18 +37,6 @@ eq(O.postedBalanceEvidenceInstant(O.normalizeLunchMoneyAccount({ ...raw, balance
   balance_as_of: raw.updated_at })), raw.updated_at, 'valid legacy semantic date retains precedence over explicit null v2');
 }
 
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {},
-  classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {},
-  querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const page = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {},
-    documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-page.window = page; page.matchMedia = () => ({ matches: false, addEventListener() {} });
-for (const name of ['app', 'bill-detail', 'stack-boot', 'stack-saved-close']) {
-  if (name === 'bill-detail') vm.runInContext('App.boot=()=>{};', page);
-  vm.runInContext(fs.readFileSync(path.join(root, 'public/' + name + '.js'), 'utf8'), page);
-}
 const known = new Set(['valid-v2', 'legacy-date', 'legacy-over-null', 'offset-date', 'calendar-date', 'v2-over-update', 'sender-unknown', 'pending-movement', 'household-midnight-current']);
 const reported = new Set([...known, 'stale-date', 'stale-both', 'prior-year', 'prior-household-day', 'blocked-prior-day', 'withdrawal-stale', 'negative-stale', 'zero-stale']);
 for (const mode of ['null-object-update', 'null-legacy-fetch', 'null-v2-sync', 'legacy-over-null',
@@ -61,21 +49,13 @@ for (const mode of ['null-object-update', 'null-legacy-fetch', 'null-v2-sync', '
   eq(JSON.stringify(original), before, mode + ': raw input is unchanged');
   const data = { ...original.data, plan: { ...original.data.plan, savingsPoolObservation: report.savingsPools } };
   const advice = F.recommend(data.plan, data.meta.asOf, { weeklyVariable: 40, debts: data.debts, ...data.liveOverlay });
-  page.src = { plan: data.plan, debts: data.debts, asOf: data.meta.asOf, advice,
-    liveOverlay: data.liveOverlay, weekly: 40, weeklyOverride: 40 };
   const inventory = advice.savingsInventory;
   // The shared Forecast savings publication, called on Forecast directly (the previous page's wrapper only selected it).
   const daily = F.savingsFundingPublication(advice.savingsFunding, { asOf: data.meta.asOf, advice, periodId: null });
-  page.period = advice.payPeriodViews.find(row => row.timelineRole === 'current'); page.plan = data.plan;
-  page.alloc = advice.paydayAllocation; page.overlay = data.liveOverlay;
-  page.savings = { inventory, daily, asOf: data.meta.asOf };
-  const html = vm.runInContext('calendarWaterfallHtml(period, overlay, alloc, plan, true, savings)', page);
-  const summary = html.split('data-operating-question="savings"')[1].split('</summary>')[0];
   const stockAmount = mode === 'withdrawal-stale' ? 39.02 : mode === 'negative-stale' ? -3.12 : mode === 'zero-stale' ? 0 : 119;
-  assert.match(summary, reported.has(mode) ? new RegExp(Math.abs(stockAmount).toFixed(2).replace('.', '\\.')) : /Unavailable/, mode + ': actual active composer stock headline'); checks++;
   eq(inventory.reportedStock.amount, reported.has(mode) ? stockAmount : null, mode + ': independent signed reported stock cents');
   if (reported.has(mode)) {
-    assert.match(summary, /data-budget-savings-observed-date>Observed /, mode + ': date is visible beside headline'); checks++;
+    eq(inventory.reportedStock.balanceThrough, report.savingsPools.accounts.map(row => row.evidenceDate).sort().at(-1), 'publication keeps the later receipt date');
     eq(inventory.reportedStock.evidenceTrust, 'provider-reported', 'a dated provider report is not promoted to verified current backing');
   }
   eq(inventory.observedStock.status, known.has(mode) ? 'ready' : 'unavailable', mode + ': independently dated stock gate');
@@ -89,19 +69,16 @@ for (const mode of ['null-object-update', 'null-legacy-fetch', 'null-v2-sync', '
   if (['sender-unknown', 'blocked-prior-day'].includes(mode)) {
     eq(advice.cardMinimumPayments.status, 'unavailable', 'unknown card cash/minimum stays unknown');
     eq(daily.period.proposal, null, 'known savings stock does not recover spending/funding permission');
-    assert.match(html.split('data-operating-question="07"')[1].split('</summary>')[0], /Unavailable/); checks++;
   }
   if (['prior-household-day', 'blocked-prior-day'].includes(mode)) {
     eq(report.savingsPools.accounts.map(row => row.evidenceDate), ['2026-10-05', '2026-10-05'], 'UTC prefix does not replace Vancouver financial date');
-    assert.match(summary, /Observed 2026-10-05/); checks++;
-    assert.doesNotMatch(summary, /Observed 2026-10-06/); checks++;
   }
-  if (mode === 'prior-year') { assert.match(summary, /Observed 2025-10-05/); checks++; }
+  if (mode === 'prior-year') eq(inventory.reportedStock.balanceThrough, '2025-10-05', 'the historical stock keeps its observation date');
   if (mode === 'pending-movement') {
     eq(inventory.observedStock.pendingState, 'unresolved', 'posted stock and pending movement remain distinct');
     eq(daily.period.proposal, null, 'pending movement never earns a funding proposal');
   }
-  eq(JSON.stringify(original), before, mode + ': Forecast and renderer leave source unchanged');
+  eq(JSON.stringify(original), before, mode + ': Forecast leaves source unchanged');
 }
 dateBoundaryChecks();
 // Source qualification consumes the incumbent reserve observation without
@@ -136,4 +113,4 @@ for (const mutate of [
   eq(receipt.readyForReconciliation, false, 'invalid or ambiguous reserve evidence keeps qualification withheld');
   eq(receipt.failClosedReasons, ['required-cash-balance-unproven'], 'the precise balance gap remains visible');
 }
-console.log('PASS v2 observer -> Forecast -> saved-close drawing stock: ' + checks + ' independent checks; semantic/legacy dates, unknown cash, pending, stale/future/malformed and identity/currency holds');
+console.log('PASS v2 observer -> Forecast stock: ' + checks + ' independent checks; semantic/legacy dates, unknown cash, pending, stale/future/malformed and identity/currency holds');

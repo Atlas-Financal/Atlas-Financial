@@ -79,8 +79,10 @@ function view(evidenceState) {
 }
 const LINES = [
   { id: 'travelvisa', label: 'Blue Visa', paid: fig(400, 'calculated'), spent: fig(400, 'calculated'), minimum: fig(25, 'calculated'),
+    minimumPaid: fig(25, 'calculated'),
     toGo: fig(0, 'calculated'), status: 'paid-back', minimumCovered: { value: true, trust: 'calculated' }, transactions: [] },
   { id: 'cashback', label: 'Green Card', paid: fig(100, 'calculated'), spent: fig(260, 'estimated'), minimum: fig(30, 'estimated'),
+    minimumPaid: fig(10, 'estimated'),
     toGo: fig(160, 'estimated'), status: 'to-go', minimumCovered: { value: false, trust: 'estimated' }, transactions: [] },
 ];
 function context(v, totalsTrust = 'calculated') {
@@ -93,7 +95,7 @@ function context(v, totalsTrust = 'calculated') {
       power: [{ date: '2031-03-06', amount: 80, amountBasis: 'posted-actual', trust: 'calculated', paidState: 'paid', paidConfirmed: true }] } },
     Forecast: { cardPeriodMovements: () => ({}), stackCreditLines: () => ({ lines: withTargets(LINES),
       totals: { paid: 500, spent: 660, trust: totalsTrust, completeness: 'complete', excluded: [], reasons: [],
-        minimumsPaid: { amount: 500, trust: totalsTrust, reasons: [] }, minimumsDue: { amount: 55, trust: 'calculated', reasons: [] }, minimumsDueCount: 2, minimumsCoveredCount: 1, minimumsCoveredTrust: totalsTrust,
+        minimumsPaid: { amount: 500, trust: totalsTrust, reasons: [] }, minimumsDue: { amount: 55, trust: 'calculated', reasons: [] }, minimumsPaidCapped: { amount: 35, trust: totalsTrust, reasons: [] }, minimumsDueCount: 2, minimumsCoveredCount: 1, minimumsCoveredTrust: totalsTrust,
         paidBack: { amount: 500, trust: totalsTrust, reasons: [] }, target: { amount: 660, trust: totalsTrust, reasons: [] },
         targetCovered: { value: false, trust: totalsTrust, reasons: [] } } }) },
   };

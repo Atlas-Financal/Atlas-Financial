@@ -2,13 +2,14 @@
 const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 
 
-// #1808 (Dale, #821 7263574345): on the Stack Savings card each item row always shows funded / needed, with its bar
-// on funding, and never switches to spent once a purchase is tagged. The card and opened item read Forecast’s publications. These single
-// readings have no proven opening allocation. The sheet shows Spent and its rows; Funded and Remaining are dashes.
+// #1808 (Dale, #821 7263574345), amended by #2181 (LEAD 15, B5): on the Stack Savings card an item row is funded / needed
+// until a purchase is tagged to it. Once spending is tagged, the row prints what its opened sheet prints, in plain words:
+// the sheet's Funded (a dash, and no bar, where the sheet has a dash) and the sheet's Spent. These single readings have no
+// proven opening allocation, so the sheet shows Spent and its rows with Funded and Remaining as dashes, and so does the row.
 //
 // Invented household (test/acceptance/harness.js): one sinking-fund goal of 100 due Nov 12, a tag linked to it and
-// a 35 purchase carrying that tag, through the observer and the served Stack scripts. Controls: a refund leaves the
-// row on funded / needed, and the opened view lists every tagged row.
+// a 35 purchase carrying that tag, through the observer and the served Stack scripts. Controls: a refund nets into the sheet's
+// Spent and the row follows it, and the opened view lists every tagged row.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -80,11 +81,11 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
     assert.equal(spend.amount, rows.reduce((t, r) => t + r[1], 0));
     assert.notEqual(spend.amount, item.saved);
   });
-  check(`${name}: the row is funded / needed, with its bar on funding`, () => {
+  check(`${name}: the row tells the sheet's story: the same Spent, and a dash for the Funded the sheet withholds`, () => {
     assert.ok(s.row, 'the item has a row that opens');
-    assert.equal(walk(s.row).text, `Invented savings goal | ${whole(item.saved)} | / ${whole(item.needed)}`);
-    const width = Number((s.row.match(/width:([\d.]+)%/) || [])[1]);
-    assert.ok(Math.abs(width - Math.min(100, 100 * item.saved / item.needed)) < 1e-6);
+    assert.equal(walk(s.row).text, `Invented savings goal | — saved · ${cents(spend.amount)} spent`);
+    assert.ok(!/width:/.test(s.row), 'no bar draws an unproven share');
+    assert.ok(item.saved > 0, 'the pour still publishes its own share; the row does not print it');
   });
   check(`${name}: the opened item shows its tally and purchases with dashes for unproven amounts`, () => {
     assert.deepEqual(terms(s.sheet), [['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']]);

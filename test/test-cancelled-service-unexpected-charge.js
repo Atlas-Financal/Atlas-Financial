@@ -114,18 +114,6 @@ function grab(src, re, label) {
   return match[0];
 }
 
-function loadMetricComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(planSrc, /^function householdBudgetMetric\([\s\S]*?\n\}$/m, 'householdBudgetMetric'),
-  ].join('\n');
-  return vm.runInNewContext(`${source}\n({ householdBudgetMetric });`);
-}
-
 const merchantCases = [
   ['mailchimp', 'MAILCHIMP *M123'],
   ['calendly', 'CALENDLY'],
@@ -194,13 +182,6 @@ console.log('\n=== 3. posted debit is Other Spending once and carries disclosure
   ok(other && other.recon.length === 4
       && other.recon.every(row => row.unexpectedStatus === 'cancelled-service-charge'),
     'each recon row preserves the cancelled-service unexpected status');
-  const html = loadMetricComposer().householdBudgetMetric('Spent', other.spent, {
-    recon: other.recon,
-    id: other.id,
-  });
-  ok((html.match(/Unexpected charge from cancelled service/g) || []).length === 4
-      && /Unexpected charge from cancelled service: AICHATAPP/.test(html),
-    'the incumbent Spent drill-down visibly identifies the unexpected charge');
 }
 
 console.log('\n=== 4. pending to posted reconciliation remains one economic charge ===');
@@ -215,20 +196,16 @@ console.log('\n=== 4. pending to posted reconciliation remains one economic char
     pendingPostedDuplicate: true,
   });
   const other = otherRow(advise(plan, [posted, pending]));
-  // Budget audit (#922): the unresolved pending mate is no longer hidden
-  // as a Subscriptions bill, so it may appear in recon flagged as the
-  // posted row's duplicate (as for any label); it is never a second charge.
-  // Pending look-alike rule (#881 rebuild): the drill-down lists it too,
-  // marked "Possible duplicate", while Spent still counts the charge once.
-  const counted = other ? other.recon.filter(row => !(row.pending === true && row.pendingPostedDuplicate === true)) : [];
-  const dupHtml = other ? loadMetricComposer().householdBudgetMetric('Spent', other.spent, { recon: other.recon, id: other.id }) : '';
-  const listedIds = (dupHtml.match(/data-tx-id="tx-ai-[a-z]+"/g) || []).sort();
-  const markedRows = (dupHtml.match(/<li[^>]*>[\s\S]*?<\/li>/g) || []).filter(li => li.includes('data-possible-duplicate'));
-  ok(other && near(other.spent, 44.99) && near(other.hold, 44.99)
-      && counted.length === 1 && counted[0].id === 'tx-ai-posted'
-      && other.recon.every(row => row.id === 'tx-ai-posted' || (row.pending === true && row.pendingPostedDuplicate === true))
-      && JSON.stringify(listedIds) === JSON.stringify(['data-tx-id="tx-ai-pending"', 'data-tx-id="tx-ai-posted"'])
-      && markedRows.length === 1 && markedRows[0].includes('data-tx-id="tx-ai-pending"'),
+  // The native sheet no longer prints the retired renderer's duplicate
+  // badge. Preserve the ledger proof: both rows reach reconciliation,
+  // only the pending row is the duplicate, and only the posted row counts.
+  const recon = other?.recon || [];
+  const pendingMate = recon.find(row => row.id === pending.id);
+  const counted = recon.filter(row => !(row.pending === true && row.pendingPostedDuplicate === true));
+  ok(other && near(other.spent, posted.amount) && near(other.hold, posted.amount)
+      && JSON.stringify(recon.map(row => row.id).sort()) === JSON.stringify([pending.id, posted.id].sort())
+      && pendingMate?.pending === true && pendingMate.pendingPostedDuplicate === true
+      && counted.length === 1 && counted[0].id === posted.id,
     'posted side is counted once; unresolved pending mate is not a second charge',
     JSON.stringify(other && { spent: other.spent, recon: other.recon.map(row => row.id) }));
 }

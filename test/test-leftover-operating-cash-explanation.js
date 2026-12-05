@@ -246,7 +246,7 @@ function packetKeys(obj) {
   return obj && typeof obj === 'object' ? Object.keys(obj) : [];
 }
 
-const planSrc = read('public/stack-saved-close.js');
+const stackSrc = read('public/stack-waterfall.js');
 const { readForecastSource } = require('./lib/engine-source');
 const forecastSrc = sourceText(readForecastSource());
 
@@ -562,14 +562,9 @@ console.log('=== E. Page reprints Forecast identities and does not compute a gap
       && expl.movements[0].operatingCashEffect === 'leaves-operating-cash'
       && !!expl.movements[0].operatingCashEffectNote,
     'Forecast publishes leftover, Current Balance, sameContract, and effect notes');
-  const waterfallFn = grab(planSrc, /^function calendarWaterfallHtml\([\s\S]*?\n\}$/m,
-    'calendarWaterfallHtml');
-  ok(/Balance After Deductions/.test(waterfallFn)
-      && !/operatingCashExplanationHtml\(period\.operatingCashExplanation\)/.test(waterfallFn)
-      && !/data-operating-question="08"/.test(waterfallFn)
-      && !/projectedEnding|afterDebtRepayment/.test(waterfallFn)
-      && !/'08'|'09'|'10'|'11'/.test(waterfallFn),
-    'calendarWaterfallHtml stops at Balance After Deductions and does not print the explanation');
+  const saved = grab(stackSrc, /^  function savedCloseHtml\([\s\S]*?\n  \}/m, 'savedCloseHtml');
+  ok(/Balance After Deductions/.test(saved) && !/operatingCashExplanation|projectedEnding|afterDebtRepayment/.test(saved),
+    'the saved close ends at Balance After Deductions');
 
   ok(require('./lib/page-scripts').neverCode(/householdInternalMovements|TFR-/).length === 0,
     'no page script pairs transfers or subtracts leftover from cash');

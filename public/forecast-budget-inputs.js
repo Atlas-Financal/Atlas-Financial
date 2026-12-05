@@ -60,6 +60,10 @@
       observedCash: overlay && overlay.observedCash,
       operatingPlanNote: overlay && overlay.operatingPlanNote,
       ...(budgetIncomeHoldWithoutPicture(data) ? { coldIncomeHold: true } : {}),
+      // The retained amount/date stay with the accepted historical picture. An income hold only adds a notice.
+      ...(overlay?.applied === true && overlay.retainedRefresh?.figureTrust === 'estimated'
+        && overlay.retainedRefresh.attempt?.qualified === false && overlay.retainedRefresh.attempt.reason === 'current-plan-withheld'
+        ? { retainedEarlyDepositNotice: true } : {}),
       ...(overlay?.retainedRefresh?.figureTrust === 'estimated' ? { retainedFigureTrust: 'estimated' } : {}),
       periodHistory: Array.isArray(data && data.periodHistory) ? data.periodHistory : null,
       periodHistoryStatus: data && data.periodHistoryStatus && typeof data.periodHistoryStatus === 'object'

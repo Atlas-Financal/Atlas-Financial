@@ -1,9 +1,15 @@
 'use strict';
-/* Owner decision (#821, 2026-11-18): whether a plan bill's amount is fixed (`amountFixed`, #1320's D2 remainder rule)
- * comes from its Lunch Money payment history, never a hand mark. One separate bounded read (GET /v2/transactions over
- * 200 days) feeds only that flag. A bill is fixed when the latest min(6, count) of its identified posted CAD payments on
- * the rule's own account for completed occurrences (never the current one, whose payment D2 reads), with count >= 3, are all equal to the cent and equal to the plan amount, and the newest is no
- * older than two of the bill's intervals. Anything uncertain leaves it not fixed. Recomputed on every observation.
+/* Rule 17 (Grok Bot, Plan #6 thread, recorded on #1832 comments 7345620894 /
+ * 7346859104 / 7346998045): matching payment history NEVER makes a bill fixed
+ * (`amountFixed`, #1320's D2 remainder rule). A bill is fixed only when its
+ * Lunch Money recurring item says so and Dale has confirmed that item; no such
+ * record exists, so for now every bill reads as variable. The 200-day history
+ * read still runs (it feeds the bill sheet's payment series), and a hand mark
+ * is still dropped from the served plan, but no payment pattern -- however
+ * many equal, distinct, recent completed occurrences -- derives the flag.
+ * The D2 remainder rule itself stays: a bill whose served plan row carries
+ * `amountFixed: true` (a future Dale-approved derivation) still keeps its
+ * remainder; that mechanics is pinned in test-bill-partial-remainder.js.
  *
  * Path: invented raw Lunch Money payload (with and without the history read) -> scripts/provider-observe.js ->
  * scripts/live-plan.js (acceptance harness) -> served plan -> Forecast.recommend. The fetch itself runs against a
@@ -45,36 +51,38 @@ function serve({ bills = [HYDRO], history, transactions = [], identityRules } = 
 }
 const fixedFor = (txs, opts = {}) => serve({ ...opts, history: { transactions: txs, ...(opts.historyExtra || {}) } });
 
-console.log('1. The rule');
+console.log('1. The rule: no payment pattern derives fixed');
 {
-  ok(fixedFor(monthly([90, 90, 90])).fixed('hydro'), 'three posted payments of exactly the plan amount: fixed');
-  ok(fixedFor(monthly([80, 85, 90, 90, 90, 90, 90, 90])).fixed('hydro'), 'eight payments, the latest six all 90: fixed (only the last six count)');
-  ok(!fixedFor(monthly([90, 90, 90, 90, 90, 90, 90, 85])).fixed('hydro'), 'the newest payment changed to 85: not fixed (a price change turns it off)');
+  ok(!fixedFor(monthly([90, 90, 90])).fixed('hydro'), 'three posted payments of exactly the plan amount: not fixed (history never fixes)');
+  ok(!fixedFor(monthly([80, 85, 90, 90, 90, 90, 90, 90])).fixed('hydro'), 'eight payments, the latest six all 90: not fixed');
+  ok(!fixedFor(monthly([90, 90, 90, 90, 90, 90, 90, 85])).fixed('hydro'), 'the newest payment changed to 85: not fixed');
   ok(!fixedFor(monthly([90, 90, 85, 90, 90, 90])).fixed('hydro'), 'one of the last six differs: not fixed');
   ok(!fixedFor(monthly([95, 95, 95])).fixed('hydro'), 'identical, but 95 against a plan amount of 90: not fixed');
   ok(!fixedFor(monthly([90, 90])).fixed('hydro'), 'only two payments: not fixed');
   ok(!fixedFor(monthly([90, 90, 90], 7)).fixed('hydro'), 'newest payment Jul 12, more than two months before Oct 14: not fixed (stale)');
   // Two monthly intervals are 62 days. By hand: Aug 13 to Oct 14 is 18 + 30 + 14 = 62 days, Aug 12 is 63.
+  // Recency no longer matters for the flag -- neither date fixes the bill -- but the boundary still proves the
+  // derivation runs the same history read either way.
   const ending = last => [pay(90, '2026-06-13'), pay(90, '2026-07-13'), pay(90, last)];
-  ok(fixedFor(ending('2026-08-13')).fixed('hydro'), 'newest payment Aug 13, exactly 62 days before Oct 14: fixed');
+  ok(!fixedFor(ending('2026-08-13')).fixed('hydro'), 'newest payment Aug 13, exactly 62 days before Oct 14: not fixed');
   ok(!fixedFor(ending('2026-08-12')).fixed('hydro'), 'newest payment Aug 12, 63 days before Oct 14: not fixed');
 }
 
 console.log('1b. The current occurrence\'s own payment never decides (Codex P1 on #1355)');
 {
   // The live 200-day read overlaps the current period. By hand: three completed $90 occurrences (Jul, Aug, Sep 12) plus
-  // the current Oct 12 payment of $40, in both reads. The flag must stand, so D2 keeps 90 - 40 = 50 still due.
+  // the current Oct 12 payment of $40, in both reads. The bill is not fixed, so D2 keeps no remainder: PAID at 40.
   const current = pay(40, '2026-10-12');
   const s = fixedFor(monthly([90, 90, 90]).concat(current), { transactions: [current] });
   const rec = F.recommend(s.plan, s.w.asOf, { currentPeriodActuals: s.result.data.liveOverlay.currentPeriodActuals, debts: s.result.data.debts });
   const period = rec.defaultView.calendarPeriods.find(p => p.start <= s.w.asOf && p.end >= s.w.asOf);
   const row = period.bills.find(b => b.id === 'hydro');
-  ok(s.fixed('hydro') && row && row.status === 'still due' && row.actual === 40 && row.remaining === 50,
-    'three completed $90 payments plus a current $40 in the history: still fixed, still due with 50 remaining',
+  ok(!s.fixed('hydro') && row && row.status === 'PAID' && row.actual === 40 && row.remaining === 0,
+    'three completed $90 payments plus a current $40 in the history: not fixed, PAID at 40 with nothing remaining',
     row && `${s.fixed('hydro')} ${row.status} ${row.actual} ${row.remaining}`);
   // A price change shows on the first refresh after a completed occurrence at the new price.
-  ok(fixedFor(monthly([90, 90, 90]).concat(pay(85, '2026-10-12'))).fixed('hydro'),
-    'a current payment of 85 alone does not yet turn it off (it may be a partial payment)');
+  ok(!fixedFor(monthly([90, 90, 90]).concat(pay(85, '2026-10-12'))).fixed('hydro'),
+    'a current payment of 85 alone does not fix it (and never did: history never fixes)');
   ok(!fixedFor(monthly([90, 90, 85]).concat(pay(85, '2026-10-12'))).fixed('hydro'),
     'once a completed occurrence was paid at 85, it is not fixed');
   ok(!fixedFor(monthly([90, 90]).concat(pay(90, '2026-10-12'))).fixed('hydro'),
@@ -111,12 +119,12 @@ console.log('4. Fail closed, and no hand mark survives');
   ok(!noRead.fixed('hydro') && !Object.hasOwn(noRead.plan.bills[0], 'amountFixed') && !Object.hasOwn(noRead.report, 'derivedAmountFixed'),
     'no history read: a hand amountFixed mark is dropped from the served plan, and the report carries no derivation');
   const handVaries = fixedFor(monthly([90, 90, 85]), { bills: [{ ...HYDRO, amountFixed: true }] });
-  ok(!handVaries.fixed('hydro'), 'a hand mark on a bill whose history varies: not fixed (the history decides)');
+  ok(!handVaries.fixed('hydro'), 'a hand mark on a bill whose history varies: not fixed (history never fixes)');
   const data = require('../data.json');
   ok(!(data.plan.bills || []).some(b => b && Object.hasOwn(b, 'amountFixed')), 'data.json carries no hand amountFixed mark');
 }
 
-console.log('5. The history read moves nothing but the flag and the bill sheet\'s history');
+console.log('5. The history read moves nothing but the bill sheet\'s history');
 {
   // The same world with and without the read. Hydro is paid in full on Oct 12, so D2 has no remainder to hold: every
   // served figure, the observation report and the whole recommend() output must be identical once the amountFixed key
@@ -128,7 +136,7 @@ console.log('5. The history read moves nothing but the flag and the bill sheet\'
   const without = serve({ transactions: txs });
   const withRead = fixedFor(monthly([90, 90, 90]).concat(monthly([110, 110, 110]).map(t => ({ ...t, payee: 'Invented other' }))),
     { transactions: txs });
-  ok(withRead.fixed('hydro') && !without.fixed('hydro'), 'control: the read derives the flag, and without it there is none');
+  ok(!withRead.fixed('hydro') && !without.fixed('hydro'), 'control: the read derives no flag, and without it there is none');
   const recOf = s => F.recommend(s.plan, s.w.asOf, { currentPeriodActuals: s.result.data.liveOverlay.currentPeriodActuals, debts: s.result.data.debts });
   const same = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b));
   ok(same(without.result.data, withRead.result.data), 'the served data is identical apart from amountFixed and the bill sheet\'s series');

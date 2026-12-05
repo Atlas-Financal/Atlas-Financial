@@ -23,7 +23,7 @@ const ROOT = path.join(__dirname, '..', '..');
 //   page.context()           what the shell hands every block ({ data, plan, recommendation, selectedPeriodKey, Forecast })
 //   page.errors              anything the page sent to console.error
 const STACK_SCRIPTS = ['app.js', 'display-name.js', ...ENGINE_SCRIPTS,
-  'bill-detail.js', 'stack-boot.js', 'stack-saved-close.js',
+  'bill-detail.js', 'stack-boot.js',
   'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js'];
 
 function recordingDocument() {
@@ -140,4 +140,21 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
 
 const stripMarkup = html => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
-module.exports = { loadStackPage, stripMarkup, STACK_SCRIPTS };
+// An invented cold employer-income hold over the supplied plan and archive.
+function loadHeldStackPage(data, periodHistory) {
+  const Forecast = require('../../public/forecast');
+  const shown = structuredClone(data);
+  const asOf = shown.meta.asOf;
+  const date = Forecast.addDays(asOf, 1);
+  shown.plan.opening = { ...shown.plan.opening, asOf, incomeReconciliation: {
+    status: 'unavailable', asOf, issues: [{ id: 'payroll', date, reason: 'posted-income-occurrence-unresolved' }],
+  } };
+  shown.liveOverlay = { applied: true, effectiveAsOf: asOf, operatingPlan: 'unavailable',
+    operatingPlanNote: Forecast.incomeReconciliationState(shown.plan, asOf).reason,
+    currentPeriodActuals: { transactionCoverage: 'complete' },
+  };
+  shown.periodHistory = periodHistory;
+  return loadStackPage({ data: shown });
+}
+
+module.exports = { loadStackPage, loadHeldStackPage, stripMarkup, STACK_SCRIPTS };

@@ -27,16 +27,13 @@ const root = process.env.ATLAS_TEST_APP_ROOT || path.resolve(__dirname, '..');
 // The renderers index.html loads. Every stack-*.js index.html loads must be listed here (checked below), so a new Stack
 // file cannot escape the guard.
 const COVERED = ['app', 'stack-boot', 'bill-detail', 'forecast-card-period', 'forecast-chequing',
-  'stack-shell', 'stack-waterfall', 'stack-cards', 'stack-credit', 'stack-sheet', 'stack-saved-close'];
+  'stack-shell', 'stack-waterfall', 'stack-cards', 'stack-credit', 'stack-sheet'];
 
 // Property reads that hold markup a renderer built on purpose (formatted
 // money with trust marks, a nested section). Each is pinned to its exact
 // count, so a new raw read of the same name still fails.
 const DELIBERATE_MARKUP = {
   'stack-boot': { 'options.attrs': 1 }, // the payday panel's disclosure block
-  // The saved-close drawing (moved unchanged from the old Budget page's script): figures.* are formatted money markup built
-  // by its own money helpers, state.label is the fulfilment state's fixed wording, summary.appendix is a nested section.
-  'stack-saved-close': { 'figures.saved': 1, 'figures.needed': 1, 'figures.proposed': 1, 'state.label': 1, 'summary?.appendix': 1 },
   // The sheet's open(): item.html is built by find() in this file from its own escaping builders (billHtml, budgetHtml,
   // cardHtml; the Credit line's sheetHtml in stack-credit.js escapes through the sheet's esc); proven end to end by the
   // poisoned-Forecast Stack world in test/test-forecast-text-escaping.js.

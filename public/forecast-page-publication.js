@@ -86,7 +86,7 @@
     return { id: line.id, label: line.label, status: null, statusReasons: [cardHoldReason],
       cardActivityHold: true, transactions: [],
       ...Object.fromEntries(['paid', 'spent', 'net', 'balance', 'minimum', 'target', 'deduction', 'paidToward',
-        'paidBack', 'stillToPayBack', 'toGo'].map(key => [key, cardHoldAmount()])),
+        'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid'].map(key => [key, cardHoldAmount()])),
       targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck() };
   }
   function scopedCreditTotals(totals) {
@@ -223,6 +223,8 @@
           return { date, amount, trust: amount === null ? 'unavailable' : 'estimated' };
         });
         income.earlyDeposit = { status: 'to-confirm', planned };
+      } else if (opts?.retainedEarlyDepositNotice === true && view.role === 'active') {
+        income.earlyDeposit = { status: 'to-confirm', planned: [] };
       }
       view.stackSummary = Object.assign(view.stackSummary || {},
         { income, bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),

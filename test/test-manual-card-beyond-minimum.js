@@ -9,9 +9,6 @@
 // Invented world (fixtures/card-coverage-aggregate-world): income 1,000, the 25 card minimum due
 // on the as-of (the period's only bill), groceries 150 hold. Every expected figure is hand-derived:
 // remainder before any excess 825 = 1,000 - 25 - 150.
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const { world, run } = require('./fixtures/card-coverage-aggregate-world');
 
@@ -167,25 +164,7 @@ const past = twoPeriods.advice.payPeriodViews.find(view => view.start === '2026-
 ok(past && past.predictedEndingBalanceTerms && past.predictedEndingBalanceTerms.manualCardPaymentBeyondMinimum === 35,
   'it is the earlier period\'s term, once', JSON.stringify(past && past.predictedEndingBalanceTerms));
 
-console.log('\n=== the saved-close drawing (public/stack-saved-close.js) prints the term once ===');
-{
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-  vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-  for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
-  const render = r => { context.period = r.period; context.plan = r.observed.data.plan; return vm.runInContext('calendarWaterfallHtml(period,null,null,plan,false)', context); };
-  const html = render(over);
-  const row = (html.match(/data-bad-term="manualCardPaymentBeyondMinimum"[^]*?<span data-bad-term-amount>([^<]*)<\/span>/) || [])[1];
-  ok(row === '$35.00' && (html.match(/data-bad-term="manualCardPaymentBeyondMinimum"/g) || []).length === 1
-    && /Card payments beyond the minimum \(MBNA, Triangle\)/.test(html), 'the term prints once, labelled, as 35.00', row);
-  ok(!/data-bad-term="manualCardPaymentBeyondMinimum"/.test(render(control)), 'no such row when no payment exceeds the minimum');
-}
-
+// The archived term?s page coverage is in ledger-simulator/cold-employer-saved-close.js.
 console.log('\n=== the stored period history: the term set grows; an older record still verifies ===');
 {
   const Pg = require('../scripts/private-period-history-postgres');
