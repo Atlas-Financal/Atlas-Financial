@@ -13,14 +13,20 @@ const { loadStackPage } = require('./lib/budget-page-harness');
 
 const CLOSING = '2026-10-09', LAST_DAY = '2026-10-22', NEW = '2026-10-23';
 const MIDNIGHT = '2026-10-23T07:00:00Z', RELOAD = '2026-10-23T07:01:00Z';
-const INCOME = 1400, DIFFERENT_BAD = 123.45;
+const INCOME = 1400, SWEEP = 87.65, DIFFERENT_BAD = 123.45;
 
-function reading(instant, day, groceries) {
+function reading(instant, day, groceries, sweep = false) {
   const w = H.baseWorld(day);
   w.budget[0].plannedPayday = groceries;
   w.transactions = [CLOSING, NEW].map(date => H.lm({ date, amount: -INCOME, account: 'chequing-a',
     category: 'Payroll', payee: 'Invented employer' }));
-  w.accounts.find(a => a.id === 'chequing-a').value += INCOME;
+  if (sweep) {
+    w.transactions.push(
+      H.lm({ date: NEW, amount: SWEEP, account: 'chequing-a', category: 'Transfer', payee: 'AB987 TFR-TO ACCT' }),
+      H.lm({ date: NEW, amount: -SWEEP, account: 'savings', category: 'Transfer', payee: 'AB987 TFR-FR ACCT' }));
+    w.accounts.find(a => a.id === 'savings').value += SWEEP;
+  }
+  w.accounts.find(a => a.id === 'chequing-a').value += INCOME - (sweep ? SWEEP : 0);
   H.productionOpening(w);
   const payload = H.rawPayload(w);
   payload.fetchedAt = instant;
@@ -30,7 +36,7 @@ function reading(instant, day, groceries) {
 const documentOf = (input, history) => ({ ...Live.fromObservation(input).data, periodHistory: history });
 
 function savedClose() {
-  const projection = Pg.project(History.captureClosing(reading(MIDNIGHT, NEW, 300), { now: () => new Date(MIDNIGHT) }));
+  const projection = Pg.project(History.captureClosing(reading(MIDNIGHT, NEW, 300, true), { now: () => new Date(MIDNIGHT) }));
   assert.equal(projection.content.period.start, CLOSING);
   return projection;
 }
