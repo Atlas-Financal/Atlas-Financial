@@ -95,9 +95,9 @@ function picture(w) {
 }
 
 function sortedPendingCountsAsPaid() {
-  // (a) The ledger already sorted this pending debit to the power bill by its confirmed category.
+  // (a) The ledger already sorted this pending debit to the power bill (its "bill paid:" note; a category alone does not).
   // Paid mark, Bills paid and the Bills close all take it once. Surplus stays the one-bill figure.
-  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81010 })])), {
+  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81010, notes: 'bill paid: Invented power' })])), {
     bills: {
       power: { status: 'PAID', remaining: 0, actual: 90, evidence: 'sorted-pending', paid: true,
         pending: false, tie: false, sorted: true, partial: false, trust: 'estimated', verified: false },
