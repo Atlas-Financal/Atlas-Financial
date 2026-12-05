@@ -44,13 +44,13 @@
   }
 
   // Bill occurrences whose only linked payment is still pending ("Payment pending"): the packet's marked rows, other
-  // than a sorted pending bill payment (that one settles) and an unsorted or mismatch row (that one stays unpaid).
+  // than a sorted pending bill payment (that one settles). An unsorted or mismatch row stays linked, unpaid and marked.
   function pendingBillKeys(opts) {
     const packet = currentPeriodActualsPacket(opts);
     const keys = new Set();
     for (const row of packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
       if (!row || row.pending !== true || !row.id || !row.date) continue;
-      if (row.sortedPending === true || row.unsortedPending === true || row.pendingMismatch === true) continue;
+      if (row.sortedPending === true && row.pendingMismatch !== true) continue;
       keys.add(row.id + '@' + row.date);
     }
     return keys;
