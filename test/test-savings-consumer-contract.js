@@ -191,7 +191,6 @@ test(CROSS_FILE_SELECTOR, () => {
 const bases = new Map();
 const baseFor = async id => { if (!bases.has(id)) bases.set(id, await computeGuard(ROOT, [asInput(byId(id))])); return bases.get(id); };
 const cases = [
-  ['Budget savings rows helper', 'public/stack-saved-close.js', 'function budgetDailySavingsRows(packet, inventory, roster = []) {\n  let rows;', 'function budgetDailySavingsRows(packet, inventory, roster = []) {\n  let rows = void 0;', /public\/stack-saved-close\.js: module/],
   ['Schedule gate', 'public/stack-boot.js', 'function planSettlementOutcome(', 'function zzUnused() { return 0; }\nfunction planSettlementOutcome(', null],
   ['new receiver', 'public/stack-boot.js', 'function planSettlementOutcome(', 'function zzNewReceiver(x) { return x; }\nfunction planSettlementOutcome(', null],
   ['selector region', 'public/forecast.js', 'function savingsFundingPublication(publication, context = {}) {', 'function savingsFundingPublication(publication, context = {}) {\n    void 0;', /selector region/],
@@ -210,14 +209,8 @@ const cases = [
   // consumer source is guarded even though their values are not captured.
   ['F1 producer (current fromTodayFunding)', 'public/forecast-period-waterfall.js', 'current.fromTodayFunding = { status: forward.status, asOf,', 'current.fromTodayFunding = { status: forward.status, asOf, zzWitness: 1,', /forecast-period-waterfall\.js#publishBudgetPeriodFundingCore#1: changed/],
   ['F1 producer (withheld fromTodayFunding)', 'public/forecast-recommend.js', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = {', 'if (period.start <= asOf && period.end >= asOf) period.fromTodayFunding = { zzWitness: 1,', /forecast-recommend.js#withholdBudgetPeriodFunding#1: changed/, 'savings-estimated-close'],
-  ['F1 consumer (From-today evidence)', 'public/stack-saved-close.js', 'function calendarFromTodayEvidenceHtml(period, plan) {', 'function calendarFromTodayEvidenceHtml(period, plan) {\n  void 0;', /public\/stack-saved-close\.js: module/],
   ['F5 producer (afterProposedFunding)', 'public/forecast-period-waterfall.js', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions - row.contribution', 'afterProposedFunding: roundCent(b.period.balanceAfterDeductions + 7 - row.contribution', /forecast-period-waterfall\.js#publishBudgetPeriodFundingCore#1: changed/],
-  ['F5 consumer (Balance After Deductions)', 'public/stack-saved-close.js', 'fundedBalanceKnown ? funding.afterProposedFunding', 'fundedBalanceKnown ? funding.afterProposedFunding + 0', /public\/stack-saved-close\.js: module/],
-  ['pools gate consumer (compact stock)', 'public/stack-saved-close.js', 'savingsInventory?.pools?.length === 2', 'savingsInventory?.pools?.length >= 2', /public\/stack-saved-close\.js: module/],
-  ['F1 consumer (calendar waterfall)', 'public/stack-saved-close.js', '  </div>`;\n  const today = period.fromTodayFunding;\n  const todayHtml', '  </div>`;\n  const today = period.fromTodayFunding || undefined;\n  const todayHtml', /public\/stack-saved-close\.js: module/],
-  // Retired with the previous Budget page (C1 S7): the F1 consumers in the Today card, Costs ahead and the spending section
-  // and the F5 consumer in the Balance After Deductions timeline were functions of plan.js that were not moved into
-  // public/stack-saved-close.js, so no live file carries them; docs/C1_TEST_DISPOSITIONS.md.
+  // The removed calendar renderer had no live F1, F5 or stock consumer.
   // The served page and the evidence writer are machinery (pre-review
   // 6553590628 B-2, S-5): an edit to either is a guard change.
   ['served-page transform', 'server.js', "  .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));", "  .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha)).replace('</body>', '</body>');", /machinery: server\.js/],

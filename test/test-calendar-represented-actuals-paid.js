@@ -11,11 +11,7 @@
  *
  * `node test/test-calendar-represented-actuals-paid.js`
  */
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -24,7 +20,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
 const PAYDAY = '2026-09-11';
 const AS_OF = '2026-09-19';
@@ -48,32 +43,6 @@ const UNPAID_TOTAL = roundCent(
   SPOTIFY_AMT + DALE_AMT + AMANDA_AMT + NETFLIX_AMT + ICLOUD_AMT);
 const AFTER_TRUST_REMAINING = roundCent(AMANDA_AMT + NETFLIX_AMT + ICLOUD_AMT);
 const TRUST_PAID = roundCent(SPOTIFY_AMT + DALE_AMT);
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-function loadComposer() {
-  const appSrc = read('public/app.js');
-  const planSrc = read('public/stack-saved-close.js');
-  const source = [
-    grab(appSrc, /^const money = .*$/m, 'money'),
-    grab(appSrc, /^const money2 = .*$/m, 'money2'),
-    grab(appSrc, /^const escapeHtml = .*$/m, 'escapeHtml'),
-    grab(appSrc, /^const fmtDate = .*$/m, 'fmtDate'),
-    grab(planSrc, /^function glanceSignedMoney\([\s\S]*?\n\}$/m, 'glanceSignedMoney'),
-    grab(planSrc, /^function glanceMoney\([\s\S]*?\n\}$/m, 'glanceMoney'),
-    grab(planSrc, /^function glanceLineLabel\([\s\S]*?\n\}$/m, 'glanceLineLabel'),
-    grab(planSrc, /^function periodBillLine\([\s\S]*?\n\}$/m, 'periodBillLine'),
-    grab(planSrc, /^function calendarPeriodBillsHtml\([\s\S]*?\n\}$/m, 'calendarPeriodBillsHtml'),
-  ].join('\n');
-  return vm.runInNewContext(
-    `${source}\n({ periodBillLine, calendarPeriodBillsHtml, money2 });`,
-    { Forecast: F }
-  );
-}
 
 function syntheticPlan(opening) {
   return {
@@ -184,7 +153,6 @@ function isUnpaid(row) {
     && Number(row.remaining) > 0);
 }
 
-const page = loadComposer();
 
 console.log('=== 1. representedActuals alone reprints Spotify / Dale ChatGPT as PAID ===');
 {
@@ -215,10 +183,6 @@ console.log('=== 1. representedActuals alone reprints Spotify / Dale ChatGPT as 
   ok(near(paidDisclosureOf(paid), TRUST_PAID),
     'paid-bills disclosure reprints the two packet amounts, not an invented settle');
 
-  const html = page.calendarPeriodBillsHtml(calendarBill(paid, SPOTIFY_ID).period);
-  ok(html.includes(`data-period-bill="${SPOTIFY_ID}" data-bill-status="PAID"`)
-      && html.includes(`data-period-bill="${DALE_ID}" data-bill-status="PAID"`),
-    'periodBillLine reprints Forecast PAID for both representedActuals rows');
 }
 
 console.log('\n=== 2. Amanda ChatGPT, iCloud, and Netflix stay unpaid without their own actuals ===');
@@ -232,13 +196,8 @@ console.log('\n=== 2. Amanda ChatGPT, iCloud, and Netflix stay unpaid without th
     'icloud-storage is unchanged: Dale/Spotify actuals do not settle it');
   ok(isUnpaid(calendarBill(paid, NETFLIX_ID, NETFLIX_DUE).row),
     'Netflix identity-plus-evidence is unchanged: empty actuals do not mark Netflix PAID');
-  const html = page.calendarPeriodBillsHtml(calendarBill(paid, AMANDA_ID).period);
   ok([AMANDA_ID, ICLOUD_ID, NETFLIX_ID].every(id => calendarBill(paid, id).row.settlement === 'unverified'),
     'each unmatched occurrence retains Forecast unverified settlement');
-  ok(html.includes(`data-period-bill="${AMANDA_ID}" data-bill-status="to confirm"`)
-      && html.includes(`data-period-bill="${ICLOUD_ID}" data-bill-status="to confirm"`)
-      && html.includes(`data-period-bill="${NETFLIX_ID}" data-bill-status="to confirm"`),
-    'page labels each unmatched occurrence to confirm rather than claiming confirmed unpaid');
 }
 
 console.log('\n=== 3. Netflix identity-plus-evidence still pays only from its own actual ===');

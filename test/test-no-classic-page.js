@@ -6,7 +6,7 @@
  * helper scripts and stylesheets, its ?view=classic route and its markup were deleted. This guard fails if any of them
  * returns: a deleted file reappears in public/, index.html loads one by name, a page or server or script file names the
  * ?view=classic route again, or index.html carries the old page's markup. The Stack page's own saved-close drawing
- * (public/stack-saved-close.js) is allowed: it is Stack code, moved out of plan.js and tracked for replacement.
+ * was replaced by the native Stack waterfall.
  *
  * The check is a function over a root directory (test/lib/no-classic-page.js), so this file also runs it on throwaway
  * copies with a planted plan.js, a planted helper, a planted route and planted markup, and requires each to fail.
@@ -25,7 +25,6 @@ console.log('1. the repository has no old-page remnant');
 const real = findClassicRemnants(ROOT);
 ok(real.length === 0, 'no deleted file, route, markup or load of one', real.join(' | '));
 ok(!fs.existsSync(path.join(ROOT, 'public', 'plan.js')), 'public/plan.js does not exist');
-ok(fs.existsSync(path.join(ROOT, 'public', 'stack-saved-close.js')), 'the Stack saved-close drawing is present and allowed');
 ok(DELETED_PUBLIC_FILES.length >= 18 && DELETED_PUBLIC_FILES.includes('plan.js'), 'the guard names every deleted public file', String(DELETED_PUBLIC_FILES.length));
 
 // A throwaway root holding the real index.html and server.js, so a planted change is the only difference.
@@ -35,7 +34,6 @@ function plant(mutate) {
     fs.mkdirSync(path.join(dir, 'public'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'public', 'index.html'), path.join(dir, 'public', 'index.html'));
-    fs.copyFileSync(path.join(ROOT, 'public', 'stack-saved-close.js'), path.join(dir, 'public', 'stack-saved-close.js'));
     fs.copyFileSync(path.join(ROOT, 'server.js'), path.join(dir, 'server.js'));
     mutate(dir);
     return findClassicRemnants(dir);

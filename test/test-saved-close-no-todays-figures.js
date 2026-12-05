@@ -15,10 +15,9 @@
 //   S4 the field audit: every top-level field that still comes from today's
 //      rebuild is named here with a reason, so a new one fails until classified
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const F = require('../public/forecast');
+const test = require('node:test');
+const { loadHeldStackPage } = require('./lib/budget-page-harness');
 const History = require('../scripts/private-period-history');
 const Pg = require('../scripts/private-period-history-postgres');
 const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
@@ -86,28 +85,21 @@ const carrying = JSON.parse(JSON.stringify(record));
 carrying.content.publication.leftover = { afterBills: 1.5 };
 ok(view([carrying]).leftover.afterBills === 1.5, 'a key the capture carries stands');
 
-// S1 page: the closed-period page path.
-const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-const context = vm.createContext({ Forecast: F, console, setTimeout, clearTimeout, addEventListener() {},
-  document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-  localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-context.window = context; context.matchMedia = () => ({ matches: false, addEventListener() {} });
-const script = name => fs.readFileSync(path.join(__dirname, '../public/' + name + '.js'), 'utf8');
-vm.runInContext(script('app'), context); vm.runInContext('App.boot=()=>{};', context);
-for (const name of ['bill-detail', 'stack-boot', 'stack-saved-close']) vm.runInContext(script(name), context);
-// The closed-period page: the three sections the previous page's completed-period view drew (Income, Bills, Household
-// budget), each from the saved-close drawing the Stack page uses.
-const render = period => { context.p = period;
-  return ['calendarIncomeHtml(p)', 'calendarPeriodBillsHtml(p)', 'calendarBudgetHtml(p)'].map(call => vm.runInContext(call, context)).join(' '); };
-const savedHtml = render(past), plainHtml = render(plain);
-ok(savedHtml.length > 0 && !/Not confirmed paid/.test(savedHtml) && !/data-unconfirmed-bills/.test(savedHtml),
-  'the closed-period page prints nothing for Not confirmed paid (Grok Bot: a saved close shows nothing for it)');
-ok(!/45\.00/.test(savedHtml), "today's $45.00 appears nowhere on the saved close's page");
-ok(!/Remaining bills to pay|Remaining bill reserve/.test(savedHtml), 'and does not fall back to a remainder line (the H5 bug)');
-ok(/30\.00/.test(savedHtml), 'the saved $30.00 bill is on the page');
-ok(/data-unconfirmed-bills-trust="calculated"/.test(plainHtml) && /45\.00/.test(plainHtml),
-  'control: the uncaptured period page prints today\'s 45.00');
+test('the cold Stack view prints the saved bill and omits current-plan figures', async () => {
+  const data = input({ day: '2030-02-20', kind: 'first-observed', periodStart: NEXT }).data;
+  data.plan = todayPlan();
+  data.debts = debts;
+  const complete = structuredClone(record);
+  complete.content.closingState = 'complete-at-capture';
+  const page = await loadHeldStackPage(data, [complete]);
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectedKey(), START, 'the saved close stands in for the held plan');
+  const html = page.blockHtml('waterfall');
+  assert.match(html, /data-saved-close/);
+  assert.match(html, /Invented bill/);
+  assert.match(html, /\$30\.00/);
+  assert.doesNotMatch(html, /45\.00|Not confirmed paid|Remaining bills to pay|Remaining bill reserve|data-unconfirmed-bills/);
+});
 
 // S4 the field audit. Everything on a saved close either is carried by the
 // capture, is identity, is withdrawn above, or is listed here as kept on

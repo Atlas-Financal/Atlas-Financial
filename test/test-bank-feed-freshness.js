@@ -62,18 +62,14 @@ test('no packet, or a packet without an observation date, makes no claim', () =>
   assert.equal(F.bankFeedFreshness({ observationAsOf: '2026-11-08' }).status, 'unknown');
 });
 
-const fs = require('node:fs');
-const path = require('node:path');
 const { neverRaw } = require('./lib/page-scripts');
-const savedClose = fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-saved-close.js'), 'utf8');
 
 // Owner decision (Dale, 2026-11-11): the pink paragraph under the Household
 // budget card is gone. The red "Incomplete" chips are what marks the stale
 // figures (test-budget-stale-derived-marks.js proves they print in every stale
 // case), so the verdict above still drives them.
-test('the stale-feed paragraph is no longer printed by any page script, and the Incomplete chip still is', () => {
+test('the stale-feed paragraph is no longer printed by any page script', () => {
   assert.deepEqual(neverRaw(/budgetBankFeedNoticeHtml|data-bank-feed-stale|Recent spending may be missing/), []);
-  assert.match(savedClose, /function budgetSpentIncompleteHtml\(\)[\s\S]*?>Incomplete</);
 });
 
 if (failures) { console.log(failures + ' failure(s)'); process.exit(1); }

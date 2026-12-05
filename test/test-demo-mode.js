@@ -46,7 +46,7 @@ async function withBytes(filename, bytes, check) {
 async function checkAssetRefusal(directory) {
   const { label, id, balance } = fixture.data.debts[0];
   const cases = [
-    ['public/stack-saved-close.js', label + ' privacy canary', 'alphaspace'],
+    ['public/stack-waterfall.js', label + ' privacy canary', 'alphaspace'],
     ['public/stack-cards.js', id + 'privacycanary', 'alnum'],
     ['public/forecast.js', String(Math.round(balance * 100)).padEnd(9, '7'), 'digit'],
   ];
@@ -145,7 +145,7 @@ async function checkDemo(directory) {
     assert.match(forecast, /isOwnerConfirmedFuelTransaction\(tx\) \{ return tx\?\.ownerConfirmedFuel === true; \}/);
     assert.match(forecast, /isOwnerConfirmedSpotifyTransaction\(tx\) \{ return tx\?\.ownerConfirmedSpotify === true; \}/);
     assert.match(forecast, /isOwnerConfirmedNobleOccurrence\(tx\) \{ return tx\?\.ownerConfirmedNobleOccurrence === true; \}/);
-    assert.doesNotMatch(await (await fetch(base + '/stack-saved-close.js')).text(), /TELUS IS CLOSED/);
+    assert.doesNotMatch(await (await fetch(base + '/stack-waterfall.js')).text(), /TELUS IS CLOSED/);
     for (const route of ['/login', '/public/periods.json', '/%70eriods.json', '/data.json::%24DATA',
       '/raw/', '/derived/', '/snapshots/', '/balance-history.json', '/test/fixtures/figures-inputs/card-paid-clear.json',
       '/settlement/capability', '/assistant/current', '/assistant/mcp', '/talk/context']) {

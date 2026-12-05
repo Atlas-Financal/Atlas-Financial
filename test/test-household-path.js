@@ -8,7 +8,7 @@ const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
 const Detail = require('../public/bill-detail');
 const { fixture, variant, ledger } = require('./fixtures/household-path-data');
-const { withServer, renderer } = require('./test-savings-evidence-integration');
+const { withServer, forecastOf } = require('./test-savings-evidence-integration');
 
 function assertHousehold(served, result, e) {
   const { row, proposal: p } = result, packet = served.liveOverlay.currentPeriodActuals;
@@ -65,7 +65,6 @@ function assertHousehold(served, result, e) {
     assert.deepEqual(p.evidenceFailures.map(f => f.code), ['card-purchase-coverage-unconfirmed', e.hold]);
     assert.equal(packet.transactions.filter(t => t.pendingPostedDuplicate).length, 2,
       'both unresolved identities survive; no invented match');
-    assert.doesNotMatch(result.todayHtml, /\$|data-from-today-cost/);
   } else {
     assert.equal(p.status, 'ready');
     assert.equal(p.currentCash, e.cash);
@@ -98,12 +97,9 @@ function assertVariant(result, mode) {
     assert.equal(p.items[0].remainingGap, 900);
     assert.equal(p.gap.shortBy, 205);
     assert.ok(p.periods.slice(1).every(r => r.status === 'unavailable' && r.contribution === null));
-    assert.match(result.todayHtml, /\$205\.00 short|\$205\.00.*short/);
   } else {
     assert.equal(p.status, 'unavailable'); assert.equal(p.contribution, null);
     assert.ok(p.evidenceFailures.some(r => r.code === (mode === 'missing' ? 'cash-observation-account' : 'actuals-stale')));
-    assert.doesNotMatch(result.todayHtml, /\$|data-from-today-cost/);
-    assert.match(result.todayHtml, mode === 'missing' ? /Synthetic Weekly/ : /Coverage supplied: 2026-08-13 through 2026-08-20/);
   }
 }
 
@@ -128,7 +124,6 @@ function assertRefundOnce(steps) {
 }
 
 async function main() {
-  const render = renderer();
   const steps = new Map();
   await withServer(fixture(), async server => {
     for (const e of ledger) {
@@ -142,7 +137,7 @@ async function main() {
         server.write(input);
         for (let refresh = 0; refresh < 2; refresh++) {
           const served = await server.get();
-          const result = render(served);
+          const result = forecastOf(served);
           assertHousehold(served, result, e);
           const groceries = result.row.householdBudget.find(c => c.id === 'groceries');
           steps.set(e.key, { currentCash: result.proposal.currentCash, availableNow: result.proposal.availableNow,
@@ -156,14 +151,14 @@ async function main() {
     assertRefundOnce(steps);
     console.log('PASS household refund once: the $20 Groceries refund adds $20 cash and $20 budget room once; available now is unchanged.');
     for (const mode of ['missing', 'stale', 'floor']) {
-      server.write(variant(mode)); assertVariant(render(await server.get()), mode);
+      server.write(variant(mode)); assertVariant(forecastOf(await server.get()), mode);
       console.log('PASS household ' + mode + ': savings fail closed with the specific evidence or $205 operating shortfall.');
     }
   });
   // A new authenticated process, not a renderer reset or a retained packet.
   await withServer(fixture('resolved'), async server => {
     const served = await server.get();
-    assertHousehold(served, render(served), ledger.find(r => r.key === 'resolved'));
+    assertHousehold(served, forecastOf(served), ledger.find(r => r.key === 'resolved'));
     const trajectory = F.baselineTrajectory(served.plan, served.debts, served.meta.asOf, {
       ...served.plan.defaults, currentPeriodActuals: served.liveOverlay.currentPeriodActuals,
       periods: fixture('resolved').periods,

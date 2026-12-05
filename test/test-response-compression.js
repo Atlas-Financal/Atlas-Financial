@@ -317,7 +317,7 @@ test('server: login, health, robots and OAuth metadata are never compressed', as
 });
 
 test('server: each allowlisted page and data response decodes byte-identically, with every security header unchanged', async () => {
-  const assets = ['/', '/index.html', '/data.json', '/balance-history.json', '/forecast.js', '/stack-saved-close.js', '/app.js', '/styles.css', '/stack-shell.js'];
+  const assets = ['/', '/index.html', '/data.json', '/balance-history.json', '/forecast.js', '/stack-waterfall.js', '/app.js', '/styles.css', '/stack-shell.js'];
   for (const p of assets) {
     const plain = await request(port, { path: p, headers: { cookie } });
     assert.equal(plain.status, 200, `${p}: served`);

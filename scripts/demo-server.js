@@ -28,7 +28,7 @@ const ASSETS = [
   'app.js', 'display-name.js', 'forecast-registry.js', 'forecast-card-period.js', 'forecast-card-purchase-matching.js',
   'forecast-page-publication.js', 'forecast-bills.js', 'forecast-ledger-reading.js', 'forecast-savings.js', 'forecast-budget-inputs.js', 'forecast-period-waterfall.js', 'forecast-recommend.js', 'forecast-trajectory.js', 'forecast.js',
   'forecast-chequing.js', 'bill-detail.js',
-  'stack-boot.js', 'stack-saved-close.js', 'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
+  'stack-boot.js', 'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
   'fonts.css', 'styles.css', 'nav-glass.css',
   'bill-detail.css', 'running-build.css', 'atlas-toolbar.css',
   'budget-stack-fonts.css', 'stack.css', 'stack-waterfall.css', 'stack-cards.css',
