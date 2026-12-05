@@ -274,6 +274,7 @@ test('exact CI bootstrap keeps malformed reports, Node failures and every runner
   const clean = 'Savings guard pins: no differences from the committed manifest.\n';
   const row = 'CHANGED  public/tiny.js#alpha#1  aaaaaaaaaaaa -> bbbbbbbbbbbb\n';
   const changed = 'Savings guard pins: differences.\n' + row + 'Savings guard pins: check complete.\n';
+  const fix = 'Fix: node scripts/catch-up-records.js, review the printed diff, push.\n';
   const failed = 'Savings guard pins: check failed; diagnostic details withheld.\n';
   const worker = (text, status) => 'process.stdout.write(' + JSON.stringify(text) + '); process.exitCode=' + status + ';';
   const run = (source, env = {}, args = []) => {
@@ -292,7 +293,7 @@ test('exact CI bootstrap keeps malformed reports, Node failures and every runner
   try {
     assert.equal(run(worker(clean, 0)).stdout, clean);
     const diff = run(worker(changed, 1));
-    assert.equal(diff.status, 1); assert.equal(diff.stdout, changed);
+    assert.equal(diff.status, 1); assert.equal(diff.stdout, changed + fix);
     for (const report of [changed.replace('#alpha#1', '#bad\n::error::' + canary),
       changed.replace('#alpha#1', '#\u202ealpha#1'), changed.replace('#alpha#1', '#alpha\u0000#1'),
       changed.replace('public/tiny.js', '../private.js'), changed.replace('aaaaaaaaaaaa', canary),

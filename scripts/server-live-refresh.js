@@ -121,7 +121,7 @@ if (!isMainThread) {
         onObservation: value => { check = value; },
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
-      let cardActivity = null, savingsDisplay = null, transferPeriods = [];
+      let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
         if (Memory.completeTransactionCohort(data) && !Memory.planWithheld(data)) {
@@ -135,17 +135,23 @@ if (!isMainThread) {
           if (savingsOrHistory || cardHold) {
             try {
               advice = recommend(data);
-              const scope = advice.cardPurchaseCoverage?.refreshHoldCards;
-              if (cardHold && scope?.length && advice.cardPurchaseCoverage.cardMinimumPayments?.status !== 'unavailable') {
+              if (cardHold) {
+                try { displayHoldDetail = CoverageDiagnostics.displayHoldDetail(advice.cardPurchaseCoverage); }
+                catch (_) { /* Diagnostics only. */ }
+              }
+              if (cardHold) {
                 const candidate = { ...data, liveOverlay: { ...data.liveOverlay, scopedCardRefresh: true } };
                 const scoped = recommend(candidate);
                 const current = scoped.payPeriodViews.find(view => view.role === 'active');
                 const lines = current?.stackSummary?.credit?.lines;
-                // Let Forecast prove the view uses the certified scope and
-                // withholds the dependent deductions before admitting it.
-                if (scoped.scopedCardRefresh === true && current?.budgetHold === null
-                  && current.balanceAfterDeductions === null && current.stackSummary?.surplus?.amount === null
-                  && scope.every(card => lines?.some(line => line.id === card.cardId && line.cardActivityHold === true))) {
+                // Source/operating-plan eligibility is unchanged. A shared
+                // card gap may withhold every candidate line, not the page.
+                const scope = scoped.cardPurchaseCoverage?.refreshHoldCards;
+                const shared = scoped.sharedCardRefresh === true;
+                if (scoped.scopedCardRefresh === true && current?.balanceAfterDeductions === null
+                  && current.stackSummary?.surplus?.amount === null
+                  && (shared ? !lines || lines.every(line => line.cardActivityHold === true)
+                    : scope?.every(card => lines?.some(line => line.id === card.cardId && line.cardActivityHold === true)))) {
                   data = candidate;
                   advice = scoped;
                 }
@@ -168,7 +174,7 @@ if (!isMainThread) {
           } catch (_) { /* A display projection cannot refuse current source evidence. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods };
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -847,6 +853,12 @@ if (!isMainThread) {
         const displayHolds = completeDisplay && result?.data ? ObservationMemory.displayHoldCodes(result.data) : [];
         const scopedCardRefresh = displayHolds.length === 1 && displayHolds[0] === 'card-purchase-coverage-unconfirmed'
           && result.data.liveOverlay.scopedCardRefresh === true;
+        if (!job.evidence && displayHolds.length) {
+          // Only completed provider work that cleared the publication fences.
+          // Replays, joins and callers falling back do not log new attempts.
+          const line = CoverageDiagnostics.displayHold(displayHolds, result.displayHoldDetail, scopedCardRefresh);
+          if (line) { try { console.log(JSON.stringify(line)); } catch (_) { /* Diagnostics only. */ } }
+        }
         if (displayHolds.length && !scopedCardRefresh) {
           const attempt = failedAttempt(result.check, 'current-plan-withheld');
           if (unresolvedIncomeHold(result.data)) attempt.incomeHold = true;

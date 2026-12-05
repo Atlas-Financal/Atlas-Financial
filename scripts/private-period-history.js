@@ -65,6 +65,7 @@ const REASONS = Object.freeze([
   'publication:operating-plan-unavailable',
   'publication:card-coverage-unavailable',
   'publication:card-bills-backing-shortfall',
+  'publication:card-bills-note-first-evidence',
   'publication:card-purchase-replacement-unresolved',
   'publication:budget-progress-unavailable',
   'publication:currency-unavailable',
