@@ -3,7 +3,8 @@
 // qualification, coverage, figures, retention or write admission.
 const OVERLAY_FAILURE_CODES = new Set([
   'provider-unavailable', 'provider-request-timeout', 'stale-live-cash-evidence',
-  'missing-live-cash-evidence', 'pending-freshness-unproven',
+  'missing-live-cash-evidence', 'unknown-live-cash-evidence', 'conflicting-live-cash-evidence',
+  'pending-freshness-unproven',
   'posted-window-truncated', 'posted-window-unproven',
   'live-observation-unavailable', 'duplicate-provider-account-id',
   'missing-required-cash-mapping', 'unsupported-atlas-role', 'invalid-atlas-account-id',

@@ -116,7 +116,9 @@ for (const [label, date] of [['future-dated', TOMORROW], ['undated', null]]) {
 // opening is yesterday; the request day is today. A balance dated tomorrow
 // (or undated) never becomes the advanced opening: assertFreshLivePacket
 // refuses it, naming the date. A today-dated balance is the control. Any
-// later relaxation for balances dated *before* today must keep these. ──
+// later relaxation for balances dated *before* today must keep these.
+// #1714: an unknown row now fails under its own code —
+// unknown-live-cash-evidence — instead of the misleading stale code. ──
 {
   const control = Live.fromObservation(world(TODAY, { openingAsOf: YESTERDAY }));
   eq(billsCash(control.data), 200, 'advance control: today-dated 200 becomes the advanced opening');
@@ -126,7 +128,7 @@ for (const [label, date] of [['future-dated', TOMORROW], ['undated', null]]) {
     let live = null;
     try { live = Live.fromObservation(world(date, { openingAsOf: YESTERDAY })); } catch (e) { threw = e; }
     yes(!live || billsCash(live.data) !== 200, 'advance ' + label + ': 200 never becomes cash');
-    yes(threw && /stale-live-cash-evidence: cash:chequing-a dated /.test(threw.message)
+    yes(threw && /unknown-live-cash-evidence: cash:chequing-a dated /.test(threw.message)
       && threw.message.includes(named),
     'advance ' + label + ': the freshness assertion refuses it, naming ' + named);
   }
