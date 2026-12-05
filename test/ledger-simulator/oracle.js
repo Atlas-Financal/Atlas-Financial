@@ -24,7 +24,8 @@ const nonSpending = new Set(['Payment, Transfer', 'Transfer', 'Credit Card Payme
 // Known cash admission errors are distinct from an arbitrary refresh exception.
 const requiredRefusals = {
   'missing-balance': 'missing-live-cash-evidence',
-  'account-behind': 'stale-live-cash-evidence',
+  // 'account-behind' is no longer here (#1714, #2196): exactly one required account a day behind
+  // is admitted with its balance withheld; the isolation block below proves both sides.
   'unmapped-account': null,
   'malformed-amount': null,
   'foreign-currency': null,
@@ -177,36 +178,39 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
           'lists'
         );
     }
-    // #2099 / Rule 17: the fixed and sampled Weekly habit carries only
-    // category and payee. It must not settle the scheduled bill. Keep the
-    // separate Other allocation; a linked version has its own served case.
-    if (n === 'bill-weekly' && debit) {
+    // #2098/#2099 / Rule 17: the fixed and sampled renamed and Weekly
+    // habits carry no native recurring link. Preserve the due bill and
+    // separate Other allocation. Each linked version has its own served case.
+    if ((n === 'bill-weekly' || n === 'bill-renamed') && debit) {
       const bill = v.bills.find((row) => row.id === 'kiln' && row.date === date(e.start));
       const owners = allocations(v, debit.id);
       if (!bill || bill.paid || bill.checked || bill.remaining !== t.bill
         || owners.length !== 1 || owners[0][0] !== 'other-spending' || owners[0][1] !== amount) {
-        finding('unlinked-weekly-bill', 'unproved bill remains due and debit stays in Other',
+        finding(n === 'bill-weekly' ? 'unlinked-weekly-bill' : 'unlinked-renamed-bill',
+          'unproved bill remains due and debit stays in Other',
           { paid: false, checked: false, remaining: t.bill, owners: [['other-spending', amount]] },
           { paid: bill?.paid ?? null, checked: bill?.checked ?? null, remaining: bill?.remaining ?? null,
             owners }, n, 'purchase-once');
       }
     }
-    const sub = n === 'subscription-paypal';
-    if (
-      (['bill-renamed', 'bill-above'].includes(n) || sub) &&
-      debit &&
-      inOther(debit.id)?.cents === amount
-    ) {
-      const bill = v.bills.find((b) => b.id === (sub ? 'bell' : 'kiln') && b.date === date(e.start));
-      if (
-        bill &&
-        (sub
-          ? bill.paid && bill.basis === 'schedule-trust-on-due' && debit.payee.startsWith('PAYPAL')
-          : bill.remaining === t.bill && !bill.paid)
-      ) {
+    // #2097: the native linked and verified debit settles once at the
+    // journal's actual, with nothing still due or left in Budget.
+    if (n === 'bill-above' && debit) {
+      const bill = v.bills.find((row) => row.id === 'kiln' && row.date === date(e.start));
+      const owners = allocations(v, debit.id);
+      if (!bill?.paid || !bill.checked || bill.remaining !== 0 || bill.amount !== amount || owners.length) {
+        finding('bill', 'verified above-plan bill counted once',
+          { paid: true, checked: true, remaining: 0, actual: amount, owners: [] },
+          { paid: bill?.paid ?? null, checked: bill?.checked ?? null, remaining: bill?.remaining ?? null,
+            actual: bill?.amount ?? null, owners }, n, 'purchase-once');
+      }
+    }
+    if (n === 'subscription-paypal' && debit && inOther(debit.id)?.cents === amount) {
+      const bill = v.bills.find((b) => b.id === 'bell' && b.date === date(e.start));
+      if (bill?.paid && bill.basis === 'schedule-trust-on-due' && debit.payee.startsWith('PAYPAL')) {
         finding(
           'bill',
-          sub ? 'schedule-settled subscription and Other' : 'bill still due and Other',
+          'schedule-settled subscription and Other',
           { other: 0 },
           { other: amount, remaining: bill.remaining, scheduledPaid: bill.paid },
           n,
@@ -511,6 +515,14 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       if (dependent.has('spending') && ['bad', 'surplus', 'billsEnd', 'householdHold'].includes(field))
         continue;
       if (dependent.has('cash') && ['billsEnd'].includes(field)) continue;
+      // #2196: with one account a day behind its balance is withheld, so every figure built on the
+      // combined opening cash must be withheld too (never walked from a mixed-day sum); every
+      // other figure (income, Household hold, card and goal figures) must equal the clean read.
+      if (fault === 'account-behind' && ['bad', 'surplus'].includes(field)) {
+        if (v.amounts[field] !== null)
+          finding('isolation/account-behind', field + ' withheld with the opening cash', null, v.amounts[field], fault, 'fault-isolation');
+        continue;
+      }
       if (dependent.has('cardSpent') && ['bad', 'surplus', 'billsEnd', 'householdHold'].includes(field))
         continue;
       if (v.amounts[field] !== clean.amounts[field])

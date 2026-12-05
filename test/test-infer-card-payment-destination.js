@@ -177,16 +177,15 @@ test('3b. a debit that fits two minimums still competes for each (#1831, OD-044)
     'control: 100.75 alone fits both minimums: neither');
 });
 
-test('3c. two equal payments with separate dated receipts on one card both count', async () => {
+test('3c. different payment dates cannot distinguish generic equal receipts on one card (#1703)', async () => {
   const first = debit(75, { id: 'first-debit' });
   const second = debit(75, { id: 'second-debit', date: THIRD });
   const firstReceipt = landing('travelvisa', 75, { id: 'first-receipt' });
   const secondReceipt = landing('travelvisa', 75, { id: 'second-receipt', date: THIRD });
   for (const rows of [[first, firstReceipt, second, secondReceipt], [secondReceipt, firstReceipt, second, first]]) {
     const result = await read(rows);
-    assert.equal(result.travel.paidBack.amount, 150);
-    assert.equal(result.travel.paidBack.trust, 'calculated');
-    assert.equal(result.unassigned, '[]');
+    assert.equal(result.travel.paidBack.amount, 0, 'date and amount alone do not prove either debit');
+    assert.equal(result.unassigned, '[75,75]');
   }
 
   const sameDay = await read([first, { ...second, date: FIRST }, firstReceipt, { ...secondReceipt, date: FIRST }]);

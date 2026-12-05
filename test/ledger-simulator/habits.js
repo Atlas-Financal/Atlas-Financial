@@ -31,8 +31,9 @@ register(
   }
 );
 register('equal-card equal-two-cards', 0.026, (b, n) => {
-  b.move('bills', 'card', b.amount);
-  b.move('bills', n === 'equal-card' ? 'card' : 'second', b.amount, { at: n === 'equal-card' ? 2 : 0 });
+  const referencedReceipt = n === 'equal-card';
+  b.move('bills', 'card', b.amount, { referencedReceipt });
+  b.move('bills', referencedReceipt ? 'card' : 'second', b.amount, { at: referencedReceipt ? 2 : 0, referencedReceipt });
 });
 register('line-draw line-payment line-roundtrip', 0.028, (b, n) => {
   if (n !== 'line-payment') b.move('line', 'bills', b.t.lineMin);
@@ -102,9 +103,25 @@ register(
         : n === 'bill-below'
           ? b.t.bill - 991
           : b.t.bill;
-    b.out(n === 'bill-weekly' ? 'weekly' : 'bills', cents, sub ? 'Subscriptions' : 'Utilities', {
+    const row = b.out(n === 'bill-weekly' ? 'weekly' : 'bills', cents, sub ? 'Subscriptions' : 'Utilities', {
       payee: sub ? 'PAYPAL *ORBIT' : n === 'bill-renamed' ? 'Invented firing room' : 'Invented kiln',
+      raw: sub ? { recurring_id: 97233 } : {},
     });
+    // Rule 17 (#2100): the schedule-settled subscription's debit is tied to it by the recurring item both name.
+    if (sub)
+      b.configure((w) => {
+        w.bills.find((x) => x.id === 'bell').rule.lunchMoneyRecurringIds = ['97233'];
+      });
+    if (n === 'bill-above') {
+      // #2097: this booked witness is an actual bill, not merely a debit
+      // in a bill category. The posted row carries both ledger fields.
+      row.raw = { recurring_id: 72051 };
+      row.tags = [72104];
+      b.configure((w) => {
+        w.bills.find((bill) => bill.id === 'kiln').rule = { lunchMoneyRecurringIds: ['72051'] };
+        w.tags.push({ id: 72104, name: 'bill verified' });
+      });
+    }
   },
   (d, n) => Number(date(d).slice(-2)) === (n === 'bill-early' ? 9 : n === 'bill-late' ? 16 : 12)
 );
@@ -286,6 +303,7 @@ function build(seed, name, start) {
       senderLag = 0,
       payerPending = false,
       receiptAt = 0,
+      referencedReceipt = false,
       ref,
     } = {}
   ) {
@@ -307,7 +325,8 @@ function build(seed, name, start) {
       auth.until = debit.sync = debit.when = start + at + 2;
       e.entries.at(-1).day = debit.when;
     }
-    const payee = ['card', 'second'].includes(to) ? 'PAYMENT - THANK YOU' : reference + ' TFR-FR INVENTED';
+    const payee = !referencedReceipt && ['card', 'second'].includes(to)
+      ? 'PAYMENT - THANK YOU' : reference + ' TFR-FR INVENTED';
     const receipt = out(to, -cents, category, { at: at + receiptAt, lag: pending ? 2 : lag, payee });
     if (pending) row(to, -cents, category, { at, pending: true, payee, until: receipt.sync });
     e.transfers.push({ from, to, cents, debit: debit.id, receipt: receipt.id, at: start + at });

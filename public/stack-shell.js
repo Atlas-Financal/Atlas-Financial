@@ -154,7 +154,7 @@ try {
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
-    selectedPeriodKey: null, savedBudgetClose: null, heldPaydayKey: null };
+    selectedPeriodKey: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -387,6 +387,7 @@ try {
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
       + '<span data-stack-cash-info></span></div></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
+      + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
       + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Current balance and funding evidence" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
@@ -476,6 +477,19 @@ try {
 
   // A throw in the shell's own drawing shows the retry state, never a blank page.
   function fallBack(error) { showRetry(error); }
+  // Owner decision (Dale, 2026-11-17; #2095): a plain marker, no amount, when Forecast's payday check found a shortfall
+  // ("Payday shortfall reported") or could not run ("Payday check unavailable"). The page only reads two published
+  // verdicts: paydayAllocation's obligations / essentials shortfall and the active period's fromTodayFunding status.
+  function paydayMarker(recommendation) {
+    if (!recommendation) return null;
+    const active = (recommendation.payPeriodViews || []).find(view => view && view.role === 'active');
+    const status = active && active.fromTodayFunding && active.fromTodayFunding.status;
+    if (status !== 'ready' && status !== 'funding-gap') return { text: 'Payday check unavailable', kind: 'unavailable' };
+    const alloc = recommendation.paydayAllocation || {};
+    const short = amount => amount != null && Number.isFinite(Number(amount)) && Number(amount) > 0;
+    return status === 'funding-gap' || short((alloc.obligations || {}).shortfall) || short((alloc.essentials || {}).shortfall)
+      ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
+  }
   function renderAll(refreshCashEvidence = false) {
     if (failed) return;
     try { drawAll(refreshCashEvidence); } catch (error) { fallBack(error); }
@@ -489,15 +503,29 @@ try {
       ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
         .filter(line => line.cardActivityHold === true)
         .map(line => StackBlocks.cardName(state.data, line.id, line.label)) : null;
-    el.querySelector('[data-stack-refresh-status]').textContent = affected?.length
-      ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
+    el.querySelector('[data-stack-refresh-status]').textContent = state.undatedRefresh
+      ? 'Refresh withheld. The last refresh time is unavailable.'
+      : affected?.length ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
       : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
+    const markerEl = el.querySelector('[data-stack-payday-marker]');
+    const marker = saved ? null : paydayMarker(state.recommendation);
+    markerEl.textContent = marker ? marker.text : '';
+    markerEl.removeAttribute('data-shortfall-reported');
+    markerEl.removeAttribute('data-shortfall-unavailable');
+    if (marker) markerEl.setAttribute(marker.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     const cashControls = el.querySelector('[data-stack-cash-info]');
-    const hideCash = !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
+    const hideCash = state.undatedRefresh || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
     const restoreCash = cashControls.hidden && !hideCash;
     cashControls.hidden = hideCash;
-    if (hideCash) el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
+    if (hideCash) {
+      const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
+      panel.hidden = true;
+      if (state.undatedRefresh) {
+        cashControls.innerHTML = '';
+        panel.innerHTML = '';
+      }
+    }
     else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
@@ -767,10 +795,20 @@ try {
     renderAll(true);
   }
   function prepare(d, periods) {
-    // A retained (dated) refresh must always show its freshness: when no date can be printed, the previous page, which
-    // says so, stays (Atlas, #1439).
-    if (d && d.liveOverlay && d.liveOverlay.retainedRefresh && !updatedInstant(d)) throw new Error('retained refresh without a printable date');
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
+    // Never publish a retained picture that cannot be dated (#1439).
+    // Withhold the picture, not the shell: Refresh can replace it in this tab.
+    if (d?.liveOverlay?.retainedRefresh && !updatedInstant(d)) {
+      if (!state.undatedRefresh) state.undatedFollowedNow = wasFollowingNow;
+      state.undatedRefresh = true;
+      state.data = state.periods = state.recommendation = state.savedBudgetClose = state.heldPaydayKey = null;
+      state.ready = true;
+      return;
+    }
+    const recoveringNow = (state.undatedFollowedNow || (wasFollowingNow && !state.savedBudgetClose
+      && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable'))
+      && d?.liveOverlay?.applied === true;
+    state.undatedRefresh = state.undatedFollowedNow = false;
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
@@ -792,7 +830,11 @@ try {
     const held = rolled ? calendar : null;
     state.heldPaydayKey = held ? held.cycle.start : null;
     if (rolled) state.recommendation = rolled;
-    if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
+    // Leaving an unavailable placeholder is not a user choice to inspect
+    // that old period. Keep an explicit selection and any saved close.
+    if (recoveringNow && !state.savedBudgetClose && currentKey()) {
+      state.selectedPeriodKey = currentKey();
+    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     state.ready = true;

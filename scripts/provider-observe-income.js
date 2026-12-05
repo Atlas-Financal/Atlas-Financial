@@ -37,23 +37,31 @@ function earlyPayrollNoteDate(input, rule, tx, mapping, uniquePosted) {
   const lines = tx.notes.split(/\r\n|\r|\n/).filter(line => /^\s*early pay for scheduled payday\b/i.test(line));
   if (!lines.length) return undefined;
   const date = lines.length === 1 && /^early pay for scheduled payday (\d{4}-\d{2}-\d{2})$/.exec(lines[0])?.[1];
-  const window = input.transactionWindow;
-  const amount = lunchMoneyDebitAmount(tx.amount);
-  const realDay = value => typeof value === 'string' && Forecast.financialDate(value) === value;
-  if (!realDay(date) || !realDay(tx.date) || !(date > tx.date) || !realDay(input.asOf)
-    || window?.complete !== true || window.hasMore === true || window.truncated === true
-    || !realDay(window.startDate) || !realDay(window.endDate)
-    || tx.date < window.startDate || tx.date > window.endDate || tx.date > input.asOf
-    || !uniquePosted || !hasPostedReceipt(tx) || !Number.isFinite(amount) || !(amount < 0)
-    || mapping?.atlasRole !== 'household-cash' || !rule.atlasAccountId || mapping.canonical?.id !== rule.atlasAccountId
-    || !payeeMatchesRule(tx, rule) || tx.currency !== 'cad' || tx.coverageCurrencyConflict
-    || tx.currencySettlementUnconfirmed || tx.isGroup || tx.parentId != null || tx.splitIdentity
-    || tx.pendingPostedAmbiguous || tx.pendingReplacementHit || tx.excludeFromTotals || transactionIsTransfer(tx)
-    || /^(?:refund|reversal|reimbursement|card-payment|payment|transfer|internal-transfer)$/i.test(tx.kind || '')) return null;
+  if (!realDay(date) || !(date > tx.date) || !payeeMatchesRule(tx, rule)
+    || !explicitPayrollReceipt(input, rule, tx, mapping, uniquePosted)) return null;
 
   const occurrence = scheduledOccurrence(input.plan, rule.eventId, date);
   return occurrence.length === 1 && occurrence[0].date === date && occurrence[0].kind === 'income'
     && Number.isFinite(occurrence[0].amount) && occurrence[0].amount > 0 ? date : null;
+}
+
+const realDay = value => typeof value === 'string' && Forecast.financialDate(value) === value;
+
+// Receipt eligibility only: a dated note or the provider's own paired
+// payroll item still has to identify an occurrence independently.
+function explicitPayrollReceipt(input, rule, tx, mapping, uniquePosted) {
+  const window = input.transactionWindow;
+  const amount = lunchMoneyDebitAmount(tx.amount);
+  return realDay(tx.date) && realDay(input.asOf)
+    && window?.complete === true && window.hasMore !== true && window.truncated !== true
+    && realDay(window.startDate) && realDay(window.endDate)
+    && tx.date >= window.startDate && tx.date <= window.endDate && tx.date <= input.asOf
+    && uniquePosted && hasPostedReceipt(tx) && Number.isFinite(amount) && amount < 0
+    && mapping?.atlasRole === 'household-cash' && !!rule.atlasAccountId && mapping.canonical?.id === rule.atlasAccountId
+    && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
+    && !tx.isGroup && tx.parentId == null && !tx.splitIdentity && !tx.pendingPostedAmbiguous
+    && !tx.pendingReplacementHit && !tx.excludeFromTotals && !transactionIsTransfer(tx)
+    && !/^(?:refund|reversal|reimbursement|card-payment|payment|transfer|internal-transfer)$/i.test(tx.kind || '');
 }
 
 // The one shape a near-amount-and-payday rule may take: a credit rule with a
@@ -352,6 +360,7 @@ function salaryReceiptTransferHits(input, rules) {
 
 return {
   earlyPayrollNoteDate,
+  explicitPayrollReceipt,
   nearPaydayRule,
   nearPaydaySalaryCandidates,
   nearPaydaySalaryHits,

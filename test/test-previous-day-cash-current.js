@@ -1,11 +1,13 @@
 'use strict';
 // OD-068 (Dale, direct, 2026-11-28; #821 7244263113): Lunch Money gives one bank
 // update a day, so a complete, coherent required-cash cohort dated TODAY or the
-// PREVIOUS household day (America/Vancouver) is current. Anything older, mixed,
-// future, unknown or conflicting, or with unreadable required coverage, still
-// fails closed. An older balance is not proof that a debit seen after it was
-// reflected, so such a debit is counted once from the schedule or the cohort is
-// not called current.
+// PREVIOUS household day (America/Vancouver) is current. Anything older, future,
+// unknown or conflicting, or with unreadable required coverage, still fails
+// closed. #1714: one account exactly one day behind while another read today no
+// longer refuses the whole reading — the period advances with the lagging
+// account's dated value, and the trust packet reads partially-current. An older
+// balance is not proof that a debit seen after it was reflected, so such a debit
+// is counted once from the schedule or the cohort is not called current.
 //
 // Invented household only (test/fixtures/budget-surface-data.js). No data.json,
 // credential, provider write or network beyond the repository's loopback fake.
@@ -59,6 +61,8 @@ const F = require('../public/forecast');
 const originalLog = console.log, originalError = console.error;
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
+// One required account (chequing-b) a day behind: the others read today.
+const ONE_LAG = p => { for (const i of [0, 2]) p.accounts[i].balance_last_update = '2026-08-20T17:55:00.000Z'; };
 const quiet = async fn => { console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = originalError; console.log = originalLog; } };
 
@@ -157,9 +161,10 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       [false, 'stale-live-cash-evidence'], label + ': the incumbent dated, never-current view');
   }
 
-  // 3. Mixed siblings, older, future, unknown and conflicting cohorts stay refused.
+  // 3. Mixed siblings, older, future, unknown and conflicting cohorts stay refused,
+  // except one account exactly one day behind while another read today (#1714):
+  // that account keeps its dated value and the period still advances.
   const refused = {
-    'a lagging sibling (bills today, spending yesterday)': payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }),
     'a sibling dated yesterday while another is the day before': payload({ mutate: p => { p.accounts[1].balance_last_update = '2026-08-18T17:55:00.000Z'; } }),
     'required savings older than yesterday': payload({ mutate: p => { p.accounts[2].balance_last_update = '2026-08-18T17:55:00.000Z'; } }),
     'a future balance date': payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-21T17:55:00.000Z'; } }),
@@ -172,6 +177,28 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq([r.current, r.check.qualified, r.data.liveOverlay.applied === false || !!r.data.liveOverlay.retainedRefresh],
       [false, false, true], 'still refused (no current check, no current-looking view): ' + label);
   }
+  // #1714: one account a day behind no longer blanks the period. Bills read
+  // today, spending yesterday: the overlay applies, the period advances to
+  // today with the dated spending value, rent is still counted once, and the
+  // trust packet reads partially-current with the stale-balance limit.
+  const lagging = await evaluate(payload({ mutate: ONE_LAG }));
+  eq([lagging.current, lagging.check.qualified, lagging.data.liveOverlay.applied, lagging.data.meta.asOf],
+    [true, true, true, '2026-08-20'], 'one account a day behind: the period still advances');
+  // Atlas blocker 1 (#2196): the lagging account's yesterday balance is never added to today's
+  // readings (its day's activity would count twice). Its balance is withheld, the combined
+  // opening is therefore unknown, and no figure walks from a mixed-day sum.
+  const rowOf = (r, id) => r.data.plan.startingCash.breakdown.find(row => row.id === id);
+  eq([rowOf(lagging, 'chequing-a').value, rowOf(lagging, 'chequing-b').value, endCash(lagging),
+    rentOccurrences(lagging), rentRepresented(lagging)], [1215, null, null, 1, 0],
+    'one account a day behind: its balance is withheld, nothing walks from a mixed-day sum, rent is still due once');
+  eq([lagging.data.refreshTrust.displayState, lagging.data.refreshTrust.exactFiguresAvailable, lagging.data.refreshTrust.remainingClaim],
+    ['attention-needed', false, 'unavailable'],
+    'one account a day behind: the trust packet asks for attention and claims no exact remaining figure');
+  eq(lagging.data.refreshTrust.coverageLimits.some(r => r.id === 'required-cash-balance-stale'), true,
+    'one account a day behind: the stale-balance coverage limit is carried');
+  eq([lagging.data.liveOverlay.observedCash.complete,
+    lagging.data.liveOverlay.observedCash.accounts.map(r => r.id)], [false, ['chequing-a', 'savings']],
+    'one account a day behind: observed cash is incomplete and omits the lagging account');
   // Both siblings yesterday but one of them also has a second conflicting balance row: ambiguous evidence.
   const duplicate = await evaluate(payload({ mutate: p => { p.accounts.push({ ...p.accounts[0], id: 1001 }); } }));
   eq(duplicate.current, false, 'a duplicated required account is not a coherent cohort');
@@ -682,10 +709,11 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   eq([cold.current, warmA.current, warmB.current], [true, true, true], 'cold and warm are both current');
 
   // 9. Recovery: the next sync, or a corrected cohort, returns to ordinary current at once.
-  const mixed = await evaluate(payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }));
+  const mixed = await evaluate(payload({ mutate: ONE_LAG }));
   const recovered = await evaluate(payload({ at: '2026-08-20T19:00:00.000Z', sync: '2026-08-20T18:30:00.000Z' }));
-  eq([mixed.current, recovered.current, recovered.data.meta.asOf], [false, true, '2026-08-20'],
-    'a mixed cohort is held; once every account has synced the same day it is current again');
+  eq([mixed.current, mixed.data.refreshTrust.displayState, recovered.current, recovered.data.meta.asOf],
+    [true, 'attention-needed', true, '2026-08-20'],
+    '#1714: a one-behind cohort advances the period with the lagging balance withheld; once every account has synced the same day it is current again');
 
   // 10. The real server path: provider read in a worker, retained process memory,
   //     replay, restart, day rollover and recovery (a cold and a warm process).
@@ -703,7 +731,7 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const { clockAt = at, ...rest } = options;
     now = clockAt; mock.payload(answer); let check = null; const before = mock.calls.length;
     try {
-      const data = await quiet(() => Refresh.serve(canonical(), { ...serverEnv, ATLAS_LIVE_OVERLAY_NOW: at }, { ...rest, onCheck(value) { check = value; } }));
+      const data = await quiet(() => Refresh.serve((rest.canonicalFor || canonical)(), { ...serverEnv, ATLAS_LIVE_OVERLAY_NOW: at }, { ...rest, onCheck(value) { check = value; } }));
       await Promise.all(exits);
       return { data, check, calls: mock.calls.length - before };
     } catch (error) { await Promise.all(exits); return { error: error.code || error.message, calls: mock.calls.length - before }; }
@@ -739,10 +767,45 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const recovered = await serve(Warm, payload({ at: '2026-08-21T18:00:00.000Z', sync: '2026-08-21T17:55:00.000Z' }), '2026-08-21T18:00:00.000Z', { preferObservation: true });
     eq([recovered.check.qualified, recovered.data.meta.asOf, recovered.data.liveOverlay.retainedRefresh], [true, '2026-08-21', undefined],
       'recovery: after the next daily sync the cohort is current on the new day');
-    // A mixed cohort is held on the real path too, and a corrected one recovers.
-    const mixedAnswer = payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } });
+    // A mixed cohort serves partially-current on the real path too, and a corrected one recovers.
+    const mixedAnswer = payload({ mutate: ONE_LAG });
     const mixedServed = await serve(freshProcess(), mixedAnswer, REQUEST, { preferObservation: true });
-    eq(!!mixedServed.error || mixedServed.data.liveOverlay.operatingPlan === 'unavailable', true, 'a mixed-date cohort is refused on the served path');
+    eq([!mixedServed.error, mixedServed.data.liveOverlay.applied, mixedServed.data.meta.asOf,
+      mixedServed.data.refreshTrust.displayState], [true, true, '2026-08-20', 'attention-needed'],
+      '#1714: a one-behind cohort advances the period on the served path with the lagging balance withheld');
+    // Atlas, #2196: the served one-behind answer and its retained replay split the figures the
+    // same way — the lagging balance and everything built on the combined cash are withheld, the
+    // independent income and Household hold keep printing — and no mixed-day cash sum appears.
+    const lagWarm = freshProcess();
+    const lagCold = await serve(lagWarm, mixedAnswer, REQUEST, { preferObservation: true });
+    const lagReplay = await serveFixed(lagWarm, mixedAnswer, '2026-08-20T18:02:00.000Z', REQUEST, { preferObservation: true });
+    const lagSplit = r => [r.data.plan.startingCash.breakdown.find(row => row.id === 'chequing-b').value,
+      F.spendableHouseholdCash(r.data.plan), r.data.liveOverlay.applied, r.data.refreshTrust.exactFiguresAvailable];
+    eq([lagReplay.calls, lagReplay.check.source, lagReplay.check.qualified], [0, 'memory', true],
+      '#2196: the one-behind cohort replays from memory with no provider request');
+    eq(lagSplit(lagReplay), lagSplit(lagCold), '#2196: the retained replay publishes the same split as the cold read (the rendered independent figures are proved in the simulator presentation case)');
+    // Atlas, #2196 (final): the same admitted provider evidence, only the canonical chequing-b
+    // row's date varied (undated vs dated), cold and retained: the PUBLISHED income and Household
+    // are present on both, and the combined cash stays withheld. No canonical date is invented.
+    const published = r => {
+      const advice = F.recommend(r.data.plan, r.data.meta.asOf, F.budgetRecommendInputs(r.data, {}));
+      const v = (advice.payPeriodViews || []).find(view => view.role === 'active');
+      const has = value => value != null && Number.isFinite(Number(value));
+      return [v && has(v.incomeTotal), v && has(v.budgetHold), v && v.operatingPlanUnavailable === true,
+        F.spendableHouseholdCash(r.data.plan)];
+    };
+    const datedCanonical = () => { const d = canonical(); for (const row of d.plan.startingCash.breakdown) if (row.id === 'chequing-b') row.evidenceDate = '2026-08-18'; return d; };
+    const undatedCanonical = () => { const d = canonical(); for (const row of d.plan.startingCash.breakdown) if (row.id === 'chequing-b') delete row.evidenceDate; return d; };
+    for (const [label, factory] of [['dated', datedCanonical], ['undated', undatedCanonical]]) {
+      const proc = freshProcess();
+      const cold = await serve(proc, mixedAnswer, REQUEST, { preferObservation: true, canonicalFor: factory });
+      const warm = await serveFixed(proc, mixedAnswer, '2026-08-20T18:02:00.000Z', REQUEST, { preferObservation: true, canonicalFor: factory });
+      eq([published(cold), published(warm), warm.calls, warm.check.source],
+        [[true, true, false, null], [true, true, false, null], 0, 'memory'],
+        '#2196: ' + label + ' canonical row, cold and retained: income and Household published, cash withheld');
+    }
+    eq([lagSplit(lagCold)[0], lagSplit(lagCold)[1]], [null, null],
+      '#2196: no cash total is published from the one-behind cohort, cold or replayed');
     const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });
     eq(fixed.check.qualified, true, 'the corrected cohort is current at once');
 

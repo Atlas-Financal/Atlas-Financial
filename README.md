@@ -74,6 +74,13 @@ are never exposed by the MCP response.
 [`ARCHITECTURE.md`](ARCHITECTURE.md) holds the rule for every secret Atlas may
 legitimately hold, and is the one home for it.
 
+Optional live-payroll setting: leave `ATLAS_LUNCHMONEY_PAYROLL_RECURRING_ITEM_NAME`
+unset unless you have a reviewed Lunch Money recurring item for employer pay.
+Set its exact description privately in the deployment environment, not in the
+repository. The name selects the item only; only a qualified posted receipt
+matched by Lunch Money to a unique scheduled payday confirms pay. The existing
+dated payroll note still works; an unconfirmed extra stays unconfirmed.
+
 ## Running it locally
 
 The small Budget build label is bound to the HTML serving that page, using

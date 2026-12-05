@@ -2,7 +2,8 @@
 const { stripUnconfirmedBills } = require('./lib/unconfirmed-bills-addition');
 const { stripPaydaySchedule: stripPayday } = require('./lib/payday-schedule-addition');
 const { stripBankCheck } = require('./lib/bank-check-addition');
-const stripPaydaySchedule = advice => stripBankCheck(stripPayday(advice).advice);
+const { stripUpcomingAnnualBills } = require('./lib/upcoming-annual-bills-addition');
+const stripPaydaySchedule = advice => { const out = stripBankCheck(stripPayday(advice).advice); stripUpcomingAnnualBills(out.advice); return out; };
 // FOUNDATION — NOT COMPLETION. All identities, dates and values are invented.
 // This suite blocks attribution/privacy regressions; it grants no activation.
 const assert = require('node:assert/strict');

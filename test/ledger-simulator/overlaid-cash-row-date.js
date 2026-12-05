@@ -101,14 +101,24 @@ async function proveOverlaidCashRowDate() {
   const json = JSON.stringify(normal.advice);
   assert.ok(!/"(trust|confidence|status)":"verified"/.test(json), 'control: nothing is tagged verified');
 
-  // 3. Control, stale: a Bills reading from before today is still refused, and the shortfall is not recognised.
+  // 3. Control, stale: a Bills reading two days old is still refused, and the shortfall is not recognised.
+  //    (#1714: ONE day behind is no longer a refusal; see the next block.)
   const stale = await reading('1.00', input => {
-    input.payload.plaid_accounts.find(a => a.id === providerId('bills')).balance_last_update = date(DAY - 1) + 'T12:00:00Z';
+    input.payload.plaid_accounts.find(a => a.id === providerId('bills')).balance_last_update = date(DAY - 2) + 'T12:00:00Z';
   });
-  assert.equal(stale.obs.qualified, false, 'control: a Bills reading dated before today is refused');
+  assert.equal(stale.obs.qualified, false, 'control: a Bills reading dated two days before today is refused');
   assert.equal(stale.obs.data.liveOverlay.applied, false, 'control: the refused overlay is not applied');
   const staleRow = (stale.obs.data.plan.startingCash.breakdown || []).find(row => row.id === BILLS_ID);
   assert.ok(!staleRow || staleRow.evidenceDate !== day, 'control: a refused reading never dates the Bills row today');
+
+  // 4. #1714 / #2196: ONE day behind advances the period, but the Bills row is never dated today and
+  //    its balance is withheld (never summed with today's readings).
+  const oneBehind = await reading('1.00', input => {
+    input.payload.plaid_accounts.find(a => a.id === providerId('bills')).balance_last_update = date(DAY - 1) + 'T12:00:00Z';
+  });
+  const behindRow = (oneBehind.obs.data.plan.startingCash.breakdown || []).find(row => row.id === BILLS_ID);
+  assert.ok(!behindRow || behindRow.evidenceDate !== day, 'one day behind: the Bills row is never dated today');
+  assert.ok(!behindRow || behindRow.value === null, 'one day behind: the Bills balance is withheld, not carried');
 }
 
 module.exports = { proveOverlaidCashRowDate };

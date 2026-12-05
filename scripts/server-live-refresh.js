@@ -210,7 +210,9 @@ if (!isMainThread) {
   // qualified publish, so the failure is not hidden behind the earlier
   // success and the next eligible load asks the provider.
   let replayHeld = false;
-  let pageRefresh = null, pageRetry = null;
+  let pageRefresh = null, pageRetry = null, pageDisplay = null;
+  const pageDisplayReceipt = Symbol('page-display-receipt');
+  const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
   // Item c (#822): one process-memory copy of the last qualified replay
   // result, so a later page load replaying the same retained observation
   // does not run Forecast again. Memory only: never written to disk, logged
@@ -347,7 +349,10 @@ if (!isMainThread) {
           current = metadata.readable && observations.replayHousehold(key, newest.checkedAt) === newest.householdAccountId;
         } catch (_) { /* Dated picture only. */ }
       }
-      const retained = current ? newest : clear || newest;
+      // A scoped publication already withholds dependent card figures. Keep
+      // serving its independent evidence even when it is dated or a browser
+      // refresh is pending; neither case makes it current or clears the hold.
+      const retained = current || (scoped && !activeWrites) ? newest : clear || newest;
       if (!retained || retained.credentialSource !== 'env'
         || (accountId && accountId !== retained.householdAccountId)
         || retained.lastBudgetAccountId !== retained.householdAccountId) return null;
@@ -631,6 +636,14 @@ if (!isMainThread) {
       // witness pairs the job's validated state with the reader that
       // waiter itself supplied. The acquisition itself is unchanged and
       // carries no witness.
+      if (job.ownDisplayOnly && waiter.pageDisplayReceipt && !servedRetained
+        && job.cacheable && job.check?.credentialSource === 'env' && job.householdAccountId
+        && job.check.householdAccountId === job.householdAccountId) {
+        // Transport provenance issued on an already admitted, non-superseded
+        // live display branch. No replay qualification follows from it.
+        waiter.pageDisplayReceipt({ context: job.context, generation: job.generation,
+          day: job.day, epoch: observationEpoch, checkedAt: job.check.checkedAt, displayCheck });
+      }
       if (job.admission) waiter.resolve({ acquisition: structuredClone(data), witness: mintWitness(job, waiter.contextReader, waiter.entryCapture) });
       else waiter.resolve(structuredClone(data));
     }
@@ -659,6 +672,7 @@ if (!isMainThread) {
     generation++;
     observationEpoch++;
     observations.clearCurrent();
+    pageDisplay = null;
     replayReuse.clear();
     // Once a write may occur, no waiting reader can publish the obsolete job.
     // Slots still belong to those workers until their actual exit.
@@ -850,6 +864,7 @@ if (!isMainThread) {
             // read cannot fall back to figures the page already superseded.
             if (dated.supersedes) observations.clear();
             job.displayCheck = dated.check;
+            job.ownDisplayOnly = true;
             return finishJob(job, null, dated.data);
           }
         }
@@ -861,7 +876,10 @@ if (!isMainThread) {
           if (retained) { job.displayCheck = retained.check; job.servedRetained = true; return finishJob(job, null, retained.data); }
           // #1715: with no last full picture retained, one held-out row does
           // not blank the page; Forecast withholds only what it touches.
-          if (!olderThanHeld && heldRowDisplay(result)) return finishJob(job, null, result.data);
+          if (!olderThanHeld && heldRowDisplay(result)) {
+            job.ownDisplayOnly = !job.evidence;
+            return finishJob(job, null, result.data);
+          }
           return finishJob(job, null, require('./live-plan').withoutCompleteRefresh(result.data));
         }
         // Remember a qualified replay result only after every barrier above
@@ -987,7 +1005,7 @@ if (!isMainThread) {
       // destroys the observation itself: the slot is replaced only by a
       // new qualified publish, a dated unqualified answer, or a hard
       // invalidator.
-      if (!evidence) observationEpoch++;
+      if (!evidence) { observationEpoch++; pageDisplay = null; }
       job = { key, context, evidence, provedPayerReceipts: priorProofs, contextInput: input, contextEnv: workerEnv, reuseKey, reused,
         priorPostedBillReceipts: !evidence && metadata.readable ? observations.readPostedBills(metadata.billContext) : null,
         cacheable: metadata.readable, day: financialDay(), generation, observationEpoch,
@@ -997,7 +1015,7 @@ if (!isMainThread) {
     }
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject, signal, onCheck: options.onCheck, forceRefresh: options.forceRefresh === true,
-        onServedPath: options.onServedPath, started: fresh };
+        onServedPath: options.onServedPath, pageDisplayReceipt: options[pageDisplayReceipt], started: fresh };
       const leave = code => {
         if (!job.waiters.has(waiter)) return;
         if (code === 'live-refresh-cancelled') job.cancelledWaiters++;
@@ -1025,17 +1043,55 @@ if (!isMainThread) {
   // Browser open only. Keep the authenticated response independent of the
   // one owned refresh. The worker still uses serve's qualification,
   // coalescing, publication barriers, retained restore and bounded timeout.
+  function discardBrowserDisplay(actor) {
+    if (actor && pageDisplay?.actor === actor) pageDisplay = null;
+    if (actor && pageRefresh?.actor === actor) pageRefresh.actor = null;
+  }
+  function readBrowserDisplay(canonical, env, actor) {
+    const delivery = pageDisplay;
+    if (!delivery || delivery.actor !== actor || activeWrites || pageRefresh) return null;
+    const age = Date.now() - delivery.completedAt;
+    if (delivery.generation !== generation || delivery.epoch !== observationEpoch
+      || delivery.day !== financialDay() || age < 0 || age >= PAGE_DISPLAY_WINDOW_MS) {
+      pageDisplay = null;
+      return null;
+    }
+    try {
+      const metadata = { readable: true };
+      const key = jobKey(canonical, env, metadata);
+      if (metadata.readable && key === delivery.context) return delivery;
+    } catch (_) { /* Different or unavailable context. */ }
+    pageDisplay = null;
+    return null;
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
     if (activeWrites && options.forceRefresh) return Promise.reject(unavailable('live-refresh-invalidated'));
     const picture = retainedDisplay(canonical, env, null, null, false, true,
       options.forceRefresh || pageRefresh ? 'pending' : true);
+    // Same authenticated session only. This delivery is never used on
+    // ordinary open, in source replay, or as the last complete publication.
+    if (options.refreshStatusOnly && !picture) {
+      const delivery = readBrowserDisplay(canonical, env, options.browserActor);
+      if (delivery) {
+        options.onCheck?.({ ...delivery.check, source: 'provider', qualified: false,
+          // Settlement/attachment may await after this read. Publish only if
+          // the same response could still be selected at that boundary.
+          displayWitness: () => readBrowserDisplay(canonical, env, options.browserActor) === delivery });
+        options.onServedPath?.('retained'); // stored response, not a new job or source replay
+        return structuredClone(delivery.data);
+      }
+    }
     const retry = pageRetry?.canonical === canonical && pageRetry.env === env && pageRetry.generation === generation
       && pageRetry.day === financialDay() ? pageRetry : null;
     if (!options.refreshStatusOnly && !pageRefresh && !activeWrites && (options.forceRefresh
       || (!picture?.current && !recentFailedProviderCheck(picture?.check) && (!retry || Date.now() >= retry.until)))) {
       const started = { canonical, env, generation, day: financialDay() };
+      const request = { actor: options.browserActor };
+      let receipt = null;
+      pageDisplay = null;
+      pageRefresh = request;
       const remember = reason => {
         // Preserve only known status, never a partial candidate or an error body.
         const allowed = Live.RETAINED_ATTEMPT_REASONS.includes(reason) || [
@@ -1045,10 +1101,19 @@ if (!isMainThread) {
         ].includes(reason);
         pageRetry = { ...started, reason: allowed ? reason : null, until: Date.now() + FAILED_CHECK_RETRY_GAP_MS };
       };
-      pageRefresh = new Promise(resolve => setImmediate(resolve))
-        .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs }))
-        .then(data => remember(data?.liveOverlay?.reason), error => remember(error?.code))
-        .finally(() => { pageRefresh = null; });
+      void new Promise(resolve => setImmediate(resolve))
+        .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs,
+          [pageDisplayReceipt]: value => { receipt = value; } }))
+        .then(data => {
+          remember(data?.liveOverlay?.reason);
+          if (!request.actor || !receipt || receipt.generation !== generation || receipt.epoch !== observationEpoch
+            || receipt.day !== financialDay() || activeWrites || pageRefresh !== request) return;
+          const token = Symbol('browser-display-expiry');
+          pageDisplay = { ...receipt, token, actor: request.actor, completedAt: Date.now(), data,
+            check: receipt.displayCheck || { checkedAt: receipt.checkedAt } };
+          setTimeout(() => { if (pageDisplay?.token === token) pageDisplay = null; }, PAGE_DISPLAY_WINDOW_MS).unref();
+        }, error => remember(error?.code))
+        .finally(() => { if (pageRefresh === request) pageRefresh = null; });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
     if (picture) {
@@ -1230,6 +1295,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS };
 }
