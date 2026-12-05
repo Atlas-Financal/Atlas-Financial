@@ -7,8 +7,9 @@
  *   2. a figure Forecast did not publish prints nothing: never $0, and never a number made from other data (the live
  *      overlay's transactions, a recon list) when Spent is withheld; a published $0 prints $0;
  *   3. on every invented figures input, every household budget row of every pay period: the printed Spent, budget and
- *      Left or Over equal the published values, formatted independently here (whole dollars, half away from zero);
- *   4. mutation: the sheet source with each of seven figure-affecting breaks fails this test (so the proof can fail).
+ *      Left or Over equal the published values; a completed period needs a saved close for its target. Formatting
+ *      is independent (whole dollars, half away from zero);
+ *   4. mutation: the sheet source with each figure-affecting break fails this test (so the proof can fail).
  *
  * The transaction list under a sheet is test-stack-budget-transactions. Invented data only.
  * `node test/test-stack-budget-sheet-figures.js` */
@@ -51,9 +52,11 @@ function printed(html) {
 }
 const view = (rows, over = {}) => Object.assign({ start: '2031-03-01', householdBudget: rows }, over);
 const row = (over = {}) => Object.assign({ id: 'groceries', label: 'Groceries', spent: 75.75, planned: 500, remaining: 424.25, overspend: 0 }, over);
-const expected = r => {
+const expected = (r, v) => {
   const over = typeof r.overspend === 'number' && r.overspend > 0;
-  return { spent: whole(r.spent), budget: typeof r.planned === 'number' ? whole(r.planned) : '',
+  const completed = [v.role, v.timelineRole].some(kind => kind === 'lookback' || kind === 'past') || v.lookback === true;
+  const budget = completed && v.capturedClose?.source !== 'period-history' ? '' : whole(r.planned);
+  return { spent: whole(r.spent), budget,
     rows: over ? [['Over', whole(r.overspend)]] : (whole(r.remaining) ? [['Left', whole(r.remaining)]] : []) };
 };
 
@@ -63,12 +66,17 @@ function problems(sheetSource) {
   const win = loadWith(sheetSource);
   const sheet = sheetFor(win);
   const bad = [];
-  const check = (what, r, extra) => {
-    const got = printed(sheet(view([r]), r.id, extra));
-    const want = expected(r);
+  const check = (what, r, extra, state) => {
+    const v = view([r], state);
+    const got = printed(sheet(v, r.id, extra));
+    const want = expected(r, v);
     if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ': printed ' + JSON.stringify(got) + ' expected ' + JSON.stringify(want));
   };
   check('published', row());
+  check('uncaptured lookback with a rebuilt target', row({ remaining: null }), {}, { role: 'lookback' });
+  check('uncaptured past marker with a rebuilt target', row({ remaining: null }), {}, { timelineRole: 'past' });
+  check('captured lookback with its saved target', row({ planned: 230, remaining: null }), {},
+    { role: 'lookback', capturedClose: { source: 'period-history' } });
   check('half away from zero', row({ spent: 2.5, planned: 7.5, remaining: 5 }));
   check('refund-negative remaining', row({ spent: 600, planned: 500, remaining: -100, overspend: 0 }));
   // Forecast's published Left is not always budget minus spent (held amounts, carried funds): the sheet prints the published figure.
@@ -132,7 +140,7 @@ console.log('3. Every household budget row on every invented figures input');
         if (!item || item.id == null) continue;
         const html = sheet(JSON.parse(JSON.stringify(v)), item.id);
         if (html == null) { skipped++; continue; }
-        const got = printed(html), want = expected(item);
+        const got = printed(html), want = expected(item, v);
         assert.deepStrictEqual(got, want, `${inp.id} ${v.start} ${item.id}`);
         rows++;
         if (typeof item.spent !== 'number') withheldRows++;
@@ -152,6 +160,8 @@ console.log('4. The proof can fail');
 {
   ok(problems(sheetSource).length === 0, 'the real sheet prints exactly what the hand-built cases publish');
   const mutants = [
+    ['a rebuilt target shown as history', 'targetPublished && num(item.planned)', 'num(item.planned)'],
+    ['the target hidden even for a captured period', "v.capturedClose?.source === 'period-history'", "false"],
     ['Spent drawn from the plan', 'esc(money(item.spent))', 'esc(money(item.planned))'],
     ['the budget drawn from Spent', '/ ${esc(money(item.planned))}', '/ ${esc(money(item.spent))}'],
     ['Left drawn from Spent', "row('Left', money(item.remaining), rest)", "row('Left', money(item.spent), rest)"],
