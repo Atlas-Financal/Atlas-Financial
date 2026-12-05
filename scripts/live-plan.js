@@ -398,6 +398,13 @@ function assertFreshLivePacket(data, report, liveAsOf) {
     const first = lagging[0];
     fail(`stale-live-cash-evidence: cash:${first.id} dated ${first.evidenceDate}; MATCH is not freshness`);
   }
+  // #1714 finish line: exactly ONE required account one day behind. A second
+  // lagging account is outside the bounded case and keeps the incumbent
+  // refusal (Atlas, #2196 blocker 2).
+  if (lagging.length > 1) {
+    const second = lagging[1];
+    fail(`stale-live-cash-evidence: cash:${second.id} dated ${second.evidenceDate}; MATCH is not freshness`);
+  }
   const mappedDebts = new Set(((report && report.mapped) || [])
     .filter(row => row && row.collection === 'debts' && row.atlasId)
     .map(row => row.atlasId));
@@ -410,6 +417,7 @@ function assertFreshLivePacket(data, report, liveAsOf) {
       || unresolvedReplacementUnknownForDebt(debt, pendingRows, report, liveAsOf);
     if (!fresh) fail(`pending-freshness-unproven: ${locator}`);
   }
+  return lagging.map(row => row.id);
 }
 
 // A same-day refresh is withheld when a required cash balance it reads is a
@@ -1611,8 +1619,9 @@ function overlayLiveState(input) {
   const { proposed, refused } = proposeOverlay(report, historicalOpeningAsOf, liveAsOf);
   const postingRefused = refuseNonLiveRepresented(
     report, historicalOpeningAsOf, liveAsOf, data.plan);
+  let laggingCash = [];
   if (historicalOpeningAsOf && liveAsOf && liveAsOf > historicalOpeningAsOf) {
-    assertFreshLivePacket(data, report, liveAsOf);
+    laggingCash = assertFreshLivePacket(data, report, liveAsOf);
   } else if (historicalOpeningAsOf && liveAsOf && liveAsOf === historicalOpeningAsOf) {
     // A period-close capture records the period that just ended: a balance
     // dated its closing day is current for that close.
@@ -1721,6 +1730,19 @@ function overlayLiveState(input) {
   if (overlaidReady) {
     const cash = Forecast.startingCashAmount(next.plan);
     if (typeof cash !== 'number' || !Number.isFinite(cash)) fail('Forecast cannot consume the overlaid starting cash.');
+  }
+  // #1714 / Atlas, #2196 blocker 1: the lagging account's dated balance may
+  // still hold money that a transfer already moved into the account that
+  // read today, so adding the two counts that money twice. Its balance is
+  // therefore unknown for the new day (its date stays, so the item still
+  // shows to confirm): Forecast's own unknown-opening rule then withholds
+  // the combined spendable cash and every figure built on it, in the served
+  // page and in any retained picture, while figures that do not depend on the
+  // cash total keep printing. Applied after the opening write rule above,
+  // which guards every other overlay.
+  for (const id of laggingCash) {
+    const row = cashRow(next, id);
+    if (row) row.value = null;
   }
   const allRefused = refused.concat(postingRefused).sort((a, b) =>
     String(a.locator || a.reason).localeCompare(String(b.locator || b.reason))

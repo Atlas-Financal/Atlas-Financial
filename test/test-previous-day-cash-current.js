@@ -61,6 +61,8 @@ const F = require('../public/forecast');
 const originalLog = console.log, originalError = console.error;
 let checks = 0;
 const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expected, label); checks++; };
+// One required account (chequing-b) a day behind: the others read today.
+const ONE_LAG = p => { for (const i of [0, 2]) p.accounts[i].balance_last_update = '2026-08-20T17:55:00.000Z'; };
 const quiet = async fn => { console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = originalError; console.log = originalLog; } };
 
@@ -179,17 +181,23 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   // today, spending yesterday: the overlay applies, the period advances to
   // today with the dated spending value, rent is still counted once, and the
   // trust packet reads partially-current with the stale-balance limit.
-  const lagging = await evaluate(payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }));
+  const lagging = await evaluate(payload({ mutate: ONE_LAG }));
   eq([lagging.current, lagging.check.qualified, lagging.data.liveOverlay.applied, lagging.data.meta.asOf],
     [true, true, true, '2026-08-20'], 'one account a day behind: the period still advances');
-  eq([cash(lagging), endCash(lagging), rentOccurrences(lagging), rentRepresented(lagging)], [1375, 875, 1, 0],
-    'one account a day behind: rent counted once (1,375 - 500 = 875)');
-  eq(lagging.data.refreshTrust.displayState, 'partially-current',
-    'one account a day behind: the trust packet reads partially-current');
+  // Atlas blocker 1 (#2196): the lagging account's yesterday balance is never added to today's
+  // readings (its day's activity would count twice). Its balance is withheld, the combined
+  // opening is therefore unknown, and no figure walks from a mixed-day sum.
+  const rowOf = (r, id) => r.data.plan.startingCash.breakdown.find(row => row.id === id);
+  eq([rowOf(lagging, 'chequing-a').value, rowOf(lagging, 'chequing-b').value, endCash(lagging),
+    rentOccurrences(lagging), rentRepresented(lagging)], [1215, null, null, 1, 0],
+    'one account a day behind: its balance is withheld, nothing walks from a mixed-day sum, rent is still due once');
+  eq([lagging.data.refreshTrust.displayState, lagging.data.refreshTrust.exactFiguresAvailable, lagging.data.refreshTrust.remainingClaim],
+    ['attention-needed', false, 'unavailable'],
+    'one account a day behind: the trust packet asks for attention and claims no exact remaining figure');
   eq(lagging.data.refreshTrust.coverageLimits.some(r => r.id === 'required-cash-balance-stale'), true,
     'one account a day behind: the stale-balance coverage limit is carried');
   eq([lagging.data.liveOverlay.observedCash.complete,
-    lagging.data.liveOverlay.observedCash.accounts.map(r => r.id)], [false, ['chequing-a']],
+    lagging.data.liveOverlay.observedCash.accounts.map(r => r.id)], [false, ['chequing-a', 'savings']],
     'one account a day behind: observed cash is incomplete and omits the lagging account');
   // Both siblings yesterday but one of them also has a second conflicting balance row: ambiguous evidence.
   const duplicate = await evaluate(payload({ mutate: p => { p.accounts.push({ ...p.accounts[0], id: 1001 }); } }));
@@ -701,11 +709,11 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   eq([cold.current, warmA.current, warmB.current], [true, true, true], 'cold and warm are both current');
 
   // 9. Recovery: the next sync, or a corrected cohort, returns to ordinary current at once.
-  const mixed = await evaluate(payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }));
+  const mixed = await evaluate(payload({ mutate: ONE_LAG }));
   const recovered = await evaluate(payload({ at: '2026-08-20T19:00:00.000Z', sync: '2026-08-20T18:30:00.000Z' }));
   eq([mixed.current, mixed.data.refreshTrust.displayState, recovered.current, recovered.data.meta.asOf],
-    [true, 'partially-current', true, '2026-08-20'],
-    '#1714: a mixed cohort now serves partially-current with the lagging account dated; once every account has synced the same day it is current again');
+    [true, 'attention-needed', true, '2026-08-20'],
+    '#1714: a one-behind cohort advances the period with the lagging balance withheld; once every account has synced the same day it is current again');
 
   // 10. The real server path: provider read in a worker, retained process memory,
   //     replay, restart, day rollover and recovery (a cold and a warm process).
@@ -760,11 +768,11 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq([recovered.check.qualified, recovered.data.meta.asOf, recovered.data.liveOverlay.retainedRefresh], [true, '2026-08-21', undefined],
       'recovery: after the next daily sync the cohort is current on the new day');
     // A mixed cohort serves partially-current on the real path too, and a corrected one recovers.
-    const mixedAnswer = payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } });
+    const mixedAnswer = payload({ mutate: ONE_LAG });
     const mixedServed = await serve(freshProcess(), mixedAnswer, REQUEST, { preferObservation: true });
     eq([!mixedServed.error, mixedServed.data.liveOverlay.applied, mixedServed.data.meta.asOf,
-      mixedServed.data.refreshTrust.displayState], [true, true, '2026-08-20', 'partially-current'],
-      '#1714: a mixed-date cohort serves partially-current on the served path');
+      mixedServed.data.refreshTrust.displayState], [true, true, '2026-08-20', 'attention-needed'],
+      '#1714: a one-behind cohort advances the period on the served path with the lagging balance withheld');
     const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });
     eq(fixed.check.qualified, true, 'the corrected cohort is current at once');
 

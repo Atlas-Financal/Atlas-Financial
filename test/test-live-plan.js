@@ -779,7 +779,9 @@ console.log('\n=== 11c. #1714: one cash account a day behind keeps the period ==
     'the period advances to the live day');
   const bRow = ((result.data.plan.startingCash.breakdown || [])
     .find(r => r && r.id === 'chequing-b')) || {};
-  ok(near(bRow.value, bBefore), 'the lagging account keeps its dated opening value');
+  ok(bRow.value === null,
+    'the lagging account balance is withheld (never added to today\'s readings: its day\'s activity would count twice)');
+  ok(bBefore != null && bRow.value !== bBefore, 'the dated opening value is not carried into the advanced period');
   ok(bRow.evidenceDate == null,
     'an undated opening row stays undated (the #1742 rule is unchanged)', String(bRow.evidenceDate));
   const refused = (result.data.liveOverlay.refused || [])

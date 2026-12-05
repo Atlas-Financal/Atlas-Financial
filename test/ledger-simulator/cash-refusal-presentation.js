@@ -76,24 +76,25 @@ async function proveCashRefusalPresentation() {
   assert.equal(mixed.receipt?.qualified, true, 'mixed qualifies');
   assert.equal(mixed.data.liveOverlay.applied, true, 'mixed applies the overlay');
   assert.equal(mixed.data.meta.asOf, date(DAY), 'mixed advances to today');
-  assert.equal(mixed.data.refreshTrust.displayState, 'partially-current', 'mixed reads partially-current');
+  assert.equal(mixed.data.refreshTrust.displayState, 'attention-needed', 'mixed asks for attention: the lagging balance is withheld');
   assert.ok(mixed.data.refreshTrust.coverageLimits.some(row => row.id === 'required-cash-balance-stale'),
     'mixed carries the stale-balance coverage limit');
   const lagging = mixed.data.plan.startingCash.breakdown.find(row => row && row.id === 'chequing-b');
   const fresh = mixed.data.plan.startingCash.breakdown.find(row => row && row.id === 'chequing-a');
   assert.ok(lagging && lagging.evidenceDate === date(DAY - 1), 'mixed keeps yesterday as the lagging account date');
+  assert.equal(lagging.value, null, 'mixed withholds the lagging balance (never summed with today\'s readings)');
   assert.ok(fresh && fresh.evidenceDate === date(DAY), 'mixed dates the accounts that read today');
   assert.equal(mixed.data.liveOverlay.observedCash.complete, false, 'mixed leaves observed cash incomplete');
   assert.ok(!(mixed.data.liveOverlay.observedCash.accounts || []).some(row => row && row.id === 'chequing-b'),
     'mixed omits the lagging account from observed cash');
   const live = await render(mixed.data);
   const liveSummary = live.active.stackSummary;
-  assert.equal(live.active.operatingPlanUnavailable, false, 'mixed keeps the operating plan');
+  // Atlas blocker 1 (#2196): with the lagging balance withheld the combined opening is unknown, so
+  // the current period's opening-dependent figures are withheld rather than summed from two days.
+  assert.equal(live.active.operatingPlanUnavailable, true, 'mixed withholds the current plan (unknown opening, no mixed-day sum)');
   assert.ok([liveSummary.income.total.amount, liveSummary.surplus.amount, liveSummary.billsAccount.now.amount,
-    live.active.budgetHold, live.active.balanceAfterDeductions].every(Number.isFinite),
-    'mixed prints the current period figures');
-  assert.doesNotMatch(live.waterfall, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u,
-    'mixed shows no dash for the current surplus');
+    live.active.budgetHold, live.active.balanceAfterDeductions].every(value => value == null),
+    'mixed prints no current-period figure derived from a mixed-day opening');
   assert.ok(Number.isFinite(live.next.stackSummary.surplus.amount), 'mixed keeps the next chip printing');
   assert.equal(live.next.opening, null, 'mixed withholds the next opening, projected from unconfirmed cash');
   assert.match(live.trust, /A required spendable-cash balance is dated before today/,

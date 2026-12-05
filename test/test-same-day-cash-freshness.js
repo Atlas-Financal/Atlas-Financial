@@ -49,10 +49,18 @@ console.log('\n=== 1. same-day refresh: one lagging required balance is withheld
   const advancing = attempt(() => Live.fromObservation(world({ bDate: YESTERDAY, opening: YESTERDAY })));
   ok(advancing.value && advancing.value.data.liveOverlay.applied === true
     && advancing.value.data.meta.asOf === TODAY
-    && advancing.value.data.refreshTrust.displayState === 'partially-current'
-    && F.startingCashAmount(advancing.value.data.plan) === 1100,
-    '#1714 advancing refresh: one account a day behind keeps the period (600 fresh + 500 dated, partially-current)',
+    && advancing.value.data.refreshTrust.displayState === 'attention-needed'
+    && advancing.value.data.refreshTrust.exactFiguresAvailable === false
+    && F.startingCashAmount(advancing.value.data.plan) == null
+    && advancing.value.data.plan.startingCash.breakdown.find(r => r.id === 'chequing-b').value === null
+    && advancing.value.data.plan.startingCash.breakdown.find(r => r.id === 'chequing-a').value === 600,
+    '#1714 advancing refresh: the period advances; the lagging balance is withheld, so no mixed-day 1,100 is ever published',
     advancing.error || (advancing.value && F.startingCashAmount(advancing.value.data.plan)));
+  // Atlas blocker 2 (#2196): the bounded case is exactly ONE account a day behind. A second
+  // lagging required account (here also savings) keeps the incumbent whole-cohort refusal.
+  const two = attempt(() => Live.fromObservation(world({ bDate: YESTERDAY, savingsDate: YESTERDAY, opening: YESTERDAY })));
+  ok(two.error && /stale-live-cash-evidence/.test(two.error),
+    '#2196 two accounts a day behind keep the incumbent refusal (not a partial advance)', two.error || 'published');
 }
 
 console.log('\n=== 3. a stale savings balance does not move the household date ===');
