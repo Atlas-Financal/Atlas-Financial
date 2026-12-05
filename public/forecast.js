@@ -4648,8 +4648,7 @@
               ? { minimumAmount: occurrence.amount } : {}), minimumPayment: sent } : {}),
           debtId: o.debtId || null, effect: o.effect || null,
           payingAccount: o.payingAccount || null,
-          // D2 for obligations (lead ruling on #1355): set only by the derivation
-          // (which names no bill from history -- Rule 17, #1832).
+          // D2 for obligations (lead ruling on #1355): set only by the derivation (Rule 17, #1832).
           // fixedPlannedAmount is the scheduled payment before the debt walk's cap,
           // so a remainder is measured against it, never against a cap that
           // already is the remainder (Codex P1 on #1369).
@@ -4702,9 +4701,8 @@
             payerLabel: plannedPayerLabel(fundingAccount, b.payingAccount, plan) } : {}),
           jointCash,
           cardPaid,
-          // D2: amountFixed is set only by the derivation
+          // D2: amountFixed is set only by the derivation (Rule 17, #1832: history names no bill);
           // (provider-observe derivedAmountFixedBills, applied by live-plan); never a hand mark.
-          // The derivation names no bill from history (Rule 17, #1832).
           ...(b.amountFixed === true ? { amountFixed: true } : {}),
         });
       }
