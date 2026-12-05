@@ -139,8 +139,14 @@
         const dated = activity?.start === view.start && activity.end === view.end
           && Array.isArray(activity.cards) ? activity.cards : [];
         credit = { ...credit,
-          lines: credit.lines.map(line => sharedHold || scopedIds.has(line.id)
-            ? scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id)) : line),
+          lines: credit.lines.map(line => {
+            if (!sharedHold && !scopedIds.has(line.id)) return line;
+            const held = scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id));
+            // This establishes what was sent, not how much ultimately
+            // remained paid back or what was owed. Do not reuse it in totals.
+            const sent = sharedHold && view.role === 'active' ? CardPeriodMovement.confirmedPaymentSent(line) : null;
+            return sent ? { ...held, confirmedPaymentSent: sent } : held;
+          }),
           totals: scopedCreditTotals(credit.totals) };
         // Still list the independent and affected rows, but never add dated
         // and current values together into a newly dated Credit deduction.
@@ -647,9 +653,11 @@
     // A close that saved its own surplus (OD-099) reads that field in stackSurplus, never this retained balance. A close
     // without it still shows the surplus its posted payday transfer proved (Dale: the next payday morning's Bills-to-savings
     // move); nothing reconstructed or retained beyond that transfer is published.
+    // The saved field always wins (OD-099): no later live read replaces it.
+    if (view.capturedClose && view.closeStackSurplus) return null;
     const proved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
       ? published(view.balanceAfterDeductions) : null;
-    const saved = view.closeStackSurplus ? null : proved;
+    const saved = proved;
     // Only a later qualified observation can replace a sealed result, even if the
     // original had no transfer. An older served record may have only its capture time.
     const sealedAt = view.paydayTransferReadAt ?? (proved ? null : view.capturedClose?.capturedAt);
@@ -658,8 +666,11 @@
     if (!window || window.complete !== true || window.hasMore || window.truncated
         || !(window.startDate <= day && day <= window.endDate)) return saved;
     // Use the ledger's posted movement once. Its pairing already resolves card
-    // notes, directions, duplicate identities and conflicting counterparties.
+    // notes, directions, duplicate identities and conflicting counterparties. Both sides of the Bills-to-savings
+    // transfer must be posted and paired (Grok Bot, rule 17): a Bills debit whose receiving side is only inferred
+    // from a learned destination (no destination transaction) is not proof of a surplus.
     const transfers = householdInternalMovements(plan, opts).filter(row => row.date === day
+      && row.destinationTransactionId != null && row.provenance?.evidence === 'td-tfr-reference-pair'
       && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
     if (!transfers.length) return saved;
     const cents = transfers.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);

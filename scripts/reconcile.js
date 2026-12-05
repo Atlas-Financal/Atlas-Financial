@@ -234,12 +234,14 @@ function isCoachingIncomeStream(stream) {
 }
 
 function amandaTransferStream(data) {
-  return incomeStreams(data).find(s => s.id === AMANDA_TRANSFER_ID) || null;
+  // #2042: a null or non-object income entry is skipped, so one malformed
+  // entry cannot throw the observer's reconcile.
+  return incomeStreams(data).find(s => s && s.id === AMANDA_TRANSFER_ID) || null;
 }
 
 function forecastHasAmandaDoubleCount(data) {
   const income = incomeStreams(data);
-  return income.some(s => s.id === AMANDA_TRANSFER_ID) && income.some(isAmandaSalaryStream);
+  return income.some(s => s && s.id === AMANDA_TRANSFER_ID) && income.some(isAmandaSalaryStream);
 }
 
 function classifyAmandaMovement(m) {
@@ -802,8 +804,10 @@ function compareBusinessObligation(row, data) {
 }
 
 function compareInternalTransfer(row, data) {
+  // #2042: a null or non-object income entry is skipped (s.id reads through
+  // a guard), so one malformed entry cannot throw the reconcile.
   const labelled = incomeStreams(data).filter(s =>
-    /internal.?transfer|amanda.?to.?amanda/i.test(`${s.id || ''} ${s.label || ''}`));
+    /internal.?transfer|amanda.?to.?amanda/i.test(`${(s && s.id) || ''} ${(s && s.label) || ''}`));
   const status = labelled.length ? 'CONFLICT' : 'MATCH';
   return {
     observationId: row.observationId,
