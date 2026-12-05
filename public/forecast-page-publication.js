@@ -134,12 +134,13 @@
       // retained lines, as before it published none.
       const scopedIds = new Set(result?.scopedCardRefresh === true
         ? (result.cardPurchaseCoverage?.refreshHoldCards || []).filter(card => card.periodStart === view.start).map(card => card.cardId) : []);
-      if (credit && scopedIds.size) {
+      const sharedHold = result?.sharedCardRefresh === true && view.role !== 'lookback' && !view.capturedClose;
+      if (credit && (sharedHold || scopedIds.size)) {
         const dated = activity?.start === view.start && activity.end === view.end
           && Array.isArray(activity.cards) ? activity.cards : [];
         credit = { ...credit,
-          lines: credit.lines.map(line => scopedIds.has(line.id)
-            ? scopedCreditLine(line, dated.find(card => card.id === line.id)) : line),
+          lines: credit.lines.map(line => sharedHold || scopedIds.has(line.id)
+            ? scopedCreditLine(line, sharedHold ? null : dated.find(card => card.id === line.id)) : line),
           totals: scopedCreditTotals(credit.totals) };
         // Still list the independent and affected rows, but never add dated
         // and current values together into a newly dated Credit deduction.
@@ -185,6 +186,7 @@
         surplus.amount = null;
         surplus.trust = 'unavailable';
         surplus.reason = STACK_SURPLUS_CARD_HOLD;
+        if (result.scopedCardRefresh === true && surplus.terms) delete surplus.terms.credit;
       }
       if (overduePayroll && surplus.terms) {
         // The waterfall also reads its independent deductions here. Keep
@@ -542,6 +544,8 @@
   // "Surplus after deductions": Income − Bills (other) − Budget (the Household
   // budget hold) − Mortgage − Credit (the card minimums), less savings-item
   // spending and qualifying unexplained posted cash debits (OD-072, #1758).
+  // The posted cash debits are counted in the Budget term (terms.household is
+  // the hold plus that residual), not as a term of their own (OD-095).
   // The remaining held outflows and manual card payments beyond the
   // minimum stay exclusive to Balance After Deductions. Withheld whenever
   // any term it sums is withheld, or Balance After Deductions (whose published
@@ -639,11 +643,15 @@
     if (!day || day < '2026-09-01' || day > asOf) return null;
     const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
-    const saved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
+    // A close that saved its own surplus (OD-099) reads that field in stackSurplus, never this retained balance. A close
+    // without it still shows the surplus its posted payday transfer proved (Dale: the next payday morning's Bills-to-savings
+    // move); nothing reconstructed or retained beyond that transfer is published.
+    const proved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
       ? published(view.balanceAfterDeductions) : null;
+    const saved = view.closeStackSurplus ? null : proved;
     // Only a later qualified observation can replace a sealed result, even if the
     // original had no transfer. An older served record may have only its capture time.
-    const sealedAt = view.paydayTransferReadAt ?? (saved ? null : view.capturedClose?.capturedAt);
+    const sealedAt = view.paydayTransferReadAt ?? (proved ? null : view.capturedClose?.capturedAt);
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
     if (!window || window.complete !== true || window.hasMore || window.truncated
@@ -658,6 +666,16 @@
   }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
+    // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
+    // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
+    if (view.capturedClose) {
+      const kept = view.closeStackSurplus;
+      if (kept && isStackFigure(kept.amount) && (kept.trust === 'calculated' || kept.trust === 'estimated')
+          && typeof kept.basis === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(kept.asOf)) {
+        return { amount: kept.amount, terms: null, trust: kept.trust, projected: false, basis: kept.basis, asOf: kept.asOf };
+      }
+      return { amount: null, terms: null, trust: 'unavailable', projected: false, reason: STACK_SURPLUS_UNAVAILABLE };
+    }
     const terms = view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
     const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;
@@ -677,8 +695,23 @@
       && isStackFigure(view.incomeTotal) && isStackFigure(other) && isStackFigure(mortgage)
       && Array.isArray(cardMinimums) && isStackFigure(unexplained) && unexplained >= 0
       && view.operatingPlanUnavailable !== true;
+    // OD-095: the folded Budget figure — the hold plus the held posted-cash residual.
+    // It is computable whenever the hold is a figure and the held computation itself
+    // completed: the held publication is absent (nothing is held, so the residual is
+    // zero) or its total is a figure (absent unexplainedPostedCash then means a zero
+    // residual). When the held total is unknown the residual is unknown too, and no
+    // folded figure exists — an unknown residual never becomes 0 inside one. A surplus
+    // withheld for an unrelated gap still carries the folded figure as budgetReserve,
+    // so the two Budget readings (the waterfall line and the Budget card's reserve
+    // row) print it instead of losing the residual; a captured close is excepted — it
+    // keeps reading its captured hold, as recorded figures do.
+    const foldedHousehold = isStackFigure(view.budgetHold) && !view.capturedClose
+      && (view.heldOutflowsToConfirm == null || isStackFigure(view.heldOutflowsToConfirm.total))
+      && isStackFigure(unexplained) && unexplained >= 0
+      ? (stackCents(view.budgetHold) + stackCents(unexplained)) / 100 : null;
     if (!known) {
       return historical ? recorded() : { amount: null, terms: null, trust: 'unavailable', projected,
+        ...(foldedHousehold !== null ? { budgetReserve: foldedHousehold } : {}),
         ...(budgetToConfirm ? { status: 'to-confirm' } : {}),
         reason: STACK_SURPLUS_UNAVAILABLE };
     }
@@ -699,10 +732,13 @@
     const cents = stackCents(view.incomeTotal) - billCents - stackCents(view.budgetHold) - stackCents(item);
     return {
       amount: (cents - stackCents(unexplained)) / 100,
-      terms: { income: roundCent(view.incomeTotal), bills: other, household: roundCent(view.budgetHold),
+      // OD-095: the held posted-cash residual is counted in the household term, not
+      // published as its own term — the waterfall's Budget line carries it, and the
+      // amount above subtracts the same cents either way, so the surplus never moves.
+      terms: { income: roundCent(view.incomeTotal), bills: other,
+        household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: creditCents / 100,
-        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}),
-        ...(unexplained > 0 ? { unexplainedPostedCash: unexplained } : {}) },
+        ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
       trust: view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };

@@ -239,7 +239,7 @@ console.log('5. Mutants: each must fail a check above');
   const twice = wsrc.replace('const capped = readPath(view, PAID_SOURCE);', 'const capped = { amount: readPath(view, LINE_SOURCES.credit) };')
     .replace('const due = readPath(view, DUE_SOURCE);', 'const due = { amount: readPath(view, LINE_SOURCES.credit) };');
   const tw = current(real, file => (file === 'public/stack-waterfall.js' ? twice : read(file)));
-  ok(twice !== wsrc && tw.line === '− Credit $6 / $6', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
+  ok(twice !== wsrc && tw.line === '− Credit $6.25 / $6.25', 'MUTANT: a Credit line reading the deduction twice is caught', tw.line);
 }
 
 {

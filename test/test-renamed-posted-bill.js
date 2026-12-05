@@ -167,7 +167,7 @@ async function rendered(data, expected) {
   const cards = page.blockHtml('cards').match(/<details\b[^>]*data-stack-card="bills"[\s\S]*?<\/details>/)?.[0];
   assert.match(cards, new RegExp(`data-stack-card="bills"[^>]*>[\\s\\S]*?\\$${paid}<i> / \\$${scheduled}</i>`));
   const waterfall = page.blockHtml('waterfall');
-  assert.match(waterfall, new RegExp(`data-source="budgetHold">\\$${budget}<`));
+  assert.match(waterfall, new RegExp(`data-source="stackSummary\\.surplus\\.terms\\.household">\\$${budget}<`));
   assert.match(waterfall, new RegExp(`data-source="stackSummary\\.surplus\\.amount">\\+\\$${remainder}<`));
   return page;
 }

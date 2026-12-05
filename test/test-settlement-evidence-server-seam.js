@@ -314,12 +314,16 @@ test('server wiring: the shared return point passes through the bridge, construc
   const [, readBrowserBase, publish] = browserCall;
   assert.match(readBrowserBase, /const served = await servedAtlasData\(req, res,/,
     'the browser capability awaits the incumbent base inside its read callback');
-  assert.match(readBrowserBase, /if \(!res\.destroyed\) await periodHistoryRead\.prepareBudgetHold\(served\);\s*return served;\s*$/,
-    'archive preparation is awaited in the read callback before it returns the base');
+  assert.match(readBrowserBase, /if \(!res\.destroyed && !browserPage\) await periodHistoryRead\.prepareBudgetHold\(served\);\s*return served;\s*$/,
+    'the incumbent non-live preparation remains in the same read callback');
   assert.equal((source.match(/\bprepareBudgetHold\s*\(/g) || []).length, 1,
     'archive preparation has no call site outside that read callback');
-  assert.match(publish, /^\s*if \(!res\.destroyed\) res\.json\(periodHistoryRead\.withHistory\(served\)\);\s*$/,
-    'the publish callback only attaches existing history and responds synchronously');
+  assert.match(publish, /^\s*if \(res\.destroyed\) return;/,
+    'destroyed clients are not published to');
+  assert.match(publish, /res\.json\(periodHistoryRead\.withHistory\(served, \{ deferRefresh: browserPage && refreshing \}\)\);\s*$/,
+    'the synchronous publication callback attaches archive data through the existing call');
+  assert.doesNotMatch(publish, /\bawait\b|\bservedAtlasData\s*\(|\bprepareBudgetHold\s*\(/,
+    'the publication callback does not await an archive or repeat data acquisition');
 
   const httpSource = fs.readFileSync(path.join(ROOT, 'scripts/settlement-evidence-http.js'), 'utf8');
   assert.match(httpSource, /if \(!active\) return publish\(await readBrowserBase\(\)\);/,

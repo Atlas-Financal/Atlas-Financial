@@ -4,7 +4,7 @@
  * The selected pay period's waterfall, copied from Forecast's publication:
  *
  *     Dale's income + Amanda's income + Other income = Total income
- *     − Bills − Budget − Mortgage − Credit − Savings items − Unassigned cash debits
+ *     − Bills − Budget − Mortgage − Credit − Savings items
  *     = Surplus after deductions (or Deficit after deductions)
  *
  * Every amount is read from one named published value and printed as is
@@ -17,7 +17,12 @@
  * Sources, per row (see LINE_SOURCES):
  *   income lines   stackSummary.income.{dale,amanda,other,total}.amount
  *   Bills          stackSummary.bills.other
- *   Budget         budgetHold (the Household budget hold the surplus deducts)
+ *   Budget         stackSummary.surplus.terms.household — the Household budget hold with the
+ *                  held posted cash no category claims folded into it (OD-095); when the surplus
+ *                  itself is withheld for an unrelated gap but both Budget inputs are published,
+ *                  the line reads the same folded figure from stackSummary.surplus.budgetReserve;
+ *                  otherwise (a saved close, an unknown residual) it reads budgetHold itself,
+ *                  the hold the surplus deducts
  *   Mortgage       stackSummary.bills.mortgage
  *   Credit         stackSummary.credit.totals.minimumsPaidCapped / stackSummary.credit.totals.minimumsDue:
  *                  the sum of the dropdown's rows (D3c, owner, 2026-12-03). Each dropdown row reads its card's
@@ -27,7 +32,6 @@
  *                  figure. A view with no published minimums total (a close saved before D3c) keeps its saved
  *                  line: totals.paidBack over the Credit term.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
- *   Unassigned cash debits  stackSummary.surplus.terms.unexplainedPostedCash, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
  *
  * Registered with the Stack shell as StackBlocks.register('waterfall', render),
@@ -59,11 +63,10 @@
     other: 'stackSummary.income.other.amount',
     total: 'stackSummary.income.total.amount',
     bills: 'stackSummary.bills.other',
-    budget: 'budgetHold',
+    budget: 'stackSummary.surplus.terms.household',
     mortgage: 'stackSummary.bills.mortgage',
     credit: 'stackSummary.surplus.terms.credit',
     savingsItem: 'stackSummary.surplus.terms.savingsItemSpending',
-    unassignedCash: 'stackSummary.surplus.terms.unexplainedPostedCash',
     surplus: 'stackSummary.surplus.amount',
   });
   // A period with no closing surplus formula publishes its supported Credit and Savings deductions apart (#1704).
@@ -71,7 +74,19 @@
     credit: 'stackSummary.surplus.deductions.credit',
     savingsItem: 'stackSummary.surplus.deductions.savingsItemSpending',
   });
-  const lineSource = (view, key) => view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
+  // The Budget line reads the surplus's household term when Forecast published it as a
+  // figure; when the surplus itself is withheld but Forecast still published the folded
+  // Budget figure (surplus.budgetReserve), it reads that; otherwise (a saved close, an
+  // unknown residual) it reads the hold itself, as it always has.
+  const BUDGET_RESERVE_SOURCE = 'stackSummary.surplus.budgetReserve';
+  const lineSource = (view, key) => {
+    if (key === 'budget') {
+      if (isAmount(readPath(view, LINE_SOURCES.budget))) return LINE_SOURCES.budget;
+      if (isAmount(readPath(view, BUDGET_RESERVE_SOURCE))) return BUDGET_RESERVE_SOURCE;
+      return 'budgetHold';
+    }
+    return view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
+  };
   // B5: the published trust of each row's figure, for the shell's one trust treatment (StackBlocks.estClass).
   const TRUST_SOURCES = Object.freeze({
     dale: 'stackSummary.income.dale.trust',
@@ -83,7 +98,6 @@
     mortgage: 'stackSummary.bills.trust',
     credit: 'stackSummary.bills.trust',
     savingsItem: 'stackSummary.surplus.trust',
-    unassignedCash: 'stackSummary.surplus.trust',
     surplus: 'stackSummary.surplus.trust',
   });
   const est = (view, path) => {
@@ -115,8 +129,12 @@
   };
 
   // The Credit line's trust is its breakdown's where Forecast publishes one (the targets), else the bills split's.
+  // The Budget line read from the surplus's terms carries the surplus's trust (Balance After
+  // Deductions' own, never stronger than the hold's); read from the folded reserve or the
+  // hold itself it keeps the hold's.
   function trustSource(view, key) {
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
+    if (key === 'budget' && isAmount(readPath(view, LINE_SOURCES.budget))) return 'stackSummary.surplus.trust';
     if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
     return TRUST_SOURCES[key];
   }
@@ -295,9 +313,6 @@
     const itemTerm = readPath(view, lineSource(view, 'savingsItem'));
     const savingsItem = isAmount(itemTerm) && itemTerm !== 0
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
-    const unassignedTerm = readPath(view, LINE_SOURCES.unassignedCash);
-    const unassignedCash = isAmount(unassignedTerm) && unassignedTerm !== 0
-      ? `\n    ${line('−', 'Unassigned cash debits', amountCell(view, 'unassignedCash'), '', 'unassigned-cash')}` : '';
     const hold = view.stackSummary?.income?.earlyDeposit;
     const incomeHold = hold?.status === 'to-confirm' ? `\n  <ul class="wf-math" aria-label="Income to confirm">
       ${hold.planned.map(({ date, amount }, i) => {
@@ -318,7 +333,7 @@
     ${line('−', 'Bills', cell('bills'), '', 'bills')}
     ${line('−', 'Budget', budgetCell, '', 'budget')}
     ${mortgage}
-    ${credit}${savingsItem}${unassignedCash}
+    ${credit}${savingsItem}
   </ul>
   <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl"><span aria-hidden="true">=</span> ${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}</div>
 </section>`;

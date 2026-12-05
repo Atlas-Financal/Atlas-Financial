@@ -384,12 +384,13 @@ function waterfall(view, html) {
   const terms = [
     ['stackSummary.income.total.amount', s.income.total.amount],
     ['stackSummary.bills.other', s.bills.other],
-    ['budgetHold', view.budgetHold],
+    // OD-095: the Budget line prints the surplus's household term — the hold with the held
+    // posted cash folded in — so there is no separate unassigned row to print.
+    ['stackSummary.surplus.terms.household', t.household],
     ['stackSummary.bills.mortgage', s.bills.mortgage],
     ['stackSummary.surplus.terms.credit', t.credit]
   ];
   if (t.savingsItemSpending) terms.push(['stackSummary.surplus.terms.savingsItemSpending', t.savingsItemSpending]);
-  if (t.unexplainedPostedCash) terms.push(['stackSummary.surplus.terms.unexplainedPostedCash', t.unexplainedPostedCash]);
   // Since D3c the Credit line prints the planned-repayment totals, not the deduction, so the Credit term is
   // no longer a printed cell: it still enters the arithmetic from its published value (asserted finite here),
   // and the printed check covers the remaining terms and the Surplus itself.
@@ -456,8 +457,10 @@ function surfaces(r, ids = ['travelvisa']) {
   const rowsSum = counted.some((row) => row.amount === null) ? null
     : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
   assert.equal(breakdown.stillToPayBack.amount, rowsSum, 'line total is the sum of the dropdown rows');
+  // The tile's paid cell prints the capped total exactly, cents included when it is fractional
+  // (#2151 repair): rounding it to whole currency could print a partial total as the full due figure.
   assert.equal(cell(html, 'stackSummary.credit.totals.minimumsPaidCapped.amount'),
-    r.s.credit.totals.minimumsPaidCapped.amount === null ? null : Math.round(r.s.credit.totals.minimumsPaidCapped.amount));
+    r.s.credit.totals.minimumsPaidCapped.amount);
   assert.ok(ids.length);
   for (const id of ids) {
     const line = r.s.credit.lines.find((l) => l.id === id);

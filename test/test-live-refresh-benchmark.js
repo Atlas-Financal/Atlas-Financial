@@ -20,9 +20,14 @@ const { CASE_NAMES, runCase } = require('../scripts/live-refresh-benchmark');
 // A whole-document JSON diff against current main (18a4c297) shows only those added creditBreakdown.rows entries on the
 // payPeriodViews, pastPeriodViews and defaultView.calendarPeriods; no amount, total or trust moved, and all three data digests
 // are unchanged. Removing the added dash rows reproduces main's Forecast digests.
+// Re-pinned for new Lunch Money categories (OD-091): all six digests differ from main e38c9068. A whole-document diff shows only
+// additions that name categories and carry no figure: the data publication's currentPeriodActuals gains categoryDiscovery and a
+// categoryRef on rows in a discovered category, the Forecast options echo that packet, and the budget case's Other spending rows
+// gain a details list. Removing exactly those from each output reproduces main's six digests byte for byte; no amount, total or
+// trust moved.
 const snapshots = {
   budget: {
-    data: '05b6f393c7b83e81d8bba130f9d6d7834b7c850e9b0dc942093834e60a8cf8bd',
+    data: '9bd1b277391ab3d28adb670b82047073273f14a27ee502a2640f45b4309f3646',
     // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
     // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
     // Re-pinned again for review 7106640633 (option (c)): a whole-document diff against 4bbaf67e shows only three periods'
@@ -59,10 +64,12 @@ const snapshots = {
     // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
     // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
     // other figure moved. The data publication is unchanged.
-    forecast: 'dce31aa3b252a84f34914bdfb90099cf17864b73586b2a353bb1c98b05c78519',
+    // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
+    // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
+    forecast: 'fff79d93e688c91e07fd4c0e4058b62064fbb4329e061d442f56fb9974df052a',
   },
   cards: {
-    data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
+    data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
     // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
     // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
     // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
@@ -93,10 +100,12 @@ const snapshots = {
     // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
     // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
     // other figure moved. The data publication is unchanged.
-    forecast: 'ddbaf821f1ab2952bdf39f90d6f4b2150080eb1b2ea81b31625ead1441d9f147',
+    // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
+    // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
+    forecast: 'd42a1a158aefbf0fc4a2419a0f31b7a1cafb0cab5f87fea569d8023f41947d2f',
   },
   history: {
-    data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
+    data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
     // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
     // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
     // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
@@ -127,7 +136,9 @@ const snapshots = {
     // Re-pinned for D3c (owner, Dale, 2026-12-03): each Credit line adds minimumPaid and each Credit totals adds
     // minimumsPaidCapped; stripping exactly those two fields reproduces the previous digest exactly, so no
     // other figure moved. The data publication is unchanged.
-    forecast: 'f9429f970aac644a49a92563ba6c37a37c5f48cdfcef2c89c6e2580ae93193e6',
+    // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
+    // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
+    forecast: '5487874659c2dc6021a2f7a8e90a3d93a4bdf4aee33efb3bca8df1f1b280cc59',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

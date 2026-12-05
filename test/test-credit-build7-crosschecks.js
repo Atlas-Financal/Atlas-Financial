@@ -127,7 +127,7 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
   ok(cents(v1.balanceAfterDeductions) === 84100 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
     'Balance After Deductions agrees: the bills hold the 25 minimum, so the card term is 9 - 25 = -16');
   const p = page(one.rec, one.data, v1.start);
-  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'budgetHold', 'stackSummary.bills.mortgage'].map(p.cell);
+  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage'].map(p.cell);
   // Since D3c the Credit line prints the planned-repayment sum (§1), not the deduction, so the printed
   // reconciliation closes on the published Credit term asserted above, not on a cell of the Credit line.
   ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0) - terms.credit

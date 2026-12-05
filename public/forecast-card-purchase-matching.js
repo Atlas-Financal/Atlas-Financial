@@ -1313,15 +1313,34 @@
     }
     const refreshHoldCards = (() => {
       if (!aggregate || !validOpening || cardIssues.size || !issues.length || issues.some(row => !row.ref)
-        || destinationUnconfirmed.length || purposeUnconfirmed.length || sourceUnconfirmed.length
-        || paymentReversalSeen || packet.observationAsOf !== asOf
+        || purposeUnconfirmed.length || sourceUnconfirmed.length || paymentReversalSeen || packet.observationAsOf !== asOf
         || !verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true))) return null;
       const all = Array.isArray(packet.transactions) ? packet.transactions : [];
+      // The incumbent leaves these debits unallocated. Current verified Bills
+      // cash already includes their outflow; they are not evidence of payment
+      // to any card. They may sit beside a proved replacement without
+      // preventing display of the other observations. Keep the original issue
+      // in the financial result, and exclude it only from the display proof.
+      const cycleStart = spendingCycle(plan, asOf)?.start;
+      const displayOnly = new Set();
+      for (const { tx, cents } of destinationUnconfirmed) {
+        if (!cycleStart || !tx?.coverageRef || tx.id == null || tx.id === ''
+          || all.filter(row => row?.coverageRef === tx.coverageRef).length !== 1
+          || all.filter(row => row?.id != null && String(row.id) === String(tx.id)).length !== 1
+          || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(cents > 0)
+          || transactionPendingState(tx) !== 'posted' || tx.savingsPostingEvidence !== 'posted'
+          || spendingCycle(plan, tx.date)?.start !== cycleStart || cardPaymentDestinationConflict(tx)
+          || tx.parentId != null || tx.isGroup || tx.representedBill || tx.pendingBillCopy || tx.pendingMatchingCardPaidBill
+          || tx.contradictoryEvidence || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous) return null;
+        displayOnly.add(tx.coverageRef);
+      }
       const refs = new Map();
       for (const issue of issues) {
+        if (issue.code === 'coverage-payment-destination-unconfirmed' && displayOnly.has(issue.ref)) continue;
         if (!refs.has(issue.ref)) refs.set(issue.ref, []);
         refs.get(issue.ref).push(issue);
       }
+      if (!refs.size) return null;
       const nativeGroups = [], pairRows = [];
       for (const [ref, codeRows] of refs) {
         if (codeRows.length === 1 && codeRows[0].code === 'coverage-replacement-ambiguous') {
