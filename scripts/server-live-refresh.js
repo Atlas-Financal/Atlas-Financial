@@ -347,7 +347,10 @@ if (!isMainThread) {
           current = metadata.readable && observations.replayHousehold(key, newest.checkedAt) === newest.householdAccountId;
         } catch (_) { /* Dated picture only. */ }
       }
-      const retained = current ? newest : clear || newest;
+      // A scoped publication already withholds dependent card figures. Keep
+      // serving its independent evidence even when it is dated or a browser
+      // refresh is pending; neither case makes it current or clears the hold.
+      const retained = current || (scoped && !activeWrites) ? newest : clear || newest;
       if (!retained || retained.credentialSource !== 'env'
         || (accountId && accountId !== retained.householdAccountId)
         || retained.lastBudgetAccountId !== retained.householdAccountId) return null;
