@@ -155,6 +155,18 @@
       + spendHtml(spend, item.itemFunding) + members;
   }
 
+  // The row line of a savings item with tagged spending, from the very figures savingsHtml prints for Funded and Spent (the
+  // same itemFunding and displaySpend, to the cent), so the row and its sheet cannot disagree (#2181). Null with nothing spent.
+  function savingsRowLine(item) {
+    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
+    if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
+    const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
+    if (spend?.status !== 'known' || !num(spend.amount) || !(spend.amount > 0)) return null;
+    const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
+    const funded = share == null ? '—' : txMoney(share);
+    return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' };
+  }
+
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
   function budgetHtml(item, v) {
     // Completed periods never borrow today's target from a rebuild.
@@ -323,6 +335,7 @@
   // billHeadline: what this bill row's sheet headline shows ({ amount, trust }, amount null for the dash), for the Bills
   // card's choice of where a row's estimate is marked. The same rule the sheet draws by; never a second matcher.
   window.StackSheet = { html: (context, key) => { const saved = ctx; ctx = context; const item = find(key); ctx = saved; return item ? item.html : null; },
+    savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;

@@ -86,7 +86,10 @@ async function proveSavingsRefundPosting() {
       spent, state + ': only the grouped refund reduces item spend');
     const card = page.blockHtml('cards');
     const item = card.match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
-    assert.ok(item?.includes('$' + funded), state + ': served Savings card displays the Funded value');
+    // #2181: with spending tagged, the row prints its sheet's Spent (and a dash for the Funded the sheet withholds on
+    // this single reading); the pour's Funded above is still published, only the row no longer prints it.
+    assert.ok(item?.includes('$' + spent + ' spent'), state + ': served Savings card displays the sheet\'s Spent');
+    assert.ok(!item.includes('$' + funded + ' saved'), state + ': and no saved figure the sheet calls unknown');
   }
 }
 

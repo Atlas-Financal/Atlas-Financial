@@ -1,10 +1,11 @@
 'use strict';
 
-// #1808 (Dale, #821 7263574345): each Savings card row always shows funded / needed, with its bar on funding, and
-// never switches to spent once a purchase is tagged. On the simulator household (seed 37) both goals are sinking
-// funds and one of the household's own posted purchases carries loom's tag. Through the observer, the live overlay
-// and the served Stack scripts, loom's row prints Forecast's published saved over needed, the same as it does with
-// no tagged purchase at all, and its bar is saved over needed. Invented household only.
+// #1808 (Dale, #821 7263574345), amended by #2181 (LEAD 15, B5): a Savings card row shows funded / needed until a
+// purchase is tagged to the item; once spending is tagged, the row prints what its opened sheet prints (the sheet's
+// Funded, a dash and no bar where the sheet has a dash, and the sheet's Spent), in plain words. On the simulator
+// household (seed 37) both goals are sinking funds and one of the household's own posted purchases carries loom's tag.
+// A single reading proves the tally only, so loom's sheet withholds Funded and the row says so too. With no tagged
+// purchase the row is funded / needed as before. Invented household only.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,6 +24,7 @@ const LOOM_TAG = 72102;
 
 // Whole dollars, half away from zero: written here so the card's own formatter is not the oracle.
 const whole = v => '$' + Math.round(v).toLocaleString('en-CA');
+const cents = v => '$' + (Number.isInteger(Math.round(v * 100) / 100) ? v.toLocaleString('en-CA') : v.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 async function served(tagged) {
   const input = world(seed, day, []);
@@ -64,16 +66,13 @@ async function proveSavingsRowsFundedNeeded() {
   assert.equal(spend.status, 'known', 'loom has a tagged purchase');
   assert.ok(spend.amount > 0 && spend.amount !== item.saved, 'the tagged amount differs from funded, so the row tells them apart');
   assert.ok(withTag.loomRow, 'loom has a row that opens');
-  assert.equal(walk(withTag.loomRow).text, `Invented loom | ${whole(item.saved)} | / ${whole(item.needed)}`,
-    'the row is funded / needed, not spent');
-  const width = Number((withTag.loomRow.match(/width:([\d.]+)%/) || [])[1]);
-  assert.ok(Math.abs(width - Math.min(100, 100 * item.saved / item.needed)) < 1e-6, 'the bar follows funding');
-  assert.ok(!withTag.loomRow.includes(whole(spend.amount) + '<'), 'the spent amount is not on the row');
+  assert.equal(walk(withTag.loomRow).text, `Invented loom | — saved · ${cents(spend.amount)} spent`,
+    'the row says the sheet\'s Funded (a dash) and the sheet\'s Spent in plain words');
+  assert.ok(!/width:/.test(withTag.loomRow), 'no bar draws a share the sheet withholds');
 
   // This single observation proves the tally only. A past opening allocation requires an earlier qualified reading.
   assert.ok(typeof withTag.sheet === 'string', 'loom opens');
   const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
-  const cents = v => '$' + (Number.isInteger(Math.round(v * 100) / 100) ? v.toLocaleString('en-CA') : v.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   assert.deepEqual(terms, [['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']],
     'the opened item shows the known tally and withholds its unproven opening and remaining amounts');
   assert.ok(!/Saved/.test(walk(withTag.sheet).text), 'no Saved label');
