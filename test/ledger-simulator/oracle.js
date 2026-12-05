@@ -191,9 +191,21 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
             owners }, n, 'purchase-once');
       }
     }
+    // #2097: the native linked and verified debit settles once at the
+    // journal's actual, with nothing still due or left in Budget.
+    if (n === 'bill-above' && debit) {
+      const bill = v.bills.find((row) => row.id === 'kiln' && row.date === date(e.start));
+      const owners = allocations(v, debit.id);
+      if (!bill?.paid || !bill.checked || bill.remaining !== 0 || bill.amount !== amount || owners.length) {
+        finding('bill', 'verified above-plan bill counted once',
+          { paid: true, checked: true, remaining: 0, actual: amount, owners: [] },
+          { paid: bill?.paid ?? null, checked: bill?.checked ?? null, remaining: bill?.remaining ?? null,
+            actual: bill?.amount ?? null, owners }, n, 'purchase-once');
+      }
+    }
     const sub = n === 'subscription-paypal';
     if (
-      (['bill-renamed', 'bill-above'].includes(n) || sub) &&
+      (n === 'bill-renamed' || sub) &&
       debit &&
       inOther(debit.id)?.cents === amount
     ) {

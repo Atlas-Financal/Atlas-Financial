@@ -1904,6 +1904,9 @@ function lastBillVerification(notes) {
 function billVerifiedMarker(notes) {
   return lastBillVerification(notes) === true;
 }
+function exactBillVerifiedTag(tags) {
+  return Array.isArray(tags) && tags.some(tag => tag?.name === 'bill verified');
+}
 
 function noteItemNames(notes) {
   if (typeof notes !== 'string') return [];
@@ -3337,12 +3340,12 @@ function cardMinimumNeedsConfirmation(plan, eventId, accountMap) {
 // exact-scheduled-amount, two-leg-sum, schedule trust) keep them, and an
 // occurrence with no positive scheduled amount has nothing to compare.
 const BILL_IDENTITY_AMOUNT_SHARE = 1.5;
-// `admission` ({ tx, plan, mapping }) is passed only where a posted debit is linked to its one occurrence
-// (representedEventHitGroups). Every other caller (the pending and off-day to-confirm candidates, Lunch Money's item
-// pairing, the identity hits other paths use, the linked-bill diagnostic) passes none and keeps the bound unchanged.
+// Only the posted occurrence graph offers an exception here. Other callers
+// (pending, off-day disclosure and diagnostics) keep the amount bound.
 function billDebitAmountConsistent(rule, amount, scheduledAmount, admission) {
   if (billDebitWithinRange(rule, amount, scheduledAmount)) return true;
-  return !!admission && aboveRangeTiedBillDebit(rule, admission.tx, admission.plan, admission.mapping);
+  return !!admission && aboveRangeTiedBillDebit(rule, admission.tx, admission.plan, admission.mapping,
+    { native: admission.native });
 }
 function billDebitWithinRange(rule, amount, scheduledAmount) {
   if (!rule || rule.direction !== 'debit' || rule.settlesWhen || rule.transactionKind === 'transfer') return true;
@@ -3353,26 +3356,35 @@ function billDebitWithinRange(rule, amount, scheduledAmount) {
 // Count a bill and its bank debit once (OD-071 rank 1, #1698; Dale, #821 7250055833; Grok Bot, rule 17, Plan #6
 // thread, ts 1795922955.712329). A debit above the bound is not this bill on its payee alone: it could be a catch-up,
 // two periods or another charge, so Grok Bot identifies it first. That identification is Grok Bot's deliberate note
-// line on the row itself, the exact "bill paid: <item name>" naming this bill's item (billPaidNoteNames). Lunch Money's
-// automatic recurring match alone does not lift the bound (the served-price contract, #1510 review 7073788253, is
-// unchanged). Then the one posted debit links to its one occurrence like any other, so the bill and the debit count
+// line on an unlinked row, the exact "bill paid: <item name>" (billPaidNoteNames). For a linked row (#2097, Rule 17,
+// #2141 7431826955), the native recurring_id is the identity and the exact bill verified tag confirms the larger
+// amount. The recurring link alone still does not lift the served-price bound. Then the one posted debit links to
+// its one occurrence like any other, so the bill and the debit count
 // once: the occurrence takes the posted amount, the excess above the plan stays in it (never suppressed), and the
 // debit leaves Other spending. It never settles more than that one occurrence (the link's uniqueness is unchanged;
 // beside any other candidate it is dropped, representedEventHitGroups), and it never invents Paid: the link carries no
-// paidTie (representedActuals), so the row reads "payment not confirmed" with no check until the exact "bill verified"
-// line is on the payment.
+// paidTie (representedActuals). A note-only tie reads "payment not confirmed" without a verification marker;
+// a qualifying tagged debit gets its check through the existing posted verification path.
 // Never: a pending row (its deduction stands until it posts; a pending row that drops off restores nothing it took), a
 // non-bill rule (card minimum, mortgage, other obligation), a transfer or schedule rule, a row whose own recurring link
 // names another item, an own-account transfer, an outgoing e-transfer, a card payment, a refund or credit. The display
 // payee, category, recurring match or amount alone never admit it.
-function aboveRangeTiedBillDebit(rule, tx, plan, mapping) {
+function aboveRangeTiedBillDebit(rule, tx, plan, mapping, { native = false, note = true } = {}) {
   if (!tx || typeof tx !== 'object' || tx.pending === true) return false;
   if (!rule || rule.direction !== 'debit' || rule.settlesWhen || rule.transactionKind) return false;
   if (!(plan && Array.isArray(plan.bills) && plan.bills.some(bill => bill && bill.id === rule.eventId))) return false;
   const amount = lunchMoneyDebitAmount(tx.amount);
   if (!(Number.isFinite(amount) && amount > 0) || tx.isIncome === true) return false;
   const noted = billPaidNoteNames(tx.notes || tx.note);
-  if (!(noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]))) return false;
+  const tiedByNote = note && noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]);
+  const linked = tx.recurringId == null ? '' : String(tx.recurringId).trim();
+  const tiedByNative = native && hasPostedReceipt(tx) && !provedPayerReceiptClaims.has(tx)
+    && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed && tx.currency === 'cad'
+    && !tx.isGroup && tx.parentId == null && !tx.splitIdentity && !tx.pendingPostedAmbiguous
+    && linked && ruleLunchMoneyRecurringIds(rule).includes(linked)
+    && rule[RULE_SET_RECURRING_OWNERS]?.get(linked)?.size === 1
+    && exactBillVerifiedTag(tx.tags) && lastBillVerification(tx.notes || tx.note) !== false;
+  if (!tiedByNote && !tiedByNative) return false;
   if (aboveRangeIdentityConflict(rule, tx)) return false;
   if (transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)) return false;
   // The observer's own card-payment and own-account-transfer readings (the same flags the served row carries).
@@ -3726,7 +3738,8 @@ function lmMatchedCardMinimum(tx, rule) {
 //   - the found count equals the matched-date count;
 //   - every matched date is exactly one scheduled occurrence of the bill;
 //   - each paired payment's amount is consistent with that occurrence (a
-//     debit rule only). A credit rule's paired receipt settles at its actual
+//     debit rule only), or the row independently proves the larger actual
+//     with its own recurring link and exact verified tag. A credit rule's paired receipt settles at its actual
 //     amount: Lunch Money paired it, and Forecast publishes the represented
 //     actual, so no scheduled-amount guard is asked (Q1, lead 2026-11-18).
 function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow, recurringSchedules = []) {
@@ -3795,7 +3808,9 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     const consistent = pairs.every(({ tx, date }) => {
       const occ = scheduledOccurrence(plan, rule.eventId, date);
       return occ.length === 1 && (rule.direction === 'credit'
-        || billDebitAmountConsistent(rule, lunchMoneyDebitAmount(tx.amount), occ[0].amount));
+        || billDebitWithinRange(rule, lunchMoneyDebitAmount(tx.amount), occ[0].amount)
+        || aboveRangeTiedBillDebit(rule, tx, plan, mappingFor(accountMap, tx.providerAccountId),
+          { native: true, note: false }));
     });
     if (!consistent) continue;
     for (const tx of linked) LM_MATCHED.set(tx, { eventId: rule.eventId, date: null });
@@ -4062,7 +4077,8 @@ function representedEventHitGroups(input) {
             continue;
           }
         }
-        const admission = overlap ? undefined : { tx, plan: input.plan, mapping };
+        const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
+          native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         if (!billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission)) continue;
         if (rule.transactionKind === 'transfer') {
           const counterpartCount = countTransferCounterparts(tx, rule, input, amount,
@@ -5457,9 +5473,9 @@ function observeCore(input, capture) {
     debts: (input.data && input.data.debts) || [],
   });
   claimProvedPayerReceipts(collapsed.transactions, input.provedPayerReceipts, mapDoc, input.data && input.data.plan);
+  stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
   stampLunchMoneyMatched(collapsed.transactions, identityRules, planForIdentity, mapDoc,
     input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules);
-  stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
   stampPendingReplacementHits(normalized.transactions, collapsed.transactions, {
     accountMap: mapDoc,
     plan: planForIdentity,
@@ -7449,8 +7465,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       : posting || 'unknown';
     // A note withdrawal still decides. The exact tag qualifies only on a proved posted debit.
     const billVerified = tx.pending !== true && (lastBillVerification(tx.notes || tx.note)
-      ?? (savingsPostingEvidence === 'posted' && amount > 0 && Array.isArray(derivedInput.tags)
-        && derivedInput.tags.some(tag => tag?.name === 'bill verified')));
+      ?? (savingsPostingEvidence === 'posted' && amount > 0 && exactBillVerifiedTag(derivedInput.tags)));
     const emittedRow = {
       id: localId,
       coverageRef: cardCoverageReference(tx),
@@ -7633,7 +7648,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // The bill-paid tie on every linked row (billPaidTie): Forecast then counts the occurrence paid in full at the
       // posted amount. The boolean only.
       // An occurrence linked through an above-range debit (aboveRangeTiedBillDebit) carries no paidTie: it counts once at
-      // the posted amount, unconfirmed, until the exact "bill verified" line (OD-071 rank 1, #1698).
+      // the posted amount. The existing posted verification marker decides the check (OD-071 rank 1, #1698; #2097).
       if (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
         && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
           opts.plan, opts.identityRules)) row.paidTie = true;

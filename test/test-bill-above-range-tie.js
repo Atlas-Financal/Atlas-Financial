@@ -2,7 +2,7 @@
 /* Count a bill and its bank debit once (OD-071 rank 1, #1698; owner priority, Dale, #821 7250055833; Grok Bot, rule 17,
  * Plan #6 thread, ts 1795922955.712329). The evidence boundary is Grok Bot's: a debit above the 1.5x bill range needs
  * Grok Bot's identification first, which is its deliberate `bill paid: <item name>` note line on the row. Lunch Money's
- * automatic recurring match alone does not lift the range (the served-price contract of test-lunchmoney-bill-amounts,
+ * recurring match alone does not lift the range (the served-price contract of test-lunchmoney-bill-amounts,
  * #1510 review 7073788253, is unchanged). Then the one posted debit and its one scheduled occurrence count once: the
  * occurrence takes the posted amount (the excess above the plan is not suppressed), the debit leaves Other spending,
  * and the row shows no paid check ("payment not confirmed") until the exact `bill verified` line is on the payment.
@@ -49,6 +49,7 @@ const CLAY = { id: 'clay', label: 'Invented clay delivery', amount: 31.07, frequ
 const CARD = { id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 200 };
 const NOTE = 'bill paid: Invented glaze service';
 const tied = { raw: { recurring_id: Number(ITEM) } };
+const confirmed = { ...tied, tags: [{ id: 8813, name: 'bill verified' }] };
 // A September payment so the bill has an earlier tied payment, as a real bill does.
 const september = H.lm({ date: '2026-09-12', amount: 48.20, category: 'Utilities', account: 'chequing-a', payee: 'Invented glaze',
   originalName: 'INVENTED GLAZE 7731', ...tied });
@@ -232,6 +233,44 @@ console.log('3. Outside the boundary: unchanged from main (the debit stays in Ot
     'inside the range, payee only: unchanged, counted at 60.00, payment not confirmed', show(inRangePayee));
 }
 
+console.log('3b. Native recurring identity and verified amount are separate');
+{
+  const proven = run([pay(96.40, confirmed)]);
+  ok(proven.linked === 1 && proven.check === true && proven.remaining === 0
+    && proven.amount === 9640 && proven.other === 0 && proven.surplus === S0 - DUE,
+    'the exact tag on the native linked debit settles once at the full actual', show(proven));
+  for (const [label, extra, opts] of [
+    ['tag and a claimed single-bill category without a native link', { tags: confirmed.tags },
+      { bills: [{ ...GLAZE, rule: { ...GLAZE.rule, lunchMoneyCategoryIds: [{ id: '104', name: 'Utilities' }] } }, CLAY] }],
+    ['a recurring id claimed by two different bill rules', confirmed,
+      { bills: [GLAZE, { ...CLAY, day: 12, rule: { ...CLAY.rule, lunchMoneyRecurringIds: [ITEM] } }] }],
+    ['lookalike tag', { ...tied, tags: [{ name: 'Bill Verified' }] }],
+    ['withdrawn verification', { ...confirmed, notes: 'bill not verified' }],
+    ['conflicting recurring listings', { ...confirmed, id: 880213 },
+      { recurring: itemsRead([[ITEM, [880213]], [OTHER_ITEM, [880213]]]) }],
+    ['group parent', { ...confirmed, raw: { ...tied.raw, is_group_parent: true } }],
+    ['pending row', { ...confirmed, pending: true }],
+  ]) {
+    const r = run([pay(96.40, extra)], opts);
+    ok(r.linked === 0 && r.check === false, label + ' cannot settle or earn a check', show(r));
+  }
+  const pairedBill = { ...GLAZE, rule: { ...GLAZE.rule, settlementFrom: 'lunchmoney-matched-occurrences' } };
+  const pairedDebit = pay(96.40, { ...confirmed, date: '2026-10-13', id: 880214 });
+  const providerPair = itemRead([880214]);
+  const matches = providerPair.read.items[0].matches;
+  matches.expectedOccurrenceDates = ['2026-10-12'];
+  matches.foundTransactions[0].date = pairedDebit.date;
+  const paired = run([pairedDebit], { bills: [pairedBill, CLAY], recurring: providerPair });
+  ok(paired.linked === 1 && paired.check === true && paired.remaining === 0 && paired.other === 0,
+    'opted-in rule uses the provider-paired due date even though the verified debit posted later', show(paired));
+  const unpaired = run([pay(96.40, confirmed)], { bills: [pairedBill, CLAY] });
+  ok(unpaired.linked === 0 && unpaired.check === false,
+    'above-plan amount cannot force an opted-in rule onto an unproved date', show(unpaired));
+  const competing = run([pay(96.40, confirmed), pay(88.00, confirmed)]);
+  ok(competing.linked === 0 && competing.other === 9640 + 8800,
+    'two verified debits for one occurrence do not choose a winner', show(competing));
+}
+
 console.log('4. Two candidates for one occurrence cancel nothing');
 {
   const two = run([pay(96.40, { notes: NOTE }), pay(88.00, { notes: NOTE })]);
@@ -302,12 +341,12 @@ function hasBrowser() {
     const r = run([pay(96.40, { notes: NOTE })]);
     ok(r.check === true, 'MUTANT (tie kept on an above-range link): an invented check, which section 1 rejects', show(r));
   });
-  mutant('note not required', '  if (!(noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]))) return false;\n', '', () => {
+  mutant('identity not required', '  if (!tiedByNote && !tiedByNative) return false;\n', '', () => {
     const r = run([pay(96.40)]);
     ok(r.linked === 1, 'MUTANT (no note required): a payee-only above-range debit links, which section 3 rejects', show(r));
   });
-  mutant('recurring match enough', '  if (!(noted.length === 1 && ruleLunchMoneyItemNames(rule).includes(noted[0]))) return false;\n',
-    '  if (!billPaidTie(tx, [rule])) return false;\n', () => {
+  mutant('recurring match enough', '&& exactBillVerifiedTag(tx.tags) && lastBillVerification',
+    '&& lastBillVerification', () => {
       const r = run([pay(96.40, tied)]);
       ok(r.linked === 1, 'MUTANT (the automatic recurring match lifts the range): links, which section 3 rejects', show(r));
     });
