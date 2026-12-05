@@ -66,6 +66,22 @@
         && typeof row.actual === 'number' && Number.isFinite(row.actual) && row.actual > 0);
     return rows.length === 1 ? rows[0] : null;
   }
+  // A posted bill payment and the pending copy it replaced are one payment (OD-089): the duplicate flag on that pair does
+  // not make the Bills close untrusted, and a sorted pending bill payment (below) or that pending copy is not an
+  // unassigned pending Bills debit. Every other duplicate still does.
+  function pendingBillReplacement(tx) {
+    return !!tx && tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true
+      && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
+  }
+  // Whether a pending Bills debit is a sorted pending bill payment the observer already bound to an occurrence (OD-089).
+  function settlesSortedPendingBill(packet, tx) {
+    if (!tx || tx.pending !== true || tx.id == null) return false;
+    const id = String(tx.id);
+    return (packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [])
+      .some(row => row && row.sortedPending === true && row.pending === true
+        && (String(row.transactionId) === id
+          || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
+  }
   // The pending linked rows that carry the bill-paid tie themselves (observer billPaidTie on the pending row).
   function pendingTiedBillKeys(opts) {
     const packet = currentPeriodActualsPacket(opts);
@@ -903,6 +919,6 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement,
   };
 });

@@ -83,12 +83,12 @@ const HAND = [
   ok(Object.keys(rec.billHistory).length === 1, 'one bill, one history');
 }
 {
-  // October's payment still pending: Paid, but no linked amount yet, so the entry is October's scheduled 90 with
-  // basis 'schedule' (the schedule's own trust), never a paid amount.
+  // October's payment is pending and only matches by payee (not sorted, OD-089): it settles nothing, so the entry is
+  // October's scheduled 90, basis 'schedule', not paid. A sorted pending payment would count; this one stays unpaid.
   const { rec } = world(HYDRO, [pay('2026-09-12', 90), pay('2026-10-12', 90, { pending: true })]);
   const oct = rec.billHistory.hydro.find(e => e.date === '2026-10-12');
-  ok(same(oct, { date: '2026-10-12', amount: 90, amountBasis: 'schedule', trust: 'calculated', paidState: 'paid', occurrence: 'hydro@2026-10-12', paidConfirmed: false }),
-    'a pending payment: Paid, at the scheduled 90, labelled schedule', JSON.stringify(oct));
+  ok(same(oct, { date: '2026-10-12', amount: 90, amountBasis: 'schedule', trust: 'calculated', paidState: 'not-paid', occurrence: 'hydro@2026-10-12', paidConfirmed: false }),
+    'a payee-only pending payment: not paid, at the scheduled 90, labelled schedule', JSON.stringify(oct));
 }
 {
   // An estimated bill with no payment seen: the schedule's own trust, estimated.

@@ -13111,14 +13111,9 @@
       if (!id || nativeIds.has(id)) issue('posted-window-incomplete', 'A cash transaction identity is missing or duplicated.');
       nativeIds.add(id); byId.set(id, tx);
       if (tx.coverageRef) byRef.set(tx.coverageRef, tx);
-      // A posted bill payment and the pending copy it replaced are one payment (OD-089). The duplicate flag
-      // on that pair does not make the Bills close untrusted. Every other duplicate still does.
-      const billReplacement = tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true
-        && tx.contradictoryEvidence !== true
-        && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
       if (tx.accountRole !== 'household-external' && (householdCashLocationId(tx) || isRevolvingCardAccount(tx))
         && (!finite(tx.amount) || !savingsDate(tx.date) || tx.currency?.trim().toLowerCase() !== 'cad'
-          || tx.pendingPostedAmbiguous || (tx.pendingPostedDuplicate && !billReplacement) || tx.contradictoryEvidence)) {
+          || tx.pendingPostedAmbiguous || (tx.pendingPostedDuplicate && !pendingBillReplacement(tx)) || tx.contradictoryEvidence)) {
         issue('cash-evidence-untrusted', 'Transaction dates, CAD units or pending identity are untrusted.');
       }
     }
@@ -13198,18 +13193,10 @@
     // funding counted against the hold, never below zero: money Bills did not
     // send this cycle is not taken back from the hold.
     if (weeklyCardOutside > 0) weeklyFunding = roundCent(weeklyFunding - Math.min(weeklyCardOutside, Math.max(0, weeklyFunding)));
-    const settlesSortedPendingBill = tx => {
-      if (!tx || tx.pending !== true || tx.id == null) return false;
-      const id = String(tx.id);
-      return (packet.representedActuals || []).some(row => row && row.sortedPending === true && row.pending === true
-        && (String(row.transactionId) === id
-          || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
-    };
     for (const tx of transactions) {
       if (tx?.pending !== true || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(tx.amount > 0)) continue;
-      // A sorted pending bill payment is that bill. The pending copy of a payment that has posted is the same payment.
       if (!eligibleIds.has(String(tx.id)) && tx.pendingMatchingCardPaidBill !== true
-        && !settlesSortedPendingBill(tx) && tx.pendingBillCopy !== true) {
+        && !settlesSortedPendingBill(packet, tx) && tx.pendingBillCopy !== true) {
         issue('pending-bills-purpose-unconfirmed', 'A pending Bills debit is not assigned to a known remaining cash requirement.');
       }
     }
@@ -18514,7 +18501,7 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 
