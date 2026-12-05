@@ -387,6 +387,7 @@ try {
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
       + '<span data-stack-cash-info></span></div></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
+      + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
       + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Current balance and funding evidence" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
@@ -476,6 +477,19 @@ try {
 
   // A throw in the shell's own drawing shows the retry state, never a blank page.
   function fallBack(error) { showRetry(error); }
+  // Owner decision (Dale, 2026-11-17; #2095): a plain marker, no amount, when Forecast's payday check found a shortfall
+  // ("Payday shortfall reported") or could not run ("Payday check unavailable"). The page only reads two published
+  // verdicts: paydayAllocation's obligations / essentials shortfall and the active period's fromTodayFunding status.
+  function paydayMarker(recommendation) {
+    if (!recommendation) return null;
+    const active = (recommendation.payPeriodViews || []).find(view => view && view.role === 'active');
+    const status = active && active.fromTodayFunding && active.fromTodayFunding.status;
+    if (status !== 'ready' && status !== 'funding-gap') return { text: 'Payday check unavailable', kind: 'unavailable' };
+    const alloc = recommendation.paydayAllocation || {};
+    const short = amount => amount != null && Number.isFinite(Number(amount)) && Number(amount) > 0;
+    return status === 'funding-gap' || short((alloc.obligations || {}).shortfall) || short((alloc.essentials || {}).shortfall)
+      ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
+  }
   function renderAll(refreshCashEvidence = false) {
     if (failed) return;
     try { drawAll(refreshCashEvidence); } catch (error) { fallBack(error); }
@@ -493,6 +507,12 @@ try {
       ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
       : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
+    const markerEl = el.querySelector('[data-stack-payday-marker]');
+    const marker = saved ? null : paydayMarker(state.recommendation);
+    markerEl.textContent = marker ? marker.text : '';
+    markerEl.removeAttribute('data-shortfall-reported');
+    markerEl.removeAttribute('data-shortfall-unavailable');
+    if (marker) markerEl.setAttribute(marker.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     const cashControls = el.querySelector('[data-stack-cash-info]');
     const hideCash = !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
     const restoreCash = cashControls.hidden && !hideCash;
