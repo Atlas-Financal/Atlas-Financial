@@ -69,7 +69,10 @@ async function provePendingReceiptPostedPayment() {
   for (const field of ['billsEnd', 'bad', 'surplus', 'cardPaid']) {
     assert.equal(barePending.view.amounts[field], bareAbsent.view.amounts[field], field + ': unnoted control is unchanged');
   }
-  assert.notEqual(barePending.view.amounts.billsEnd, absent.view.amounts.billsEnd, 'the note is what counts the payment');
+  // #1982: Bills follows Credit's posted paying-side reading. Credit counts this unnoted debit through the one-card
+  // inference (OD-044, estimated), so Bills now releases the minimum Credit shows covered; the figures equal the noted
+  // payment's. The control above (pending receipt = no receipt) is what stays pinned.
+  assert.equal(barePending.view.amounts.billsEnd, absent.view.amounts.billsEnd, 'Bills follows Credit for the unnoted debit');
 }
 
 // Mutation check: with the one guard in pairLegs removed (the pending receipt

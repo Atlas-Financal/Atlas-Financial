@@ -302,7 +302,8 @@
         ? savingsCents(row.amount) || 0 : 0), 0) : 0;
     // A credit the ledger lists To confirm (its purpose is not known) is not a payment toward the minimum either.
     const toConfirm = coverage && Array.isArray(coverage.toConfirm)
-      ? coverage.toConfirm.reduce((sum, row) => sum + (row && savingsCents(row.amount) || 0), 0) : 0;
+      ? coverage.toConfirm.reduce((sum, row) => sum + (row && row.basis === 'card-credit-purpose-unconfirmed'
+        ? savingsCents(row.amount) || 0 : 0), 0) : 0;
     const covered = Math.min(payer.paidCents - backfill - toConfirm, due);
     if (!(covered > 0) || (ledger && ledger.covered >= covered)) return ledger;
     return { due, covered, full: covered === due,
