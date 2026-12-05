@@ -2267,7 +2267,18 @@
       : knownOpeningAmount(cash.amount) ? [] : ['startingCash'];
     const asOf = (plan && plan.opening && plan.opening.asOf) || null;
     if (!unknown.length) return { status: 'ready', asOf, accounts: [], reason: null };
-    return { status: 'unavailable', asOf, accounts: unknown,
+    // Atlas, #2196: an opening unknown ONLY because a required account read one day
+    // behind (its balance is withheld so a transfer is never counted twice) is a
+    // narrower state than a missing balance: the combined opening and every figure
+    // built on it stay unavailable, but figures that do not depend on the cash
+    // total keep printing. Any other unknown keeps the whole-plan hold.
+    const rows = Array.isArray(cash.breakdown) ? cash.breakdown : [];
+    const lagOnly = unknown.length > 0 && unknown.every(id => {
+      const matching = rows.filter(row => row && row.id === id);
+      return matching.length === 1 && matching[0].laggedBehind === true && matching[0].unknown !== true
+        && typeof matching[0].evidenceDate === 'string';
+    });
+    return { status: 'unavailable', asOf, accounts: unknown, ...(lagOnly ? { lagOnly: true } : {}),
       reason: 'A household chequing opening balance is unknown. Spendable household cash and the cash plan built on it are unavailable until that balance is known.' };
   }
   // INTERNAL WALK SEED ONLY. Always a number so the cash walk can run. A

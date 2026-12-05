@@ -61,6 +61,14 @@ console.log('\n=== 1. same-day refresh: one lagging required balance is withheld
   const two = attempt(() => Live.fromObservation(world({ bDate: YESTERDAY, savingsDate: YESTERDAY, opening: YESTERDAY })));
   ok(two.error && /stale-live-cash-evidence/.test(two.error),
     '#2196 two accounts a day behind keep the incumbent refusal (not a partial advance)', two.error || 'published');
+  // Same failure class (#2196): a lagging SAVINGS balance is withheld too, never carried as
+  // yesterday's money into the new day, and never touches the chequing opening.
+  const sv = attempt(() => { const w = world({ savingsDate: YESTERDAY, opening: YESTERDAY }); w.payload.accounts[2].balance = 40; return Live.fromObservation(w); });
+  const svRow = sv.value && sv.value.data.plan.startingCash.breakdown.find(r => r.id === 'savings');
+  ok(sv.value && sv.value.data.liveOverlay.applied === true && svRow && svRow.value === null
+    && F.startingCashAmount(sv.value.data.plan) === 600,
+    '#2196 a lagging savings balance is withheld (not carried as yesterday\'s 40) and leaves the 600 chequing opening alone',
+    sv.error || (svRow && svRow.value));
 }
 
 console.log('\n=== 3. a stale savings balance does not move the household date ===');

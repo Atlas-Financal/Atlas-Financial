@@ -89,12 +89,17 @@ async function proveCashRefusalPresentation() {
     'mixed omits the lagging account from observed cash');
   const live = await render(mixed.data);
   const liveSummary = live.active.stackSummary;
-  // Atlas blocker 1 (#2196): with the lagging balance withheld the combined opening is unknown, so
-  // the current period's opening-dependent figures are withheld rather than summed from two days.
-  assert.equal(live.active.operatingPlanUnavailable, true, 'mixed withholds the current plan (unknown opening, no mixed-day sum)');
-  assert.ok([liveSummary.income.total.amount, liveSummary.surplus.amount, liveSummary.billsAccount.now.amount,
-    live.active.budgetHold, live.active.balanceAfterDeductions].every(value => value == null),
-    'mixed prints no current-period figure derived from a mixed-day opening');
+  // Atlas blocker 1 (#2196), both sides in one served case. Withheld: everything built on the
+  // combined opening cash (surplus after deductions, balance after deductions, predicted ending,
+  // available). Kept: the figures that do not depend on it (period income and the Household hold).
+  assert.equal(live.active.operatingPlanUnavailable, false, 'mixed keeps the current plan for its independent figures');
+  assert.ok([liveSummary.income.total.amount, live.active.budgetHold].every(Number.isFinite),
+    'mixed keeps the qualified current-period income and Household hold printing');
+  assert.ok([liveSummary.surplus.amount, live.active.balanceAfterDeductions, live.active.predictedEndingBalance,
+    live.active.available].every(value => value == null),
+    'mixed withholds every figure built on the withheld opening cash (no mixed-day sum)');
+  assert.match(live.waterfall, /Surplus after deductions<\/div>[^\n]*class="wf-dash"/u,
+    'mixed shows a dash for the withheld surplus');
   assert.ok(Number.isFinite(live.next.stackSummary.surplus.amount), 'mixed keeps the next chip printing');
   assert.equal(live.next.opening, null, 'mixed withholds the next opening, projected from unconfirmed cash');
   assert.match(live.trust, /A required spendable-cash balance is dated before today/,

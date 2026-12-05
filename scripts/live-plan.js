@@ -1742,7 +1742,7 @@ function overlayLiveState(input) {
   // which guards every other overlay.
   for (const id of laggingCash) {
     const row = cashRow(next, id);
-    if (row) row.value = null;
+    if (row) { row.value = null; row.laggedBehind = true; }
   }
   const allRefused = refused.concat(postingRefused).sort((a, b) =>
     String(a.locator || a.reason).localeCompare(String(b.locator || b.reason))

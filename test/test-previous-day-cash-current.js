@@ -773,6 +773,19 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq([!mixedServed.error, mixedServed.data.liveOverlay.applied, mixedServed.data.meta.asOf,
       mixedServed.data.refreshTrust.displayState], [true, true, '2026-08-20', 'attention-needed'],
       '#1714: a one-behind cohort advances the period on the served path with the lagging balance withheld');
+    // Atlas, #2196: the served one-behind answer and its retained replay split the figures the
+    // same way — the lagging balance and everything built on the combined cash are withheld, the
+    // independent income and Household hold keep printing — and no mixed-day cash sum appears.
+    const lagWarm = freshProcess();
+    const lagCold = await serve(lagWarm, mixedAnswer, REQUEST, { preferObservation: true });
+    const lagReplay = await serveFixed(lagWarm, mixedAnswer, '2026-08-20T18:02:00.000Z', REQUEST, { preferObservation: true });
+    const lagSplit = r => [r.data.plan.startingCash.breakdown.find(row => row.id === 'chequing-b').value,
+      F.spendableHouseholdCash(r.data.plan), r.data.liveOverlay.applied, r.data.refreshTrust.exactFiguresAvailable];
+    eq([lagReplay.calls, lagReplay.check.source, lagReplay.check.qualified], [0, 'memory', true],
+      '#2196: the one-behind cohort replays from memory with no provider request');
+    eq(lagSplit(lagReplay), lagSplit(lagCold), '#2196: the retained replay publishes the same split as the cold read (the rendered independent figures are proved in the simulator presentation case)');
+    eq([lagSplit(lagCold)[0], lagSplit(lagCold)[1]], [null, null],
+      '#2196: no cash total is published from the one-behind cohort, cold or replayed');
     const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });
     eq(fixed.check.qualified, true, 'the corrected cohort is current at once');
 
