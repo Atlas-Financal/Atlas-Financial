@@ -291,8 +291,12 @@
     const payer = event.carriedRemainder ? null : cardPayingSideCoverage(plan, event, asOf, opts, holder);
     const due = payer ? savingsCents(event.minimumAmount != null ? event.minimumAmount : -event.amount) : null;
     if (!payer || !(due > 0)) return ledger;
-    const covered = Math.min(payer.paidCents, due);
-    if (ledger && ledger.covered >= covered) return ledger;
+    // A payment the reconciler put toward purchases (backfill) never satisfied the minimum, so it is not counted here.
+    const coverage = known || probeCardCoverage(plan, asOf, opts);
+    const backfill = coverage && Array.isArray(coverage.payments)
+      ? coverage.payments.reduce((sum, row) => sum + (row && row.backfill > 0 ? savingsCents(row.backfill) || 0 : 0), 0) : 0;
+    const covered = Math.min(payer.paidCents - backfill, due);
+    if (!(covered > 0) || (ledger && ledger.covered >= covered)) return ledger;
     return { due, covered, full: covered === due,
       evidence: { source: 'Forecast.periodPayerPayments', covered: covered / 100, paid: payer.paidCents / 100,
         due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: payer.trust,
