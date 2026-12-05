@@ -45,7 +45,12 @@
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isAmount = v => typeof v === 'number' && Number.isFinite(v);
   const money = (value, options) => globalThis.StackBlocks.money(value, options);
-  const repaymentMoney = v => money(v, { cents: v > 0 && v < 0.5 });
+  // A repayment figure prints its cents whenever it is itself fractional: the ratio is the only paid
+  // signal on the row, so a partial payment must never round to the planned figure ($24.63 paid of $25
+  // planned printed "$25 / $25") and a fully paid sub-dollar minimum must never round to $0 ($0.37 paid
+  // of $0.37 printed "$0 / $0.37"). A genuinely covered minimum keeps exact equality: two whole figures
+  // print whole, two equal fractional figures print the same cents.
+  const repaymentMoney = v => money(v, { cents: !Number.isInteger(v) });
 
   // The one place each printed row names its published source.
   const LINE_SOURCES = Object.freeze({
@@ -197,12 +202,12 @@
         const path = `stackSummary.credit.lines.${lineIndex}`;
         const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;
         const paid = planned === null ? null : line.minimumPaid?.amount;
-        figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, money)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
+        figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, repaymentMoney)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
       } else if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
         const cell = field => cardCell(view,
           field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
-          `${path}.${field}.amount`, `${path}.${field}.trust`, field === 'paidBack' ? money : repaymentMoney);
+          `${path}.${field}.amount`, `${path}.${field}.trust`, repaymentMoney);
         figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
       } else {
         figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
@@ -223,7 +228,7 @@
     const capped = readPath(view, PAID_SOURCE);
     if (capped && typeof capped === 'object') {
       const due = readPath(view, DUE_SOURCE);
-      const paidCell = cardCell(view, capped.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', money);
+      const paidCell = cardCell(view, capped.amount, PAID_SOURCE + '.amount', PAID_SOURCE + '.trust', repaymentMoney);
       const dueCell = cardCell(view, due?.amount, DUE_SOURCE + '.amount', DUE_SOURCE + '.trust', repaymentMoney);
       return `<span class="wf-of">${paidCell}<i aria-hidden="true"> / </i>${dueCell}</span>`;
     }

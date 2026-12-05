@@ -114,7 +114,9 @@ console.log('3. Covered, projected and future periods print the same rows');
 {
   for (const [minimum, paid, left, coveredState, expected] of [
     [0.37, 0, 0.37, false, '$0 / $0.37'],
-    [25, 24.63, 0.37, false, '$25 / $25'],
+    [25, 24.63, 0.37, false, '$24.63 / $25'],
+    [25.4, 25, 0.4, false, '$25 / $25.40'],
+    [0.37, 0.37, 0, true, '$0.37 / $0.37'],
     [25, 25, 0, true, '$25 / $25'],
     [25, null, null, 'unknown', '— / $25'],
     [25, 0, 25, false, '$0 / $25'],
@@ -130,7 +132,7 @@ console.log('3. Covered, projected and future periods print the same rows');
     assert.ok(!DESCRIPTOR.test(printed) && !CHECK.test(row), 'no descriptor or check on ' + printed);
   }
   checks++;
-  console.log('  PASS  five published minimumPaid / minimum pairs print as "paid / total" and nothing else');
+  console.log('  PASS  seven published minimumPaid / minimum pairs print as "paid / total" and nothing else');
 }
 
 console.log('4. Mutants are caught');
