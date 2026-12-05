@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 // #1804 (Dale, #821 7263504039: "Yeah, it should be paid from the pot."): a
 // purchase carrying an exact savings-item tag is paid from that item's pot.
 // It shows on the item (its tally and list), and it lowers neither this
@@ -89,7 +91,7 @@ function household(transactions) {
     eq(tagged.sheet, 'Invented tagged goal Funded — Spent $80 Remaining — Oct 12 Invented shop $80', 'and its sheet lists it');
 
     console.log('3. A tagged refund nets within the pot');
-    const netted = await serve([pay, fromSavings, intoBills, buy(true), refund]);
+    const netted = await serve([pay, fromSavings, intoBills, ...grouped([buy(true), refund])]);
     eq([netted.bad, netted.surplus], [none.bad, none.surplus], 'the refund moves neither period figure either');
     eq(netted.tally, ['known', 60], 'the item nets $80 - $20');
 

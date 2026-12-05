@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 // A4b (#820/#722): atomic routing and backing. Item spending enters the
 // Forecast classification, the combined Savings backing, the funding and
 // closing paths, with one cash-deduction owner per liability reference.
@@ -195,8 +197,9 @@ const cls = (p, payee) => {
   // Refund: 100 spent, 30 refunded -> net 70, need 430, allocation 430,
   // once. The refund is never income or Other.
   const w = world({ trip: 500, gift: 700 });
-  w.transactions.push(lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented airline' }),
-    lm({ date: '2026-10-12', amount: -30, category: 'Trip', payee: 'Invented airline refund' }));
+  w.links.push(link('tag', 201, 'trip', '2026-11-20'));
+  w.transactions.push(...grouped([lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }),
+    lm({ date: '2026-10-12', amount: -30, category: 'Trip', payee: 'Invented airline refund', tagIds: [201] })]));
   const p = page(w);
   assert.deepEqual(facts(p, 'trip'), { saved: 430, needed: 430, still: 0, paid: 70, unpaid: 430 });
   assert.deepEqual([row(p, 'gift').saved, row(p, 'gift').stillToFund], [570, 130]);
@@ -204,8 +207,9 @@ const cls = (p, payee) => {
   assert.doesNotMatch(JSON.stringify(p.advice.payPeriodViews[0].otherIncome || null), /refund/i, 'a refund is never income');
   // Reversal of the whole 100: net 0, need back to 500.
   const r = world({ trip: 500, gift: 700 });
-  r.transactions.push(lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented airline' }),
-    lm({ date: '2026-10-11', amount: -100, category: 'Trip', payee: 'Invented airline' }));
+  r.links.push(link('tag', 201, 'trip', '2026-11-20'));
+  r.transactions.push(...grouped([lm({ date: '2026-10-10', amount: 100, category: 'Trip', payee: 'Invented airline', tagIds: [201] }),
+    lm({ date: '2026-10-11', amount: -100, category: 'Trip', payee: 'Invented airline', tagIds: [201] })]));
   assert.deepEqual(facts(page(r), 'trip'), { saved: 500, needed: 500, still: 0, paid: 0, unpaid: 500 });
 }
 {
@@ -329,8 +333,9 @@ const cls = (p, payee) => {
   // Owner partial 50 that overlaps a charge of 50, with a refund of 20:
   // P = N + C - X = 30 + 50 - 50 = 30, not 80. Need 500 - 30 = 470.
   const w = world({ trip: 500, gift: 700 });
-  w.transactions.push(lm({ date: '2026-10-10', amount: 50, category: 'Trip', payee: 'Invented deposit' }),
-    lm({ date: '2026-10-12', amount: -20, category: 'Trip', payee: 'Invented deposit refund' }));
+  w.links.push(link('tag', 201, 'trip', '2026-11-20'));
+  w.transactions.push(...grouped([lm({ date: '2026-10-10', amount: 50, category: 'Trip', payee: 'Invented deposit', tagIds: [201] }),
+    lm({ date: '2026-10-12', amount: -20, category: 'Trip', payee: 'Invented deposit refund', tagIds: [201] })]));
   const base = page(w);
   const charge = base.packet.transactions.find(t => t.displayedPayee === 'Invented deposit').id;
   const confirmation = { occurrenceKey: 'trip@2026-11-20', status: 'partial', cents: 5000, confirmedOn: '2026-10-12' };

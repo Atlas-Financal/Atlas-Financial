@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 const { readForecastSource } = require('./lib/engine-source');
 const { runForecastSource } = require('./lib/engine-scripts');
 const { stripUnconfirmedBills } = require('./lib/unconfirmed-bills-addition');
@@ -193,7 +195,8 @@ function trip() {
 {
   // Refund: planned 500, spending 100, a uniquely linked refund of 30.
   const x = trip();
-  x.payload.transactions = [raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })];
+  x.map.savingsLinks.links.push(link('tag'));
+  x.payload.transactions = grouped([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })]);
   const ev = observe(x).savingsLinks.evidence;
   assert.deepEqual(ev.map(row => [row.direction, row.state]), [['charge', 'posted'], ['refund', 'posted']]);
   const near = item(ledgerOf(x), NEAR);
@@ -207,12 +210,15 @@ function trip() {
   assert.equal(withIncome.unresolved.total, 1);
 }
 {
-  // Reversal and unpaired reversal.
+  // A native full reversal differs from a separately categorized credit.
   const x = trip();
-  x.payload.transactions = [raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-100.00', date: '2026-10-04' })];
+  x.map.savingsLinks.links.push(link('tag'));
+  x.payload.transactions = grouped([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-100.00', date: '2026-10-04' })]);
   assert.deepEqual([item(ledgerOf(x), NEAR).net, item(ledgerOf(x), NEAR).unpaid].map(cents), [0, 50000]);
   x.payload.transactions = [raw({ id: 'r1', amount: '-100.00', date: '2026-10-04' })];
-  assert.deepEqual([item(ledgerOf(x), NEAR).net, item(ledgerOf(x), NEAR).unpaid].map(cents), [null, null]);
+  const unlinked = ledgerOf(x);
+  assert.deepEqual([item(unlinked, NEAR).net, item(unlinked, NEAR).unpaid].map(cents), [0, 50000]);
+  assert.equal(unlinked.unresolved.evidence[0]?.reason, 'refund-unlinked');
 }
 {
   // Pre-item purchase: the item's anchor is confirmed later; the history
@@ -298,7 +304,9 @@ function trip() {
   assert(far && !far.closed && cents(far.unpaid) === 70000, 'a group-level confirmation never hides an unpaid sibling (trap)');
   // Owner partial overlapping linked transactions, through the plan ledger.
   delete x.plan.commitments.find(c => c.id === 'near').settledOn;
-  x.payload.transactions = [raw({ id: 'c1', amount: '50.00', tag_ids: [] }), raw({ id: 'r1', amount: '-20.00', tag_ids: [] })];
+  x.map.savingsLinks.links[1].tagId = 'invented-far-tag';
+  x.map.savingsLinks.links.push(link('tag'));
+  x.payload.transactions = grouped([raw({ id: 'c1', amount: '50.00' }), raw({ id: 'r1', amount: '-20.00' })]);
   const confirmation = { occurrenceKey: NEAR, status: 'partial', cents: 5000, confirmedOn: '2026-10-04' };
   assert.equal(cents(item(ledgerOf(x, { confirmations: [{ ...confirmation, overlapRefs: ['tx-1'] }] }), NEAR).paid), 3000);
   assert.equal(cents(item(ledgerOf(x, { confirmations: [confirmation] }), NEAR).paid), null);
@@ -346,7 +354,7 @@ function trip() {
   const rows = pub.rows.filter(row => row.savingsLinks);
   assert(rows.length && rows.every(row => row.savingsLinks.unresolved.links.some(l => l.reason === 'native-target-unresolved')));
   assert(rows.every(row => row.savingsLinks.unresolved.total === 1), 'one unresolved link is counted on every row');
-  x.payload.transactions = [raw(), raw({ id: 'r1', amount: '-5.00', date: '2026-10-04' })];
+  x.payload.transactions = grouped([raw(), raw({ id: 'r1', amount: '-5.00', date: '2026-10-04' })]);
   x.map.savingsLinks.links.pop();
   const b = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: observe(x), debts: [] });
   const refundPub = F.savingsFundingPublication(b.savingsFunding, { asOf: x.asOf, advice: b });
@@ -461,8 +469,8 @@ const backing = a => a.savingsFunding.backing.items.map(i => [i.key, i.needed, i
 const unknownItems = a => a.savingsFunding.unresolved.map(i => [i.key, i.needed]);
 for (const [mutate, items, unknown, label] of [
   [x => { x.payload.transactions = [raw(), raw({ id: 'r1', amount: '-5.00', date: '2026-10-04' })]; },
-    [['near@2026-10-21', 52.66, 52.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 42.34]], [],
-    'refund: 12.34 - 5.00 = 7.34 net, near 52.66'],
+    [['near@2026-10-21', 47.66, 47.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 47.34]], [],
+    'unlinked refund changes neither item allocation'],
   [x => { x.map.savingsLinks.links[1].tagId = 501; x.payload.transactions = [raw({ tag_ids: undefined, tags: [501] })]; },
     [['near@2026-10-21', 47.66, 47.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 47.34]], [],
     'bare tag ID: 12.34 once'],
