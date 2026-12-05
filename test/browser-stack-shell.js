@@ -6,7 +6,7 @@
  *      ?view=classic route and the fall-back to it are gone; a failure to draw shows the Stack page's own retry state,
  *      proved by test-stack-retry-state.js.)
  *   6. Freshness: Last updated is the sync instant; for a retained refresh with none, that refresh's own time (a failed
- *      attempt never advances it); a retained refresh with no printable date shows the retry state.
+ *      attempt never advances it); an undated retained refresh withholds figures without disabling the shell.
  *   2. ?view=stack: the shell draws the title "Budget", the quiet "Last updated" line from
  *      the overlay's sync instant, and one timeline chip per published pay period with its
  *      date, the current period marked and selected.
@@ -293,6 +293,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
         await settle(x.page);
         const r = await x.page.evaluate(() => ({ cls: document.documentElement.classList.contains('stack-view'),
           retry: !!document.querySelector('[data-stack-retry-state]'),
+          canRefresh: !!document.querySelector('[data-stack-refresh]:enabled'),
+          status: document.querySelector('[data-stack-refresh-status]')?.textContent,
           text: document.querySelector('[data-stack-updated]')?.textContent ?? null }));
         r.fmt = [SYNC_AT, RETAINED, ATTEMPT].map(asOf);
         r.errors = x.errors;
@@ -315,8 +317,9 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
         d.liveOverlay.retainedRefresh = { observedAt: 'not-a-date', attempt: { checkedAt: ATTEMPT } };
         delete d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;
       } });
-      ok(retainedNoDate.retry && retainedNoDate.text === null && retainedNoDate.errors.length === 0,
-        'a retained refresh with no printable date shows the retry state and no Last updated line', JSON.stringify(retainedNoDate));
+      ok(!retainedNoDate.retry && retainedNoDate.canRefresh && retainedNoDate.text === ''
+        && retainedNoDate.status === 'Refresh withheld. The last refresh time is unavailable.' && retainedNoDate.errors.length === 0,
+        'an undated retained refresh leaves the normal Refresh available without a Last updated line', JSON.stringify(retainedNoDate));
     }
 
     console.log(`\nPASS Stack shell browser checks (${checks})`);

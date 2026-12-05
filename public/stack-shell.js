@@ -154,7 +154,7 @@ try {
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
-    selectedPeriodKey: null, savedBudgetClose: null, heldPaydayKey: null };
+    selectedPeriodKey: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -503,8 +503,9 @@ try {
       ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
         .filter(line => line.cardActivityHold === true)
         .map(line => StackBlocks.cardName(state.data, line.id, line.label)) : null;
-    el.querySelector('[data-stack-refresh-status]').textContent = affected?.length
-      ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
+    el.querySelector('[data-stack-refresh-status]').textContent = state.undatedRefresh
+      ? 'Refresh withheld. The last refresh time is unavailable.'
+      : affected?.length ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
       : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
     const markerEl = el.querySelector('[data-stack-payday-marker]');
@@ -514,10 +515,17 @@ try {
     markerEl.removeAttribute('data-shortfall-unavailable');
     if (marker) markerEl.setAttribute(marker.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     const cashControls = el.querySelector('[data-stack-cash-info]');
-    const hideCash = !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
+    const hideCash = state.undatedRefresh || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
     const restoreCash = cashControls.hidden && !hideCash;
     cashControls.hidden = hideCash;
-    if (hideCash) el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
+    if (hideCash) {
+      const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
+      panel.hidden = true;
+      if (state.undatedRefresh) {
+        cashControls.innerHTML = '';
+        panel.innerHTML = '';
+      }
+    }
     else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
@@ -787,13 +795,20 @@ try {
     renderAll(true);
   }
   function prepare(d, periods) {
-    // A retained (dated) refresh must always show its freshness: when no date can be printed, the previous page, which
-    // says so, stays (Atlas, #1439).
-    if (d && d.liveOverlay && d.liveOverlay.retainedRefresh && !updatedInstant(d)) throw new Error('retained refresh without a printable date');
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
-    const recoveringNow = wasFollowingNow && !state.savedBudgetClose
-      && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable'
+    // Never publish a retained picture that cannot be dated (#1439).
+    // Withhold the picture, not the shell: Refresh can replace it in this tab.
+    if (d?.liveOverlay?.retainedRefresh && !updatedInstant(d)) {
+      if (!state.undatedRefresh) state.undatedFollowedNow = wasFollowingNow;
+      state.undatedRefresh = true;
+      state.data = state.periods = state.recommendation = state.savedBudgetClose = state.heldPaydayKey = null;
+      state.ready = true;
+      return;
+    }
+    const recoveringNow = (state.undatedFollowedNow || (wasFollowingNow && !state.savedBudgetClose
+      && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable'))
       && d?.liveOverlay?.applied === true;
+    state.undatedRefresh = state.undatedFollowedNow = false;
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
