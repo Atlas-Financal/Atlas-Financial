@@ -16,6 +16,7 @@ const LIFETIME = 14 * 24 * 60 * 60 * 1000;
 let now = NOW;
 let entropyCalls = 0;
 const routes = new Map();
+const discardedDisplayActors = [];
 function block(start, end) {
   const from = source.indexOf(start);
   const to = source.indexOf(end, from);
@@ -25,6 +26,9 @@ function block(start, end) {
 const context = vm.createContext({
   Buffer, PASSWORD, SECRET, SESSION_HOURS: 14 * 24,
   Date: { now: () => now },
+  ServerLiveRefresh: {
+    discardBrowserDisplay(actor) { discardedDisplayActors.push(actor); },
+  },
   crypto: {
     createHmac: crypto.createHmac, timingSafeEqual: crypto.timingSafeEqual,
     randomBytes(size) {
@@ -153,6 +157,7 @@ check('expiry uses the existing boundary and rejects both new and legacy tokens 
 check('logout clears the browser cookie; copied token remains valid', () => {
   const res = response();
   routes.get('/logout')(request(a.token, { secure: true }), res);
+  assert.deepEqual(discardedDisplayActors, [`session-${a.payload.sid}`]);
   assert.equal(res.location, '/login');
   assert.equal(res.headers['set-cookie'], 'hfd_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
   assert.equal(session.authed(request()), false);
