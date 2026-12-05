@@ -13,6 +13,7 @@
 const assert = require('node:assert/strict');
 const F = require('../../public/forecast');
 const H = require('../acceptance/harness');
+const { grouped } = require('./savings-refund-posting');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { walk } = require('../lib/served-visibility');
 
@@ -286,7 +287,7 @@ async function caseRefund() {
   const result = await read([
     budgetRow({ id: 1051 }), budgetRow({ id: 1052, amount: -30, raw: { is_group_parent: true } }),
     billRow({ id: 1053 }), billRow({ id: 1054, amount: -30 }),
-    savingsRow({ id: 1055 }), savingsRow({ id: 1056, amount: -20 }),
+    ...grouped([savingsRow({ id: 1055 }), savingsRow({ id: 1056, amount: -20 })]),
   ]);
   assert.deepEqual(surfaceRecord(result), {
     budgetSpent: 70,

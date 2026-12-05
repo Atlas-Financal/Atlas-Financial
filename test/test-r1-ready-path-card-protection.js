@@ -65,8 +65,10 @@ function build(c = {}) {
       pools: [{ poolId: 'club-pool', allocations: [] }, { poolId: 'home-pool', allocations: [] }] }];
     if (c.link === true) P.savingsLinks = { source: 'provider-observe:lunchmoney', mode: 'foundation', asOf: x.asOf,
       version: 1, anchorRevision: 1, links: [{ ref: 'link-1', type: 'category', goalRef: { kind: 'commitment', id: 'a' },
-        occurrenceDate: '2026-12-18', effectiveFrom: '2026-10-02', effectiveThrough: '2026-12-31' }],
-      evidence: [{ transactionRef: 'tx-1', date: '2026-10-05', linkRefs: ['link-1'], direction: 'charge',
+        occurrenceDate: '2026-12-18', effectiveFrom: '2026-10-02', effectiveThrough: '2026-12-31' },
+        ...(c.refund ? [{ ref: 'link-2', type: 'tag', goalRef: { kind: 'commitment', id: 'a' },
+          occurrenceDate: '2026-12-18', effectiveFrom: '2026-10-02', effectiveThrough: '2026-12-31' }] : [])],
+      evidence: [{ transactionRef: 'tx-1', date: '2026-10-05', linkRefs: c.refund ? ['link-1', 'link-2'] : ['link-1'], direction: 'charge',
         state: c.pending ? 'pending' : 'posted', reason: null, occurrenceKey: 'a@2026-12-18' },
       ...(c.refund ? [{ transactionRef: 'tx-2', date: '2026-10-06', linkRefs: ['link-1'], direction: 'refund',
         state: 'posted', reason: null, occurrenceKey: 'a@2026-12-18' }] : [])] };
@@ -93,6 +95,12 @@ function build(c = {}) {
     T.push(cardRow(c.link ? 'tx-2' : 'REF-1', '2026-10-06', -c.refund, 'ref-1',
       c.groupRefund ? { isGroup: true, displayedPayee: 'Example grocer' } : undefined));
     x.plan.cardPurchaseCoverage.refunds.push({ confirmed: true, purchaseRef: 'cov-1', refundRef: 'ref-1' });
+    if (c.link === true) {
+      T.find(tx => tx.id === 'tx-1').parentId = 'invented-group';
+      T.find(tx => tx.id === 'tx-2').parentId = 'invented-group';
+      T.push(cardRow('invented-group', '2026-10-06', c.purchase - c.refund, 'invented-group-ref',
+        { isGroup: true, isLedgerGroup: true }));
+    }
   }
   if (c.unrecorded) {
     stock -= c.unrecorded;
