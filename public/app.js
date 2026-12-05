@@ -913,6 +913,16 @@ const App = (() => {
         mount.append(controls);
       }
     }
+    function showRefreshNotice(message) {
+      if (wrap && !notice.isConnected) wrap.prepend(notice);
+      notice.className = 'note-box';
+      notice.textContent = message + ' ';
+      const check = document.createElement('button');
+      check.type = 'button';
+      check.textContent = 'Check for updated data';
+      check.addEventListener('click', () => location.reload());
+      notice.append(check);
+    }
     let follow = null;
     function cancelFollow() {
       if (!follow) return;
@@ -928,21 +938,32 @@ const App = (() => {
       const deadline = Date.now() + 155000; // does not extend the server worker's 150s budget
       let delay = 500;
       const current = () => active === follow && !controller.signal.aborted && DATA === previous;
+      const finish = (message) => {
+        if (message && current()) showRefreshNotice(message);
+        if (active === follow) cancelFollow();
+      };
+      const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
       const later = () => {
-        if (!current() || Date.now() >= deadline) { if (active === follow) cancelFollow(); return; }
+        if (!current()) { finish(); return; }
+        if (Date.now() >= deadline) { finish(statusUnavailable); return; }
         active.timer = setTimeout(check, delay);
         delay = Math.min(delay * 2, 4000);
       };
       async function check() {
         if (!current()) return;
-        const timeout = setTimeout(() => { if (active === follow) cancelFollow(); }, 8000);
+        const timeout = setTimeout(() => finish(statusUnavailable), 8000);
         try {
           const response = await fetch('/data.json?refresh=status', {
             credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
           });
           if (!current()) return;
           if (response.headers?.get('X-Atlas-Refresh-State') === 'running') { later(); return; }
-          if (response.ok && response.headers?.get('X-Atlas-Observation-Qualified') === 'true') {
+          const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
+          if (response.ok && qualified === 'false') {
+            finish('Refresh withheld. This page has not been updated.');
+            return;
+          }
+          if (response.ok && qualified === 'true') {
             const data = await response.json();
             if (current() && data?.liveOverlay?.applied === true && !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete') {
@@ -954,10 +975,12 @@ const App = (() => {
                 notice.remove();
                 rerender();
               });
+              finish();
+              return;
             }
           }
-          if (active === follow) cancelFollow();
-        } catch { if (active === follow) cancelFollow(); }
+          finish(statusUnavailable);
+        } catch { finish(statusUnavailable); }
         finally { clearTimeout(timeout); }
       }
       later();
@@ -1040,13 +1063,7 @@ const App = (() => {
         if (forceRefresh && backgroundRefresh && DATA !== null) {
           follows = DATA;
           restoreShell();
-          notice.className = 'note-box';
-          notice.textContent = 'Refresh running in the background. ';
-          const check = document.createElement('button');
-          check.type = 'button';
-          check.textContent = 'Check for updated data';
-          check.addEventListener('click', () => location.reload());
-          notice.append(check);
+          showRefreshNotice('Refresh running in the background.');
           return;
         }
         // Legacy completed responses still rebuild the once-wired views.

@@ -105,12 +105,16 @@ async function main() {
     assert.equal(meCalls(), 2);
 
     // Exercise the real app.js with an accepted forced response in the Stack
-    // recording DOM. The old code reloads at this point, before the worker.
-    let reloads = 0;
+    // recording DOM. Keep the pending worker separate from its terminal response.
+    let reloads = 0, manualStatusReads = 0, forceReads = 0;
+    let finishStatus;
+    const terminal = new Promise(resolve => { finishStatus = resolve; });
     const page = await loadStackPage({ data: first, globals: {
       location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { reloads++; } },
       fetch(url) {
         const route = String(url);
+        if (route === '/data.json?refresh=status') { manualStatusReads++; return terminal; }
+        if (route === '/data.json?refresh=force') forceReads++;
         return Promise.resolve({ ok: true, status: route.includes('refresh=force') ? 202 : 200,
           json: async () => route.includes('periods') ? { monthly: [] } : structuredClone(first) });
       },
@@ -123,8 +127,23 @@ async function main() {
       'accepted refresh offers a later check');
     assert.equal(reloads, 0, 'no reload before the background result');
     assert.equal(page.status(), 'rendered', 'the old page remains mounted');
-    page.document.created.find(node => node.textContent === 'Check for updated data').listeners.click.forEach(fn => fn());
-    assert.equal(reloads, 1, 'the household can explicitly reopen');
+    const notice = page.document.created.find(node => node.textContent.includes('Refresh running in the background'));
+    assert.ok(notice, 'the accepted manual check is shown as running');
+    const manualApp = require('node:vm').runInContext('App', page.sandbox);
+    const installed = manualApp.data;
+    await until(() => manualStatusReads === 1, 'the manual button follows the one worker');
+    finishStatus({ ok: true, headers: new Headers({ 'X-Atlas-Observation-Qualified': 'false' }),
+      json: async () => ({ liveOverlay: { applied: false } }) });
+    await until(() => /Refresh withheld/.test(notice.textContent), 'a terminal unqualified result replaces the running notice');
+    assert.doesNotMatch(notice.textContent, /running/);
+    assert.equal(manualApp.data, installed, 'the terminal status cannot overwrite or redate the installed Budget');
+    assert.equal(page.status(), 'rendered');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(manualStatusReads, 1, 'terminal failure stops status polling');
+    assert.equal(forceReads, 1, 'terminal failure never starts another provider refresh');
+    assert.equal(reloads, 0, 'terminal failure does not reload the page');
+    page.document.created.filter(node => node.textContent === 'Check for updated data').at(-1).listeners.click.forEach(fn => fn());
+    assert.equal(reloads, 1, 'the household can still explicitly reopen');
     console.log('Browser opens without waiting; refresh survives closed clients and the accepted button does not reload early.');
   } finally {
     mock.release();
