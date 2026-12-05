@@ -185,12 +185,25 @@ try {
     'savedHistoryUnavailable'];
   const historyUnavailable = view => !!view && (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
     && !!view.savedHistoryUnavailable && view.savedHistoryUnavailable.status === 'unavailable';
+  // The one figure a failed archive read does not take: a past period's surplus that Forecast published from a posted,
+  // qualified payday transfer (basis posted-payday-transfer, dated by that transfer). It never came from the archive or
+  // from today's plan, so the failed read cannot make it a rebuild. A reconstruction or a recorded snapshot is not it and
+  // stays unavailable. Forecast's own object is passed on unchanged; nothing is computed here.
+  const provedSurplus = view => {
+    const surplus = view && view.stackSummary && view.stackSummary.surplus;
+    return surplus && surplus.basis === 'posted-payday-transfer' && surplus.projected === false && surplus.trust === 'calculated'
+      && surplusOf(view) !== null && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+      ? surplus : null;
+  };
   function withholdUnavailableHistory(recommendation) {
     const list = recommendation && Array.isArray(recommendation.payPeriodViews) ? recommendation.payPeriodViews : null;
     if (!list || !list.some(historyUnavailable)) return recommendation;
-    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => (historyUnavailable(view)
-      ? Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]))
-      : view)) });
+    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => {
+      if (!historyUnavailable(view)) return view;
+      const identity = Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]));
+      const kept = provedSurplus(view);
+      return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
+    }) });
   }
   const surplusOf = view => {
     const s = view && view.stackSummary && view.stackSummary.surplus;
