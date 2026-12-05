@@ -163,6 +163,9 @@ async function proveEarlyEmployerPicture() {
     assert.equal(shown.active.stackSummary.income.total.trust, 'calculated');
     const clearTrust = { income: 'calculated', householdBudgetHold: null, surplus: 'estimated' };
     assert.deepEqual(publishedTrust(shown.active), clearTrust);
+    const priorOptions = Object.fromEntries(['simOptions', 'planOptions']
+      .map(key => [key, JSON.parse(JSON.stringify(shown.advice[key]))]));
+    for (const options of Object.values(priorOptions)) assert.equal(Object.hasOwn(options, 'retainedEarlyDepositNotice'), false);
 
     mock.mode('failure');
     const failed = await seeded.serve(canonical, env, { forceRefresh: true });
@@ -173,6 +176,7 @@ async function proveEarlyEmployerPicture() {
     assert.equal(failedView.active.stackSummary.income.total.trust, 'calculated');
     assert.deepEqual(publishedTrust(failedView.active), clearTrust);
     assert.deepEqual(displayedAmounts(failedView.waterfall), displayedAmounts(shown.waterfall));
+    assert.doesNotMatch(failedView.waterfall, /Early deposit to confirm/);
     mock.mode('ok');
 
     mock.payload(providerPayload(true));
@@ -214,11 +218,15 @@ async function proveEarlyEmployerPicture() {
         '#1713 retained income is at most estimated; the other published tags do not rise');
       assert.doesNotMatch(view.waterfall, /\bdata-(?:[\w-]+-)?trust="(?:calculated|verified|confirmed)"/);
       assert.equal(held.refreshTrust.exactFiguresAvailable, false);
-      assert.equal(JSON.stringify(view.advice.simOptions), JSON.stringify(shown.advice.simOptions));
-      assert.equal(JSON.stringify(view.advice.planOptions), JSON.stringify(shown.advice.planOptions));
+      for (const [key, priorOptionsForKey] of Object.entries(priorOptions)) {
+        assert.deepEqual(JSON.parse(JSON.stringify(view.advice[key])),
+          { ...priorOptionsForKey, retainedEarlyDepositNotice: true }, key + ' adds only the display notice');
+      }
       assert.match(view.waterfall, /\$2,600/);
       assert.deepEqual(displayedAmounts(view.waterfall), displayedAmounts(shown.waterfall));
-      assert.doesNotMatch(view.waterfall, /Early deposit to confirm|733\.11|3,333\.11/);
+      assert.match(view.waterfall, /Early deposit to confirm/);
+      assert.deepEqual(structuredClone(view.active.stackSummary.income.earlyDeposit), { status: 'to-confirm', planned: [] });
+      assert.doesNotMatch(view.waterfall, /data-row="income-plan-to-confirm"|733\.11|3,333\.11/);
     }
 
     mock.payload(providerPayload(false, '17:57'));

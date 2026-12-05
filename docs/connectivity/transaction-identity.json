@@ -12,6 +12,7 @@
   "rules": [
     {
       "eventId": "payroll",
+      "earlyPayrollNote": true,
       "payeePattern": "SEASPAN",
       "atlasAccountId": "chequing-a",
       "direction": "credit",
