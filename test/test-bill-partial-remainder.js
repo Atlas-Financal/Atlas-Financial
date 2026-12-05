@@ -1,9 +1,10 @@
 'use strict';
 /* D2 (lead dispatch 2026-11-18, census 12; gate ruled on #1320): a fixed bill paid in part keeps its remainder reserved.
- * "Fixed" is `amountFixed: true`, derived from the bill's Lunch Money payment history (owner decision #821, 2026-11-18;
- * provider-observe derivedAmountFixedBills), never a hand mark: here, three earlier posted payments of exactly $90 on Jul,
- * Aug and Sep 12. `confirmed` alone is confidence in the planned figure, not a fixed price, so a confirmed bill without
- * that history is unchanged (section 0).
+ * "Fixed" is `amountFixed: true` on the served plan row. Rule 17 (#1832): matching payment history NEVER derives
+ * that flag -- only a Dale-confirmed recurring item does, and none exists -- so the tests below set the flag on the
+ * plan Forecast reads, standing in for the future Dale-approved derivation, exactly as the derivation would. A hand
+ * mark in the canonical plan is still dropped by the served-plan overlay (section 0, 3e); `confirmed` alone is
+ * confidence in the planned figure, not a fixed price, so a confirmed bill without the flag is unchanged.
  *
  *   1. A fixed bill (marked, confirmed planned amount) with one linked posted payment below the planned amount stays still due:
  *      paid shows the amount paid, remaining shows the rest, and the rest is held once (bills still to pay, the cash walk,
@@ -36,10 +37,11 @@ const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.ab
 
 const HYDRO = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro' };
 const pay = (amount, date = '2026-10-12') => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro' });
-// The history that derives the flag: three posted $90 payments for completed occurrences (on the bill's own due day),
+// The history that used to derive the flag: three posted $90 payments for completed occurrences (on the bill's own due day),
 // the newest within two months of the plan date. As in production, the 200-day read also carries the current period's
 // payment itself (Codex P1 on #1355): `current` adds it, so a partial payment is in the history and must not turn the
-// flag off.
+// flag off. Under Rule 17 (#1832) the history derives nothing, so the flag is set on the served plan directly,
+// standing in for the future Dale-approved derivation.
 const fixedHistory = (current = [], dates = ['2026-07-12', '2026-08-12', '2026-09-12']) =>
   ({ transactions: dates.map(d => pay(90, d)).concat(current) });
 
@@ -51,6 +53,7 @@ function world(paid, { confidence = 'confirmed', pool = false, day = 12, fixed =
   if (fixed) w.amountHistory = fixedHistory(w.transactions);
   const r = H.observe(w);
   if (r.error) throw r.error;
+  if (fixed) r.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
   const rec = F.recommend(r.plan, w.asOf, { currentPeriodActuals: r.packet });
   const period = rec.defaultView.calendarPeriods.find(p => p.start <= w.asOf && p.end >= w.asOf);
   return { w, rec, period, row: period.bills.find(b => b.id === 'hydro'), day0: rec.sim.daily[0].balance,
@@ -79,10 +82,12 @@ console.log('0. A confirmed bill without the amountFixed mark is unchanged (PAID
     'unmarked confirmed 90 paid 40: PAID, 0 remaining, the Partly paid label only', r && `${r.status} ${r.remaining} ${r.paymentState}`);
   ok(uPart.period.remainingBills === 0 && near(uPart.day0, uFull.day0) && uPart.dv.afterBills === uFull.dv.afterBills,
     'nothing still to pay; the cash walk and after bills equal paid in full', `${uPart.period.remainingBills} ${uPart.day0}/${uFull.day0}`);
-  const flagged = F.expandEvents(H.observe(Object.assign(H.baseWorld(), { bills: [{ ...HYDRO }], amountHistory: fixedHistory() })).plan, '2026-10-01', '2026-10-31', {});
+  const flaggedPlan = H.observe(Object.assign(H.baseWorld(), { bills: [{ ...HYDRO }], amountHistory: fixedHistory() })).plan;
+  flaggedPlan.bills.find(b => b.id === 'hydro').amountFixed = true;
+  const flagged = F.expandEvents(flaggedPlan, '2026-10-01', '2026-10-31', {});
   const unflagged = F.expandEvents(H.observe(Object.assign(H.baseWorld(), { bills: [{ ...HYDRO }] })).plan, '2026-10-01', '2026-10-31', {});
   ok(flagged.some(e => e.id === 'hydro' && e.amountFixed === true) && unflagged.every(e => e.id !== 'hydro' || !('amountFixed' in e)),
-    'the flag rides on the bill\'s events only when its payment history derives it');
+    'the flag rides on the bill\'s events only when the served plan carries it');
 }
 
 console.log('1. A fixed bill paid $40 of $90 stays still due for $50');
@@ -142,6 +147,7 @@ console.log('3b. One pay period later: a partial payment keeps its evidence in i
     w.amountHistory = fixedHistory(w.transactions);
     const r = H.observe(w);
     if (r.error) throw r.error;
+    r.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
     const rec = F.recommend(r.plan, w.asOf, { currentPeriodActuals: r.packet });
     const current = rec.defaultView.calendarPeriods.find(p => p.start <= w.asOf && p.end >= w.asOf);
     const past = (rec.pastPeriodViews || []).find(p => p.start === '2026-10-09');
@@ -170,6 +176,7 @@ console.log('3c. Only one linked posted instalment is a partial');
   w.amountHistory = fixedHistory(w.transactions);
   const r = H.observe(w);
   if (r.error) throw r.error;
+  r.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
   const packet = JSON.parse(JSON.stringify(r.packet));
   const one = (packet.representedActuals || []).find(a => a.id === 'hydro');
   packet.representedActuals.push({ ...one, actual: 50, transactionId: 'invented-second' });
@@ -189,6 +196,7 @@ console.log('3d. The Bills account closing balance holds the 50 (Codex P1 on #13
     w.amountHistory = fixedHistory(w.transactions);
     const r = H.observe(w);
     if (r.error) throw r.error;
+    r.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
     return F.billsAccountPeriodBalance(r.plan, w.asOf, { currentPeriodActuals: r.packet });
   };
   const bFull = closing(90), bPart = closing(40);
@@ -200,7 +208,7 @@ console.log('3e. A once bill paid in part stays in its scheduled period');
 {
   // A once bill never has three payments, so the history never derives it fixed, and a hand mark is dropped from the
   // served plan (one authority). The Forecast mechanics #1320's P1 fixed are still pinned here by setting the flag on the
-  // plan Forecast reads, which is what the derivation does for a recurring bill.
+  // plan Forecast reads, which is what the future Dale-approved derivation would do for a recurring bill.
   const onceLater = (paid, { markInForecast = true } = {}) => {
     const w = H.baseWorld('2026-10-24');
     w.bills = [{ id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'once', date: '2026-10-12', confidence: 'confirmed', payee: 'Invented hydro',
@@ -244,6 +252,7 @@ console.log('5. Paid in part early (due Oct 24, next pay period; paid Oct 21, as
     w.amountHistory = fixedHistory(w.transactions, ['2026-06-24', '2026-07-24', '2026-08-24']);
     const r = H.observe(w);
     if (r.error) throw r.error;
+    r.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
     const rec = F.recommend(r.plan, w.asOf, { currentPeriodActuals: r.packet });
     const next = rec.defaultView.calendarPeriods.find(p => p.role === 'future');
     const due = rec.sim.daily.find(d => d.date === '2026-10-24');

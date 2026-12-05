@@ -1,1 +1,1 @@
-["A plain payment obligation (the mortgage) derived fixed from its payment history keeps a partly paid remainder still due, as a fixed bill does; card minimums, capitalising legs, once obligations and sent minimums are never fixed (lead ruling on #1355)",37]
+["No obligation derives fixed from its payment history (Rule 17, #1832); the D2 remainder mechanics for a plan row carrying amountFixed still hold, and the replay memory drops history-promoted ids", 37]

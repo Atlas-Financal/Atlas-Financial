@@ -2,6 +2,15 @@
 
 // Run directly with node test/test-provider-price-cutover-fixed.js. The acceptance
 // harness builds the observation, recurring review, account map and plan in memory.
+//
+// Rule 17 (#1832): matching payment history NEVER makes a bill fixed -- not
+// on the plain branch and not on the provider-price-cutover branch. A bill is
+// fixed only when its Lunch Money recurring item says so and Dale has
+// confirmed that item; none exists, so the derivation names no bill. What
+// this file still proves is the cutover derivation itself: the served price
+// (93 after the June cutover), the cutover record, the history status, and
+// that none of these shapes -- complete samples, shifted posting days,
+// equidistant payments, waived occurrences -- fixes the bill.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const H = require('./acceptance/harness');
@@ -59,18 +68,18 @@ function check(label, dates, options) {
   });
 }
 
-check('June–September completed at provider price, October is current', payments, { fixed: true });
+check('June–September completed at provider price, October is current', payments, { fixed: false });
 const aprilThroughJuly = ['2026-04-05', '2026-05-05', '2026-06-05', '2026-07-05'];
 for (const originalPrice of [null, 0, 70]) {
   check('April and May cannot qualify the June price when the original price was ' + originalPrice,
     aprilThroughJuly, { originalPrice, confidence: 'confirmed', asOf: '2026-07-14', historyStart: '2025-12-27', fixed: false });
 }
-check('unknown original price with four completed post-cutover occurrences', payments, { originalPrice: null, confidence: 'confirmed', fixed: true });
+check('unknown original price with four completed post-cutover occurrences', payments, { originalPrice: null, confidence: 'confirmed', fixed: false });
 check('one completed payment before June at the same provider price', ['2026-05-05', ...payments], { fixed: false });
 const firstOfMonth = [JUNE, '2026-07-01', '2026-08-01', '2026-09-01', '2026-10-01'];
-check('an occurrence due on the cutover date is eligible', firstOfMonth, { day: 1, fixed: true });
+check('an occurrence due on the cutover date is eligible', firstOfMonth, { day: 1, fixed: false });
 check('a May 31 posting for the June 1 occurrence uses the new price',
-  ['2026-05-31', ...firstOfMonth.slice(1)], { day: 1, fixed: true });
+  ['2026-05-31', ...firstOfMonth.slice(1)], { day: 1, fixed: false });
 check('May 30 gym payment posted on June 1 still belongs to the old price',
   ['2026-06-01', '2026-06-30', '2026-07-30', '2026-08-30'],
   { id: 'gym', day: 30, asOf: '2026-09-05', historyStart: '2026-02-17', fixed: false });
@@ -83,12 +92,12 @@ check('June 12 cannot settle a first occurrence on July 5', ['2026-06-12', '2026
 check('a payment on a waived July 5 cannot count toward three payable occurrences', payments.slice(1),
   { noPaymentRequiredOn: ['2026-07-05'], fixed: false });
 check('prior price outside latest six completed payments', ['2026-03-30', '2026-04-05', '2026-05-05', ...payments],
-  { from: '2026-04-01', amounts: [70], fixed: true });
+  { from: '2026-04-01', amounts: [70], fixed: false });
 check('complete but empty history', [], { fixed: false });
 check('incomplete history with otherwise qualifying payments', payments, { complete: false, fixed: false });
 check('October cannot supply the third completed payment', payments.slice(-3), { fixed: false });
 check('completed payments at the old price', payments, { amounts: [70, 70, 70, 70, 70], fixed: false });
-check('plain bill at its plan price', payments, { from: null, fixed: true });
+check('plain bill at its plan price', payments, { from: null, fixed: false });
 check('plain bill at another price', payments, { from: null, amounts: [93, 93, 93, 93, 93], fixed: false });
 
 check('three different posting days for one plain bill occurrence cannot establish a fixed price',
@@ -96,7 +105,7 @@ check('three different posting days for one plain bill occurrence cannot establi
 check('a plain bill payment halfway between two due dates cannot establish a fixed price',
   ['2026-06-20', '2026-08-05', '2026-09-05'], { from: null, fixed: false });
 check('three distinct completed plain bill occurrences qualify even when posting days shift',
-  ['2026-07-04', '2026-08-06', '2026-09-05'], { from: null, fixed: true });
+  ['2026-07-04', '2026-08-06', '2026-09-05'], { from: null, fixed: false });
 
 test('a cutover without its earlier price stays withheld', () => {
   const input = observationInput(payments);
@@ -106,7 +115,7 @@ test('a cutover without its earlier price stays withheld', () => {
   const opts = { plan, accountMap: input.accountMap, identityRules: input.identity.rules,
     categories: input.payload.categories, tags: input.payload.tags, fetchedAt: input.payload.fetchedAt };
   const derive = () => Observer.derivedAmountFixedBills(input.payload.amountHistory, opts);
-  assert.deepEqual(derive().billIds, ['studio'], 'the otherwise identical complete cutover qualifies');
+  assert.deepEqual(derive().billIds, [], 'the otherwise identical complete cutover names no bill (history never fixes)');
   delete plan.bills[0].providerPriceCutover.amountBefore;
   const malformed = derive();
   assert.equal(malformed.status, 'complete');

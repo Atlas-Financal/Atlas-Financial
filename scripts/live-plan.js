@@ -1512,11 +1512,12 @@ function clearObservedBillsEstimate(next, report, liveAsOf) {
   if (observed) delete row.confidence;
 }
 
-// Owner decision (#821, 2026-11-18): a bill's amountFixed comes only from its
-// Lunch Money payment history (provider-observe derivedAmountFixedBills), never a
-// hand mark. Every served bill loses any amountFixed it carried, then a bill
-// the derivation names gets amountFixed: true. Without a complete history
-// read, no bill is fixed.
+// Rule 17 (#1832): a bill's amountFixed comes only from a Dale-confirmed
+// recurring item, never a hand mark and never its payment history -- matching
+// history never makes a bill fixed. No such record exists, so the derivation
+// (provider-observe derivedAmountFixedBills) names no bill. Every served bill
+// loses any amountFixed it carried, then a bill the derivation names gets
+// amountFixed: true. Without a complete history read, no bill is fixed.
 function applyDerivedAmountFixed(plan, report) {
   const derived = report && report.derivedAmountFixed;
   const complete = derived && derived.status === 'complete';

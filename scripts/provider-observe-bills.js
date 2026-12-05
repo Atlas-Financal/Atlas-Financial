@@ -139,21 +139,13 @@ function pendingCardPaidBillLocalIds(collapsed, opts, existingLocalId, represent
 // on a household cash account, and a date within NEAR_DUE_BILL_DAYS of exactly one
 // scheduled occurrence, capped below half of that bill's own interval so
 // a short-cycle bill can never claim its neighbour's charge.
-// Owner decision (#821, 2026-11-18): whether a plan bill's amount is fixed
-// comes from its Lunch Money payment history, never a hand mark. A bill is
-// fixed when (a) its identified posted CAD debits on the rule's own account in
-// the history window, for completed occurrences only (not the current one,
-// whose payment D2 is reading), (b) the latest min(6, count) of them with
-// count >= 3, are (c) all equal to the cent and (d) equal to the plan amount,
-// and (e) the newest is no older than two of the bill's intervals at the
-// window's end.
-// Anything uncertain (an incomplete or truncated window, a row two bills'
-// rules identify, two payments on one day, a two-leg or minimum-style rule,
-// an amount schedule, a once bill) leaves the bill not fixed. Recomputed on
-// every observation, so a price change turns it off with no code change.
-const AMOUNT_FIXED_INTERVAL_DAYS = Object.freeze({ weekly: 7, biweekly: 14, monthly: 31, quarterly: 92, yearly: 366 });
-const AMOUNT_FIXED_SAMPLE = 6;
-const AMOUNT_FIXED_MIN_COUNT = 3;
+// Rule 17 (Grok Bot, Plan #6 thread, recorded on #1832 comments 7345620894 /
+// 7346859104 / 7346998045): matching payment history NEVER makes a bill
+// fixed. A bill is fixed only when its Lunch Money recurring item says so and
+// Dale has confirmed that item; no such record exists, so for now every bill
+// reads as variable. The derivation below still runs so its status and window
+// stay truthful, but it names no bill or obligation. A future Dale-approved
+// fixed-bills authority plugs in here, not in the history; never a hand mark.
 const AMOUNT_FIXED_EXCLUDED_SETTLES = new Set(['two-leg-sum', 'amount-at-least', SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE]);
 
 // The identified payments both history readers share: each candidate plan
@@ -322,65 +314,10 @@ function derivedAmountFixedBills(history, opts) {
   const found = identifiedHistoryPayments(history, opts);
   if (!found) return out;
   out.status = 'complete';
-  const { plan, end, bills, payments } = found;
-  for (const [id, rows] of payments) {
-    const { row: bill, kind } = bills.get(id);
-    const interval = AMOUNT_FIXED_INTERVAL_DAYS[bill.frequency];
-    if (found.ambiguous.has(id) || found.unsupported.has(id) || found.duplicated.has(id) || !interval || bill.amountSchedule !== undefined
-      || rows.length < AMOUNT_FIXED_MIN_COUNT) continue;
-    // Two payments on one day are legs or a duplicate, not one fixed price.
-    if (rows.some((row, i) => i > 0 && rows[i - 1].date === row.date)) continue;
-    const planned = Number(bill.amount);
-    if (!Number.isFinite(planned) || planned <= 0) continue;
-    const plannedCents = Math.round(planned * 100);
-    // Completed occurrences only (Codex P1 on #1355): a payment for the current
-    // occurrence (the latest due on or before the window's end) or a later one
-    // is the settlement D2 is reading, possibly a partial one, so it never
-    // decides whether the price is fixed. Each payment belongs to its nearest
-    // scheduled occurrence; with no resolvable schedule the bill is not fixed.
-    const cut = bill.providerPriceCutover;
-    if (cut !== undefined && (kind !== 'bill' || !realIsoDay(cut?.from))) continue;
-    const start = Forecast.addDays(window.startDate, -interval);
-    const through = Forecast.addDays(end, interval);
-    const payableDates = new Set(scheduledEventsOnRange(plan, start, through)
-      .filter(e => e.id === id && (cut === undefined || e.kind === 'bill')).map(e => e.date));
-    if (!payableDates.size) continue;
-    // A missing or zero earlier price suppresses a cash event, but its due date still owns its payment.
-    const occ = cut === undefined ? [...payableDates].sort() : Forecast.occurrences(bill, start, through);
-    const current = occ.filter(d => d <= end).pop();
-    if (!current) continue;
-    const completed = [];
-    for (const row of rows) {
-      let due = null;
-      let closest = Infinity;
-      let tied = false;
-      for (const date of occ) {
-        const distance = Math.abs(Forecast.diffDays(date, row.date));
-        if (distance < closest) {
-          due = date;
-          closest = distance;
-          tied = false;
-        } else if (distance === closest) {
-          tied = true;
-        }
-      }
-      if (due < current) {
-        // An uncertain assignment or a waived occurrence cannot establish a fixed price.
-        const resolved = !tied && closest <= interval / 2 && payableDates.has(due);
-        completed.push({ ...row, due: resolved ? due : null });
-      }
-    }
-    if (completed.length < AMOUNT_FIXED_MIN_COUNT) continue;
-    const sample = completed.slice(-AMOUNT_FIXED_SAMPLE);
-    // Each sampled debit must identify a distinct completed occurrence priced at the current rate.
-    if (sample.some(row => !row.due || (cut !== undefined && row.due < cut.from))) continue;
-    if (new Set(sample.map(row => row.due)).size !== sample.length) continue;
-    if (!sample.every(row => row.cents === plannedCents)) continue;
-    if (Forecast.diffDays(sample[sample.length - 1].date, end) > 2 * interval) continue;
-    (kind === 'obligation' ? out.obligationIds : out.billIds).push(id);
-  }
-  out.billIds.sort();
-  out.obligationIds.sort();
+  // Rule 17 (#1832): the history identification above still runs, so this
+  // record stays truthful about the read, but no payment pattern promotes a
+  // bill or obligation to fixed. Only a Dale-confirmed recurring item does,
+  // and none exists; the derivation names nothing until that authority exists.
   return out;
 }
 

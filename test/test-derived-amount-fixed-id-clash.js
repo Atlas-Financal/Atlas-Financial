@@ -2,14 +2,17 @@
 /* Lead ask after #1369: an id named by more than one plan row (two bills, two obligations, or a bill and an
  * obligation) is ambiguous, so derivedAmountFixedBills never makes it a candidate. Before this, a bill/bill or
  * obligation/obligation pair silently overwrote one another in the candidate map, and the survivor could be fixed.
+ * Rule 17 (#1832): the point now stands one step further -- no row is fixed from history at all, lone or shared.
+ * What this file still proves is the identification underneath: a lone row is not fixed, and any id two rows share
+ * is never fixed either, whichever row the payments match. The ambiguity detection still feeds the bill sheet.
  *
  * Path: invented raw Lunch Money payloads (the live window plus the 200-day history read) -> scripts/provider-observe.js
  * -> scripts/live-plan.js (acceptance harness) -> served plan.
  *
  * Invented world: the acceptance harness base world as of Wed 2026-10-14 and invented monthly rows due on the 12th,
- * paid from chequing-a and identified by payee. Three completed $90 payments (Jul, Aug, Sep 12) would derive a lone
- * $90 row fixed. By hand: a lone row is fixed; any id that two rows share is never fixed, whichever row the
- * payments match.
+ * paid from chequing-a and identified by payee. Three completed $90 payments (Jul, Aug, Sep 12) used to derive a lone
+ * $90 row fixed; under Rule 17 they do not. By hand: a lone row is not fixed; any id that two rows share is never
+ * fixed, whichever row the payments match.
  *
  * `node test/test-derived-amount-fixed-id-clash.js`
  */
@@ -45,10 +48,10 @@ function serve({ bills = [], obligations = [], obligationRule = false }) {
   return { fixed };
 }
 
-console.log('1. Controls: a lone row derives fixed');
+console.log('1. Controls: a lone row is not derived fixed either (Rule 17, #1832)');
 {
-  ok(serve({ bills: [BILL] }).fixed.length === 1, 'a lone bill with three completed $90 payments: fixed');
-  ok(serve({ obligations: [OBLIGATION] }).fixed.length === 1, 'a lone plain obligation with the same history: fixed');
+  ok(serve({ bills: [BILL] }).fixed.length === 0, 'a lone bill with three completed $90 payments: not fixed (history never fixes)');
+  ok(serve({ obligations: [OBLIGATION] }).fixed.length === 0, 'a lone plain obligation with the same history: not fixed');
 }
 
 console.log('2. An id two plan rows share is never fixed');

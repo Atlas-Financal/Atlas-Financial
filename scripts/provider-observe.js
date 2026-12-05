@@ -68,8 +68,10 @@ const SUPPORTED_LIVE_ROLES = {
 const REQUIRED_LIVE_CASH_IDS = Object.freeze(['chequing-a', 'chequing-b', 'savings']);
 const CURRENT_STATE_HISTORY_DAYS = 14;
 const RECONCILE_HISTORY_DAYS = 120;
-// Fixed-amount derivation (owner decision #821, 2026-11-18): one separate,
-// bounded GET of posted history that feeds only the derived amountFixed flag.
+// The 200-day history read (owner decision #821, 2026-11-18): one separate,
+// bounded GET of posted history. It feeds the bill sheet's payment history;
+// the fixed-amount derivation names no bill from it (Rule 17, #1832: only a
+// Dale-confirmed recurring item fixes a bill, and none exists).
 const AMOUNT_HISTORY_DAYS = 200;
 const BILL_PAYMENT_PENDING_DAYS = 90;
 const PENDING_COVERAGE_BASIS = 'is_pending-unbounded';
