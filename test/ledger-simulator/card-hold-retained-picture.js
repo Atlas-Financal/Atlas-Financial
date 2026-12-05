@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { isMainThread } = require('node:worker_threads');
 
@@ -354,7 +355,7 @@ async function checkRefreshAndReplay(multi = false) {
       // page path with both hold codes, before and after its issuer mirror.
       const accountMap = JSON.stringify({ ...baseline.accountMap, scope: 'live' });
       const browserEnv = { ...Helpers.environment(mock.base), ATLAS_PROVIDER_ACCOUNT_MAP_JSON: accountMap,
-        SITE_PASSWORD: Helpers.PASS, SESSION_SECRET: 'invented-scoped-credit-session-secret',
+        SITE_PASSWORD: Helpers.PASS, SESSION_SECRET: randomBytes(32).toString('hex'),
         NODE_OPTIONS: '--require "' + __filename.replace(/\\/g, '/') + '"' };
       const restoreBrowserData = useInventedFiles(baseline.data);
       const site = require('../../server').createApplication({ env: browserEnv }).listen(0, '127.0.0.1');
@@ -422,6 +423,10 @@ async function checkRefreshAndReplay(multi = false) {
           assert.match(cardHtml, /Confirmed payment sent \$8/);
           assert.match(cardHtml, /stack-credit-of.*not available/);
           assert.doesNotMatch(cardHtml, /Paid back|is-good/);
+          const dropdown = page.blockHtml('waterfall').split('data-debt-id="triangle"')[1]?.split('</li>')[0] || '';
+          assert.match(dropdown, /confirmedPaymentSent\.amount"[^>]*>\$8</, 'the dropdown reads the same confirmed payment');
+          assert.match(dropdown, /target\.amount" data-unpublished="true"/, 'the dropdown does not print an exact target');
+          assert.equal((dropdown.match(/\$8\b/g) || []).length, 1, 'the dropdown displays the payment once');
           const answer = buildPacket({ data: published, periods: { monthly: [] }, questionsMarkdown: '' })
             .current.creditRepayments.lines.find(row => row.id === 'triangle');
           assert.equal(answer.confirmedPaymentSent, 8);
