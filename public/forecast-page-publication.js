@@ -651,19 +651,27 @@
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
   }
   const STACK_SURPLUS_CARD_HOLD = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
+  // Dale (#821 comment 7431852402, 2026-12-05): a paired, posted
+  // Bills-to-savings move dated on payday or up to 3 days after it counts as
+  // the closing surplus of the period that payday closes; anything later
+  // leaves the chip blank. The earliest move in the window is the closing
+  // transfer; moves on that one date sum, as before.
+  const PAYDAY_TRANSFER_WINDOW_DAYS = 3;
   function paydayTransferSurplus(view, plan, asOf, opts) {
     if (!(view.timelineRole === 'past' || view.lookback === true)) return null;
     const day = addDays(view.end, 1);
     if (!day || day < '2026-09-01' || day > asOf) return null;
-    const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
+    const lastDay = addDays(day, PAYDAY_TRANSFER_WINDOW_DAYS);
+    const published = (amount, transferDate) => ({ amount, asOf: transferDate, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
     // A close that saved its own surplus (OD-099) reads that field in stackSurplus, never this retained balance. A close
     // without it still shows the surplus its posted payday transfer proved (Dale: the next payday morning's Bills-to-savings
-    // move); nothing reconstructed or retained beyond that transfer is published.
+    // move, or up to 3 days later); nothing reconstructed or retained beyond that transfer is published.
     // The saved field always wins (OD-099): no later live read replaces it.
     if (view.capturedClose && view.closeStackSurplus) return null;
-    const proved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
-      ? published(view.balanceAfterDeductions) : null;
+    const inWindow = date => typeof date === 'string' && date >= day && date <= lastDay;
+    const proved = view.capturedClose && inWindow(view.paydayTransferDate) && Number.isFinite(view.balanceAfterDeductions)
+      ? published(view.balanceAfterDeductions, view.paydayTransferDate) : null;
     const saved = proved;
     // Only a later qualified observation can replace a sealed result, even if the
     // original had no transfer. An older served record may have only its capture time.
@@ -676,12 +684,17 @@
     // notes, directions, duplicate identities and conflicting counterparties. Both sides of the Bills-to-savings
     // transfer must be posted and paired (Grok Bot, rule 17): a Bills debit whose receiving side is only inferred
     // from a learned destination (no destination transaction) is not proof of a surplus.
-    const transfers = householdInternalMovements(plan, opts).filter(row => row.date === day
+    const paired = householdInternalMovements(plan, opts).filter(row => inWindow(row.date)
       && row.destinationTransactionId != null && row.provenance?.evidence === 'td-tfr-reference-pair'
       && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
-    if (!transfers.length) return saved;
-    const cents = transfers.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
-    return Number.isSafeInteger(cents) ? published(cents / 100) : null;
+    if (!paired.length) return saved;
+    // The earliest move in the window closes the period; a later move in the
+    // window cannot replace it, and the window must cover the move's own date.
+    const transferDate = paired.reduce((earliest, row) => (row.date < earliest ? row.date : earliest), paired[0].date);
+    if (!(window.startDate <= transferDate && transferDate <= window.endDate) || transferDate > asOf) return saved;
+    const cents = paired.filter(row => row.date === transferDate)
+      .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
+    return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
   }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';

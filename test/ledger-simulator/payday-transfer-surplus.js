@@ -22,9 +22,13 @@ function transfer(id, cents, { when = 14, from = 'bills', to = 'pool', pending =
 }
 
 async function read(events, time) {
-  const input = world(73, 14, events);
-  if (time) input.payload.fetchedAt = date(14) + time;
-  const reading = await observation(73, 14, events, null, input);
+  return readAt(14, events, time);
+}
+
+async function readAt(day, events, time) {
+  const input = world(73, day, events);
+  if (time) input.payload.fetchedAt = date(day) + time;
+  const reading = await observation(73, day, events, null, input);
   assert.ok(reading.qualified);
   return { input: { data: input.data, periods: [], identity: input.identity,
     accountMap: input.accountMap, payload: input.payload }, data: reading.data };
@@ -168,6 +172,19 @@ async function provePaydayTransferSurplus() {
   await capture(newer);
   assert.deepEqual(candidates.filter(c => c.content.kind === 'actual-correction')
     .map(c => c.content.publication.balanceAfterDeductions), [12.34, 35.79, 45.89]);
+
+  // #1796 (Dale, #821 7431852402): a paired transfer up to 3 days after
+  // payday closes the period; one day later does not.
+  const day3 = await readAt(17, [transfer(11, 4321, { when: 17 })], 'T18:15:00.000Z');
+  const third = await view(day3.data);
+  assert.equal(third.surplus.amount, 43.21);
+  assert.equal(third.surplus.basis, 'posted-payday-transfer');
+  assert.equal(third.surplus.asOf, date(17));
+  assert.match(third.chip, /data-stack-chip-amount>\+\$43\.21<\/span>/);
+  const day4 = await readAt(18, [transfer(11, 4321, { when: 18 })], 'T18:15:00.000Z');
+  const fourth = await view(day4.data);
+  assert.equal(fourth.surplus.amount, null);
+  assert.notEqual(fourth.surplus.basis, 'posted-payday-transfer');
 }
 
 module.exports = { provePaydayTransferSurplus };
