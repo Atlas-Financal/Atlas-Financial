@@ -527,7 +527,7 @@
     opts = opts || {};
     const cycle = savingsDate(window?.start) ? spendingCycle(plan, window.start) : null;
     const packet = currentPeriodActualsPacket(opts);
-    const reconciliation = reconcileCardPurchases(packet?.transactions, { plan, debts, asOf, packet, paymentDiagnostics: true });
+    const reconciliation = reconcileCardPurchases(packet?.transactions, { plan, debts, asOf, packet, paymentDiagnostics: true, window, cycle });
     // The household budget's one pending/posted pairing (pendingPostedDuplicateIdSet): a pending row it calls a possible
     // replacement of its posted twin is that same charge, so a card counts the posted side once (Dale, 2026-11-22). Its own
     // exception carries through: a pending row the posting names as a distinct authorization (pendingEstimateIds) is a
@@ -536,7 +536,7 @@
     const pairs = new Map();
     const duplicateIds = pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs);
     return CardPeriodMovement.publish({ plan, debts, asOf, window, packet,
-      paymentAllocations: reconciliation.paymentAllocations,
+      paymentAllocations: reconciliation.paymentAllocations, purchaseRepaymentCarry: reconciliation.purchaseRepaymentCarry,
       windowQualified: cycle?.start === window?.start && cycle?.end === window?.end,
       balanceEvidence: opts.cardPeriodBalanceEvidence || null, overlay: opts.liveOverlay || null }, {
       date: savingsDate, cents: savingsCents, money: cardMoneyCents, addDays, skipParent: skipSplitParent,
