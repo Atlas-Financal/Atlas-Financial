@@ -102,9 +102,19 @@ register(
         : n === 'bill-below'
           ? b.t.bill - 991
           : b.t.bill;
-    b.out(n === 'bill-weekly' ? 'weekly' : 'bills', cents, sub ? 'Subscriptions' : 'Utilities', {
+    const row = b.out(n === 'bill-weekly' ? 'weekly' : 'bills', cents, sub ? 'Subscriptions' : 'Utilities', {
       payee: sub ? 'PAYPAL *ORBIT' : n === 'bill-renamed' ? 'Invented firing room' : 'Invented kiln',
     });
+    if (n === 'bill-above') {
+      // #2097: this booked witness is an actual bill, not merely a debit
+      // in a bill category. The posted row carries both ledger fields.
+      row.raw = { recurring_id: 72051 };
+      row.tags = [72104];
+      b.configure((w) => {
+        w.bills.find((bill) => bill.id === 'kiln').rule = { lunchMoneyRecurringIds: ['72051'] };
+        w.tags.push({ id: 72104, name: 'bill verified' });
+      });
+    }
   },
   (d, n) => Number(date(d).slice(-2)) === (n === 'bill-early' ? 9 : n === 'bill-late' ? 16 : 12)
 );
