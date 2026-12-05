@@ -46,10 +46,13 @@ function world(bills, txs) {
   return w;
 }
 
-function picture(w) {
+function picture(w, fixedIds = []) {
   H.resetCaptures();
   const { data, packet, error } = H.dataOf(w);
   assert.equal(error, null);
+  // Rule 17 (#1832): history derives no fixed flag, so a fixed bill carries it on the served plan directly, as the
+  // bill-paid proofs do.
+  for (const id of fixedIds) data.plan.bills.find(row => row.id === id).amountFixed = true;
   const asOf = F.budgetAsOf(data);
   const advice = F.recommend(data.plan, asOf, F.budgetRecommendInputs(data));
   const view = advice.payPeriodViews.find(row => row.role === 'active');
@@ -171,17 +174,18 @@ function postedReplacesPendingOnce() {
 }
 
 function partialPendingLeavesRemainder() {
-  // (e) A sorted pending debit of 40 against the 90 plan leaves 50 outstanding and does not count the plan as paid.
-  assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81030, amount: 40, notes: 'bill paid: Invented power' })])), {
-    bills: {
-      power: { status: 'still due', remaining: 50, actual: 40, evidence: 'pending', paid: false,
-        pending: false, tie: false, sorted: false, partial: true, trust: 'calculated', verified: false },
-    },
-    actuals: [{ id: 'power', pending: true, sorted: true, unsorted: false, mismatch: false, actual: 40 }],
-    copies: [{ pending: true, copy: false, bill: true, amount: 40 }],
-    paid: 0, paidTrust: 'calculated', surplus: 910, billsEnd: 1510,
-  });
-
+  // (e) A short sorted pending debit of 40 against the 90 plan. Lead ruling (B5, 2026-12-05, #1832 notice): only a bill
+  // marked fixed keeps the 50 as still due. By hand for the fixed bill: 2000 - 400 - 40 pending - 50 remaining = 1510.
+  const fixed = picture(world([POWER], [debit({ pending: true, id: 81030, amount: 40, raw: { recurring_id: 777 } })]), ['power']);
+  assert.deepEqual([fixed.bills.power.status, fixed.bills.power.remaining, fixed.bills.power.actual, fixed.bills.power.partial, fixed.bills.power.paid],
+    ['still due', 50, 40, true, false]);
+  assert.deepEqual([fixed.paid, fixed.surplus, fixed.billsEnd], [0, 910, 1510]);
+  // A bill not marked fixed: no invented remainder, as with a short posted payment. The plan stands for Surplus and Bills
+  // paid, no paid check; the close holds the 40 that leaves the account: 2000 - 400 - 40 = 1560.
+  const open = picture(world([POWER], [debit({ pending: true, id: 81031, amount: 40, notes: 'bill paid: Invented power' })]));
+  assert.deepEqual([open.bills.power.status, open.bills.power.remaining, open.bills.power.actual, open.bills.power.partial, open.bills.power.paid],
+    ['PAID', 0, 40, false, false]);
+  assert.deepEqual([open.paid, open.surplus, open.billsEnd], [0, 910, 1560]);
 }
 
 function ambiguousPendingClearsNeither() {

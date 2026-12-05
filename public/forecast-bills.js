@@ -476,8 +476,13 @@
     const pendingCents = sortedPending ? savingsCents(Math.abs(sortedPending.actual)) : null;
     const pendingCovers = !!(sortedPending && planCents != null && pendingCents != null
       && pendingCents >= planCents && pendingCents > 0);
-    const pendingPartial = !!(sortedPending && planCents != null && pendingCents != null
+    const pendingShort = !!(sortedPending && planCents != null && pendingCents != null
       && pendingCents > 0 && pendingCents < planCents);
+    // Lead ruling (B5, 2026-12-05, from the #1832 notice): only a bill marked fixed keeps a remainder after a short payment;
+    // for any other bill a short pending payment invents none, as a short posted payment does not.
+    const pendingPartial = pendingShort && event.kind === 'bill' && event.amountFixed === true
+      && event.confidence === 'confirmed' && sortedPending.paidTie !== true;
+    const pendingShortOpen = pendingShort && !pendingPartial;
     const inside = recurringInsideOpening(plan, event, cashAsOf);
     const due = scheduleDate || event.date;
     let settlement;
@@ -485,7 +490,7 @@
     let remaining;
     // D2: a fixed bill paid in part stays still due for its remainder.
     const partPaid = paid ? fixedBillPartialPayment(event, amt, observed) : null;
-    if (paid || pendingCovers) {
+    if (paid || pendingCovers || pendingShortOpen) {
       settlement = 'represented';
       actual = paid ? observedActual(observed, event.id, event.date) : roundCent(pendingCents / 100);
       remaining = partPaid ? partPaid.remainderCents / 100 : 0;
@@ -509,8 +514,8 @@
       actual = null;
       remaining = roundCent(amt);
     }
-    const display = (paid || pendingCovers || pendingPartial) && actual != null ? Math.abs(Number(actual)) : amt;
-    const payment = (paid || pendingCovers) && actual != null ? billPaymentState(roundCent(amt), Number(actual)) : null;
+    const display = (paid || pendingCovers || pendingShortOpen || pendingPartial) && actual != null ? Math.abs(Number(actual)) : amt;
+    const payment = (paid || pendingCovers || pendingShortOpen) && actual != null ? billPaymentState(roundCent(amt), Number(actual)) : null;
     // The excess is a claim about the planned comparison, so it takes the
     // planned amount's provenance (incumbent rule, as in minimumPaymentFor:
     // only 'confirmed' is established). Confirmed -> calculated; estimated
@@ -546,7 +551,7 @@
       && event.dateConfidence === 'estimated' && (plan.bills || []).some(bill => bill?.id === event.id
         && savingsDate(bill.dateFallbackFrom) && event.date >= bill.dateFallbackFrom);
     const status = partPaid || pendingPartial ? 'still due'
-      : (paid || pendingCovers) ? 'PAID'
+      : (paid || pendingCovers || pendingShortOpen) ? 'PAID'
       : pendingLinked ? 'pending'
       : unconfirmedFallback ? 'to confirm'
       : inside ? OPENING_BILL_STATUS
