@@ -196,7 +196,8 @@ async function casePostedOnly() {
 }
 
 // 3. The lingering twin. The posted row arrives with a new id beside the
-//    pending row it settles. The pair is one purchase: 100; 90 paid; 430.
+//    pending row it settles. The pair is one purchase: 100; 90 paid; 430. OD-089 (#2207): the posted payment is
+//    the payment, so the bill reads as paid as in case 2, with the pending copy neither marking nor counting again.
 async function caseLingeringTwin() {
   const result = await read([
     budgetRow({ id: 1021, pending: true }), budgetRow({ id: 1022 }),
@@ -207,8 +208,8 @@ async function caseLingeringTwin() {
     budgetSpent: 100,
     billStatus: 'PAID',
     billPaidState: 'paid',
-    billPaid: false,
-    billEvidence: 'pending',
+    billPaid: true,
+    billEvidence: 'posted-equal',
     billActual: 90,
     billRemaining: 0,
     savingsSpent: '$70',
