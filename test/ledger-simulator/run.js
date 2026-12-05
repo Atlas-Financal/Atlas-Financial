@@ -177,10 +177,9 @@ async function run(opts) {
         result.controls.equalCard.current.push(equalCardControl(c, view));
       } else if (cause === 'topup') {
         result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
-      } else if (!['bill-weekly', 'bill-above'].includes(name) && !out.failures.some((f) => f.cause === cause)) {
-        // The Weekly and above-plan panels now assert refusal and verified
-        // settlement respectively, instead of requiring a defect witness. Their
-        // findings still flow through collect below.
+      } else if (!['bill-weekly', 'bill-above', 'bill-renamed'].includes(name) && !out.failures.some((f) => f.cause === cause)) {
+        // Weekly and renamed assert refusal; above-plan asserts proved settlement.
+        // These fixed panels no longer require a defect witness.
         // The known-failure gate decides what a vanished consensus case means:
         // a recorded one is stale and fails there. Every other mode keeps the
         // simulator's own coverage requirement.

@@ -177,15 +177,16 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
           'lists'
         );
     }
-    // #2099 / Rule 17: the fixed and sampled Weekly habit carries only
-    // category and payee. It must not settle the scheduled bill. Keep the
-    // separate Other allocation; a linked version has its own served case.
-    if (n === 'bill-weekly' && debit) {
+    // #2098/#2099 / Rule 17: the fixed and sampled renamed and Weekly
+    // habits carry no native recurring link. Preserve the due bill and
+    // separate Other allocation. Each linked version has its own served case.
+    if ((n === 'bill-weekly' || n === 'bill-renamed') && debit) {
       const bill = v.bills.find((row) => row.id === 'kiln' && row.date === date(e.start));
       const owners = allocations(v, debit.id);
       if (!bill || bill.paid || bill.checked || bill.remaining !== t.bill
         || owners.length !== 1 || owners[0][0] !== 'other-spending' || owners[0][1] !== amount) {
-        finding('unlinked-weekly-bill', 'unproved bill remains due and debit stays in Other',
+        finding(n === 'bill-weekly' ? 'unlinked-weekly-bill' : 'unlinked-renamed-bill',
+          'unproved bill remains due and debit stays in Other',
           { paid: false, checked: false, remaining: t.bill, owners: [['other-spending', amount]] },
           { paid: bill?.paid ?? null, checked: bill?.checked ?? null, remaining: bill?.remaining ?? null,
             owners }, n, 'purchase-once');
@@ -203,22 +204,12 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
             actual: bill?.amount ?? null, owners }, n, 'purchase-once');
       }
     }
-    const sub = n === 'subscription-paypal';
-    if (
-      (n === 'bill-renamed' || sub) &&
-      debit &&
-      inOther(debit.id)?.cents === amount
-    ) {
-      const bill = v.bills.find((b) => b.id === (sub ? 'bell' : 'kiln') && b.date === date(e.start));
-      if (
-        bill &&
-        (sub
-          ? bill.paid && bill.basis === 'schedule-trust-on-due' && debit.payee.startsWith('PAYPAL')
-          : bill.remaining === t.bill && !bill.paid)
-      ) {
+    if (n === 'subscription-paypal' && debit && inOther(debit.id)?.cents === amount) {
+      const bill = v.bills.find((b) => b.id === 'bell' && b.date === date(e.start));
+      if (bill?.paid && bill.basis === 'schedule-trust-on-due' && debit.payee.startsWith('PAYPAL')) {
         finding(
           'bill',
-          sub ? 'schedule-settled subscription and Other' : 'bill still due and Other',
+          'schedule-settled subscription and Other',
           { other: 0 },
           { other: amount, remaining: bill.remaining, scheduledPaid: bill.paid },
           n,
