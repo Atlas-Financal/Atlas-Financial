@@ -227,18 +227,20 @@ async function until(predicate, label) {
       } finally { fs.rmSync(path.dirname(flag), { recursive: true, force: true }); }
     });
 
-    await check('card display log transports only kinds, never row identity or quantities', () => {
+    await check('card display log transports closed card codes and kinds, never raw identity or quantities', () => {
       const Diagnostics = require('../scripts/coverage-diagnostics');
       const detail = Diagnostics.displayHoldDetail({
         issues: [{ code: 'coverage-replacement-ambiguous', ref: 'SYNTHETIC_REF' }, { code: 'SYNTHETIC_RAW' }],
-        refreshHoldCards: [{ cardId: 'SYNTHETIC_CARD', asOf: 'SYNTHETIC_DATE', amount: 407837 }],
+        refreshHoldCards: [{ cardId: 'SYNTHETIC_CARD' }, { cardId: 'triangle', asOf: 'SYNTHETIC_DATE', amount: 407837 }],
         unconfirmedCards: [{ codes: ['SYNTHETIC_CODE'], id: 'SYNTHETIC_ID' }],
       });
       const hold = Diagnostics.displayHold(['card-purchase-coverage-unconfirmed', 'SYNTHETIC_SECRET'],
-        { ...detail, id: 'SYNTHETIC_WORKER', cardKinds: [...detail.cardKinds, 'SYNTHETIC_RAW'] }, true);
+        { ...detail, id: 'SYNTHETIC_WORKER', cardKinds: [...detail.cardKinds, 'SYNTHETIC_RAW'],
+          cardHolds: [...detail.cardHolds, { cardCode: 'SYNTHETIC_CARD', kind: 'coverage-replacement-ambiguous' }] }, true);
       assert.deepEqual(hold, { type: 'live-refresh-display-hold', kind: 'scoped-card',
         holds: ['card-purchase-coverage-unconfirmed'], cardKinds: ['coverage-replacement-ambiguous'],
-        knownCardKinds: ['coverage-replacement-ambiguous'] });
+        knownCardKinds: ['coverage-replacement-ambiguous'],
+        cardHolds: [{ cardCode: 'card-05', kind: 'coverage-replacement-ambiguous' }] });
     });
   } finally {
     await mock.close();
