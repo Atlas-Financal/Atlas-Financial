@@ -185,12 +185,25 @@ try {
     'savedHistoryUnavailable'];
   const historyUnavailable = view => !!view && (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
     && !!view.savedHistoryUnavailable && view.savedHistoryUnavailable.status === 'unavailable';
+  // The one figure a failed archive read does not take: a past period's surplus that Forecast published from a posted,
+  // qualified payday transfer (basis posted-payday-transfer, dated by that transfer). It never came from the archive or
+  // from today's plan, so the failed read cannot make it a rebuild. A reconstruction or a recorded snapshot is not it and
+  // stays unavailable. Forecast's own object is passed on unchanged; nothing is computed here.
+  const provedSurplus = view => {
+    const surplus = view && view.stackSummary && view.stackSummary.surplus;
+    return surplus && surplus.basis === 'posted-payday-transfer' && surplus.projected === false && surplus.trust === 'calculated'
+      && surplusOf(view) !== null && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+      ? surplus : null;
+  };
   function withholdUnavailableHistory(recommendation) {
     const list = recommendation && Array.isArray(recommendation.payPeriodViews) ? recommendation.payPeriodViews : null;
     if (!list || !list.some(historyUnavailable)) return recommendation;
-    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => (historyUnavailable(view)
-      ? Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]))
-      : view)) });
+    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => {
+      if (!historyUnavailable(view)) return view;
+      const identity = Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]));
+      const kept = provedSurplus(view);
+      return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
+    }) });
   }
   const surplusOf = view => {
     const s = view && view.stackSummary && view.stackSummary.surplus;
@@ -203,10 +216,11 @@ try {
   // Formatted by app.js formatCompleteRefreshTime. Dates only: no banner (owner, 2026-11-20).
   const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
     && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
-  // A refused check does not move the bank evidence date. Its server attempt
-  // time can locate the adjacent scheduled period in the calendar, but cannot
-  // promote the old Forecast's projection to that period's current figures.
-  function heldPaydayView(data, list) {
+  // A refused check does not move the bank evidence date, and it does not stop the calendar: the pay period rolls on
+  // the household's own payday schedule, however many paydays the old evidence is behind (owner, OD-092). The server's
+  // attempt time only locates the calendar's current period (Forecast.spendingCycle); it cannot promote the old
+  // Forecast's projection to that period's observed figures. Returns the attempt's day and that period, or null.
+  function heldPayday(data, list) {
     const retained = data?.liveOverlay?.retainedRefresh;
     const stamp = retained?.attempt?.attemptedAt;
     const attemptedAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(stamp || '') ? instant(stamp) : null;
@@ -216,12 +230,45 @@ try {
     const day = Forecast.financialDate(attemptedAt);
     const prior = Forecast.spendingCycle(data.plan, retained.asOf);
     const current = Forecast.spendingCycle(data.plan, day);
-    const i = list.findIndex(v => v.role === 'active');
-    const active = list[i], next = i >= 0 ? list[i + 1] : null;
-    if (!active || !next || !prior || !current || prior.start !== active.start || prior.end !== active.end
-      || current.start !== prior.nextPayday || next.role !== 'future' || next.start !== current.start
-      || next.end !== current.end) return null;
-    return next;
+    const active = list.find(v => v.role === 'active');
+    if (!active || !prior || !current || prior.start !== active.start || prior.end !== active.end
+      || current.start < prior.nextPayday) return null;
+    return { day, cycle: current, priorStart: prior.start };
+  }
+  // The recommendation with the calendar's current period in place of the one the old evidence called active. That period
+  // is Forecast's own plan-only reading for the attempt's day (no overlay: no balance, actual or card evidence), so it
+  // carries the scheduled lines and the stacks the plan alone supports, and every evidence-dependent amount stays
+  // unavailable. The old period keeps its dated figures as history; a period skipped between the two was never observed,
+  // so it keeps its identity only. Null when Forecast does not publish that period (the old page then stays).
+  // The plan's balances are the old evidence's (an opening, a current balance and what follows from them), so the new
+  // period carries none of them: they read as unavailable, never as this period's observation.
+  const OLD_BALANCE_KEYS = ['opening', 'openingAsOf', 'openingSource', 'paydayBoundaryOpening', 'liveCurrentBalance', 'currentBalance',
+    'available', 'afterRemainingBills', 'afterBills', 'afterHouseholdBudget', 'balanceAfterDeductions', 'predictedEndingBalance',
+    'predictedEndingBalanceIdentity', 'predictedEndingBalanceTerms', 'afterDebtRepayment', 'afterBigPurchases', 'projectedEnding',
+    'leftover', 'cashNote'];
+  function withoutOldBalances(view) {
+    const out = { ...view, openingKnown: false };
+    for (const key of OLD_BALANCE_KEYS) delete out[key];
+    return out;
+  }
+  function calendarPeriodRecommendation(data, recommendation, held, periods) {
+    const bare = { ...data, meta: { ...data.meta, asOf: held.day } };
+    delete bare.liveOverlay;
+    const fresh = Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null }));
+    const view = fresh?.payPeriodViews?.find(v => v && v.start === held.cycle.start && v.end === held.cycle.end);
+    if (!view) return null;
+    const identity = v => Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(v, key))
+      .map(key => [key, v[key]]));
+    const rows = [];
+    for (const v of recommendation.payPeriodViews) {
+      if (v.start === held.cycle.start) continue;
+      if (v.start === held.priorStart) rows.push({ ...v, role: 'past', timelineRole: 'past' });
+      else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
+      else rows.push(v);
+    }
+    rows.push(withoutOldBalances(view));
+    rows.sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0));
+    return { ...recommendation, payPeriodViews: rows };
   }
 
   function updatedInstant(d) {
@@ -739,16 +786,12 @@ try {
     state.savedBudgetClose = settlement.kind === 'unavailable' ? null
       : Forecast.savedBudgetCloseDisplay(d, state.recommendation);
     const list = views();
-    const held = heldPaydayView(d, list);
-    state.heldPaydayKey = held ? keyOf(held) : null;
-    if (held) {
-      // Every block reads this same identity-only view, not the old
-      // projection's figures or any balance from the previous period.
-      const { id, label, rangeLabel, start, end, role, timelineRole } = held;
-      state.recommendation = { ...state.recommendation,
-        payPeriodViews: state.recommendation.payPeriodViews.map(v => v === held ? { id, label, rangeLabel, start, end, role, timelineRole } : v) };
-    }
-    if ((held && wasFollowingNow) || !list.some(v => keyOf(v) === state.selectedPeriodKey)) {
+    const calendar = heldPayday(d, list);
+    const rolled = calendar ? calendarPeriodRecommendation(d, state.recommendation, calendar, periods) : null;
+    const held = rolled ? calendar : null;
+    state.heldPaydayKey = held ? held.cycle.start : null;
+    if (rolled) state.recommendation = rolled;
+    if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     state.ready = true;
