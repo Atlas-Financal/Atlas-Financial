@@ -60,31 +60,6 @@
       }
     },
     {
-      "id": "bill-paid-from-weekly",
-      "invariant": "purchase-once",
-      "cause": "bill",
-      "figure": "bill still due and Other",
-      "habit": "bill-weekly",
-      "effect": "purchase-once",
-      "rootCause": "Consensus 4. A bill paid from the Weekly account instead of Bills stays due and the same debit also counts in Other spending.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "bill-weekly",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "backlog",
-        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2099"
-      },
-      "approval": {
-        "owner": "LEAD 15 (lead)",
-        "approvedOn": "2026-12-02",
-        "expiresOn": "2026-12-16",
-        "reason": "Consensus 4. A bill paid from the Weekly account instead of Bills stays due and the same debit also counts in Other spending."
-      }
-    },
-    {
       "id": "subscription-paypal",
       "invariant": "purchase-once",
       "cause": "bill",
