@@ -24,7 +24,8 @@ const nonSpending = new Set(['Payment, Transfer', 'Transfer', 'Credit Card Payme
 // Known cash admission errors are distinct from an arbitrary refresh exception.
 const requiredRefusals = {
   'missing-balance': 'missing-live-cash-evidence',
-  'account-behind': 'stale-live-cash-evidence',
+  // 'account-behind' is no longer here (#1714, #2196): exactly one required account a day behind
+  // is admitted with its balance withheld; the isolation block below proves both sides.
   'unmapped-account': null,
   'malformed-amount': null,
   'foreign-currency': null,
@@ -514,6 +515,14 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
       if (dependent.has('spending') && ['bad', 'surplus', 'billsEnd', 'householdHold'].includes(field))
         continue;
       if (dependent.has('cash') && ['billsEnd'].includes(field)) continue;
+      // #2196: with one account a day behind its balance is withheld, so every figure built on the
+      // combined opening cash must be withheld too (never walked from a mixed-day sum); every
+      // other figure (income, Household hold, card and goal figures) must equal the clean read.
+      if (fault === 'account-behind' && ['bad', 'surplus'].includes(field)) {
+        if (v.amounts[field] !== null)
+          finding('isolation/account-behind', field + ' withheld with the opening cash', null, v.amounts[field], fault, 'fault-isolation');
+        continue;
+      }
       if (dependent.has('cardSpent') && ['bad', 'surplus', 'billsEnd', 'householdHold'].includes(field))
         continue;
       if (v.amounts[field] !== clean.amounts[field])
