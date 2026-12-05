@@ -5734,6 +5734,7 @@ function transactionLooksSanitized(tx) {
       && (typeof tx.tfrCounterpartyAccountId !== 'string'
         || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
   if (Object.hasOwn(tx, 'bankTfrReceipt') && tx.bankTfrReceipt !== true) return false;
+  if (Object.hasOwn(tx, 'categoryRef') && !(typeof tx.categoryRef === 'string' && CATEGORY_REF_RE.test(tx.categoryRef))) return false;
   for (const key of RAW_TX_METADATA_KEYS) {
     if (Object.prototype.hasOwnProperty.call(tx, key)) return false;
   }
@@ -5775,7 +5776,8 @@ function currentPeriodActualsLooksSanitized(packet) {
     return false;
   }
   return recurringEvidenceLooksSanitized(packet.lunchMoneyRecurring)
-    && budgetEvidenceLooksSanitized(packet.lunchMoneyBudgets);
+    && budgetEvidenceLooksSanitized(packet.lunchMoneyBudgets)
+    && categoryDiscoveryLooksSanitized(packet.categoryDiscovery);
 }
 
 function householdCashIdsFromPlan(plan) {
@@ -6460,19 +6462,9 @@ function categoryLabelForPacket(tx, plan, rowIdByGroup, noGroupLabel) {
     .find(cat => cat && cat.id === rowId);
   return row && typeof row.label === 'string' && row.label ? row.label : tx.categoryLabel || null;
 }
-function sanitizedBudgetEvidence(raw, rawCategories, plan) {
-  if (raw == null) return null;
-  const unavailable = reason => ({ source: 'provider-observe:lunchmoney', status: 'unavailable', reason });
-  if (raw.status !== 'read') return unavailable('budget-read-failed');
-  const settings = raw.settings || {};
-  const granularity = settings.budget_period_granularity;
-  const quantity = settings.budget_period_quantity;
-  const anchorDate = parseIsoDate(settings.budget_period_anchor_date);
-  if (!BUDGET_GRANULARITIES.has(granularity) || !Number.isSafeInteger(quantity) || quantity < 1 || !anchorDate) {
-    return unavailable('budget-settings-invalid');
-  }
-  const rows = raw.summary && raw.summary.categories;
-  if (!Array.isArray(rows)) return unavailable('budget-summary-invalid');
+// Lunch Money's budget summary and category catalog, indexed once for the readers below: each category's budgeted
+// amount per period, each group's live children, what every id is (group, category or archived) and the periods seen.
+function budgetIndexOf(rows, rawCategories) {
   // category id -> (period key -> budgeted number | null); every period seen.
   const byCategory = new Map();
   const periods = new Map();
@@ -6518,6 +6510,22 @@ function sanitizedBudgetEvidence(raw, rawCategories, plan) {
     note(cat, archived(cat) ? 'archived' : cat.is_group === true ? 'group' : 'category');
   }
   const ordered = [...periods.values()].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  return { byCategory, children, kinds, ordered };
+}
+function sanitizedBudgetEvidence(raw, rawCategories, plan) {
+  if (raw == null) return null;
+  const unavailable = reason => ({ source: 'provider-observe:lunchmoney', status: 'unavailable', reason });
+  if (raw.status !== 'read') return unavailable('budget-read-failed');
+  const settings = raw.settings || {};
+  const granularity = settings.budget_period_granularity;
+  const quantity = settings.budget_period_quantity;
+  const anchorDate = parseIsoDate(settings.budget_period_anchor_date);
+  if (!BUDGET_GRANULARITIES.has(granularity) || !Number.isSafeInteger(quantity) || quantity < 1 || !anchorDate) {
+    return unavailable('budget-settings-invalid');
+  }
+  const rows = raw.summary && raw.summary.categories;
+  if (!Array.isArray(rows)) return unavailable('budget-summary-invalid');
+  const { byCategory, children, kinds, ordered } = budgetIndexOf(rows, rawCategories);
   const byRow = {};
   const categoriesRead = Array.isArray(rawCategories);
   for (const [rowId, named] of [...budgetRowGroupIds(plan)].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
@@ -6573,6 +6581,228 @@ function budgetEvidenceLooksSanitized(block) {
     }
   }
   return true;
+}
+
+// New Lunch Money categories appear in Budget without a PR (owner decision OD-091, #2141 design note).
+// Names are display labels only: a category or group is found by its stable Lunch Money id and its type, and
+// published under an Atlas reference ('cat-' plus a digest) so no raw id leaves this module. Three facts, each with
+// one owner:
+//   - a category the plan already covers (its group has a plan row, or its name is a configured Atlas row) keeps its
+//     incumbent row and is never listed again;
+//   - every other eligible category or group is listed by name as a detail under Other spending, active or not, with no
+//     target of its own;
+//   - the owner-approved private map (accountMap.categoryRows: { version, rows: [{ rowId, label?, class?,
+//     categoryIds }] }) gives chosen ids a dedicated row. Its raw ids stay in that map. A row's class stays
+//     unclassified until the owner names one.
+// A dedicated row's target is the group's own budget when Lunch Money holds one, else the sum of the eligible
+// children's budgets, never both; a plain category uses its own. Nothing here moves a purchase: the packet only
+// labels each row with the reference of its category, and Forecast files it under its row, once.
+const CATEGORY_REF_RE = /^cat-[0-9a-f]{12}$/;
+const MANAGED_ROW_RESERVED = new Set(['other-spending', 'other-spend', 'shopping', 'uncategorised']);
+const MANAGED_ROW_CLASSES = new Set(['essential', 'discretionary']);
+const CATEGORY_LABEL_MAX = 80;
+const categoryRefOf = (type, id) =>
+  'cat-' + crypto.hash('sha256', 'atlas-category-ref/v1|' + type + '|' + String(id)).slice(0, 12);
+const categoryLabelOk = value => typeof value === 'string' && value.trim() === value && value.length > 0
+  && Array.from(value).length <= CATEGORY_LABEL_MAX && !/[\u0000-\u001f\u007f]/.test(value)
+  && !BANK_DESCRIPTION_INVISIBLE_TEST_RE.test(value);
+
+function assertCategoryRows(mapDoc, plan) {
+  const block = mapDoc && mapDoc.categoryRows;
+  if (block == null) return [];
+  const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+  const keys = (row, allowed) => isObject(row) && Object.keys(row).every(key => allowed.includes(key));
+  if (!keys(block, ['version', 'rows']) || !Number.isSafeInteger(block.version) || block.version < 1
+      || !Array.isArray(block.rows)) fail('category-rows-invalid');
+  const planIds = new Set(((plan && plan.budget && plan.budget.categories) || []).map(cat => cat && cat.id));
+  const rowIds = new Set();
+  const ids = new Set();
+  for (const row of block.rows) {
+    if (!keys(row, ['rowId', 'label', 'class', 'categoryIds']) || typeof row.rowId !== 'string'
+        || !BUDGET_ROW_ID.test(row.rowId) || MANAGED_ROW_RESERVED.has(row.rowId) || planIds.has(row.rowId)
+        || rowIds.has(row.rowId) || !Array.isArray(row.categoryIds) || !row.categoryIds.length
+        || (row.class !== undefined && !MANAGED_ROW_CLASSES.has(row.class))
+        || (row.label !== undefined ? !categoryLabelOk(row.label) : row.categoryIds.length > 1)) fail('category-rows-invalid');
+    rowIds.add(row.rowId);
+    for (const id of row.categoryIds) {
+      if (!Number.isSafeInteger(id) || id <= 0 || ids.has(id)) fail('category-rows-invalid');
+      ids.add(id);
+    }
+  }
+  return block.rows;
+}
+
+// The names the plan's own rows answer to, in two kinds. A row's label, owner line and aliases: when the row is found
+// by its name alone ("nameOnly"), a category answering to one of them is that incumbent row's, never a new category;
+// when the row is owned by a Lunch Money group id ("groupOwned"), the group is the owner and a name that merely matches
+// is a label, not ownership.
+function planConfiguredCategoryNames(plan, groupOwnedRowIds) {
+  const nameOnly = new Set(), groupOwned = new Set();
+  const norm = v => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
+  const budget = (plan && plan.budget) || {};
+  for (const row of (Array.isArray(budget.categories) ? budget.categories : [])) {
+    if (!row) continue;
+    const into = groupOwnedRowIds.has(row.id) ? groupOwned : nameOnly;
+    for (const v of [row.id, row.label, row.ownerLine, ...(Array.isArray(row.from) ? row.from : [])]) { const n = norm(v); if (n) into.add(n); }
+  }
+  return { nameOnly, groupOwned };
+}
+
+// Would a purchase in a category with this name reach Other spending? Asked of Forecast's own classifier, as the
+// dropped-row test does, so no name list is kept here. A name an incumbent rule already owns (a budget row, income,
+// a transfer, a bill, a card payment) is not discovered.
+function reachesOtherSpending(label, plan, asOf) {
+  // Asked on a household cash account only. A category is a name and an id, not an account: whether a purchase in it
+  // is an exclusion (a card's interest, a card payment) is decided later, per purchase, by the account and evidence it
+  // carries, and such a purchase never reaches Other or a dedicated row. Asking about a hypothetical card here would
+  // hide an eligible cash category whose name merely resembles one.
+  return reachesOtherSpendingOn(label, plan, asOf, { role: 'household-cash', id: 'chequing-b' });
+}
+function reachesOtherSpendingOn(label, plan, asOf, where) {
+  const asCharge = { payee: '', original_name: '', originalName: '', displayedPayee: '', originalMerchant: '',
+    notes: '', note: '', tags: [], tag: [], kindHint: null, kind: null, mcc: null, categoryLabel: label,
+    atlasAccountId: where.id, account: where.id, accountId: where.id, date: asOf, amount: 1 };
+  const flags = Forecast.classifyCurrentPeriodTransaction.derivedFlags({ ...asCharge, categoryId: null, recurringId: null }, plan);
+  if (flags.cardPaymentIdentity === true || flags.tdCardPaymentIdentity === true
+    || flags.internalTransferIdentity === true || flags.tfrReference
+    || flags.cardFinanceChargeIdentity === true || flags.helocFinanceChargeIdentity === true
+    || flags.cashWithdrawalIdentity === true || flags.externalCashDeposit === true) return false;
+  const cls = Forecast.classifyCurrentPeriodTransaction({ ...asCharge, ...flags, currency: 'cad', pending: false,
+    isIncome: false, excludeFromTotals: false, excludeFromBudget: false, accountRole: where.role }, plan, {});
+  if (!cls) return false;
+  if (cls.kind === 'unclassified' || cls.needsConfirmation === true) return cls.kind !== 'held-outflow';
+  // A household spend no Budget row prints (a named category with no calendar row, or one the plan does not name) is
+  // filed in Other spending; a spend an incumbent row prints is that row's.
+  return cls.kind === 'spend' && cls.householdSpending === true
+    && !Forecast.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls);
+}
+
+// { block, refs, neutral }: the packet's categoryDiscovery block (null when the read carries no catalog), for each
+// discovered category id the reference its purchases carry, and the ids whose purchases must not be read by their name
+// (see below).
+function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asOf) {
+  const mapped = assertCategoryRows(mapDoc, plan);
+  const refs = new Map();
+  const neutral = new Set();
+  if (!Array.isArray(rawCategories) || !asOf) return { block: null, refs, neutral };
+  const catalog = categoryIndexFromPayload({ categories: rawCategories });
+  const rowIdByGroup = groupRowIdsForPlan(plan);
+  // A row is owned by its group only while that group is in the catalog read. A row naming a group the ledger does not
+  // have cannot be resolved by id, so it keeps being found by its name, as before.
+  const groupOwnedRows = new Set([...rowIdByGroup].filter(([groupId]) => catalog.has(groupId) && catalog.get(groupId).isGroup).map(([, rowId]) => rowId));
+  const configuredNames = planConfiguredCategoryNames(plan, groupOwnedRows);
+  const neutralLabel = noGroupLabelForPlan(plan);
+  const rowOfId = new Map();
+  for (const row of mapped) for (const id of row.categoryIds) rowOfId.set(String(id), row.rowId);
+  const eligible = cat => !cat.isIncome && !cat.excludeFromTotals && !cat.excludeFromBudget;
+  const planClaimed = cat => cat.isGroup ? rowIdByGroup.has(cat.id) : cat.groupId != null && rowIdByGroup.has(cat.groupId);
+  const entries = [];
+  const groupEntries = new Map();
+  const kids = [];
+  for (const cat of catalog.values()) {
+    if (!eligible(cat) || planClaimed(cat) || !categoryLabelOk(cat.name)) continue;
+    if (cat.isGroup) { groupEntries.set(cat.id, cat); continue; }
+    // A card's minimum-payment category is native evidence, never a new category. Every name-keyed identity Forecast
+    // owns (income, transfers, bills, interest, the owners' own names, what the plan excludes) is settled by Forecast's
+    // own classifier below, not by a list kept here: a category named like one is listed only when its purchases would
+    // reach Other spending, so a real exclusion stays out and a label that merely collides, and classifies as an
+    // ordinary unclassified purchase, is discovered and can be mapped by its id. A row found by its name alone is its
+    // category's incumbent, unless the owner mapped that id: ownership by id decides, so the mapped id keeps its
+    // identity and row if it is renamed to an incumbent's name. A name that merely matches a group-owned row's label is
+    // not that row's; the category is read by its id.
+    const known = cat.name.trim().toLowerCase();
+    if (MinimumCategory.categoryDebt(cat)) continue;
+    // Documented limit (LEAD 15 ruling, option A): a plan row with no stored category id is found by its name alone, so
+    // the data cannot tell its category from a new id with the same name in an unclaimed group; both stay with the row
+    // and no figure moves. An owner-approved list of the ids such a row owns is not built.
+    // A category whose group the read did not carry says nothing about membership, so the incumbent label path stays in
+    // charge (#1878): every name an incumbent row answers to is that row's, unless the owner mapped the id.
+    const membershipKnown = Object.hasOwn(cat, 'groupId');
+    if (!rowOfId.has(cat.id) && (configuredNames.nameOnly.has(known) || (!membershipKnown && configuredNames.groupOwned.has(known)))) continue;
+    // Forecast files a purchase by the label it reads, so a purchase in a category whose name an incumbent row answers
+    // to is published under the plan's neutral label (the one a category known to be in no group already gets, OD-018)
+    // and reaches Other spending, or the dedicated row, as the id says; the entry keeps the category's own name.
+    const collides = configuredNames.nameOnly.has(known) || configuredNames.groupOwned.has(known);
+    if (!reachesOtherSpending(collides ? neutralLabel : cat.name, plan, asOf)) continue;
+    if (collides) neutral.add(cat.id);
+    kids.push(cat);
+  }
+  const usedGroups = new Set(kids.map(cat => cat.groupId).filter(id => id != null && groupEntries.has(id)));
+  const hasChildren = new Set([...catalog.values()].filter(c => !c.isGroup && c.groupId != null).map(c => c.groupId));
+  for (const [id, cat] of groupEntries) {
+    // A live group with nothing in it yet is listed before it has any activity; one whose children all belong to an
+    // incumbent is not (its children are listed or owned elsewhere), and an archived empty one is not.
+    const emptyLive = cat.archived !== true && !hasChildren.has(id);
+    if (!usedGroups.has(id) && !rowOfId.has(id) && !emptyLive) continue;
+    entries.push({ ref: categoryRefOf('group', id), label: cat.name, kind: 'group', parentRef: null,
+      archived: cat.archived === true, row: rowOfId.get(id) || null });
+  }
+  for (const cat of kids) {
+    const parent = cat.groupId != null && groupEntries.has(cat.groupId) ? cat.groupId : null;
+    const ref = categoryRefOf('category', cat.id);
+    refs.set(cat.id, ref);
+    entries.push({ ref, label: cat.name, kind: 'category', parentRef: parent == null ? null : categoryRefOf('group', parent),
+      archived: cat.archived === true,
+      row: rowOfId.get(cat.id) || (parent != null && rowOfId.get(parent)) || null });
+  }
+  // A group's own mapping moves its children with it; a child listed on its own row inside a mapped group keeps its row.
+  const rows = [];
+  const budgets = rawBudgets && rawBudgets.status === 'read' && rawBudgets.settings
+    && rawBudgets.settings.budget_period_granularity === 'month' && rawBudgets.settings.budget_period_quantity === 1
+    && Array.isArray(rawBudgets.summary && rawBudgets.summary.categories)
+    ? budgetIndexOf(rawBudgets.summary.categories, rawCategories) : null;
+  for (const row of mapped) {
+    const members = row.categoryIds.map(String).filter(id => catalog.has(id) && !planClaimed(catalog.get(id))
+      && entries.some(entry => entry.ref === categoryRefOf(catalog.get(id).isGroup ? 'group' : 'category', id)));
+    if (!members.length) continue;
+    const named = row.label !== undefined ? row.label : catalog.get(members[0]).name;
+    const live = members.filter(id => !catalog.get(id).archived);
+    const groupIds = new Set(live.filter(id => catalog.get(id).isGroup));
+    // A category inside a mapped group is already in that group's figure.
+    const counted = live.filter(id => catalog.get(id).isGroup || !groupIds.has(catalog.get(id).groupId));
+    // A group's children count toward its target only while the row owns them: a child on its own row, or one that is
+    // not listed at all (a name-keyed identity, a card minimum, archived), is no part of this row's figure.
+    const ownedRefs = new Set(entries.filter(entry => entry.kind === 'category' && entry.row === row.rowId && !entry.archived)
+      .map(entry => entry.ref));
+    const periods = budgets && counted.length ? budgets.ordered.map(({ start, end }) => {
+      const key = start + '|' + end;
+      const values = counted.map(id => {
+        const own = (budgets.byCategory.get(id) || new Map()).get(key);
+        if (typeof own === 'number') return own;
+        if (!catalog.get(id).isGroup) return null;
+        const childValues = [...(budgets.children.get(id) || [])].filter(child => ownedRefs.has(categoryRefOf('category', child))).map(child => (budgets.byCategory.get(child) || new Map()).get(key))
+          .filter(v => typeof v === 'number');
+        return childValues.length ? childValues.reduce((a, b) => a + b, 0) : null;
+      }).filter(v => typeof v === 'number');
+      return { start, end, budgeted: values.length ? round2(values.reduce((a, b) => a + b, 0)) : null };
+    }) : null;
+    rows.push({ id: row.rowId, label: named, class: row.class || 'unclassified', archived: live.length === 0,
+      target: periods && periods.some(p => p.budgeted !== null) ? { periods } : null });
+  }
+  return { block: { source: 'provider-observe:lunchmoney', status: 'read', entries, rows }, refs, neutral };
+}
+
+function categoryDiscoveryLooksSanitized(block) {
+  if (block == null) return true;
+  const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+  const keysAre = (obj, keys) => isObject(obj) && Object.keys(obj).sort().join(',') === keys;
+  if (!keysAre(block, 'entries,rows,source,status') || block.source !== 'provider-observe:lunchmoney'
+      || block.status !== 'read' || !Array.isArray(block.entries) || !Array.isArray(block.rows)) return false;
+  const rowIds = new Set(block.rows.map(row => row && row.id));
+  const refs = new Set();
+  for (const entry of block.entries) {
+    if (!keysAre(entry, 'archived,kind,label,parentRef,ref,row') || !CATEGORY_REF_RE.test(entry.ref) || refs.has(entry.ref)
+        || !categoryLabelOk(entry.label) || !['category', 'group'].includes(entry.kind) || typeof entry.archived !== 'boolean'
+        || !(entry.parentRef === null || CATEGORY_REF_RE.test(entry.parentRef))
+        || !(entry.row === null || (typeof entry.row === 'string' && rowIds.has(entry.row)))) return false;
+    refs.add(entry.ref);
+  }
+  return block.rows.every(row => keysAre(row, 'archived,class,id,label,target') && BUDGET_ROW_ID.test(row.id)
+    && categoryLabelOk(row.label) && ['unclassified', ...MANAGED_ROW_CLASSES].includes(row.class)
+    && typeof row.archived === 'boolean'
+    && (row.target === null || (keysAre(row.target, 'periods') && Array.isArray(row.target.periods)
+      && row.target.periods.every(p => keysAre(p, 'budgeted,end,start') && parseIsoDate(p.start) && parseIsoDate(p.end)
+        && p.end >= p.start && (p.budgeted === null || (typeof p.budgeted === 'number' && Number.isFinite(p.budgeted)))))));
 }
 
 function recurringEvidenceLooksSanitized(block) {
@@ -6874,6 +7104,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const noGroupLabel = noGroupLabelForPlan(opts.plan);
   const mapDoc = opts.accountMap;
   assertSavingsLinks(mapDoc);
+  const discovery = sanitizedCategoryDiscovery(opts.lunchMoneyCategories, opts.lunchMoneyBudgets, opts.plan, mapDoc, asOf);
   // The card-minimum owner's export (cardMinimumOwnership below). The pass marks
   // rows with the evidence it is given; the observer assembly re-marks them once
   // the minimum evidence is qualified (restampCardMinimumOwnership).
@@ -7187,7 +7418,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       savingsPostingEvidence,
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
-      categoryLabel: categoryLabelForPacket(tx, opts.plan, groupRowIds, noGroupLabel),
+      categoryLabel: tx.categoryId != null && discovery.neutral.has(tx.categoryId) ? noGroupLabel
+        : categoryLabelForPacket(tx, opts.plan, groupRowIds, noGroupLabel),
+      ...(tx.categoryId != null && discovery.refs.has(tx.categoryId) ? { categoryRef: discovery.refs.get(tx.categoryId) } : {}),
       displayedPayee: sanitizedMerchantIdentity(tx.payee),
       ...(displayedNote ? { displayedNote } : {}),
       originalMerchant: sanitizedMerchantIdentity(tx.originalName || tx.payee),
@@ -7759,6 +7992,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     ...(savingsLinks ? { savingsLinks } : {}),
     ...(lunchMoneyRecurring ? { lunchMoneyRecurring } : {}),
     ...(lunchMoneyBudgets ? { lunchMoneyBudgets } : {}),
+    ...(discovery.block ? { categoryDiscovery: discovery.block } : {}),
     // C1: present only when the sole coverage gap is dropped rows whose one
     // budget category is certain. Dates and category ids only: no amount,
     // payee, merchant or provider id.
@@ -7789,6 +8023,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     packet.transactionCoverageCauses = ['sanitization-failed'];
     delete packet.lunchMoneyRecurring;
     delete packet.lunchMoneyBudgets;
+    delete packet.categoryDiscovery;
     delete packet.coverageExceptCategories;
     delete packet.droppedCategoryRows;
     packet.paydayGapComplete = false;

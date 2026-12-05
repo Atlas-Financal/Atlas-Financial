@@ -20,9 +20,14 @@ const { CASE_NAMES, runCase } = require('../scripts/live-refresh-benchmark');
 // A whole-document JSON diff against current main (18a4c297) shows only those added creditBreakdown.rows entries on the
 // payPeriodViews, pastPeriodViews and defaultView.calendarPeriods; no amount, total or trust moved, and all three data digests
 // are unchanged. Removing the added dash rows reproduces main's Forecast digests.
+// Re-pinned for new Lunch Money categories (OD-091): all six digests differ from main e38c9068. A whole-document diff shows only
+// additions that name categories and carry no figure: the data publication's currentPeriodActuals gains categoryDiscovery and a
+// categoryRef on rows in a discovered category, the Forecast options echo that packet, and the budget case's Other spending rows
+// gain a details list. Removing exactly those from each output reproduces main's six digests byte for byte; no amount, total or
+// trust moved.
 const snapshots = {
   budget: {
-    data: '05b6f393c7b83e81d8bba130f9d6d7834b7c850e9b0dc942093834e60a8cf8bd',
+    data: '9bd1b277391ab3d28adb670b82047073273f14a27ee502a2640f45b4309f3646',
     // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
     // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
     // Re-pinned again for review 7106640633 (option (c)): a whole-document diff against 4bbaf67e shows only three periods'
@@ -56,10 +61,10 @@ const snapshots = {
     // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
     // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
     // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    forecast: 'c9111b0d6391f45c18731c6451c9b7e41f1c7907d40aca3d3ab8e265e9fd215c',
+    forecast: 'b12ea6d0728ee2e09d95192c49564a5f778fca48ffa6205e867c73153e86b45c',
   },
   cards: {
-    data: 'a94fdc3c78fb627a805f6dd90c23cbb578d5dddc26d0badc09057ec449185e4a',
+    data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
     // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
     // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
     // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
@@ -87,10 +92,10 @@ const snapshots = {
     // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
     // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
     // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    forecast: '141e949a102122519758aa87eb41de59f7d79744ff81814880879b8f135b7efa',
+    forecast: 'ab719ea74101543bbb68ecf52fd70d409e9f10caa6e5715153f3cc8f9b581840',
   },
   history: {
-    data: 'c04e408eb8bcd7566e10fc0dbe71f3f09330a7d587070cd008a9829db93b3ba7',
+    data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
     // Re-pinned for desk ruling (E) (#1573): each view adds stackSummary.credit / creditBreakdown and the options carry the
     // card publication's evidence; a whole-document diff against main shows only those additions (no figure moved).
     // Re-pinned for OD-033 (the Credit rows): a whole-document diff against e4c7b1a3 shows each Credit line gaining
@@ -118,7 +123,7 @@ const snapshots = {
     // Re-pinned for a completed period with no saved close (#1704; Dale 2026-12-01), over main 87e2f894: a whole-document diff
     // shows only stackSummary.surplus differing, on the completed (lookback) periods' views, now the period's recorded snapshot or
     // unavailable. Restoring main's surplus objects on those views reproduces main's digest exactly; data is unchanged.
-    forecast: 'dd43d52c1ab62b22e4f2e31361cd8bdaf6600fc963243ea2d5f62ca3eb7fe117',
+    forecast: '013e171dfd5cbf405e439f2410cce5e9f6a98ccb716f5e6492962598deb1f6f8',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

@@ -11,11 +11,15 @@ const path = require('node:path');
 let chromium;
 try { require.resolve('playwright'); ({ chromium } = require('playwright')); }
 catch (_) { console.log('browser observation memory: skipped (Playwright not installed)'); process.exit(0); }
-const { provider, atlas, CLOCK } = require('./test-server-observation-memory');
+if (!process.env.CHROME_PATH && !fs.existsSync(chromium.executablePath())) {
+  console.log('browser observation memory: skipped (Chromium not installed)');
+  process.exit(0);
+}
+const { provider, atlas, CLOCK, settledBrowserPage, until } = require('./test-server-observation-memory');
 const output = process.env.ATLAS_OBSERVATION_PROOF_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-observation-browser-'));
 fs.mkdirSync(output, { recursive: true });
 (async () => {
-  const mock = await provider(), app = await atlas(mock);
+  const mock = await provider({ accountId: 424242 }), app = await atlas(mock);
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH,
     args: ['--disable-gpu'], });
   const results = [], errors = [];
@@ -48,52 +52,64 @@ fs.mkdirSync(output, { recursive: true });
         checkedAt: response.headers()['x-atlas-observation-checked-at'] };
     });
     const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !document.querySelector('[data-boot-notice]') && !!document.querySelector('[data-stack-refresh]'));
-    for (const phase of ['first', 'warm']) {
-      const before = mock.calls.length;
-      await page.goto(app.base + '/', { waitUntil: 'domcontentloaded' }); await ready();
-      const timing = await page.evaluate(() => window.__syntheticRenderCycles.at(-1));
-      assert.equal(mock.calls.length - before, phase === 'first' ? 11 : 0);
-      assert.ok(Number.isFinite(timing.responseMs) && Number.isFinite(timing.renderAfterResponseMs));
-      assert.equal(await page.evaluate(() => App.data.liveOverlay.fetchedAt), CLOCK);
-      assert.equal(sourceCheck.source, phase === 'warm' ? 'memory' : 'provider', 'the response still reports where the check came from');
-      assert.ok(!await page.locator('.site-head').evaluate(element => element.inert));
-      results.push({ phase, providerGETs: mock.calls.length - before,
-        responseMs: Math.round(timing.responseMs * 100) / 100,
-        renderAfterResponseMs: Math.round(timing.renderAfterResponseMs * 100) / 100 });
-    }
-    const forceCount = mock.calls.length;
-    await Promise.all([page.waitForEvent('domcontentloaded'), page.locator('[data-stack-refresh]').click()]);
+    mock.hold();
+    await page.goto(app.base + '/', { waitUntil: 'domcontentloaded' });
     await ready();
+    const coldTiming = await page.evaluate(() => window.__syntheticRenderCycles.at(-1));
+    assert.equal(await page.evaluate(() => App.data.liveOverlay.operatingPlan), 'unavailable');
+    await until(() => mock.calls.length === 1, 'provider held after first browser render');
+    assert.ok(Number.isFinite(coldTiming.responseMs) && Number.isFinite(coldTiming.renderAfterResponseMs));
+    results.push({ phase: 'cold while provider held', responseMs: coldTiming.responseMs,
+      renderAfterResponseMs: coldTiming.renderAfterResponseMs });
+    mock.release();
+    await (await settledBrowserPage(app)).arrayBuffer();
+
+    const beforeWarm = mock.calls.length;
+    await page.reload({ waitUntil: 'domcontentloaded' }); await ready();
+    const warmTiming = await page.evaluate(() => window.__syntheticRenderCycles.at(-1));
+    assert.equal(mock.calls.length, beforeWarm);
+    assert.equal(await page.evaluate(() => App.data.liveOverlay.fetchedAt), CLOCK);
+    assert.equal(sourceCheck.source, 'memory');
+    assert.ok(Number.isFinite(warmTiming.responseMs) && Number.isFinite(warmTiming.renderAfterResponseMs));
+    results.push({ phase: 'warm', responseMs: warmTiming.responseMs,
+      renderAfterResponseMs: warmTiming.renderAfterResponseMs });
+
+    const notice = page.locator('[data-boot-notice]');
+    const ask = async () => {
+      const response = page.waitForResponse(r => new URL(r.url()).searchParams.get('refresh') === 'force');
+      await page.locator('[data-stack-refresh]').click();
+      assert.equal((await response).status(), 202);
+      await notice.getByText('Refresh running in the background.', { exact: false }).waitFor();
+      assert.ok(!await page.locator('.site-head').evaluate(element => element.inert));
+    };
+    const showResult = async () => {
+      await (await settledBrowserPage(app)).arrayBuffer();
+      await Promise.all([page.waitForEvent('domcontentloaded'),
+        notice.getByRole('button', { name: 'Check for updated data', exact: true }).click()]);
+      await ready();
+    };
+    mock.hold();
+    const forceCount = mock.calls.length;
+    await ask();
+    await until(() => mock.calls.length === forceCount + 1, 'manual check starts while the old picture remains visible');
+    assert.equal(await page.evaluate(() => App.data.liveOverlay.fetchedAt), CLOCK,
+      '202 does not replace current data or reload while the provider is held');
+    assert.equal(await notice.getByRole('button', { name: 'Cancel', exact: true }).count(), 0);
+    mock.release();
+    await showResult();
     assert.equal(mock.calls.length - forceCount, 11);
     assert.equal(sourceCheck.source, 'memory');
-    mock.mode('failure'); await page.locator('[data-stack-refresh]').click();
-    const notice = page.locator('[data-boot-notice]');
-    await notice.getByText('Provider refresh failed.', { exact: false }).waitFor();
-    assert.ok(await page.locator('.site-head').evaluate(element => element.inert));
-    assert.ok(await page.locator('.site-head').evaluate(element => element.getAttribute('aria-hidden') === 'true'));
-    mock.mode('ok'); const retryCount = mock.calls.length;
-    await Promise.all([page.waitForEvent('domcontentloaded'), notice.getByRole('button', { name: 'Retry', exact: true }).click()]);
-    await ready(); assert.equal(mock.calls.length - retryCount, 11);
+
+    mock.mode('failure');
+    await ask();
+    await showResult();
+    assert.equal(sourceCheck.qualified, 'false', 'failed refresh does not promote the retained check');
     assert.ok(!await page.locator('.site-head').evaluate(element => element.inert));
-    mock.hold(); const cancelCount = mock.calls.length;
-    await page.locator('[data-stack-refresh]').click();
-    const providerStartDeadline = Date.now() + 5000;
-    while (mock.calls.length === cancelCount && Date.now() < providerStartDeadline) await page.waitForTimeout(25);
-    assert.ok(mock.calls.length > cancelCount, 'a real held provider GET starts before the cancellation proof');
-    // While loading, Cancel takes no pointer input (a tap on the scene never
-    // cancels the load) and appears only on keyboard focus. Reach it the way
-    // a household does: Tab to it, see it shown, press Enter.
-    const cancel = notice.getByRole('button', { name: 'Cancel', exact: true });
-    for (let tabs = 0; tabs < 20 && !await cancel.evaluate(button => button === document.activeElement); tabs++) {
-      await page.keyboard.press('Tab');
-    }
-    assert.ok(await cancel.evaluate(button => button === document.activeElement), 'keyboard focus reaches Cancel');
-    assert.equal(await cancel.evaluate(button => getComputedStyle(button).opacity), '1', 'focused Cancel is shown');
-    await page.keyboard.press('Enter');
-    await notice.getByText('Loading cancelled.', { exact: false }).waitFor();
-    mock.release();
-    await Promise.all([page.waitForEvent('domcontentloaded'), notice.getByRole('button', { name: 'Retry', exact: true }).click()]);
-    await ready();
+
+    mock.mode('ok');
+    await ask();
+    await showResult();
+    assert.deepEqual(sourceCheck, { source: 'memory', qualified: 'true', checkedAt: CLOCK });
     const pageChrome = [];
     for (const viewport of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'mobile', width: 390, height: 844 }]) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -115,8 +131,8 @@ fs.mkdirSync(output, { recursive: true });
     await page.waitForURL(app.base + '/login');
     assert.deepEqual(errors, []);
     const receipt = { proof: 'synthetic authenticated server and actual browser boot; external assets blocked',
-      checkDatesRetained: true, manualRefresh: true, failureWithholdsShell: true, forceRetry: true,
-      cancellation: true, sessionExpiry: true, mobileOverflow: false, measurements: results, pageChrome,
+      checkDatesRetained: true, manualRefresh: true, failureKeepsDatedPicture: true, forceRetry: true,
+      backgroundJobIndependent: true, sessionExpiry: true, mobileOverflow: false, measurements: results, pageChrome,
       limitation: 'local response and two-frame render measurements; no deployed or cold-start claim' };
     fs.writeFileSync(path.join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
     console.log('PASS browser observation memory ' + JSON.stringify(receipt));

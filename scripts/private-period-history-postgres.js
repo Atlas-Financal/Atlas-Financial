@@ -65,6 +65,8 @@ const PUBLICATION = Object.freeze({
   timelineRole: STR, timelineOffset: NUM, evidenceState: STR, budgetProgressAsOf: DAY,
 });
 const TERMS = Object.freeze({
+  // OD-099: the exact Stack surplus a closing record saved (amount, basis, date, trust tag); absent on every earlier record.
+  closeStackSurplus: { amount: NUM, basis: STR, asOf: DAY, trust: STR },
   predictedEndingBalanceTerms: { periodIncome: NUM, assignedBills: NUM, householdBudgetHold: NUM,
     savingsItemSpending: NUM, heldOutflowSpending: NUM, manualCardPaymentBeyondMinimum: NUM,
     balanceAfterDeductions: NUM, identity: STR, closes: BOOL },

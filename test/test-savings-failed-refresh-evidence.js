@@ -236,7 +236,7 @@ async function realControllerCases() {
       for (const [mode, query] of steps) {
         for (const k of ['ATLAS_LIVE_OVERLAY', 'ATLAS_LIVE_OVERLAY_FIXTURE', 'ATLAS_LIVE_OVERLAY_MAP']) delete env[k];
         Object.assign(env, mode);
-        const response = await fetch(origin + '/data.json' + (query || ''), { headers: { Cookie: cookie } });
+        const response = await require('./test-server-observation-memory').settledBrowserPage({ base: origin, cookie }, query === '?refresh=force');
         out.push({ status: response.status, body: await response.json() });
       }
       return out;
@@ -271,9 +271,11 @@ async function realControllerCases() {
       carriedCheck(failed, 'failure after an incomplete observation');
     }
     {
-      // Nothing retained: the incumbent 503 is unchanged.
+      // Nothing retained: a completed failed refresh leaves the page unavailable.
       const [only] = await session([[failing, '?refresh=force']]);
-      assert.equal(only.status, 503);
+      assert.equal(only.status, 200);
+      assert.equal(only.body.liveOverlay.operatingPlan, 'unavailable');
+      assert.equal(only.body.liveOverlay.applied, false);
     }
   } finally {
     fs.readFileSync = read;

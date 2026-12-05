@@ -46,8 +46,11 @@ function projection(inputs, payload) {
 }
 function categoryFacts(projected) {
   const packet = projected.data.liveOverlay.currentPeriodActuals;
-  const permitted = new Set(['categoryLabel', 'confirmedGrocery', 'confirmedFuel', 'fuelEvidence']);
-  return financial({ packet: { ...packet, transactions: packet.transactions.map(row =>
+  // categoryRef and categoryDiscovery name the category itself (OD-091), as categoryLabel does: a reclassification changes
+  // them and nothing else, so they are the authorized change and not a financial effect.
+  const permitted = new Set(['categoryLabel', 'categoryRef', 'confirmedGrocery', 'confirmedFuel', 'fuelEvidence']);
+  const { categoryDiscovery, ...packetFacts } = packet;
+  return financial({ packet: { ...packetFacts, transactions: packet.transactions.map(row =>
     Object.fromEntries(Object.entries(row).filter(([key]) => !permitted.has(key)))) },
     classifications: packet.transactions.map(row => {
       const c = F.classifyCurrentPeriodTransaction(row, projected.data.plan, { packet, currentPeriodActuals: packet });

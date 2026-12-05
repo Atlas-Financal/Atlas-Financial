@@ -36,7 +36,7 @@ if (isMainThread && require.main === module) (async () => {
     assert.deepEqual(await cold.json(), unavailable);
     assert.equal(mock.calls.length, beforeCold, 'cold status neither fetches nor waits for the provider');
 
-    const browser = () => fetch(site.base + '/data.json?refresh=force', { headers: { cookie: site.cookie } });
+    const browser = () => Helpers.settledBrowserPage(site, true);
     const first = await browser();
     assert.equal(first.status, 200);
     const clear = await first.json();

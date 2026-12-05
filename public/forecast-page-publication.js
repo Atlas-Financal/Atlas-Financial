@@ -649,18 +649,27 @@
     if (!day || day < '2026-09-01' || day > asOf) return null;
     const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
-    const saved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
+    // A close that saved its own surplus (OD-099) reads that field in stackSurplus, never this retained balance. A close
+    // without it still shows the surplus its posted payday transfer proved (Dale: the next payday morning's Bills-to-savings
+    // move); nothing reconstructed or retained beyond that transfer is published.
+    // The saved field always wins (OD-099): no later live read replaces it.
+    if (view.capturedClose && view.closeStackSurplus) return null;
+    const proved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
       ? published(view.balanceAfterDeductions) : null;
+    const saved = proved;
     // Only a later qualified observation can replace a sealed result, even if the
     // original had no transfer. An older served record may have only its capture time.
-    const sealedAt = view.paydayTransferReadAt ?? (saved ? null : view.capturedClose?.capturedAt);
+    const sealedAt = view.paydayTransferReadAt ?? (proved ? null : view.capturedClose?.capturedAt);
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
     if (!window || window.complete !== true || window.hasMore || window.truncated
         || !(window.startDate <= day && day <= window.endDate)) return saved;
     // Use the ledger's posted movement once. Its pairing already resolves card
-    // notes, directions, duplicate identities and conflicting counterparties.
+    // notes, directions, duplicate identities and conflicting counterparties. Both sides of the Bills-to-savings
+    // transfer must be posted and paired (Grok Bot, rule 17): a Bills debit whose receiving side is only inferred
+    // from a learned destination (no destination transaction) is not proof of a surplus.
     const transfers = householdInternalMovements(plan, opts).filter(row => row.date === day
+      && row.destinationTransactionId != null && row.provenance?.evidence === 'td-tfr-reference-pair'
       && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
     if (!transfers.length) return saved;
     const cents = transfers.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
@@ -668,6 +677,16 @@
   }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';
+    // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
+    // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
+    if (view.capturedClose) {
+      const kept = view.closeStackSurplus;
+      if (kept && isStackFigure(kept.amount) && (kept.trust === 'calculated' || kept.trust === 'estimated')
+          && typeof kept.basis === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(kept.asOf)) {
+        return { amount: kept.amount, terms: null, trust: kept.trust, projected: false, basis: kept.basis, asOf: kept.asOf };
+      }
+      return { amount: null, terms: null, trust: 'unavailable', projected: false, reason: STACK_SURPLUS_UNAVAILABLE };
+    }
     const terms = view.predictedEndingBalanceTerms;
     const item = terms && isStackFigure(terms.savingsItemSpending) ? terms.savingsItemSpending : 0;
     const unexplained = view.heldOutflowsToConfirm?.unexplainedPostedCash ?? 0;

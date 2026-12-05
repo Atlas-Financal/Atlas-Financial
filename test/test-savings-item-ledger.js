@@ -452,6 +452,10 @@ const base = baseEngine();
 const withoutLinks = value => Array.isArray(value) ? value.map(withoutLinks)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
     .filter(([key]) => key !== 'savingsLinks').map(([key, v]) => [key, withoutLinks(v)])) : value;
+// The frozen engine predates Other Spending's named details (OD-091), which only name categories and carry no figure.
+const withoutOtherDetails = value => Array.isArray(value) ? value.map(withoutOtherDetails)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !(key === 'details' && value.otherSpending === true)).map(([key, v]) => [key, withoutOtherDetails(v)])) : value;
 const live = (x, packet) => F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
 const backing = a => a.savingsFunding.backing.items.map(i => [i.key, i.needed, i.saved]);
 const unknownItems = a => a.savingsFunding.unresolved.map(i => [i.key, i.needed]);
@@ -482,7 +486,7 @@ for (const [mutate, items, unknown, label] of [
   delete x.map.savingsLinks;
   const plain = observe(x);
   assert.deepEqual(withoutLinks(enabled), plain, label + ': every existing observer field is unchanged');
-  const cur = restoreLegacyBadFamily(stripPaydaySchedule(stripUnconfirmedBills(JSON.parse(JSON.stringify(live(x, plain)))).advice).advice);
+  const cur = restoreLegacyBadFamily(stripPaydaySchedule(stripUnconfirmedBills(withoutOtherDetails(JSON.parse(JSON.stringify(live(x, plain))))).advice).advice);
   assert.deepEqual(cur, restoreLegacyBadFamily.frozenWithoutSavingsOnlyBills(restoreLegacyBadFamily.frozen(require('./projected-topup-legacy')(trueLensTrust(withheldHistoricalPools(JSON.parse(JSON.stringify(base.recommend(x.plan, x.asOf,
     { ...x.opts, currentPeriodActuals: plain, debts: [] }))))))), cur, SAVINGS_ONLY), label + ': no-link publication equals the pre-A4a engine');
 }
