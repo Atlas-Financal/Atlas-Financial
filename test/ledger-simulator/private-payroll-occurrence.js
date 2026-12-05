@@ -69,6 +69,10 @@ async function provePrivatePayrollOccurrence() {
       [[POSTING, -1375, 'provider-matched']], 'provider evidence settles only the named upcoming payday at actual');
     assert.equal(result.data.liveOverlay.operatingPlan, 'live');
     const packet = result.data.liveOverlay.currentPeriodActuals;
+    const previousDay = O.observe({ provider: 'lunchmoney', payload, accountMap: H.accountMapOf(w),
+      data: H.canonicalOf(w, H.planOf(w)), identity: H.identityOf(w), asOf: '2026-10-21', fetchedAt: POSTED_AT });
+    assert.deepEqual(previousDay.currentPeriodActuals.representedActuals.filter(row => row.id === 'payroll' && row.date === DUE),
+      [], 'an earlier observation cutoff never borrows a posting from the next day');
     assert.doesNotMatch(JSON.stringify(result.data), /Invented Orchard Schedule|7840201|7840211/,
       'the item description and native identifiers do not leak into served data');
     const replay = Memory.sourceInputs(payload);

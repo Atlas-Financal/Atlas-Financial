@@ -3779,7 +3779,7 @@ function recurringWithoutPrivatePayroll(source, itemId) {
 }
 
 function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, rawRecurring, txWindow,
-  recurringSchedules = [], originalTransactions = transactions) {
+  recurringSchedules = [], originalTransactions = transactions, payrollAsOf = null) {
   for (const tx of transactions || []) if (tx && typeof tx === 'object') LM_MATCHED.delete(tx);
   const rules = (identityRules || []).filter(rule => rule && rule.settlementFrom === SETTLEMENT_FROM_LM_MATCHED
     && rule.eventId && (rule.direction === 'debit' || rule.direction === 'credit')
@@ -3806,7 +3806,8 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     const found = m.foundTransactions;
     if (!found.every(f => f && f.transactionId != null && isDate(f.date))) continue;
     const privatePayroll = rule[PRIVATE_PAYROLL_ITEM] === true;
-    if (privatePayroll && (txWindow?.complete !== true || txWindow.hasMore === true || txWindow.truncated === true
+    if (privatePayroll && (!realIsoDay(payrollAsOf) || txWindow?.complete !== true
+      || txWindow.hasMore === true || txWindow.truncated === true
       || !realIsoDay(txWindow.startDate) || !realIsoDay(txWindow.endDate) || txWindow.startDate > txWindow.endDate)) continue;
     const linked = (transactions || []).filter(tx => tx && (privatePayroll
       ? LM_FOUND_ITEM.get(tx) === id && !LM_FOUND_AMBIGUOUS.has(tx)
@@ -3845,7 +3846,7 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     if (privatePayroll && (new Set(foundTx.map(tx => tx.date)).size !== foundTx.length
       || foundTx.some((tx, i) => found[i].date !== tx.date || noteItemNames(tx.notes).length
         || provedPayerReceiptClaims.has(tx)
-        || !explicitPayrollReceipt({ asOf: txWindow.endDate, transactionWindow: txWindow }, rule, tx,
+        || !explicitPayrollReceipt({ asOf: payrollAsOf, transactionWindow: txWindow }, rule, tx,
           mappingFor(accountMap, tx.providerAccountId),
           originalTransactions.filter(row => hasPostedReceipt(row)
             && String(row.providerTransactionId) === String(tx.providerTransactionId)).length === 1)))) continue;
@@ -3861,7 +3862,7 @@ function stampLunchMoneyMatched(transactions, identityRules, plan, accountMap, r
     const consistent = pairs.every(({ tx, date }) => {
       const occ = scheduledOccurrence(plan, rule.eventId, date);
       if (privatePayroll) {
-        const marker = earlyPayrollNoteDate({ asOf: txWindow.endDate, transactionWindow: txWindow, plan },
+        const marker = earlyPayrollNoteDate({ asOf: payrollAsOf, transactionWindow: txWindow, plan },
           rule, tx, mappingFor(accountMap, tx.providerAccountId), true);
         return realIsoDay(date) && occ.length === 1 && occ[0].date === date && occ[0].kind === 'income'
           && Number.isFinite(occ[0].amount) && occ[0].amount > 0 && (marker === undefined || marker === date);
@@ -5536,16 +5537,17 @@ function observeCore(input, capture) {
   });
   claimProvedPayerReceipts(collapsed.transactions, input.provedPayerReceipts, mapDoc, input.data && input.data.plan);
   stampRecurringFoundTransactions(collapsed.transactions, input.payload && input.payload.recurringItems);
+  const scheduleTrustAsOf = householdFinancialDate(input, observations);
   const matchingRules = withPrivatePayrollItem(identityRules, input.payload?.payrollRecurringItemId);
   stampLunchMoneyMatched(collapsed.transactions, matchingRules, planForIdentity, mapDoc,
-    input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules, preCollapseTransactions);
+    input.payload && input.payload.recurringItems, normalized.transactionWindow, recurringSchedules,
+    preCollapseTransactions, scheduleTrustAsOf);
   stampPendingReplacementHits(normalized.transactions, collapsed.transactions, {
     accountMap: mapDoc,
     plan: planForIdentity,
     identityRules,
     transactions: normalized.transactions,
   });
-  const scheduleTrustAsOf = householdFinancialDate(input, observations);
   // Observation has no selected current salary identity. Derive a diagnostic
   // target only if the incumbent native schedule provides one occurrence for
   // the slot in complete, current household-dated coverage. A broad history
