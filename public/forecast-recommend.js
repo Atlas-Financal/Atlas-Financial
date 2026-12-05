@@ -2735,6 +2735,15 @@
     // figure: the whole current operating plan is withheld, the same way.
     const openingCash = openingCashState(plan);
     if (openingCash.status === 'unavailable') {
+      // #2196: unknown ONLY because required accounts read a day behind (the overlay marks each
+      // withheld row): a narrower state. Every other unknown opening keeps the whole-plan hold.
+      let rowsOfUnknown = 0, markedLagging = 0;
+      for (const row of plan.startingCash?.breakdown || []) {
+        if (!row || !openingCash.accounts.includes(row.id)) continue;
+        rowsOfUnknown++;
+        if (row.laggedBehind === true && row.unknown !== true && typeof row.evidenceDate === 'string') markedLagging++;
+      }
+      if (rowsOfUnknown === openingCash.accounts.length && markedLagging === rowsOfUnknown) openingCash.lagOnly = true;
       base.openingCash = openingCash;
       // #2196: a lag-only unknown opening keeps the current plan's independent figures;
       // the opening and everything walked from it stay withheld through openingCash.
