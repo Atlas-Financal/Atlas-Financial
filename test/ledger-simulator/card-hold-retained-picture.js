@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const { randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { isMainThread } = require('node:worker_threads');
@@ -82,9 +83,10 @@ async function checkRefreshAndReplay(multi = false) {
   const Refresh = require(modulePath);
   const originalNow = Date.now;
   let minute = 20, now, env;
+  const clock = day => new Date(Date.parse(day + 'T18:00:00Z') + minute++ * 60000).toISOString().replace('.000Z', 'Z');
   Date.now = () => Date.parse(now);
   const fetch = input => {
-    now = `${input.asOf}T18:${minute++}:00Z`;
+    now = clock(input.asOf);
     mock.payload(input.payload);
     env = { ...Helpers.environment(mock.base), ATLAS_LIVE_OVERLAY_NOW: now,
       ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...baseline.accountMap, scope: 'live' }),
@@ -354,9 +356,13 @@ async function checkRefreshAndReplay(multi = false) {
       // Prove the independently confirmed gross payment on the authenticated
       // page path with both hold codes, before and after its issuer mirror.
       const accountMap = JSON.stringify({ ...baseline.accountMap, scope: 'live' });
+      const flags = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-invented-whole-hold-'));
+      const flag = path.join(flags, 'withhold');
+      const preload = [__filename, require.resolve('../test-last-non-withheld-picture')]
+        .map(file => '--require "' + file.replace(/\\/g, '/') + '"').join(' ');
       const browserEnv = { ...Helpers.environment(mock.base), ATLAS_PROVIDER_ACCOUNT_MAP_JSON: accountMap,
         SITE_PASSWORD: Helpers.PASS, SESSION_SECRET: randomBytes(32).toString('hex'),
-        NODE_OPTIONS: '--require "' + __filename.replace(/\\/g, '/') + '"' };
+        ATLAS_SYNTHETIC_WITHHOLD_FLAG: flag, NODE_OPTIONS: preload };
       const restoreBrowserData = useInventedFiles(baseline.data);
       const site = require('../../server').createApplication({ env: browserEnv }).listen(0, '127.0.0.1');
       try {
@@ -366,26 +372,24 @@ async function checkRefreshAndReplay(multi = false) {
           body: new URLSearchParams({ password: Helpers.PASS }) });
         assert.equal(login.status, 302);
         const cookie = login.headers.get('set-cookie').split(';')[0];
-        const readPage = async input => {
-          now = `${input.asOf}T18:${minute++}:00Z`;
+        const request = (suffix = '') => globalThis.fetch(base + '/data.json' + suffix, { headers: { cookie } });
+        const checkFinished = async accept => {
+          let page;
+          await Helpers.until(async () => {
+            const status = await request('?refresh=status');
+            page = await status.json();
+            return status.ok && status.headers.get('X-Atlas-Refresh-State') !== 'running' && accept(page);
+          }, 'qualified browser result for scoped credit');
+          return page;
+        };
+        const readPage = async (input, accept = page => page.liveOverlay?.fetchedAt === now) => {
+          now = clock(input.asOf);
           browserEnv.ATLAS_LIVE_OVERLAY_NOW = now;
           mock.payload(input.payload);
-          const response = await globalThis.fetch(base + '/data.json?refresh=force', { headers: { cookie } });
-          // Remain a real end-to-end proof when the page-load PR (item 3)
-          // replies 202 first instead of waiting on the browser request.
-          if (response.status === 202) {
-            await response.arrayBuffer();
-            let page = null;
-            await Helpers.until(async () => {
-              const status = await globalThis.fetch(base + '/data.json?refresh=status', { headers: { cookie } });
-              page = await status.json();
-              return status.ok && status.headers.get('X-Atlas-Refresh-State') !== 'running'
-                && page.liveOverlay?.fetchedAt === now;
-            }, 'qualified browser result for scoped credit');
-            return page;
-          }
-          assert.equal(response.status, 200);
-          return response.json();
+          const response = await request('?refresh=force');
+          assert.equal(response.status, 202);
+          await response.arrayBuffer();
+          return checkFinished(accept);
         };
         const prior = await readPage(baseline);
         assert.equal(billsRow(prior).value, 500);
@@ -433,7 +437,90 @@ async function checkRefreshAndReplay(multi = false) {
           assert.equal(answer.paidBack, null);
           assert.equal(answer.target, null);
         }
+
+        // The Budget page must serve one genuine scoped publication, not
+        // revive the prior clear Budget while an unrelated card is held.
+        const scopedInput = makeTwin('2026-09-20', true);
+        scopedInput.payload.accounts[0].balance = 631;
+        const scopedPage = await readPage(scopedInput);
+        const assertScopedPage = async (data, publication, mayBeDated) => {
+          assert.equal(data.liveOverlay.fetchedAt, publication.liveOverlay.fetchedAt,
+            'serve the qualifying scoped publication, not the earlier clear picture');
+          assert.equal(data.liveOverlay.scopedCardRefresh, true);
+          assert.equal(billsRow(data).value, 631, 'independent Bills evidence is visible');
+          const view = report(data);
+          assert.equal(view.stackSummary.surplus.amount, null);
+          assert.equal(view.balanceAfterDeductions, null);
+          assert.equal(view.fromTodayFunding.availableNow, null);
+          assert.ok(credit(view).lines.length > 0 && credit(view).lines.every(line =>
+            line.cardActivityHold === true && line.paidBack.amount === null && line.target.amount === null),
+            'withheld Credit does not borrow current figures from the clear picture');
+          assert.equal(Boolean(data.liveOverlay.retainedRefresh), mayBeDated, 'retention never makes an old check current');
+          const page = await loadStackPage({ data, periods: { monthly: [] } });
+          assert.equal(page.status(), 'rendered');
+          const root = page.document.getElementById('stack-root');
+          assert.match(root.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
+          assert.match(root.querySelector('[data-stack-refresh-status]').textContent, /Refresh updated\. Card purchases to confirm/);
+        };
+        await assertScopedPage(scopedPage, scopedPage, false);
+        minute += 6;
+        now = clock(scopedInput.asOf);
+        const older = await request('?refresh=status');
+        assert.equal(older.status, 200);
+        assert.equal(older.headers.get('X-Atlas-Observation-Qualified'), 'false');
+        await assertScopedPage(await older.json(), scopedPage, true);
+
+        // Hold the fake bank before it can publish the next check. Assert
+        // both the Refresh response and a reopen that joins the same worker.
+        const recent = await readPage(scopedInput);
+        now = clock(scopedInput.asOf);
+        browserEnv.ATLAS_LIVE_OVERLAY_NOW = now;
+        const reachedProvider = mock.calls.length;
+        mock.hold();
+        try {
+          const pendingRefresh = await request('?refresh=force');
+          assert.equal(pendingRefresh.status, 202);
+          assert.equal(pendingRefresh.headers.get('X-Atlas-Refresh-State'), 'running');
+          await assertScopedPage(await pendingRefresh.json(), recent, true);
+          await Helpers.until(() => mock.calls.length > reachedProvider, 'a browser worker is waiting for the provider');
+          const reopened = await request();
+          assert.equal(reopened.status, 200);
+          assert.equal(reopened.headers.get('X-Atlas-Refresh-State'), 'running');
+          await assertScopedPage(await reopened.json(), recent, true);
+        } finally { mock.release(); }
+        await checkFinished(page => page.liveOverlay?.fetchedAt === now);
+
+        // The same replacement ambiguity can coexist with a true
+        // whole-display hold. Simulate that extra hold via the incumbent
+        // worker preload, then let it age: only the original clear slot may
+        // serve, not the newer scoped (nor whole-held) picture.
+        assert.ok(reports(Live.fromObservation(scopedInput).data).cardPurchaseCoverage.issues
+          .some(issue => issue.code === 'coverage-replacement-ambiguous'));
+        fs.writeFileSync(flag, '1');
+        const stillClear = await readPage(scopedInput, page =>
+          page.liveOverlay?.retainedRefresh?.attempt?.checkedAt === now);
+        assert.equal(stillClear.liveOverlay.retainedRefresh.attempt.reason, 'current-plan-withheld');
+        minute += 6;
+        now = clock(scopedInput.asOf);
+        const whole = await request('?refresh=status');
+        assert.equal(whole.status, 200);
+        const fallback = await whole.json();
+        assert.equal(fallback.liveOverlay.fetchedAt, prior.liveOverlay.fetchedAt);
+        assert.equal(billsRow(fallback).value, 500);
+        assert.equal(fallback.liveOverlay.scopedCardRefresh, undefined);
+        const wholePage = await loadStackPage({ data: fallback, periods: { monthly: [] } });
+        const wholeRoot = wholePage.document.getElementById('stack-root');
+        assert.match(wholeRoot.querySelector('[data-stack-updated]').textContent, /Sep.*19/);
+        assert.match(wholeRoot.querySelector('[data-stack-refresh-status]').textContent, /Refresh withheld/);
+
+        fs.rmSync(flag);
+        const clean = await readPage(fixture(clearRows, 530, undefined, '2026-09-20', true));
+        assert.equal(clean.liveOverlay.scopedCardRefresh, undefined);
+        assert.equal(clean.liveOverlay.retainedRefresh, undefined);
+        assert.equal(billsRow(clean).value, 530, 'a clean refresh still advances the clear picture');
       } finally {
+        mock.release();
+        fs.rmSync(flags, { recursive: true, force: true });
         site.closeAllConnections();
         await new Promise(resolve => site.close(resolve));
         restoreBrowserData();
