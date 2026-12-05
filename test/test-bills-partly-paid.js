@@ -2,7 +2,7 @@
 /* Partly paid bills and pending payments (Grok Bot's rule 17 answer on bill-payment confirmation, relayed by the lead).
  *
  *   1. A bill whose linked posted payment falls short of its planned amount reads "Partly paid", at any shortfall (one cent).
- *   2. A payee-only pending payment is not a ledger sort, so it does not clear the bill.
+ *   2. A linked payment that is still pending reads "Payment pending", never Paid.
  *   3. A late linked payment is counted once, in the period of the occurrence it settles (the bill's period convention).
  *   4. No new matching: every case links through the EXISTING identity rule; nothing here adds name or amount matching.
  *   5. The two-account settled-fee path (tdfees, LEDGER A item 1): a posted linked pair below its allowance reads Partly paid with
@@ -64,9 +64,9 @@ test('a single pending debit supplies no posted amount to the Stack bill sheet',
   const { w } = worldFor(HYDRO, [pay(90, { pending: true })]);
   const x = await stackBillAmounts(w, '2026-10-09', HYDRO.id, '2026-10-12');
   assert.deepEqual([x.bill.actual, x.bill.stackBillPaymentEvidence, x.history.amountBasis, x.totals.paid],
-    [null, 'none', 'schedule', 0], 'a pending-only debit contributes no actual');
-  assert.deepEqual([x.cardAmount, x.sheetAmount, x.cardPaid, x.sheetPaid], ['$90', '$90', false, false],
-    'the sheet shows the plan, not the unsorted pending debit');
+    [null, 'pending', 'schedule', 0], 'a pending-only debit contributes no actual');
+  assert.deepEqual([x.cardAmount, x.sheetAmount, x.cardPaid, x.sheetPaid], ['$90', '—', false, false],
+    'the sheet withholds the payment amount until a posting exists');
 });
 
 console.log('Rule 1: a shortfall reads Partly paid');
@@ -101,16 +101,16 @@ console.log('Rule 1: a shortfall reads Partly paid');
     unknown && unknown.paymentState);
 }
 
-console.log('Rule 2: a payee-only pending payment is not sorted, so it does not clear the bill');
+console.log('Rule 2: a pending linked payment is Payment pending, never Paid');
 {
   const { row, period } = worldFor(HYDRO, [pay(90, { pending: true })]);
-  ok(row && row.status === 'still due' && row.paymentPending !== true, 'a pending 90 on a 90 bill with only a payee: still due, not a sorted payment', row && `${row.status} ${row.paymentPending}`);
+  ok(row && row.status === 'pending' && row.paymentPending === true, 'a pending 90 on a 90 bill: status pending, flagged', row && `${row.status} ${row.paymentPending}`);
   ok(row && row.status !== 'PAID' && row.settlement !== 'represented' && row.actual == null && row.remaining === 90 && !('excess' in row),
     'never Paid: not settled, no actual, the full 90 stays owed, no excess printed off a pending amount',
     row && `${row.settlement} ${row.actual} ${row.remaining} ${row.excess}`);
-  ok(period && period.paidBills === 0, 'the paid-bills total does not count an unsorted pending payment', period && period.paidBills);
+  ok(period && period.paidBills === 0, 'the paid-bills total does not count a pending payment', period && period.paidBills);
   const big = worldFor(HYDRO, [pay(120, { pending: true })]).row;
-  ok(big && big.status === 'still due' && !('excess' in big), 'an unsorted pending amount above plan prints no excess and is not Paid', big && `${big.status} ${big.excess}`);
+  ok(big && big.status === 'pending' && !('excess' in big), 'a pending amount above plan prints no excess and is not Paid', big && `${big.status} ${big.excess}`);
 }
 {
   // a posted payment that links wins over a pending one for the same occurrence

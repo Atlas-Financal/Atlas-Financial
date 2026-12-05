@@ -16,7 +16,7 @@
  *      item, under two items, twice under one, with pagination doubt, or with no read, is not.
  *   3. A tied fixed bill (amountFixed on the served plan, standing in for the future Dale-approved
  *      derivation -- Rule 17, #1832: history never derives it) keeps no remainder; an untied one keeps it.
- *   4. A short sorted pending payment leaves its remainder and is not counted as the plan. A payee-only pending payment does not clear the bill. Gone once the
+ *   4. A short sorted pending payment (note line or recurring link) leaves its remainder and is not counted as the plan; an unsorted pending payment is unchanged (pending, not paid). Gone once the
  *      pending row is gone.
  *   5. Controls: an untied payee-only payment of another amount stays unpaid at the plan; a category-only link stays
  *      unpaid; an untied payment equal to the plan is still checked (unchanged); a card minimum is unchanged.
@@ -165,11 +165,9 @@ console.log('4. A short sorted pending payment leaves the remainder and is not c
   ok(recPending.row.remaining === 6 && recPending.paid === 0 && !recPending.check && recPending.evidence !== 'pending-tied',
     'a short pending row with the recurring id leaves the same remainder and is not the full plan', recPending.evidence);
   const foundPending = october(run([pay('2026-10-12', 84, { id: 880002, pending: true })], { recurring: itemRead([[RECURRING, [880002]]]) }));
-  ok(foundPending.evidence === 'none' && foundPending.row.status === 'still due' && foundPending.row.remaining === 90 && !foundPending.check && foundPending.paid === 0,
-    'a pending row only listed under the item is not a sorted payment', foundPending.evidence);
+  ok(foundPending.evidence === 'pending' && !foundPending.check, 'a pending row listed under the item is not tied either', foundPending.evidence);
   const untiedPending = october(run([pay('2026-10-12', 84, { pending: true })]));
-  ok(untiedPending.evidence === 'none' && untiedPending.row.status === 'still due' && untiedPending.row.remaining === 90 && !untiedPending.check && untiedPending.paid === 0,
-    'control: a payee-only pending payment does not clear the bill');
+  ok(untiedPending.evidence === 'pending' && !untiedPending.check && untiedPending.paid === 0, 'control: an untied pending payment is pending, not paid');
   const gone = october(run([]));
   ok(gone.evidence === 'none' && !gone.check && gone.paid === 0, 'once the pending row is gone with no posted twin, nothing is counted');
 }

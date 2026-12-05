@@ -91,8 +91,8 @@ eq([over.period.periodBillLoadTrust, over.period.balanceAfterDeductionsTrust],
 const pend = run({ paid: 150, pending: true });
 // Partly-paid PR (Grok rule 17, rule 2): a pending linked payment reads 'Payment pending' (status 'pending'), never Paid, and its
 // amount is not shown as an actual; the row shows the plan (schedule basis).
-eq([pend.hydro.status, pend.hydro.paymentPending === true, pend.hydro.actual], ['still due', false, null],
-  'current pending 150: payee only, so the row stays still due (never PAID), with no actual');
+eq([pend.hydro.status, pend.hydro.paymentPending, pend.hydro.actual], ['pending', true, null],
+  'current pending 150: the published row is Payment pending (never PAID), with no actual');
 eq(pend.hydro.displayAmountBasis, 'schedule', 'current pending 150: the row shows the planned amount, not the pending one');
 eq(cents(pend.period.periodBillLoad), cents(unpaid.period.periodBillLoad),
   'current pending 150: the bill load keeps the planned 120 (pending never counts as paid)');

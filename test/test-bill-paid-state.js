@@ -88,7 +88,7 @@ const REAL = [
   { name: 'posted in part', txs: [pay(40)], word: 'paid', evidence: 'posted-differs', checked: false, paid: 0 },
   { name: 'a differing posted payment verified on its occurrence', txs: [pay(40, { notes: 'bill verified' })],
     word: 'paid', evidence: 'posted-verified', checked: true, paid: 40, amount: 40 },
-  { name: 'one unsorted pending debit only', txs: [pay(90, { pending: true })], word: 'not-paid', evidence: 'none', checked: false, paid: 0 },
+  { name: 'one pending debit only', txs: [pay(90, { pending: true })], word: 'paid', evidence: 'pending', checked: false, paid: 0 },
   { name: 'nothing received', txs: [], word: 'not-paid', evidence: 'none', checked: false, paid: 0 },
   { name: 'before the due period', asOf: '2026-10-05', txs: [], word: 'not-paid', evidence: 'none', checked: false, paid: 0 },
 ];

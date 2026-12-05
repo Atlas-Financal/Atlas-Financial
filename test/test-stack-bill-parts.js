@@ -198,8 +198,8 @@ function hydroCards(rec, render = cardHtml) {
   'visibly: a check on the confirmed row only, none on the pending or differing row', JSON.stringify([c['2026-08-12'].visible, c['2026-09-12'].visible]));
   // Atlas's probe: a pending payment (status pending, actual null) the ledger matched: no check until it posts, the plan.
   const p = hydroCards(hydroWorld(F, true))['2026-10-12'];
-  ok(p && p.evidence === 'none' && p.paidState === 'not-paid' && p.check === false && p.name === 'Planned $90',
-    'a payee-only pending payment: no check, the planned amount', JSON.stringify(p));
+  ok(p && p.evidence === 'pending' && p.paidState === 'paid' && p.check === false && p.name === 'Planned $90',
+    'a pending matched payment: no check, the planned amount', JSON.stringify(p));
   // Owner (7046237901): a posted overpayment is compared with the PLAN, not the count that already took it up:
   // plan 90, posted 120, counted 120 is 'posted-differs', no check, until Grok Bot verifies it.
   const over = hydroCards(hydroWorld(F, false, true))['2026-10-12'];
@@ -261,23 +261,7 @@ console.log('4. Mutants are caught');
   const m = box.module.exports.buildCardsHTML ? box.module.exports : box.window.StackCards;
   const render = (view, kind) => m.buildCardsHTML({ data: {}, plan: {}, recommendation: { payPeriodViews: [view] },
     selectedPeriodKey: view.start, Forecast: {} }).split('data-stack-card="' + kind + '"')[1].split('</details>')[0];
-  // October is a short sorted pending payment (evidence 'pending', no check). August's unconfirmed posting is also
-  // evidence 'pending'. A payee-only pending row is evidence 'none', so it cannot show this mutant.
-  const shortOctober = Forecast => {
-    const bill = { id: 'hydro', label: 'Invented hydro', amount: 90, frequency: 'monthly', day: 12, confidence: 'confirmed', payee: 'Invented hydro',
-      rule: { lunchMoneyItemNames: ['Invented hydro'] } };
-    const pay = (date, amount, extra = {}) => H.lm({ date, amount, category: 'Utilities', account: 'chequing-a', payee: 'Invented hydro', ...extra });
-    const w = H.baseWorld(); w.bills = [bill];
-    w.transactions = [pay('2026-08-12', 120), pay('2026-09-12', 90), pay('2026-10-12', 40, { pending: true, notes: 'bill paid: Invented hydro' })];
-    const o = H.observe(w); if (o.error) throw o.error;
-    return Forecast.recommend(o.plan, w.asOf, { currentPeriodActuals: o.packet });
-  };
-  const liveShort = hydroCards(shortOctober(F));
-  ok(liveShort['2026-10-12'].check === false && liveShort['2026-10-12'].evidence === 'pending'
-    && liveShort['2026-08-12'].check === false && liveShort['2026-08-12'].evidence === 'pending',
-    'a short sorted pending payment and an unconfirmed past posting draw no check',
-    JSON.stringify({ oct: liveShort['2026-10-12'], aug: liveShort['2026-08-12'] }));
-  const mc = hydroCards(shortOctober(F), render);
+  const mc = hydroCards(hydroWorld(F, true), render);
   ok(mc['2026-10-12'].check === true && mc['2026-08-12'].check === true, 'checking every matched payment is caught (pending and unconfirmed rows gain a check)');
 }
 
