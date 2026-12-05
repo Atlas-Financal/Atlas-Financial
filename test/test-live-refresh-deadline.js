@@ -119,14 +119,20 @@ async function stalled(mode,fn){
   try{
    const unauthorized=await fetch(base+'/data.json',{redirect:'manual'});check(unauthorized.status,401,'session guard unchanged');check(state.calls,0,'unauthorized request starts no provider work');
    const auth=await login(base);check(auth.status,302,'synthetic login unchanged');
-   const response=fetch(base+'/data.json',{headers:{cookie:auth.cookie},signal:AbortSignal.timeout(19000)}),start=performance.now();
-   await pause(500);const healthStart=performance.now(),health=await fetch(base+'/healthz');check(await health.text(),'ok','health stays responsive during refresh');assert.ok(performance.now()-healthStart<500);checks++;
-   const data=await response;check(data.status,503,'whole server deadline returns explicit unavailable');check(await data.json(),{error:'data unavailable'},'deadline publishes no stale financial payload');
+   const start=performance.now();
+   const data=await fetch(base+'/data.json',{headers:{cookie:auth.cookie,connection:'close'},signal:AbortSignal.timeout(1000)});
+   check(data.status,200,'cold page answers before the provider deadline');
+   check(data.headers.get('X-Atlas-Refresh-State'),'running','a refresh still owns its separate deadline');
+   const shell=await data.json();check(shell.liveOverlay.applied,false,'no unqualified live data');
+   check(shell.liveOverlay.operatingPlan,'unavailable','cold shell withholds current figures');
    timings.httpDeadlineMs=Math.round(performance.now()-start);
-   assert.ok(performance.now()-start<3000);checks++;
-   await pause(150);check(state.active,0,'HTTP deadline leaves no provider work');
-   const controller=new AbortController(),cancelled=fetch(base+'/data.json',{headers:{cookie:auth.cookie},signal:controller.signal});await pause(300);controller.abort();await assert.rejects(cancelled);checks++;
-   await pause(250);check(state.active,0,'HTTP client disconnect cancels refresh');
+   const until=require('./test-server-observation-memory').until;
+   await until(()=>state.active>0,'server-owned provider read starts after client closes');
+   const healthStart=performance.now(),health=await fetch(base+'/healthz');check(await health.text(),'ok','health stays responsive during refresh');assert.ok(performance.now()-healthStart<500);checks++;
+   await until(()=>state.active===0,'the bounded server-owned deadline cleans up');
+   const after=await fetch(base+'/data.json',{headers:{cookie:auth.cookie}});
+   check(after.headers.get('X-Atlas-Refresh-State'),null,'the deadline settles without a client waiter');
+   check((await after.json()).liveOverlay.applied,false,'a timeout does not mint a valid picture');
    const wrongBearer=await fetch(base+'/assistant/current',{headers:{authorization:'Bearer wrong'}});check(wrongBearer.status,401,'dedicated assistant auth unchanged');
   }finally{await atlas.stop();}
  });

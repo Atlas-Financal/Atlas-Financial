@@ -49,7 +49,11 @@ async function proveRefreshDisplayHolds() {
       return res.json();
     };
     const packet = () => get('/assistant/current', { authorization: 'Bearer ' + Helpers.TOKEN });
-    const browser = () => get('/data.json?refresh=force', { cookie: site.cookie });
+    const browser = async () => {
+      const response = await Helpers.settledBrowserPage(site, true);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
     let retained;
     for (const [early, card, expected] of [[true, false, [planHold]], [false, true, [cardHold]], [true, true, [planHold, cardHold]]]) {
       const payload = providerPayload(early);

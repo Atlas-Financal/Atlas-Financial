@@ -185,7 +185,7 @@ function startMockProvider(mode) {
       return;
     }
     if (modeName === 'hang') return;
-    if (url.pathname === '/v2/me') { send(200, { user_id: 1 }); return; }
+    if (url.pathname === '/v2/me') { send(200, { user_id: 1, account_id: 424242 }); return; }
     if (url.pathname === '/v2/plaid_accounts') {
       send(200, { plaid_accounts: matchingAccounts().concat(extraAccounts) });
       return;
@@ -368,6 +368,8 @@ function independentGroceryRemaining(plan, asOf) {
   };
 }
 
+const readPage = (base, auth) => require('./test-server-observation-memory').settledBrowserPage({ base, cookie: auth.cookie });
+
 (async function main() {
   console.log('=== A. live config enabled uses the incumbent live path ===');
   await withAtlas({
@@ -378,7 +380,7 @@ function independentGroceryRemaining(plan, asOf) {
     const auth = await login(base);
     ok(auth.status === 302 && auth.cookie, 'login issues a session');
     const beforeCalls = mock.calls.length;
-    const res = await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
+    const res = await readPage(base, auth);
     const data = await res.json();
     ok(res.status === 200, 'authenticated /data.json succeeds', `status ${res.status}`);
     ok(mock.calls.length > beforeCalls, 'live /data.json invoked the provider');
@@ -412,7 +414,7 @@ function independentGroceryRemaining(plan, asOf) {
   await withAtlas({}, 'ok', async ({ base, mock }) => {
     const auth = await login(base);
     const before = mock.calls.length;
-    const res = await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
+    const res = await readPage(base, auth);
     const data = await res.json();
     ok(res.status === 200, 'canonical /data.json succeeds');
     ok(mock.calls.length === before, 'no provider call when overlay is off');
@@ -435,7 +437,7 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(syntheticLiveMap()),
   }, 'ok', async ({ base, mock, atlas }) => {
     const auth = await login(base);
-    const res = await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
+    const res = await readPage(base, auth);
     const data = await res.json();
     ok(res.status === 200, 'missing token does not crash the server');
     ok(data.liveOverlay && data.liveOverlay.applied === false,
@@ -461,7 +463,7 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(syntheticLiveMap()),
   }, 'unauthorized', async ({ base, atlas }) => {
     const auth = await login(base);
-    const res = await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
+    const res = await readPage(base, auth);
     const bodyText = await res.text();
     const data = JSON.parse(bodyText);
     ok(res.status === 200, 'provider 401 does not crash /data.json');
@@ -498,7 +500,7 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: '{not-json',
   }, 'ok', async ({ base, mock }) => {
     const auth = await login(base);
-    const res = await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
+    const res = await readPage(base, auth);
     const data = await res.json();
     ok(data.liveOverlay && data.liveOverlay.applied === false,
       'malformed mapping fails closed');
@@ -521,7 +523,7 @@ function independentGroceryRemaining(plan, asOf) {
     }),
   }, 'ok', async ({ base, mock }) => {
     const auth = await login(base);
-    const data = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).json();
+    const data = await (await readPage(base, auth)).json();
     ok(data.liveOverlay && data.liveOverlay.applied === false,
       'incomplete required cash mapping fails closed');
     ok(data.liveOverlay.reason === 'missing-required-cash-mapping',
@@ -544,7 +546,7 @@ function independentGroceryRemaining(plan, asOf) {
     }),
   }, 'ok', async ({ base, mock }) => {
     const auth = await login(base);
-    const data = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).json();
+    const data = await (await readPage(base, auth)).json();
     ok(data.liveOverlay && data.liveOverlay.applied === false,
       'cross-collection Atlas id fails closed on /data.json');
     ok(data.liveOverlay.reason === 'invalid-atlas-account-id',
@@ -662,7 +664,7 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(syntheticLiveMap()),
   }, 'ok', async ({ base, atlas }) => {
     const auth = await login(base);
-    const bodyText = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).text();
+    const bodyText = await (await readPage(base, auth)).text();
     ok(!secretLeak(bodyText), 'authenticated body has no token, map payload, payee, or provider ids');
     ok(!secretLeak(atlas.stderr()), 'server logs have no token or Authorization header');
     const data = JSON.parse(bodyText);
@@ -690,8 +692,8 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(syntheticLiveMap()),
   }, 'ok', async ({ base }) => {
     const auth = await login(base);
-    await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
-    await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } });
+    await readPage(base, auth);
+    await readPage(base, auth);
     filesUnchanged('H two live reads');
   });
 
@@ -714,7 +716,7 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(syntheticLiveMap()),
   }, 'ok', async ({ base }) => {
     const auth = await login(base);
-    const data = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).json();
+    const data = await (await readPage(base, auth)).json();
     ok(data.liveOverlay && data.liveOverlay.applied === true, 'live packet applied for actuals');
     const actuals = data.liveOverlay.currentPeriodActuals;
     ok(actuals && actuals.transactionCoverage === 'complete',
@@ -788,7 +790,7 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(syntheticLiveMap()),
   }, 'truncated', async ({ base, mock }) => {
     const auth = await login(base);
-    const data = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).json();
+    const data = await (await readPage(base, auth)).json();
     const txCalls = mock.calls.filter(c => String(c.url).startsWith('/v2/transactions')
       && /include_pending=true/.test(c.url));
     ok(txCalls.length >= 2, 'production path pages the bounded transaction window',
@@ -838,31 +840,15 @@ function independentGroceryRemaining(plan, asOf) {
     [O.MAP_JSON_ENV]: JSON.stringify(cashOnlyLiveMap()),
   }, 'ok', async ({ base }) => {
     const auth = await login(base);
-    const data = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).json();
+    const data = await (await readPage(base, auth)).json();
     ok(cashOnlyLiveMap().mappings.length === 3, 'three required cash mappings are present');
     ok(!(cashOnlyLiveMap().mappings || []).some(m => String(m.providerAccountId) === '3005'),
       'household credit-card provider account 3005 is omitted from the map');
-    const actuals = data.liveOverlay && data.liveOverlay.currentPeriodActuals;
-    const groceryTx = ((actuals && actuals.transactions) || []).find(tx =>
-      tx.categoryLabel === 'Groceries' && tx.pending !== true && Number(tx.amount) === GROCERY_POSTED);
-    ok(groceryTx && groceryTx.accountRole === 'unmapped',
-      'grocery on the omitted credit card is unresolved, not household-external');
-    ok(actuals && actuals.transactionCoverage === 'incomplete',
-      'unmapped current-period account makes posted coverage incomplete');
-    const asOf = (data.liveOverlay && data.liveOverlay.effectiveAsOf)
-      || (data.meta && data.meta.asOf);
-    const action = Forecast.currentPeriodAction(data.plan, asOf, {
-      debts: data.debts,
-      revolvingExtra: data.revolvingExtra,
-      paydayFloor: 1000,
-      currentPeriodActuals: actuals,
-    });
-    const grocery = (action.categories || []).find(row => row.id === 'groceries');
-    ok(action.remainingClaim === 'unavailable',
-      'Forecast will not claim precise remaining that ignores the omitted card',
-      action.remainingClaim);
-    ok(grocery && grocery.remaining == null,
-      'no precise grocery remaining is published from an unresolved account');
+    // An incomplete cohort is never saved by the browser background path.
+    ok(data.liveOverlay && data.liveOverlay.applied === false,
+      'an unresolved credit source cannot publish a new browser picture');
+    ok(data.liveOverlay.operatingPlan === 'unavailable' && data.refreshTrust.exactFiguresAvailable === false,
+      'omitting the card cannot strengthen current spending permission');
   });
 
   const EXTERNAL_GROCERY = 99;
@@ -892,7 +878,7 @@ function independentGroceryRemaining(plan, asOf) {
     }],
   }, async ({ base }) => {
     const auth = await login(base);
-    const data = await (await fetch(`${base}/data.json`, { headers: { cookie: auth.cookie } })).json();
+    const data = await (await readPage(base, auth)).json();
     ok(data.liveOverlay && data.liveOverlay.applied === true,
       'explicit household-external does not block the overlay');
     const actuals = data.liveOverlay.currentPeriodActuals;
