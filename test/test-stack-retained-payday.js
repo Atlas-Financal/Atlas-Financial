@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const Fixture = require('./fixtures/budget-surface-data');
 const { provider, environment } = require('./test-server-observation-memory');
-const { loadStackPage } = require('./lib/budget-page-harness');
+const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
 
 const OLD = '2026-08-14', OLD_END = '2026-08-27', NEXT = '2026-08-28';
 const BEFORE = '2026-08-28T06:59:58Z', MIDNIGHT = '2026-08-28T07:00:00Z';
@@ -37,6 +37,19 @@ function chip(page, key) {
     amount: row[3].match(/\bdata-stack-chip-amount[^>]*>([^<]*)<\/span>/)?.[1],
   };
 }
+// The Bills, Budget and Credit stacks of the selected period, with the lines the plan alone schedules and no
+// amount that needs the new evidence.
+function assertScheduledStacks(page) {
+  const waterfall = stripMarkup(page.blockHtml('waterfall')), cards = stripMarkup(page.blockHtml('cards'));
+  const credit = stripMarkup(page.blockHtml('credit'));
+  assert.match(waterfall, /Budget \$730/, 'the scheduled Budget shows');
+  assert.match(cards, /Groceries/, 'the Budget lines show');
+  assert.match(cards, /Savings/, 'the Savings strip shows');
+  assert.match(cards, /Invented (first|second|third) club cost/, 'the savings goals are named');
+  assert.match(credit, /Credit paid back/, 'the Credit stack shows');
+  assert.match(waterfall, /Surplus after deductions —/, 'the surplus stays unavailable');
+  assert.match(cards, /Bills — /, 'what was paid stays unavailable');
+}
 function textOn(page, selector) {
   return page.document.__root.querySelector(selector).textContent;
 }
@@ -44,6 +57,23 @@ function textOn(page, selector) {
 test('the retained Budget crosses payday by its calendar, not by advancing the evidence', async () => {
   const canonical = Fixture.canonical();
   canonical.plan.income = canonical.plan.income.filter(row => row.id === 'payroll');
+  // Invented savings goals, one inside each payday-crossing period below, so the Savings strip is on the page.
+  canonical.plan.commitments = [
+    ...(canonical.plan.commitments || []),
+    { id: 'club-a', label: 'Invented first club cost', group: 'club', date: '2026-09-05', amount: 60, confidence: 'confirmed',
+      adjustable: false, sinkingFund: true },
+    { id: 'club-b', label: 'Invented second club cost', group: 'club', date: '2026-09-18', amount: 170, confidence: 'confirmed',
+      adjustable: false, sinkingFund: true },
+    { id: 'club-c', label: 'Invented third club cost', group: 'club', date: '2026-10-30', amount: 90, confidence: 'confirmed',
+      adjustable: false, sinkingFund: true },
+  ];
+  canonical.plan.savingsEarmarks = { version: 1, currency: 'CAD', history: [], pools: [
+    { id: 'club-pool', accountId: 'savings', label: 'Invented club pool', role: 'purpose-reserve', purpose: 'Invented club',
+      goalRefs: [{ kind: 'group', id: 'club' }] },
+  ], allocationPolicy: { order: 'due-date-first-combined-pool', effectiveFrom: OLD_END, source: 'Independent invented owner policy' } };
+  canonical.plan.savingsPoolObservation = { asOf: OLD_END, accounts: [
+    { accountId: 'savings', value: 95, currency: 'CAD', source: 'provider-observe:lunchmoney', evidenceDate: OLD_END, pendingState: 'clear' },
+  ] };
   const mock = await provider({ accountId: 731001 });
   const refresh = require('../scripts/server-live-refresh');
   const RealNow = Date.now;
@@ -51,7 +81,7 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
   Date.now = () => Date.parse(now);
   const env = () => ({ ...environment(mock.base), ATLAS_LIVE_OVERLAY_NOW: now,
     ATLAS_INVENTED_EARLY_EMPLOYER: '1',
-    NODE_OPTIONS: '--require "' + path.join(__dirname, 'ledger-simulator/early-employer-picture.js') + '"' });
+    NODE_OPTIONS: '--require "' + path.join(__dirname, 'ledger-simulator/early-employer-picture.js').split(path.sep).join('/') + '"' });
   try {
     mock.payload(reading(now));
     const prior = await refresh.serve(canonical, env(), { forceRefresh: true });
@@ -99,22 +129,27 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     assert.deepEqual(chip(page, OLD), { current: false, pressed: false, amount: old.amount });
     assert.equal(textOn(page, '[data-stack-updated]'), asOf);
     assert.match(textOn(page, '[data-stack-refresh-status]'), /Refresh withheld/);
-    const activeIdentity = page.context().recommendation.payPeriodViews.find(view => view.start === NEXT);
-    assert.deepEqual(Object.keys(activeIdentity).sort(), ['end', 'id', 'label', 'rangeLabel', 'role', 'start', 'timelineRole']);
+    // The calendar's current period is Forecast's plan-only reading for that day: the independently scheduled lines and
+    // the stacks they support are shown, and every amount that needs the new evidence stays unavailable.
+    const calendarView = page.context().recommendation.payPeriodViews.find(view => view.start === NEXT);
+    assert.equal(calendarView.role, 'active');
+    assert.equal(calendarView.openingKnown, false);
+    for (const key of ['opening', 'currentBalance', 'liveCurrentBalance', 'available', 'balanceAfterDeductions', 'leftover']) {
+      assert.equal(key in calendarView, false, key + ' is old evidence and is not carried into the new period');
+    }
+    assert.equal(calendarView.stackSummary.surplus.amount, null, 'surplus needs the new evidence');
+    assert.equal(calendarView.stackSummary.bills.paid, null, 'what was paid needs the new evidence');
     assert.match(page.document.__root.querySelector('[data-stack-period-head]').innerHTML, /This pay period/);
     assert.equal(page.document.__root.querySelector('[data-stack-cash-info]').hidden, true);
-    assert.equal(page.sandbox.StackCredit.read(page.context()), null, 'the Credit fallback cannot acquire the old figures');
-    for (const block of ['waterfall', 'cards', 'credit', 'sheet']) {
-      assert.doesNotMatch(page.blockHtml(block), /\$\d|data-stack-sheet=|data-stack-credit-toggle/,
-        'the new identity has no figures or item actions');
-    }
+    assertScheduledStacks(page);
+    assert.equal(page.periodKeys().includes(OLD), true, 'the old period stays, dated');
     assert.equal(page.selectPeriod(OLD), OLD);
     assert.match(page.blockHtml('waterfall'), /\$2,600/);
     vm.runInContext('App.rerender()', page.sandbox);
     assert.equal(page.selectedKey(), OLD, 'an explicitly selected historical period remains selected');
     const click = page.document.__root.listeners.click[0];
     click({ target: { closest: selector => selector === '[data-stack-now]' ? {} : null } });
-    assert.equal(page.selectedKey(), NEXT, 'Now navigates back to the calendared period without figures');
+    assert.equal(page.selectedKey(), NEXT, 'Now navigates back to the current calendar period');
 
     const staleAttempt = structuredClone(held);
     staleAttempt.liveOverlay.retainedRefresh.attempt.attemptedAt = BEFORE;
@@ -128,9 +163,24 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     const earlierAttempt = structuredClone(held);
     earlierAttempt.liveOverlay.retainedRefresh.attempt.attemptedAt = '2026-08-28T06:58:00.000Z';
     assert.equal((await render(earlierAttempt)).selectedKey(), OLD, 'an attempt before its retained evidence cannot advance');
-    const laterPeriod = structuredClone(held);
-    laterPeriod.liveOverlay.retainedRefresh.attempt.attemptedAt = '2026-09-11T07:00:00Z';
-    assert.equal((await render(laterPeriod)).selectedKey(), OLD, 'must not skip one or more periods');
+    // Several paydays can pass behind the refused attempt: it still opens on the calendar's current period, with the
+    // same plan-only reading, and a period skipped on the way was never observed, so it shows no amounts.
+    const later = (attemptedAt, expected, skipped) => async () => {
+      const doc = structuredClone(held);
+      doc.liveOverlay.retainedRefresh.attempt.attemptedAt = attemptedAt;
+      const laterPage = await render(doc);
+      assert.equal(laterPage.selectedKey(), expected, 'the calendar, not the old evidence, picks the period');
+      assert.deepEqual(chip(laterPage, expected), { current: true, pressed: true, amount: '—' });
+      assert.equal(chip(laterPage, OLD).amount, old.amount, 'the old period keeps its dated figures');
+      for (const key of skipped) assert.deepEqual(chip(laterPage, key), { current: false, pressed: false, amount: '—' });
+      const view = laterPage.context().recommendation.payPeriodViews.find(row => row.start === expected);
+      assert.equal(view.openingKnown, false);
+      assert.equal(view.stackSummary.surplus.amount, null);
+      assert.equal(view.stackSummary.bills.paid, null);
+      assertScheduledStacks(laterPage);
+    };
+    await later('2026-09-11T07:00:00Z', '2026-09-11', [NEXT])();
+    await later('2026-10-30T18:00:00Z', '2026-10-23', [NEXT, '2026-09-11', '2026-09-25', '2026-10-09'])();
 
     // A provider-qualified but unresolved extra receipt in the new period
     // also advances only the calendar, not the displayed old cash.
