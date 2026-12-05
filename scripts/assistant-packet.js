@@ -1144,12 +1144,15 @@ function currentCreditRepayments(lines) {
   return {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
-    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf }) => {
+    lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
       if (cardActivityHold === true) {
         // The hosted Budget page can show the dated card reading; this
         // packet's current-only fields must not repeat it as the new reading.
         return { id, label, paidBack: null, paidBackIncludesPending: false, target: null,
-          newChargesUnavailable: true, status: 'to-confirm', ...(cardActivityAsOf
+          newChargesUnavailable: true, status: 'to-confirm',
+          ...(confirmedPaymentSent?.trust === 'calculated' && Number.isFinite(confirmedPaymentSent.amount)
+            && confirmedPaymentSent.amount > 0 ? { confirmedPaymentSent: money(confirmedPaymentSent.amount) } : {}),
+          ...(cardActivityAsOf
             ? { retainedAsOf: cardActivityAsOf } : {}) };
       }
       // Stack withholds a zero target when Forecast could not establish new charges.

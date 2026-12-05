@@ -511,8 +511,8 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   const paidWithPending = src.replace('const toward = amountOf(line.paidBack);', 'const toward = amountOf(line.paid) != null ? amountOf(line.paid) : amountOf(line.paidBack);');
   ok(paidWithPending !== src && run(paidWithPending) === false, 'MUTANT: Paid back read from line.paid (pending counted) is caught');
   // The defect on Dale's live screenshot: the old 'to-go' branch (X = the published toGo, red) restored.
-  const toGoBack = src.replace('if (toward != null) out.x = toward;',
-    "if (toward != null) out.x = toward; if (line.status === 'to-go' && amountOf(line.toGo) != null) { out.x = amountOf(line.toGo); out.tone = 'bad'; }");
+  const toGoBack = src.replace('out.paidPending =',
+    "if (line.status === 'to-go' && amountOf(line.toGo) != null) { out.x = amountOf(line.toGo); out.tone = 'bad'; } out.paidPending =");
   ok(toGoBack !== src && run(toGoBack) === false, 'MUTANT: the old red to-go branch restored (a red "$80 / $80") is caught');
   const arith = src.replace('if (toward != null) out.x = toward;', 'if (toward != null) out.x = out.spent - toward;');
   // The static L-001 pattern (section 6) flags that arithmetic too.
@@ -564,7 +564,7 @@ console.log('5b. a row without a card ledger reads the published paidToward in n
   ok(names[1] === 'Paid back $0' && names[4] === 'Paid back $150', 'the figure is named for a screen reader without ", estimated" (normal type)', JSON.stringify(names));
   // MUTANT: the row ignores paidToward (the old reading): the manual card is a dash again, caught by the checks above.
   const src = read('public/stack-credit.js');
-  const old = src.replace('if (toward != null) out.x = toward;', '');
+  const old = src.replace('if (toward != null) out.x = toward;', 'if (false) out.x = toward;');
   ok(old !== src, 'the row mutant targets the paidToward read');
   const { fns: oldFns } = load(old);
   const el2 = container(); oldFns.credit(el2, ctx);
@@ -697,7 +697,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ok(ordered(win.StackSheet.html(ctx, 'card:above')) === 'New charges → Minimum → Paid back → Target',
     'under-limit card rows in waterfall order');
   const src = read('public/stack-credit.js');
-  const paid = src.match(/^      \+ \(!heloc && r\.x != null.*$/m)?.[0];
+  const paid = src.match(/^      \+ \(!heloc && r\.x != null[^\n]*(?:\n        [^\n]*)*/m)?.[0];
   const afterDl = "      + '<dl>'";
   ok(paid && src.includes(afterDl), 'old-order mutant targets the Paid back row and summary start');
   const mutant = src.replace(paid + '\n', '').replace(afterDl, afterDl + '\n' + paid);

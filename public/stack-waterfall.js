@@ -195,11 +195,17 @@
   // Match stack-credit.js: a $0 target published only because new charges are unknown prints as a dash, never $0.
   const isUnknownZero = target => !!target && target.amount === 0 && Array.isArray(target.reasons)
     && target.reasons.includes('new-charges-unavailable');
+
+  // A held card can have a separately published receipt, not a settled repayment total.
+  const paidField = line => !isAmount(line.paidBack?.amount) && line.cardActivityHold === true
+    && isAmount(line.confirmedPaymentSent?.amount) && line.confirmedPaymentSent.amount > 0
+    ? 'confirmedPaymentSent' : 'paidBack';
+
   // Each figure can be known independently, read directly from the Credit stack's published values.
   function targetRows(ctx, view, breakdownRows, lines) {
     const rows = [...breakdownRows];
     for (const line of lines) {
-      if (line && (line.paidBack?.amount > 0 || line.minimum?.amount > 0 || line.target?.amount > 0)
+      if (line && (line[paidField(line)]?.amount > 0 || line.minimum?.amount > 0 || line.target?.amount > 0)
         && !rows.some(row => row?.debtId === line.id))
         rows.push({ debtId: line.id });
     }
@@ -216,17 +222,17 @@
       const lineIndex = lines.findIndex(line => line && line.id === row?.debtId);
       const line = lines[lineIndex];
       let figure;
-      if (line && line.minimumPaid && typeof line.minimumPaid === 'object') {
+      if (line && line.minimumPaid && typeof line.minimumPaid === 'object' && paidField(line) !== 'confirmedPaymentSent') {
         const path = `stackSummary.credit.lines.${lineIndex}`;
         const planned = isAmount(line.minimum?.amount) ? line.minimum.amount : null;
         const paid = planned === null ? null : line.minimumPaid?.amount;
         figure = `<span class="wf-card-ratio">${cardCell(view, paid, `${path}.minimumPaid.amount`, `${path}.minimumPaid.trust`, repaymentMoney)} <i aria-hidden="true"> / </i> ${cardCell(view, planned, `${path}.minimum.amount`, `${path}.minimum.trust`, repaymentMoney)}</span>`;
       } else if (line) {
         const path = `stackSummary.credit.lines.${lineIndex}`;
-        const cell = field => cardCell(view,
+        const cell = (field, format) => cardCell(view,
           field === 'target' && isUnknownZero(line.target) ? null : line[field]?.amount,
           `${path}.${field}.amount`, `${path}.${field}.trust`, repaymentMoney);
-        figure = `<span class="wf-card-ratio">${cell('paidBack')} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
+        figure = `<span class="wf-card-ratio">${cell(paidField(line))} <i aria-hidden="true"> / </i> ${cell('target')}</span>`;
       } else {
         figure = `<span class="wf-card-ratio">${DASH} <i aria-hidden="true"> / </i> ${DASH}</span>`;
       }

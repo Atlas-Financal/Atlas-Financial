@@ -286,7 +286,6 @@ for (const mutate of [
   const near = 'near@2026-10-21';
   const far = 'far@2026-10-28';
   for (const [mutate, kind, occurrenceKey, unknown] of [
-    [x => { x.payload.transactions = [raw({ is_pending: true })]; }, 'savings-item', near, [near]],
     [x => { x.map.savingsLinks.links[1] = link('tag', 'far', '2026-10-28'); }, 'savings-item', far, [near, far]],
     [x => { x.payload.transactions = [raw({ kind: 'transfer' })]; }, 'transfer', null, [near]],
     [x => { x.map.savingsLinks.anchorRevision = 2; }, 'savings-item', near, [near]],
@@ -306,6 +305,19 @@ for (const mutate of [
       'the touched items are Unknown: ' + unknown.join(', '));
     assert.equal(view.savingsFunding.backing.status, 'unavailable', 'no allocation is guessed around an Unknown need');
     assert.equal(view.savingsFunding.stock.amount, 119, 'the independently known pool stays visible');
+  }
+  {
+    // OD-089: a sorted pending charge is paid evidence, not an Unknown need: the
+    // item and every later item publish exactly as when it posts.
+    const figures = pending => {
+      const candidate = fixture(); candidate.payload.transactions = [raw({ is_pending: pending })];
+      const packet = observe(candidate);
+      const view = F.recommend(candidate.plan, candidate.asOf, { ...candidate.opts, currentPeriodActuals: packet, debts: [] });
+      return { status: view.savingsFunding.backing.status, unresolved: view.savingsFunding.unresolved.length,
+        items: view.savingsFunding.backing.items.map(i => [i.key, i.needed, i.saved]) };
+    };
+    assert.deepEqual(figures(true), figures(false), 'a pending sorted charge changes nothing against its posted form');
+    assert.deepEqual([figures(true).status, figures(true).unresolved], ['ready', 0]);
   }
 
 }

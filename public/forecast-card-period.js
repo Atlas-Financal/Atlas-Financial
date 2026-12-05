@@ -8,6 +8,11 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ForecastCardPeriod = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function buildApi(DisplayName) {
+  // Positive posted payer evidence is not the card's repayment progress
+  // when another movement is unresolved. Keep it out of ordinary line
+  // fields and aggregates; only the shared display hold may read it.
+  const provedSentByLine = new WeakMap();
+  const confirmedPaymentSent = line => provedSentByLine.get(line) || null;
   const BALANCE_VERDICTS = ['stale', 'current', 'not-assessed', 'undated', 'after-as-of'];
   const cardIdentities = [['travelvisa', 'Travel'], ['cashback', 'Cash Back'], ['tdcc', 'Emerald'],
     ['triangle', 'Triangle'], ['mbna', 'Amazon Mastercard']];
@@ -1184,7 +1189,14 @@
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] : [] }, minimumPaid };
-      if (!scoped(card.id)) return line;
+      if (!scoped(card.id)) {
+        const posted = published(card.id)?.payerPaid;
+        if (publication.role === 'current' && cents(posted?.amount) > 0
+          && posted.trust === 'calculated' && posted.reasons?.length === 0) {
+          provedSentByLine.set(line, { amount: posted.amount, trust: posted.trust, reasons: [] });
+        }
+        return line;
+      }
       const toConfirm = { amount: null, trust: 'unavailable', reasons: [CARD_ACTIVITY_UNEXPECTED] };
       return { ...line, stillToPayBack: toConfirm, toGo: toConfirm, status: null, statusReasons: [CARD_ACTIVITY_UNEXPECTED],
         targetCovered: { value: 'unknown', trust: 'unavailable', reasons: [CARD_ACTIVITY_UNEXPECTED] } };
@@ -1346,5 +1358,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget, heldCardIds };
+  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
 });
