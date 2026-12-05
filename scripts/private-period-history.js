@@ -526,6 +526,9 @@ function capture(input, { now = () => new Date() } = {}) {
 function dayBefore(day) {
   return new Date(Date.parse(day + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
 }
+function addDays(day, count) {
+  return new Date(Date.parse(day + 'T00:00:00Z') + count * 86400000).toISOString().slice(0, 10);
+}
 function latestClosedPeriod(clean) {
   // Read-only pipeline head, mirroring capture(): derive the observation
   // as-of, take the Forecast cycle containing it, and walk back one cycle.
@@ -711,11 +714,19 @@ function metadata(row) {
 // content.{period,kind}; the file backend's full revisions and a sanitized
 // projection both qualify. Returns a duplicate or the chain fields to append.
 const PAYDAY_TRANSFER_CORRECTION = 'period-surplus-revision';
+// Dale (#821 comment 7431852402, 2026-12-05): the closing transfer is dated
+// on payday (period end + 1) or up to 3 days after it; a later move does not
+// close the period.
+const PAYDAY_TRANSFER_WINDOW_DAYS = 3;
+function paydayTransferDateInWindow(transferDate, periodEnd) {
+  const day = dayBefore(transferDate);
+  return day >= periodEnd && day <= addDays(periodEnd, PAYDAY_TRANSFER_WINDOW_DAYS);
+}
 function paydayTransferAmount(content) {
   const pub = content.publication;
   if (!pub || !/^\d{4}-\d{2}-\d{2}$/.test(pub.paydayTransferDate) || !Number.isFinite(Date.parse(pub.paydayTransferDate))
       || pub.paydayTransferDate < '2026-09-01'
-      || dayBefore(pub.paydayTransferDate) !== content.period.end || !(pub.balanceAfterDeductions > 0)
+      || !paydayTransferDateInWindow(pub.paydayTransferDate, content.period.end) || !(pub.balanceAfterDeductions > 0)
       || !Number.isFinite(pub.balanceAfterDeductions) || pub.balanceAfterDeductionsTrust !== 'calculated') return null;
   return pub.balanceAfterDeductions;
 }
