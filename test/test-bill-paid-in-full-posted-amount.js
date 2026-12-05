@@ -14,7 +14,8 @@
  *      stackSummary.bills.paid at the posted payment's trust, and Balance After Deductions moves by plan minus posted.
  *   2b. Tied from the item's side (the row carries no recurring id): found under the rule's item is tied; under another
  *      item, under two items, twice under one, with pagination doubt, or with no read, is not.
- *   3. A tied fixed bill (amountFixed, D2) keeps no remainder; an untied one keeps it.
+ *   3. A tied fixed bill (amountFixed on the served plan, standing in for the future Dale-approved
+ *      derivation -- Rule 17, #1832: history never derives it) keeps no remainder; an untied one keeps it.
  *   4. A pending payment tied by the note line: counted as paid but read as pending on the card (no Paid, no check), estimated at most, counted at the plan; gone once the
  *      pending row is gone.
  *   5. Controls: an untied payee-only payment of another amount stays unpaid at the plan; a category-only link stays
@@ -78,6 +79,10 @@ function run(october, { bill = HYDRO, fixed = false, packet = p => p, recurring 
   if (fixed) w.amountHistory = { transactions: ['2026-07-12', '2026-08-12', '2026-09-12'].map(d => pay(d, 90)).concat(october) };
   const o = H.observe(w);
   if (o.error) throw o.error;
+  // Rule 17 (#1832): the history derives no flag, so a fixed bill here carries
+  // amountFixed on the served plan directly, standing in for the future
+  // Dale-approved derivation.
+  if (fixed) o.plan.bills.find(b => b.id === bill.id).amountFixed = true;
   return Fx.recommend(o.plan, w.asOf, { currentPeriodActuals: packet(JSON.parse(JSON.stringify(o.packet))) });
 }
 function october(rec) {

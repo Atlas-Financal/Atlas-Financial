@@ -133,14 +133,15 @@
 
   // D2 (lead dispatch 2026-11-18, census 12; gate ruled on #1320): a fixed
   // bill paid in part keeps its remainder reserved. A plain payment obligation
-  // derived fixed the same way (the mortgage) follows the same rule. The one owner of that
+  // whose served plan row carries the flag (the mortgage) follows the same rule. The one owner of that
   // remainder: a bill occurrence whose served plan row carries
-  // `amountFixed: true` (derived from its Lunch Money payment history, #1355),
+  // `amountFixed: true` (set only by the derivation, which names no bill from
+  // history -- Rule 17, #1832 -- until a Dale-confirmed authority exists),
   // whose planned amount is confirmed, and whose one linked posted payment,
   // observed in the packet, is below it. Paid is the observed amount; the
   // remainder is planned minus paid, in integer cents. `confirmed` alone is
   // confidence in the planned figure, not a fixed price (a cheaper hydro
-  // charge is not a debt), so every bill not derived fixed keeps today's PAID with its
+  // charge is not a debt), so every bill without the flag keeps today's PAID with its
   // Partly paid label. The scheduled-fee pair (tdfees), a card-paid bill and a
   // schedule-trusted settlement (no payment seen) are not here either.
   function fixedBillPartialPayment(event, planned, observed) {
