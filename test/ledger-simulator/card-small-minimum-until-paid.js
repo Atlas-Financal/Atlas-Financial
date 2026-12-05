@@ -71,12 +71,19 @@ function read(world, minimum, rows) {
   return { view, line, bill };
 }
 
-const cents = value => Math.round(value * 100);
+// A figure the page did not publish (null, undefined, NaN) is not a settled zero. Convert only a finite number.
+const cents = value => {
+  assert.ok(typeof value === 'number' && Number.isFinite(value), 'expected a published number, got ' + String(value));
+  return Math.round(value * 100);
+};
 
 // Two invented worlds. With the 100.00 purchase (inside the 150.00 hold) the minimum overlaps spending the Budget already
 // counts, so a posted payment releases what it pays and Surplus moves. Without it the card's target is the minimum itself,
 // so the card's Still to pay back (the dropdown's Left) is exactly what the minimum still owes.
 function proveSmallCardMinimumUntilPaid() {
+  for (const unavailable of [null, undefined, NaN]) {
+    assert.throws(() => cents(unavailable), /published number/, 'an unavailable figure is rejected, never read as a settled zero');
+  }
   const world = loadWorld();
   const withBuy = (minimum, rows) => read(world, minimum, [purchase, ...rows]);
   const plain = (minimum, rows) => read(world, minimum, rows);
