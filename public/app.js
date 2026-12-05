@@ -957,16 +957,20 @@ const App = (() => {
             credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
           });
           if (!current()) return;
-          if (response.headers?.get('X-Atlas-Refresh-State') === 'running') { later(); return; }
+          const refreshState = response.headers?.get('X-Atlas-Refresh-State');
+          if (refreshState === 'running') { later(); return; }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
-          if (response.ok && qualified === 'false') {
+          // Only the authenticated status route can deliver its existing
+          // display-only result. It did not become a qualified refresh.
+          const displayOnly = qualified === 'false' && refreshState === 'display-only';
+          if (response.ok && qualified === 'false' && !displayOnly) {
             finish('Refresh withheld. This page has not been updated.');
             return;
           }
-          if (response.ok && qualified === 'true') {
+          if (response.ok && (qualified === 'true' || displayOnly)) {
             const data = await response.json();
-            if (current() && data?.liveOverlay?.applied === true && !data.liveOverlay.retainedRefresh
-              && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete') {
+            if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
+              && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
               await SettlementSave.publishBackground(() => {
                 if (!current()) return;
                 DATA = data;

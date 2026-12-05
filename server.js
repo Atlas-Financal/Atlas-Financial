@@ -354,6 +354,7 @@ app.post('/login', (req, res) => {
 });
 
 app.post('/logout', (req, res) => {
+  ServerLiveRefresh.discardBrowserDisplay(sessionActor(req));
   res.set('Set-Cookie', `hfd_session=; HttpOnly;${secureFlag(req)} SameSite=Lax; Path=/; Max-Age=0`);
   if (req.settlementLogoutUnavailable === true) return res.status(503).json({ status: 'unavailable' });
   res.redirect('/login');
@@ -593,15 +594,18 @@ app.get('/data.json', async (req, res) => {
     const browserPage = !baseSource && LivePlan.overlayModeFromEnv(environment) === 'live';
     const refreshStatusOnly = req.query.refresh === 'status';
     if (refreshStatusOnly && !browserPage) return res.status(400).json({ error: 'invalid refresh option' });
-    let refreshing = false;
+    let refreshing = false, displayWitness = null;
+    const browserActor = sessionActor(req);
+    const displayUnavailable = () => res.status(503).json({ error: 'data unavailable' });
     await settlementHttp.browserData(req, async () => {
       const served = await servedAtlasData(req, res, {
         browserPage, preferObservation: true, forceRefresh,
-        refreshStatusOnly,
+        refreshStatusOnly, browserActor,
         onBackgroundRefresh() { refreshing = true; },
         onCheck(check) {
           if (['provider', 'memory'].includes(check.source)) res.set('X-Atlas-Observation-Source', check.source);
           res.set('X-Atlas-Observation-Qualified', check.qualified ? 'true' : 'false');
+          if (typeof check.displayWitness === 'function') displayWitness = check.displayWitness;
           if (check.checkedAt) res.set('X-Atlas-Observation-Checked-At', check.checkedAt);
           if (check.retained && check.attemptedAt) res.set('X-Atlas-Observation-Attempted-At', check.attemptedAt);
         },
@@ -610,6 +614,10 @@ app.get('/data.json', async (req, res) => {
       return served;
     }, served => {
       if (res.destroyed) return;
+      if (displayWitness) {
+        if (sessionActor(req) !== browserActor || !displayWitness()) return displayUnavailable();
+        res.set('X-Atlas-Refresh-State', 'display-only');
+      }
       if (refreshing) {
         res.set('X-Atlas-Refresh-State', 'running');
         if (forceRefresh) res.status(202);

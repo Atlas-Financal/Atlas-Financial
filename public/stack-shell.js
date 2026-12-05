@@ -771,6 +771,9 @@ try {
     // says so, stays (Atlas, #1439).
     if (d && d.liveOverlay && d.liveOverlay.retainedRefresh && !updatedInstant(d)) throw new Error('retained refresh without a printable date');
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
+    const recoveringNow = wasFollowingNow && !state.savedBudgetClose
+      && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable'
+      && d?.liveOverlay?.applied === true;
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
@@ -792,7 +795,11 @@ try {
     const held = rolled ? calendar : null;
     state.heldPaydayKey = held ? held.cycle.start : null;
     if (rolled) state.recommendation = rolled;
-    if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
+    // Leaving an unavailable placeholder is not a user choice to inspect
+    // that old period. Keep an explicit selection and any saved close.
+    if (recoveringNow && !state.savedBudgetClose && currentKey()) {
+      state.selectedPeriodKey = currentKey();
+    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     state.ready = true;
