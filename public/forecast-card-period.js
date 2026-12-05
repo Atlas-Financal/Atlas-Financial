@@ -172,7 +172,7 @@
   function periodPayerPayments(packet, start, through, observed, primitives, end) {
     const unconfirmedPayments = [];
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
-    const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set() }]));
+    const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [] }]));
     const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set(), debits: [] }]));
     const globalGaps = new Set();
     const query = packet?.transactionWindow;
@@ -257,6 +257,7 @@
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
+          bucket.debits?.push({ date: tx.date, cents: value });
           assigned.push({ tx, value, cardId: destination.cardId });
         }
       }
@@ -303,6 +304,7 @@
           const bucket = byCard.get(destination.cardId);
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
+          bucket.debits.push({ date: tx.date, cents: value });
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
           unconfirmedPayments.push({ date: tx.date, amount: value / 100, ...(reason ? { reason } : {}) });
@@ -329,10 +331,20 @@
       if (!total && !reasons.length) reasons.push('no-confirmed-paying-side-payments');
       return { amount: total / 100, trust: reasons.length ? 'estimated' : 'calculated', reasons };
     };
+    // D10: the card sheet lists only the payer walk's accepted debits. No
+    // source identities, ledger notes or issuer credits leave this boundary.
+    const activity = (rows, figure) => figure.amount === null ? null
+      : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => ({ date: row.date, amount: row.cents / 100 }));
     const figures = (id, issuerMinimums) => {
       // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
       const pending = inFlight.get(id);
-      const figures = { payerPaid: paid(id), ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: paid(id, pending) } : {}) };
+      const postedFigure = paid(id), pendingFigure = paid(id, pending);
+      const figures = { payerPaid: postedFigure,
+        ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: pendingFigure } : {}),
+        ...(id === 'heloc' ? {} : { payerActivity: {
+          posted: activity(byCard.get(id).debits, postedFigure),
+          pending: pendingObserved ? activity(pending.debits, pendingFigure) : null,
+        } }) };
       if (issuerMinimums === undefined) return figures;
       if (issuerMinimums === null) return { ...figures, issuerMinimumRemaining: null };
       // The reconciler owns posted coverage. Credit alone also admits identified pending
@@ -749,9 +761,10 @@
       const allPending = (Array.isArray(card.pending) ? card.pending : []).map(row => ({ ...row, pending: true }));
       const posted = (Array.isArray(card.posted) ? card.posted : []).map(row => ({ ...row, pending: false }));
       const rows = posted.concat(allPending.filter(row => row.replacedByPosted !== true));
-      const transactions = posted.concat(allPending).map(row => ({ date: row.date, name: row.displayName || row.payee,
-        amount: row.amount, kind: row.kind, payment: row.kind === 'payment', pending: row.pending }))
-        .sort((a, b) => a.date.localeCompare(b.date) || (a.pending === b.pending ? 0 : a.pending ? 1 : -1));
+      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee,
+        amount: row.amount, kind: row.kind, payment: row.kind === 'payment', pending: row.pending });
+      const byDate = (a, b) => a.date.localeCompare(b.date) || (a.pending === b.pending ? 0 : a.pending ? 1 : -1);
+      const transactions = posted.concat(allPending).map(transactionOf).sort(byDate);
       const movement = card.postedMovement;
       // A card whose only withheld evidence is a pending/posted pair Forecast matched reads the Stack's own gate (publish).
       const gaps = Array.isArray(card.stackPendingGaps) ? card.stackPendingGaps
@@ -836,8 +849,19 @@
       const state = net.amount == null ? null
         : !rows.length ? 'no-activity'
         : paidCents > spentCents ? 'ahead' : paidCents < spentCents ? 'behind' : 'even';
+      const outgoing = row => row.chargeCategoryUnconfirmed === true || ['charge', 'interest', 'refund'].includes(row.kind);
+      // D10 is a detail publication, not a new input to the period figures.
+      // Use the same active rows as Spent. Card-side receipts, rewards and
+      // unidentified credits are separate evidence, not paying-side activity.
+      const activity = card.payerActivity && {
+        asOf: pub.through || null,
+        charges: spent.amount === null ? null : rows.filter(outgoing).map(transactionOf).sort(byDate),
+        payments: card.payerActivity.posted,
+        pendingPayments: pub.role === 'current' ? card.payerActivity.pending : null,
+        cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),
+      };
       return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, potFunded, spent, net, state,
-        ...(state == null ? { stateReasons: net.reasons } : {}), transactions };
+        ...(state == null ? { stateReasons: net.reasons } : {}), transactions, ...(activity ? { activity } : {}) };
     });
   }
   // Stack Wallet A6b (lead dispatch, 2026-11-19): the Credit lines, per card
