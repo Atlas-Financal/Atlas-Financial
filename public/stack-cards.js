@@ -178,21 +178,54 @@
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
+  // Upcoming annual bills (#2093; lead ruling B5, display only). The old page printed the Travel Visa annual fee under
+  // Bills when it falls in a LATER period, once, as a plain row; the Stack page lost it with the page. Forecast publishes
+  // them (recommendation.upcomingAnnualBills: the bills marked savingsGoal: false, which are not on the Savings list); the
+  // page prints the published label, date and amount and computes nothing. An unpublished amount is a dash, never $0.
+  //   - a duplicated identity is published unresolved: no occurrence is picked, "Date unavailable";
+  //   - an occurrence inside the selected period already prints once in its native Bills rows, so the entry steps aside;
+  //   - a completed period, or an unavailable publication, prints nothing;
+  //   - the entry carries no period figure: it never enters the card's paid / total.
+  function upcomingAnnualBills(view) {
+    var pub = buildCtx && buildCtx.recommendation && buildCtx.recommendation.upcomingAnnualBills;
+    if (!pub || pub.status !== 'ready' || !Array.isArray(pub.items)) return [];
+    if (view.timelineRole === 'past' || view.capturedClose) return [];
+    var out = [];
+    pub.items.forEach(function (item) {
+      if (!item || item.id == null) return;
+      var label = billName(item.label) || 'Annual bill';
+      var date = !item.duplicate && typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
+      if (date && view.start && view.end && date >= view.start && date <= view.end) return;
+      out.push({ id: String(item.id), label: label, amount: item.duplicate ? null : isNum(item.amount) ? item.amount : null,
+        when: date ? (typeof fmtDateFull === 'function' ? fmtDateFull(date) : date) : 'Date unavailable' });
+    });
+    return out;
+  }
+  function upcomingRows(entries) {
+    if (!entries.length) return '';
+    return '<li class="sc-sub" role="presentation">Upcoming annual bills</li>' + entries.map(function (e) {
+      var amountText = money(e.amount);
+      return '<li class="sc-row sc-annual" data-stack-annual-bill="' + esc(e.id) + '"><span class="sc-n">' + esc(e.label) +
+        '<small class="sc-when">' + esc(e.when) + '</small></span><span class="sc-a">' + (amountText == null ? DASH : esc(amountText)) + '</span></li>';
+    }).join('');
+  }
+
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
     var rows = stackBillRows(view);
+    var upcoming = upcomingAnnualBills(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
     var paid = money(split.paid), total = money(split.other);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r));
-    }).join('') + '</ul>';
+    }).join('') + upcomingRows(upcoming) + '</ul>';
     // No greyed bill amounts on the rows (owner decision, Dale, 2026-11-22): an estimated bill amount keeps its published
     // trust and is drawn soft in its tap-in sheet (stack-sheet.js). The head (paid / total) and its bar have no sheet, so
     // they stay soft when estimated: the only place that total's trust can show (lead ruling, ATLAS LEAD 12, on
     // pre-review 7074755817; every figure stays tagged).
-    return strip('bills', 'Bills', '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length ? body : '', ' / ', null,
+    return strip('bills', 'Bills', '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || upcoming.length ? body : '', ' / ', null,
       isEst(split.paidTrust, split.trust), true);
   }
 
