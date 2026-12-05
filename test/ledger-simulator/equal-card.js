@@ -8,9 +8,17 @@ const { digest, replay } = require('./replay');
 const { evaluate } = require('./witness');
 const history = require('./equal-card-history.json');
 
+function unprovedEqualCard(seed, start) {
+  const event = build(seed, 'equal-card', start);
+  for (const payment of event.transfers) event.rows.find(row => row.id === payment.receipt).payee = 'PAYMENT - THANK YOU';
+  return event;
+}
+
 async function historicalEqualCard() {
   const { revision, seed, day, inputDigest, baseline, view, finding } = history;
-  const events = [build(seed, 'equal-card', day - 2)];
+  // Keep the historical observation byte-for-byte; only the current positive
+  // control has the original bank identity required by the later Rule 17 ruling.
+  const events = [unprovedEqualCard(seed, day - 2)];
   const { observations, rows } = await evaluate(
     { seed, day, firstDay: day, baselineDay: day, knownOnly: true }, events, undefined, true
   );
@@ -35,13 +43,24 @@ function equalCardControl({ seed, day, events, baseline }, view) {
 
 async function proveEqualCardEvidence() {
   const seed = 73, day = 5;
+  // #1703: two generic receipts on the exact debit days are still not
+  // two proved pairings. The actual observer/Forecast path must leave both
+  // debits held, in either feed order, even with one receipt on each day.
+  const unproved = unprovedEqualCard(seed, day - 2);
+  for (const rows of [unproved.rows, unproved.rows.slice().reverse()]) {
+    const { view } = await replay(seed, day, [{ ...unproved, rows }]);
+    assert.ok(view.qualified && !view.retained);
+    assert.equal(view.amounts.cardPaid, 0, 'dates cannot distinguish equal debits without approved evidence');
+    assert.deepEqual(view.unconfirmedPayments.slice().sort((a, b) => a.date.localeCompare(b.date)),
+      unproved.transfers.map(t => ({ date: date(t.at), cents: t.cents })));
+  }
+
+  const posted = build(seed, 'equal-card', day - 2);
+  equalCardControl({ seed, day, events: [posted], baseline: (await replay(seed, day, [])).view },
+    (await replay(seed, day, [posted])).view);
+
   const pending = build(seed, 'equal-card', day - 2);
   const [first, second] = pending.transfers;
-  for (const payment of pending.transfers) {
-    const debit = pending.rows.find(row => row.id === payment.debit);
-    const receipt = pending.rows.find(row => row.id === payment.receipt);
-    receipt.payee = debit.payee.replace('TFR-TO', 'TFR-FR');
-  }
   const lastReceipt = pending.rows.find(row => row.id === second.receipt);
   lastReceipt.pending = true;
   lastReceipt.until = day + 1;
@@ -59,7 +78,7 @@ async function proveEqualCardEvidence() {
   assert.equal(after.amounts.cardPaid, first.cents);
   assert.deepEqual(after.unconfirmedPayments, [{ date: date(second.at), cents: second.cents }]);
 
-  const shared = build(seed, 'equal-card', day - 2);
+  const shared = unprovedEqualCard(seed, day - 2);
   shared.rows = shared.rows.filter(row => row.id !== second.receipt);
   shared.entries = shared.entries.filter(entry => entry.id !== second.receipt);
   const sharedReceipt = shared.rows.find(row => row.id === first.receipt);

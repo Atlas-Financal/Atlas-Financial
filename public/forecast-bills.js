@@ -244,11 +244,15 @@
   // so the Bills row, the cash walk, nextDue and nextPaymentOut follow the Credit line and cannot contradict it
   // (lead 13: one authority, no reconciliation). Null (no change) when that reading is withheld, counted as zero, or
   // not a positive sum; read once per pay period through the coverage holder.
-  function helocPayingSideCoverage(plan, event, asOf, opts, holder) {
-    if (!CardPeriodMovement || !Array.isArray(opts.debts) || !opts.debts.some(row => row && row.id === 'heloc')) return null;
+  // One paying-side reading per pay period, shared by the HELOC and by every other card (#1982): the card owner's
+  // publication read once through the coverage holder, never a second computation. Credit's minimum check reads the same
+  // posted paying-side figure (payerPaid), so Bills following it cannot disagree with Credit.
+  function payingSideRead(plan, event, asOf, opts, holder, debtId) {
+    if (!CardPeriodMovement || !Array.isArray(opts.debts) || !opts.debts.some(row => row && row.id === debtId)) return null;
     const cycle = savingsDate(event.date) ? spendingCycle(plan, event.date) : null;
     if (!cycle || !savingsDate(cycle.start) || !savingsDate(cycle.end) || cycle.start > asOf) return null;
     holder.helocPaid = holder.helocPaid || new Map();
+    holder.cardsPaid = holder.cardsPaid || new Map();
     if (!holder.helocPaid.has(cycle.start)) {
       let debits = [];
       const publication = cardPeriodMovements(plan, opts.debts, asOf, { start: cycle.start, end: cycle.end }, {
@@ -256,10 +260,35 @@
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null,
         liveOverlay: opts.cardLiveOverlay || null,
       }, rows => { debits = rows; });
-      const card = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row && row.id === 'heloc') : [];
+      const cards = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row) : [];
+      const card = cards.filter(row => row.id === 'heloc');
       holder.helocPaid.set(cycle.start, { paid: card.length === 1 ? card[0].payerPaid : null, debits });
+      holder.cardsPaid.set(cycle.start, cards);
     }
+    return cycle;
+  }
+  function helocPayingSideCoverage(plan, event, asOf, opts, holder) {
+    const cycle = payingSideRead(plan, event, asOf, opts, holder, 'heloc');
+    if (!cycle) return null;
     const { paid } = holder.helocPaid.get(cycle.start);
+    if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
+      || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
+    const paidCents = savingsCents(paid.amount);
+    return paidCents != null && paidCents > 0 ? { paidCents, trust: paid.trust, reasons: paid.reasons.slice() } : null;
+  }
+  // #1982 (owner, Dale 2026-12-01: "Yes on #1982"; Grok Bot rulings): once a debit has POSTED out of Bills and the paying-side
+  // reading counts it toward exactly this card (a note, a native link, a posted receipt, or the one card whose confirmed
+  // minimum it fits), Bills releases the minimum at that reading's trust; a pending payer debit is never in payerPaid (the
+  // pending-inclusive figure is separate), so its cash stays reserved. A card whose paid reading is withheld releases nothing, and so does a payment the card ledger allocates elsewhere
+  // (coveredCardMinimum subtracts it). The release is the same posted figure Credit's minimumCovered reads.
+  function cardPayingSideCoverage(plan, event, asOf, opts, holder) {
+    const debtId = event.debtId;
+    if (!debtId || debtId === 'heloc') return null;
+    const cycle = payingSideRead(plan, event, asOf, opts, holder, debtId);
+    if (!cycle) return null;
+    const cards = holder.cardsPaid.get(cycle.start).filter(row => row.id === debtId);
+    if (cards.length !== 1) return null;
+    const paid = cards[0].payerPaid;
     if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
       || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
     const paidCents = savingsCents(paid.amount);
@@ -285,6 +314,39 @@
           due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
           ...(heloc.reasons.length ? { reasons: heloc.reasons } : {}) } };
     }
+    const ledger = ledgerCardMinimum(plan, event, asOf, opts, known);
+    if (ledger && ledger.full) return ledger;
+    // The ledger gives no full release: follow Credit's posted paying-side reading when it covers more (#1982).
+    const payer = event.carriedRemainder ? null : cardPayingSideCoverage(plan, event, asOf, opts, holder);
+    const due = payer ? savingsCents(event.minimumAmount != null ? event.minimumAmount : -event.amount) : null;
+    if (!payer || !(due > 0)) return ledger;
+    // A payment the reconciler allocated, and found not to satisfy the minimum (purchase backfill, a household purpose,
+    // or one funded from Weekly or the reserve rather than Bills), is not counted here: only a payment the ledger leaves
+    // unallocated can release the minimum. The ledger, not an account name here, is the one authority on that.
+    const coverage = known || probeCardCoverage(plan, asOf, opts);
+    // Credit's reading is followed only while the ledger is ready (or withholds only over a destination or pair Credit
+    // resolves): a ledger withholding over an unconfirmed payment purpose keeps the minimum reserved, as before.
+    // The only withholding it looks past is a destination or pair the ledger cannot name, which Credit resolves (OD-044).
+    const unresolved = coverage && coverage.status !== 'ready'
+      ? (coverage.issues || []).filter(issue => !['coverage-payment-pair-ambiguous', 'coverage-payment-destination-unconfirmed'].includes(issue && issue.code)) : null;
+    if (!coverage || (coverage.status !== 'ready' && (!unresolved || unresolved.length || !(coverage.issues || []).length))) return ledger;
+    const backfill = coverage && Array.isArray(coverage.payments)
+      ? coverage.payments.reduce((sum, row) => sum + (row && row.status === 'reconciled' && row.satisfiesMinimum === false
+        ? savingsCents(row.amount) || 0 : 0), 0) : 0;
+    // A credit the ledger lists To confirm (its purpose is not known) is not a payment toward the minimum either.
+    const toConfirm = coverage && Array.isArray(coverage.toConfirm)
+      ? coverage.toConfirm.reduce((sum, row) => sum + (row && row.basis === 'card-credit-purpose-unconfirmed'
+        ? savingsCents(row.amount) || 0 : 0), 0) : 0;
+    const covered = Math.min(payer.paidCents - backfill - toConfirm, due);
+    if (!(covered > 0) || (ledger && ledger.covered >= covered)) return ledger;
+    return { due, covered, full: covered === due,
+      evidence: { source: 'Forecast.periodPayerPayments', covered: covered / 100, paid: payer.paidCents / 100,
+        due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: payer.trust,
+        ...(payer.reasons.length ? { reasons: payer.reasons } : {}) } };
+  }
+
+  // The purchase-coverage ledger's reading of one minimum occurrence (the original path, unchanged), or null.
+  function ledgerCardMinimum(plan, event, asOf, opts, known) {
     const coverage = known || probeCardCoverage(plan, asOf, opts);
     if (!coverage || coverage.status !== 'ready' || !Array.isArray(coverage.minimumCoverage)) return null;
     // A carried line (carriedCardRemainderEvents) is matched to its own ledger line, by origin and target period,

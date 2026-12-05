@@ -69,6 +69,12 @@ const SUPPORTED_LIVE_ROLES = {
 const REQUIRED_LIVE_CASH_IDS = Object.freeze(['chequing-a', 'chequing-b', 'savings']);
 const CURRENT_STATE_HISTORY_DAYS = 14;
 const RECONCILE_HISTORY_DAYS = 120;
+// The dated cash opening's gap proof (opening day + 1 through payday - 1)
+// needs the posted read to start on or before that first gap day. That is
+// a different requirement from the 120-day reconcile maximum above, so it
+// gets its own bound: one year. Past it the proof is withheld exactly as
+// before and the page says the opening is not recorded (#2206).
+const CASH_OPENING_HISTORY_DAYS = 366;
 // The 200-day history read (owner decision #821, 2026-11-18): one separate,
 // bounded GET of posted history. It feeds the bill sheet's payment history;
 // the fixed-amount derivation names no bill from it (Rule 17, #1832: only a
@@ -4800,17 +4806,47 @@ function postedHistoryDaysForCarriedSettlement(opts) {
     && coverageOpening.asOf < ordinaryStart && (!earliest || coverageOpening.asOf < earliest)) {
     earliest = coverageOpening.asOf;
   }
-  if (!earliest) return ordinary;
-  let span = calendarDaysBetween(earliest, asOf);
-  if (span == null || span < ordinary) span = ordinary;
+  // The dated cash opening: the payday-morning opening is rebuilt from the
+  // day after that opening, so the read must start no later than that day
+  // (paydayGapCompleteFromEvidence). Sized separately, with its own bound.
+  const cashGapStart = cashOpeningFirstGapDay(plan, asOf);
+  let cashSpan = 0;
+  if (cashGapStart && cashGapStart < ordinaryStart) {
+    cashSpan = readSpanReaching(now, cashGapStart, ordinary, CASH_OPENING_HISTORY_DAYS);
+  }
+  if (!earliest && !cashSpan) return ordinary;
+  let span = ordinary;
+  if (earliest) {
+    span = readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS);
+  }
+  if (cashSpan > span) span = cashSpan;
+  if (span < ordinary) return ordinary;
+  return span;
+}
+
+// First household-cash day the payday-opening proof needs: the day after the
+// dated opening, only while the active payday is later than that opening.
+function cashOpeningFirstGapDay(plan, asOf) {
+  const openingAsOf = plan && plan.opening && plan.opening.asOf;
+  if (!parseIsoDate(openingAsOf)) return null;
+  const payday = paydayFromPlan(plan, asOf);
+  if (!payday || String(openingAsOf) >= String(payday)) return null;
+  const first = Forecast.addDays(openingAsOf, 1);
+  if (!first || String(first) >= String(payday)) return null;
+  return String(first);
+}
+
+// Smallest read span (days back from now, at least `floor`) whose start
+// date is on or before `earliest`, never above `cap`.
+function readSpanReaching(now, earliest, floor, cap) {
+  let span = calendarDaysBetween(earliest, dateOnly(now));
+  if (span == null || span < floor) span = floor;
   let start = lunchMoneyTransactionsUrl(now, span).startDate;
-  while (start && start > earliest && span < RECONCILE_HISTORY_DAYS) {
+  while (start && start > earliest && span < cap) {
     span += 1;
     start = lunchMoneyTransactionsUrl(now, span).startDate;
   }
-  if (span < ordinary) return ordinary;
-  if (span > RECONCILE_HISTORY_DAYS) return RECONCILE_HISTORY_DAYS;
-  return span;
+  return span > cap ? cap : span;
 }
 
 function occurrenceInsideObservationWindow(scheduledDate, window, rules) {
@@ -8407,6 +8443,7 @@ const api = {
   DEFAULT_IDENTITY,
   CURRENT_STATE_HISTORY_DAYS,
   RECONCILE_HISTORY_DAYS,
+  CASH_OPENING_HISTORY_DAYS,
   BILL_PAYMENT_PENDING_DAYS,
   PENDING_COVERAGE_BASIS,
   PENDING_COVERAGE_REQUIRED_EVIDENCE,
