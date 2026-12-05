@@ -69,7 +69,11 @@ const snapshots = {
     // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
     // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
     // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
-    forecast: 'cad54bb567041f4efa2a072c5128e8883eec5449086a2ff613f7180cc374176e',
+    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
+    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
+    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
+    // and no amount, total or trust moved.
+    forecast: '9f3ac5c513daa238268d7ff15ce2a70c78af4d6dc66c07ec5cb007fa3382a986',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -108,7 +112,11 @@ const snapshots = {
     // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
     // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
     // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
-    forecast: '013124cc492c655a536398cedff692dd384462909c33ec03201403757c3dce4e',
+    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
+    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
+    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
+    // and no amount, total or trust moved.
+    forecast: '278c3544f562a9780c6a397ad2eb57c577f159bf18577c35938354ae82de34c6',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -147,7 +155,11 @@ const snapshots = {
     // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
     // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
     // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
-    forecast: 'b3ae779081a9e591f41924a6317909865cbcd68b7463c91e38ac94d295946c81',
+    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
+    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
+    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
+    // and no amount, total or trust moved.
+    forecast: 'fec37f022bdb0bab8a811eb7da845b0976b8434496a0a52005a3f2dc7f6d417e',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

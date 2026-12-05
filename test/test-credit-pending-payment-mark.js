@@ -91,8 +91,13 @@ async function renderCard(pending) {
   let mutant;
   try { mutant = await renderCard(true); }
   finally { fs.readFileSync = realRead; }
-  ok(!/pending/i.test(mutant.row) && !/pending/i.test(mutant.sheet),
-    'MUTANT (pending mark removed): pending row and sheet lose all pending markers, which section 1 rejects');
+  // D10 (#2208): the sheet also lists the pending payer debit in its own "Payments in" list, with that row's own pending
+  // marker. That marker is not the paidPending mark mutated here, so the mutant check names the markers section 1 requires.
+  const paidPendingMarks = html => /aria-label="Payment pending"|aria-label="Paid back[^"]*pending|stack-credit-pend/i.test(html);
+  ok(!/pending/i.test(mutant.row) && !paidPendingMarks(mutant.sheet) && paidPendingMarks(pend.sheet),
+    'MUTANT (pending mark removed): pending row and sheet lose every paid-back pending marker, which section 1 rejects');
+  ok(/is-pending/.test(mutant.sheet) && /Payment sent/.test(mutant.sheet),
+    'control: the mutant sheet still lists the pending payer debit as its own row, so only the paid-back marker went');
 
   console.log(`\n${failures ? 'FAIL' : 'PASS'} credit pending payment mark (${checks - failures}/${checks})`);
   if (failures) process.exit(1);
