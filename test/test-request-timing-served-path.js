@@ -30,8 +30,14 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let passed = 0;
 async function check(name, fn) { await fn(); passed += 1; console.log('  ok ' + name); }
 // Keep the module's own diagnostics lines out of this test's output.
-const realLog = console.log;
-console.log = (...args) => { if (typeof args[0] === 'string' && args[0].startsWith('{"type":"live-refresh')) return; realLog(...args); };
+const realLog = console.log, holdLogs = [];
+console.log = (...args) => {
+  if (typeof args[0] === 'string' && args[0].startsWith('{"type":"live-refresh')) {
+    if (args[0].startsWith('{"type":"live-refresh-display-hold"')) holdLogs.push(JSON.parse(args[0]));
+    return;
+  }
+  realLog(...args);
+};
 
 // The synthetic provider, environment and clock of the observation-memory
 // suite, so the first provider read qualifies and is retained for replay.
@@ -207,11 +213,34 @@ async function until(predicate, label) {
       const R = freshProcess();
       const clean = await servedBy(R, withhold, { forceRefresh: true });
       assert.deepEqual(clean.paths, ['provider-job']);
+      holdLogs.length = 0;
       fs.writeFileSync(flag, '1');
-      const held = await servedBy(R, withhold, { forceRefresh: true });
-      fs.rmSync(path.dirname(flag), { recursive: true, force: true });
-      assert.equal(held.data.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld', 'the last full picture served it');
-      assert.deepEqual(held.paths, ['retained']);
+      try {
+        const held = await servedBy(R, withhold, { forceRefresh: true });
+        assert.equal(held.data.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld', 'the last full picture served it');
+        assert.deepEqual(held.paths, ['retained']);
+        assert.deepEqual(holdLogs, [{ type: 'live-refresh-display-hold', kind: 'whole-display',
+          holds: ['operating-plan-unavailable'] }], 'one closed log for the completed attempt, before teardown');
+        const replay = await servedBy(R, withhold, { preferObservation: true });
+        assert.deepEqual(replay.paths, ['retained']);
+        assert.equal(holdLogs.length, 1, 'a held memory replay is not another attempt');
+      } finally { fs.rmSync(path.dirname(flag), { recursive: true, force: true }); }
+    });
+
+    await check('card display log transports closed card codes and kinds, never raw identity or quantities', () => {
+      const Diagnostics = require('../scripts/coverage-diagnostics');
+      const detail = Diagnostics.displayHoldDetail({
+        issues: [{ code: 'coverage-replacement-ambiguous', ref: 'SYNTHETIC_REF' }, { code: 'SYNTHETIC_RAW' }],
+        refreshHoldCards: [{ cardId: 'SYNTHETIC_CARD' }, { cardId: 'triangle', asOf: 'SYNTHETIC_DATE', amount: 407837 }],
+        unconfirmedCards: [{ codes: ['SYNTHETIC_CODE'], id: 'SYNTHETIC_ID' }],
+      });
+      const hold = Diagnostics.displayHold(['card-purchase-coverage-unconfirmed', 'SYNTHETIC_SECRET'],
+        { ...detail, id: 'SYNTHETIC_WORKER', cardKinds: [...detail.cardKinds, 'SYNTHETIC_RAW'],
+          cardHolds: [...detail.cardHolds, { cardCode: 'SYNTHETIC_CARD', kind: 'coverage-replacement-ambiguous' }] }, true);
+      assert.deepEqual(hold, { type: 'live-refresh-display-hold', kind: 'scoped-card',
+        holds: ['card-purchase-coverage-unconfirmed'], cardKinds: ['coverage-replacement-ambiguous'],
+        knownCardKinds: ['coverage-replacement-ambiguous'],
+        cardHolds: [{ cardCode: 'card-05', kind: 'coverage-replacement-ambiguous' }] });
     });
   } finally {
     await mock.close();

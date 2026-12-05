@@ -497,7 +497,16 @@ const SettlementSave = (() => {
         });
       }).catch(() => text('Assignment controls unavailable.'));
   }
-  return { initialData, publishInitial, initialized, mount };
+  // An ordinary refresh must not race a settlement started in this or
+  // another tab, nor clear or recover a marker on its own.
+  async function publishBackground(publish) {
+    try {
+      const install = () => { if (!pending()) publish(); };
+      if (canLock()) await mutateMarker(install);
+      else install();
+    } catch { /* An unsettled or unreadable view keeps its existing data. */ }
+  }
+  return { initialData, publishInitial, initialized, publishBackground, mount };
 })();
 
 function applyTheme(mode) {
@@ -904,16 +913,89 @@ const App = (() => {
         mount.append(controls);
       }
     }
+    function showRefreshNotice(message) {
+      if (wrap && !notice.isConnected) wrap.prepend(notice);
+      notice.className = 'note-box';
+      notice.textContent = message + ' ';
+      const check = document.createElement('button');
+      check.type = 'button';
+      check.textContent = 'Check for updated data';
+      check.addEventListener('click', () => location.reload());
+      notice.append(check);
+    }
+    let follow = null;
+    function cancelFollow() {
+      if (!follow) return;
+      clearTimeout(follow.timer);
+      follow.controller.abort();
+      follow = null;
+    }
+    function followRefresh(previous) {
+      cancelFollow();
+      const controller = new AbortController();
+      const active = { controller, timer: null };
+      follow = active;
+      const deadline = Date.now() + 155000; // does not extend the server worker's 150s budget
+      let delay = 500;
+      const current = () => active === follow && !controller.signal.aborted && DATA === previous;
+      const finish = (message) => {
+        if (message && current()) showRefreshNotice(message);
+        if (active === follow) cancelFollow();
+      };
+      const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
+      const later = () => {
+        if (!current()) { finish(); return; }
+        if (Date.now() >= deadline) { finish(statusUnavailable); return; }
+        active.timer = setTimeout(check, delay);
+        delay = Math.min(delay * 2, 4000);
+      };
+      async function check() {
+        if (!current()) return;
+        const timeout = setTimeout(() => finish(statusUnavailable), 8000);
+        try {
+          const response = await fetch('/data.json?refresh=status', {
+            credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+          });
+          if (!current()) return;
+          if (response.headers?.get('X-Atlas-Refresh-State') === 'running') { later(); return; }
+          const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
+          if (response.ok && qualified === 'false') {
+            finish('Refresh withheld. This page has not been updated.');
+            return;
+          }
+          if (response.ok && qualified === 'true') {
+            const data = await response.json();
+            if (current() && data?.liveOverlay?.applied === true && !data.liveOverlay.retainedRefresh
+              && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete') {
+              await SettlementSave.publishBackground(() => {
+                if (!current()) return;
+                DATA = data;
+                const asof = $('asof');
+                if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
+                notice.remove();
+                rerender();
+              });
+              finish();
+              return;
+            }
+          }
+          finish(statusUnavailable);
+        } catch { finish(statusUnavailable); }
+        finally { clearTimeout(timeout); }
+      }
+      later();
+    }
     refresh.addEventListener('click', () => load(true));
     function load(forceRefresh = false) {
       if (publicationFailed) { location.reload(); return; }
       if (loading) return;
+      cancelFollow();
       loading = true;
       if (wrap && !notice.isConnected) wrap.prepend(notice);
       isolateShell();
       refresh.disabled = true;
       const controller = new AbortController();
-      let publicationStarted = false;
+      let publicationStarted = false, backgroundRefresh = false;
       const attempt = { signal: controller.signal,
         current: () => activeLoad === attempt && !cancelled && DATA === null && !publicationStarted };
       activeLoad = attempt;
@@ -940,6 +1022,8 @@ const App = (() => {
         .then(async r => {
           if (r.status === 401) { location.href = '/login'; throw new Error('auth'); }
           if (!r.ok) throw new Error('data unavailable');
+          backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
+            || forceRefresh && r.status === 202;
           const json = await r.json();
           timing?.fetchEnd();
           return json;
@@ -962,13 +1046,30 @@ const App = (() => {
           })
           .catch(() => null)
         : Promise.resolve(null));
-      Promise.all(wants).then(async ([d, p, h]) => {
+      // Optional history cannot delay a usable dated Budget while its
+      // provider check runs. Keep any feed already ready and attach late
+      // successes to the same document without reacquiring financial data.
+      const optional = [null, null];
+      const collect = Promise.all(wants.slice(1).map((promise, i) => promise.then(value => { optional[i] = value; })));
+      let follows = null, initializing = false;
+      wants[0].then(async d => {
+        // Only a server-announced background check changes the boot order.
+        // A complete data response still hands all inputs to the first render.
+        if (!backgroundRefresh) await collect;
+        const [p, h] = optional;
         if (controller.signal.aborted) throw new Error('load cancelled');
-        // Existing once-wired views capture their initial inputs. A successful
-        // forced check rebuilds every view; the next boot replays its evidence.
-        if (forceRefresh) { location.reload(); return; }
+        // An accepted check is not a completed observation. Keep the current
+        // view visible; reloading immediately would only fetch the old picture.
+        if (forceRefresh && backgroundRefresh && DATA !== null) {
+          follows = DATA;
+          restoreShell();
+          showRefreshNotice('Refresh running in the background.');
+          return;
+        }
+        // Legacy completed responses still rebuild the once-wired views.
+        if (forceRefresh && !backgroundRefresh) { location.reload(); return; }
         await SettlementSave.publishInitial(attempt, d, () => {
-          publicationStarted = true;
+          publicationStarted = initializing = true;
           DATA = d; PERIODS = p || null; HISTORY = h || null;
           const asof = $('asof');
           if (asof) asof.textContent = formatSiteAsOfChip(d, PERIODS);
@@ -976,6 +1077,16 @@ const App = (() => {
           if (timing) timing.firstRender(rerender); else rerender();
         });
         await SettlementSave.initialized(attempt);
+        if (backgroundRefresh) follows = d;
+        if (backgroundRefresh) {
+          // A late optional feed is not a fresh Budget observation.
+          collect.then(() => {
+            if (activeLoad !== attempt || !initializing || !DATA) return;
+            if (PERIODS === optional[0] && HISTORY === optional[1]) return;
+            [PERIODS, HISTORY] = optional;
+            rerender();
+          });
+        }
         refresh.disabled = false;
         restoreShell();
         notice.remove();
@@ -1004,7 +1115,12 @@ const App = (() => {
         retry.textContent = publicationFailed ? 'Reload page' : 'Retry';
         retry.addEventListener('click', () => publicationFailed ? location.reload() : load(forceRefresh));
         notice.append(retry);
-      }).finally(() => { loading = false; refresh.disabled = publicationFailed; clearTimeout(timer); });
+      }).finally(() => {
+        loading = false;
+        refresh.disabled = publicationFailed;
+        clearTimeout(timer);
+        if (follows && !publicationFailed && DATA === follows) followRefresh(follows);
+      });
     }
     load();
     watchBudgetRelease();

@@ -176,7 +176,23 @@ async function atlas(mock, { mcp = false, canonical = null, preload = null } = {
     return { base, cookie, close, mcpToken: auth ? await auth.token(MCP_RESOURCE) : null };
   } catch (error) { await close(); throw error; }
 }
-module.exports = { provider, atlas, environment, CLOCK, PASS, TOKEN, until, pause };
+// Tests of the completed publication read it on a later browser open.
+// The HTTP response that started work must already have ended.
+async function settledBrowserPage(site, force = false) {
+  const get = query => fetch(site.base + '/data.json' + query, { headers: { cookie: site.cookie } });
+  let response = await get(force ? '?refresh=force' : '');
+  if (response.headers.get('X-Atlas-Refresh-State') !== 'running') return response;
+  const assert = require('node:assert/strict');
+  assert.equal(response.status, force ? 202 : 200);
+  await response.arrayBuffer();
+  await until(async () => {
+    response = await get('');
+    if (response.headers.get('X-Atlas-Refresh-State') !== 'running') return true;
+    await response.arrayBuffer(); return false;
+  }, 'background browser observation finishes');
+  return response;
+}
+module.exports = { provider, atlas, environment, CLOCK, PASS, TOKEN, until, pause, settledBrowserPage };
 
 if (require.main === module) (async () => {
   const assert = require('node:assert/strict');
@@ -513,6 +529,7 @@ if (require.main === module) (async () => {
         true, 'receipt after an uncertain write reflects the post-write check, not a stale qualified replay');
     }
 
+    mock.account(424242); // The browser may reuse only a provider-attested household.
     // A Lunch Money edit changes only the recurring link on the same row.
     // Keep this server, canonical context and clock alive across every edit:
     // the Refresh button must replace the previous retained source evidence.
@@ -543,9 +560,9 @@ if (require.main === module) (async () => {
           else transaction.recurring_id = recurringId;
           mock.payload(payload);
           const beforeRefresh = mock.calls.length;
-          const refreshed = await fetch(app.base + '/data.json?refresh=force', { headers: { cookie: app.cookie } });
+          const refreshed = await settledBrowserPage(app, true);
           check(refreshed.status, 200, label + ': authenticated Refresh succeeds');
-          check(refreshed.headers.get('X-Atlas-Observation-Source'), 'provider', label + ': Refresh re-reads provider');
+          check(refreshed.headers.get('X-Atlas-Observation-Source'), 'memory', label + ': subsequent open serves the new observation');
           check(refreshed.headers.get('X-Atlas-Observation-Qualified'), 'true', label + ': fresh evidence qualifies');
           check(mock.calls.length - beforeRefresh, PROVIDER_GETS, label + ': next Refresh performs a full provider read');
           const fresh = await refreshed.json();
@@ -581,7 +598,7 @@ if (require.main === module) (async () => {
           check((await fetch(app.base + '/data.json?' + query, { headers: { cookie: app.cookie } })).status, 400, 'malformed force option rejected');
         }
         const routeCount = mock.calls.length;
-        const live = await fetch(app.base + '/data.json', { headers: { cookie: app.cookie } });
+        const live = await settledBrowserPage(app);
         check(live.status, 200, 'authenticated first read succeeds'); check(await live.json(), direct, 'actual route publication conservation');
         check(mock.calls.length - routeCount, PROVIDER_GETS, 'new server process has no restored evidence');
         const routeCachedCount = mock.calls.length;
@@ -606,13 +623,14 @@ if (require.main === module) (async () => {
           check(mock.calls.length - mcpCount, PROVIDER_GETS, 'MCP current read remains live');
         } finally { await client.close(); }
         mock.mode('failure');
-        check((await fetch(app.base + '/data.json?refresh=force', { headers: { cookie: app.cookie } })).status, 503, 'actual force failure is explicit');
-        const retryCount = mock.calls.length;
-        await fetch(app.base + '/data.json', { headers: { cookie: app.cookie } });
-        check(mock.calls.length > retryCount, true, 'opening after failed force cannot hide failure behind old success');
+        const failed = await settledBrowserPage(app, true);
+        check(failed.status, 200, 'a failed check can still serve the dated picture');
+        check(failed.headers.get('X-Atlas-Observation-Qualified'), 'false', 'opening after a failure never labels the earlier check current');
+        check((await failed.json()).liveOverlay.retainedRefresh?.attempt?.qualified, false, 'the earlier picture keeps a failed attempt receipt');
         mock.mode('ok');
       } finally { await app.close(); }
     }
+    mock.account(null); // The following legacy assistant receipt fixtures use no budget identity.
     // Packet consumers over HTTP: /assistant/current and MCP get_atlas_current
     // carry the same receipt the in-process projector produces. The child's
     // synthetic evidence clock is CLOCK (the preload stubs Date.now, which

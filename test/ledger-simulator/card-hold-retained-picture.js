@@ -247,17 +247,138 @@ async function checkRefreshAndReplay(multi = false) {
         ['mixed affected categories', input => { input.payload.transactions[2].category_name = 'Fuel'; }],
       ]) {
         const fixture = nativeCandidate(change, 624);
-        const rejected = await fetch(fixture);
-        assert.equal(rejected.liveOverlay.scopedCardRefresh, undefined, reason);
-        assert.equal(rejected.liveOverlay.retainedRefresh?.observedAt, clear.liveOverlay.fetchedAt, reason);
+        const heldLines = await fetch(fixture);
+        if (reason === 'unreadable unit') {
+          assert.equal(heldLines.liveOverlay.scopedCardRefresh, undefined, 'source qualification still refuses invalid currency');
+          assert.equal(heldLines.liveOverlay.retainedRefresh?.observedAt, clear.liveOverlay.fetchedAt);
+        } else {
+          assert.equal(heldLines.liveOverlay.scopedCardRefresh, true, reason);
+          assert.equal(heldLines.liveOverlay.retainedRefresh, undefined, reason);
+          assert.equal(billsRow(heldLines).value, 624, reason);
+          assert.ok(credit(report(heldLines)).lines.every(line => line.target.amount === null), reason);
+        }
       }
+      // OD-094: a generic posted Bills debit carries its own qualified
+      // card note. A stale issuer reading is neither required nor refreshed
+      // by it. The two independently scoped replacements above must not
+      // withhold the new payment to a third card, even before its mirror.
+      function namedDebit(issuer) {
+        const input = makeTwin('2026-09-20');
+        input.payload.accounts[0].balance = 602;
+        input.payload.accounts.find(account => account.id === 3007).balance_last_update = '2026-09-17T17:00:00Z';
+        input.payload.transactions.push({
+          id: 7770004, account_id: 3001, date: input.asOf, amount: 8,
+          payee: 'Invented generic debit', category_name: 'Credit Card Payment',
+          notes: 'card payment: Triangle Mastercard', currency: 'cad', is_pending: false, status: 'reviewed',
+        });
+        if (issuer) input.payload.transactions.push({
+          id: 7770006, account_id: 3007, date: input.asOf, amount: -8,
+          payee: 'Invented issuer receipt', category_name: 'Credit Card Payment',
+          currency: 'cad', is_pending: false, status: 'reviewed',
+        });
+        return input;
+      }
+      for (const issuer of [false, true]) {
+        const input = namedDebit(issuer);
+        const observation = Live.fromObservation(input).data;
+        assert.equal(Memory.completeTransactionCohort(observation), true);
+        const coverage = reports(observation).cardPurchaseCoverage;
+        const accepted = await fetch(input);
+        assert.equal(accepted.liveOverlay.scopedCardRefresh, true,
+          'an exact Bills note admits independent slices without the issuer credit');
+        assert.equal(accepted.liveOverlay.fetchedAt, now);
+        assert.equal(accepted.liveOverlay.retainedRefresh, undefined);
+        assert.equal(billsRow(accepted).value, 602, 'observed Bills has already paid this debit');
+        assert.equal(coverage.payments.length, 1, 'one payment, even with its later issuer mirror');
+        assert.equal(coverage.payments[0].amount, 8);
+        assert.equal(coverage.payments[0].backfill, 8);
+        assert.ok(!coverage.issues.some(issue => issue.code === 'coverage-payment-destination-unconfirmed'));
+        const view = report(accepted), other = credit(view).lines.find(line => line.id === 'triangle');
+        assert.equal(other.cardActivityHold, undefined);
+        assert.equal(other.paidBack.amount, 8);
+        assert.equal(view.stackSummary.surplus.amount, null, 'replacement ambiguity still withholds combined cash');
+      }
+
+      // Moving the first-proof note onto the affected card cannot
+      // certify an unresolved twin. Unlike the disjoint-card control
+      // above, the combined total is still unknowable.
+      const sameCard = fixture([...twin, ['bills', 8, null, 'cash', {
+        payee: 'Invented generic debit', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa',
+      }]], 602);
+      const sameProof = reports(Live.fromObservation(sameCard).data);
+      assert.ok(sameProof.cardPurchaseCoverage.issues.some(issue => issue.code === 'coverage-replacement-ambiguous'));
+      assert.equal(sameProof.payPeriodViews.find(row => row.role === 'active').stackSummary.surplus.amount, null);
+
       const underBacked = nativeCandidate(undefined, 120);
       assert.equal(reports(Live.fromObservation(underBacked).data).cardPurchaseCoverage.refreshHoldCards, undefined,
         'verified Bills stock must back every candidate, not just the incumbent first copy');
-      assert.equal((await fetch(underBacked)).liveOverlay.retainedRefresh.attempt.qualified, false);
-      const shared = await fetch(makeTwin('2026-09-20', true));
-      assert.equal(shared.liveOverlay.scopedCardRefresh, undefined, 'an ambiguous destination stays a whole-picture hold');
-      assert.equal(shared.liveOverlay.retainedRefresh.attempt.qualified, false);
+      const heldBacking = await fetch(underBacked);
+      assert.equal(heldBacking.liveOverlay.scopedCardRefresh, true);
+      assert.equal(report(heldBacking).balanceAfterDeductions, null);
+      assert.equal(report(heldBacking).fromTodayFunding.availableNow, null);
+      // One bank-posted Bills debit whose destination is unconfirmed is not a card receipt.
+      // It can coexist with independently proved, stale replacement shapes without retaining old unrelated cash.
+      const soft = makeTwin('2026-09-20');
+      soft.payload.transactions.push({ id: 7770010, account_id: 3001, date: soft.asOf, amount: 19,
+        payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', currency: 'cad', is_pending: false, status: 'reviewed' });
+      soft.payload.accounts[0].balance = 611;
+      const mixed = reports(Live.fromObservation(soft).data).cardPurchaseCoverage;
+      assert.ok(mixed.issues.some(issue => issue.code === 'coverage-payment-destination-unconfirmed'), 'destination still reads unconfirmed');
+      assert.ok(mixed.issues.some(issue => issue.code === 'coverage-replacement-ambiguous'), 'replacement still reads ambiguous');
+      assert.equal(mixed.payments.length, 0, 'anonymous Bills debit pays no card in Forecast');
+      const released = await fetch(soft);
+      assert.equal(released.liveOverlay.scopedCardRefresh, true, 'the two replacement holds are scoped even with an unallocated Bills debit');
+      assert.equal(released.liveOverlay.fetchedAt, now);
+      assert.equal(released.liveOverlay.retainedRefresh, undefined);
+      assert.equal(billsRow(released).value, 611, 'unrelated Bills cash advances');
+      const mixedView = report(released), mixedCredit = credit(mixedView);
+      assert.equal(mixedView.balanceAfterDeductions, null);
+      assert.equal(mixedView.stackSummary.surplus.amount, null);
+      assert.equal(mixedView.fromTodayFunding.availableNow, null);
+      assert.equal(mixedCredit.totals.target.amount, null);
+      assert.ok(mixedCredit.unconfirmedPayments.some(row => row.amount === 19), 'the unallocated debit still reads To confirm');
+      assert.ok(relevant(mixedCredit.lines).every(line => line.cardActivityHold === true));
+      assert.equal(mixedCredit.lines.find(line => line.id === 'triangle').cardActivityHold, undefined);
+      const mixedPage = await loadStackPage({ data: released, periods: { monthly: [] } });
+      assert.equal(mixedPage.status(), 'rendered');
+      const currentCash = mixedPage.blockHtml('cards').split('data-stack-card="billsacct"')[1]?.split('</summary>')[0];
+      assert.match(currentCash, /\$611\b/, 'Stack prints the current observed Bills balance');
+      const mixedRoot = mixedPage.document.getElementById('stack-root');
+      assert.match(mixedRoot.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
+
+      const sharedInput = makeTwin('2026-09-20', true);
+      sharedInput.payload.accounts[0].balance = 625;
+      sharedInput.payload.transactions.push({ id: 7770099, account_id: 3002, date: sharedInput.asOf, amount: 13,
+        payee: 'Invented diner', category_name: 'Restaurants', currency: 'cad', is_pending: false, status: 'reviewed' });
+      const shared = await fetch(sharedInput);
+      assert.equal(shared.liveOverlay.scopedCardRefresh, true, 'shared destination cannot freeze independent observations');
+      assert.equal(shared.liveOverlay.retainedRefresh, undefined);
+      assert.equal(billsRow(shared).value, 625);
+      const uncertain = reports(shared).cardPurchaseCoverage;
+      for (const code of ['coverage-payment-destination-unconfirmed', 'coverage-replacement-ambiguous'])
+        assert.ok(uncertain.issues.some(issue => issue.code === code));
+      assert.equal(uncertain.status, 'unavailable');
+      assert.equal(uncertain.payments.length, 0);
+      const sharedView = report(shared);
+      assert.equal(sharedView.start, mixedView.start);
+      assert.deepEqual(sharedView.stackSummary.income, mixedView.stackSummary.income);
+      assert.deepEqual(sharedView.stackSummary.bills, mixedView.stackSummary.bills);
+      assert.equal(sharedView.householdBudget.find(row => row.id === 'restaurants').spent, 13);
+      assert.equal(sharedView.householdBudget.find(row => row.id === 'groceries').spent, null);
+      assert.equal(sharedView.balanceAfterDeductions, null);
+      assert.equal(sharedView.fromTodayFunding.availableNow, null);
+      assert.equal(sharedView.stackSummary.surplus.amount, null);
+      assert.equal(sharedView.stackSummary.surplus.terms?.credit, undefined);
+      assert.equal(credit(sharedView).totals.target.amount, null);
+      assert.ok(credit(sharedView).lines.every(line => line.cardActivityHold && line.paidBack.amount === null
+        && line.target.amount === null && !line.cardActivityAsOf));
+      const sharedPacket = buildPacket({ data: shared, periods: { monthly: [] }, questionsMarkdown: '' });
+      assert.ok(sharedPacket.current.creditRepayments.lines.every(line => line.paidBack === null && line.target === null));
+      const sharedPage = await loadStackPage({ data: shared, periods: { monthly: [] } });
+      assert.equal(sharedPage.status(), 'rendered');
+      const sharedRoot = sharedPage.document.getElementById('stack-root');
+      assert.match(sharedRoot.querySelector('[data-stack-updated]').textContent, /Sep.*20/);
+      assert.doesNotMatch(sharedRoot.querySelector('[data-stack-refresh-status]').textContent, /Refresh withheld/);
       return;
     }
     const cold = await fetch(fixture(ambiguous, 590));
@@ -266,7 +387,7 @@ async function checkRefreshAndReplay(multi = false) {
     assert.equal(coldAdvice.cardPurchaseCoverage.status, 'unavailable');
     assert.equal(available(coldAdvice), null, 'unproven available cash stays unknown');
 
-    const clear = await fetch(baseline), clearAt = now;
+    const clear = await fetch(baseline);
     assert.equal(clear.liveOverlay.retainedRefresh, undefined);
     assert.equal(billsRow(clear).evidenceDate, baseline.asOf, 'the bank reading supplies the overlaid row date');
     assert.equal(available(reports(clear)), 500 - 25 - 150, 'cash less the minimum and the grocery reserve');
@@ -281,22 +402,26 @@ async function checkRefreshAndReplay(multi = false) {
       assert.ok(current.cardPurchaseCoverage.issues.some(row => row.code === issue), name);
       assert.equal(available(current), null, name);
       const held = await fetch(input);
-      assert.equal(held.liveOverlay.retainedRefresh?.observedAt, clearAt, name);
-      assert.equal(held.liveOverlay.retainedRefresh.attempt.qualified, false, name);
-      assert.equal(held.refreshTrust.displayState, 'attention-needed', name);
-      assert.deepEqual(held.plan, clear.plan, name + ' leaves the earlier financial picture whole');
+      if (name === 'unreadable units') {
+        assert.equal(held.liveOverlay.scopedCardRefresh, undefined, 'source qualification still refuses invalid currency');
+        assert.equal(billsRow(held).value, 500);
+      } else {
+        assert.equal(held.liveOverlay.retainedRefresh, undefined, name);
+        assert.equal(held.liveOverlay.scopedCardRefresh, true, name);
+        assert.equal(held.refreshTrust.displayState, 'attention-needed', name);
+        assert.equal(available(reports(held)), null, name);
+      }
     }
 
     const calls = mock.calls.length;
     const replay = await Refresh.serve(baseline.data, env, { preferObservation: true });
     assert.equal(mock.calls.length, calls, 'ordinary load replays the held source');
-    assert.equal(replay.liveOverlay.retainedRefresh.observedAt, clearAt);
-    assert.equal(replay.liveOverlay.retainedRefresh.attempt.source, null);
+    assert.equal(replay.liveOverlay.retainedRefresh, undefined);
+    assert.equal(replay.liveOverlay.scopedCardRefresh, true);
     const page = await loadStackPage({ data: replay, periods: { monthly: [] } });
     assert.equal(page.status(), 'rendered');
     const billsCard = page.blockHtml('cards').split('data-stack-card="billsacct"')[1]?.split('</summary>')[0];
-    assert.match(billsCard, /\$500\b/);
-    assert.doesNotMatch(billsCard, /\bnow\b/);
+    assert.match(billsCard, /\$592\b/);
 
     const staleOne = fixture(twin, 596, x => {
       x.payload.accounts[3].balance_last_update = '2026-09-17T17:00:00Z';
@@ -348,7 +473,7 @@ async function checkRefreshAndReplay(multi = false) {
 
 async function proveCardHoldRetainedPicture() {
   const restoreFiles = useInventedFiles();
-  try { await checkRefreshAndReplay(); await checkRefreshAndReplay(true); }
+  try { await checkRefreshAndReplay(true); await checkRefreshAndReplay(); }
   finally { restoreFiles(); }
 }
 

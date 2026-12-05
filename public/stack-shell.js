@@ -153,7 +153,8 @@ try {
       ? String(b.getUTCDate()) : rangeDate.format(b));
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
-  const state = { ready: false, data: null, periods: null, recommendation: null, selectedPeriodKey: null, savedBudgetClose: null };
+  const state = { ready: false, data: null, periods: null, recommendation: null,
+    selectedPeriodKey: null, savedBudgetClose: null, heldPaydayKey: null };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -174,6 +175,7 @@ try {
   const views = () => (state.recommendation && Array.isArray(state.recommendation.payPeriodViews)
     ? state.recommendation.payPeriodViews.filter(v => v && typeof v.start === 'string') : []);
   const keyOf = view => view.start;
+  const currentKey = (list = views()) => state.heldPaydayKey || list.find(v => v.role === 'active')?.start;
   // A completed period whose saved close could not be read (Forecast's savedHistoryUnavailable marker, and no saved
   // close) is a rebuild from today's plan, not the period. The Stack page prints no figure for it, never that rebuild
   // (it would read one way on a first load and another after the saved close loads): the shell hands every block and chip
@@ -183,12 +185,25 @@ try {
     'savedHistoryUnavailable'];
   const historyUnavailable = view => !!view && (view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
     && !!view.savedHistoryUnavailable && view.savedHistoryUnavailable.status === 'unavailable';
+  // The one figure a failed archive read does not take: a past period's surplus that Forecast published from a posted,
+  // qualified payday transfer (basis posted-payday-transfer, dated by that transfer). It never came from the archive or
+  // from today's plan, so the failed read cannot make it a rebuild. A reconstruction or a recorded snapshot is not it and
+  // stays unavailable. Forecast's own object is passed on unchanged; nothing is computed here.
+  const provedSurplus = view => {
+    const surplus = view && view.stackSummary && view.stackSummary.surplus;
+    return surplus && surplus.basis === 'posted-payday-transfer' && surplus.projected === false && surplus.trust === 'calculated'
+      && surplusOf(view) !== null && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+      ? surplus : null;
+  };
   function withholdUnavailableHistory(recommendation) {
     const list = recommendation && Array.isArray(recommendation.payPeriodViews) ? recommendation.payPeriodViews : null;
     if (!list || !list.some(historyUnavailable)) return recommendation;
-    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => (historyUnavailable(view)
-      ? Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]))
-      : view)) });
+    return Object.assign({}, recommendation, { payPeriodViews: list.map(view => {
+      if (!historyUnavailable(view)) return view;
+      const identity = Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(view, key)).map(key => [key, view[key]]));
+      const kept = provedSurplus(view);
+      return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
+    }) });
   }
   const surplusOf = view => {
     const s = view && view.stackSummary && view.stackSummary.surplus;
@@ -201,6 +216,61 @@ try {
   // Formatted by app.js formatCompleteRefreshTime. Dates only: no banner (owner, 2026-11-20).
   const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
     && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
+  // A refused check does not move the bank evidence date, and it does not stop the calendar: the pay period rolls on
+  // the household's own payday schedule, however many paydays the old evidence is behind (owner, OD-092). The server's
+  // attempt time only locates the calendar's current period (Forecast.spendingCycle); it cannot promote the old
+  // Forecast's projection to that period's observed figures. Returns the attempt's day and that period, or null.
+  function heldPayday(data, list) {
+    const retained = data?.liveOverlay?.retainedRefresh;
+    const stamp = retained?.attempt?.attemptedAt;
+    const attemptedAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(stamp || '') ? instant(stamp) : null;
+    const observedAt = instant(retained?.observedAt);
+    if (data?.liveOverlay?.applied !== true || retained?.attempt?.qualified !== false
+      || retained.asOf !== data.meta?.asOf || !attemptedAt || !observedAt || Date.parse(attemptedAt) <= Date.parse(observedAt)) return null;
+    const day = Forecast.financialDate(attemptedAt);
+    const prior = Forecast.spendingCycle(data.plan, retained.asOf);
+    const current = Forecast.spendingCycle(data.plan, day);
+    const active = list.find(v => v.role === 'active');
+    if (!active || !prior || !current || prior.start !== active.start || prior.end !== active.end
+      || current.start < prior.nextPayday) return null;
+    return { day, cycle: current, priorStart: prior.start };
+  }
+  // The recommendation with the calendar's current period in place of the one the old evidence called active. That period
+  // is Forecast's own plan-only reading for the attempt's day (no overlay: no balance, actual or card evidence), so it
+  // carries the scheduled lines and the stacks the plan alone supports, and every evidence-dependent amount stays
+  // unavailable. The old period keeps its dated figures as history; a period skipped between the two was never observed,
+  // so it keeps its identity only. Null when Forecast does not publish that period (the old page then stays).
+  // The plan's balances are the old evidence's (an opening, a current balance and what follows from them), so the new
+  // period carries none of them: they read as unavailable, never as this period's observation.
+  const OLD_BALANCE_KEYS = ['opening', 'openingAsOf', 'openingSource', 'paydayBoundaryOpening', 'liveCurrentBalance', 'currentBalance',
+    'available', 'afterRemainingBills', 'afterBills', 'afterHouseholdBudget', 'balanceAfterDeductions', 'predictedEndingBalance',
+    'predictedEndingBalanceIdentity', 'predictedEndingBalanceTerms', 'afterDebtRepayment', 'afterBigPurchases', 'projectedEnding',
+    'leftover', 'cashNote'];
+  function withoutOldBalances(view) {
+    const out = { ...view, openingKnown: false };
+    for (const key of OLD_BALANCE_KEYS) delete out[key];
+    return out;
+  }
+  function calendarPeriodRecommendation(data, recommendation, held, periods) {
+    const bare = { ...data, meta: { ...data.meta, asOf: held.day } };
+    delete bare.liveOverlay;
+    const fresh = Forecast.recommend(data.plan, held.day, Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null }));
+    const view = fresh?.payPeriodViews?.find(v => v && v.start === held.cycle.start && v.end === held.cycle.end);
+    if (!view) return null;
+    const identity = v => Object.fromEntries(HISTORY_IDENTITY_KEYS.filter(key => Object.prototype.hasOwnProperty.call(v, key))
+      .map(key => [key, v[key]]));
+    const rows = [];
+    for (const v of recommendation.payPeriodViews) {
+      if (v.start === held.cycle.start) continue;
+      if (v.start === held.priorStart) rows.push({ ...v, role: 'past', timelineRole: 'past' });
+      else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
+      else rows.push(v);
+    }
+    rows.push(withoutOldBalances(view));
+    rows.sort((x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : 0));
+    return { ...recommendation, payPeriodViews: rows };
+  }
+
   function updatedInstant(d) {
     const overlay = d && d.liveOverlay;
     const syncAt = overlay && overlay.applied === true && overlay.currentPeriodActuals
@@ -229,11 +299,11 @@ try {
   }
 
   function timelineHtml() {
-    const list = views();
+    const list = views(), now = currentKey(list);
     const chips = list.map(view => {
       const key = keyOf(view), amount = surplusOf(view), neg = amount != null && amount < 0;
       const surplus = view.stackSummary && view.stackSummary.surplus;
-      const current = view.role === 'active';
+      const current = key === now;
       // Owner direction (Dale, 2026-11-20 walk): no dashed or dotted outline on a future period; every chip has the
       // design's plain fill. A period with no published surplus shows a dash (F8), never $0 and never a blank, in the
       // same type as every other figure (owner decision, Dale, 2026-11-23: no estimate styling).
@@ -253,10 +323,10 @@ try {
 
   // The design's period chip (owner, Dale, 2026-11-20: "Follow the design"): "This pay period" on the current period,
   // "Last pay period" on the one before it, "Past" on earlier ones. A future period shows no chip (owner: no
-  // "Projected" word). The order is Forecast's own list of periods; nothing is inferred from dates here.
+  // "Projected" word). The order is Forecast's own list of periods.
   function periodChip(view) {
-    const list = views(), i = list.indexOf(view), now = list.findIndex(v => v.role === 'active');
-    if (view.role === 'active') return 'This pay period';
+    const list = views(), i = list.indexOf(view), key = currentKey(list), now = list.findIndex(v => keyOf(v) === key);
+    if (keyOf(view) === key) return 'This pay period';
     if (now < 0 || i < 0 || i > now || view.timelineRole === 'future' || view.evidenceState === 'projected') return '';
     return i === now - 1 ? 'Last pay period' : 'Past';
   }
@@ -347,8 +417,7 @@ try {
       }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
-      const active = views().find(v => v.role === 'active');
-      const key = chip ? chip.getAttribute('data-stack-period') : now && active ? keyOf(active) : null;
+      const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
       if (!key) return;
       centre = true;
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
@@ -425,9 +494,10 @@ try {
       : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
     const cashControls = el.querySelector('[data-stack-cash-info]');
-    const restoreCash = cashControls.hidden && !saved;
-    cashControls.hidden = !!saved;
-    if (saved) el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
+    const hideCash = !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
+    const restoreCash = cashControls.hidden && !hideCash;
+    cashControls.hidden = hideCash;
+    if (hideCash) el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
     else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
@@ -700,6 +770,7 @@ try {
     // A retained (dated) refresh must always show its freshness: when no date can be printed, the previous page, which
     // says so, stays (Atlas, #1439).
     if (d && d.liveOverlay && d.liveOverlay.retainedRefresh && !updatedInstant(d)) throw new Error('retained refresh without a printable date');
+    const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
@@ -716,10 +787,13 @@ try {
     state.savedBudgetClose = settlement.kind === 'unavailable' ? null
       : Forecast.savedBudgetCloseDisplay(d, state.recommendation);
     const list = views();
-    if (!list.some(v => keyOf(v) === state.selectedPeriodKey)) {
-      const active = list.find(v => v.role === 'active');
-      const initial = state.savedBudgetClose || active || list[0];
-      state.selectedPeriodKey = initial ? keyOf(initial) : null;
+    const calendar = heldPayday(d, list);
+    const rolled = calendar ? calendarPeriodRecommendation(d, state.recommendation, calendar, periods) : null;
+    const held = rolled ? calendar : null;
+    state.heldPaydayKey = held ? held.cycle.start : null;
+    if (rolled) state.recommendation = rolled;
+    if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
+      state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     state.ready = true;
   }

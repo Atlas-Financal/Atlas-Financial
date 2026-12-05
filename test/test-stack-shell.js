@@ -178,8 +178,8 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
     && !!accountRowFn && /txMoney\(/.test(accountRowFn[0]),
   'in stack-cards.js, cents: true lives in txMoney (called only by accountRow) and nowhere else but the Budget reserve row');
   const centsUses = (cardsSrc.match(/cents: true/g) || []).length;
-  const reserveCents = cardsSrc.includes('money(view.budgetHold, { cents: true })');
-  ok(centsUses === 2 && reserveCents, 'stack-cards.js has exactly two cents: true uses: txMoney and the Budget reserve row (budgetHold)', String(centsUses));
+  const reserveCents = cardsSrc.includes('money(reserveFigure, { cents: true })');
+  ok(centsUses === 2 && reserveCents, 'stack-cards.js has exactly two cents: true uses: txMoney and the Budget reserve row (the reserve figure)', String(centsUses));
 }
 
 console.log('8. a sheet holds the page still (the browser proof is test/browser-stack-sheet-scroll.js, local; iOS Safari bug, owner phone, 2026-11-20)');

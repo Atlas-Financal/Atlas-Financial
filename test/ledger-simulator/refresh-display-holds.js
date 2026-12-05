@@ -49,7 +49,11 @@ async function proveRefreshDisplayHolds() {
       return res.json();
     };
     const packet = () => get('/assistant/current', { authorization: 'Bearer ' + Helpers.TOKEN });
-    const browser = () => get('/data.json?refresh=force', { cookie: site.cookie });
+    const browser = async () => {
+      const response = await Helpers.settledBrowserPage(site, true);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
     let retained;
     for (const [early, card, expected] of [[true, false, [planHold]], [false, true, [cardHold]], [true, true, [planHold, cardHold]]]) {
       const payload = providerPayload(early);
@@ -62,6 +66,16 @@ async function proveRefreshDisplayHolds() {
       mock.payload(payload);
       const { metadata } = await packet();
       const receipt = metadata.freshness.retainedRefresh;
+      if (!early && card) {
+        assert.equal(metadata.sourceCheck.qualified, true, 'the card hold did not invalidate the source');
+        assert.equal(receipt, undefined);
+        const shown = await browser();
+        assert.equal(shown.liveOverlay.scopedCardRefresh, true);
+        assert.equal(shown.liveOverlay.retainedRefresh, undefined);
+        assert.equal(shown.plan.startingCash.breakdown.find(row => row.id === 'chequing-a').value, 1215 + 777,
+          'the card-only hold cannot retain the earlier opening');
+        continue;
+      }
       assert.equal(metadata.sourceCheck.reason, 'reconciliation-not-ready');
       assert.equal(receipt.observedAt, oldAt, 'the first rejected read must rehydrate the saved picture');
       assert.equal(receipt.attempt.checkedAt, Helpers.CLOCK);

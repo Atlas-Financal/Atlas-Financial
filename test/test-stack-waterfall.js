@@ -148,7 +148,7 @@ console.log('3. Unpublished values print nothing (F8)');
   const cs = proveSourced(c.innerHTML, saved, 'saved close');
   const blank = cs.filter(x => x.unpublished).map(x => x.source);
   ok(blank.length === 7 && cs.find(x => x.source === W.LINE_SOURCES.total).text === '$2,900'
-    && cs.find(x => x.source === W.LINE_SOURCES.budget).text === '$750',
+    && cs.find(x => x.source === 'budgetHold').text === '$750',
     'its withheld lines are blank; its published total and budget still print', blank.join(', '));
   ok(!/\$0(?![\d.,])/.test(c.innerHTML), 'nothing reads $0');
   ok(/disabled/.test(c.innerHTML) && /<ul class="wf-cards" hidden><\/ul>/.test(c.innerHTML), 'with no published minimums, Credit has no rows to open');

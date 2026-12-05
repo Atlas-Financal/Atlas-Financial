@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events');
 const path = require('node:path');
 const Fixture = require('../fixtures/budget-surface-data');
 const { loadStackPage } = require('../lib/budget-page-harness');
-const { provider, environment, PASS } = require('../test-server-observation-memory');
+const { provider, environment, PASS, settledBrowserPage, until } = require('../test-server-observation-memory');
 const { providerPayload } = require('./early-employer-picture');
 
 const start = '2026-07-31';
@@ -116,9 +116,17 @@ async function withRestart(mock, canonical, history, run) {
     assert.equal(login.status, 302);
     const cookie = login.headers.get('set-cookie').split(';')[0];
     const pageData = async (force = false) => {
-      const response = await fetch(base + (force ? '/data.json?refresh=force' : '/data.json'), { headers: { cookie } });
+      const response = await settledBrowserPage({ base, cookie }, force);
       assert.equal(response.status, 200);
-      return response.json();
+      let data = await response.json();
+      if (!Array.isArray(data.periodHistory)) {
+        await until(async () => {
+          const next = await fetch(base + '/data.json', { headers: { cookie } });
+          data = await next.json();
+          return Array.isArray(data.periodHistory);
+        }, 'the archive is available after the background capture retires');
+      }
+      return data;
     };
     await run(pageData);
     const report = once(child, 'message');
@@ -159,9 +167,9 @@ async function proveColdEmployerSavedClose() {
   try {
     mock.payload(providerPayload(true));
     await withRestart(mock, canonical, 'saved', async read => {
-      const data = await read(); // The first browser response, with empty process memory.
+      const data = await read(); // The first completed publication after the cold response.
       assertHeld(data);
-      assert.ok(Array.isArray(data.periodHistory), 'the first authenticated response carries the saved close');
+      assert.ok(Array.isArray(data.periodHistory), 'the first completed publication carries the saved close');
       assert.deepEqual(data.periodHistory.map(row => row.content.publication), [savedClose().content.publication]);
       const page = await loadStackPage({ data });
       assert.equal(page.status(), 'rendered');
