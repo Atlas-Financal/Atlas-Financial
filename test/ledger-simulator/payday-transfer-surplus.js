@@ -174,6 +174,23 @@ async function provePaydayTransferSurplus() {
   const laterOnly = await readAt(17, [transfer(20, 9999, { when: 17 })], 'T21:00:00.000Z');
   assert.equal(await archivedWith(laterOnly.data), 35.79);
 
+  // Dot BLOCKERS FOUND on #2192 at aa187a4b (record 7442009123), direction 2
+  // continued: capturing that later-only observation must not replace the
+  // earlier proof on cold reopen. The later-only reading is fetched on day 17,
+  // so its capture runs on a day-17 clock — the day-14 clock would reject a
+  // source newer than itself before any correction is attempted.
+  const nowLater = () => new Date(date(17) + 'T22:00:00Z');
+  const captureLater = reading => Capture.captureOnce({ input: reading.input, store, now: nowLater });
+  await captureLater(laterOnly);
+  await captureLater(laterOnly);
+  assert.deepEqual(candidates.filter(c => c.content.kind === 'actual-correction')
+    .map(c => c.content.publication.balanceAfterDeductions), [12.34, 35.79]);
+  const emptyLaterOnly = (await read([])).data;
+  const coldLaterOnly = await loadHistory(store, emptyLaterOnly);
+  const coldSaved = await view(coldLaterOnly.withHistory(emptyLaterOnly));
+  assert.equal(coldSaved.surplus.amount, 35.79);
+  assert.match(coldSaved.html, /Transferred Oct 23/);
+
   await capture(newer);
   await capture(late);
   await capture(newer);

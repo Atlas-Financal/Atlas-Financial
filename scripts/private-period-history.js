@@ -753,6 +753,16 @@ function planAppend(rows, candidate) {
         || latest.content.provenance.fetchedAt >= candidate.content.provenance.fetchedAt)) {
       return { status: 'duplicate', row: latest };
     }
+    // A later-only observation must not move an already-proved earlier date:
+    // when the latest archived proof is dated earlier than the candidate's,
+    // the candidate is not a new revision — the earlier date stands, and the
+    // cold read keeps serving it. An earlier proof (direction 1) or a
+    // same-day correction still appends; only a strictly later date is held.
+    const latestDate = latest?.content.publication?.paydayTransferDate;
+    const candidateDate = candidate.content.publication?.paydayTransferDate;
+    if (latestAmount !== null && latestDate && candidateDate && candidateDate > latestDate) {
+      return { status: 'duplicate', row: latest };
+    }
   }
   const identicalCapture = samePeriod.find(row => row.captureId === candidate.captureId);
   if (identicalCapture) return { status: 'duplicate', row: identicalCapture };
