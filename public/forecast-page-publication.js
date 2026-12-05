@@ -310,7 +310,11 @@
     const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
       && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
-    const items = allItems.filter(item => !(item && gone.has(item.key)));
+    const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
+    const reserveCents = key => cardReserves.has(key) ? cardReserves.get(key).cents : 0;
+    // The row's old need leaves this pour, but a tagged card reservation is
+    // still cash in the pot until the card's payment is reflected in stock.
+    const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);
     const allRows = (funding && Array.isArray(funding.rows) ? funding.rows : [])
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
       .map(row => paidKeys.size && Array.isArray(row.members)
@@ -337,13 +341,16 @@
     let left = coherent ? balance.cents : null, running = balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
-      const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(item.needed)
-        && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
+      const need = gone.has(item?.key) ? 0 : item?.needed;
+      const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(need)
+        && need >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
       if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }
-      const take = Math.min(savingsFigureCents(item.needed), left);
-      left -= take;
+      const needed = savingsFigureCents(need);
+      const share = savingsLinkTarget.poolShare(needed, left, reserveCents(item.key));
+      if (!share) { reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item.key, null); continue; }
+      left = share.left;
       running = stackWeakerTrust(running, item.trust);
-      poured.set(item.key, { saved: take, needed: savingsFigureCents(item.needed), trust: running });
+      poured.set(item.key, { saved: share.saved, needed, trust: running });
     }
     // An item gone from the pour but still on the card sorts first, by date
     // (each is dated before every item still in the pour).
@@ -365,7 +372,7 @@
     // The rows that still share the pour carry the card's figures; a row whose
     // items are all gone from the pour shows its tally only.
     const pourOut = out.filter(item => !afterDate.has(item.id));
-    const offCardPouring = items.some(item => item && offCard.has(item.key));
+    const offCardPouring = items.some(item => item && !gone.has(item.key) && offCard.has(item.key));
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
     const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
@@ -396,7 +403,7 @@
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });
-    return {
+    return savingsLinkTarget.bindStackCardReserves({
       items: out,
       ...(details.length ? { details } : {}),
       totals: {
@@ -408,7 +415,7 @@
         trust: complete ? running : 'unavailable',
         reasons,
       },
-    };
+    }, cardReserves);
   }
   const isStackFigure = v => typeof v === 'number' && Number.isFinite(v);
   const stackCents = v => Math.round(v * 100);

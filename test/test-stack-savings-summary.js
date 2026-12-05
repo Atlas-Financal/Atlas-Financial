@@ -81,7 +81,7 @@ const copies = {
   without: { F: compile(replaceOnce(SOURCE, ' savings: stackSavings(view, result, asOf, plan, opts),', '', 'pass off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
-  noCap: mutant('      const take = Math.min(savingsFigureCents(item.needed), left);', '      const take = savingsFigureCents(item.needed);', 'no cap'),
+  noCap: mutant('    const saved = Math.min(unpaid, left - reserved);', '    const saved = unpaid;', 'no cap'),
   skipUnknown: mutant("      if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }",
     '      if (!known) { poured.set(item && item.key, null); continue; }', 'skip unknown'),
   staleCalculated: mutant("    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };",
@@ -111,12 +111,12 @@ const copies = {
   // A row gone from the pour still counted in the card's totals.
   afterDateCounted: mutant('    const pourOut = out.filter(item => !afterDate.has(item.id));', '    const pourOut = out;', 'after date counted'),
   // The repaired defect (ATLAS REVIEWER 7056773000): an item that has left hands its money onward.
-  handsOnward: mutant("    const items = allItems.filter(item => !(item && gone.has(item.key)));",
-    "    const items = allItems.filter(item => !(item && (gone.has(item.key) || offCard.has(item.key))));", 'hands onward'),
+  handsOnward: mutant("    const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);",
+    "    const items = allItems.filter(item => !offCard.has(item?.key) && (!gone.has(item?.key) || reserveCents(item.key) !== 0));", 'hands onward'),
   // The next card pours today's balance, so a current-period item must not count as gone there.
   goneByOwnStart: mutant("    const pourStart = current && typeof current.start === 'string' ? current.start : null;",
     "    const pourStart = typeof view.start === 'string' ? view.start : null;", 'gone by own start'),
-  hiddenWhenWithheld: mutant('    return {\n      items: out,', '    if (balance.cents === null) return null;\n    return {\n      items: out,', 'hidden when withheld'),
+  hiddenWhenWithheld: mutant('    return savingsLinkTarget.bindStackCardReserves({\n      items: out,', '    if (balance.cents === null) return null;\n    return savingsLinkTarget.bindStackCardReserves({\n      items: out,', 'hidden when withheld'),
 };
 const pour = shipped.pour;
 
