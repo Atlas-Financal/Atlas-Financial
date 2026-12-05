@@ -2,7 +2,7 @@
 /* D2 (lead dispatch 2026-11-18, census 12; gate ruled on #1320): a fixed bill paid in part keeps its remainder reserved.
  * "Fixed" is `amountFixed: true` on the served plan row. Rule 17 (#1832): matching payment history NEVER derives
  * that flag -- only a Dale-confirmed recurring item does, and none exists -- so the tests below set the flag on the
- * plan Forecast reads, standing in for the future Dale-approved derivation, exactly as the derivation would. A hand
+ * served plan through the harness's dataPatch hook, standing in for the future Dale-approved derivation. A hand
  * mark in the canonical plan is still dropped by the served-plan overlay (section 0, 3e); `confirmed` alone is
  * confidence in the planned figure, not a fixed price, so a confirmed bill without the flag is unchanged.
  *
@@ -51,9 +51,14 @@ function world(paid, { confidence = 'confirmed', pool = false, day = 12, fixed =
   if (pool) w.savingsPool = true;
   w.transactions = paid ? [pay(paid, '2026-10-' + String(day).padStart(2, '0'))] : [];
   if (fixed) w.amountHistory = fixedHistory(w.transactions);
+  // Rule 17 (#1832): the history derives no flag, so a fixed bill here carries
+  // amountFixed on the served plan via the harness's dataPatch hook, standing in for the future Dale-approved
+  // derivation. The patch runs after the served-plan overlay (which still drops a hand mark from the canonical
+  // plan), so every consumer of the served document -- recommend here, and the stack page, which re-observes
+  // from the world -- sees the same flag.
+  if (fixed) w.dataPatch = data => { data.plan.bills.find(b => b.id === 'hydro').amountFixed = true; };
   const r = H.observe(w);
   if (r.error) throw r.error;
-  if (fixed) r.plan.bills.find(b => b.id === 'hydro').amountFixed = true;
   const rec = F.recommend(r.plan, w.asOf, { currentPeriodActuals: r.packet });
   const period = rec.defaultView.calendarPeriods.find(p => p.start <= w.asOf && p.end >= w.asOf);
   return { w, rec, period, row: period.bills.find(b => b.id === 'hydro'), day0: rec.sim.daily[0].balance,
