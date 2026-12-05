@@ -74,15 +74,16 @@
       && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
   }
   // Whether a pending Bills debit is a sorted pending bill payment the observer already bound to an occurrence (OD-089),
-  // or the pending copy of a payment that has posted: either is a bill payment, not an unassigned pending debit.
+  // or the pending copy of a payment that has posted: either is a bill payment, not an unassigned pending debit. Returns
+  // 'sorted' (its cash is still to leave Bills, so the close holds it until it posts), 'copy' (already in posted cash) or false.
   function settlesSortedPendingBill(packet, tx) {
     if (!tx || tx.pending !== true || tx.id == null) return false;
-    if (tx.pendingBillCopy === true) return true;
+    if (tx.pendingBillCopy === true) return 'copy';
     const id = String(tx.id);
     return (packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [])
       .some(row => row && row.sortedPending === true && row.pending === true
         && (String(row.transactionId) === id
-          || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id))));
+          || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id)))) ? 'sorted' : false;
   }
   // The pending linked rows that carry the bill-paid tie themselves (observer billPaidTie on the pending row).
   function pendingTiedBillKeys(opts) {

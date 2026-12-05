@@ -13126,7 +13126,7 @@
     const recon = reconcileCardPurchases(transactions, {
       plan, asOf: day, packet: packet || {}, debts: opts.debts, observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay,
     });
-    let weeklyFunding = 0, directFunding = 0, cardFunding = 0, pendingBillsHousehold = 0, categoryCardCash = 0;
+    let weeklyFunding = 0, directFunding = 0, cardFunding = 0, pendingBillsHousehold = 0, categoryCardCash = 0, sortedPendingOut = 0;
     let weeklyCardOutside = 0;
     let fundingEventCount = 0;
     const usedCash = new Set();
@@ -13195,9 +13195,9 @@
     if (weeklyCardOutside > 0) weeklyFunding = roundCent(weeklyFunding - Math.min(weeklyCardOutside, Math.max(0, weeklyFunding)));
     for (const tx of transactions) {
       if (tx?.pending !== true || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(tx.amount > 0)) continue;
-      if (!eligibleIds.has(String(tx.id)) && tx.pendingMatchingCardPaidBill !== true && !settlesSortedPendingBill(packet, tx)) {
-        issue('pending-bills-purpose-unconfirmed', 'A pending Bills debit is not assigned to a known remaining cash requirement.');
-      }
+      const settles = settlesSortedPendingBill(packet, tx);
+      if (settles === 'sorted') sortedPendingOut = roundCent(sortedPendingOut + tx.amount);
+      if (!eligibleIds.has(String(tx.id)) && tx.pendingMatchingCardPaidBill !== true && !settles) issue('pending-bills-purpose-unconfirmed', 'A pending Bills debit is not assigned to a known remaining cash requirement.');
     }
     const target = budget && finite(budget.hold) ? budget.hold : null;
     const funded = roundCent(weeklyFunding + directFunding + cardFunding);
@@ -13369,7 +13369,7 @@
       }
     }
     const amount = issues.length || cash == null || remainingHousehold == null || additionalCardCash == null ? null
-      : roundCent(cash + futureIncome - remainingBills - remainingHousehold - otherOutflows - additionalCardCash);
+      : roundCent(cash + futureIncome - remainingBills - remainingHousehold - otherOutflows - sortedPendingOut - additionalCardCash);
     const publication = { source: 'Forecast.billsAccountPeriodBalance', scope: 'bills-only', accountId: BILLS_ACCOUNT_ID,
       currency: 'CAD', asOf: day, start: cycle && cycle.start, end: cycle && cycle.end,
       status: amount == null ? 'unavailable' : 'ready', trust: amount == null ? 'unknown' : 'estimated', amount,

@@ -95,6 +95,10 @@ function picture(w) {
 }
 
 function sortedPendingCountsAsPaid() {
+  // Bills close: the pending debit is not yet in posted cash, so the close holds it until it posts, once. By hand, with
+  // cash 2000, the 400 household hold and the 90 pending: 2000 - 400 - 90 = 1510. The posted twin below shows 1600 only
+  // because this fixture's cash is a fixed input that a posted debit does not reduce; in real data that cash is 1910, and
+  // 1910 - 400 = 1510, the same close, so nothing moves at posting.
   // (a) The ledger already sorted this pending debit to the power bill (its "bill paid:" note; a category alone does not).
   // Paid mark, Bills paid and the Bills close all take it once. Surplus stays the one-bill figure.
   assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81010, notes: 'bill paid: Invented power' })])), {
@@ -104,7 +108,7 @@ function sortedPendingCountsAsPaid() {
     },
     actuals: [{ id: 'power', pending: true, sorted: true, unsorted: false, mismatch: false, actual: 90 }],
     copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
-    paid: 90, paidTrust: 'estimated', surplus: 910, billsEnd: 1600,
+    paid: 90, paidTrust: 'estimated', surplus: 910, billsEnd: 1510,
   });
 
 }
@@ -175,7 +179,7 @@ function partialPendingLeavesRemainder() {
     },
     actuals: [{ id: 'power', pending: true, sorted: true, unsorted: false, mismatch: false, actual: 40 }],
     copies: [{ pending: true, copy: false, bill: true, amount: 40 }],
-    paid: 0, paidTrust: 'calculated', surplus: 910, billsEnd: 1550,
+    paid: 0, paidTrust: 'calculated', surplus: 910, billsEnd: 1510,
   });
 
 }
@@ -197,12 +201,22 @@ function ambiguousPendingClearsNeither() {
   });
 }
 
+function overPlanPendingKeepsPlan() {
+  // (g) A sorted pending debit of 120 against the 90 plan: paid, counted at the plan until a payment verifies another
+  // amount (the owner's 2026-11-20 rule for a posted payment that differs), and the Bills close holds all 120 that leaves
+  // the account: 2000 - 400 - 120 = 1480.
+  const p = picture(world([POWER], [debit({ pending: true, id: 81050, amount: 120, notes: 'bill paid: Invented power' })]));
+  assert.deepEqual([p.bills.power.status, p.bills.power.evidence, p.bills.power.paid, p.bills.power.trust], ['PAID', 'sorted-pending', true, 'estimated']);
+  assert.deepEqual([p.paid, p.surplus, p.billsEnd], [90, 910, 1480]);
+}
+
 function proveBillsPendingPaid() {
   sortedPendingCountsAsPaid();
   unsortedPendingDoesNotClear();
   mismatchPendingDoesNotClear();
   postedReplacesPendingOnce();
   partialPendingLeavesRemainder();
+  overPlanPendingKeepsPlan();
   ambiguousPendingClearsNeither();
 }
 
