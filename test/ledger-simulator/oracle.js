@@ -454,19 +454,14 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
     ];
     if (tallyHabits.includes(n) && e.purchases.length) {
       // The first kite is due on day 12. Its documented grace is 14 days.
-      // A later posted refund reduces the same goal exactly once; a pending
-      // credit has not entered the economic journal yet.
+      // These generated habits have no native purchase-to-refund link. A
+      // credit, even with the same tag, does not reduce the item's tally.
+      // savings-refund-posting separately proves the native-group control.
       const charges = sum(e.purchases, (p) => {
         const last = p.versions.filter((r) => r.day <= day).at(-1);
         return last && last.when <= 26 ? last.cents : 0;
       });
-      const refunds = n.startsWith('savings-refund')
-        ? sum(
-            e.entries.filter((r) => r.cents < 0 && r.day <= day && r.day <= 26),
-            (r) => r.cents
-          )
-        : 0;
-      const expected = charges + refunds;
+      const expected = charges;
       if (
         expected >= 0 &&
         !goals.get('commitment:kite@' + date(12))?.reasons.size &&

@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 // Tagged-spend tally on a savings item's bar (invented data only).
 // The ledger's Paid (P = N + C - X) keeps its coverage/pending holds; the
 // plain tally (spent, no stronger than calculated) sums resolved tagged
@@ -100,9 +102,8 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   }
 }
 { // The same tag can qualify display while the legacy anchor/pool gate holds.
-  const x = tagged([raw({ id: 'made-up-twin', amount: '105.00', is_pending: true }),
-    raw({ amount: '105.00' }),
-    raw({ id: 'made-up-resolved-refund', date: '2026-10-04', amount: '-25.00' }),
+  const x = tagged([...grouped([raw({ amount: '105.00' }),
+    raw({ id: 'made-up-resolved-refund', date: '2026-10-04', amount: '-25.00' })]),
     raw({ id: 'made-up-pending-refund', date: '2026-10-04', amount: '-5.00', is_pending: true }),
     raw({ id: 'made-up-unmatched', date: '2026-10-04', amount: '10.00', tag_ids: ['invented-tag-other'] })]);
   x.map.savingsLinks.anchorRevision = 99;
@@ -164,9 +165,9 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   assert.equal(F.savingsLinkTarget.taggedEvidence(x.plan, x.asOf, ambiguous).evidence[0].state, 'unresolved');
 }
 { // (d) tagged refunds: a posted refund nets; a pending refund does not yet.
-  const posted = tagged([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })]);
+  const posted = tagged(grouped([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })]));
   assert.deepEqual([cents(item(ledgerOf(posted).ledger).paid), cents(item(ledgerOf(posted).ledger).spent)], [7000, 7000]);
-  const returned = tagged([raw(), raw({ id: 'made-up-full-refund', amount: '-12.34', date: '2026-10-04' })]);
+  const returned = tagged(grouped([raw(), raw({ id: 'made-up-full-refund', amount: '-12.34', date: '2026-10-04' })]));
   const returnedSpend = costOf(returned).item.commitmentCost.taggedSpend;
   assert.deepEqual([returnedSpend.amount, returnedSpend.hasPurchases, returnedSpend.recon.length],
     [0, true, 2], 'a returned purchase still opens the signed rows at a net of zero');
@@ -233,6 +234,7 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
       raw({ id: 'invented-jan-10-refund', date: '2027-01-10', amount: '-5.00' }),
       raw({ id: 'invented-jan-11-charge', date: '2027-01-11', amount: '9.00' }),
     ], [{ ...link('tag', id, '2026-12-25'), effectiveFrom: '2026-12-20', effectiveThrough: through }]);
+    if (through >= '2027-01-10') x.payload.transactions.push(nativeRefundGroup(x.payload.transactions.slice(0, 2)));
     x.asOf = x.data.meta.asOf = '2027-01-11';
     x.payload.fetchedAt = '2027-01-11T12:00:00.000Z';
     x.payload.transactionWindow = { startDate: '2026-12-20', endDate: x.asOf, complete: true, hasMore: false };
@@ -263,9 +265,9 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
 }
 { // Tagged rows leave Household Budget and Other Spending in every state.
   for (const txs of [[raw()], [raw({ is_pending: true })],
-    [raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })]]) {
+    grouped([raw({ id: 'c1', amount: '100.00' }), raw({ id: 'r1', amount: '-30.00', date: '2026-10-04' })])]) {
     const x = tagged(txs), packet = observe(x);
-    for (const tx of packet.transactions) {
+    for (const tx of packet.transactions.filter(row => !row.isGroup)) {
       const cls = F.classifyCurrentPeriodTransaction(tx, x.plan, { packet, currentPeriodActuals: packet });
       assert.equal(cls.kind, 'savings-item');
       assert.equal(cls.householdSpending, false);

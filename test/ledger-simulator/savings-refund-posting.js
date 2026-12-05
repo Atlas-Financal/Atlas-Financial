@@ -6,6 +6,21 @@
 const assert = require('node:assert/strict');
 const F = require('../../public/forecast');
 const H = require('../acceptance/harness');
+const { loadStackPage } = require('../lib/budget-page-harness');
+
+const TAG = 7711;
+function nativeRefundGroup(children, id = 'invented-refund-group') {
+  for (const row of children) row.group_parent_id = id;
+  return H.lm({ id, date: children.at(-1).date,
+    amount: children.reduce((sum, row) => sum + Number(row.amount), 0), account: 'savings',
+    raw: { plaid_account_id: children[0].plaid_account_id, account_id: children[0].account_id,
+      is_group_parent: true, children: children.map(row => ({ id: row.id,
+        plaid_account_id: row.plaid_account_id, account_id: row.account_id })) } });
+}
+
+function grouped(rows) {
+  return [...rows, nativeRefundGroup(rows)];
+}
 
 function refundWorld(state) {
   const w = H.baseWorld();
@@ -19,7 +34,10 @@ function refundWorld(state) {
   ];
   w.links = [{ categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
     effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
-  const linked = { category: 'Trip', account: 'savings', payee: 'Invented store' };
+  w.tags = [{ id: TAG, name: 'Invented trip tag' }];
+  const { categoryId, ...tagLink } = w.links[0];
+  w.links.push({ ...tagLink, tagId: TAG });
+  const linked = { category: 'Trip', account: 'savings', payee: 'Invented store', tagIds: [TAG] };
   w.transactions = [
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a' }),
     H.lm({ ...linked, date: '2026-10-12', amount: 500 }),
@@ -28,14 +46,16 @@ function refundWorld(state) {
     const refund = H.lm({ ...linked, date: '2026-10-13', amount: -200, pending: state === 'pending' });
     if (state === 'unknown') delete refund.is_pending;
     w.transactions.push(refund);
+    if (state === 'posted-untagged') delete refund.tag_ids;
+    if (['posted', 'posted-untagged'].includes(state)) w.transactions.push(nativeRefundGroup(w.transactions.slice(1)));
   }
   return w;
 }
 
-function proveSavingsRefundPosting() {
+async function proveSavingsRefundPosting() {
   // A dated 1,000 less a later 500 purchase leaves 500. After the 200 refund
   // settles, 700 is available, limited to the separate goal's 600 target.
-  for (const [state, saved] of [['absent', 500], ['pending', 500], ['posted', 600]]) {
+  for (const [state, saved] of [['absent', 500], ['pending', 500], ['unlinked', 500], ['posted', 600], ['posted-untagged', 600]]) {
     const { data, error } = H.dataOf(refundWorld(state));
     assert.equal(error, null);
     const asOf = F.budgetAsOf(data);
@@ -45,8 +65,33 @@ function proveSavingsRefundPosting() {
     assert.ok(gift, state + ': Forecast publishes the separate goal');
     assert.equal(gift.saved, saved, state + ': Saved, as published');
   }
+
+  // The served Stack uses the actual observer's group IDs and the actual
+  // Savings card. With a fixed dated stock, the separately tagged unlinked
+  // refund must not reopen need or raise Funded. The native group does both.
+  for (const [state, funded, spent] of [['absent', 150, 500], ['unlinked', 150, 500], ['posted', 350, 300], ['posted-untagged', 350, 300]]) {
+    const w = refundWorld(state);
+    w.commitments[0].sinkingFund = true;
+    w.commitments[0].amount = 650;
+    const { data, error } = H.dataOf(w);
+    assert.ifError(error);
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const current = page.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'current');
+    const savings = current.stackSummary.savings;
+    const key = 'commitment:trip';
+    const row = savings.items.find(item => item.id === key);
+    assert.equal(row.saved, funded, state + ': Funded is not increased by an unlinked refund');
+    assert.equal(savings.details.find(item => item.key === key).commitmentCost.taggedSpend.amount,
+      spent, state + ': only the grouped refund reduces item spend');
+    const card = page.blockHtml('cards');
+    const item = card.match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
+    assert.ok(item?.includes('$' + funded), state + ': served Savings card displays the Funded value');
+  }
 }
 
-module.exports = { refundWorld, proveSavingsRefundPosting };
+module.exports = { refundWorld, nativeRefundGroup, grouped, proveSavingsRefundPosting };
 
-if (require.main === module) proveSavingsRefundPosting();
+if (require.main === module) proveSavingsRefundPosting().catch(error => {
+  console.error(error); process.exitCode = 1;
+});

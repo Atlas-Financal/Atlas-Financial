@@ -1,12 +1,11 @@
 'use strict';
-// Savings audit PR 2: a linked refund is credited to the Bills close.
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
+// Savings audit PR 2, under #1834's explicit purchase-to-refund rule.
 //
-// A linked item purchase leaves the household reserve and is deducted from
-// the close (and Balance After Deductions) once, as the A4b item term. A
-// linked refund returns cash to the same account, and the item ledger already
-// nets it (Paid = charges - refunds). Before this fix the close's item term
-// skipped refunds, so the close stayed low by the refund. Now the term nets
-// linked refunds per item, floored at zero.
+// A category-only linked item charge leaves the Bills close once. A native
+// refund group requires the original item's tag; a tagged pot purchase and
+// its refund stay out of the Bills close while item Paid nets the refund.
 //
 // Invented household (test/acceptance/harness.js), served through the
 // production path (scripts/live-plan.js fromObservation). Every expected
@@ -29,9 +28,18 @@ function world(txs) {
   w.commitments = [
     { id: 'trip', label: 'Invented trip', date: '2026-11-20', amount: 500, confidence: 'confirmed', sinkingFund: true },
     { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 700, confidence: 'confirmed', sinkingFund: true }];
+  const { categoryId, ...tagLink } = link('trip', 106, '2026-11-20');
+  const group = txs.length >= 2 && txs[0].category === 'Trip' && txs[1].category === 'Trip'
+    && !txs[1].pending && txs[0].account === txs[1].account;
+  w.tags = [{ id: 7711, name: 'Invented trip tag' }];
   w.links = [link('trip', 106, '2026-11-20'), link('gift', 107, '2026-12-10')];
+  if (group) w.links.push({ ...tagLink, tagId: 7711 });
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    ...txs.map(t => H.lm({ payee: 'Invented airline', ...t }))];
+    ...txs.map(t => H.lm({ payee: 'Invented airline', ...t,
+      ...(group && t.category === 'Trip' ? { tagIds: [7711] } : {}) }))];
+  if (group) {
+    w.transactions.push(nativeRefundGroup(w.transactions.slice(1, 3)));
+  }
   w.planPatch = plan => { plan.opening.paydaySnapshot = { periodStart: '2026-10-09', asOf: '2026-10-09', opening: 2000 };
     plan.opening.representedEvents = [{ id: 'payroll', date: '2026-10-09' }]; };
   return w;
@@ -41,7 +49,9 @@ function read(txs) {
   const advice = F.recommend(data.plan, AS_OF, { debts: data.debts, currentPeriodActuals: o.currentPeriodActuals,
     operatingPlan: o.operatingPlan, observedCash: o.observedCash });
   const v = advice.payPeriodViews.find(view => view.start <= AS_OF && view.end >= AS_OF);
-  return { close: v.plannedPeriodClose, bad: v.balanceAfterDeductions, term: v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0 };
+  const ledger = F.savingsItemLedger(data.plan, AS_OF, { currentPeriodActuals: o.currentPeriodActuals });
+  const paid = ledger.items.find(item => item.occurrenceKey === 'trip@2026-11-20')?.paid.cents;
+  return { close: v.plannedPeriodClose, bad: v.balanceAfterDeductions, term: v.plannedPeriodCloseTerms?.savingsItemSpending ?? 0, paid };
 }
 const charge = { date: '2026-10-10', amount: 100, category: 'Trip' };
 const refund = amount => ({ date: '2026-10-12', amount: -amount, category: 'Trip' });
@@ -57,12 +67,9 @@ assert.deepEqual([none.close, none.bad, none.term], [3000, 1000, 0]);
   assert.equal(r.close, 2900, 'close 3,000 - 100');
 }
 {
-  // 100 charge, 30 refund: the item paid 70 net, so the term is 70 and the
-  // close is 70 below the control (the bug kept it 100 below).
+  // The linked refund nets only the tagged item, not the Bills close.
   const r = read([charge, refund(30)]);
-  assert.equal(r.term, 70, 'the close nets the linked refund');
-  assert.equal(r.bad, 930, 'BAD = 1,400 - 0 - 400 - 70');
-  assert.equal(r.close, 2930, 'close 3,000 - 70: credited the 30 refund (the bug showed 2,900)');
+  assert.deepEqual([r.paid, r.term, r.bad, r.close], [7000, 0, 1000, 3000]);
 }
 {
   // Full reversal (100 then -100): net 0, close equals the control.
@@ -79,7 +86,7 @@ assert.deepEqual([none.close, none.bad, none.term], [3000, 1000, 0]);
   // Per item, not pooled: trip 100 - 30 = 70; a 50 gift refund with no gift
   // charge this cycle floors at 0 and does not offset the trip. Term 70.
   const r = read([charge, refund(30), { date: '2026-10-12', amount: -50, category: 'Gifts', payee: 'Invented gift shop' }]);
-  assert.equal(r.term, 70, 'a refund only nets its own item');
+  assert.deepEqual([r.paid, r.term], [7000, 0], 'a refund only nets its own item');
 }
 {
   // A pending refund has not settled: no credit until it posts (term 100,
