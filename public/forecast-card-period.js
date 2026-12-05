@@ -34,6 +34,7 @@
   const INFER_WINDOW_DAYS = 3;
   const INFER_TOLERANCE = cents => Math.max(100, Math.round(Math.abs(cents) * 0.01));
   function inferDestinations(packet, start, end, assigned, unassigned, byCard, primitives) {
+    const originalSentReference = tx => tx.originalDescriptionKnown === true && tx.tfrDirection === 'TO' && tx.tfrReference;
     const out = unassigned.map(entry => ({ ...entry, inferred: null }));
     const noteless = out.filter(({ tx, value, destination }) => value > 0 && !destination.reason
       && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === 'chequing-a'
@@ -80,9 +81,8 @@
       const mine = nearby.get(debit).filter(l => !reserved.has(l)
         && (debit.cardId ? l.cardId === debit.cardId : allowed(debit, l.cardId)));
       if (new Set(mine.map(l => l.cardId)).size > 1) return mine; // OD-044: competing lines stay held.
-      // Only the bank's original transfer code can distinguish equal payments.
-      // The issuer often supplies a generic description, leaving the dates as evidence.
-      const sent = debit.tx.originalDescriptionKnown === true && debit.tx.tfrDirection === 'TO' && debit.tx.tfrReference;
+      // A bank reference on both legs can narrow competing equal receipts.
+      const sent = originalSentReference(debit.tx);
       const compatible = mine.filter(({ tx }) =>
         (!tx.tfrCounterpartyAccountId || tx.tfrCounterpartyAccountId === debit.tx.atlasAccountId)
         && (!sent || tx.bankTfrReceipt !== true || sent === tx.tfrReference));
@@ -98,13 +98,20 @@
     const unresolved = notedCandidates.filter(([, own]) => own.length > 1).map(([debit]) => debit).concat(noteless);
     const candidates = new Map(unresolved.map(d => [d, candidatesFor(d)]));
 
-    // For equal debits sharing a window, qualify distinct same-day receipts only
-    // when every competitor has its own unique dated receipt on that same card.
+    // #1703: dates can disambiguate competing equal payments only with
+    // original bank reference or qualified source-account evidence. Pairing
+    // two generic receipts by dates and amount alone proves neither debit.
     const exact = new Map();
     for (const [debit, mine] of candidates) {
       if (new Set(mine.map(l => l.cardId)).size !== 1) continue;
       const sameDay = mine.filter(l => l.tx.date === debit.tx.date);
-      if (sameDay.length === 1 && !sameDay[0].duplicate) exact.set(debit, sameDay[0]);
+      if (sameDay.length !== 1 || sameDay[0].duplicate) continue;
+      const { tx } = sameDay[0];
+      const sent = originalSentReference(debit.tx);
+      if ((sent && tx.bankTfrReceipt === true && tx.tfrReference === sent)
+          || (tx.tfrCounterpartyAccountId && tx.tfrCounterpartyAccountId === debit.tx.atlasAccountId)) {
+        exact.set(debit, sameDay[0]);
+      }
     }
     const resolved = new Map(candidates);
     for (const [debit, sameDay] of exact) {
