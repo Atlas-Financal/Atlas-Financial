@@ -559,6 +559,7 @@
         direction: row.direction, state: reason ? 'unresolved' : row.state, reason,
         occurrenceKey: reason ? null : row.occurrenceKey });
     }
+    qualifySavingsRefundLinks(result, raw, packet.transactions || []);
     // goalKey: null (or any unlinked target) must stay visible, never vanish.
     result.unresolved.links = result.links.filter(link => link.status !== 'linked')
       .map(link => ({ ref: link.ref, type: link.type, reason: link.reason }));
@@ -568,6 +569,58 @@
     result.status = 'available';
     return result;
   }
+  // #1834: item attribution (category or tag) is not a link to the purchase.
+  // Consume the provider's explicit group, never a merchant/amount resemblance.
+  function qualifySavingsRefundLinks(result, raw, transactions) {
+    const itemRefs = new Set(raw.links.filter(link => ['commitment', 'group'].includes((link.goalRef || link.tagGoalRef)?.kind)).map(link => link.ref));
+    const candidates = result.evidence.filter(row => row.direction === 'refund' && row.linkRefs.some(ref => itemRefs.has(ref))
+      && (row.state === 'posted' || row.reason === 'refund-unlinked' || row.reason === 'conflicting-links'));
+    if (!candidates.length) return;
+    const byId = new Map(), members = new Map();
+    for (const tx of transactions) {
+      if (!tx || tx.id == null) continue;
+      const id = String(tx.id);
+      byId.set(id, byId.has(id) ? null : tx);
+      if (tx.parentId == null) continue;
+      const key = String(tx.parentId);
+      if (!members.has(key)) members.set(key, []);
+      members.get(key).push(tx);
+    }
+    const byRef = new Map(result.evidence.map(row => [row.transactionRef, row]));
+    const tagRefs = new Set(result.links.filter(link => link.type === 'tag' && itemRefs.has(link.ref)).map(link => link.ref));
+    const rawByRef = new Map(raw.evidence.map(row => [row.transactionRef, row]));
+    const posted = tx => tx?.savingsPostingEvidence === 'posted' && tx.pending === false
+      && tx.currency?.toLowerCase() === 'cad' && !tx.pendingPostedAmbiguous
+      && !tx.pendingPostedDuplicate && !tx.coverageCurrencyConflict;
+    for (const row of candidates) {
+      const refund = byId.get(row.transactionRef);
+      // An unsettled refund cannot affect cash, even with native membership.
+      if (!posted(refund)) continue;
+      const key = refund.parentId == null ? null : String(refund.parentId);
+      const parent = byId.get(key), parts = members.get(key) || [];
+      const account = householdCashLocationId(refund) || refund.atlasAccountId;
+      const sameAccount = tx => account && tx.accountRole === refund.accountRole
+        && (householdCashLocationId(tx) || tx.atlasAccountId) === account;
+      const purchases = parts.filter(tx => savingsCents(tx.amount, true) > 0);
+      const charge = purchases.length === 1 ? purchases[0] : null;
+      const purchase = charge && byRef.get(String(charge.id));
+      const tag = purchase?.linkRefs.filter(ref => tagRefs.has(ref)) || [];
+      const sameItem = tag.length === 1 && (row.linkRefs.includes(tag[0])
+        || !!row.occurrenceKey && row.occurrenceKey === purchase.occurrenceKey);
+      // The complete, reconciled group attests the relationship. Existing
+      // signed-amount and excess rules still decide the amount to publish.
+      const total = parts.reduce((sum, tx) => sum + (savingsCents(tx.amount, true) ?? NaN), 0);
+      const proved = parent?.isGroup === true && parent.isLedgerGroup === true && !parent.groupMembersIncomplete
+        && parts.includes(refund) && posted(charge) && charge.date <= refund.date
+        && parts.every(tx => byId.get(String(tx.id)) === tx && !tx.isGroup && posted(tx) && sameAccount(tx))
+        && Number.isSafeInteger(total) && total === savingsCents(parent.amount, true)
+        && purchase?.direction === 'charge' && (purchase.state === 'posted'
+          || purchase.reason === 'conflicting-links' && rawByRef.get(purchase.transactionRef)?.tagPostingState === 'posted') && sameItem;
+      if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
+      else if (row.state === 'posted' && !row.linkRefs.includes(tag[0])) row.linkRefs.push(tag[0]);
+    }
+  }
+
   // The one cutoff for a savings item's tally and its place on the Savings
   // card (OD-061/062; lead ruling on #1805): the item counts and stays through
   // its date plus 14 days inclusive and leaves the day after. OD-061/062 name
@@ -798,7 +851,10 @@
     for (const link of tagged?.links || []) {
       const key = link.occurrenceKey;
       if (!key) continue;
-      const rows = tagged.evidence.filter(row => row.linkRefs.includes(link.ref) && row.date <= link.effectiveThrough);
+      // An unlinked refund is visible as unresolved evidence, not an
+      // unknown purchase: it cannot change or blank the existing tally.
+      const rows = tagged.evidence.filter(row => row.reason !== 'refund-unlinked'
+        && row.linkRefs.includes(link.ref) && row.date <= link.effectiveThrough);
       if (link.status !== 'linked' || link.history !== 'complete') {
         const coverageIncomplete = link.status === 'linked' && rows.every(row => row.reason === 'tag-coverage-incomplete');
         tallies.set(key, coverageIncomplete ? { ...withheld, coverageIncomplete } : withheld);
@@ -1015,8 +1071,8 @@
       }
       // Resolved rows belong only to their resolved occurrence; an unresolved
       // row touching any of this item's links makes it Unknown.
-      const rows = links.evidence.filter(item => item.state === 'unresolved'
-        ? item.linkRefs.some(ref => ownRefs.has(ref)) : item.occurrenceKey === key);
+      const rows = links.evidence.filter(item => item.reason !== 'refund-unlinked'
+        && (item.state === 'unresolved' ? item.linkRefs.some(ref => ownRefs.has(ref)) : item.occurrenceKey === key));
       let transactions;
       if (own.some(link => link.history !== 'complete')) transactions = { status: 'unknown', reason: 'history-incomplete' };
       else if (rows.some(item => item.state === 'unresolved')) transactions = { status: 'unknown', reason: 'unresolved-evidence' };

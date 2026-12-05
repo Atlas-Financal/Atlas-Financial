@@ -9,6 +9,7 @@
 // the net card balance 60. The 790 pool backs Camp 300 and Christmas 100.
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
+const { nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 const F = require('../public/forecast');
 
 function build(refund) {
@@ -36,8 +37,16 @@ function build(refund) {
       raw: { category_name: 'Credit Card Payment' } }),
     H.lm({ date: '2026-10-13', amount: -payment, account: 'travelvisa', providerAccountId: 9004, payee: 'PAYMENT - THANK YOU',
       raw: { category_name: 'Credit Card Payment' } })];
-  if (refund) w.transactions.push(H.lm({ date: '2026-10-12', amount: -20, category: 'Trip',
-    account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' }));
+  if (refund) {
+    const { categoryId, ...tagLink } = w.links[0];
+    w.tags = [{ id: 7711, name: 'Invented trip tag' }];
+    w.links.push({ ...tagLink, tagId: 7711 });
+    const original = w.transactions[2];
+    original.tag_ids = [7711];
+    const returned = H.lm({ date: '2026-10-12', amount: -20, category: 'Trip',
+      account: 'travelvisa', providerAccountId: 9004, payee: 'Invented airline' });
+    w.transactions.push(returned, nativeRefundGroup([original, returned]));
+  }
   const { data } = H.dataOf(H.productionOpening(w));
   const advice = F.recommend(data.plan, data.meta.asOf, { ...data.liveOverlay, debts: data.debts });
   return advice;

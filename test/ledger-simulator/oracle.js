@@ -177,9 +177,23 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
           'lists'
         );
     }
+    // #2099 / Rule 17: the fixed and sampled Weekly habit carries only
+    // category and payee. It must not settle the scheduled bill. Keep the
+    // separate Other allocation; a linked version has its own served case.
+    if (n === 'bill-weekly' && debit) {
+      const bill = v.bills.find((row) => row.id === 'kiln' && row.date === date(e.start));
+      const owners = allocations(v, debit.id);
+      if (!bill || bill.paid || bill.checked || bill.remaining !== t.bill
+        || owners.length !== 1 || owners[0][0] !== 'other-spending' || owners[0][1] !== amount) {
+        finding('unlinked-weekly-bill', 'unproved bill remains due and debit stays in Other',
+          { paid: false, checked: false, remaining: t.bill, owners: [['other-spending', amount]] },
+          { paid: bill?.paid ?? null, checked: bill?.checked ?? null, remaining: bill?.remaining ?? null,
+            owners }, n, 'purchase-once');
+      }
+    }
     const sub = n === 'subscription-paypal';
     if (
-      (['bill-renamed', 'bill-weekly', 'bill-above'].includes(n) || sub) &&
+      (['bill-renamed', 'bill-above'].includes(n) || sub) &&
       debit &&
       inOther(debit.id)?.cents === amount
     ) {
@@ -454,19 +468,14 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
     ];
     if (tallyHabits.includes(n) && e.purchases.length) {
       // The first kite is due on day 12. Its documented grace is 14 days.
-      // A later posted refund reduces the same goal exactly once; a pending
-      // credit has not entered the economic journal yet.
+      // These generated habits have no native purchase-to-refund link. A
+      // credit, even with the same tag, does not reduce the item's tally.
+      // savings-refund-posting separately proves the native-group control.
       const charges = sum(e.purchases, (p) => {
         const last = p.versions.filter((r) => r.day <= day).at(-1);
         return last && last.when <= 26 ? last.cents : 0;
       });
-      const refunds = n.startsWith('savings-refund')
-        ? sum(
-            e.entries.filter((r) => r.cents < 0 && r.day <= day && r.day <= 26),
-            (r) => r.cents
-          )
-        : 0;
-      const expected = charges + refunds;
+      const expected = charges;
       if (
         expected >= 0 &&
         !goals.get('commitment:kite@' + date(12))?.reasons.size &&

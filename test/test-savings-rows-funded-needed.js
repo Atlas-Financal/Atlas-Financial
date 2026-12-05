@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 
 // #1808 (Dale, #821 7263574345): on the Stack Savings card each item row always shows funded / needed, with its bar
 // on funding, and never switches to spent once a purchase is tagged. The card and opened item read Forecast’s publications. These single
@@ -39,6 +41,7 @@ function served(rows) {
     H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     ...rows.map(([date, amount]) => H.lm({ date, amount, payee: 'Invented merchant', tags: [TAG] })),
   ];
+  if (rows.length === 2) w.transactions.push(nativeRefundGroup(w.transactions.slice(1)));
   const observation = H.dataOf(w);
   assert.ifError(observation.error);
   const data = observation.data;
