@@ -480,8 +480,8 @@
       return { funded: unspent && savingsCents(allocation?.saved) != null
         ? { amount: allocation.saved, trust: allocation.trust } : unknown, remaining: unknown };
     }
-    const trust = opening.trust === 'estimated' || spend.pendingAmount > 0 || spend.pendingRefundAmount > 0
-      ? 'estimated' : 'calculated';
+    // OD-089: a sorted pending charge counts as the posted one does; it adds no estimate.
+    const trust = opening.trust === 'estimated' ? 'estimated' : 'calculated';
     const remainingCents = cents - spent;
     return { funded: { amount: cents / 100, trust: opening.trust, asOf: opening.asOf },
       remaining: { amount: Math.max(0, remainingCents) / 100, trust },
@@ -734,7 +734,11 @@
           || cents == null || !tx.id || seen.has(tx.id)) return null;
       seen.add(tx.id);
       if (tx.date < from || cents === 0) continue;
-      if (tx.date > day || tx.savingsPostingEvidence !== 'posted' || tx.pending !== false
+      // OD-089: a sorted pending item charge is not in the posted balance and is
+      // never an opening; any other pending Savings row still stops the proof.
+      const pendingItem = tx.pending === true && tx.savingsPostingEvidence === 'pending' && cents > 0
+        && savingsSortedPendingCharge(tx, data.plan, packet);
+      if (tx.date > day || !(pendingItem || tx.savingsPostingEvidence === 'posted' && tx.pending === false)
           || tx.currency?.toUpperCase() !== 'CAD' || tx.coverageCurrencyConflict || tx.pendingPostedAmbiguous
           || tx.pendingPostedDuplicate || tx.isGroup || tx.parentId) return null;
       // A posted payment explicitly naming its destination establishes where
@@ -742,7 +746,7 @@
       const payment = cents > 0 ? payingSidePayment(tx) : null;
       const namedCardPayment = payment?.trust === 'calculated' && payment.cardId === tx.cardPaymentNoteDestination
         && tx.cardPaymentNoteByAmount === false;
-      movements.push({ date: tx.date, account, cents, tagged: tagged.has(tx.id), namedCardPayment });
+      movements.push({ date: tx.date, account, cents, tagged: tagged.has(tx.id), namedCardPayment, ...(pendingItem ? { pending: true } : {}) });
     }
     const anchorEligible = spend.amount === 0 && !spend.recon?.length && movements.every(tx => tx.cents < 0);
     return { asOf: day, trust: item.trust, fundedCents, anchorEligible, basis, balances, movements, priorityActivity };
@@ -767,7 +771,8 @@
         || since.some(tx => tx.date < firstPurchase || tx.date === firstPurchase && !tx.tagged
           || tx.cents > 0 && !tx.tagged && !tx.namedCardPayment)) return null;
     for (const account of opening.balances) {
-      const net = since.filter(tx => tx.account === account.id).reduce((sum, tx) => sum + tx.cents, 0);
+      // A pending charge is not yet in the posted balance, so it nets nothing here.
+      const net = since.filter(tx => tx.account === account.id && !tx.pending).reduce((sum, tx) => sum + tx.cents, 0);
       if (!Number.isSafeInteger(net) || account.cents - net !== now.balances.find(a => a.id === account.id)?.cents) return null;
     }
     return opening.fundedCents;
@@ -941,6 +946,45 @@
   // A4a: no published figure reads it. Missing coverage, pending or
   // unresolved evidence, or two uncombined sources make that item Unknown;
   // independent facts (the pool, other items) stay visible.
+  // OD-089: a sorted pending charge counts as paid. The one case it cannot is a
+  // pending row that shares its date, account, amount and bank description with
+  // a posted row the observer did not pair with it: it may be that row's
+  // authorization or a second purchase, and nothing here proves which. That
+  // holds only the item it is sorted to, never the pour. A pending row the
+  // observer proved replaced is not evidence at all, so it never reaches here.
+  // A pending debit the ledger sorted to a savings item (posted or pending item
+  // evidence, never unresolved), not a replaced or mismatch-flagged row. It
+  // counts as paid on its item and as money leaving the pot, once.
+  function savingsSortedPendingCharge(tx, plan, packet) {
+    if (!tx || tx.pending !== true || !(savingsCents(tx.amount, true) > 0)
+        || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.isGroup || tx.parentId) return false;
+    const member = savingsItemMember(tx, plan, { packet }, true);
+    return !!member && member.direction === 'charge';
+  }
+  // The Savings-account money a sorted pending item charge has already taken
+  // out of the pot but the posted balance does not show yet. The Stack pour
+  // subtracts it from the observed balance, so the charge reduces the item's
+  // need and the pot together: once, never twice and never only the need.
+  savingsLinkTarget.pendingItemOutflowCents = function (plan, opts) {
+    const packet = currentPeriodActualsPacket(opts);
+    if (!packet || !Array.isArray(packet.transactions)) return 0;
+    let total = 0;
+    for (const tx of packet.transactions) {
+      const account = String(tx?.atlasAccountId || tx?.accountId || tx?.account || '');
+      if (!['savings', 'savings-dont-touch'].includes(account) || !savingsSortedPendingCharge(tx, plan, packet)) continue;
+      total += savingsCents(tx.amount, true);
+    }
+    return Number.isSafeInteger(total) ? total : null;
+  };
+  function savingsPendingTwinUnproven(tx, packet) {
+    if (!tx || tx.pending !== true) return false;
+    const account = row => String(row?.atlasAccountId || row?.accountId || row?.account || '');
+    const merchant = row => typeof row?.originalMerchant === 'string' ? row.originalMerchant.trim() : '';
+    const cents = savingsCents(tx.amount, true);
+    return !!merchant(tx) && (packet?.transactions || []).some(other => other && other !== tx && other.pending !== true
+      && other.date === tx.date && account(other) === account(tx) && savingsCents(other.amount, true) === cents
+      && merchant(other) === merchant(tx));
+  }
   function savingsItemLedger(plan, asOf, opts = {}) {
     const packet = currentPeriodActualsPacket(opts);
     const links = savingsLinkPublication(plan, asOf, packet);
@@ -976,12 +1020,18 @@
       let transactions;
       if (own.some(link => link.history !== 'complete')) transactions = { status: 'unknown', reason: 'history-incomplete' };
       else if (rows.some(item => item.state === 'unresolved')) transactions = { status: 'unknown', reason: 'unresolved-evidence' };
-      else if (rows.some(item => item.state === 'pending')) transactions = { status: 'unknown', reason: 'pending-evidence' };
-      else {
+      else if (rows.some(item => item.state === 'pending' && savingsPendingTwinUnproven(txById.get(item.transactionRef), packet))) {
+        transactions = { status: 'unknown', reason: 'pending-twin-unresolved' };
+      } else {
+        // OD-089: a ledger-sorted pending charge counts as paid, as a posted one
+        // does; it is never a hold. A pending refund has not settled, so it is
+        // never credited. An unsorted or mismatch-flagged pending row never
+        // reaches these rows (the observer leaves it unresolved above).
         let chargeCents = 0, refundCents = 0;
         for (const item of rows) {
           const cents = savingsCents(txById.get(item.transactionRef)?.amount, true);
-          if (cents > 0) chargeCents += cents; else refundCents -= cents;
+          if (cents > 0) chargeCents += cents;
+          else if (item.state !== 'pending') refundCents -= cents;
         }
         // Qualified for an owner-confirmed P = N: every row posted and
         // resolving to exactly one positive transaction on this item's own
@@ -1385,6 +1435,9 @@
       const location = householdCashLocationId(tx);
       const accountId = aliases.find(id => accounts.has(id)) || (accounts.has(location) ? location : null);
       if (tx?.amount === 0) continue;
+      // OD-089: a sorted pending item charge is liability evidence (counted once by
+      // the item-payment term), not a movement whose posted inclusion must be proven.
+      if (accountId && savingsSortedPendingCharge(tx, plan, packet)) continue;
       if (!accountId) {
         if (tx?.accountRole === 'household-reserve' && aliases.every(id => id == null || id === '')) return unknown;
         continue;
@@ -1503,7 +1556,8 @@
       const id = householdCashLocationId(tx), cutoff = cutoffOf(id);
       if (tx.accountRole !== 'household-reserve' && !accounts.has(id)) continue;
       if (!accounts.has(id) || !savingsDate(cutoff) || !savingsDate(tx.date)) return hold;
-      if (cents > 0 && tx.date >= cutoff) charges.set(id, (charges.get(id) || 0) + cents);
+      // A pending debit is not in the posted balance whatever its date, so it leaves the pot once here.
+      if (cents > 0 && (tx.date >= cutoff || tx.pending === true)) charges.set(id, (charges.get(id) || 0) + cents);
       if (cents < 0 && tx.date > cutoff && tx.pending === false && tx.savingsPostingEvidence === 'posted') {
         refunds.set(id, (refunds.get(id) || 0) - cents);
       }
@@ -1574,7 +1628,8 @@
       || observations.accounts.some(row => row?.pendingState !== 'clear')
       || actualTransactions != null && (!Array.isArray(actualTransactions)
         || actualTransactions.some(tx => tx?.pending === true && (!savingsDate(tx.date) || tx.date <= day)
-          && ['savings', 'savings-dont-touch'].includes(String(tx.atlasAccountId || tx.accountId || tx.account))));
+          && ['savings', 'savings-dont-touch'].includes(String(tx.atlasAccountId || tx.accountId || tx.account))
+          && !savingsSortedPendingCharge(tx, plan, currentPeriodActualsPacket(opts))));
     const stockCents = safeObservation ? inventory.pools.reduce((sum,p) => sum + savingsCents(p.observedCash,true),0) : null;
     const stockKnown = safeObservation && Number.isSafeInteger(stockCents);
     const stock = { status: stockKnown ? 'ready' : 'unavailable', asOf: day, currency: 'CAD',
@@ -1917,7 +1972,8 @@
       let left = Math.max(0, savingsCents(observed?.observedCash, true) || 0), encumbered = 0;
       const snapshot = manual?.pools.find(p => p.poolId === pool.id);
       const pendingDebit = (currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx?.pending === true
-        && tx.date <= day && String(tx.atlasAccountId || tx.accountId || tx.account) === pool.accountId);
+        && tx.date <= day && String(tx.atlasAccountId || tx.accountId || tx.account) === pool.accountId
+        && !savingsSortedPendingCharge(tx, plan, currentPeriodActualsPacket(opts)));
       let poolKnown = safeStock && policyKnown && !pendingDebit && !!observed
         && plan.savingsPoolObservation.accounts.find(r => r.accountId === pool.accountId)?.pendingState === 'clear';
       if (!poolKnown) reason ||= 'Clear current pool movements are required for derived backing.';
@@ -2595,7 +2651,11 @@
     if (opts.currentPeriodActuals.transactions.some(tx => tx.date >= cycle.start
       && (isInternalHouseholdTransfer(tx) && !isTdCardPaymentIdentity(tx)
         && (!paired.has(String(tx.id)) || tx.pending === true)
-        || tx.accountRole === 'household-cash' && tx.pending === true))) return unknown('A pending or unmatched household transfer/cash movement remains encumbering.');
+        // OD-089: a sorted pending item charge from a Savings pool account is the item's
+        // paid evidence (and counted out of the pot once), not an encumbering cash movement.
+        || tx.accountRole === 'household-cash' && tx.pending === true
+          && !(derived.pools.some(pool => pool.accountId === String(tx.atlasAccountId || tx.accountId || tx.account))
+            && savingsSortedPendingCharge(tx, plan, packet))))) return unknown('A pending or unmatched household transfer/cash movement remains encumbering.');
     if (transfers.some(t => t.date >= cycle.start && (t.sourceDate !== t.destinationDate
       || t.sourceDate > day || t.destinationDate > day))) return unknown('Transfer legs do not share compatible settled dates.');
     const accounts = new Set(derived.pools.map(pool => pool.accountId));

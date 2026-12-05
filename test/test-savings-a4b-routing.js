@@ -275,14 +275,16 @@ const cls = (p, payee) => {
   assert.match(household(p).text, /Invented outfitter/, 'the purchase stays visible once');
 }
 {
-  // Pending linked charge: attribution is the item's, totals Unknown, and
-  // its pending cash still counts in the cash walk (display membership
-  // only). Pool allocation withholds rather than inventing a need.
+  // Pending linked charge (OD-089): a sorted pending charge counts as paid, so
+  // the item's need is its planned amount less the charge, exactly as when it
+  // posts. Its pending cash still counts in the cash walk (display membership
+  // only).
   const w = world({ trip: 500, gift: 700 });
   w.transactions.push(lm({ date: '2026-10-13', amount: 100, category: 'Trip', payee: 'Invented airline', pending: true }));
   const p = page(w);
-  assert.equal(row(p, 'trip').needed, null, 'pending item evidence: the need is Unknown');
-  assert.equal(row(p, 'trip').saved, null, 'and the dependent backing is withheld');
+  assert.equal(row(p, 'trip').needed, 400, 'a sorted pending charge counts as paid: 500 planned less 100');
+  assert.equal(row(p, 'trip').saved, 400, 'and the dependent backing publishes');
+  assert.notEqual(row(p, 'gift').needed, null, 'the other item is not held');
   // Display membership never drops cash: the engine's own pending-cash
   // reading (loaded in a VM with that one reader exposed, as the A4a
   // still-to-fund parity does) is 100 with or without the link.

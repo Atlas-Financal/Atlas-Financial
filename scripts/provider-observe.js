@@ -5260,6 +5260,34 @@ function savingsPoolObservations(data, normalized, accountMap) {
   return { asOf, accounts };
 }
 
+// OD-089: a pending debit the ledger has already sorted to a savings item is not
+// an unresolved pool movement. It counts as paid on its item and leaves the pot
+// once (Forecast reads the sorted row itself), so it no longer marks the whole
+// pool "pending". Anything else pending on the account (an unsorted debit, a
+// credit, a replaced or mismatch-flagged row) keeps the hold, and so does a
+// pending row with no evidence entry. Only the observer's own link evidence
+// decides; nothing is matched here.
+function releaseSortedPendingSavingsState(pools, packet) {
+  if (!pools || !Array.isArray(pools.accounts) || !packet || !Array.isArray(packet.transactions)
+      || !packet.savingsLinks || !Array.isArray(packet.savingsLinks.evidence)) return;
+  const evidence = new Map(packet.savingsLinks.evidence.map(row => [row.transactionRef, row]));
+  for (const account of pools.accounts) {
+    if (!account || account.pendingState !== 'pending') continue;
+    const onAccount = packet.transactions.filter(tx => tx && String(tx.atlasAccountId || tx.accountId || tx.account) === account.accountId);
+    const pendingRows = onAccount.filter(tx => tx.pending === true);
+    if (!pendingRows.length) continue;
+    const sorted = tx => {
+      const row = evidence.get(tx.id);
+      return !!row && row.state === 'pending' && row.direction === 'charge' && row.reason == null
+        && typeof row.occurrenceKey === 'string' && row.occurrenceKey !== '' && tx.amount > 0
+        && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null;
+    };
+    if (!pendingRows.every(sorted)) continue;
+    account.pendingState = onAccount.some(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence)) ? 'unknown'
+      : packet.pendingCoverage === 'complete' ? 'clear' : 'unknown';
+  }
+}
+
 function observe(input) {
   return observeCore(input, null);
 }
@@ -5559,6 +5587,7 @@ function observeCore(input, capture) {
     absentPendingIds,
   });
   assembled.currentPeriodActuals = actualsPass.packet;
+  releaseSortedPendingSavingsState(assembled.savingsPools, actualsPass.packet);
   if (actualsPass.packet?.transactionCoverage === 'complete' && hitGroups.postedBillReceipts.length) {
     assembled.postedBillReceipts = hitGroups.postedBillReceipts;
   }
@@ -7818,7 +7847,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // The evidence loop below skips a split parent whose children are present
   // and a pending row replaced by its posted successor; so do both sides here.
   const isSplitParent = row => row.isGroup === true && txs.some(child => child && child !== row && child.parentId === row.id);
-  const isReplacedPending = row => row.pending === true && row.pendingPostedDuplicate === true && row.pendingPostedAmbiguous !== true;
+  // Also replaced: a held row Forecast's own hold/posted pairing resolved (pendingHoldReleases: one candidate each side,
+  // the bank's identical description, an exactly equal amount) whose posted successor names it back, and the successor
+  // is itself linked to an item. The posted row counts; the lingering pending twin contributes nothing. A successor
+  // with no link of its own leaves the pending row as it was (unresolved), so a purchase is never dropped.
+  const isSupersededPending = row => row.pending === true && typeof row.supersededByPostedId === 'string'
+    && row.pendingPostedAmbiguous !== true && txs.some(post => post && post.id === row.supersededByPostedId
+      && post.pending !== true && post.supersedesPendingId === row.id && (linkHits.get(post.id) || []).length > 0);
+  const isReplacedPending = row => row.pending === true && row.pendingPostedAmbiguous !== true
+    && (row.pendingPostedDuplicate === true || isSupersededPending(row));
   const linkedChargeRefs = new Map();
   for (const row of txs) {
     if (row && row.provedPayerReceipt) continue;

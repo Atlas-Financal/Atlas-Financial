@@ -134,12 +134,12 @@ console.log('4. Mutants are caught');
 {
   const src = read('public/stack-waterfall.js');
   // A restored "Minimum" label, a restored "Left" label and a restored caption each print a descriptor the checks above reject.
-  const left = src.replace("figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
-    "figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small>Left ${cell('stillToPayBack')}</small>`;");
+  const left = src.replace("figure = `<span class=\"wf-card-ratio\">${cell(paidField(line), money)} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
+    "figure = `<span class=\"wf-card-ratio\">${cell(paidField(line), money)} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small>Left ${cell('stillToPayBack')}</small>`;");
   assert.notEqual(left, src, 'the Left mutant applies');
   ok(DESCRIPTOR.test(printedOf(render(view(), { source: left }).rows.cardA)), 'a restored "Left" label is caught');
-  const minimum = src.replace("figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
-    "figure = `<span class=\"wf-card-ratio\">${cell('paidBack')} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small>Minimum ${cell('minimum')}</small>`;");
+  const minimum = src.replace("figure = `<span class=\"wf-card-ratio\">${cell(paidField(line), money)} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
+    "figure = `<span class=\"wf-card-ratio\">${cell(paidField(line), money)} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small>Minimum ${cell('minimum')}</small>`;");
   assert.notEqual(minimum, src, 'the Minimum mutant applies');
   ok(DESCRIPTOR.test(printedOf(render(view(), { source: minimum }).rows.cardA)), 'a restored "Minimum" label is caught');
   const checkBack = src.replace("<span class=\"wf-amt wf-card-figures\">${figure}</span></li>`;", "<span class=\"wf-amt wf-card-figures\">${figure}<span class=\"wf-check\" role=\"img\" aria-label=\"Minimum paid\">\\u2713</span></span></li>`;");
