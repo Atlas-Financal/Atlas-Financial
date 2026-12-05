@@ -57,12 +57,16 @@ async function proveSavingsRowMatchesSheet() {
   const cold = await read(posted, { cold: true });
   assert.deepEqual(sheet(cold), ['—', '$39.99', '—']);
   assert.equal(rowLine(cold), '— saved · $39.99 spent', 'the row shows the sheet\'s dash and its Spent');
+  assert.ok(!/width:/.test(cold.rowHtml), 'no bar draws a share the sheet withholds');
 
   // (2) The opening was recorded: Funded 38.15 on both; Spent 39.99 on both.
   // Remaining max(38.15 - 39.99, 0) = 0 stays on the sheet.
   const warm = await read(posted, { cold: false });
   assert.deepEqual(sheet(warm), ['$38.15', '$39.99', '$0']);
   assert.equal(rowLine(warm), '$38.15 saved · $39.99 spent');
+  // The bar is drawn from the same opening share the label prints: 38.15 of the item's remaining need 211.86 (= 251.85 - 39.99).
+  const width = Number(/width:([0-9.]+)%/.exec(warm.rowHtml)?.[1]);
+  assert.ok(Math.abs(width - 3815 / 21186 * 100) < 0.01, 'the warm bar is the label Funded over the item need, got ' + width);
 
   // (3) A pending purchase beside its posted twin (the pending row is not counted twice):
   // Spent 28.99 on the row and on the sheet.

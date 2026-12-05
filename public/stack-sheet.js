@@ -162,8 +162,9 @@
     if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
     const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
     if (spend?.status !== 'known' || !num(spend.amount) || !(spend.amount > 0)) return null;
-    const funded = num(item.itemFunding.funded.amount) ? txMoney(item.itemFunding.funded.amount) : '—';
-    return { funded, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' };
+    const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
+    const funded = share == null ? '—' : txMoney(share);
+    return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' };
   }
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.

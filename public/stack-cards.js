@@ -288,9 +288,9 @@
       var detail = details.get(i.id), target = detail ? 'savings:' + i.id : null;
       var f = money(i.saved), n = money(i.needed);
       // One fact, one home: an item with tagged spending prints what its opened sheet prints, the same Funded (a dash
-      // where the sheet has a dash, and then no bar) and the same Spent, each named in plain words (#2181).
+      // where the sheet has a dash, and then no bar; otherwise the bar is drawn from that same opening share) and the same Spent, each named in plain words (#2181).
       var spentLine = detail ? itemSpentLine(detail) : null;
-      if (spentLine) return row(i.label, spentLine.funded, null, i.trust, spentLine.funded === DASH ? null : fill(i.saved, i.needed), target, false, spentLine.text);
+      if (spentLine) return row(i.label, spentLine.funded, null, i.trust, spentLine.share == null ? null : fill(spentLine.share, i.needed), target, false, spentLine.text);
       return f != null && n != null ? row(i.label, f, n, i.trust, fill(i.saved, i.needed), target) : row(i.label, null, null, null, null, target);
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
