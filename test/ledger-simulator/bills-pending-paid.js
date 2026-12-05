@@ -110,11 +110,12 @@ function sortedPendingCountsAsPaid() {
 }
 
 function unsortedPendingDoesNotClear() {
-  // (b) Payee only. The category on the row is not the one this bill claims, so the ledger has not sorted it.
+  // (b) Payee only. The category on the row is not the one this bill claims, so the ledger has not sorted it: unchanged,
+  // it stays linked, unpaid and marked Payment pending.
   assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81012, category: 'Groceries' })])), {
     bills: {
-      power: { status: 'still due', remaining: 90, actual: null, evidence: 'none', paid: false,
-        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
+      power: { status: 'pending', remaining: 90, actual: null, evidence: 'pending', paid: false,
+        pending: true, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
     },
     actuals: [{ id: 'power', pending: true, sorted: false, unsorted: true, mismatch: false, actual: 90 }],
     copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
@@ -128,8 +129,8 @@ function mismatchPendingDoesNotClear() {
   assert.deepEqual(picture(world([POWER], [debit({ pending: true, id: 81014, notes: 'bill paid: Invented power',
     raw: { atlasPendingAbsentAt: FETCHED } })])), {
     bills: {
-      power: { status: 'still due', remaining: 90, actual: null, evidence: 'none', paid: false,
-        pending: false, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
+      power: { status: 'pending', remaining: 90, actual: null, evidence: 'pending', paid: false,
+        pending: true, tie: false, sorted: false, partial: false, trust: 'calculated', verified: false },
     },
     actuals: [{ id: 'power', pending: true, sorted: false, unsorted: false, mismatch: true, actual: 90 }],
     copies: [{ pending: true, copy: false, bill: true, amount: 90 }],
