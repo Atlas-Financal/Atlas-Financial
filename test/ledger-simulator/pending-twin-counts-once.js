@@ -157,19 +157,19 @@ async function casePendingOnly() {
   }, 'case 1 category-only pending debit does not settle the bill');
 }
 
-// A pending debit tied by existing recurring evidence is recognized as
-// pending for this occurrence, rather than struck as posted settlement.
+// A pending debit sorted by existing recurring evidence and the "bill paid:" note is the payment for this occurrence
+// (OD-089, #2207): it counts as paid once, at its own amount, with no Pending mark.
 async function caseTiedPending() {
   const result = await read([
     billRow({ id: 1061, pending: true, notes: 'bill paid: Invented power',
       raw: { recurring_id: 8101 } }),
   ]);
   const bill = result.bill('power');
-  assert.equal(bill.status, 'pending', 'the explicit tie reaches this occurrence');
-  assert.equal(bill.stackBillPaymentEvidence, 'pending-tied', 'pending entry has a tied evidence class');
-  assert.equal(bill.stackBillPaid, true, 'an explicitly tied pending debit can mark this bill paid');
-  assert.equal(bill.actual, null, 'there is no posted actual');
-  assert.equal(bill.remaining, 90, 'the upcoming deduction is not silently removed');
+  assert.equal(bill.status, 'PAID', 'the sorted pending payment settles this occurrence');
+  assert.equal(bill.stackBillPaymentEvidence, 'sorted-pending', 'sorted pending evidence class');
+  assert.equal(bill.stackBillPaid, true, 'a sorted pending debit marks this bill paid');
+  assert.equal(bill.actual, 90, 'the paid amount is the pending debit');
+  assert.equal(bill.remaining, 0, 'nothing remains of a bill paid in full');
 }
 
 // 2. Posted only. One posted row, no pending.
