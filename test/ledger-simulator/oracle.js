@@ -177,9 +177,23 @@ function inspect({ seed, day, events, view: v, clean, prior, fault, baseline, kn
           'lists'
         );
     }
+    // #2099 / Rule 17: the fixed and sampled Weekly habit carries only
+    // category and payee. It must not settle the scheduled bill. Keep the
+    // separate Other allocation; a linked version has its own served case.
+    if (n === 'bill-weekly' && debit) {
+      const bill = v.bills.find((row) => row.id === 'kiln' && row.date === date(e.start));
+      const owners = allocations(v, debit.id);
+      if (!bill || bill.paid || bill.checked || bill.remaining !== t.bill
+        || owners.length !== 1 || owners[0][0] !== 'other-spending' || owners[0][1] !== amount) {
+        finding('unlinked-weekly-bill', 'unproved bill remains due and debit stays in Other',
+          { paid: false, checked: false, remaining: t.bill, owners: [['other-spending', amount]] },
+          { paid: bill?.paid ?? null, checked: bill?.checked ?? null, remaining: bill?.remaining ?? null,
+            owners }, n, 'purchase-once');
+      }
+    }
     const sub = n === 'subscription-paypal';
     if (
-      (['bill-renamed', 'bill-weekly', 'bill-above'].includes(n) || sub) &&
+      (['bill-renamed', 'bill-above'].includes(n) || sub) &&
       debit &&
       inOther(debit.id)?.cents === amount
     ) {
