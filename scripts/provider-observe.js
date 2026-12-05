@@ -6687,7 +6687,10 @@ function sanitizedCategoryDiscovery(rawCategories, rawBudgets, plan, mapDoc, asO
   if (!Array.isArray(rawCategories) || !asOf) return { block: null, refs, neutral };
   const catalog = categoryIndexFromPayload({ categories: rawCategories });
   const rowIdByGroup = groupRowIdsForPlan(plan);
-  const configuredNames = planConfiguredCategoryNames(plan, new Set(rowIdByGroup.values()));
+  // A row is owned by its group only while that group is in the catalog read. A row naming a group the ledger does not
+  // have cannot be resolved by id, so it keeps being found by its name, as before.
+  const groupOwnedRows = new Set([...rowIdByGroup].filter(([groupId]) => catalog.has(groupId) && catalog.get(groupId).isGroup).map(([, rowId]) => rowId));
+  const configuredNames = planConfiguredCategoryNames(plan, groupOwnedRows);
   const neutralLabel = noGroupLabelForPlan(plan);
   const rowOfId = new Map();
   for (const row of mapped) for (const id of row.categoryIds) rowOfId.set(String(id), row.rowId);
