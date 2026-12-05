@@ -170,8 +170,9 @@ const closed = [
   ['missing ledger file', { ledger: undefined }],
   ['empty ledger file', { rawLedger: '' }],
   ['ledger that is not JSON', { rawLedger: '{"schema":1,' }],
-  ['ledger with no entries', { ledger: ledger([]) }],
   ['ledger with entries missing', { ledger: { schema: 1, note: 'x', run: RUN } }],
+  ['ledger whose entries is null', { ledger: ledger(null) }],
+  ['ledger whose entries is not a list', { ledger: ledger({}) }],
   ['ledger with the wrong schema', { ledger: ledger([entry(brokenA)], { schema: 2 }) }],
   ['entry with no clearing item', { ledger: ledger([{ ...entry(brokenA), clearedBy: undefined }]) }],
   ['entry with no approval', { ledger: ledger([{ ...entry(brokenA), approval: undefined }]) }],
@@ -190,6 +191,75 @@ for (const [name, c] of closed)
     assert.equal(r.code, 2, r.text);
     assert.match(r.text, /fails closed/);
   });
+
+// An explicit empty list records that no known failure remains (the last exception was retired). It is valid only
+// while the sample reproduces nothing: every failure is then NEW, in either report section, so retiring the last
+// exception does not weaken what the gate catches.
+function consensusReport(worlds) {
+  const { reportId, additional, ...rest } = report(worlds);
+  const contents = { ...rest, consensus: additional, additional: [] };
+  return { ...contents, reportId: digest(contents) };
+}
+
+test('an explicit empty ledger passes when the sample reproduces nothing', () => {
+  const r = gate(ledger([]), report([fixedA]));
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /PASS/);
+  assert.match(r.text, /0 known failure\(s\) reproduced/);
+  assert.doesNotMatch(r.text, /NEW|STALE|MOVED/);
+});
+
+test('an explicit empty ledger fails on a reproducing additional witness', () => {
+  const r = gate(ledger([]), report([brokenA]));
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /NEW +stand-in-total\|stand-in\/double-count\|Invented total\|invented-repeat\|too-high/);
+  assert.match(r.text, /not in the known-failure ledger/);
+});
+
+test('an explicit empty ledger fails on a reproducing consensus witness', () => {
+  const r = gate(ledger([]), consensusReport([brokenA, brokenB]));
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /NEW +stand-in-total\|stand-in\/double-count/);
+  assert.match(r.text, /NEW +stand-in-total\|stand-in\/dropped-row/);
+});
+
+test('an explicit empty ledger is not an empty file, and a non-list still fails closed beside a clean sample', () => {
+  for (const [name, c] of [
+    ['empty file', { rawLedger: '' }],
+    ['blank file', { rawLedger: '  \n' }],
+    ['missing file', { ledger: undefined }],
+    ['entries missing', { ledger: { schema: 1, note: 'x', run: RUN } }],
+    ['entries null', { ledger: ledger(null) }],
+    ['entries an object', { ledger: ledger({}) }],
+    ['entries a string', { ledger: ledger('none') }],
+    ['wrong schema', { ledger: ledger([], { schema: 2 }) }],
+    ['run that is not the report sample', { ledger: ledger([], { run: { ...RUN, seeds: [12] } }) }],
+  ]) {
+    const r = gate(c.ledger, report([fixedA]), { rawLedger: c.rawLedger });
+    assert.equal(r.code, 2, name + ': ' + r.text);
+    assert.match(r.text, /fails closed/, name);
+  }
+});
+
+test('an explicit empty ledger still rejects a tampered report', () => {
+  const rep = report([fixedA]);
+  rep.mode = 'other';
+  const r = gate(ledger([]), rep);
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /report identity mismatch/);
+});
+
+test('the pure judgement of an empty ledger passes only a sample with no failure', () => {
+  const empty = validateLedger(ledger([]));
+  const clean = judge(report([fixedA]), empty);
+  assert.deepEqual(
+    { verdict: clean.verdict, expected: clean.expected, stale: clean.stale, unrecorded: clean.unrecorded.length, drifted: clean.drifted.length },
+    { verdict: 'PASS', expected: [], stale: [], unrecorded: 0, drifted: 0 }
+  );
+  const dirty = judge(report([brokenA, brokenB]), empty);
+  assert.equal(dirty.verdict, 'FAIL');
+  assert.equal(dirty.unrecorded.length, 2);
+});
 
 test('fails closed on a tampered report', () => {
   const rep = report([brokenA]);
@@ -215,7 +285,7 @@ test('the pure judgement matches the command', () => {
 // Exercise the production discovery and gate together in a small isolated
 // copy. Make directory order deliberately backwards and record when each
 // module loads and when its asynchronous proof completes.
-function gateWithCases({ registrations = {}, modules = {}, sample = report([brokenA]), useReport = false } = {}) {
+function gateWithCases({ registrations = {}, modules = {}, sample = report([brokenA]), useReport = false, entries = [entry(brokenA)] } = {}) {
   const fixture = fs.mkdtempSync(path.join(dir, 'discovery-'));
   const registry = path.join(fixture, 'gate-cases');
   fs.mkdirSync(registry);
@@ -250,7 +320,7 @@ function gateWithCases({ registrations = {}, modules = {}, sample = report([brok
   const sampleFile = path.join(fixture, 'sample.json');
   const output = path.join(fixture, 'output.json');
   const verdict = path.join(fixture, 'verdict.json');
-  fs.writeFileSync(path.join(fixture, 'known-failures.json'), JSON.stringify(ledger([entry(brokenA)])));
+  fs.writeFileSync(path.join(fixture, 'known-failures.json'), JSON.stringify(ledger(entries)));
   fs.writeFileSync(sampleFile, JSON.stringify(sample));
   const args = [path.join(fixture, 'gate.js'), '--output', output, '--verdict', verdict];
   if (useReport) args.push('--report', sampleFile);
@@ -335,6 +405,49 @@ test('fails closed when a registered simulator case module throws on load', () =
   assert.match(r.text, /HARNESS OR COVERAGE FAILURE.*invented simulator module load error/);
   assert.deepEqual(r.events, []);
   assert.ok(!r.wroteReport && !r.wroteVerdict);
+});
+
+// The whole gate with an explicit empty ledger: the independent cases still run and still decide the exit status.
+test('an empty ledger runs the independent cases around a clean sample and passes', () => {
+  const r = gateWithCases({
+    entries: [],
+    sample: report([fixedA]),
+    registrations: { early: 'before-sample', late: 'after-report-validation' },
+    modules: { early: caseModule('early'), late: caseModule('late') },
+  });
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(r.events, ['load early', 'run early', 'sample', 'load late', 'run late']);
+  assert.ok(r.wroteReport && r.wroteVerdict);
+});
+
+test('an empty ledger fails when an independent case fails beside a clean sample', () => {
+  const r = gateWithCases({
+    entries: [],
+    sample: report([fixedA]),
+    registrations: { broken: 'after-report-validation' },
+    modules: { broken: "exports.prove = async () => { throw new Error('invented independent case failure'); };" },
+  });
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /HARNESS OR COVERAGE FAILURE.*invented independent case failure/);
+  assert.ok(!r.wroteVerdict);
+});
+
+test('an empty ledger fails the whole gate when the sample reproduces a failure', () => {
+  const r = gateWithCases({
+    entries: [],
+    sample: report([brokenA]),
+    registrations: { late: 'after-report-validation' },
+    modules: { late: caseModule('late') },
+  });
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /NEW +stand-in-total/);
+  assert.ok(r.wroteVerdict);
+});
+
+test('an empty ledger still fails closed with no simulator case registrations', () => {
+  const r = gateWithCases({ entries: [], sample: report([fixedA]) });
+  assert.equal(r.code, 2, r.text);
+  assert.match(r.text, /No simulator case registrations found/);
 });
 
 // The checked-in ledger is well formed and names the fixed CI sample.
