@@ -52,4 +52,6 @@ if ! LC_ALL=C awk -v status="$status" '
     for (i = 1; i <= NR; i++) print lines[i]
   }
 ' "$private/stdout" 2>/dev/null; then fail; fi
+# Fixed text only, printed after the validated report.
+[ "$status" -ne 1 ] || printf '%s\n' 'Fix: node scripts/catch-up-records.js, review the printed diff, push.'
 exit "$status"

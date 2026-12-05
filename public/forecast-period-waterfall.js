@@ -116,6 +116,18 @@
     // The plan itself is unchanged, so its trust stays as published.
     const possibleDuplicateTrust = { trust: 'estimated', plannedTrust: 'calculated', estimateReason: 'possible-duplicate' };
     const packet = currentPeriodActualsPacket(opts);
+    if (opts.sharedCardRefresh && windowStart && through) {
+      for (const tx of packet?.transactions || []) {
+        if (!tx?.date || !isRevolvingCardAccount(tx) || tx.date < windowStart || tx.date > through) continue;
+        const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        for (const id of [otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : cls.atlasRow, cls.alsoListedIn]) {
+          if (id) {
+            scopedCategories.add(id);
+            withheldCategories.add(id);
+          }
+        }
+      }
+    }
     const pendingEstimateIds = new Set();
     const duplicateIds = pendingPostedDuplicateIdSet(packet, pendingEstimateIds);
     // Resolve coverage against the complete ledger, before selecting a category
@@ -175,6 +187,16 @@
         Object.assign({}, opts, { categoryRefunds: true, recordBudgetGroupToConfirm: role === 'active' ? recordBudgetGroupToConfirm : null }))) {
         alreadyBudgeted.add(tx);
         const catId = cls.atlasRow || cls.categoryId;
+        if (opts.sharedCardRefresh && isRevolvingCardAccount(tx)) {
+          // Use the actual printed destination too (e.g. a category without
+          // a target, or a linked refund, can land in Other spending).
+          for (const id of [otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId, cls.alsoListedIn]) {
+            if (id) {
+              scopedCategories.add(id);
+              withheldCategories.add(id);
+            }
+          }
+        }
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
           const rowId = otherSpendingEvidenceEligible(cls) ? managedRowOf(tx) || OTHER_SPENDING_ID : catId;
           if (rowId) {
@@ -767,8 +789,9 @@
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
-    const scopedCards = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
-      && cardCoverage.status === 'unavailable' && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
+    const scopedRefresh = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
+      && cardCoverage.status === 'unavailable';
+    const scopedCards = scopedRefresh && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
       ? cardCoverage.refreshHoldCards || [] : [];
     const calendar = calendarBillSections(plan, asOf, calendarOpts);
     // ATLAS-077: the bill-load arms below only see plan bills. An
@@ -996,9 +1019,12 @@
           budgetOpts.cycle = picked.cycle;
         }
       }
-      if (role === 'active' && scopedCards.length) {
+      if (role === 'active' && scopedRefresh) {
         budgetOpts.scopedCardCategories = scopedCards.filter(card => card.periodStart === budgetOpts.cycle?.start)
           .map(card => card.budgetRow);
+        // Without exact-card proof, keep the planned Budget rows and all
+        // cash-only rows. Any spending row fed by a candidate card may change.
+        budgetOpts.sharedCardRefresh = scopedCards.length === 0;
       }
       const budget = budgetOpts.skipHold
         ? {
@@ -1394,7 +1420,7 @@
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
           cardCoverage.unconfirmedCards || []) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
-      const cardAdjustmentCents = !lookback && scopedCards.length ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
+      const cardAdjustmentCents = !lookback && scopedRefresh ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && cardAdjustmentCents != null
         ? roundCent(afterBills - budget.hold - itemSpend.cents / 100 - heldSpend.cents / 100 - beyondMinimum.cents / 100

@@ -6133,6 +6133,7 @@ function collapsePendingPostedBySettlementIdentity(transactions, asOf, opts) {
   const drop = new Set();
   const links = [];
   const accountConflicts = new Set();
+  const localCardGroups = [];
   for (const pend of pending) {
     for (const post of posted) {
       if (!directedPlaidSettlementMate(post, pend)) continue;
@@ -6164,9 +6165,25 @@ function collapsePendingPostedBySettlementIdentity(transactions, asOf, opts) {
     } else if (mates.length > 1) {
       pend.pendingPostedAmbiguous = true;
       for (const post of mates) post.pendingPostedAmbiguous = true;
+      // Display provenance only: the observer's native directed links all
+      // stay inside this exact mapped card. None of the conflicting posted
+      // candidates wins, and no pending or posted row is removed.
+      const members = [pend, ...mates];
+      if (opts?.nativeCardReplacementGroups && !members.some(row => accountConflicts.has(row) || row.contradictoryEvidence === true)
+        && !mates.some(post => links.some(link => link.post === post && link.pend !== pend))) {
+        const mapping = mappingFor(opts.accountMap, pend.providerAccountId);
+        const identities = members.map(plaidTransactionIdOf);
+        if (mapping?.canonical?.collection === 'debts' && atlasAccountRole(mapping) === 'revolving-credit'
+          && identities.every(Boolean) && new Set(identities).size === members.length) {
+          localCardGroups.push(members);
+        }
+      }
     }
   }
   collapseOwnerConfirmedShopifySettlement(pending, posted, drop, accountConflicts, opts);
+  for (const members of localCardGroups) {
+    if (members.every(row => !drop.has(row))) opts.nativeCardReplacementGroups.push(members);
+  }
   const remaining = drop.size ? list.filter(tx => !drop.has(tx)) : list;
   flagUnresolvedPendingPostedDuplicates(remaining, asOf, opts);
   return remaining;
@@ -7063,6 +7080,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   opts = opts || {};
   const asOf = dateOnly(opts.asOf || (report && report.fetchedAt));
   const window = (report && report.transactionWindow) || {};
+  const nativeCardReplacementGroups = [];
+  const emittedNativeCardRows = new Map();
+  const nativeCardMember = new Set();
   const collapsed = collapsePendingPostedBySettlementIdentity(
     (report && report.collapsedTransactions)
       || (report && report.transactions)
@@ -7072,8 +7092,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       plan: opts.plan,
       billPaymentPayees: opts.billPaymentPayees,
       accountMap: opts.accountMap,
+      nativeCardReplacementGroups,
     }
   );
+  for (const members of nativeCardReplacementGroups) for (const row of members) nativeCardMember.add(row);
   const tagsById = tagIndexFromPayload(report);
   const groupRowIds = groupRowIdsForPlan(opts.plan);
   const noGroupLabel = noGroupLabelForPlan(opts.plan);
@@ -7495,6 +7517,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
     }
     txs.push(emittedRow);
+    if (nativeCardMember.has(tx)) emittedNativeCardRows.set(tx, emittedRow);
     if (emittedRow.accountRole === 'household-cash') cashPurchaseRawRows.set(emittedRow, tx);
     const distinctPending = distinctPendingByPosted.get(tx);
     if (distinctPending) distinctPendingRows.push([emittedRow, distinctPending.providerTransactionId]);
@@ -7513,6 +7536,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         transactionId: String(tx.providerTransactionId),
       });
     }
+  }
+  // End-to-end closure: if an input member was withheld by the packet
+  // emitter, this is not local proof. Rows carry only the size of their
+  // admitted group, never a raw account, transaction or predecessor ID.
+  for (const members of nativeCardReplacementGroups) {
+    const rows = members.map(row => emittedNativeCardRows.get(row));
+    const account = rows[0]?.atlasAccountId;
+    if (!account || !rows.every(row => row?.id && row.atlasAccountId === account
+      && row.accountRole === 'revolving-credit') || new Set(rows.map(row => row.id)).size !== members.length) continue;
+    for (const row of rows) row.nativeCardReplacementCount = members.length;
   }
   // Project only a link within this packet. Plaid IDs and raw provider
   // transaction IDs stay in the observer.
