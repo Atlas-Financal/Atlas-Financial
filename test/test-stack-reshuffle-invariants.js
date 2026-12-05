@@ -420,7 +420,7 @@ function cardTile(html, line) {
   assert.equal(/Minimum covered|stack-credit-tick/.test(card), false, 'the tile prints no check (owner, Dale, 2026-12-02)');
   assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
 }
-function surfaces(r, ids = ['travelvisa']) {
+function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   const box = { innerHTML: '', addEventListener() {} };
   renderers.credit(box, r.ctx);
   const html = renderer.StackWaterfall.html(r.ctx, { creditOpen: true });
@@ -436,7 +436,6 @@ function surfaces(r, ids = ['travelvisa']) {
   );
   // OD-052 (BUILD 7): the head is Σ Paid back / Σ target over the displayed lines with something to pay back, worked
   // here from those lines (a withheld figure withholds its side; a reversal is read from Forecast's published side).
-  const header = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i>/, 'Credit header'));
   const open = r.s.credit.lines.filter((l) => l.target.amount === null || cents(l.target.amount) > 0);
   const sum = (ls, key) => (ls.some((l) => l[key].amount === null) ? null : ls.reduce((a, l) => a + cents(l[key].amount), 0) / 100);
   const headTarget = sum(r.s.credit.lines, 'target');
@@ -444,11 +443,24 @@ function surfaces(r, ids = ['travelvisa']) {
   if (r.s.credit.totals.paidBack.amount !== null)
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
   const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
-  assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
+  if (r.s.credit.totals.paidBack.amount === null && headTarget === null) {
+    assert.match(box.innerHTML, /data-stack-credit-total data-unpublished>—<\/span>/,
+      'withholding both sides prints a single dash, not a ratio');
+  } else {
+    const header = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i>/, 'Credit header'));
+    assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
+  }
   // The Credit line is the total paid back over the deduction; the breakdown total still sums the dropdown rows.
   // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.
   const openIds = new Set(open.map((l) => l.id));
-  for (const row of breakdown.rows) if (!openIds.has(row.debtId) && r.s.credit.lines.some((l) => l.id === row.debtId)) assert.equal(row.amount, null, 'a dash-only dropdown row is unpublished');
+  for (const row of breakdown.rows) {
+    const line = r.s.credit.lines.find(l => l.id === row.debtId);
+    if (!line || openIds.has(row.debtId)) continue;
+    // Scoped publication lists the independent lines even when their target
+    // is a known zero. An unknown zero must still have an unpublished remainder.
+    const knownZero = scopedPending && line.target.amount === 0 && !line.target.reasons.includes('new-charges-unavailable');
+    assert.equal(row.amount, knownZero ? line.stillToPayBack.amount : null, 'a dash-only dropdown row is unpublished');
+  }
   const counted = breakdown.rows.filter((row) => openIds.has(row.debtId) || !r.s.credit.lines.some((l) => l.id === row.debtId));
   const rowsSum = counted.some((row) => row.amount === null) ? null
     : counted.reduce((a, row) => a + cents(row.amount), 0) / 100;
@@ -490,12 +502,15 @@ function surfaces(r, ids = ['travelvisa']) {
       assert.equal(cents(d.amount), cents(d.target) - cents(d.countedOffset) - cents(d.beyondNetted));
     }
   }
-  if (r.s.surplus.terms)
-    assert.equal(
-      cents(r.s.surplus.terms.credit),
-      cents(r.s.credit.totals.minimumsDue.amount) +
-        cents(r.view.predictedEndingBalanceTerms.cardRepaymentAdjustment ?? 0)
-    );
+  if (r.s.surplus.terms) {
+    // The scoped mask affects the displayed Credit total, not the qualified
+    // Bills minimums that actually feed the Surplus arithmetic.
+    if (scopedPending) assert.equal(r.s.credit.totals.minimumsDue.amount, null);
+    const minimums = scopedPending ? r.s.bills.cardMinimums.reduce((n, line) => n + cents(line.amount), 0)
+      : cents(r.s.credit.totals.minimumsDue.amount);
+    assert.equal(cents(r.s.surplus.terms.credit),
+      minimums + cents(r.view.predictedEndingBalanceTerms.cardRepaymentAdjustment ?? 0));
+  }
 }
 
 const ordinary = [
@@ -583,7 +598,7 @@ function generated(p) {
   }
   // #1664: every recognized debit adds to the card. An excluded purchase
   // consumes its cash through Credit; the other three increase the Budget hold.
-  for (const name of ['unknown', 'unmapped', 'external', 'business', 'pendingUnknown']) {
+  for (const name of ['unknown', 'unmapped', 'external', 'business']) {
     const r = observe(p, name), l = r.l;
     countedOnce(l, charges);
     preservedPayment(l, paid);
@@ -606,6 +621,26 @@ function generated(p) {
       ['estimated', 'estimated', 'estimated', 'estimated', 'estimated'], name + ' trust'
     );
     surfaces(r);
+  }
+  // #2005: an unsorted pending purchase keeps the cautious Budget and
+  // Surplus deduction but does not publish an exact current Credit target.
+  {
+    const r = observe(p, 'pendingUnknown'), l = r.l;
+    assert.equal(l.cardActivityHold, true, 'only the affected line is held');
+    assert.equal(l.cardActivityAsOf, undefined, 'no prior card line was supplied');
+    for (const field of ['spent', 'target', 'minimum', 'stillToPayBack', 'deduction']) {
+      assert.deepEqual([l[field].amount, l[field].trust], [null, 'unavailable'], field);
+    }
+    assert.equal(l.minimumCovered.value, 'unknown');
+    assert.equal(l.targetCovered.value, 'unknown');
+    assert.ok(r.s.credit.lines.filter(line => line.id !== l.id).every(line => line.cardActivityHold !== true),
+      'no unrelated card line is held');
+    assert.deepEqual(
+      [cents(r.s.bills.paid), cents(r.view.budgetHold), cents(r.s.surplus.amount), r.s.surplus.trust],
+      [bill, hold + purchases[1], surplus - purchases[1] - unpaidMinimum, 'estimated'],
+      'the held Credit line neither blanks Budget nor adds a second cash deduction'
+    );
+    surfaces(r, ['travelvisa'], true);
   }
   for (const name of ['asTransfer', 'asPayment', 'refund', 'manual']) {
     const r = observe(p, name),
