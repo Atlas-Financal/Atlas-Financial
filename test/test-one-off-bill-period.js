@@ -264,7 +264,6 @@ function checkScheduledDueReaders() {
   // (test-captured-close-printed-due.js).
   const ALLOWED = {
     'public/forecast.js': ['applyCapturedPeriodHistory'],
-    'public/stack-saved-close.js': ['glanceLineLabel'],
     'public/bill-detail.js': ['html'],
   };
   const files = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js')).map(f => 'public/' + f)

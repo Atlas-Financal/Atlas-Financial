@@ -30,12 +30,13 @@ async function render(rows, { Forecast, kindHint, editObservation, paymentAmount
   assert.equal(page.status(), 'rendered');
   if (periodStart) assert.equal(page.selectPeriod(periodStart), periodStart);
   const ctx = page.context();
-  const { stackSummary, role } = ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey());
+  const { stackSummary, role, householdBudget } = ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey());
   if (mutateView) mutateView(ctx.recommendation.payPeriodViews.find(view => view.start === page.selectedKey()));
   const credit = page.blockHtml('credit');
   const waterfall = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
   return {
     summary: stackSummary,
+    householdBudget,
     role,
     transactions,
     line: stackSummary.credit.lines.find(line => line.id === cardId),
@@ -166,8 +167,23 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   // the pending copy from Spent and the Other spending hold.
   const pending = candidate(null, { is_pending: true });
   const pendingOnly = await render([pending]);
-  assertCharge(pendingOnly);
-  assert.ok(pendingOnly.line.spent.reasons.includes('includes-pending'));
+  // #2005: an unsorted pending purchase holds its own Credit line only.
+  // The confirmed groceries and existing cautious Other deduction survive.
+  assert.equal(pendingOnly.line.cardActivityHold, true);
+  assert.equal(pendingOnly.line.cardActivityAsOf, undefined, 'there is no prior card picture');
+  for (const field of ['spent', 'target', 'minimum', 'stillToPayBack']) {
+    assert.equal(pendingOnly.line[field].amount, null, field + ' stays unavailable, never a false zero');
+  }
+  assert.equal(pendingOnly.line.targetCovered.value, 'unknown');
+  assert.match(pendingOnly.tile, /class="stack-credit-of"> \/ <span[^>]*aria-label="not available"/i);
+  assert.match(pendingOnly.sheet, /Purchases to confirm/);
+  assert.match(pendingOnly.waterfall, /target\.amount" data-unpublished="true"/);
+  assert.equal(pendingOnly.householdBudget.find(row => row.id === 'groceries').spent, 80,
+    'the card hold does not blank the independently known Budget category');
+  assert.equal(pendingOnly.summary.surplus.terms.household, 187,
+    'the unclassified amount still stays in the cautious cash deduction once');
+  assert.equal(pendingOnly.summary.surplus.terms.credit, 0);
+  assert.equal(pendingOnly.summary.surplus.amount, 813);
   const pair = await render([pending, candidate(null)]);
   const copies = pair.transactions.filter(tx => tx.displayedPayee === 'Invented merchant');
   assert.equal(new Set(copies.map(tx => tx.id)).size, 2, 'both distinct provider IDs reach Forecast');

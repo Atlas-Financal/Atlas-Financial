@@ -22,11 +22,9 @@
 //      unavailable one;
 //   4. publishing is read-only and repeatable: the inputs are not mutated and identical inputs publish identical output.
 const assert = require('node:assert/strict');
-const vm = require('node:vm');
 const F = require('../public/forecast');
 const fixture = require('./fixtures/budget-funding-data');
 const coverage = require('./fixtures/card-coverage-opening');
-const { loadStackPage } = require('./lib/budget-page-harness');
 
 const AS_OF = '2026-08-20';
 let checks = 0;
@@ -108,20 +106,7 @@ const currentOf = advice => advice.payPeriodViews.find(p => p.timelineRole === '
   const both = published.get(100).advice.paydayAllocation;
   ok(both.obligations.shortfall > 0 && both.essentials.shortfall > 0, 'both buckets can be short at once');
 
-  // 3. The Stack's from-today evidence reads that verdict.
-  const page = await loadStackPage({ data: { meta: { asOf: AS_OF }, plan: state(300).data.plan, debts: [] } });
-  const evidence = vm.runInContext('calendarFromTodayEvidenceHtml', page.sandbox);
-  const text = (cash) => {
-    const s = state(cash);
-    return evidence(currentOf(run(s)), s.data.plan).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  };
-  const short = /Current cash is \$([\d,]+\.\d\d) short of remaining operating needs\./;
-  const shortMatch = text(300).match(short);
-  ok(shortMatch && shortMatch[1] === '425.00', 'a funding gap prints Forecast\'s operating shortfall (725 less 300 cash)');
-  ok(!short.test(text(1000)), 'a ready picture with nothing short prints no shortfall statement');
-  const unavailable = text(0);
-  ok(!short.test(unavailable) && /Proposal unavailable/.test(unavailable) && !/\$\d/.test(unavailable),
-    'an unavailable picture prints no shortfall statement and no amount');
+  eq(currentOf(run(state(300))).fromTodayFunding.operatingShortfall, 425, 'the independent 725 need less 300 cash');
 
-  console.log('PASS Forecast publishes the payday shortfall verdict (obligations and essentials shortfalls, funding ready / gap / unavailable) and the Stack evidence reads it: ' + checks + ' checks');
+  console.log('PASS Forecast publishes the payday shortfall verdict (obligations and essentials shortfalls, funding ready / gap / unavailable): ' + checks + ' checks');
 })().catch(error => { console.error(error); process.exit(1); });

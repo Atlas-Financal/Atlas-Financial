@@ -9,12 +9,8 @@
 // and Stack's own Paid and estimate checks are exercised below. A payment the observer actually saw never carries it, and the
 // rule's settling behaviour is unchanged.
 // Entirely invented finances and identities; no data.json, no credentials.
-const { CHEQUING_SCRIPT } = require('./lib/engine-scripts');
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const History = require('../scripts/private-period-history');
 const Postgres = require('../scripts/private-period-history-postgres');
 const Forecast = require('../public/forecast');
@@ -87,35 +83,7 @@ function observed(source) {
 const capture = source => History.captureClosing(clone(source), { now: () => new Date(NEXT_START + 'T18:01:00Z') });
 
 // The saved-close drawing the Stack page keeps, with the bill detail it prints through.
-function page() {
-  const root = path.join(__dirname, '..');
-  const stub = () => ({ innerHTML: '', textContent: '', hidden: false, value: '',
-    style: { setProperty() {}, getPropertyValue() { return ''; } }, dataset: {},
-    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-    setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
-    appendChild() {}, insertAdjacentHTML() {}, closest() { return null; }, children: [] });
-  const els = new Map();
-  const context = vm.createContext({ Forecast, console, addEventListener() {}, setTimeout, clearTimeout,
-    document: { addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; },
-      getElementById(id) { if (!els.has(id)) els.set(id, stub()); return els.get(id); },
-      documentElement: { dataset: {}, style: {} }, createElement: stub, createElementNS: stub, body: stub() },
-    window: { addEventListener() {}, matchMedia() { return { matches: false, addEventListener() {} }; } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  context.window = Object.assign(context, { matchMedia() { return { matches: false, addEventListener() {} }; } });
-  vm.runInContext(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'), context);
-  vm.runInContext('App.boot = () => {}; App.once = () => {}; App.register = () => {};', context);
-  for (const f of [CHEQUING_SCRIPT, 'bill-detail.js', 'stack-saved-close.js', 'stack-boot.js']) {
-    vm.runInContext(fs.readFileSync(path.join(root, 'public', f), 'utf8'), context);
-  }
-  return {
-    line(row) {
-      context.__row = row;
-      return vm.runInContext("Object.defineProperty(App, 'data', { get: () => ({ plan: {} }), configurable: true }); periodBillLine(__row)", context);
-    },
-  };
-}
-const PAGE = page();
+const BillDetail = require('../public/bill-detail');
 
 let passed = 0;
 const check = (name, fn) => { fn(); passed++; console.log('  PASS  ' + name); };
@@ -146,13 +114,13 @@ check('current-period bill: PAID with settlementBasis', () => {
 });
 check('the period line reads Settled by schedule, never Paid, with the closed status unchanged', () => {
   const { bill } = observed(input());
-  const html = PAGE.line(bill(NEXT_START, CLOUD));
+  const html = BillDetail.html(bill(NEXT_START, CLOUD), {});
   assert.doesNotMatch(html.replace(/data-[a-z-]+="[^"]*"/g, ''), /\bPAID\b|\bPaid\b/, 'no printed Paid on the line: ' + (html.replace(/data-[a-z-]+="[^"]*"/g, '').match(/.{30}\b(PAID|Paid)\b.{20}/g) || []).join(' | '));
   assert.match(html, /data-bill-basis="schedule-trust-on-due"/);
 });
 check('the period line and bill detail sheet print the marker and say no bank transaction was seen', () => {
   const { bill } = observed(input());
-  const html = PAGE.line(bill(NEXT_START, CLOUD));
+  const html = BillDetail.html(bill(NEXT_START, CLOUD), {});
   assert.match(html, /Settled by schedule · payment not observed/);
   assert.match(html, /data-bill-status="PAID"/, 'the closed status attribute is unchanged');
   assert.match(html, /Settlement basis<\/dt><dd>Settled by schedule · payment not observed<\/dd>/);

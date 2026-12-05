@@ -177,7 +177,9 @@ async function run(opts) {
         result.controls.equalCard.current.push(equalCardControl(c, view));
       } else if (cause === 'topup') {
         result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
-      } else if (!out.failures.some((f) => f.cause === cause)) {
+      } else if (name !== 'bill-weekly' && !out.failures.some((f) => f.cause === cause)) {
+        // The Weekly panel is now a refusal control in the oracle, not an
+        // expected defect. Its findings still flow through collect below.
         // The known-failure gate decides what a vanished consensus case means:
         // a recorded one is stale and fails there. Every other mode keeps the
         // simulator's own coverage requirement.

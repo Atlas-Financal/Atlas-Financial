@@ -17,11 +17,8 @@
  * This is synthetic independent arithmetic. No household cents are used as a
  * behaviour oracle.
  */
-const fs = require('fs');
-const path = require('path');
 const F = require('../public/forecast.js');
 const { assertStackIncome } = require('./lib/assert-stack-income');
-const { sourceText } = require('./test-source-text');
 
 let failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -30,13 +27,6 @@ const ok = (cond, label, detail = '') => {
 };
 const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
-const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
-
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
 
 const PAYDAY = '2026-09-11';
 const OPENING = 632.22;
@@ -184,10 +174,6 @@ console.log('\n=== 3. Other Income is fluid through the whole waterfall ===');
   ok(near(after.afterHouseholdBudget - before.afterHouseholdBudget, 100),
     'Balance after household budget rises dollar-for-dollar with Other Income');
 }
-
-// The saved-close drawing the Stack page loads (moved unchanged from the deleted classic page, C1 S7).
-const incomeFn = grab(read('public/stack-saved-close.js'), /^function calendarIncomeHtml\([\s\S]*?\n\}$/m, 'calendarIncomeHtml');
-ok(/period\.available/.test(incomeFn), 'the saved-close Payday balance reads the published available amount');
 
 async function checkStackPayday() {
   // Changing only Other income moves the printed total by precisely the deposit delta.

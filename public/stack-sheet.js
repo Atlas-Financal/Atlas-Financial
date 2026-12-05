@@ -168,6 +168,9 @@
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
   function budgetHtml(item, v) {
+    // Completed periods never borrow today's target from a rebuild.
+    const targetPublished = !(v.role === 'lookback' || v.timelineRole === 'past' || v.lookback === true)
+      || v.capturedClose?.source === 'period-history';
     const over = num(item.overspend) && item.overspend > 0;
     const t = window.StackBlocks.budgetTrust ? window.StackBlocks.budgetTrust(item) : {};
     // The shell's trust treatment for each figure (StackBlocks.estClass: now always ''): class tokens, trimmed for the class attribute.
@@ -180,7 +183,7 @@
       : '';
     return head('Budget', item.label || '')
       + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${groupNotices && !num(item.spent) ? '—' : esc(money(item.spent))}</span>`
-      + `${num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
+      + `${targetPublished && num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       + '<dl>' + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
       + budgetDetailsHtml(item, v)
       + budgetTransactionsHtml(item, v)

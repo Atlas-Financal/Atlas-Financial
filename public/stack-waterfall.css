@@ -98,3 +98,14 @@ html.stack-view .stack-waterfall .wf-card .wf-card-figures {
 html.stack-view .stack-waterfall .wf-card .wf-card-ratio {
   white-space: nowrap;
 }
+
+/* Archived figures use the same Stack rows and result slab. */
+html.stack-view .stack-waterfall[data-saved-close] > .wf-asof { margin: 0 14px 10px; }
+html.stack-view .stack-waterfall[data-saved-close] .wf-line {
+  grid-template-columns: minmax(0, 1fr) auto; gap: 12px;
+}
+html.stack-view .stack-waterfall[data-saved-close] .lab { white-space: normal; overflow-wrap: anywhere; }
+html.stack-view .stack-waterfall .wf-saved-detail > summary { margin: 0 14px; cursor: pointer; }
+html.stack-view .stack-waterfall .wf-saved-detail > summary::marker { content: ''; }
+html.stack-view .stack-waterfall .wf-saved-detail > summary .lab::after { content: '+'; }
+html.stack-view .stack-waterfall .wf-saved-detail[open] > summary .lab::after { content: '\2212'; }

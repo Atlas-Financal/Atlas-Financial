@@ -148,7 +148,6 @@ assert.equal(O.postedHistoryDaysForCarriedSettlement({now:'2026-09-20T18:00:00Z'
 
 // B1: independent supplied-cent totals must reconcile the published Today funding parts and the saved-close
 // evidence line, before/after partial/full purchase backfill.
-const fs = require('node:fs'), vm = require('node:vm');
 const fundingCases = [
   { stage:'before', cash:50000, spent:0, remaining:15000, reserve:0, needed:17500 },
   { stage:'purchase', cash:50000, spent:8000, remaining:7000, reserve:8000, needed:17500 },
@@ -171,22 +170,13 @@ for (const expected of fundingCases) {
   assert.equal(cents(today.operatingBills),2500,'the separate minimum is still reserved');
   assert.equal(cents(state.period.householdBudget[0].spent),expected.spent);
   assert.equal(cents(state.period.householdBudget[0].hold),15000,'original category unchanged');
-  const context=vm.createContext({Forecast:F,console,addEventListener(){},
-    document:{addEventListener(){},querySelectorAll(){return[];},getElementById(){return null;},
-      documentElement:{dataset:{},style:{}}},
-    window:{addEventListener(){},matchMedia(){return{matches:false,addEventListener(){}};}},
-    localStorage:{getItem(){return null;},setItem(){}},location:{pathname:'/'}});
-  vm.runInContext(fs.readFileSync(require.resolve('../public/app.js'),'utf8'),context);
-  vm.runInContext(fs.readFileSync(require.resolve('../public/stack-saved-close.js'),'utf8'),context);
   // The cash held back, part by part, in independent supplied cents: the parts total what is needed.
   assert.deepEqual({bills:cents(today.operatingBills),household:cents(today.remainingHousehold),
     'card-coverage':cents(today.cardPurchaseCoverageReserve)},
   {bills:2500,household:expected.remaining,'card-coverage':expected.reserve},expected.stage);
   assert.equal(2500+expected.remaining+expected.reserve,expected.needed);
   assert.equal(expected.cash-expected.needed,32500,'independent cash-minus-holds capacity');
-  context.row=state.period;context.plan=state.data.plan;
-  const evidence=vm.runInContext('calendarFromTodayEvidenceHtml(row,plan)',context);
-  assert.match(evidence,new RegExp('data-from-today-card-coverage[^>]*><span>Uncovered card purchases - keep in Bills<\\/span><span>\\$'+(expected.reserve/100).toFixed(2).replace('.','\\.')));
+
 }
 
 // Joint conservation (ATLAS-044): confirmed refunds and payment allocations

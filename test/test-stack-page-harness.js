@@ -24,8 +24,8 @@ let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 
 (async () => {
-  ok(STACK_SCRIPTS.filter(f => /^stack-(?!boot)/.test(f)).length === 6 && STACK_SCRIPTS.includes('stack-boot.js'),
-    'the harness loads the shell, its four blocks, the saved-close drawing, and stack-boot.js (the settlement gate and boot)');
+  ok(STACK_SCRIPTS.filter(f => /^stack-(?!boot)/.test(f)).length === 5 && STACK_SCRIPTS.includes('stack-boot.js'),
+    'the harness loads the shell, its four blocks, and stack-boot.js (the settlement gate and boot)');
   const pageFiles = pageScripts().map(s => s.file.replace('public/', ''));
   ok(pageFiles.filter(f => /^stack-/.test(f)).every(f => STACK_SCRIPTS.includes(f)),
     'every Stack script the page loads is one the harness loads');

@@ -118,6 +118,8 @@
     // Each card's unexpected rows carry the pay period (its start date) they fall in, so a settled earlier-period row is told
     // apart from a still-unresolved carry (see unconfirmedCards below). An undated row has no period: null, held cautiously.
     const cardIssues = new Map();
+    const pendingUnsortedCards = new Set();
+    const pendingPurchaseCycleStart = aggregate ? spendingCycle(plan, asOf)?.start : null;
     const cardIssue = (account, code, period, ref) => {
       if (!account) { issue(code, ref); return; }
       if (!cardIssues.has(account)) cardIssues.set(account, { codes: new Set(), periods: new Set() });
@@ -285,6 +287,20 @@
         // Still reserved as the unmatched card-paid bill. Do not also hold
         // the pending authorization as uncovered card spend.
         continue;
+      }
+      // OD-089 / #2005: the ledger category, not review status or a tag,
+      // distinguishes a sorted pending purchase. Only a positively identified
+      // card and a genuine pending charge qualify for this local display hold.
+      // Its existing cash treatment, twin evidence and other holds are unchanged.
+      const category = normalizeCategoryLabel(tx.categoryLabel);
+      if (pendingPurchaseCycleStart && packet.observationAsOf === asOf && tx.pending === true
+        && transactionPendingState(tx) === 'pending' && tx.savingsPostingEvidence === 'pending'
+        && tx.pendingPostedDuplicate !== true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true
+        && !tx.isGroup && tx.parentId == null && !tx.representedBill && !tx.excludeFromTotals
+        && (cls.kind === 'savings-item' || cls.householdSpending && ['spend', 'unclassified'].includes(cls.kind))
+        && (category === '' || category === 'uncategorized' || category === 'uncategorised')
+        && spendingCycle(plan, tx.date)?.start === pendingPurchaseCycleStart) {
+        pendingUnsortedCards.add(account);
       }
       // A4b: an item-attributed card charge is still a card purchase. The
       // card ledger stays its sole cash-deduction owner (never Savings E).
@@ -1481,6 +1497,7 @@
       // (#1846). It names the card; the trajectory reads it with the card's carried pending.
       ...(twinShape && !boundedTwin ? { purchaseTwinHeld: { cardId: cardId(twinTxs[0]) } } : {}),
       ...(refreshHoldCards ? { refreshHoldCards } : {}),
+      ...(!issues.length && pendingUnsortedCards.size ? { pendingUnsortedCards: [...pendingUnsortedCards] } : {}),
       payments: publishedPayments, issues: issues.map(({ code }) => ({ code })),
       carryForward: aggregate ? 'period-shortfall-carries-until-later-payments-or-refunds'
         : 'uncovered-purchases-carry-until-confirmed-coverage-or-refund' };

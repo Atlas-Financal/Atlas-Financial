@@ -510,7 +510,8 @@ try {
       const renderFn = renderers.get(name);
       if (!container || !renderFn) continue;
       if (saved) {
-        container.innerHTML = name === 'waterfall' ? savedBudgetCloseHtml(saved) : '';
+        if (name === 'waterfall') renderFn(container, { ...ctx, savedBudgetClose: saved });
+        else container.innerHTML = '';
         continue;
       }
       try { renderFn(container, ctx); } catch (error) {
