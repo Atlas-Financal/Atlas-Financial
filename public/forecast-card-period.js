@@ -248,7 +248,7 @@
           bucket.gaps.add('payment-direction-unresolved');
         } else {
           bucket.cents += value;
-          if (tx.accountRole !== 'household-cash') bucket.outsideBills = true;
+          if (tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== 'chequing-a') bucket.outsideBills = true;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
           assigned.push({ tx, value, cardId: destination.cardId });
@@ -296,7 +296,7 @@
         if (destination) {
           const bucket = byCard.get(destination.cardId);
           bucket.cents += value;
-          if (tx.accountRole !== 'household-cash') bucket.outsideBills = true;
+          if (tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== 'chequing-a') bucket.outsideBills = true;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
