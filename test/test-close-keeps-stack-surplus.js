@@ -82,11 +82,19 @@ test('reopened close reads the saved surplus, not Balance After Deductions', asy
   assert.ok(!shown.includes(DIFFERENT_BAD.toFixed(2)), 'Balance After Deductions never stands in for it');
 });
 
-test('a legacy close with only Balance After Deductions leaves the surplus unavailable', async () => {
-  const legacy = withDifferentBad(savedClose(), pub => { delete pub.closeStackSurplus; });
+test('a legacy close with only Balance After Deductions and no posted transfer leaves the surplus unavailable', async () => {
+  const legacy = withDifferentBad(savedClose(), pub => { delete pub.closeStackSurplus; delete pub.paydayTransferDate; });
   const { surplus } = await reopened(legacy);
   assert.equal(surplus.amount, null);
   assert.equal(surplus.trust, 'unavailable');
+});
+
+test('a legacy close whose posted payday transfer is retained still shows that proved surplus', async () => {
+  const legacy = withDifferentBad(savedClose(), pub => { delete pub.closeStackSurplus; });
+  assert.ok(legacy.content.publication.paydayTransferDate, 'the ordinary transfer date is kept');
+  const { surplus } = await reopened(legacy);
+  assert.equal(surplus.amount, DIFFERENT_BAD);
+  assert.equal(surplus.basis, 'posted-payday-transfer');
 });
 
 test('a saved surplus never reads more certain than it was saved', async () => {
