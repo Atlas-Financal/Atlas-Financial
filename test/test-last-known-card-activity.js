@@ -132,9 +132,9 @@ if (threads.isMainThread) (async () => {
     assert.match(sheet, /<dt>Target<\/dt><dd[^>]*><span class="">\$117<\/span>/);
     assert.doesNotMatch(sheet, /Not yet known/);
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
-    assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.credit\.lines\.\d+\.target\.amount">\$117/);
+    assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.credit\.lines\.\d+\.minimum\.amount">\$25/, `${name}: the dropdown row prints the retained card's planned repayment (its 25 minimum; the 117 target stays on the sheet and stack)`);
     assert.match(page.blockHtml('credit'), /data-stack-credit-total><span class="stack-credit-x">\$0<\/span><i> \/ \$117<\/i>/, `${name}: the head reads $0 / $117`);
-    assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.credit\.totals\.paidBack\.amount">\$0</, `${name}: the Credit line's paid back is $0`);
+    assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$0</, `${name}: the Credit line's paid toward the planned repayments is $0`);
 
     const spentKey = `period.${held.view.start}.stackCard.${cardId}.spent`;
     const snapshot = buildFiguresSnapshot(data, []);

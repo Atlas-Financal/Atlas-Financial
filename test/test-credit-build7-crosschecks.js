@@ -105,8 +105,8 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
     && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
   const p = page(one.rec, one.data, v1.start);
   ok(p.head === '$105 / $89' && p.green, 'the page head reads $105 / $89, green (every target paid back)', p.head);
-  ok(p.line === '− Credit $105 / $9' && p.row('travelvisa') === '$105 / $89' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
-    'the page Credit line reads $105 / $9 and the dropdown row $105 / $89, with no caption or descriptor', p.line);
+  ok(p.line === '− Credit $25 / $25' && p.row('travelvisa') === '$25 / $25' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
+    'the page Credit line reads $25 / $25 and the dropdown row $25 / $25 since D3c (the planned repayment: the 25 minimum, its 105 payment capped at it; the head keeps $105 / $89 and the deduction stays 9)', p.line);
 }
 
 console.log('2. A real Budget offset, reconciled independently against the deduction and the Surplus');
@@ -127,10 +127,11 @@ console.log('2. A real Budget offset, reconciled independently against the deduc
   ok(cents(v1.balanceAfterDeductions) === 84100 && cents(v1.predictedEndingBalanceTerms.cardRepaymentAdjustment) === -1600,
     'Balance After Deductions agrees: the bills hold the 25 minimum, so the card term is 9 - 25 = -16');
   const p = page(one.rec, one.data, v1.start);
-  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage',
-    'stackSummary.surplus.terms.credit'].map(p.cell);
-  ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0)
-    && p.cell('stackSummary.surplus.amount') === 841, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and Credit is the printed Surplus 841',
+  const printed = ['stackSummary.income.total.amount', 'stackSummary.bills.other', 'stackSummary.surplus.terms.household', 'stackSummary.bills.mortgage'].map(p.cell);
+  // Since D3c the Credit line prints the planned-repayment sum (§1), not the deduction, so the printed
+  // reconciliation closes on the published Credit term asserted above, not on a cell of the Credit line.
+  ok(printed.every(Number.isFinite) && p.cell('stackSummary.surplus.amount') === printed[0] - printed.slice(1).reduce((a, x) => a + x, 0) - terms.credit
+    && p.cell('stackSummary.surplus.amount') === 841, 'the printed waterfall adds up: income less Bills, Budget, Mortgage and the published 9 Credit deduction is the printed Surplus 841',
     JSON.stringify(printed));
 }
 

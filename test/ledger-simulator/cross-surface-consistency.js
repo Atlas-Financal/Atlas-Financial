@@ -83,12 +83,26 @@ const WATERFALL_DEDUCTIONS = {
   savingsItemSpending: 'stackSummary.surplus.terms.savingsItemSpending',
 };
 
-function reconcileWaterfall(html, surplus) {
+function reconcileWaterfall(html, surplus, creditTotals) {
   const deductions = [...html.matchAll(/<li class="wf-line[^"]*" data-row="[^"]+">([\s\S]*?)<\/li>/g)]
     .map(([, row]) => row)
     .filter(row => row.includes('<span class="op" aria-hidden="true">−</span>'));
   const terms = Object.entries(surplus.terms).filter(([term]) => term !== 'income');
   const printed = terms.map(([term, value]) => {
+    if (term === 'credit') {
+      // Since D3c the Credit line prints the planned-repayment totals, not the deduction: its two cells
+      // must equal the published capped paid total and the published minimums due, and the deduction
+      // itself enters the reconciliation from its published value, as the Surplus is unchanged.
+      const dueCell = 'data-source="stackSummary.credit.totals.minimumsDue.amount">';
+      const rows = deductions.filter(row => row.includes(dueCell));
+      assert.equal(rows.length, 1, 'one printed Credit line');
+      const paidCell = 'data-source="stackSummary.credit.totals.minimumsPaidCapped.amount">';
+      assert.equal(printedCents(rows[0].split(paidCell)[1].split('<')[0], term),
+        dollarsToCents(creditTotals.minimumsPaidCapped.amount, term), 'printed Credit paid equals its published capped total');
+      assert.equal(printedCents(rows[0].split(dueCell)[1].split('<')[0], term),
+        dollarsToCents(creditTotals.minimumsDue.amount, term), 'printed Credit planned equals its published minimums due');
+      return dollarsToCents(value, term);
+    }
     const source = WATERFALL_DEDUCTIONS[term];
     assert.ok(source, 'the waterfall names the published term ' + term);
     const cell = `data-source="${source}">`;
@@ -129,7 +143,7 @@ async function observe(world, paid, held = 0) {
   const view = advice.payPeriodViews.find(period => period.role === 'active');
   assert.ok(view, 'Stack selected an active pay-period publication');
   const waterfall = stack.blockHtml('waterfall');
-  reconcileWaterfall(waterfall, view.stackSummary.surplus);
+  reconcileWaterfall(waterfall, view.stackSummary.surplus, view.stackSummary.credit.totals);
   const creditHtml = stack.blockHtml('credit');
   const cardButton = /<button\b[^>]*data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/.exec(creditHtml)?.[0];
   const sheet = stack.sandbox.StackSheet.html(ctx, 'card:' + CARD);

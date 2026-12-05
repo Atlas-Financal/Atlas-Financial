@@ -50,22 +50,25 @@ function load(waterfallSource = read('public/stack-waterfall.js'), creditSource 
 const fig = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, reasons });
 const cov = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
 // One invented published line: paid back, the minimum, the target, the coverage, and (optionally) a last balance snapshot.
+// Since D3c the dropdown prints the line's minimumPaid (the paid figure capped at the minimum) against the minimum itself.
 const card = (id, label, { paid, minimum, target, covered, balance = null, activity = null }) => ({
   id, label, paid: fig(paid), spent: fig(paid == null ? null : 1), net: fig(0), minimum: fig(minimum), toGo: fig(0),
+  minimumPaid: fig(paid == null ? null : Math.min(paid, minimum), paid == null ? 'unavailable' : 'calculated'),
   paidBack: fig(paid, paid == null ? 'unavailable' : 'calculated'), target: fig(target),
   stillToPayBack: fig(paid == null ? null : Math.max(0, target - paid), paid == null ? 'unavailable' : 'calculated'),
   state: 'x', status: 'to-go', minimumCovered: cov(covered), balance: balance == null ? fig(null, 'unavailable')
     : { amount: balance, asOf: '2031-03-02', trust: 'estimated', reasons: [] },
   activityObservedAt: activity, transactions: [] });
 
-// Invented lines: Alpha has paid beyond its minimum (the old check and "Left" case), Bravo has paid nothing, Charlie's paid
-// back is withheld and shows only a stale balance (the old balance snapshot with its "as of" date).
+// Invented lines: Alpha has paid beyond its minimum (the old check and "Left" case; the dropdown now caps the paid
+// figure at the planned 25), Bravo has paid nothing, Charlie's paid back is withheld and shows only a stale balance
+// (the old balance snapshot with its "as of" date). The Credit stack still prints paid back / target, unchanged.
 const LINES = withTargets([
   card('invAlpha', 'Invented Alpha', { paid: 40, minimum: 25, target: 100, covered: true }),
   card('invBravo', 'Invented Bravo', { paid: 0, minimum: 30, target: 30, covered: false }),
   card('invCharlie', 'Invented Charlie', { paid: null, minimum: 20, target: 20, covered: 'unknown', balance: 812, activity: '2031-03-02T12:00:00Z' }),
 ]);
-const EXPECT_DROPDOWN = ['Invented Alpha $40 / $100', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
+const EXPECT_DROPDOWN = ['Invented Alpha $25 / $25', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
 const EXPECT_STACK = ['Invented Alpha +$40 / $100', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
 
 function view() {
@@ -79,7 +82,8 @@ function view() {
       surplus: { amount: 1, terms: { income: 1, bills: 0, household: 0, mortgage: 0, credit: 75 }, trust: 'calculated' } } };
 }
 const TOTALS = { paid: 40, spent: 1, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [],
-  paidBack: fig(40), target: fig(150), targetCovered: cov(false) };
+  paidBack: fig(40), target: fig(150), targetCovered: cov(false),
+  minimumsDue: fig(75), minimumsPaidCapped: fig(null, 'unavailable') };
 function context(lines) {
   const v = view();
   return { data: { debts: [{ id: 'invAlpha', label: 'Invented Alpha' }, { id: 'invBravo', label: 'Invented Bravo' }, { id: 'invCharlie', label: 'Invented Charlie' }],
@@ -124,8 +128,8 @@ console.log('2. The Credit stack\'s open rows: the same, plus no check, balance 
 console.log('3. Mutants: each returned descriptor is caught');
 {
   const wf = read('public/stack-waterfall.js');
-  const withLeft = wf.replace("figure = `<span class=\"wf-card-ratio\">${cell(paidField(line), money)} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span>`;",
-    "figure = `<span class=\"wf-card-ratio\">${cell(paidField(line), money)} <i aria-hidden=\"true\"> / </i> ${cell('target')}</span><small class=\"wf-card-detail\"><span>Minimum ${cell('minimum')}</span><span>Left ${cell('stillToPayBack')}</span></small>`;");
+  const withLeft = wf.replace("repaymentMoney)}</span>`;",
+    "repaymentMoney)}</span><small class=\"wf-card-detail\"><span>Minimum</span><span>Left</span></small>`;");
   assert.notEqual(withLeft, wf, 'the Minimum / Left mutant applies');
   const caption = wf.replace('    return rows.map(row => {', "    return '<li class=\"wf-card wf-caption\" data-row=\"paid-caption\"><span class=\"wf-name\">Paid back / Target</span></li>' + rows.map(row => {");
   assert.notEqual(caption, wf, 'the caption mutant applies');

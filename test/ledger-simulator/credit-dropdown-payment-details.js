@@ -57,9 +57,12 @@ async function render(data, start) {
 const nameAndFigures = row => assert.doesNotMatch(row, /Minimum|Left|Paid back|Target|✓|≥|[A-Z][a-z]{2} \d{1,2}\b/);
 
 async function proveCreditDropdownPaymentDetails() {
-  // A confirmed minimum of 25 with a posted 24.63 payment: the row prints the paid figure over the total, and no remainder.
+  // A confirmed minimum of 25 with a posted 24.63 payment: the row prints the paid figure over the planned
+  // repayment. Since the ade9f272 repair (Atlas-reviewed on #2151), a fractional paid figure prints with its
+  // cents — $24.63 / $25 — so a part-payment never reads as the full minimum; this pin previously expected
+  // the whole-dollar rounding ($25 / $25) and is restated for that repair. No remainder is shown.
   const partial = await render(await read(5, 24.63), date(0));
-  assert.match(partial.row, /Invented card \$25 \/ \$25$/);
+  assert.match(partial.row, /Invented card \$24\.63 \/ \$25$/);
   nameAndFigures(partial.row);
   assert.equal(partial.paidGreen, false);
 
@@ -78,12 +81,13 @@ async function proveCreditDropdownPaymentDetails() {
 
   // #1837: one posted 80 debit and its receipt, zero charges, no linked
   // balance endpoint. The 40 minimum is covered in both observations.
+  // Since D3c the row caps the paid figure at the planned repayment: $40 / $40, never $80 / $40.
   const over = await render(await read(5, 80, 1105, 40), date(0)); // 1025 on a 1000 limit
-  assert.match(over.row, /Invented card \$80 \/ \$40$/);
+  assert.match(over.row, /Invented card \$40 \/ \$40$/);
   nameAndFigures(over.row);
   assert.deepEqual([over.paidGreen, over.coverage], [false, 'unknown']);
   const under = await render(await read(5, 80, 980, 40), date(0)); // 900 on the same limit
-  assert.match(under.row, /Invented card \$80 \/ \$40$/);
+  assert.match(under.row, /Invented card \$40 \/ \$40$/);
   nameAndFigures(under.row);
   assert.deepEqual([under.paidGreen, under.coverage], [true, true]);
 
