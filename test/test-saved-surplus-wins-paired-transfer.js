@@ -1,0 +1,72 @@
+'use strict';
+// Two defects in how a past period's surplus is sourced (invented data only):
+//  1. A saved close's own surplus (OD-099) always wins, even over a later live posted transfer in the window.
+//  2. A transfer surplus counts only when both sides of the Bills-to-savings transfer are posted and paired (rule 17).
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const History = require('../scripts/private-period-history');
+const Pg = require('../scripts/private-period-history-postgres');
+const Live = require('../scripts/live-plan');
+const H = require('./acceptance/harness');
+const { loadStackPage } = require('./lib/budget-page-harness');
+
+const CLOSING = '2026-10-09', NEW = '2026-10-23';
+const MIDNIGHT = '2026-10-23T07:00:00Z', RELOAD = '2026-10-23T07:01:00Z';
+const INCOME = 1400, SAVED_SWEEP = 87.65, LATER_SWEEP = 55.5;
+
+// legs: 'both' = a posted Bills debit and its posted savings credit; 'bills' = the Bills debit alone.
+function reading(instant, sweep, legs = 'both', learned = false) {
+  const w = H.baseWorld(NEW);
+  w.budget[0].plannedPayday = 300;
+  w.transactions = [CLOSING, NEW].map(date => H.lm({ date, amount: -INCOME, account: 'chequing-a',
+    category: 'Payroll', payee: 'Invented employer' }));
+  if (learned) {
+    w.transactions.push(
+      H.lm({ date: '2026-10-22', amount: 10, account: 'chequing-a', category: 'Transfer', payee: 'AB987 TFR-TO ACCT' }),
+      H.lm({ date: '2026-10-22', amount: -10, account: 'savings', category: 'Transfer', payee: 'AB987 TFR-FR ACCT' }));
+  }
+  if (sweep) {
+    w.transactions.push(H.lm({ date: NEW, amount: sweep, account: 'chequing-a', category: 'Transfer', payee: 'AB987 TFR-TO ACCT' }));
+    if (legs === 'both') w.transactions.push(
+      H.lm({ date: NEW, amount: -sweep, account: 'savings', category: 'Transfer', payee: 'AB987 TFR-FR ACCT' }));
+  }
+  w.accounts.find(a => a.id === 'chequing-a').value += INCOME - (sweep || 0);
+  if (sweep && legs === 'both') w.accounts.find(a => a.id === 'savings').value += sweep;
+  H.productionOpening(w);
+  const payload = H.rawPayload(w);
+  payload.fetchedAt = instant;
+  for (const account of payload.plaid_accounts) account.balance_last_update = instant;
+  return { payload, data: H.canonicalOf(w, H.planOf(w)), accountMap: H.accountMapOf(w), identity: H.identityOf(w), periods: [] };
+}
+const documentOf = (input, history) => ({ ...Live.fromObservation(input).data, periodHistory: history });
+
+function savedClose(sweep = SAVED_SWEEP) {
+  return Pg.project(History.captureClosing(reading(MIDNIGHT, sweep), { now: () => new Date(MIDNIGHT) }));
+}
+async function surplusOf(data) {
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  page.selectPeriod(CLOSING);
+  return page.context().recommendation.payPeriodViews.find(p => p.start === CLOSING).stackSummary.surplus;
+}
+
+test('the saved close surplus wins over a later live posted transfer in the window', async () => {
+  const record = savedClose();
+  assert.equal(record.content.publication.closeStackSurplus.amount, SAVED_SWEEP);
+  // The close was read before the later live observation; the live window now holds a different paired transfer.
+  record.content.publication.paydayTransferReadAt = MIDNIGHT;
+  const surplus = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP), [record]));
+  assert.equal(surplus.amount, SAVED_SWEEP);
+});
+
+test('a Bills debit with no posted receiving side is not proof of a surplus', async () => {
+  const legacy = savedClose();
+  delete legacy.content.publication.closeStackSurplus;
+  delete legacy.content.publication.paydayTransferDate;
+  legacy.content.publication.paydayTransferReadAt = MIDNIGHT;
+  const paired = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP, 'both', true), [structuredClone(legacy)]));
+  assert.equal(paired.amount, LATER_SWEEP, 'control: both sides posted and paired is accepted');
+  const oneSided = await surplusOf(documentOf(reading(RELOAD, LATER_SWEEP, 'bills', true), [structuredClone(legacy)]));
+  assert.notEqual(oneSided.amount, LATER_SWEEP, 'the Bills side alone is not accepted');
+  assert.equal(oneSided.amount, null);
+});
