@@ -16,7 +16,7 @@
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
 const F = require('../public/forecast');
-const { refundWorld } = require('./ledger-simulator/savings-refund-posting');
+const { refundWorld, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 
 const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
   effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' };
@@ -32,9 +32,15 @@ function world(savings, balanceDate, purchases, { card = false, aggregate = true
     { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
   ];
   w.savingsPool = {};
-  w.links = [TRIP_LINK];
+  const { categoryId, ...tagLink } = TRIP_LINK;
+  w.tags = [{ id: 7711, name: 'Invented trip tag' }];
+  w.links = [TRIP_LINK, { ...tagLink, tagId: 7711 }];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
-    ...purchases.map(p => H.lm({ category: 'Trip', payee: 'Invented airline', ...p }))];
+    ...purchases.map(p => H.lm({ category: 'Trip', payee: 'Invented airline', ...p,
+      ...(p.category == null || p.category === 'Trip' ? { tagIds: [7711] } : {}) }))];
+  if (purchases.length === 2 && purchases[0].amount > 0 && purchases[1].amount < 0) {
+    w.transactions.push(nativeRefundGroup(w.transactions.slice(1)));
+  }
   if (card) {
     w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit', collection: 'debts', label: 'Invented card', value: 0 });
     w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving', secured: false, balance: 0,
@@ -119,12 +125,12 @@ expect('card charge, Savings payment on the balance date',
 expect('card charge, Savings payment before the balance date',
   world(500, '2026-10-13', [cardCharge(500), ...savingsCardPayment(500, '2026-10-12')], { card: true }),
   { trip: [100, 100], gift: [400, 200], stock: 500 });
-// A linked refund into Savings after the date offsets a later Savings card
-// payment for the same item: net 0 left Savings, U = 600.
+// A Savings credit in the same category cannot offset a card purchase
+// made on a different account without a native purchase link.
 expect('card charge paid from Savings, then refunded into Savings',
   world(1000, '2026-10-10', [cardCharge(500), ...savingsCardPayment(500, '2026-10-12'),
     { date: '2026-10-13', amount: -500, account: 'savings' }], { card: true }),
-  { trip: [600, 600], gift: [400, 200], stock: 1000 });
+  { trip: [100, 100], gift: [400, 200], stock: 1000 });
 // Without the aggregate card ledger nothing attributes the payment: the
 // allocation is withheld, never published as a full gift.
 {
