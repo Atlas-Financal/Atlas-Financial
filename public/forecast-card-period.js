@@ -165,7 +165,7 @@
   function periodPayerPayments(packet, start, through, observed, primitives, end) {
     const unconfirmedPayments = [];
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
-    const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), outsideBills: false }]));
+    const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set() }]));
     const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set(), debits: [] }]));
     const globalGaps = new Set();
     const query = packet?.transactionWindow;
@@ -248,7 +248,6 @@
           bucket.gaps.add('payment-direction-unresolved');
         } else {
           bucket.cents += value;
-          if (tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== 'chequing-a') bucket.outsideBills = true;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
           assigned.push({ tx, value, cardId: destination.cardId });
@@ -296,7 +295,6 @@
         if (destination) {
           const bucket = byCard.get(destination.cardId);
           bucket.cents += value;
-          if (tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== 'chequing-a') bucket.outsideBills = true;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
@@ -327,7 +325,7 @@
     const figures = (id, issuerMinimums) => {
       // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
       const pending = inFlight.get(id);
-      const figures = { payerPaid: paid(id), ...(byCard.get(id).outsideBills ? { payerPaidOutsideBills: true } : {}), ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: paid(id, pending) } : {}) };
+      const figures = { payerPaid: paid(id), ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: paid(id, pending) } : {}) };
       if (issuerMinimums === undefined) return figures;
       if (issuerMinimums === null) return { ...figures, issuerMinimumRemaining: null };
       // The reconciler owns posted coverage. Credit alone also admits identified pending

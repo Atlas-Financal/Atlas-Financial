@@ -11,11 +11,14 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 const DAY = 5, SEED = 73, MINIMUM = 20;
 const debit = (id, cents, extra = {}) => ({ id, key: 'bills', when: 2, sync: 2, cents, label: 'Payment, Transfer', payee: 'AB123 TFR-TO C/C', ...extra });
 const receipt = (id, cents, extra = {}) => ({ id, key: 'card', when: 5, sync: 5, cents: -cents, label: 'Credit Card Payment', payee: 'PAYMENT - THANK YOU', ...extra });
-async function read(rows, minimum = MINIMUM) {
+async function read(rows, minimum = MINIMUM, twin = false) {
   const entries = rows.filter(row => !row.pending).map(({ id, key, cents, when }) => ({ id, key, cents, day: when }));
   const events = [{ start: 2, rows, entries }];
   const input = world(SEED, DAY, events);
-  input.data.plan.obligations.find(row => row.id === 'sim-card-minimum').amount = minimum;
+  const own = input.data.plan.obligations.find(row => row.id === 'sim-card-minimum');
+  own.amount = minimum;
+  // A second card with the same minimum due the same day: a debit that fits both fits no single card (OD-044, rule 17).
+  if (twin) input.data.plan.obligations.push({ ...JSON.parse(JSON.stringify(own)), id: 'sim-second-minimum', debtId: account.second });
   const { data, qualified } = await observation(SEED, DAY, events, undefined, input);
   assert.ok(qualified, 'invented ledger qualifies');
   const page = await loadStackPage({ data, periods: { monthly: [] } });
@@ -66,5 +69,15 @@ async function proveBillsMinimumFollowsPayingSide() {
     const both = await read(rows, 27.31);
     assert.deepEqual([both.paid, both.covered, both.due], [54.62, true, 0], 'both payments count once; Bills does not restore the minimum');
   }
+
+  // 7. The same debit from the WEEKLY account (a household account that is not Bills): Credit may count it, but it never left
+  // Bills, so Bills keeps the minimum due and its close is the unpaid close (a reserve or Weekly payment never released it).
+  const weekly = await read([debit(9301, 2000, { key: 'weekly', notes: 'card payment: Travel Visa' })]);
+  assert.deepEqual([weekly.paid, weekly.paidTrust, weekly.due], [20, 'calculated', MINIMUM], 'a noted debit from another household account never releases the Bills minimum');
+
+  // 8. Two cards with the same minimum, one 20 debit with no note: it fits both, so it counts toward neither (rule 17) and
+  // Bills keeps the minimum due, for either card.
+  const twin = await read([debit(9302, 2000)], MINIMUM, true);
+  assert.deepEqual([twin.paid, twin.due, twin.covered], [0, MINIMUM, false], 'two candidate cards: Credit counts it toward neither, Bills keeps the minimum');
 }
 module.exports = { proveBillsMinimumFollowsPayingSide };

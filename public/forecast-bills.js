@@ -248,8 +248,8 @@
   // #1982 (owner, Dale 2026-12-01: "Yes on #1982"; Grok Bot rulings): once a debit has POSTED out of Bills and the paying-side
   // reading counts it toward exactly this card (a note, a native link, a posted receipt, or the one card whose confirmed
   // minimum it fits), Bills releases the minimum at that reading's trust; a pending payer debit is never in payerPaid (the
-  // pending-inclusive figure is separate), so its cash stays reserved. A card whose issuer reports a minimum still remaining, or whose paid reading is
-  // withheld, releases nothing. The release is the same posted figure Credit's minimumCovered reads.
+  // pending-inclusive figure is separate), so its cash stays reserved. A card whose paid reading is withheld releases nothing, and so does a payment the card ledger allocates elsewhere
+  // (coveredCardMinimum subtracts it). The release is the same posted figure Credit's minimumCovered reads.
   function cardPayingSideCoverage(plan, event, asOf, opts, holder) {
     const debtId = event.debtId;
     if (!debtId || debtId === 'heloc') return null;
@@ -257,11 +257,9 @@
     if (!cycle) return null;
     const cards = holder.cardsPaid.get(cycle.start).filter(row => row.id === debtId);
     if (cards.length !== 1) return null;
-    const paid = cards[0].payerPaid, remaining = cards[0].issuerMinimumRemaining;
-    // Only a debit that left Bills releases Bills' minimum: a reserve-funded payment never did.
-    if (cards[0].payerPaidOutsideBills || !paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
-      || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')
-      || remaining === null || remaining > 0) return null;
+    const paid = cards[0].payerPaid;
+    if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
+      || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
     const paidCents = savingsCents(paid.amount);
     return paidCents != null && paidCents > 0 ? { paidCents, trust: paid.trust, reasons: paid.reasons.slice() } : null;
   }
@@ -291,8 +289,9 @@
     const payer = event.carriedRemainder ? null : cardPayingSideCoverage(plan, event, asOf, opts, holder);
     const due = payer ? savingsCents(event.minimumAmount != null ? event.minimumAmount : -event.amount) : null;
     if (!payer || !(due > 0)) return ledger;
-    // A payment the reconciler allocated, and found not to satisfy the minimum (purchase backfill, a household purpose),
-    // is not counted here: only a payment the ledger leaves unallocated can release the minimum.
+    // A payment the reconciler allocated, and found not to satisfy the minimum (purchase backfill, a household purpose,
+    // or one funded from Weekly or the reserve rather than Bills), is not counted here: only a payment the ledger leaves
+    // unallocated can release the minimum. The ledger, not an account name here, is the one authority on that.
     const coverage = known || probeCardCoverage(plan, asOf, opts);
     // Credit's reading is followed only while the ledger is ready (or withholds only over a destination or pair Credit
     // resolves): a ledger withholding over an unconfirmed payment purpose keeps the minimum reserved, as before.
