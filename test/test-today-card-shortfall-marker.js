@@ -5,10 +5,9 @@
 // card's own from-today funding is not ready it shows one neutral line instead ("Payday check unavailable"). Marker
 // only: it prints no amount and computes nothing.
 //
-// C1 S7 deleted the old page and its Today card, which was the only place either marker was drawn. The Stack page
-// draws neither marker (no "Payday shortfall reported" or "Payday check unavailable" text exists in public/stack-*.js);
-// that gap is reported to the lead and is NOT asserted here either way. What remains of this suite is the Forecast side
-// that the marker read, which still publishes the verdict, on an invented household with hand-computed expectations:
+// C1 S7 deleted the old page; #2095 restores the display in the Stack Bills account card, exercised separately by
+// test-shortfall-served-budget.js and the Ledger simulator. This suite proves the Forecast side that publishes the
+// verdict, on an invented household with hand-computed expectations:
 //
 //   1. paydayAllocation reports the obligations shortfall and the essentials shortfall: always a finite number, never
 //      negative, equal to the independently computed unmet need (bills 200 + 150 + 25, household needs 250) for every

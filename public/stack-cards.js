@@ -107,7 +107,7 @@
     return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) { return r && r.stackBillPart === 'other'; });
   }
 
-  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar) {
+  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar, marker) {
     var f = figure == null && figureOf == null
       ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '')
       : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
@@ -117,7 +117,7 @@
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
     return '<details class="sc-card sc-' + kind + '" data-stack-card="' + kind + '" style="--sc-k:var(--sc-' + kind + ')">' +
       '<summary aria-expanded="false"><span class="sc-t">' + esc(title) + '</span>' + (sub ? '<span class="sc-s">' + esc(sub) + '</span>' : '') + (srSub ? '<span class="sc-sr">' + esc(srSub) + '</span>' : '') + f +
-      '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + '</summary>' + body + '</details>';
+      '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + (marker || '') + '</summary>' + body + '</details>';
   }
 
   // Tappable by attribute only; the shell's sheet owns what opens. A row without
@@ -323,6 +323,21 @@
       '<span class="sc-a' + (incoming ? ' sc-in' : '') + '"' + (incoming && a != null ? ' aria-label="Money in ' + esc(a) + '"' : '') + '>' +
       (a == null ? DASH : esc(a)) + '</span></li>';
   }
+  // #2095: carry the former Today card's closed-face marker, not any of its amounts or advice. A held
+  // check takes precedence over a reported shortfall, and only the current period can describe today's check.
+  function paydayCheckMarker(view, allocation) {
+    if (view.timelineRole !== 'current') return '';
+    var funding = view.fromTodayFunding;
+    var ready = funding && funding.basis === 'Budget-from-today'
+      && ['ready', 'funding-gap'].includes(funding.status)
+      && ['calculated', 'estimated'].includes(funding.trust) && Number.isFinite(funding.contribution);
+    if (!ready) return '<span class="sc-payday-check" data-shortfall-unavailable>Payday check unavailable</span>';
+    if (allocation && [allocation.obligations, allocation.essentials].some(function (bucket) {
+      return bucket && Number.isFinite(bucket.shortfall) && bucket.shortfall > 0;
+    })) return '<span class="sc-payday-check" data-shortfall-reported>Payday shortfall reported</span>';
+    return '';
+  }
+
   function billsAccountCard(view) {
     var ba = get(view, ['stackSummary', 'billsAccount']);
     if (!ba || typeof ba !== 'object' || !ba.now) return '';
@@ -339,7 +354,8 @@
     // retained view (liveOverlay.retainedRefresh, the same signal that turns the current-period chip from "Now" to
     // "As of", plan.js budgetSurfaceHtml) drops the word, and the bank-reading date beside the figure stands alone (#1712).
     var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']);
-    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true);
+    var marker = paydayCheckMarker(view, get(buildCtx, ['recommendation', 'paydayAllocation']));
+    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true, marker);
   }
 
   function buildCardsHTML(ctx) {

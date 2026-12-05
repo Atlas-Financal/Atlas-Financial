@@ -234,7 +234,7 @@ const cardOf = (v, cards = CARDS) => {
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const head = h => text(h.slice(h.indexOf('<summary'), h.indexOf('</summary>')));
 const card = cardOf(view);
-ok(card && head(card) === 'Bills account Bank reading Aug 20 $1,373 now', 'closed: "Bills account", "Bank reading Aug 20", "$1,373 now"', head(card || ''));
+ok(card && head(card) === 'Bills account Bank reading Aug 20 $1,373 now Payday check unavailable', 'closed: unchanged bank reading followed by the neutral payday check marker', head(card || ''));
 ok(!/sc-bar/.test(card), 'no bar on the card head');
 const body = text(card.slice(card.indexOf('</summary>')));
 ok(body === 'Invented Pending Hydro Aug 20 · Pending $58.90 Invented card-debit Aug 20 $111.11 Invented direct-grocery Aug 19 $31.27 '
@@ -255,8 +255,8 @@ for (const mode of ['stale', 'window-incomplete', 'pending-incomplete', 'no-pack
 }
 for (const mode of ['stale', 'misaligned', 'missing', 'no-observation', 'window-incomplete']) {
   const v = activeOf(advise(F, world(mode))), h = cardOf(v), b = v.stackSummary.billsAccount;
-  ok(h && head(h) === 'Bills account —' && !h.includes(b.now.reason) && !h.includes('sc-why'),
-    mode + ': unreadable reading head is a dash without a sentence', head(h || ''));
+  ok(h && head(h) === 'Bills account — Payday check unavailable' && !h.includes(b.now.reason) && !h.includes('sc-why'),
+    mode + ': unreadable reading is a dash; the payday marker discloses no reason or amount', head(h || ''));
 }
 {
   const h = cardOf(activeOf(advise(F, world('empty-bills'))));
