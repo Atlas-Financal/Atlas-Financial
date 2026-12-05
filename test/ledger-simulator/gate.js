@@ -13,9 +13,11 @@
 //     the ledger being updated and the list cannot rot;
 //   * a recorded entry whose smallest reproducing witness moved fails the run
 //     (exit 1) with the values to record;
-//   * a missing, unreadable, empty or malformed ledger, a report that is not
-//     the sample the ledger describes, a tampered report, or a simulator
-//     harness or coverage failure fails closed (exit 2).
+//   * a missing, unreadable, empty-file or malformed ledger, a ledger whose
+//     entries is not a list, a report that is not the sample the ledger
+//     describes, a tampered report, or a simulator harness or coverage
+//     failure fails closed (exit 2). An explicit empty entries list is valid
+//     and passes only while the sample reproduces no failure.
 //
 // Usage, from the repository root:
 //   node test/ledger-simulator/gate.js [--ledger FILE] [--report FILE]
@@ -72,10 +74,10 @@ function validateLedger(ledger, { now = new Date() } = {}) {
   )
     fail('ledger run seeds must be a non-empty list of whole numbers');
   if (!Number.isSafeInteger(ledger.run.days) || ledger.run.days < 0) fail('ledger run days must be a whole number');
-  // An empty list fails closed. If every known failure is ever fixed, retiring
-  // the ledger is a deliberate change to this gate, not an empty file.
-  if (!Array.isArray(ledger.entries) || ledger.entries.length === 0)
-    fail('ledger has no entries; an empty ledger fails closed');
+  // `entries` must be a list. An explicit empty list is valid: it records that no known failure remains, so the
+  // fixed sample and the independent cases must then reproduce nothing, and any failure is NEW. A missing or
+  // non-list `entries`, and an empty or malformed ledger file, still fail closed.
+  if (!Array.isArray(ledger.entries)) fail('ledger entries must be a list; a ledger without one fails closed');
   const ids = new Set(),
     keys = new Set();
   ledger.entries.forEach((e, i) => {

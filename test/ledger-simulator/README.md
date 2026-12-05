@@ -72,7 +72,8 @@ Every exception records an accountable owner, approval date, expiry date and one
 - A failure that matches no entry prints `NEW` and exits 1.
 - An entry that no longer reproduces prints `STALE` and exits 1. Remove that entry in the pull request that fixed it. For a repaired consensus case, also keep the positive control and its historical witness.
 - An entry whose smallest witness moved prints `MOVED` and exits 1 with the values to record.
-- A missing, empty, unreadable or malformed ledger, a report that is not the ledger's sample, a tampered report, or a harness or coverage failure exits 2.
+- A missing, empty-file, unreadable or malformed ledger, a ledger whose `entries` is not a list, a report that is not the ledger's sample, a tampered report, or a harness or coverage failure exits 2.
+- An explicit empty `entries` list (`"entries": []`) records that no known failure remains, and is how the last exception is retired. In the in-process gate it passes only while the fixed sample and every independent case reproduce nothing (`--report` judges the supplied report alone, as before): any failure in `consensus` or `additional` then prints `NEW` and exits 1, and the independent cases and the registration requirement below are unchanged.
 
 A match is exact on the invariant, cause, figure, habit and effect, so a recorded defect that starts failing differently is a new failure. In gate mode a vanished consensus witness reaches the ledger and shows as `STALE`. Every other mode keeps the simulator's own coverage requirement. `test-gate.js` proves these exits with a small invented stand-in invariant. The required `Ledger simulator gate` job runs the self-tests and the fixed sample.
 
