@@ -223,6 +223,8 @@
           return { date, amount, trust: amount === null ? 'unavailable' : 'estimated' };
         });
         income.earlyDeposit = { status: 'to-confirm', planned };
+      } else if (opts?.retainedEarlyDepositNotice === true && view.role === 'active') {
+        income.earlyDeposit = { status: 'to-confirm', planned: [] };
       }
       view.stackSummary = Object.assign(view.stackSummary || {},
         { income, bills, surplus, savings: stackSavings(view, result, asOf, plan, opts),
