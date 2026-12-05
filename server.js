@@ -712,10 +712,35 @@ app.use((req, res, next) => {
   return next();
 });
 
-app.use(express.static(path.join(__dirname, 'public'), {
+// Page code, styles, fonts and images carry no household data, so the browser
+// may keep them and revalidate (ETag, 304) instead of downloading them on every
+// open (#2221). Everything else under public/ stays no-store with no validators:
+// periods.json holds household aggregates, and /styles.css is served before
+// login, so both keep exactly the headers they have today. Allowlist, not
+// blocklist: a new file type in public/ is no-store until it is listed here, and
+// any path that does not decode cleanly takes the private handler.
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const REVALIDATED_ASSET = /\.(?:js|css|woff2|avif|jpg|png|svg)$/i;
+const PRE_LOGIN_ASSETS = new Set(['/styles.css']);
+function revalidatedAsset(urlPath) {
+  let decoded;
+  try { decoded = decodeURIComponent(urlPath); } catch { return false; }
+  if (/[\\\0]|\/\.\.?(?:\/|$)|\/{2,}/.test(decoded)) return false;
+  return REVALIDATED_ASSET.test(decoded) && !PRE_LOGIN_ASSETS.has(decoded.toLowerCase());
+}
+const revalidatedStatic = express.static(PUBLIC_DIR, {
+  etag: true, lastModified: true, maxAge: 0,
+  // Second check on the file actually resolved, not the URL: an unlisted file never gets the relaxed header.
+  setHeaders: (res, filePath) => {
+    const asset = '/' + path.relative(PUBLIC_DIR, filePath).split(path.sep).join('/');
+    res.set('Cache-Control', revalidatedAsset(asset) ? 'private, no-cache' : 'no-store');
+  },
+});
+const privateStatic = express.static(PUBLIC_DIR, {
   etag: false, lastModified: false, maxAge: 0,
   setHeaders: (res) => res.set('Cache-Control', 'no-store'),
-}));
+});
+app.use((req, res, next) => (revalidatedAsset(req.path) ? revalidatedStatic : privateStatic)(req, res, next));
 
 app.use((_req, res) => res.status(404).type('text/plain').send('Not found'));
 
