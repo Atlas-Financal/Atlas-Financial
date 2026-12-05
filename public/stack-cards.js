@@ -246,6 +246,12 @@
   // own small bar, then what is left over as Unallocated (only when Forecast publishes it above $0). A withheld figure
   // is a dash, never $0 and never hidden: the goal names always show. Forecast publishes the card for the current
   // and next periods only (stackSummary.savings is null elsewhere, and then there is no card).
+  // The row line for an item with tagged spending: the opened sheet's own figures, asked of the sheet (one home). Null
+  // when nothing is spent, so the ordinary saved / needed row stands.
+  function itemSpentLine(detail) {
+    var sheet = root.StackSheet;
+    return detail && buildCtx && sheet && typeof sheet.savingsRowLine === 'function' ? sheet.savingsRowLine(buildCtx, detail) : null;
+  }
   function savingsCard(view) {
     var sv = get(view, ['stackSummary', 'savings']);
     if (!sv || typeof sv !== 'object') return '';
@@ -256,9 +262,9 @@
     var saved = money(t.saved), needed = money(t.needed);
     var known = saved != null && needed != null;
     var headEst = known && isEst(t.trust);
-    var row = function (label, f, n, trust, width, target, isPaid) {
+    var row = function (label, f, n, trust, width, target, isPaid, plainText) {
       var est = estCls(isEst(trust));
-      var right = f == null ? '<span class="sc-a">' + DASH + '</span>'
+      var right = plainText ? '<span class="sc-a' + est + '">' + esc(plainText) + '</span>' : f == null ? '<span class="sc-a">' + DASH + '</span>'
         : '<span class="sc-a' + est + '">' + esc(f) + (n == null ? '' : '<i> / ' + esc(n) + '</i>') + '</span>';
       var bar = width == null ? '' : '<span class="sc-mini sc-full' + est + '"><i style="width:' + width + '%"></i></span>';
       var open = target ? ' sc-go-row' : '';
@@ -281,6 +287,10 @@
       // or not. Spent and what remains are in the opened item.
       var detail = details.get(i.id), target = detail ? 'savings:' + i.id : null;
       var f = money(i.saved), n = money(i.needed);
+      // One fact, one home: an item with tagged spending prints what its opened sheet prints, the same Funded (a dash
+      // where the sheet has a dash, and then no bar) and the same Spent, each named in plain words (#2181).
+      var spentLine = detail ? itemSpentLine(detail) : null;
+      if (spentLine) return row(i.label, spentLine.funded, null, i.trust, spentLine.funded === DASH ? null : fill(i.saved, i.needed), target, false, spentLine.text);
       return f != null && n != null ? row(i.label, f, n, i.trust, fill(i.saved, i.needed), target) : row(i.label, null, null, null, null, target);
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
