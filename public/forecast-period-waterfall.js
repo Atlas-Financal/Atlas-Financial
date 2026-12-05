@@ -107,6 +107,9 @@
       .map(row => row.categoryId) : []);
     const scopedCategories = new Set(opts.scopedCardCategories || []);
     for (const id of scopedCategories) withheldCategories.add(id);
+    // A shared payment-destination hold changes no independently qualified
+    // purchase or refund. Keep its planning hold separate from Spent.
+    const paymentDestinationOnly = opts.sharedCardRefresh && opts.sharedCardPaymentDestinationOnly === true;
 
     // A pending row that only looks like a posted one (same date, account,
     // amount and merchant) stays listed with a possible-duplicate warning.
@@ -116,6 +119,18 @@
     // The plan itself is unchanged, so its trust stays as published.
     const possibleDuplicateTrust = { trust: 'estimated', plannedTrust: 'calculated', estimateReason: 'possible-duplicate' };
     const packet = currentPeriodActualsPacket(opts);
+    if (opts.sharedCardRefresh && windowStart && through) {
+      for (const tx of packet?.transactions || []) {
+        if (!tx?.date || !isRevolvingCardAccount(tx) || tx.date < windowStart || tx.date > through) continue;
+        const cls = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        for (const id of [otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : cls.atlasRow, cls.alsoListedIn]) {
+          if (id) {
+            scopedCategories.add(id);
+            if (!paymentDestinationOnly) withheldCategories.add(id);
+          }
+        }
+      }
+    }
     const pendingEstimateIds = new Set();
     const duplicateIds = pendingPostedDuplicateIdSet(packet, pendingEstimateIds);
     // Resolve coverage against the complete ledger, before selecting a category
@@ -159,6 +174,16 @@
         Object.assign({}, opts, { categoryRefunds: true, recordBudgetGroupToConfirm: role === 'active' ? recordBudgetGroupToConfirm : null }))) {
         alreadyBudgeted.add(tx);
         const catId = cls.atlasRow || cls.categoryId;
+        if (opts.sharedCardRefresh && isRevolvingCardAccount(tx)) {
+          // Use the actual printed destination too (e.g. a category without
+          // a target, or a linked refund, can land in Other spending).
+          for (const id of [otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId, cls.alsoListedIn]) {
+            if (id) {
+              scopedCategories.add(id);
+              if (!paymentDestinationOnly) withheldCategories.add(id);
+            }
+          }
+        }
         if (tx.accountRole === 'household-cash' && tx.cashPurchaseReplacement === 'unresolved') {
           const rowId = otherSpendingEvidenceEligible(cls) ? OTHER_SPENDING_ID : catId;
           if (rowId) {
@@ -535,7 +560,7 @@
     // From-today, the forward walk) takes the coverage-lost path exactly as
     // it does on a global withhold; only the category rows stay per-row.
     const anyWithheld = items.some(row => withheldCategories.has(row.id));
-    if (anyWithheld) holdTrust = 'estimated';
+    if (anyWithheld || (paymentDestinationOnly && items.some(row => scopedCategories.has(row.id)))) holdTrust = 'estimated';
     if (items.some(row => row.spent != null && (lookback || row.planned == null || row.spent > row.planned)
       && row.recon.some(tx => tx.pendingAmountEstimated === true))) holdTrust = 'estimated';
     // T3 bug hunt 2, findings 1 and 2 (#1607 7147675369; lead ATLAS LEAD 13): what a category has Left (or Over) is a
@@ -557,9 +582,11 @@
     const scopedCardBudgetHold = scopedCategories.size > 0;
     if (scopedCardBudgetHold) for (const row of items) {
       if (!scopedCategories.has(row.id)) continue;
-      Object.assign(row, { spent: null, hold: null, remaining: null, overspend: null,
-        spentTrust: 'unavailable', remainingTrust: 'unavailable', withheldReason: 'card-purchase-coverage',
-        recon: [], pendingRecon: [], alsoCounted: [], spentCountedElsewhere: null });
+      Object.assign(row, { hold: null, remaining: null, overspend: null, remainingTrust: 'unavailable' });
+      if (!paymentDestinationOnly || row.spent == null || withheldCategories.has(row.id)) {
+        Object.assign(row, { spent: null, spentTrust: 'unavailable', withheldReason: 'card-purchase-coverage',
+          recon: [], pendingRecon: [], alsoCounted: [], spentCountedElsewhere: null });
+      }
     }
     if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
     return {
@@ -676,8 +703,9 @@
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
-    const scopedCards = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
-      && cardCoverage.status === 'unavailable' && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
+    const scopedRefresh = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
+      && cardCoverage.status === 'unavailable';
+    const scopedCards = scopedRefresh && cardCoverage.cardMinimumPayments?.status !== 'unavailable'
       ? cardCoverage.refreshHoldCards || [] : [];
     const calendar = calendarBillSections(plan, asOf, calendarOpts);
     // ATLAS-077: the bill-load arms below only see plan bills. An
@@ -905,9 +933,16 @@
           budgetOpts.cycle = picked.cycle;
         }
       }
-      if (role === 'active' && scopedCards.length) {
+      if (role === 'active' && scopedRefresh) {
         budgetOpts.scopedCardCategories = scopedCards.filter(card => card.periodStart === budgetOpts.cycle?.start)
           .map(card => card.budgetRow);
+        // Without exact-card proof, hold the planning terms as before.
+        // A payment-destination-only gap cannot change qualified category
+        // spending; mixed or unknown issues keep the existing Spent hold.
+        budgetOpts.sharedCardRefresh = scopedCards.length === 0;
+        budgetOpts.sharedCardPaymentDestinationOnly = budgetOpts.sharedCardRefresh
+          && cardCoverage.issues?.length > 0
+          && cardCoverage.issues.every(row => row.code === 'coverage-payment-destination-unconfirmed');
       }
       const budget = budgetOpts.skipHold
         ? {
@@ -1303,7 +1338,7 @@
           cardTargetBeyondMinimum(cardCoverage, window, asOf), budget.otherCardCharges,
           cardCoverage.unconfirmedCards || []) : null;
       const cardAdjusts = (role === 'active' || role === 'future') && !!cardCredit && !!billLoadParts;
-      const cardAdjustmentCents = !lookback && scopedCards.length ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
+      const cardAdjustmentCents = !lookback && scopedRefresh ? null : cardAdjusts ? cardCredit.adjustmentCents : 0;
       const afterHouseholdBudget = afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && cardAdjustmentCents != null
         ? roundCent(afterBills - budget.hold - itemSpend.cents / 100 - heldSpend.cents / 100 - beyondMinimum.cents / 100

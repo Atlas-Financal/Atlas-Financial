@@ -1860,10 +1860,12 @@
     if (opts.operatingPlan === 'unavailable') result.operatingPlanUnavailable = true;
     if (cardUnknown) result.cardCoverageUnavailable = true;
     const scopedCardRefresh = cardUnknown && opts.operatingPlan !== 'unavailable'
-      && opts.cardLiveOverlay?.scopedCardRefresh === true
-      && result.cardPurchaseCoverage.cardMinimumPayments?.status !== 'unavailable'
-      && result.cardPurchaseCoverage.refreshHoldCards?.length > 0;
-    if (scopedCardRefresh) result.scopedCardRefresh = true;
+      && opts.cardLiveOverlay?.scopedCardRefresh === true;
+    if (scopedCardRefresh) {
+      result.scopedCardRefresh = true;
+      result.sharedCardRefresh = result.cardPurchaseCoverage.cardMinimumPayments?.status === 'unavailable'
+        || !result.cardPurchaseCoverage.refreshHoldCards?.length;
+    }
     result.operatingPlanNote = note;
     result.weekly = null;
     result.currentPeriodAction = {
