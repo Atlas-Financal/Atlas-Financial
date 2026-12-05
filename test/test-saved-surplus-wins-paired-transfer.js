@@ -22,13 +22,13 @@ function reading(instant, sweep, legs = 'both', learned = false) {
     category: 'Payroll', payee: 'Invented employer' }));
   if (learned) {
     w.transactions.push(
-      H.lm({ date: '2026-10-22', amount: 10, account: 'chequing-a', category: 'Transfer', payee: 'AB987 TFR-TO ACCT' }),
-      H.lm({ date: '2026-10-22', amount: -10, account: 'savings', category: 'Transfer', payee: 'AB987 TFR-FR ACCT' }));
+      H.lm({ date: '2026-10-22', amount: 10, account: 'chequing-a', category: 'Transfer', payee: 'AB986 TFR-TO 8801' }),
+      H.lm({ date: '2026-10-22', amount: -10, account: 'savings', category: 'Transfer', payee: 'AB986 TFR-FR 7701' }));
   }
   if (sweep) {
-    w.transactions.push(H.lm({ date: NEW, amount: sweep, account: 'chequing-a', category: 'Transfer', payee: 'AB987 TFR-TO ACCT' }));
+    w.transactions.push(H.lm({ date: NEW, amount: sweep, account: 'chequing-a', category: 'Transfer', payee: learned ? 'AB987 TFR-TO 8801' : 'AB987 TFR-TO ACCT' }));
     if (legs === 'both') w.transactions.push(
-      H.lm({ date: NEW, amount: -sweep, account: 'savings', category: 'Transfer', payee: 'AB987 TFR-FR ACCT' }));
+      H.lm({ date: NEW, amount: -sweep, account: 'savings', category: 'Transfer', payee: learned ? 'AB987 TFR-FR 7701' : 'AB987 TFR-FR ACCT' }));
   }
   w.accounts.find(a => a.id === 'chequing-a').value += INCOME - (sweep || 0);
   if (sweep && legs === 'both') w.accounts.find(a => a.id === 'savings').value += sweep;
