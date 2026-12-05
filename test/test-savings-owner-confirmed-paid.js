@@ -16,6 +16,7 @@
 // test/browser-savings-owner-confirmed-paid.js (CI installs no browser).
 const assert = require('node:assert/strict');
 const H = require('./acceptance/harness');
+const { nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
 const F = require('../public/forecast');
 
 const TRIP_LINK = { categoryId: 106, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-11-20',
@@ -33,9 +34,16 @@ function world(savings, purchases, { links = [TRIP_LINK], settled = true } = {})
     { id: 'gift', label: 'Invented gift', date: '2026-12-10', amount: 600, confidence: 'confirmed', sinkingFund: true },
   ];
   w.savingsPool = {};
-  w.links = links;
+  w.links = [...links];
   w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
     ...purchases.map(p => H.lm({ date: '2026-10-12', category: 'Trip', payee: 'Invented airline', ...p }))];
+  if (purchases.length === 2 && purchases[0].amount > 0 && purchases[1].amount < 0) {
+    const { categoryId, ...tagLink } = TRIP_LINK;
+    w.tags = [{ id: 7711, name: 'Invented trip tag' }];
+    w.links.push({ ...tagLink, tagId: 7711 });
+    w.transactions[1].tag_ids = [7711];
+    w.transactions.push(nativeRefundGroup(w.transactions.slice(1)));
+  }
   return w;
 }
 function engine(w, extra = {}) {

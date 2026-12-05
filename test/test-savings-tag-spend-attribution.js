@@ -1,4 +1,6 @@
 'use strict';
+const { grouped, nativeRefundGroup } = require('./ledger-simulator/savings-refund-posting');
+
 
 // Invented provider payloads travel through the live overlay and the same
 // Forecast entry point Budget uses. The expected cents below are independent
@@ -217,11 +219,12 @@ function taggedCardWorld(rows) {
       raw({ id: 'invented-seasonal-refund', date: '2027-01-10', amount: '-9.00' }),
       raw({ id: 'invented-late-purchase', date: '2027-01-11', amount: '12.00' }),
     ];
+    x.payload.transactions.push(nativeRefundGroup(x.payload.transactions.slice(0, 2)));
     const packet = observe(x);
     const tagged = F.savingsLinkTarget.taggedEvidence(x.plan, x.asOf, packet);
     assert.equal(tagged.links[0].effectiveThrough, '2027-01-10');
     assert.deepEqual(tagged.evidence.map(row => row.date), ['2026-12-26', '2027-01-10']);
-    const classifications = packet.transactions.map(tx => F.classifyCurrentPeriodTransaction(tx, x.plan, { packet }).kind);
+    const classifications = packet.transactions.filter(tx => !tx.isGroup).map(tx => F.classifyCurrentPeriodTransaction(tx, x.plan, { packet }).kind);
     assert.deepEqual(classifications, ['savings-item', 'savings-item', 'unclassified']);
     const item = F.savingsItemLedger(x.plan, x.asOf, { currentPeriodActuals: packet }).items
       .find(row => row.occurrenceKey === id + '@' + occurrenceDate);
@@ -287,6 +290,7 @@ function taggedCardWorld(rows) {
     ['card', 35, null, 'purchase', { tag_ids: [201], payee: 'Invented market B' }],
     ['bills', -4, null, 'refund', { tag_ids: [201], payee: 'Invented return' }],
   ]);
+  input.payload.transactions.push(nativeRefundGroup(input.payload.transactions.filter(tx => [129, -4].includes(Number(tx.amount)))));
   input.payload.accounts.forEach(account => { account.last_fetch = input.asOf + 'T17:00:00Z'; });
   input.data.debts.push({ id: 'heloc', label: 'Invented HELOC', structure: 'Interest-only revolving - never amortises',
     secured: true, balance: 6000, pending: 0, rate: 4.9, limit: 10000, statementCloseDay: 17 });
