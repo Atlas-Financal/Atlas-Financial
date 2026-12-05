@@ -11,7 +11,6 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 
 const SEED = 73;
 const DAY = 5;
-const STALE = 'stale-live-cash-evidence';
 const stamp = day => date(day) + 'T18:00:00.000Z';
 
 async function observe(kind) {
@@ -66,11 +65,53 @@ async function proveCashRefusalPresentation() {
   const saved = await render(prior.data);
   assert.ok(Number.isFinite(saved.active.stackSummary.surplus.amount));
 
-  for (const [kind, reason, limit] of [
-    ['mixed', STALE, STALE],
-    ['missing', 'missing-live-cash-evidence', 'missing-live-cash-evidence'],
-    ['undated', STALE, 'unknown-value'],
-    ['conflict', STALE, 'conflicting-observations'],
+  // #1714: one account a day behind no longer blanks the current period.
+  // The other figures print, and only the lagging account's item shows to
+  // confirm: its row keeps yesterday's date, the trust packet reads
+  // partially-current with the stale-balance limit, and the Cash-needed
+  // sheet names exactly that account. The next period's opening stays
+  // unpublished — it is projected from the unconfirmed cash — while its
+  // chip still prints its surplus.
+  const mixed = await observe('mixed');
+  assert.equal(mixed.receipt?.qualified, true, 'mixed qualifies');
+  assert.equal(mixed.data.liveOverlay.applied, true, 'mixed applies the overlay');
+  assert.equal(mixed.data.meta.asOf, date(DAY), 'mixed advances to today');
+  assert.equal(mixed.data.refreshTrust.displayState, 'partially-current', 'mixed reads partially-current');
+  assert.ok(mixed.data.refreshTrust.coverageLimits.some(row => row.id === 'required-cash-balance-stale'),
+    'mixed carries the stale-balance coverage limit');
+  const lagging = mixed.data.plan.startingCash.breakdown.find(row => row && row.id === 'chequing-b');
+  const fresh = mixed.data.plan.startingCash.breakdown.find(row => row && row.id === 'chequing-a');
+  assert.ok(lagging && lagging.evidenceDate === date(DAY - 1), 'mixed keeps yesterday as the lagging account date');
+  assert.ok(fresh && fresh.evidenceDate === date(DAY), 'mixed dates the accounts that read today');
+  assert.equal(mixed.data.liveOverlay.observedCash.complete, false, 'mixed leaves observed cash incomplete');
+  assert.ok(!(mixed.data.liveOverlay.observedCash.accounts || []).some(row => row && row.id === 'chequing-b'),
+    'mixed omits the lagging account from observed cash');
+  const live = await render(mixed.data);
+  const liveSummary = live.active.stackSummary;
+  assert.equal(live.active.operatingPlanUnavailable, false, 'mixed keeps the operating plan');
+  assert.ok([liveSummary.income.total.amount, liveSummary.surplus.amount, liveSummary.billsAccount.now.amount,
+    live.active.budgetHold, live.active.balanceAfterDeductions].every(Number.isFinite),
+    'mixed prints the current period figures');
+  assert.doesNotMatch(live.waterfall, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u,
+    'mixed shows no dash for the current surplus');
+  assert.ok(Number.isFinite(live.next.stackSummary.surplus.amount), 'mixed keeps the next chip printing');
+  assert.equal(live.next.opening, null, 'mixed withholds the next opening, projected from unconfirmed cash');
+  assert.match(live.trust, /A required spendable-cash balance is dated before today/,
+    'mixed names the stale balance in the trust text');
+  assert.doesNotMatch(live.trust, /Live balances were not fresh enough/,
+    'mixed no longer carries the whole-cohort refusal');
+  const stale = (live.active.fromTodayFunding?.evidenceFailures || [])
+    .filter(row => row && row.code === 'cash-account-stale');
+  assert.equal(stale.length, 1, 'mixed names exactly one stale account');
+  assert.equal(stale[0].accountLabel, lagging.label, 'mixed names the lagging account');
+
+  for (const [kind, reason, limit, copy] of [
+    ['missing', 'missing-live-cash-evidence', 'missing-live-cash-evidence',
+      /Required live cash evidence was missing, so the dated opening was kept\./],
+    ['undated', 'unknown-live-cash-evidence', 'unknown-live-cash-evidence',
+      /A required live cash balance was unknown, so the dated opening was kept\./],
+    ['conflict', 'conflicting-live-cash-evidence', 'conflicting-live-cash-evidence',
+      /Required live cash evidence conflicted, so the dated opening was kept\./],
   ]) {
     const failed = await observe(kind);
     assert.equal(failed.receipt?.qualified, false, kind);
@@ -85,19 +126,9 @@ async function proveCashRefusalPresentation() {
       shown.active.budgetHold, shown.active.balanceAfterDeductions, shown.next.opening], [null, null, null, null, null, null], kind);
     assert.match(shown.waterfall, /Surplus after deductions<\/div>[^\n]*class="wf-dash"[^>]*>\u2014<\/span>/u, kind);
     assert.ok(cold.refreshTrust.coverageLimits.some(row => row.id === limit), '#1714 ' + kind + ' has its own trust reason');
-    assert.equal(/Live balances were not fresh enough/.test(shown.trust), kind === 'mixed', kind);
-    if (kind === 'undated' || kind === 'conflict') {
-      assert.match(shown.trust, /Live overlay was not applied\. The dated opening remains in force\./, kind);
-    }
-    if (kind === 'mixed') {
-      const held = Live.withLatestCompleteRefresh({ data: prior.data, checkedAt: stamp(DAY - 1) }, {
-        source: 'provider', checkedAt: stamp(DAY), attemptedAt: stamp(DAY), reason,
-      });
-      assert.equal(held.liveOverlay.retainedRefresh.asOf, date(DAY - 1));
-      assert.equal(held.liveOverlay.retainedRefresh.attempt.qualified, false);
-      assert.equal(held.refreshTrust.displayState, 'attention-needed');
-      assert.equal((await render(held)).waterfall, saved.waterfall, 'the retained picture contains no mixed-day values');
-    }
+    assert.match(shown.trust, copy, kind + ' names its own reason in the trust text');
+    assert.doesNotMatch(shown.trust, /Live balances were not fresh enough/,
+      kind + ' no longer carries the whole-cohort stale wording');
   }
 }
 

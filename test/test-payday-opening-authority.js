@@ -1018,13 +1018,16 @@ console.log('\n=== 10. Designated savings in the gap does not change spendable p
       label + ' refuses a proposal for the unknown cash baseline');
 
     // Use the same refusal and dated fallback as the server's advancing refresh.
-    const expected = 'stale-live-cash-evidence: ' + locator + ' dated ' + input.asOf;
+    // #1714: the row is unknown (no usable canonical baseline), so it now
+    // fails under its own code — unknown-live-cash-evidence — instead of
+    // the misleading stale code.
+    const expected = 'unknown-live-cash-evidence: ' + locator + ' dated ' + input.asOf;
     try {
       Live.overlayLiveState({ data, report });
     } catch (err) {
       if (err.code !== 'live-plan-failed' || !err.message.startsWith(expected)) throw err;
       const served = Live.failedOverlay(data, err.message, { report });
-      ok(served.liveOverlay.applied === false && served.liveOverlay.reason === 'stale-live-cash-evidence',
+      ok(served.liveOverlay.applied === false && served.liveOverlay.reason === 'unknown-live-cash-evidence',
         label + ' serves the dated fallback after the required cash refusal');
       return served;
     }

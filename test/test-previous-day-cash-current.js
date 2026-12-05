@@ -1,11 +1,13 @@
 'use strict';
 // OD-068 (Dale, direct, 2026-11-28; #821 7244263113): Lunch Money gives one bank
 // update a day, so a complete, coherent required-cash cohort dated TODAY or the
-// PREVIOUS household day (America/Vancouver) is current. Anything older, mixed,
-// future, unknown or conflicting, or with unreadable required coverage, still
-// fails closed. An older balance is not proof that a debit seen after it was
-// reflected, so such a debit is counted once from the schedule or the cohort is
-// not called current.
+// PREVIOUS household day (America/Vancouver) is current. Anything older, future,
+// unknown or conflicting, or with unreadable required coverage, still fails
+// closed. #1714: one account exactly one day behind while another read today no
+// longer refuses the whole reading — the period advances with the lagging
+// account's dated value, and the trust packet reads partially-current. An older
+// balance is not proof that a debit seen after it was reflected, so such a debit
+// is counted once from the schedule or the cohort is not called current.
 //
 // Invented household only (test/fixtures/budget-surface-data.js). No data.json,
 // credential, provider write or network beyond the repository's loopback fake.
@@ -157,9 +159,10 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
       [false, 'stale-live-cash-evidence'], label + ': the incumbent dated, never-current view');
   }
 
-  // 3. Mixed siblings, older, future, unknown and conflicting cohorts stay refused.
+  // 3. Mixed siblings, older, future, unknown and conflicting cohorts stay refused,
+  // except one account exactly one day behind while another read today (#1714):
+  // that account keeps its dated value and the period still advances.
   const refused = {
-    'a lagging sibling (bills today, spending yesterday)': payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }),
     'a sibling dated yesterday while another is the day before': payload({ mutate: p => { p.accounts[1].balance_last_update = '2026-08-18T17:55:00.000Z'; } }),
     'required savings older than yesterday': payload({ mutate: p => { p.accounts[2].balance_last_update = '2026-08-18T17:55:00.000Z'; } }),
     'a future balance date': payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-21T17:55:00.000Z'; } }),
@@ -172,6 +175,22 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     eq([r.current, r.check.qualified, r.data.liveOverlay.applied === false || !!r.data.liveOverlay.retainedRefresh],
       [false, false, true], 'still refused (no current check, no current-looking view): ' + label);
   }
+  // #1714: one account a day behind no longer blanks the period. Bills read
+  // today, spending yesterday: the overlay applies, the period advances to
+  // today with the dated spending value, rent is still counted once, and the
+  // trust packet reads partially-current with the stale-balance limit.
+  const lagging = await evaluate(payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }));
+  eq([lagging.current, lagging.check.qualified, lagging.data.liveOverlay.applied, lagging.data.meta.asOf],
+    [true, true, true, '2026-08-20'], 'one account a day behind: the period still advances');
+  eq([cash(lagging), endCash(lagging), rentOccurrences(lagging), rentRepresented(lagging)], [1375, 875, 1, 0],
+    'one account a day behind: rent counted once (1,375 - 500 = 875)');
+  eq(lagging.data.refreshTrust.displayState, 'partially-current',
+    'one account a day behind: the trust packet reads partially-current');
+  eq(lagging.data.refreshTrust.coverageLimits.some(r => r.id === 'required-cash-balance-stale'), true,
+    'one account a day behind: the stale-balance coverage limit is carried');
+  eq([lagging.data.liveOverlay.observedCash.complete,
+    lagging.data.liveOverlay.observedCash.accounts.map(r => r.id)], [false, ['chequing-a']],
+    'one account a day behind: observed cash is incomplete and omits the lagging account');
   // Both siblings yesterday but one of them also has a second conflicting balance row: ambiguous evidence.
   const duplicate = await evaluate(payload({ mutate: p => { p.accounts.push({ ...p.accounts[0], id: 1001 }); } }));
   eq(duplicate.current, false, 'a duplicated required account is not a coherent cohort');
@@ -684,8 +703,9 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
   // 9. Recovery: the next sync, or a corrected cohort, returns to ordinary current at once.
   const mixed = await evaluate(payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } }));
   const recovered = await evaluate(payload({ at: '2026-08-20T19:00:00.000Z', sync: '2026-08-20T18:30:00.000Z' }));
-  eq([mixed.current, recovered.current, recovered.data.meta.asOf], [false, true, '2026-08-20'],
-    'a mixed cohort is held; once every account has synced the same day it is current again');
+  eq([mixed.current, mixed.data.refreshTrust.displayState, recovered.current, recovered.data.meta.asOf],
+    [true, 'partially-current', true, '2026-08-20'],
+    '#1714: a mixed cohort now serves partially-current with the lagging account dated; once every account has synced the same day it is current again');
 
   // 10. The real server path: provider read in a worker, retained process memory,
   //     replay, restart, day rollover and recovery (a cold and a warm process).
@@ -739,10 +759,12 @@ const rentRepresented = r => (r.data.liveOverlay.representedEvents || []).filter
     const recovered = await serve(Warm, payload({ at: '2026-08-21T18:00:00.000Z', sync: '2026-08-21T17:55:00.000Z' }), '2026-08-21T18:00:00.000Z', { preferObservation: true });
     eq([recovered.check.qualified, recovered.data.meta.asOf, recovered.data.liveOverlay.retainedRefresh], [true, '2026-08-21', undefined],
       'recovery: after the next daily sync the cohort is current on the new day');
-    // A mixed cohort is held on the real path too, and a corrected one recovers.
+    // A mixed cohort serves partially-current on the real path too, and a corrected one recovers.
     const mixedAnswer = payload({ mutate: p => { p.accounts[0].balance_last_update = '2026-08-20T17:55:00.000Z'; } });
     const mixedServed = await serve(freshProcess(), mixedAnswer, REQUEST, { preferObservation: true });
-    eq(!!mixedServed.error || mixedServed.data.liveOverlay.operatingPlan === 'unavailable', true, 'a mixed-date cohort is refused on the served path');
+    eq([!mixedServed.error, mixedServed.data.liveOverlay.applied, mixedServed.data.meta.asOf,
+      mixedServed.data.refreshTrust.displayState], [true, true, '2026-08-20', 'partially-current'],
+      '#1714: a mixed-date cohort serves partially-current on the served path');
     const fixed = await serve(freshProcess(), payload(), REQUEST, { preferObservation: true });
     eq(fixed.check.qualified, true, 'the corrected cohort is current at once');
 

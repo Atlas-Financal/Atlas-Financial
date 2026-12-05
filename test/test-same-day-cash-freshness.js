@@ -3,6 +3,10 @@
  * Hunt 5 findings 1, 3 and 5: live cash freshness is one rule.
  * 1. A same-day refresh with one required cash balance lagging (a transfer
  *    seen on one side only) is withheld, never published with a caution.
+ *    (#1714: an ADVANCING-day refresh with one account a day behind now
+ *    publishes partially — the fresh accounts overlay, the lagging account
+ *    keeps its dated value, the trust packet reads partially-current.
+ *    The same-day pin above is unchanged.)
  * 3. A stale savings balance cannot move the schedule-trust household date
  *    and switch off the early-income check.
  * 5. Mortgage / HELOC are dated by their balance date, never updated_at.
@@ -43,7 +47,12 @@ console.log('\n=== 1. same-day refresh: one lagging required balance is withheld
     && F.startingCashAmount(fresh.value.data.plan) === 600, 'control: all balances dated today overlay (600, not 1100)',
     fresh.error || (fresh.value && F.startingCashAmount(fresh.value.data.plan)));
   const advancing = attempt(() => Live.fromObservation(world({ bDate: YESTERDAY, opening: YESTERDAY })));
-  ok(advancing.error && /stale-live-cash-evidence/.test(advancing.error), 'advancing refresh: unchanged (already withheld)');
+  ok(advancing.value && advancing.value.data.liveOverlay.applied === true
+    && advancing.value.data.meta.asOf === TODAY
+    && advancing.value.data.refreshTrust.displayState === 'partially-current'
+    && F.startingCashAmount(advancing.value.data.plan) === 1100,
+    '#1714 advancing refresh: one account a day behind keeps the period (600 fresh + 500 dated, partially-current)',
+    advancing.error || (advancing.value && F.startingCashAmount(advancing.value.data.plan)));
 }
 
 console.log('\n=== 3. a stale savings balance does not move the household date ===');

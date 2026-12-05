@@ -102,27 +102,34 @@ function completePendingCoverage() {
 
 function matchingAccounts(data, tweaks) {
   const t = tweaks || {};
+  // Per-account semantic balance dates (atlas id -> ISO instant), for the
+  // one-account-behind cases; otherwise every cash account shares the
+  // single cashBalanceDate / cashAt date, as before.
+  const cashDateFor = id => (t.cashBalanceDateById && t.cashBalanceDateById[id] !== undefined
+    ? t.cashBalanceDateById[id]
+    : (t.cashBalanceDate !== undefined ? t.cashBalanceDate : (t.cashAt || OBSERVED)));
   const accounts = [
     {
       id: 3001, name: 'BILLS ACCOUNT', type: 'cash', subtype: 'checking',
       institution_name: 'TD Canada Trust', currency: 'cad',
       balance: t['chequing-a'] != null ? t['chequing-a'] : cashValue(data, 'chequing-a'),
       updated_at: t.cashAt || OBSERVED,
-      ...(t.omitCashBalanceDate ? {} : { balance_last_update: t.cashBalanceDate !== undefined ? t.cashBalanceDate : (t.cashAt || OBSERVED) }),
+      ...(t.omitCashBalanceDate ? {} : { balance_last_update: cashDateFor('chequing-a') }),
     },
     {
       id: 3002, name: 'WEEKLY SPENDING', type: 'cash', subtype: 'checking',
       institution_name: 'TD Canada Trust', currency: 'cad',
       balance: t['chequing-b'] != null ? t['chequing-b'] : cashValue(data, 'chequing-b'),
       updated_at: t.cashAt || OBSERVED,
-      ...(t.omitCashBalanceDate ? {} : { balance_last_update: t.cashBalanceDate !== undefined ? t.cashBalanceDate : (t.cashAt || OBSERVED) }),
+      ...(t.omitCashBalanceDate ? {} : { balance_last_update: cashDateFor('chequing-b') }),
     },
     {
       id: 3003, name: 'EMERGENCY SAVING', type: 'cash', subtype: 'savings',
       institution_name: 'TD Canada Trust', currency: 'cad',
       balance: t.savings != null ? t.savings : cashValue(data, 'savings'),
       updated_at: t.savingsAt || t.cashAt || OBSERVED,
-      ...(t.omitCashBalanceDate ? {} : { balance_last_update: t.cashBalanceDate !== undefined ? t.cashBalanceDate : (t.savingsAt || t.cashAt || OBSERVED) }),
+      ...(t.omitCashBalanceDate ? {} : { balance_last_update: t.cashBalanceDateById && t.cashBalanceDateById.savings !== undefined
+        ? t.cashBalanceDateById.savings : (t.cashBalanceDate !== undefined ? t.cashBalanceDate : (t.savingsAt || t.cashAt || OBSERVED)) }),
     },
     {
       id: 3004, name: 'PERSONAL CREDIT CARD', type: 'credit', subtype: 'credit_card',
@@ -745,15 +752,80 @@ console.log('\n=== 11b. N1: an old cash balance date is judged by the freshness 
   try {
     overlay(canonical, { fetchedAt: FETCHED_AT, tweaks: { omitCashBalanceDate: true } });
   } catch (err) { absentThrew = err; }
-  ok(absentThrew && /stale-live-cash-evidence/.test(absentThrew.message)
+  ok(absentThrew && /unknown-live-cash-evidence/.test(absentThrew.message)
       && /no usable balance date/.test(absentThrew.message),
-    'cash with a fresh update time but no semantic balance date fails closed, naming the reason',
+    'cash with a fresh update time but no semantic balance date fails closed under its own unknown reason, naming the reason',
     absentThrew && absentThrew.message);
   let freshThrew = null;
   try {
     overlay(canonical, { fetchedAt: FETCHED_AT, tweaks: { cashBalanceDate: OBSERVED } });
   } catch (err) { freshThrew = err; }
   ok(!freshThrew, 'control: a cash balance dated the live day is accepted', freshThrew && freshThrew.message);
+}
+
+console.log('\n=== 11c. #1714: one cash account a day behind keeps the period ===');
+{
+  const canonical = clone(liveData);
+  const bBefore = cashValue(canonical, 'chequing-b');
+  // Chequing-b read yesterday, the other cash accounts today: the overlay
+  // applies, the period advances, and only chequing-b keeps its dated value.
+  const result = overlay(canonical, {
+    fetchedAt: FETCHED_AT,
+    tweaks: { cashBalanceDateById: { 'chequing-b': '2026-08-20T17:55:00.000Z' } },
+  });
+  ok(result.data.liveOverlay && result.data.liveOverlay.applied === true,
+    'one account a day behind still applies the overlay');
+  ok(String(result.data.meta.asOf) === LIVE_AS_OF,
+    'the period advances to the live day');
+  const bRow = ((result.data.plan.startingCash.breakdown || [])
+    .find(r => r && r.id === 'chequing-b')) || {};
+  ok(near(bRow.value, bBefore), 'the lagging account keeps its dated opening value');
+  ok(bRow.evidenceDate == null,
+    'an undated opening row stays undated (the #1742 rule is unchanged)', String(bRow.evidenceDate));
+  const refused = (result.data.liveOverlay.refused || [])
+    .find(r => r && r.locator === 'cash:chequing-b');
+  ok(refused && refused.reason === 'stale-not-current',
+    'the overlay record refuses the lagging row as stale-not-current');
+  ok(result.data.liveOverlay.observedCash
+    && result.data.liveOverlay.observedCash.complete === false
+    && !(result.data.liveOverlay.observedCash.accounts || []).some(r => r && r.id === 'chequing-b'),
+    'observed cash is incomplete and omits the lagging account');
+  ok((result.data.refreshTrust.coverageLimits || []).some(r => r && r.id === 'required-cash-balance-stale'),
+    'the trust packet carries the stale-balance coverage limit');
+  const advice = Forecast.recommend(result.data.plan, LIVE_AS_OF, {
+    debts: result.data.debts,
+    currentPeriodActuals: result.data.liveOverlay.currentPeriodActuals,
+    operatingPlan: result.data.liveOverlay.operatingPlan,
+    observedCash: result.data.liveOverlay.observedCash,
+  });
+  const current = (advice.payPeriodViews || []).find(p => p && p.timelineRole === 'current');
+  ok(current && Number.isFinite(Number(current.stackSummary
+    && current.stackSummary.surplus && current.stackSummary.surplus.amount)),
+    'the current period surplus prints');
+  // This fixture's opening rows are undated, so no per-row evidence date is
+  // asserted here; the dated-row stale failure is proven by the simulator
+  // gate case. The trust packet is the comparison: the lagging case differs
+  // from the all-fresh control only by the stale-balance limit.
+  const control = overlay(clone(liveData), { fetchedAt: FETCHED_AT });
+  ok(control.data.liveOverlay && control.data.liveOverlay.applied === true,
+    'control: the all-fresh reading still applies');
+  ok(!(control.data.refreshTrust.coverageLimits || []).some(r => r && r.id === 'required-cash-balance-stale'),
+    'control: no stale-balance limit when every account read today');
+  ok(result.data.refreshTrust.displayState === control.data.refreshTrust.displayState,
+    'the lagging case keeps the control trust state (this fixture is attention-needed either way)',
+    result.data.refreshTrust.displayState);
+  // A cohort with no fresh reading is not a partial advance: all three
+  // accounts a day behind still refuse, as before.
+  let allBehind = null;
+  try {
+    overlay(clone(liveData), {
+      fetchedAt: FETCHED_AT,
+      tweaks: { cashBalanceDate: '2026-08-20T17:55:00.000Z' },
+    });
+  } catch (err) { allBehind = err; }
+  ok(allBehind && /stale-live-cash-evidence/.test(allBehind.message),
+    'no fresh reading at all still refuses as stale', allBehind && allBehind.message);
+  filesUnchanged('one account a day behind');
 }
 
 console.log('\n=== 12. stale MATCH cash does not advance Forecast or skip elapsed events ===');
