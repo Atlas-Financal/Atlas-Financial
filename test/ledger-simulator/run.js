@@ -34,7 +34,7 @@ const { signature } = require('./signature');
 const { historicalLinePayment, linePaymentControl } = require('./line-payment');
 const { historicalEqualCard, equalCardControl } = require('./equal-card');
 const { sharedShoppingControl } = require('./shared-shopping');
-const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup', 'shopping', 'equal-card'].includes(cause));
+const outstandingConsensus = known.filter((cause) => !['line-payment', 'false-minimum', 'topup', 'shopping', 'equal-card', 'bill'].includes(cause));
 const panel = {
   'topup-late': 'topup',
   'topup-pending': 'topup',
@@ -177,7 +177,7 @@ async function run(opts) {
         result.controls.equalCard.current.push(equalCardControl(c, view));
       } else if (cause === 'topup') {
         result.controls.unprovedTopups.push(unprovedTopupControl(c, view));
-      } else if (!['bill-weekly', 'bill-above', 'bill-renamed'].includes(name) && !out.failures.some((f) => f.cause === cause)) {
+      } else if (!['bill-weekly', 'bill-above', 'bill-renamed', 'subscription-paypal'].includes(name) && !out.failures.some((f) => f.cause === cause)) {
         // Weekly and renamed assert refusal; above-plan asserts proved settlement.
         // These fixed panels no longer require a defect witness.
         // The known-failure gate decides what a vanished consensus case means:

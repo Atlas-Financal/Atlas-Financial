@@ -8,31 +8,5 @@
     ],
     "days": 7
   },
-  "entries": [
-    {
-      "id": "subscription-paypal",
-      "invariant": "purchase-once",
-      "cause": "bill",
-      "figure": "schedule-settled subscription and Other",
-      "habit": "subscription-paypal",
-      "effect": "purchase-once",
-      "rootCause": "Consensus 4. A subscription settled by its schedule reads Paid while its processor-named debit also counts in Other spending.",
-      "witness": {
-        "seed": 73,
-        "day": "2026-10-12",
-        "panel": "subscription-paypal",
-        "fault": null
-      },
-      "clearedBy": {
-        "status": "backlog",
-        "ref": "https://github.com/Atlas-Financal/Atlas-Financial/issues/2100"
-      },
-      "approval": {
-        "owner": "LEAD 15 (lead)",
-        "approvedOn": "2026-12-02",
-        "expiresOn": "2026-12-16",
-        "reason": "Consensus 4. A subscription settled by its schedule reads Paid while its processor-named debit also counts in Other spending."
-      }
-    }
-  ]
+  "entries": []
 }

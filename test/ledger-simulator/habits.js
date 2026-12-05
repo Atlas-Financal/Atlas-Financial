@@ -104,7 +104,13 @@ register(
           : b.t.bill;
     const row = b.out(n === 'bill-weekly' ? 'weekly' : 'bills', cents, sub ? 'Subscriptions' : 'Utilities', {
       payee: sub ? 'PAYPAL *ORBIT' : n === 'bill-renamed' ? 'Invented firing room' : 'Invented kiln',
+      raw: sub ? { recurring_id: 97233 } : {},
     });
+    // Rule 17 (#2100): the schedule-settled subscription's debit is tied to it by the recurring item both name.
+    if (sub)
+      b.configure((w) => {
+        w.bills.find((x) => x.id === 'bell').rule.lunchMoneyRecurringIds = ['97233'];
+      });
     if (n === 'bill-above') {
       // #2097: this booked witness is an actual bill, not merely a debit
       // in a bill category. The posted row carries both ledger fields.
