@@ -258,7 +258,8 @@
     const cards = holder.cardsPaid.get(cycle.start).filter(row => row.id === debtId);
     if (cards.length !== 1) return null;
     const paid = cards[0].payerPaid, remaining = cards[0].issuerMinimumRemaining;
-    if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
+    // Only a debit that left Bills releases Bills' minimum: a reserve-funded payment never did.
+    if (cards[0].payerPaidOutsideBills || !paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
       || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')
       || remaining === null || remaining > 0) return null;
     const paidCents = savingsCents(paid.amount);
