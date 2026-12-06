@@ -1191,6 +1191,8 @@ if (require.main === module) {
   })();
   starting.then(owner => {
     host.startContextAdapter();
+    // Background, never awaited: pre-compute the best-level Brotli bodies of the static page files (scripts/response-compression.js).
+    void ResponseCompression.warmStatic(PUBLIC_DIR);
     console.log(`Household finance dashboard listening on ${owner.server.address().port}`);
     console.log(JSON.stringify(RequestTiming.startupRecord()));
     // Period-close capture at rollover (ARCHITECTURE.md "Period-close
