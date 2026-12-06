@@ -186,6 +186,17 @@ function partialPendingLeavesRemainder() {
   assert.deepEqual([open.bills.power.status, open.bills.power.remaining, open.bills.power.actual, open.bills.power.partial, open.bills.power.paid],
     ['PAID', 0, 40, false, false]);
   assert.deepEqual([open.paid, open.surplus, open.billsEnd], [0, 910, 1560]);
+  // The same short debit sorted by the recurring link (no note tie), bill NOT marked fixed: still no invented remainder.
+  // This is the path the fixed check alone decides, so dropping it turns this red.
+  const linked = picture(world([POWER], [debit({ pending: true, id: 81032, amount: 40, raw: { recurring_id: 777 } })]));
+  assert.deepEqual([linked.bills.power.status, linked.bills.power.remaining, linked.bills.power.partial, linked.billsEnd], ['PAID', 0, false, 1560]);
+  // Marked fixed and confirmed, but sorted by the "bill paid:" note: the note ties the payment as paid in full at what was
+  // paid (as for a posted payment), so no remainder either.
+  const tiedFixed = picture(world([POWER], [debit({ pending: true, id: 81034, amount: 40, notes: 'bill paid: Invented power' })]), ['power']);
+  assert.deepEqual([tiedFixed.bills.power.status, tiedFixed.bills.power.remaining, tiedFixed.bills.power.partial], ['PAID', 0, false]);
+  // Marked fixed but not confirmed (an estimated price): the remainder needs both, so none is invented.
+  const unconfirmed = picture(world([{ ...POWER, confidence: 'estimated' }], [debit({ pending: true, id: 81033, amount: 40, raw: { recurring_id: 777 } })]), ['power']);
+  assert.deepEqual([unconfirmed.bills.power.status, unconfirmed.bills.power.remaining, unconfirmed.bills.power.partial], ['PAID', 0, false]);
 }
 
 function ambiguousPendingClearsNeither() {
