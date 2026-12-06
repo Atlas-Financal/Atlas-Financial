@@ -1,5 +1,6 @@
 {
  "scripts": [
+  "public/early-data.js",
   "public/client-timing.js",
   "public/app.js",
   "public/display-name.js",
@@ -24,5 +25,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "6bfde0adf344f277facf5f2ca322dbad5f665c7a1bd8c0ef2159f7ad95e49b21"
+ "html": "731573d8aa8cc8db7db94958649bcb11b3f909f546dac35441baa4f95c067714"
 }

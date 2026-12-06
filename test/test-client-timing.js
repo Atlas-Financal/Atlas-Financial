@@ -232,6 +232,20 @@ const VALID = () => ({ page: 'stack', device: 'desktop', ms: { fetch: 412, compu
       T.firstRender(() => { renders++; assert.equal(T.computeStart(), null); });
       assert.equal(renders, 2); assert.equal(b.sent.length, 1);
     });
+    await check('browser module: an early fetch time (public/early-data.js) starts the fetch clock where the request began, and a bad time is ignored', async () => {
+      // The page's first request began at 40 ms (early-data.js); app.js consumed it at 300 ms; it finished at 700 ms.
+      const early = loadBrowser();
+      early.clock.t = 300; early.T.fetchStart(40); early.clock.t = 700; early.T.fetchEnd();
+      early.T.firstRender(() => { early.clock.t += 10; });
+      assert.equal(JSON.parse(early.sent[0].init.body).ms.fetch, 660, 'measured from when the request began');
+      // A future time, a negative time, a string and NaN are not clocks: the fetch is timed from the call, as before.
+      for (const bad of [10000, -5, '40', NaN, null, undefined]) {
+        const b = loadBrowser();
+        b.clock.t = 300; b.T.fetchStart(bad); b.clock.t = 700; b.T.fetchEnd();
+        b.T.firstRender(() => { b.clock.t += 10; });
+        assert.equal(JSON.parse(b.sent[0].init.body).ms.fetch, 400, 'ignored: ' + String(bad));
+      }
+    });
     await check('browser module: a render that throws, or a bracket left open, sends nothing', async () => {
       const a = loadBrowser();
       a.T.fetchStart(); a.T.fetchEnd();
