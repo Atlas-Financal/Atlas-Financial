@@ -32,6 +32,13 @@
   //   A payment counts once: a minimum is taken once the debits already attributed to the line (note or receipt) cover it (#1862).
   // Returns every unassigned debit with its inferred destination, or null to stay unassigned.
   const INFER_WINDOW_DAYS = 3;
+  //   3. Near purchase (owner, Dale, 2026-12-01, #1967; "Dale said yes" recorded on #821 2026-12-06): an unnoted Bills debit
+  //      counts toward a card when, on the SAME DAY as the debit, exactly one card shows exactly one pending purchase that is
+  //      between $0 and NEAR_PURCHASE_TOLERANCE_CENTS ($5) less than the debit, both ends inclusive: a household member
+  //      rounding up a payment that backfills a recent purchase. Two candidate cards, two purchases on one card, two debits
+  //      for one purchase, or a debit that also fits another line's expected minimum (an exact-fit tie) count toward nothing.
+  //      A note always wins, a receipt (rule 1) or an expected minimum (rule 2) is read first. Trust: estimated.
+  const NEAR_PURCHASE_TOLERANCE_CENTS = 500;
   const INFER_TOLERANCE = cents => Math.max(100, Math.round(Math.abs(cents) * 0.01));
   function inferDestinations(packet, start, end, assigned, unassigned, byCard, primitives) {
     const originalSentReference = tx => tx.originalDescriptionKnown === true && tx.tfrDirection === 'TO' && tx.tfrReference;
@@ -129,6 +136,7 @@
       debit.inferred = { cardId: landing.cardId, ...(landing.pending ? { reason: 'card-payment-inferred-pending-landing' } : {}) };
     }
     // Rule 2.
+    const fits = new Map();
     const expected = typeof primitives.expectedMinimumCents === 'function' ? primitives.expectedMinimumCents(start, end) : null;
     if (expected instanceof Map) {
       // OD-044: every eligible debit is recorded against each card minimum it fits before uniqueness is tested (#1831).
@@ -141,7 +149,6 @@
       const covered = new Map();
       for (const a of assigned) if (a.value > 0) covered.set(a.cardId, (covered.get(a.cardId) || 0) + a.value);
       for (const o of noteless) if (o.inferred) covered.set(o.inferred.cardId, (covered.get(o.inferred.cardId) || 0) + o.value);
-      const fits = new Map();
       const open = new Set();
       for (const d of noteless) {
         if (d.inferred || competed.has(d) || named.get(d) === 'conflict') continue;
@@ -165,6 +172,38 @@
         if (lines.length !== 1 || byLine.get(lines[0]).length !== 1 || !open.has(d)) continue;
         d.inferred = { cardId: lines[0], reason: 'card-payment-inferred-by-minimum' };
       }
+    }
+    // Rule 3: a debit that no receipt or minimum placed, near a same-day pending purchase on exactly one card.
+    const purchases = rows.filter(tx => tx && tx.accountRole === 'revolving-credit' && tx.pending === true
+      && tx.contradictoryEvidence !== true && tx.pendingPostedDuplicate !== true && tx.pendingPostedAmbiguous !== true
+      && tx.isGroup !== true && !(typeof primitives.cardPaymentLanding === 'function' && primitives.cardPaymentLanding(tx))
+      && !(typeof primitives.skipParent === 'function' && primitives.skipParent(tx, packet))
+      && !primitives.replacedPending?.(tx)
+      // A released authorization hold and a fuel pre-authorization are not purchases (#1711; Codex on #2230).
+      && primitives.holdReleaseLeg?.(tx) !== true && primitives.hasExplicitFuelEvidence?.(tx) !== true && primitives.isConfirmedFuelMerchant?.(tx) !== true
+      && byCard.has(tx.atlasAccountId || tx.account) && primitives.date(tx.date))
+      .map(tx => ({ tx, cardId: tx.atlasAccountId || tx.account, cents: primitives.money(tx) }))
+      .filter(row => Number.isSafeInteger(row.cents) && row.cents > 0);
+    const nearPurchase = new Map(), claims = new Map();
+    for (const d of noteless) {
+      if ((d.inferred && d.inferred.reason !== 'card-payment-inferred-by-minimum') || competed.has(d) || named.get(d) === 'conflict') continue;
+      if (d.tx.eTransferDescriptor === true || d.tx.outgoingETransferIdentity === true) continue;
+      const hits = purchases.filter(p => p.tx.date === d.tx.date && allowed(d, p.cardId)
+        && d.value - p.cents >= 0 && d.value - p.cents <= NEAR_PURCHASE_TOLERANCE_CENTS);
+      nearPurchase.set(d, hits);
+      for (const hit of hits) claims.set(hit, (claims.get(hit) || 0) + 1);
+    }
+    for (const [d, hits] of nearPurchase) {
+      if (d.inferred || hits.length !== 1 || claims.get(hits[0]) !== 1) continue;
+      const lines = fits.get(d) || [];
+      if (lines.some(cardId => cardId !== hits[0].cardId)) continue;
+      d.inferred = { cardId: hits[0].cardId, reason: 'card-payment-inferred-by-pending-purchase' };
+    }
+    // An exact-fit tie: rule 2 named a line by the debit's expected minimum while a near pending purchase names another
+    // card. Two candidates count toward nothing, so the minimum-based inference is withdrawn too.
+    for (const [d, hits] of nearPurchase) {
+      if (d.inferred && d.inferred.reason === 'card-payment-inferred-by-minimum'
+          && hits.length > 0 && hits.some(hit => hit.cardId !== d.inferred.cardId)) d.inferred = null;
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
