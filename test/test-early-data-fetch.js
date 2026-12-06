@@ -105,7 +105,9 @@ const freePort = () => new Promise(resolve => {
       const body = handed.json();
       assert.equal(calls[0].options.signal.aborted, false, 'headers received, body still pending');
       if (how === 'cancel') controller.abort(); else setTimeout(() => controller.abort(), 5);
-      await assert.rejects(body, /body aborted/);
+      // A body that is never aborted must FAIL this check, not hang it (an unsettled promise would exit the process quietly).
+      const settled = await Promise.race([body.then(() => 'resolved', () => 'rejected'), new Promise(r => setTimeout(() => r('stalled'), 200))]);
+      assert.equal(settled, 'rejected', how + ': the stalled body read ends with the caller\'s ' + how);
       assert.equal(bodyRejected, how);
       assert.equal(calls[0].options.signal.aborted, true, how + ': the early request is aborted with the caller\'s signal');
     }
