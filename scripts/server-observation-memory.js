@@ -445,6 +445,17 @@ function create() {
       pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
       return true;
     },
+    // The same household confirmation, offered the moment the refresh's own /me read returns (#2242 option B, Dale
+    // 2026-12-06), so a picture restored at boot is shown while the rest of the refresh is still running. It acts only on a
+    // picture still waiting to be confirmed: with nothing pending it changes nothing (the usual confirmation at the end of a
+    // refresh is unchanged). The same account confirms the picture; a different one drops it for good, exactly as
+    // observeBudget does. Anything else (no /me answer, a malformed id) never reaches here, and the picture stays unconfirmed.
+    confirmRestored(accountId) {
+      if (!pending || typeof accountId !== 'string' || !/^\d+$/.test(accountId)) return false;
+      const confirmed = accountId === pending.accountId;
+      this.observeBudget(accountId);
+      return confirmed;
+    },
     observeBudget(accountId) {
       if (pending) {
         if (accountId === pending.accountId) pending = null;
