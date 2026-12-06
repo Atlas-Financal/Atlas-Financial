@@ -154,7 +154,7 @@ try {
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
-    selectedPeriodKey: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
+    selectedPeriodKey: null, chose: false, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -421,6 +421,9 @@ try {
       const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
       if (!key) return;
       centre = true;
+      // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
+      // "now" control goes back to following today.
+      state.chose = !!chip;
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
@@ -810,8 +813,13 @@ try {
       state.ready = true;
       return;
     }
+    // The page's own default while the plan was unavailable (today's period, or the saved close shown in its place) is not
+    // a choice: when live data replaces that shell the page lands on today unless the household pressed a period chip.
+    const wasShell = state.data?.liveOverlay?.operatingPlan === 'unavailable';
+    const nowLive = d?.liveOverlay?.applied === true && d.liveOverlay.operatingPlan !== 'unavailable';
     const recoveringNow = (state.undatedFollowedNow || (wasFollowingNow && !state.savedBudgetClose
-      && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable'))
+      && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable')
+      || (wasShell && nowLive && !state.chose))
       && d?.liveOverlay?.applied === true;
     state.undatedRefresh = state.undatedFollowedNow = false;
     state.data = d;
@@ -839,6 +847,7 @@ try {
     // that old period. Keep an explicit selection and any saved close.
     if (recoveringNow && !state.savedBudgetClose && currentKey()) {
       state.selectedPeriodKey = currentKey();
+      state.chose = false;
     } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }

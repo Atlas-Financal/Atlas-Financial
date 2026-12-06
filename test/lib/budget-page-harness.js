@@ -21,6 +21,8 @@ const ROOT = path.join(__dirname, '..', '..');
 //   page.periodKeys()        every pay period the page offers, in order; page.selectedKey() the selected one
 //   page.selectPeriod(key)   the household pressing a period chip; the blocks redraw for it
 //   page.context()           what the shell hands every block ({ data, plan, recommendation, selectedPeriodKey, Forecast })
+//   page.refreshInPlace(live)  the household's Refresh finishing in the background: the page keeps its view, the status
+//                            poll answers with `live`, and the page swaps its data in place (the real publishBackground path)
 //   page.errors              anything the page sent to console.error
 const STACK_SCRIPTS = ['app.js', 'display-name.js', ...ENGINE_SCRIPTS,
   'bill-detail.js', 'stack-boot.js',
@@ -122,6 +124,26 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
       const ctx = live() ? context() : null;
       const views = ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews) ? ctx.recommendation.payPeriodViews : [];
       return views.filter(v => v && typeof v.start === 'string').map(keyOf);
+    },
+    // The Manual Refresh path as production runs it: the forced request is accepted (202, running), the status poll then
+    // returns the qualified live document and app.js publishes it in place. Resolves when the swap has been published.
+    async refreshInPlace(live) {
+      const btn = document.created.find(e => e.attributes && 'data-manual-refresh' in e.attributes);
+      if (!btn) throw new Error('the page has no Manual Refresh button');
+      const headers = map => ({ get: key => map[key] ?? null });
+      const reply = (status, map, body) => Promise.resolve({ status, ok: true, headers: headers(map), json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) });
+      sandbox.fetch = url => {
+        url = String(url);
+        if (url.includes('periods') || url.includes('balance-history')) return reply(200, {}, null);
+        if (url.includes('refresh=force')) return reply(202, { 'X-Atlas-Refresh-State': 'running' }, data);
+        if (url.includes('refresh=status')) return reply(200, { 'X-Atlas-Observation-Qualified': 'true' }, live);
+        return reply(200, {}, live);
+      };
+      const before = vm.runInContext('App.data', sandbox);
+      for (const fn of (btn.listeners.click || [])) await fn({ preventDefault() {} });
+      for (let i = 0; i < 100 && vm.runInContext('App.data', sandbox) === before; i++) await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return vm.runInContext('App.data', sandbox) !== before;
     },
     // The household pressing a pay period chip: the shell's own delegated click handler, with the chip in the event.
     // Returns the selected key, or null when the page was not rendered before the press or fell back during it.
