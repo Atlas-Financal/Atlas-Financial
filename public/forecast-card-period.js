@@ -178,7 +178,10 @@
       && tx.contradictoryEvidence !== true && tx.pendingPostedDuplicate !== true && tx.pendingPostedAmbiguous !== true
       && tx.isGroup !== true && !(typeof primitives.cardPaymentLanding === 'function' && primitives.cardPaymentLanding(tx))
       && !(typeof primitives.skipParent === 'function' && primitives.skipParent(tx, packet))
-      && !primitives.replacedPending?.(tx) && byCard.has(tx.atlasAccountId || tx.account) && primitives.date(tx.date))
+      && !primitives.replacedPending?.(tx)
+      // A released authorization hold and a fuel pre-authorization are not purchases (#1711; Codex on #2230).
+      && primitives.holdReleaseLeg?.(tx) !== true && primitives.fuelRow?.(tx) !== true
+      && byCard.has(tx.atlasAccountId || tx.account) && primitives.date(tx.date))
       .map(tx => ({ tx, cardId: tx.atlasAccountId || tx.account, cents: primitives.money(tx) }))
       .filter(row => Number.isSafeInteger(row.cents) && row.cents > 0);
     const nearPurchase = new Map(), claims = new Map();

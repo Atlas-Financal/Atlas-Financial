@@ -582,6 +582,7 @@
       pendingPostedPartner: tx => (tx && tx.id != null && pairs.get(String(tx.id))) || null,
       // The one hold/release decision (pendingHoldReleases): both legs are left off the card's rows and Spent.
       holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet),
+      fuelRow: tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx),
       otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true,
       classify: (tx, selectedPlan) => classifyCurrentPeriodTransaction(tx, selectedPlan,
         Object.assign({}, opts, { currentPeriodActuals: packet, useActuals: true })),

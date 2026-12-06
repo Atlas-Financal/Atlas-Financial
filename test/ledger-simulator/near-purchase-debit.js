@@ -65,5 +65,20 @@ async function proveNearPurchaseDebit() {
   // counts toward nothing rather than being settled on the purchase's card.
   const twoMinimums = await read([purchase('card', 1800), debit(2000)], true);
   assert.deepEqual([twoMinimums.card[0], twoMinimums.second[0]], [0, 0], 'two minimum fits and a near purchase: nothing');
+  // Grok Bot's guards (#2230): the purchase must be a live pending purchase.
+  // 1. A released authorization hold (the pending credit of equal and opposite amount) is no purchase; control: the hold alone counts.
+  const held = await read([purchase('card', 4000), debit(4200)]);
+  assert.equal(held.card[0], 42, 'control: the unreleased pending purchase attracts the debit');
+  const released = await read([purchase('card', 4000), purchase('card', -4000, { payee: 'INVENTED SHOP RELEASE' }), debit(4200)]);
+  assert.equal(released.card[0], 0, 'a released hold is not a purchase: the debit counts toward nothing');
+  // 2. A fuel pre-authorization is never a candidate (#1711).
+  const fuel = await read([purchase('card', 4000, { label: 'Fuel', payee: 'INVENTED FUEL BAR' }), debit(4200)]);
+  assert.equal(fuel.card[0], 0, 'a fuel pre-authorization attracts nothing');
+  // 3. An e-transfer description rules the debit out, even beside a near purchase (#1982).
+  const etransfer = await read([purchase('card', 4000), debit(4200, { payee: 'INTERAC E-TRANSFER SENT', label: 'Transfer' })]);
+  assert.equal(etransfer.card[0], 0, 'an e-transfer debit is never placed by a near purchase');
+  // 4. When the pending purchase is no longer pending (posted) the inference drops.
+  const posted = await read([purchase('card', 4000, { pending: false }), debit(4200)]);
+  assert.equal(posted.card[0], 0, 'a purchase that is no longer pending no longer attracts the debit');
 }
 module.exports = { proveNearPurchaseDebit };
