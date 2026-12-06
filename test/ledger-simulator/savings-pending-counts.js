@@ -2,9 +2,9 @@
 
 // OD-089 (savings half). A ledger-sorted pending charge on a savings item counts
 // as paid, exactly as the posted charge it will become: Spent counts it, Funded
-// and Remaining publish, the pending line is an ordinary line, and the nearest-
-// due-first pour is neither stopped nor reduced by it. A pending row the ledger
-// has not sorted to the item counts nothing. Invented household only; Atlas
+// and Remaining publish, the pending line is an ordinary line, and a pending
+// card debit reserves its own funded share like a posted one. A pending row
+// the ledger has not sorted to the item counts nothing. Invented household only; Atlas
 // reads the tag and matches nothing else (rule 17).
 //
 // Hand-computed with the simulator's seed-37 terms: every item is planned at
@@ -107,7 +107,7 @@ async function proveSavingsPendingCounts() {
   const mixed = merge(purchase(1, { tag: LOOM_TAG, cents: 2899 }), purchase(2, { tag: LOOM_TAG, cents: 500, pending: true }));
   for (const day of await read(mixed, 29000, [2, 3])) {
     assert.deepEqual(terms(day), ['$38.15', '$33.99', '$4.16'], 'posted and pending lines both count');
-    assert.deepEqual(day.pour.get(ITEM), [38.15, 217.86], 'loom keeps its share and its need falls by both lines');
+    assert.deepEqual(day.pour.get(ITEM), [4.16, 217.86], 'both lines reserve loom’s own share and lower its need');
     assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], 'the earlier item is untouched');
     assert.ok(!/pending/i.test(day.text), 'no Pending badge or confirm wording');
     assert.ok(day.text.includes('$5') && day.text.includes('$28.99'), 'both lines are listed');
@@ -119,7 +119,7 @@ async function proveSavingsPendingCounts() {
   const unsorted = merge(purchase(1, { tag: LOOM_TAG, cents: 2899 }), purchase(2, { tag: null, cents: 500, pending: true }));
   for (const day of await read(unsorted, 29000, [2, 3])) {
     assert.deepEqual(terms(day), ['$38.15', '$28.99', '$9.16'], 'an unsorted pending row counts nothing');
-    assert.deepEqual(day.pour.get(ITEM), [38.15, 222.86]);
+    assert.deepEqual(day.pour.get(ITEM), [9.16, 222.86]);
     assert.ok(!day.text.includes('$5.00'), 'and is not listed on the item');
   }
 
@@ -130,28 +130,27 @@ async function proveSavingsPendingCounts() {
   for (const row of released.rows) row.until = 3;
   const [whilePending, afterRelease] = await read(released, 29000);
   assert.deepEqual(terms(whilePending), ['$38.15', '$28.99', '$9.16'], 'counted while the ledger shows it');
-  assert.deepEqual(whilePending.pour.get(ITEM), [38.15, 222.86]);
+  assert.deepEqual(whilePending.pour.get(ITEM), [9.16, 222.86]);
   assert.equal(afterRelease.terms.get('Spent'), '$0', 'released, it counts nothing');
   assert.deepEqual(afterRelease.pour.get(ITEM), [38.15, 251.85], 'the item is back to its full need');
 
   // (4) Two items, the earlier one underfunded: opening $100.00 funds kite at
   // $100.00 of its $251.85 and loom at $0. A pending $21.51 charge on kite lowers
-  // kite's need to 251.85 - 21.51 = 230.34 and the pot is unchanged (paid on a
-  // card), so kite still takes all $100.00 and loom stays at $0.00: an earlier
-  // item's charge or shortfall never reduces a LATER item's funding.
+  // kite's need to 251.85 - 21.51 = 230.34 while reserving 21.51 of the
+  // 100.00 it had. Kite's remaining share is 78.49; loom stays at zero.
   const underfunded = purchase(1, { tag: KITE_TAG, cents: 2151, pending: true });
   const [dayOne] = await read(underfunded, 10000, [1]);
-  assert.deepEqual(dayOne.pour.get(KITE), [100, 230.34]);
+  assert.deepEqual(dayOne.pour.get(KITE), [78.49, 230.34]);
   assert.deepEqual(dayOne.pour.get(ITEM), [0, 251.85], 'the later item is neither reduced nor held');
   const baseline = await read(purchase(1, { tag: KITE_TAG, cents: 2151, pending: false }), 10000, [1]);
   assert.deepEqual([...dayOne.pour], [...baseline[0].pour], 'pending and posted publish the same pour');
 
   // (5) The same earlier-item charge with a funded later item: opening $290.00,
-  // kite's pending $21.51. Kite's need falls to 230.34 and takes 230.34; loom gets
-  // the rest, 290.00 - 230.34 = 59.66, which is MORE than before, never less.
+  // kite's pending $21.51. Kite has 230.34 left and the other 21.51 is
+  // still reserved for kite. Loom keeps its original 38.15.
   const [funded] = await read(purchase(1, { tag: KITE_TAG, cents: 2151, pending: true }), 29000, [1]);
   assert.deepEqual(funded.pour.get(KITE), [230.34, 230.34]);
-  assert.deepEqual(funded.pour.get(ITEM), [59.66, 251.85]);
+  assert.deepEqual(funded.pour.get(ITEM), [38.15, 251.85]);
 
   // (6) The charge comes out of the Savings account itself while still pending
   // ($27.93, tagged loom). It has left the pot, so the pour shows the balance
@@ -175,6 +174,39 @@ async function proveSavingsPendingCounts() {
   const [stray] = await read(strayDebit, 29000, [1]);
   assert.equal(stray.backing.status, 'unavailable', 'an unsorted pending Savings debit still holds the backing');
   assert.match(stray.backing.reason, /Pending savings movement/);
+  // (7b) OD-094 item 3 / #2209 (Grok Bot, 2026-12-06): a pending move INTO the Savings account holds no backing only
+  // when a posted Bills-side debit proves it, paired on account identity (the bank's transfer reference and date, one
+  // source, one receipt, equal and opposite, from the Bills account). Backing then comes from the posted stock alone: the
+  // pending credit adds nothing until it posts. By hand the pour is the no-move opening: kite 251.85, loom 290.00 - 251.85
+  // = 38.15. Every other shape of pending credit still holds the backing.
+  const transferPair = (start, { ref = 'QA123', receiptRef = ref, from = 'bills', sourcePending = false, idBase = 1109000, extraReceipt = false, extraSource = false, receiptCents = 2793 } = {}) => {
+    const event = build(SEED, 'savings-card', start);
+    const row = (id, key, cents, payee, pending) => ({ id, when: start, sync: start, key, cents, label: 'Payment, Transfer', payee, ...(pending ? { pending: true } : {}) });
+    event.rows = [row(idBase, from, 2793, ref + ' TFR-TO INVENTED', sourcePending), row(idBase + 1, 'pool', -receiptCents, receiptRef + ' TFR-FR INVENTED', true)];
+    if (extraReceipt) event.rows.push(row(idBase + 2, 'pool', -2793, receiptRef + ' TFR-FR INVENTED', true));
+    if (extraSource) event.rows.push(row(idBase + 3, from, 2793, ref + ' TFR-TO INVENTED', false));
+    event.entries = sourcePending ? [] : [{ id: idBase, key: from, cents: 2793, day: start }, ...(extraSource ? [{ id: idBase + 3, key: from, cents: 2793, day: start }] : [])];
+    event.purchases = []; event.transfers = [];
+    return event;
+  };
+  const [paired] = await read(transferPair(1), 29000, [1]);
+  assert.equal(paired.backing.status, 'ready', 'a pending move proved by a posted Bills debit holds no backing');
+  assert.deepEqual(paired.pour.get(KITE), [251.85, 251.85]);
+  assert.deepEqual(paired.pour.get(ITEM), [38.15, 251.85], 'the pending credit adds nothing until it posts (posted stock only)');
+  for (const [label, event, day] of [
+    ['a pending credit with no Bills debit at all', purchase(1, { tag: null, cents: -2793, pending: true, key: 'pool' }), 1],
+    ['an equal debit under a different transfer reference (amount alone proves nothing)', transferPair(1, { receiptRef: 'QB456' }), 1],
+    ['a debit that is itself still pending', transferPair(1, { sourcePending: true }), 1],
+    ['a debit from the Weekly account, not Bills', transferPair(1, { from: 'weekly' }), 1],
+    ['two receipts under one reference (ambiguous)', transferPair(1, { extraReceipt: true }), 1],
+    ['two debits under one reference for one receipt (ambiguous)', transferPair(1, { extraSource: true }), 1],
+    ['a debit and a receipt of different amounts under one reference', transferPair(1, { receiptCents: 2000 }), 1],
+    ['a proved move beside an unsorted pending debit out of the pot', merge(transferPair(1), purchase(2, { tag: null, cents: 2793, pending: true, key: 'pool' })), 2],
+  ]) {
+    const [held] = await read(event, 29000, [day]);
+    assert.equal(held.backing.status, 'unavailable', label + ' still holds the backing');
+    assert.match(held.backing.reason, /Pending savings movement|savings movement lacks/, label);
+  }
   // (8) Spent passes Funded (#2032, the goal-remaining floor): loom is funded at
   // $38.15; a pending $50.00 line takes Spent to $50.00. Remaining is
   // max(38.15 - 50.00, 0) = $0, never negative, and the sheet says the excess:
@@ -215,7 +247,7 @@ async function proveSavingsPendingCounts() {
         continue;
       }
       assert.deepEqual(terms(day), once, name);
-      assert.deepEqual(day.pour.get(ITEM), [38.15, 222.86], name);
+      assert.deepEqual(day.pour.get(ITEM), [9.16, 222.86], name);
       assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], name);
       assert.equal(lines(day.text), 1, name + ': one line');
     }

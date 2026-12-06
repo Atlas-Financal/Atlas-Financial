@@ -1,13 +1,11 @@
 'use strict';
-/* A bill whose payment is still pending reads as pending on the Bills card, not as paid; once it posts it reads paid.
- * Display only: Forecast already publishes stackBillPaymentEvidence 'pending-tied' and counts the plan, estimated, in
- * Bills paid; the Stack card (public/stack-cards.js stateRow) must not draw Paid or the Paid check for it.
+/* A short sorted pending bill payment leaves its remainder. The Stack card does not draw Paid or Payment pending for it.
+ * A posted payment of the same amount still reads paid.
  *
- *   1. Pending tied payment: the row's accessible amount reads "Bill $90, payment pending", the mark reads "Payment pending", and
- *      neither "Paid" nor the check appears, through the real Stack page (loadStackPage over the served document).
+ *   1. Pending 84 of a 90 plan, tied by the note: the row reads "Planned $90", with no Payment pending mark and no Paid check.
  *   2. The same payment posted (tied): "Paid $84" and the check, as before.
- *   3. Totals unchanged: Bills paid still counts the pending row (estimated) and the posted row (calculated).
- *   4. Mutant: the card change removed, the pending row reads Paid again, which section 1 rejects.
+ *   3. Bills paid does not count the short pending row, and does count the posted row.
+ *   4. Mutant: the card draws Paid for that pending evidence, which section 1 rejects.
  *
  * Invented world: test/acceptance/harness.js as of 2026-10-14, one invented $90 hydro bill due Oct 12, recurring item
  * id 777 (invented). No household data. `node test/test-pending-bill-not-paid.js`
@@ -48,11 +46,14 @@ async function hydroRow(data) {
 }
 
 (async () => {
-  console.log('1. A tied payment that is still pending reads pending, not paid');
+  console.log('1. A short sorted pending payment is not Paid and not Payment pending');
   const pending = await hydroRow(served([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })]));
-  ok(pending.row.stackBillPaymentEvidence === 'pending-tied', 'control: Forecast publishes pending-tied evidence', pending.row.stackBillPaymentEvidence);
-  ok(/aria-label="Bill [$]90, payment pending"/.test(pending.li), 'the row amount is named as the bill amount with the payment pending ("Bill $90, payment pending")');
-  ok(/aria-label="Payment pending"/.test(pending.li), 'the row carries a "Payment pending" mark');
+  // Lead ruling (B5, 2026-12-05, #1832 notice): this bill is not marked fixed, so a short sorted pending payment invents
+  // no remainder (as a short posted payment does not); it is not the paid check either.
+  ok(pending.row.status === 'PAID' && pending.row.remaining === 0 && pending.row.stackBillPaid !== true,
+    'control: no remainder is invented for a bill not marked fixed, and the row is not the paid check', JSON.stringify([pending.row.status, pending.row.remaining, pending.row.stackBillPaid]));
+  ok(/aria-label="Planned [$]90"/.test(pending.li), 'the row amount is the plan, named Planned');
+  ok(!/Payment pending|Pending/.test(pending.li), 'the row carries no Pending mark');
   ok(!/Paid/.test(pending.li) && !pending.li.includes('sc-check') && !pending.li.includes('✓'), 'the row says nothing of Paid and draws no paid check');
 
   console.log('2. The same payment once it posts reads paid');
@@ -61,15 +62,15 @@ async function hydroRow(data) {
   ok(!/Pending|Payment pending/.test(posted.li), 'posted: no pending wording');
 
   console.log('3. Totals are unchanged by the display');
-  ok(pending.paid === 90 && pending.paidTrust === 'estimated', 'pending: Bills paid still counts the plan 90, estimated', JSON.stringify([pending.paid, pending.paidTrust]));
+  ok(pending.paid === 0, 'pending: Bills paid does not count the short payment as the plan', JSON.stringify([pending.paid, pending.paidTrust]));
   ok(posted.paid === 84 && posted.paidTrust === 'calculated', 'posted: Bills paid is 84, calculated', JSON.stringify([posted.paid, posted.paidTrust]));
 
   console.log('4. Mutant');
   const original = path.join(__dirname, '..', 'public', 'stack-cards.js');
   const source = fs.readFileSync(original, 'utf8');
-  const anchor = "var pending = exact && evidence === 'pending-tied';";
+  const anchor = "return pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;";
   if (source.split(anchor).length !== 2) throw new Error('mutant anchor not found exactly once');
-  const mutated = source.replace(anchor, () => 'var pending = false;');
+  const mutated = source.replace(anchor, () => "return evidence === 'pending' ? 'paid' : pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;");
   const real = fs.readFileSync;
   fs.readFileSync = function (file, ...rest) {
     return path.resolve(String(file)) === original ? mutated : real.call(this, file, ...rest);
@@ -77,7 +78,7 @@ async function hydroRow(data) {
   let mutant;
   try { mutant = await hydroRow(served([pay('2026-10-12', 84, { pending: true, notes: 'bill paid: Invented hydro' })])); }
   finally { fs.readFileSync = real; }
-  ok(/aria-label="Paid \$90"/.test(mutant.li) && mutant.li.includes('sc-check'), 'MUTANT (pending branch removed): the pending row reads Paid again, which section 1 rejects');
+  ok(/aria-label="Paid \$90"/.test(mutant.li) && mutant.li.includes('sc-check'), 'MUTANT (pending evidence drawn as Paid): the short row reads Paid, which section 1 rejects');
 
   console.log(`\n${failures ? 'FAIL' : 'PASS'} pending bill payment is not shown as paid (${checks - failures}/${checks})`);
   if (failures) process.exit(1);

@@ -57,6 +57,10 @@ html.stack-view .sc-pend{color:#5b6470;font-size:20px;font-weight:800;line-heigh
 /* Bills account (Dale's decision on #821): sky blue, its own rules and secondary ink. */
 html.stack-view .sc-billsacct{--sc-line:#9fcbe8;--sc-muted:#2f5d7c}
 html.stack-view .sc-billsacct .sc-s,html.stack-view .sc-billsacct .sc-f i{color:var(--sc-muted);opacity:1}
+html.stack-view .sc-payday-check{grid-area:b;margin-top:4px;font-size:13.5px;line-height:16px;font-weight:500;color:var(--sc-muted)}
+/* Use the existing bar slot without growing the 62px closed Bills account head. */
+html.stack-view .sc-billsacct:not([open])>summary:has(.sc-payday-check){grid-template-rows:25px 21px 16px}
+html.stack-view .sc-billsacct:not([open]) .sc-payday-check{margin-top:0}
 html.stack-view .sc-acct .sc-n{overflow-wrap:anywhere}
 html.stack-view .sc-acct .sc-d{display:block;font-size:13.5px;font-weight:500;color:var(--sc-muted);margin-top:2px}
 html.stack-view .sc-acct .sc-in{color:#0a6636}
@@ -64,3 +68,5 @@ html.stack-view .sc-acct.sc-pending{opacity:.72}
 html.stack-view .sc-unavailable{margin:14px 0 0;font-size:15px;color:var(--sc-muted)}
 /* On the narrowest phones the Bills account figure's "now" drops under the amount, so the title and the smaller sub line keep room to stay one line each and the closed head holds its height. */
 @media (max-width:359px){html.stack-view .sc-billsacct:not([open])>summary{column-gap:8px}html.stack-view .sc-billsacct:not([open]) .sc-f{white-space:normal;text-align:right;font-size:21px}html.stack-view .sc-billsacct:not([open]) .sc-s{font-size:12px}html.stack-view .sc-billsacct:not([open]) .sc-f i{display:block;line-height:1.1}}
+html.stack-view .sc-sub{margin:14px 0 2px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.7;list-style:none}
+html.stack-view .sc-when{display:block;margin-top:2px;font-size:13px;font-weight:500;opacity:.68}

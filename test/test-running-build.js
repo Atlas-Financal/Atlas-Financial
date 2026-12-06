@@ -132,7 +132,11 @@ async function main() {
       assert.ok(previousHtml.includes(`Running PR #27 · ${h.merge.slice(0, 7)}`), 'Previously loaded HTML keeps its own build');
       const css = await fetch(base + '/running-build.css', { headers: { cookie } });
       assert.equal(css.status, 200);
-      assert.match(css.headers.get('cache-control'), /no-store/);
+      // The build label is in the HTML above, which stays no-store with no validator. The stylesheet carries no
+      // build identity, so it revalidates like every page asset (#2221): private, no-cache, never a stored copy.
+      assert.match(css.headers.get('cache-control'), /private, no-cache/);
+      assert.doesNotMatch(css.headers.get('cache-control'), /no-store|max-age|immutable/);
+      assert.ok(css.headers.get('etag'), 'the stylesheet carries an ETag so a repeat open can get a 304');
       assert.equal((await fetch(base + '/.atlas-build.json', { headers: { cookie } })).status, 404,
         'server-only provenance artifact is not a browser endpoint');
       if (process.env.CHROME_PATH && (metadata.RENDER_GIT_COMMIT === h.merge || metadata.RENDER_GIT_COMMIT === h.direct)) {

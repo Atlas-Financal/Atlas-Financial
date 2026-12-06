@@ -43,15 +43,47 @@
     }
   }
 
-  // Bill occurrences whose only linked payment is still pending ("Payment pending"): the packet's marked rows. They are
-  // linked evidence for classification and never settle an occurrence; the row builder shows them as pending, never Paid.
+  // Bill occurrences whose only linked payment is still pending ("Payment pending"): the packet's marked rows, other
+  // than a sorted pending bill payment (that one settles). An unsorted or mismatch row stays linked, unpaid and marked.
   function pendingBillKeys(opts) {
     const packet = currentPeriodActualsPacket(opts);
     const keys = new Set();
     for (const row of packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
-      if (row && row.pending === true && row.id && row.date) keys.add(row.id + '@' + row.date);
+      if (!row || row.pending !== true || !row.id || !row.date) continue;
+      if (row.sortedPending === true && row.pendingMismatch !== true) continue;
+      keys.add(row.id + '@' + row.date);
     }
     return keys;
+  }
+  // One sorted pending payment of a household bill (OD-089). The observer already bound it to this occurrence and
+  // marked the ledger sort. Payee-only, mismatch and ambiguous rows are not marked, so they do not settle.
+  function sortedPendingBillActual(opts, event) {
+    if (!event || event.kind !== 'bill' || event.cardPaid === true || !event.id || !event.date) return null;
+    const packet = currentPeriodActualsPacket(opts);
+    const rows = (packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [])
+      .filter(row => row && row.pending === true && row.sortedPending === true && row.pendingMismatch !== true
+        && row.id === event.id && row.date === event.date
+        && typeof row.actual === 'number' && Number.isFinite(row.actual) && row.actual > 0);
+    return rows.length === 1 ? rows[0] : null;
+  }
+  // A posted bill payment and the pending copy it replaced are one payment (OD-089): the duplicate flag on that pair does
+  // not make the Bills close untrusted, and a sorted pending bill payment (below) or that pending copy is not an
+  // unassigned pending Bills debit. Every other duplicate still does.
+  function pendingBillReplacement(tx) {
+    return !!tx && tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true
+      && ((tx.pending !== true && tx.representedBill === true) || tx.pendingBillCopy === true);
+  }
+  // Whether a pending Bills debit is a sorted pending bill payment the observer already bound to an occurrence (OD-089),
+  // or the pending copy of a payment that has posted: either is a bill payment, not an unassigned pending debit. Returns
+  // 'sorted' (its cash is still to leave Bills, so the close holds it until it posts), 'copy' (already in posted cash) or false.
+  function settlesSortedPendingBill(packet, tx) {
+    if (!tx || tx.pending !== true || tx.id == null) return false;
+    if (tx.pendingBillCopy === true) return 'copy';
+    const id = String(tx.id);
+    return (packet && Array.isArray(packet.representedActuals) ? packet.representedActuals : [])
+      .some(row => row && row.sortedPending === true && row.pending === true
+        && (String(row.transactionId) === id
+          || (Array.isArray(row.transactionIds) && row.transactionIds.some(item => String(item) === id)))) ? 'sorted' : false;
   }
   // The pending linked rows that carry the bill-paid tie themselves (observer billPaidTie on the pending row).
   function pendingTiedBillKeys(opts) {
@@ -213,11 +245,15 @@
   // so the Bills row, the cash walk, nextDue and nextPaymentOut follow the Credit line and cannot contradict it
   // (lead 13: one authority, no reconciliation). Null (no change) when that reading is withheld, counted as zero, or
   // not a positive sum; read once per pay period through the coverage holder.
-  function helocPayingSideCoverage(plan, event, asOf, opts, holder) {
-    if (!CardPeriodMovement || !Array.isArray(opts.debts) || !opts.debts.some(row => row && row.id === 'heloc')) return null;
+  // One paying-side reading per pay period, shared by the HELOC and by every other card (#1982): the card owner's
+  // publication read once through the coverage holder, never a second computation. Credit's minimum check reads the same
+  // posted paying-side figure (payerPaid), so Bills following it cannot disagree with Credit.
+  function payingSideRead(plan, event, asOf, opts, holder, debtId) {
+    if (!CardPeriodMovement || !Array.isArray(opts.debts) || !opts.debts.some(row => row && row.id === debtId)) return null;
     const cycle = savingsDate(event.date) ? spendingCycle(plan, event.date) : null;
     if (!cycle || !savingsDate(cycle.start) || !savingsDate(cycle.end) || cycle.start > asOf) return null;
     holder.helocPaid = holder.helocPaid || new Map();
+    holder.cardsPaid = holder.cardsPaid || new Map();
     if (!holder.helocPaid.has(cycle.start)) {
       let debits = [];
       const publication = cardPeriodMovements(plan, opts.debts, asOf, { start: cycle.start, end: cycle.end }, {
@@ -225,10 +261,35 @@
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null,
         liveOverlay: opts.cardLiveOverlay || null,
       }, rows => { debits = rows; });
-      const card = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row && row.id === 'heloc') : [];
+      const cards = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row) : [];
+      const card = cards.filter(row => row.id === 'heloc');
       holder.helocPaid.set(cycle.start, { paid: card.length === 1 ? card[0].payerPaid : null, debits });
+      holder.cardsPaid.set(cycle.start, cards);
     }
+    return cycle;
+  }
+  function helocPayingSideCoverage(plan, event, asOf, opts, holder) {
+    const cycle = payingSideRead(plan, event, asOf, opts, holder, 'heloc');
+    if (!cycle) return null;
     const { paid } = holder.helocPaid.get(cycle.start);
+    if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
+      || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
+    const paidCents = savingsCents(paid.amount);
+    return paidCents != null && paidCents > 0 ? { paidCents, trust: paid.trust, reasons: paid.reasons.slice() } : null;
+  }
+  // #1982 (owner, Dale 2026-12-01: "Yes on #1982"; Grok Bot rulings): once a debit has POSTED out of Bills and the paying-side
+  // reading counts it toward exactly this card (a note, a native link, a posted receipt, or the one card whose confirmed
+  // minimum it fits), Bills releases the minimum at that reading's trust; a pending payer debit is never in payerPaid (the
+  // pending-inclusive figure is separate), so its cash stays reserved. A card whose paid reading is withheld releases nothing, and so does a payment the card ledger allocates elsewhere
+  // (coveredCardMinimum subtracts it). The release is the same posted figure Credit's minimumCovered reads.
+  function cardPayingSideCoverage(plan, event, asOf, opts, holder) {
+    const debtId = event.debtId;
+    if (!debtId || debtId === 'heloc') return null;
+    const cycle = payingSideRead(plan, event, asOf, opts, holder, debtId);
+    if (!cycle) return null;
+    const cards = holder.cardsPaid.get(cycle.start).filter(row => row.id === debtId);
+    if (cards.length !== 1) return null;
+    const paid = cards[0].payerPaid;
     if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
       || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
     const paidCents = savingsCents(paid.amount);
@@ -254,6 +315,39 @@
           due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
           ...(heloc.reasons.length ? { reasons: heloc.reasons } : {}) } };
     }
+    const ledger = ledgerCardMinimum(plan, event, asOf, opts, known);
+    if (ledger && ledger.full) return ledger;
+    // The ledger gives no full release: follow Credit's posted paying-side reading when it covers more (#1982).
+    const payer = event.carriedRemainder ? null : cardPayingSideCoverage(plan, event, asOf, opts, holder);
+    const due = payer ? savingsCents(event.minimumAmount != null ? event.minimumAmount : -event.amount) : null;
+    if (!payer || !(due > 0)) return ledger;
+    // A payment the reconciler allocated, and found not to satisfy the minimum (purchase backfill, a household purpose,
+    // or one funded from Weekly or the reserve rather than Bills), is not counted here: only a payment the ledger leaves
+    // unallocated can release the minimum. The ledger, not an account name here, is the one authority on that.
+    const coverage = known || probeCardCoverage(plan, asOf, opts);
+    // Credit's reading is followed only while the ledger is ready (or withholds only over a destination or pair Credit
+    // resolves): a ledger withholding over an unconfirmed payment purpose keeps the minimum reserved, as before.
+    // The only withholding it looks past is a destination or pair the ledger cannot name, which Credit resolves (OD-044).
+    const unresolved = coverage && coverage.status !== 'ready'
+      ? (coverage.issues || []).filter(issue => !['coverage-payment-pair-ambiguous', 'coverage-payment-destination-unconfirmed'].includes(issue && issue.code)) : null;
+    if (!coverage || (coverage.status !== 'ready' && (!unresolved || unresolved.length || !(coverage.issues || []).length))) return ledger;
+    const backfill = coverage && Array.isArray(coverage.payments)
+      ? coverage.payments.reduce((sum, row) => sum + (row && row.status === 'reconciled' && row.satisfiesMinimum === false
+        ? savingsCents(row.amount) || 0 : 0), 0) : 0;
+    // A credit the ledger lists To confirm (its purpose is not known) is not a payment toward the minimum either.
+    const toConfirm = coverage && Array.isArray(coverage.toConfirm)
+      ? coverage.toConfirm.reduce((sum, row) => sum + (row && row.basis === 'card-credit-purpose-unconfirmed'
+        ? savingsCents(row.amount) || 0 : 0), 0) : 0;
+    const covered = Math.min(payer.paidCents - backfill - toConfirm, due);
+    if (!(covered > 0) || (ledger && ledger.covered >= covered)) return ledger;
+    return { due, covered, full: covered === due,
+      evidence: { source: 'Forecast.periodPayerPayments', covered: covered / 100, paid: payer.paidCents / 100,
+        due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: payer.trust,
+        ...(payer.reasons.length ? { reasons: payer.reasons } : {}) } };
+  }
+
+  // The purchase-coverage ledger's reading of one minimum occurrence (the original path, unchanged), or null.
+  function ledgerCardMinimum(plan, event, asOf, opts, known) {
     const coverage = known || probeCardCoverage(plan, asOf, opts);
     if (!coverage || coverage.status !== 'ready' || !Array.isArray(coverage.minimumCoverage)) return null;
     // A carried line (carriedCardRemainderEvents) is matched to its own ledger line, by origin and target period,
@@ -375,6 +469,20 @@
     // owed; the payment seen already counted it once, so it is never paid.
     const paid = event.partlyPaidRemainder !== true
       && calendarOccurrenceRepresented(represented, observed, event.id, event.date);
+    // OD-089: a sorted pending payment is the payment. It covers the plan, or it leaves the remainder outstanding.
+    // A posted payment wins, so a later posting is not a second payment. A short pending is not "paid in full".
+    const sortedPending = paid ? null : sortedPendingBillActual(opts, event);
+    const planCents = savingsCents(amt);
+    const pendingCents = sortedPending ? savingsCents(Math.abs(sortedPending.actual)) : null;
+    const pendingCovers = !!(sortedPending && planCents != null && pendingCents != null
+      && pendingCents >= planCents && pendingCents > 0);
+    const pendingShort = !!(sortedPending && planCents != null && pendingCents != null
+      && pendingCents > 0 && pendingCents < planCents);
+    // Lead ruling (B5, 2026-12-05, from the #1832 notice): only a bill marked fixed keeps a remainder after a short payment;
+    // for any other bill a short pending payment invents none, as a short posted payment does not.
+    const pendingPartial = pendingShort && event.kind === 'bill' && event.amountFixed === true
+      && event.confidence === 'confirmed' && sortedPending.paidTie !== true;
+    const pendingShortOpen = pendingShort && !pendingPartial;
     const inside = recurringInsideOpening(plan, event, cashAsOf);
     const due = scheduleDate || event.date;
     let settlement;
@@ -382,10 +490,14 @@
     let remaining;
     // D2: a fixed bill paid in part stays still due for its remainder.
     const partPaid = paid ? fixedBillPartialPayment(event, amt, observed) : null;
-    if (paid) {
+    if (paid || pendingCovers || pendingShortOpen) {
       settlement = 'represented';
-      actual = observedActual(observed, event.id, event.date);
+      actual = paid ? observedActual(observed, event.id, event.date) : roundCent(pendingCents / 100);
       remaining = partPaid ? partPaid.remainderCents / 100 : 0;
+    } else if (pendingPartial) {
+      settlement = 'represented';
+      actual = roundCent(pendingCents / 100);
+      remaining = roundCent((planCents - pendingCents) / 100);
     } else if (inside) {
       // Assumed inside the opening cash, so cash walks skip it by its
       // settlement. It is still unconfirmed: the household disclosure keeps
@@ -402,8 +514,8 @@
       actual = null;
       remaining = roundCent(amt);
     }
-    const display = paid && actual != null ? Math.abs(Number(actual)) : amt;
-    const payment = paid && actual != null ? billPaymentState(roundCent(amt), Number(actual)) : null;
+    const display = (paid || pendingCovers || pendingShortOpen || pendingPartial) && actual != null ? Math.abs(Number(actual)) : amt;
+    const payment = (paid || pendingCovers || pendingShortOpen) && actual != null ? billPaymentState(roundCent(amt), Number(actual)) : null;
     // The excess is a claim about the planned comparison, so it takes the
     // planned amount's provenance (incumbent rule, as in minimumPaymentFor:
     // only 'confirmed' is established). Confirmed -> calculated; estimated
@@ -413,12 +525,12 @@
     const excess = payment && payment.excessCents > 0 && excessTrust ? payment.excessCents / 100 : null;
     // An occurrence assumed inside the dated opening cash has no payment
     // evidence. It never prints PAID (Bills audit of 57cb421).
-    // A linked payment that is still pending is never Paid: the bill stays owed and reads 'Payment pending' until a posted
-    // payment links. (An occurrence settled by a posted payment is `paid` and wins.)
-    const pendingLinked = !paid && pendingBillKeys(opts).has(event.id + '@' + event.date);
-    // A pending linked payment that carries the bill-paid tie itself counts as paid on the Stack Bills card, marked pending
-    // and never more certain than estimated (owner, Dale: a pending charge counts; Grok Bot, Plan #6, 09:50 MST). The row's
-    // status, settlement and every total stay as before: the plan drives the forecast until a payment posts.
+    // A linked payment that is still pending, and is not a sorted bill payment, reads 'Payment pending' until a posted
+    // payment links. A sorted pending payment has already settled above (OD-089). An occurrence a posted payment
+    // settled is `paid` and wins.
+    const pendingLinked = !paid && !sortedPending && pendingBillKeys(opts).has(event.id + '@' + event.date);
+    // A pending linked payment that carries the bill-paid tie itself, and was not settled as a sorted bill payment,
+    // counts as paid on the Stack Bills card, marked pending and never more certain than estimated.
     const pendingTie = pendingLinked && event.kind === 'bill' && event.cardPaid !== true
       && pendingTiedBillKeys(opts).has(event.id + '@' + event.date);
     const tiedInFull = paid && ordinaryBillPaidTie(event, observed);
@@ -438,8 +550,8 @@
     const unconfirmedFallback = !paid && !pendingLinked && !event.partlyPaidRemainder && event.kind === 'bill'
       && event.dateConfidence === 'estimated' && (plan.bills || []).some(bill => bill?.id === event.id
         && savingsDate(bill.dateFallbackFrom) && event.date >= bill.dateFallbackFrom);
-    const status = partPaid ? 'still due'
-      : paid ? 'PAID'
+    const status = partPaid || pendingPartial ? 'still due'
+      : (paid || pendingCovers || pendingShortOpen) ? 'PAID'
       : pendingLinked ? 'pending'
       : unconfirmedFallback ? 'to confirm'
       : inside ? OPENING_BILL_STATUS
@@ -472,7 +584,8 @@
       cardPaid: event.cardPaid === true,
       glanceKind: status === 'PAID' ? 'paid' : inside ? 'planned' : 'still-due',
       movement: householdMovement(display, 'out'),
-      ...(partPaid ? { partlyPaidRemainder: true } : {}),
+      ...(partPaid || pendingPartial ? { partlyPaidRemainder: true } : {}),
+      ...(pendingCovers ? { sortedPendingPayment: true } : {}),
       ...(pendingTie ? { billPaymentPendingTie: true } : {}),
       payingAccount,
       payerLabel: plannedPayerLabel(payingAccount, event.merchantPayingAccount, plan),
@@ -876,6 +989,6 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement,
   };
 });

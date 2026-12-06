@@ -265,6 +265,16 @@ historicalOpening.plan.bills = (historicalOpening.plan.bills || [])
     confidence: 'confirmed',
     payingAccount: 'chequing-a',
   }]);
+// #2206: the live read also reaches the day after the dated cash opening.
+// These cases isolate the settlement lookback, so the isolated plans date the
+// opening on the current payday (no gap to prove); the combined case below
+// keeps the fixture's 1 Aug opening and checks the larger of the two needs.
+function openingOnPayday(source) {
+  const copy = clone(source);
+  const payday = Forecast.spendingCycle(copy.plan, LIVE_AS_OF).start;
+  copy.plan.opening = Object.assign({}, copy.plan.opening, { asOf: payday });
+  return copy;
+}
 const syntheticIdentity = {
   schema: identity.schema,
   owns: identity.owns,
@@ -286,9 +296,10 @@ ok(near(Forecast.expandEvents(historicalOpening.plan, LIVE_AS_OF, LIVE_AS_OF, {}
     .reduce((sum, event) => sum - Number(event.amount), 0), 0),
   'the synthetic bill from a closed pay period has no current cash reserve');
 
+const settlementOnly = openingOnPayday(historicalOpening);
 const helperDays = O.postedHistoryDaysForCarriedSettlement({
   now: NOW,
-  plan: historicalOpening.plan,
+  plan: settlementOnly.plan,
   identity: syntheticIdentity,
 });
 const helperCurrent = Forecast.spendingCycle(historicalOpening.plan, LIVE_AS_OF);
@@ -306,11 +317,11 @@ ok(helperDays === helperSpan && helperSpan > 16,
   String(helperDays) + ' vs ' + helperSpan);
 const helperWithDebts = O.postedHistoryDaysForCarriedSettlement({
   now: NOW,
-  plan: historicalOpening.plan,
-  debts: historicalOpening.debts,
+  plan: settlementOnly.plan,
+  debts: settlementOnly.debts,
   identity: syntheticIdentity,
 });
-const liveDays = Live.livePostedHistoryDays(historicalOpening, NOW, syntheticIdentity);
+const liveDays = Live.livePostedHistoryDays(settlementOnly, NOW, syntheticIdentity);
 ok(liveDays === helperWithDebts,
   'live overlay uses that same carried-settlement span, including debts.statementCloseDay');
 // Independent: carried mbna-aug31 due 2026-08-31, issuer close the 6th, as-of 1 Sep.
@@ -325,7 +336,14 @@ ok(helperUrl.startDate <= SCHEDULED && helperUrl.startDate <= POSTED
     && helperUrl.startDate <= helperPrevious.start,
   'repaired observation path still considers the 17 August posting and the previous Seaspan start');
 
-const futureOnly = clone(historicalOpening);
+// Combined: the fixture's 1 Aug opening needs 2 Aug (30 days back from 1 Sep:
+// 1 Sep minus 30 days at 16:00 Vancouver is 2 Aug), more than the 26-day
+// settlement need, so the live read takes the larger.
+ok(Live.livePostedHistoryDays(historicalOpening, NOW, syntheticIdentity) === 30
+    && O.lunchMoneyTransactionsUrl(NOW, 30).startDate === '2026-08-02',
+  'with a 1 Aug dated cash opening the live read reaches 2 Aug, the larger of the cash-gap and settlement needs');
+
+const futureOnly = openingOnPayday(historicalOpening);
 futureOnly.plan.bills = (futureOnly.plan.bills || [])
   .filter(bill => bill.id !== SYNTHETIC_ID)
   .concat([{

@@ -5,14 +5,14 @@ const Assistant = require('../../scripts/assistant-packet');
 const H = require('../acceptance/harness');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
-function powerBill(pending) {
+function powerBill(pending, amount = 84) {
   const world = H.baseWorld();
   world.bills = [{ id: 'power', label: 'Invented power', amount: 90, frequency: 'monthly', day: 12,
     confidence: 'confirmed', payee: 'Invented power',
     rule: { lunchMoneyRecurringIds: ['777'], lunchMoneyItemNames: ['Invented power'] } }];
-  const pay = (date, amount, extra) => H.lm({ date, amount, category: 'Utilities',
+  const pay = (date, paid, extra) => H.lm({ date, amount: paid, category: 'Utilities',
     account: 'chequing-a', payee: 'Invented power', ...extra });
-  world.transactions = [pay('2026-09-12', 90), pay('2026-10-12', 84, { pending, notes: 'bill paid: Invented power' })];
+  world.transactions = [pay('2026-09-12', 90), pay('2026-10-12', amount, { pending, notes: 'bill paid: Invented power' })];
   const { data, error } = H.dataOf(world);
   assert.equal(error, null);
   return data;
@@ -69,7 +69,10 @@ async function proveAssistantStackBills({ served = false } = {}) {
   assert.equal(action.bills.find(row => row.id === 'invented-2').settlement, 'represented');
   assert.ok(action.bills.some(row => row.id === 'card-minimum' && row.date === '2026-08-22'));
   await compare(powerBill(false), [['power@2026-10-12', 'Invented power', 84, true, 'posted-verified', 'Paid']], served);
-  await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, true, 'pending-tied', 'Payment pending']], served);
+  // A short sorted pending payment leaves the remainder. The row keeps the plan and draws neither Paid nor Payment pending.
+  await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, false, 'pending', null]], served);
+  // A sorted pending payment that covers the plan is paid, with no Pending mark.
+  await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
 }
 
 module.exports = { proveAssistantStackBills };

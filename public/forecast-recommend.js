@@ -27,6 +27,7 @@
   currentPeriodActualsPacket, currentPeriodInflows, currentPeriodObligationStates, dalePayrollWalkAdjustment,
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, drawnOn, emptyCategoryActuals,
   essentialNeedBreakdown, essentialPeriodPlanned, essentialPeriodUsesCyclePlanned, expandEvents, financialDate,
+  firstEligibleYearlyCardPaidOccurrence, isYearlyCardPaidBill, yearlyCardPaidSearchEnd,
   fundingSequence, heldRemainder, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
   householdInternalMovementIndex, householdInternalMovements, incomeReceivedAmount, incomeReconciliationState,
   isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isJointCashOutflow, isOverdueProtectedItem,
@@ -35,7 +36,7 @@
   normalizeCategoryLabel, obligationCycleAmount, obligationHasAmountSchedule, obligationNamedCycle,
   occurrenceTrustFields, occurrences, openingCashState, operatingEventAmount, operatingPayPeriodWindows,
   outgoingETransfersPublication, payPeriodTimelineBound, paydayCalendar, paydaySettlementState,
-  pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, pendingUnknown, periodBadTrustCardPart,
+  pendingBillReplacement, pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, pendingUnknown, periodBadTrustCardPart,
   periodOriginDate, periodWaterfallCombinedTrust, periodWaterfallTotalTrust, planDefaultView, planNextPeriodView,
   planPastPeriodViews, planPaydayCarryoverTrend, planSpendPaydayFunding, planWeekViews, plannedDebt,
   postedAccountMovements, postedBillsAccountCash, postedHouseholdChequingCash, prependSavedOnlyCloses, projectDebts,
@@ -53,6 +54,33 @@
   transactionCoverageStatus, transactionPendingState, utilisation, viewRange, withCardBalanceFreshness,
   withCoveredCardMinimums, withDalePayrollWalkAdjustment, withholdCommitmentCost,
 }) {
+  // #2093 (lead ruling B5, display only): the Bills card's "Upcoming annual bills". A yearly card-paid bill marked
+  // savingsGoal: false stays a bill and is not on the Savings list (Dale, 2026-11-21), so no other publication names its
+  // next occurrence: the Bills card prints this one, as the old page printed the Travel Visa fee, once, as a plain row.
+  // The native occurrence selection decides the date and the amount (the same selection Savings uses for the items it
+  // does list). An unresolved date or amount stays null, never invented; a duplicated identity is one unresolved entry,
+  // never a picked occurrence. The entry carries no period figure, so it cannot enter any period's totals.
+  function upcomingAnnualBills(plan, asOf, disabled) {
+    const day = financialDate(asOf);
+    if (!plan || !day) return { source: 'Forecast.upcomingAnnualBills', status: 'unavailable', items: [] };
+    const off = new Set(disabled || []), count = new Map(), items = [];
+    for (const bill of plan.bills || []) if (bill && bill.id != null) count.set(String(bill.id), (count.get(String(bill.id)) || 0) + 1);
+    for (const bill of plan.bills || []) {
+      if (!bill || bill.id == null || bill.savingsGoal !== false || off.has(bill.id) || !isYearlyCardPaidBill(bill, plan)) continue;
+      const id = String(bill.id);
+      if (count.get(id) > 1) {
+        if (!items.some(item => item.id === id)) items.push({ id, label: bill.label || null, date: null, amount: null, duplicate: true });
+        continue;
+      }
+      const selected = firstEligibleYearlyCardPaidOccurrence(bill, plan, day, yearlyCardPaidSearchEnd(bill, day));
+      if (!selected) continue;
+      const date = selected.date && financialDate(selected.date) === selected.date ? selected.date : null;
+      const amount = Number.isFinite(selected.need) ? selected.need : null;
+      items.push({ id, label: bill.label || null, date, amount, duplicate: false });
+    }
+    return { source: 'Forecast.upcomingAnnualBills', status: 'ready', asOf: day, items };
+  }
+
   function currentPeriodAction(plan, asOf, opts) {
     opts = opts || {};
     const actionDay = opts.paydayViewAsOf || asOf;
@@ -2399,7 +2427,7 @@
           || tx.coverageCurrencyConflict === true
           || typeof txAccount !== 'string' || !txAccount || tx.accountRole === 'unmapped'
           || (tx.atlasAccountId && tx.account && tx.atlasAccountId !== tx.account)
-          || tx.pendingPostedDuplicate || tx.pendingPostedAmbiguous || tx.contradictoryEvidence) return null;
+          || (tx.pendingPostedDuplicate && !pendingBillReplacement(tx)) || tx.pendingPostedAmbiguous || tx.contradictoryEvidence) return null;
         return { date: tx.date, amount: tx.amount, account: txAccount };
       };
       const projected = found.map(project);
@@ -3525,6 +3553,7 @@
           withDalePayrollWalkAdjustment(paydayOpts, dalePayroll)),
         pastPeriodViews,
         payPeriodViews: payPeriodTimelinePack.views,
+        upcomingAnnualBills: upcomingAnnualBills(plan, asOf, base.disabled),
         payPeriodTimeline: payPeriodTimelinePack.timeline,
         paydayCarryoverTrend: planPaydayCarryoverTrend(pastPeriodViews),
         categorySpendingTrends: categorySpendingTrends(base.periodHistory),

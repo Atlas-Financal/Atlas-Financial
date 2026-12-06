@@ -193,19 +193,22 @@
     if (!summary) return historyUnavailable('summary');
     const read = escape(series.asOf);
     const peak = Math.max(0, ...summary.months.map(m => m.total || 0));
+    const unconfirmed = new Set(Array.isArray(entries[0].unconfirmedGroupMonths) ? entries[0].unconfirmedGroupMonths : []);
     const bars = summary.months.map(m => {
       const paid = m.total != null;
       const share = paid && peak > 0 ? Math.max(4, Math.round(m.total / peak * 100)) : 0;
       const label = monthLabel(m.month);
       // One payment: its date (the amount is the bar's). Several: each date and amount.
       // A month where a shared-payee row was left out says so, never "No payment identified".
-      const left = m.leftOut === true;
-      const detail = (!paid ? (left ? 'Payment left out (shared payee)' : 'No payment identified')
+      const left = m.leftOut === true, group = unconfirmed.has(m.month);
+      const detail = (!paid ? (left ? 'Payment left out (shared payee)' : group ? '' : 'No payment identified')
         : m.payments.length === 1 ? m.payments[0].date
           : m.payments.map(p => p.date + ' ' + money(p.amount)).join(', '))
-        + (paid && left ? ' · a payment left out (shared payee)' : '');
+        + (paid && left ? ' · a payment left out (shared payee)' : '')
+        + (group ? (paid || left ? ' · ' : '') + 'Group payment to confirm' : '');
       return '<li data-bill-history-month="' + escape(m.month) + '" data-bill-history-paid="' + (paid ? 'true' : 'false') + '"'
         + (left ? ' data-bill-history-left-out="true"' : '')
+        + (group ? ' data-bill-history-group-unconfirmed="true"' : '')
         + ' style="--bill-history-share:' + share + '%"'
         + ' aria-label="' + escape(label + ': ' + (paid ? money(m.total) + ' paid, ' + detail : detail)) + '">'
         + '<span class="bill-history-bar" aria-hidden="true"></span>'

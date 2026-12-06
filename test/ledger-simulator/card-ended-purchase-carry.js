@@ -1,0 +1,132 @@
+'use strict';
+// #1875 / OD-055. Invented provider observation -> real Stack mount. A 100 purchase
+// less a single 45 posted pair leaves 55. The historical cash reserve is separately 80.
+const assert = require('node:assert/strict');
+const Live = require('../../scripts/live-plan');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const identity = { rules: [], billPaymentPayees: [] };
+const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
+const worldPath = require.resolve('../fixtures/card-coverage-aggregate-world');
+const backfill = require.resolve('../fixtures/card-backfill-data');
+const BASE = '2026-09-18', CLOSE = '2026-10-01', NEXT = '2026-10-02', NEXT_LATE = '2026-10-03';
+const purchase = ['card', 100, '2026-09-20', 'purchase'];
+function loadWorld() {
+  const modules = [registry, backfill, worldPath];
+  const prior = modules.map(id => require.cache[id]);
+  require.cache[registry] = { id: registry, loaded: true, exports: identity };
+  try { return require(worldPath).world; }
+  finally {
+    modules.forEach((id, i) => { if (prior[i]) require.cache[id] = prior[i]; else delete require.cache[id]; });
+  }
+}
+function paid(amount, date = '2026-09-30') {
+  return [
+    ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C',
+      category_name: 'Transfer', notes: 'card payment: Travel Visa' }],
+    ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU',
+      category_name: 'Transfer' }],
+  ];
+}
+async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null } = {}) {
+  const expectedStart = day === CLOSE ? BASE : NEXT;
+  const input = world(rows, { asOf: day, minimumDate: '2026-09-25', identity, edit(candidate) {
+    candidate.data.plan.obligations[0].amount = minimum;
+    if (cardBalance !== null) candidate.payload.accounts[3].balance = cardBalance;
+    if (secondMinimum !== null) candidate.data.plan.obligations.push({ ...candidate.data.plan.obligations[0],
+      id: 'invented-next-card-minimum', date: '2026-10-11', amount: secondMinimum });
+    for (const account of candidate.payload.accounts) {
+      const observed = stale && account === candidate.payload.accounts[3] ? '2026-09-16' : day;
+      account.last_fetch = account.plaid_last_successful_update
+        = account.updated_at = account.balance_last_update = observed + 'T17:00:00Z';
+    }
+  } });
+  const { data } = Live.fromObservation(input);
+  assert.equal(data.liveOverlay.applied, true);
+  assert.equal(data.liveOverlay.operatingPlan, 'live');
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  assert.equal(page.selectedKey(), expectedStart);
+  const { recommendation } = page.context();
+  const view = recommendation.payPeriodViews.find(row => row.start === expectedStart);
+  const line = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
+  const row = page.blockHtml('credit').match(/data-stack-sheet="card:travelvisa"[^>]*>([\s\S]*?)<\/button>/)?.[1];
+  assert.equal(view.role, 'active');
+  assert.ok(row, 'the real Credit renderer has the card');
+  if (!stale) {
+    assert.equal(line.balance.asOf, day);
+    assert.equal(line.balance.trust, 'calculated');
+  }
+  return { line, row, view, coverage: recommendation.cardPurchaseCoverage };
+}
+async function proveUnpaidCardPurchaseCarry() {
+  const world = loadWorld(), history = [purchase, ...paid(45)];
+  const before = await read(world, CLOSE, history);
+  assert.deepEqual([before.line.target.amount, before.line.paidBack.amount, before.line.stillToPayBack.amount],
+    [100, 45, 55], 'one posted pair pays the prior target once');
+  assert.match(before.row, / \/ \$100<\/i>/);
+  const minimumOnly = await read(world, NEXT, paid(20));
+  assert.deepEqual([minimumOnly.line.minimum.amount, minimumOnly.line.target.amount, minimumOnly.line.stillToPayBack.amount],
+    [5, 5, 5], 'the existing minimum-only carry remains five');
+  const settled = await read(world, NEXT, [purchase, ...paid(100)]);
+  assert.deepEqual([settled.line.target.amount, settled.line.stillToPayBack.amount], [0, 0]);
+  assert.equal(settled.coverage.earlierPeriods.remaining, 25, 'cash reserve is not card repayment principal');
+
+  const stale = await read(world, NEXT, history, { stale: true });
+  assert.notEqual(stale.line.balance.asOf, NEXT);
+  assert.equal(stale.line.stillToPayBack.amount, null, 'unreadable or stale balance cannot prove a carry');
+  assert.doesNotMatch(stale.row, / \/ \$55<\/i>/);
+
+  const contradictory = await read(world, NEXT, history, { cardBalance: 20 });
+  assert.equal(contradictory.line.balance.amount, 20, 'the accepted card balance is not the carry amount');
+  assert.deepEqual([contradictory.line.target.amount, contradictory.line.stillToPayBack.amount],
+    [null, null], 'an observed balance below the unresolved purchase carry is to confirm, not a cap or false zero');
+
+  const next = await read(world, NEXT, history);
+  assert.equal(next.line.spent.amount, 0);
+  assert.equal(next.line.paidBack.amount, 0);
+  assert.equal(next.coverage.earlierPeriods.remaining, 80);
+  assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount, next.view.plannedPeriodClose],
+    [0, 850, 1225], 'no second cash deduction for a prior purchase');
+  assert.deepEqual([next.line.target.amount, next.line.stillToPayBack.amount, / \/ \$55<\/i>/.test(next.row)],
+    [55, 55, true], 'one prior unpaid purchase remainder reaches Forecast and Stack');
+
+  const latePair = paid(20, NEXT_LATE);
+  const late = await read(world, NEXT_LATE, [...history, ...latePair], { secondMinimum: 30 });
+  assert.deepEqual([late.line.minimum.amount, late.line.target.amount, late.line.paidBack.amount,
+    late.line.stillToPayBack.amount, late.line.deduction.amount],
+    [30, 85, 20, 65, 30], 'the confirmed minimum payment reduces the combined target exactly once');
+
+  const backfill = await read(world, NEXT_LATE, [...history, ...latePair]);
+  assert.deepEqual([backfill.line.target.amount, backfill.line.paidBack.amount,
+    backfill.line.stillToPayBack.amount, backfill.line.deduction.amount],
+    [55, 20, 55, 0], 'a posted pair without a minimum allocation is backfill, not carry settlement');
+
+  const unmarked = latePair.map(row => [...row]);
+  unmarked[0][4] = { ...unmarked[0][4], notes: null };
+  const unmarkedWithMinimum = await read(world, NEXT_LATE, [...history, ...unmarked], { secondMinimum: 30 });
+  assert.equal(unmarkedWithMinimum.line.paidBack.amount, 20, 'the receipt can still support ordinary payment activity');
+  assert.deepEqual([unmarkedWithMinimum.line.target.amount, unmarkedWithMinimum.line.stillToPayBack.amount],
+    [85, 85], 'amount/destination alone cannot turn backfill into a minimum-confirmed carry repayment');
+
+  const partlyPaid = await read(world, NEXT, [purchase, ...paid(20)], { secondMinimum: 30 });
+  assert.deepEqual([partlyPaid.line.minimum.amount, partlyPaid.line.target.amount,
+    partlyPaid.line.stillToPayBack.amount, partlyPaid.line.deduction.amount],
+    [35, 110, 110, 35], '80 carry includes the older five: add this period’s own 30, not the combined 35');
+
+  const [namedButUnpaired] = paid(20, NEXT_LATE);
+  const unpaired = await read(world, NEXT_LATE, [...history, namedButUnpaired]);
+  assert.equal(unpaired.line.paidBack.amount, 20, 'separate paying-side evidence can be shown');
+  assert.equal(unpaired.line.stillToPayBack.amount, null, 'never retire a purchase carry from an unpaired debit');
+  const inFlight = [...namedButUnpaired];
+  inFlight[4] = { ...inFlight[4], is_pending: true, status: 'pending' };
+  const pending = await read(world, NEXT_LATE, [...history, inFlight]);
+  const disappeared = await read(world, NEXT_LATE, history);
+  assert.equal(pending.line.paidBack.amount, 20, 'the incumbent paid display can show a pending debit');
+  assert.deepEqual([pending.line.stillToPayBack.amount, disappeared.line.stillToPayBack.amount],
+    [55, 55], 'an in-flight or disappeared payment cannot settle the carry');
+}
+module.exports = { proveUnpaidCardPurchaseCarry };
+if (require.main === module) {
+  proveUnpaidCardPurchaseCarry().then(() => console.log('PASS unpaid card purchase carry'))
+    .catch(error => { console.error(error); process.exitCode = 1; });
+}

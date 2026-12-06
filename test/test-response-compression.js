@@ -362,9 +362,12 @@ test('server.js mounts compression after the auth gate and before the data and s
   const gate = src.indexOf("return res.redirect('/login');\n});");
   const mount = src.indexOf('app.use(ResponseCompression.compressAllowlisted);');
   const data = src.indexOf("app.get('/data.json'");
-  const statics = src.indexOf('app.use(express.static(');
+  // Two static handlers since #2221 (revalidated assets and everything else): compression must precede both.
+  const staticHandlers = ['const revalidatedStatic = express.static(', 'const privateStatic = express.static(']
+    .map(marker => src.indexOf(marker));
+  assert.ok(staticHandlers.every(index => index > 0), 'both static handlers are found');
   assert.ok(gate > 0 && mount > gate, 'mounted after the gate');
-  assert.ok(mount < data && mount < statics, 'mounted before the data and static routes');
+  assert.ok(mount < data && staticHandlers.every(index => mount < index), 'mounted before the data and static routes');
   assert.equal(src.split('compressAllowlisted').length - 1, 1, 'mounted once');
   assert.ok(!/require\(['"]compression['"]\)/.test(src), 'no blanket compression package');
 });

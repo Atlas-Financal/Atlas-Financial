@@ -66,7 +66,14 @@ const snapshots = {
     // other figure moved. The data publication is unchanged.
     // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
     // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
-    forecast: 'fff79d93e688c91e07fd4c0e4058b62064fbb4329e061d442f56fb9974df052a',
+    // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
+    // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
+    // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
+    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
+    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
+    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
+    // and no amount, total or trust moved.
+    forecast: '9f3ac5c513daa238268d7ff15ce2a70c78af4d6dc66c07ec5cb007fa3382a986',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -102,7 +109,14 @@ const snapshots = {
     // other figure moved. The data publication is unchanged.
     // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
     // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
-    forecast: 'd42a1a158aefbf0fc4a2419a0f31b7a1cafb0cab5f87fea569d8023f41947d2f',
+    // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
+    // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
+    // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
+    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
+    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
+    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
+    // and no amount, total or trust moved.
+    forecast: '278c3544f562a9780c6a397ad2eb57c577f159bf18577c35938354ae82de34c6',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -138,7 +152,14 @@ const snapshots = {
     // other figure moved. The data publication is unchanged.
     // Re-pinned on the #2151 catch-up to main 87d80927 (2026-12-04): stripping the same two fields from the
     // combined output reproduces main's pin for this case exactly, so the combination moves nothing else.
-    forecast: '5487874659c2dc6021a2f7a8e90a3d93a4bdf4aee33efb3bca8df1f1b280cc59',
+    // Re-pinned for #2093 (upcoming annual bills): the recommendation gains one top-level field, upcomingAnnualBills
+    // (status ready, no items in this invented case). Removing exactly that field from the output reproduces the previous
+    // digest byte for byte; the data publication is unchanged and no figure, total or trust moved.
+    // Re-pinned for D10 (#2208): each card's period figures add one `activity` object (its qualified charges and attributed
+    // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
+    // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
+    // and no amount, total or trust moved.
+    forecast: 'fec37f022bdb0bab8a811eb7da845b0976b8434496a0a52005a3f2dc7f6d417e',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');

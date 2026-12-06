@@ -107,7 +107,7 @@
     return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) { return r && r.stackBillPart === 'other'; });
   }
 
-  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar) {
+  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar, marker) {
     var f = figure == null && figureOf == null
       ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '')
       : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
@@ -117,7 +117,7 @@
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
     return '<details class="sc-card sc-' + kind + '" data-stack-card="' + kind + '" style="--sc-k:var(--sc-' + kind + ')">' +
       '<summary aria-expanded="false"><span class="sc-t">' + esc(title) + '</span>' + (sub ? '<span class="sc-s">' + esc(sub) + '</span>' : '') + (srSub ? '<span class="sc-sr">' + esc(srSub) + '</span>' : '') + f +
-      '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + '</summary>' + body + '</details>';
+      '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + (marker || '') + '</summary>' + body + '</details>';
   }
 
   // Tappable by attribute only; the shell's sheet owns what opens. A row without
@@ -178,21 +178,54 @@
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
+  // Upcoming annual bills (#2093; lead ruling B5, display only). The old page printed the Travel Visa annual fee under
+  // Bills when it falls in a LATER period, once, as a plain row; the Stack page lost it with the page. Forecast publishes
+  // them (recommendation.upcomingAnnualBills: the bills marked savingsGoal: false, which are not on the Savings list); the
+  // page prints the published label, date and amount and computes nothing. An unpublished amount is a dash, never $0.
+  //   - a duplicated identity is published unresolved: no occurrence is picked, "Date unavailable";
+  //   - an occurrence inside the selected period already prints once in its native Bills rows, so the entry steps aside;
+  //   - a completed period, or an unavailable publication, prints nothing;
+  //   - the entry carries no period figure: it never enters the card's paid / total.
+  function upcomingAnnualBills(view) {
+    var pub = buildCtx && buildCtx.recommendation && buildCtx.recommendation.upcomingAnnualBills;
+    if (!pub || pub.status !== 'ready' || !Array.isArray(pub.items)) return [];
+    if (view.timelineRole === 'past' || view.capturedClose) return [];
+    var out = [];
+    pub.items.forEach(function (item) {
+      if (!item || item.id == null) return;
+      var label = billName(item.label) || 'Annual bill';
+      var date = !item.duplicate && typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
+      if (date && view.start && view.end && date >= view.start && date <= view.end) return;
+      out.push({ id: String(item.id), label: label, amount: item.duplicate ? null : isNum(item.amount) ? item.amount : null,
+        when: date ? (typeof fmtDateFull === 'function' ? fmtDateFull(date) : date) : 'Date unavailable' });
+    });
+    return out;
+  }
+  function upcomingRows(entries) {
+    if (!entries.length) return '';
+    return '<li class="sc-sub" role="presentation">Upcoming annual bills</li>' + entries.map(function (e) {
+      var amountText = money(e.amount);
+      return '<li class="sc-row sc-annual" data-stack-annual-bill="' + esc(e.id) + '"><span class="sc-n">' + esc(e.label) +
+        '<small class="sc-when">' + esc(e.when) + '</small></span><span class="sc-a">' + (amountText == null ? DASH : esc(amountText)) + '</span></li>';
+    }).join('');
+  }
+
   function billsCard(view) {
     var split = get(view, ['stackSummary', 'bills']) || {};
     var rows = stackBillRows(view);
+    var upcoming = upcomingAnnualBills(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
     var paid = money(split.paid), total = money(split.other);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r));
-    }).join('') + '</ul>';
+    }).join('') + upcomingRows(upcoming) + '</ul>';
     // No greyed bill amounts on the rows (owner decision, Dale, 2026-11-22): an estimated bill amount keeps its published
     // trust and is drawn soft in its tap-in sheet (stack-sheet.js). The head (paid / total) and its bar have no sheet, so
     // they stay soft when estimated: the only place that total's trust can show (lead ruling, ATLAS LEAD 12, on
     // pre-review 7074755817; every figure stays tagged).
-    return strip('bills', 'Bills', '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length ? body : '', ' / ', null,
+    return strip('bills', 'Bills', '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || upcoming.length ? body : '', ' / ', null,
       isEst(split.paidTrust, split.trust), true);
   }
 
@@ -323,7 +356,7 @@
       '<span class="sc-a' + (incoming ? ' sc-in' : '') + '"' + (incoming && a != null ? ' aria-label="Money in ' + esc(a) + '"' : '') + '>' +
       (a == null ? DASH : esc(a)) + '</span></li>';
   }
-  function billsAccountCard(view) {
+  function billsAccountCard(view, marker) {
     var ba = get(view, ['stackSummary', 'billsAccount']);
     if (!ba || typeof ba !== 'object' || !ba.now) return '';
     var now = money(ba.now.amount);
@@ -339,25 +372,34 @@
     // retained view (liveOverlay.retainedRefresh, the same signal that turns the current-period chip from "Now" to
     // "As of", plan.js budgetSurfaceHtml) drops the word, and the bank-reading date beside the figure stands alone (#1712).
     var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']);
-    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true);
+    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true, marker);
   }
 
-  function buildCardsHTML(ctx) {
+  function buildCards(ctx) {
     var view = selectView(ctx);
-    if (!view) return '';
+    if (!view) return { html: '', markerPlaced: false };
     estView = view;
     buildCtx = ctx;
     try {
-      return '<div class="sc-cards">' + billsCard(view) + budgetCard(view) + savingsCard(view) + billsAccountCard(view) + '</div>';
+      // The shell owns the verdict; the card owns only its placement.
+      var marker = view.timelineRole === 'current' ? ctx.paydayMarker : null;
+      var markerHtml = marker ? '<span class="sc-payday-check" role="status" data-shortfall-'
+        + (marker.kind === 'reported' ? 'reported' : 'unavailable') + '>' + esc(marker.text) + '</span>' : '';
+      var billsAccount = billsAccountCard(view, markerHtml);
+      return { html: '<div class="sc-cards">' + billsCard(view) + budgetCard(view) + savingsCard(view) + billsAccount + '</div>',
+        markerPlaced: !!(markerHtml && billsAccount) };
     } finally {
       estView = null;
       buildCtx = null;
     }
   }
 
+  function buildCardsHTML(ctx) { return buildCards(ctx).html; }
+
   function render(container, ctx) {
     if (!container) return;
-    container.innerHTML = buildCardsHTML(ctx);
+    var cards = buildCards(ctx);
+    container.innerHTML = cards.html;
     // Enter or Space on a focused row acts as a click; a card's open state is mirrored onto its head. Listened for on the
     // pile (once), because the shell places each card in its own slot of the pile (reorderable stacks), outside this
     // container; only this block's cards are handled.
@@ -377,6 +419,7 @@
         }
       });
     }
+    return cards.markerPlaced;
   }
 
   if (typeof module !== 'undefined' && module.exports) {
