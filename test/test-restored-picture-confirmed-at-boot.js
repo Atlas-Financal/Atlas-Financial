@@ -129,14 +129,15 @@ const quietLog = console.log;
     // b. a different household
     {
       mock.account(990000); mock.hold('/v2/plaid_accounts');
-      const calls = mock.calls.length;
+      const calls = mock.calls.length, reads = database.reads;
       const restarted = freshController();
       restarted.serve(canonical, env, { preferObservation: true }).catch(() => {});
       await until(() => mock.calls.slice(calls).includes('/v2/me'), "the refresh's /me read ran");
-      await pause(150);
+      ok(database.reads === reads + 1 && database.row !== null, 'control: the saved picture was read from the database for this restart (it was there to be shown)');
+      await pause(300);
       const state = {};
       const served = await page(restarted, state);
-      ok(state.path === 'canonical' && shellOf(served), 'a different household: the cold shell stays, the saved picture is not shown');
+      ok(state.path === 'canonical' && shellOf(served), 'a different household: the cold shell stays, the saved picture is not shown (the same sequence with the right household, case a, serves it)');
       await pause(100);
       const again = await page(restarted, {});
       ok(shellOf(again), 'and it stays dropped on the next request');
@@ -147,8 +148,11 @@ const quietLog = console.log;
     // c. /me fails
     {
       mock.mode('failure');
+      const calls = mock.calls.length, reads = database.reads;
       const restarted = freshController();
       restarted.serve(canonical, env, { preferObservation: true }).catch(() => {});
+      await until(() => mock.calls.slice(calls).includes('/v2/me'), "the refresh's /me read ran and failed");
+      ok(database.reads === reads + 1 && database.row !== null, 'control: the saved picture was read from the database for this restart');
       await pause(300);
       const state = {};
       const served = await page(restarted, state);
