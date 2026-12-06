@@ -21,6 +21,7 @@ const stored = { schema: 'atlas-private-period-history-projection/v1', capturedA
   content: { kind: 'closing', closingState: 'complete-at-capture', asOf: END, period: { start: START, end: END, timezone: 'America/Vancouver' },
     publication: { incomeTotal: 3000, available: 3000, incomeTrust: 'calculated', income: [], otherIncome: { amount: 0 },
       budgetHold: 0, balanceAfterDeductions: 3000 } } };
+const MID = '2030-02-04';   // a day inside the earlier pay period (START to END)
 const base = () => input({ day: NEXT }).data;
 const liveDoc = () => {
   const d = JSON.parse(JSON.stringify(base()));
@@ -43,7 +44,7 @@ const openShell = () => loadStackPage({ data: shellDoc() });
 const picture = () => {
   const d = liveDoc();
   d.liveOverlay.retainedRefresh = { observedAt: START + 'T18:00:00.000Z', asOf: START,
-    attempt: { source: null, qualified: false, checkedAt: null, attemptedAt: NEXT + 'T18:00:00.000Z', reason: 'current-plan-withheld' } };
+    attempt: { source: null, qualified: false, checkedAt: null, attemptedAt: MID + 'T18:00:00.000Z', reason: 'current-plan-withheld' } };
   return d;
 };
 const active = page => page.context().recommendation.payPeriodViews.find(v => v.role === 'active')?.start;
@@ -114,6 +115,38 @@ const active = page => page.context().recommendation.payPeriodViews.find(v => v.
       } });
       ok(during && during.plan === 'unavailable' && !during.retained, label + ': the shell stays', JSON.stringify(during));
       ok(swapped && page.context().data.liveOverlay.operatingPlan === 'live', label + ': the page kept following and the live answer arrived');
+    }
+  }
+  console.log('6. cold shell, then the saved picture of an older period, then live: follow now through both swaps');
+  {
+    // The saved picture is days old: its own "today" is the earlier pay period; the live view's is the next one.
+    const older = () => {
+      const d = JSON.parse(JSON.stringify(input({ day: MID }).data));
+      delete d.plan.opening.incomeReconciliation;
+      d.liveOverlay = { applied: true, effectiveAsOf: MID, operatingPlan: 'live', currentPeriodActuals: { transactionCoverage: 'complete' },
+        retainedRefresh: { observedAt: MID + 'T18:00:00.000Z', asOf: MID,
+          attempt: { source: null, qualified: false, checkedAt: null, attemptedAt: MID + 'T18:00:00.000Z', reason: 'current-plan-withheld' } } };
+      return d;
+    };
+    {
+      const page = await openShell();
+      let during = null;
+      const swapped = await page.refreshInPlace(liveDoc(), { running: older(), inspect: () => {
+        during = { selected: page.selectedKey(), active: active(page), retained: !!page.context().data.liveOverlay.retainedRefresh };
+      } });
+      ok(during && during.retained && during.active === START && during.selected === START,
+        "the saved picture's own current period is selected while it is shown", JSON.stringify(during));
+      ok(swapped && page.context().data.liveOverlay.operatingPlan === 'live', 'the live view then replaced it');
+      ok(active(page) === NEXT && page.selectedKey() === NEXT, "and the page ends on the live view's current period, not the picture's",
+        page.selectedKey() + ' / ' + active(page));
+    }
+    {
+      const page = await openShell();
+      const swapped = await page.refreshInPlace(liveDoc(), { running: older(), inspect: () => {
+        ok(page.selectPeriod(START) === START, 'the household presses the earlier period while the picture is shown');
+      } });
+      ok(swapped && page.context().data.liveOverlay.operatingPlan === 'live' && page.selectedKey() === START,
+        'a period the household pressed is kept when the live view arrives', page.selectedKey());
     }
   }
   console.log('\n' + checks + ' checks passed');
