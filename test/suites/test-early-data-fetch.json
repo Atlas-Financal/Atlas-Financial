@@ -1,0 +1,1 @@
+["the first /data.json request starts from public/early-data.js, once and with every failure falling back; the page wiring and the signed-out gate, headers and policy are unchanged"]

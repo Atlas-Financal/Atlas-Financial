@@ -17,7 +17,7 @@ let checks = 0;
 const ok = (cond, label) => { assert.ok(cond, label); checks++; console.log('  PASS  ' + label); };
 
 const PAGE_SCRIPTS = [
-  'app.js', 'bill-detail.js', 'client-timing.js', 'display-name.js', 'stack-boot.js', 'stack-cards.js', 'stack-credit.js',
+  'app.js', 'bill-detail.js', 'client-timing.js', 'display-name.js', 'early-data.js', 'stack-boot.js', 'stack-cards.js', 'stack-credit.js',
   'stack-sheet.js', 'stack-shell.js', 'stack-waterfall.js',
 ].map(name => 'public/' + name);
 

@@ -40,7 +40,8 @@
   }
 
   root.AtlasClientTiming = {
-    fetchStart() { if (!done && fetchStarted === null) fetchStarted = now(); },
+    // `at` is a performance.now() time from public/early-data.js, when the request began with the page.
+    fetchStart(at) { if (!done && fetchStarted === null) fetchStarted = typeof at === 'number' && at >= 0 && at <= now() ? at : now(); },
     fetchEnd() { if (!done && fetchStarted !== null && fetchMs === null) fetchMs = now() - fetchStarted; },
     // A Forecast compute bracket: a token while the first render is being measured, else null.
     computeStart() {

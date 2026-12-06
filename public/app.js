@@ -278,7 +278,7 @@ const SettlementSave = (() => {
         return null;
       });
     }
-    if (!marker) return ordinary();
+    if (!marker) return ordinary({ early: true });
     if (marker.phase !== 'dispatched') throw new Error('settlement-reconciliation');
     const outcome = await post('outcome', { operationId: marker.operationId,
       ...(marker.generation ? { generation: marker.generation } : {}),
@@ -1022,8 +1022,23 @@ const App = (() => {
       notice.append(buildBootTreatment());
       // Timing only (public/client-timing.js): the first ordinary load's data fetch, then its first render.
       const timing = !forceRefresh && typeof window !== 'undefined' ? window.AtlasClientTiming : null;
-      const wants = [SettlementSave.initialData(() => (timing?.fetchStart(), fetch(forceRefresh ? '/data.json?refresh=force' : '/data.json', { credentials: 'same-origin', signal: controller.signal }))
-        .then(async r => {
+      // The first ordinary load may use the request public/early-data.js started with the page (#2221). Only the ordinary
+      // path with no pending settlement (initialData passes early: true) takes it; every other read, including the one
+      // after a settlement outcome, is a fresh request, and an unused early request is cancelled.
+      const wants = [SettlementSave.initialData(ordinaryRead => {
+        const early = typeof window !== 'undefined' ? window.AtlasEarlyData : null;
+        const usable = !forceRefresh && ordinaryRead?.early === true && early && typeof early.take === 'function';
+        if (!usable) early?.discard?.();
+        const fresh = () => fetch(forceRefresh ? '/data.json?refresh=force' : '/data.json', { credentials: 'same-origin', signal: controller.signal });
+        let response;
+        if (usable) {
+          timing?.fetchStart(early.startedAt);
+          response = early.take(controller.signal).then(r => r || fresh());
+        } else {
+          timing?.fetchStart();
+          response = fresh();
+        }
+        return response.then(async r => {
           if (r.status === 401) { location.href = '/login'; throw new Error('auth'); }
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
@@ -1031,7 +1046,8 @@ const App = (() => {
           const json = await r.json();
           timing?.fetchEnd();
           return json;
-        }), controller.signal, attempt)];
+        });
+      }, controller.signal, attempt)];
       wants.push(opts.periods
         ? fetch('/periods.json', { credentials: 'same-origin', signal: controller.signal })
           .then(async r => {
