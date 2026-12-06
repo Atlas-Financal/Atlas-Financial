@@ -3,7 +3,7 @@
    transfer pairing and current-period classification. Moved from public/forecast.js unchanged; Forecast supplies
    the helpers they use through its registry. */
 (function (root, factory) {
-  factory.publicExports = ['pendingHoldReleases'];
+  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
@@ -1520,8 +1520,48 @@
     return tag ? { ...cls, alsoListedIn: tag === 'dale' ? DALE_GUILT_FREE_ID : AMANDA_GUILT_FREE_ID } : cls;
   }
 
+  // OD-094 item 3 / #2209 (Grok Bot, Plan #6, 2026-12-06): a pending credit INTO a Savings pot is proved only by a posted
+  // Bills-side debit paired on account identity (the bank's own transfer reference and date, one source and one receipt,
+  // equal and opposite amounts, each leg naming the other's account when it names one). Nothing is matched by amount alone.
+  // Returns the Set of pending receipt ids so proved; every other pending row on the pot stays unproved.
+  const provenPendingSavingsMovesCache = new WeakMap();
+  function provenPendingSavingsMoves(transactions) {
+    if (!Array.isArray(transactions)) return new Set();
+    const cached = provenPendingSavingsMovesCache.get(transactions);
+    if (cached) return cached;
+    const idCounts = new Map(), groups = new Map(), proved = new Set();
+    for (const tx of transactions) if (tx && tx.id != null && tx.id !== '') idCounts.set(String(tx.id), (idCounts.get(String(tx.id)) || 0) + 1);
+    for (const tx of transactions) {
+      if (!tx || tx.id == null || tx.id === '') continue;
+      const parsed = parseTdInternalTransferIdentity(tx), date = financialDate(tx.date);
+      if (!parsed || !date) continue;
+      const key = parsed.tfrReference + '@' + date, list = groups.get(key) || [];
+      list.push({ tx, parsed, loc: householdCashLocationId(tx) });
+      groups.set(key, list);
+    }
+    const clean = (leg, id) => idCounts.get(String(leg.tx.id)) === 1 && !leg.tx.coverageCurrencyConflict
+      && !leg.tx.pendingPostedAmbiguous && !leg.tx.pendingPostedDuplicate && !leg.tx.contradictoryEvidence
+      && !leg.tx.isGroup && leg.tx.parentId == null && savingsCents(leg.tx.amount, true) != null
+      && (leg.tx.currency == null || String(leg.tx.currency).toLowerCase() === 'cad')
+      && [leg.tx.atlasAccountId, leg.tx.accountId, leg.tx.account].every(value => !value || value === id);
+    groups.forEach(legs => {
+      if (legs.length !== 2) return;
+      const source = legs.find(leg => leg.parsed.tfrDirection === 'TO'), receipt = legs.find(leg => leg.parsed.tfrDirection === 'FR');
+      if (!source || !receipt || source.loc !== BILLS_ACCOUNT_ID || !['savings', 'savings-dont-touch'].includes(receipt.loc)
+          || !clean(source, source.loc) || !clean(receipt, receipt.loc)) return;
+      const named = leg => leg.tx.tfrCounterpartyAccountId || null;
+      if ((named(source) && named(source) !== receipt.loc) || (named(receipt) && named(receipt) !== source.loc)) return;
+      const posted = source.tx.pending === false && source.tx.savingsPostingEvidence === 'posted';
+      const pending = receipt.tx.pending === true && receipt.tx.savingsPostingEvidence === 'pending';
+      const cents = savingsCents(source.tx.amount, true);
+      if (posted && pending && cents > 0 && cents === -savingsCents(receipt.tx.amount, true)) proved.add(String(receipt.tx.id));
+    });
+    provenPendingSavingsMovesCache.set(transactions, proved);
+    return proved;
+  }
+
   return {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
   };
 });

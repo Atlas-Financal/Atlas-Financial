@@ -26,7 +26,7 @@
   ownerConfirmedCommitmentCost, parseTdInternalTransferIdentity, payPeriodTimelineBound,
   payingSidePayment, pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet,
   periodWaterfallCombinedTrust, postedHouseholdChequingCash, prepareBaselineTrajectoryWalk,
-  provenInternalMovementForTx, realCalendarDate, reconTxFrom, reconcileCardPurchases,
+  provenInternalMovementForTx, provenPendingSavingsMoves, realCalendarDate, reconTxFrom, reconcileCardPurchases,
   householdRowSpent, representedKeySet, reserveFundingState, roundCent, scheduledAmountState, scheduledInputState,
   seaspanPayPeriodsIntersecting, serialFundingAllocations, settlementReliefIndex, settlementRowRelief,
   simulate, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle,
@@ -1048,6 +1048,14 @@
     const member = savingsItemMember(tx, plan, { packet }, true);
     return !!member && member.direction === 'charge';
   }
+  // OD-094 item 3 / #2209: a pending credit into a pool only adds to a balance the posted stock excludes, so it never
+  // overstates that stock. It holds no backing only when a posted Bills-side debit, paired on account identity, proves it
+  // (provenPendingSavingsMoves, the one authority; Grok Bot 2026-12-06). Any other pending row still holds it.
+  function savingsPendingMoveIn(tx, transactions) {
+    return !!tx && tx.pending === true && Number.isFinite(tx.amount) && tx.amount < 0
+      && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null
+      && provenPendingSavingsMoves(transactions).has(String(tx.id));
+  }
   // The Savings-account money a sorted pending item charge has already taken
   // out of the pot but the posted balance does not show yet. The Stack pour
   // subtracts it from the observed balance, so the charge reduces the item's
@@ -1598,6 +1606,8 @@
       // OD-089: a sorted pending item charge is liability evidence (counted once by
       // the item-payment term), not a movement whose posted inclusion must be proven.
       if (accountId && savingsSortedPendingCharge(tx, plan, packet)) continue;
+      // OD-094 / #2209: a plain pending credit into the pot is not in the posted balance, so no cutoff question arises.
+      if (accountId && savingsPendingMoveIn(tx, transactions)) continue;
       if (!accountId) {
         if (tx?.accountRole === 'household-reserve' && aliases.every(id => id == null || id === '')) return unknown;
         continue;
@@ -1789,7 +1799,7 @@
       || actualTransactions != null && (!Array.isArray(actualTransactions)
         || actualTransactions.some(tx => tx?.pending === true && (!savingsDate(tx.date) || tx.date <= day)
           && ['savings', 'savings-dont-touch'].includes(String(tx.atlasAccountId || tx.accountId || tx.account))
-          && !savingsSortedPendingCharge(tx, plan, currentPeriodActualsPacket(opts))));
+          && !savingsSortedPendingCharge(tx, plan, currentPeriodActualsPacket(opts)) && !savingsPendingMoveIn(tx, actualTransactions)));
     const stockCents = safeObservation ? inventory.pools.reduce((sum,p) => sum + savingsCents(p.observedCash,true),0) : null;
     const stockKnown = safeObservation && Number.isSafeInteger(stockCents);
     const stock = { status: stockKnown ? 'ready' : 'unavailable', asOf: day, currency: 'CAD',
