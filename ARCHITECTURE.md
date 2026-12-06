@@ -250,7 +250,7 @@ When a statement file is the source:
 comments and whitespace from `public/*.js` on the throwaway build checkout
 (esbuild, a dev-only exact pin; no renaming, no source maps), then prunes back
 to the runtime dependency set, so the running server never loads esbuild and
-the repository, tests and local runs keep the readable source. A failed minify
+the repository, tests and local runs keep the readable source (the demo, `ATLAS_DEMO=1`, pins the source digests of `public/` and is packaged from source only; Render does not set it). A failed minify
 fails the build and the previous release stays live.
 `test/test-minified-public-equivalence.js` proves the page captures the same
 figures from the source and the minified scripts.

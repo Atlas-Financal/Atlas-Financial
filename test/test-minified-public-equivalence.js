@@ -103,6 +103,7 @@ ok(cli.status === 0, 'the CLI entry point runs', cli.stderr);
 console.log('6. the deploy line and the dependency');
 const render = fs.readFileSync(path.join(repo, 'render.yaml'), 'utf8');
 ok(/buildCommand: npm ci && node scripts\/minify-public\.js && npm prune --omit=dev\n/.test(render), 'render.yaml: full install, minify, then prune to the runtime set');
+ok(!/ATLAS_DEMO/.test(render), 'the Render service is not the demo (the demo server pins the source digests of public/ and refuses minified bytes, by design)');
 const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
 ok(/^\d+\.\d+\.\d+$/.test((pkg.devDependencies || {}).esbuild || ''), 'esbuild is an exactly pinned devDependency', (pkg.devDependencies || {}).esbuild);
 ok(!(pkg.dependencies || {}).esbuild, 'esbuild is not a runtime dependency');
