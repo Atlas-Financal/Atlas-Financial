@@ -1,0 +1,98 @@
+'use strict';
+/* #2242 option B, the already-open page. A Budget page that opened on the cold shell BEFORE the server confirmed the
+ * household keeps polling the refresh; once the server has confirmed the saved last good picture it answers the poll with
+ * that picture and "still running". The page must take it (dated, as the retained display) and keep following, instead of
+ * skipping every "running" answer until the whole refresh ends. Invented data only (the Feb 2030 fixture).
+ *
+ *   1. shell open, poll says running with the confirmed picture: the page shows it, on today, and is still following;
+ *      the live answer then replaces it as today
+ *   2. shell open, poll says running with another cold shell: the page keeps the shell
+ *   3. a page already on live data ignores a running answer's body (nothing changes)
+ *   4. a running answer whose body is not an applied, dated picture is not taken
+ * `node test/test-open-page-takes-confirmed-picture.js`
+ */
+const assert = require('node:assert/strict');
+const { loadStackPage } = require('./lib/budget-page-harness');
+const { input, START, END, NEXT } = require('./fixtures/private-period-history-input');
+
+let checks = 0;
+const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
+const stored = { schema: 'atlas-private-period-history-projection/v1', capturedAt: NEXT + 'T18:00:00Z',
+  content: { kind: 'closing', closingState: 'complete-at-capture', asOf: END, period: { start: START, end: END, timezone: 'America/Vancouver' },
+    publication: { incomeTotal: 3000, available: 3000, incomeTrust: 'calculated', income: [], otherIncome: { amount: 0 },
+      budgetHold: 0, balanceAfterDeductions: 3000 } } };
+const base = () => input({ day: NEXT }).data;
+const liveDoc = () => {
+  const d = JSON.parse(JSON.stringify(base()));
+  delete d.plan.opening.incomeReconciliation;
+  d.liveOverlay = { applied: true, effectiveAsOf: d.meta.asOf, operatingPlan: 'live', currentPeriodActuals: { transactionCoverage: 'complete' } };
+  d.periodHistory = [stored];
+  return d;
+};
+// The cold shell the server serves before any refresh has completed (what the log calls `canonical`): the canonical plan with
+// the overlay not applied and the operating plan unavailable, plus the archive's saved close.
+const shellDoc = () => {
+  const d = JSON.parse(JSON.stringify(base()));
+  d.liveOverlay = { applied: false, operatingPlan: 'unavailable',
+    operatingPlanNote: 'Current refresh is incomplete and no complete refresh is retained. Figures are unavailable.' };
+  d.periodHistory = [stored];
+  return d;
+};
+const openShell = () => loadStackPage({ data: shellDoc() });
+// The confirmed saved picture as the server serves it while the refresh runs: applied, dated, marked as the retained display.
+const picture = () => {
+  const d = liveDoc();
+  d.liveOverlay.retainedRefresh = { observedAt: START + 'T18:00:00.000Z', asOf: START,
+    attempt: { source: null, qualified: false, checkedAt: null, attemptedAt: NEXT + 'T18:00:00.000Z', reason: 'current-plan-withheld' } };
+  return d;
+};
+const active = page => page.context().recommendation.payPeriodViews.find(v => v.role === 'active')?.start;
+
+(async () => {
+  console.log('1. an open shell takes the confirmed picture while the refresh runs');
+  {
+    const page = await openShell();
+    ok(page.context().data.liveOverlay.operatingPlan === 'unavailable', 'the page opened on the cold shell');
+    let during = null;
+    const swapped = await page.refreshInPlace(liveDoc(), { running: picture(), inspect: () => {
+      const data = page.context().data;
+      during = { retained: !!data.liveOverlay.retainedRefresh, plan: data.liveOverlay.operatingPlan, selected: page.selectedKey(), active: active(page) };
+    } });
+    ok(during && during.retained && during.plan !== 'unavailable', 'while the refresh was still running the page showed the saved picture', JSON.stringify(during));
+    ok(during.selected === NEXT && during.selected === during.active, "and it was on today's pay period", JSON.stringify(during));
+    ok(swapped && page.context().data.liveOverlay.operatingPlan === 'live' && !page.context().data.liveOverlay.retainedRefresh,
+      'the page kept following and the live answer then replaced the picture');
+    ok(page.status() === 'rendered', 'the page renders throughout');
+  }
+
+  console.log('2. another cold shell in a running answer is not taken');
+  {
+    const page = await openShell();
+    let during = null;
+    const shell = JSON.parse(JSON.stringify(page.context().data));
+    await page.refreshInPlace(liveDoc(), { running: shell, inspect: () => { during = page.context().data.liveOverlay.operatingPlan; } });
+    ok(during === 'unavailable', 'the page kept the shell');
+  }
+
+  console.log('3. a page already on live data ignores a running answer');
+  {
+    const page = await loadStackPage({ data: liveDoc() });
+    let during = null;
+    await page.refreshInPlace(liveDoc(), { running: picture(), inspect: () => { during = !!page.context().data.liveOverlay.retainedRefresh; } });
+    ok(during === false, 'a live page did not swap to a retained picture on a running answer');
+  }
+
+  console.log('4. a body that is not an applied picture is not taken');
+  {
+    const page = await openShell();
+    let during = null;
+    const bad = picture(); bad.liveOverlay.applied = false;
+    await page.refreshInPlace(liveDoc(), { running: bad, inspect: () => { during = page.context().data.liveOverlay.operatingPlan; } });
+    ok(during === 'unavailable', 'an unapplied body leaves the shell');
+    const page2 = await openShell();
+    const withheld = picture(); withheld.liveOverlay.operatingPlan = 'unavailable';
+    await page2.refreshInPlace(liveDoc(), { running: withheld, inspect: () => { during = page2.context().data.liveOverlay.retainedRefresh ? 'taken' : 'not-taken'; } });
+    ok(during === 'not-taken', 'a body whose plan is itself unavailable is not taken');
+  }
+  console.log('\n' + checks + ' checks passed');
+})().catch(error => { console.error(error); process.exit(1); });

@@ -127,7 +127,9 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
     },
     // The Manual Refresh path as production runs it: the forced request is accepted (202, running), the status poll then
     // returns the qualified live document and app.js publishes it in place. Resolves when the swap has been published.
-    async refreshInPlace(live) {
+    // With `{ running, inspect }` the first status poll answers "still running" and carries `running` as its body (the
+    // server's confirmed saved picture); `inspect()` is called while the refresh is still running, before the live answer.
+    async refreshInPlace(live, { running = null, inspect = null } = {}) {
       const btn = document.created.find(e => e.attributes && 'data-manual-refresh' in e.attributes);
       if (!btn) throw new Error('the page has no Manual Refresh button');
       const headers = map => ({ get: key => map[key] ?? null });
@@ -136,11 +138,23 @@ async function loadStackPage({ data, periods = null, history = null, globals = {
         url = String(url);
         if (url.includes('periods') || url.includes('balance-history')) return reply(200, {}, null);
         if (url.includes('refresh=force')) return reply(202, { 'X-Atlas-Refresh-State': 'running' }, data);
-        if (url.includes('refresh=status')) return reply(200, { 'X-Atlas-Observation-Qualified': 'true' }, live);
+        if (url.includes('refresh=status')) {
+          polls += 1;
+          if (running && polls === 1) return reply(200, { 'X-Atlas-Refresh-State': 'running', 'X-Atlas-Observation-Qualified': 'false' }, running);
+          return reply(200, { 'X-Atlas-Observation-Qualified': 'true' }, live);
+        }
         return reply(200, {}, live);
       };
+      let polls = 0;
       const before = vm.runInContext('App.data', sandbox);
       for (const fn of (btn.listeners.click || [])) await fn({ preventDefault() {} });
+      if (running) {
+        for (let i = 0; i < 100 && polls < 1; i++) await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise(resolve => setTimeout(resolve, 150));
+        if (inspect) await inspect();
+        for (let i = 0; i < 200 && polls < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
       for (let i = 0; i < 100 && vm.runInContext('App.data', sandbox) === before; i++) await new Promise(resolve => setTimeout(resolve, 50));
       await new Promise(resolve => setTimeout(resolve, 50));
       return vm.runInContext('App.data', sandbox) !== before;

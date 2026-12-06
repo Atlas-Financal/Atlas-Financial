@@ -958,7 +958,25 @@ const App = (() => {
           });
           if (!current()) return;
           const refreshState = response.headers?.get('X-Atlas-Refresh-State');
-          if (refreshState === 'running') { later(); return; }
+          if (refreshState === 'running') {
+            // #2242 option B: a page still showing the cold shell (no live data yet) takes the dated saved picture the server
+            // has confirmed for this household while the refresh keeps running. Nothing else in a running answer is read.
+            const showing = DATA?.liveOverlay;
+            if (response.ok && showing?.applied === false && showing.operatingPlan === 'unavailable') {
+              const data = await response.json();
+              if (current() && data?.liveOverlay?.applied === true && data.liveOverlay.retainedRefresh
+                && data.liveOverlay.operatingPlan !== 'unavailable') {
+                await SettlementSave.publishBackground(() => {
+                  if (!current()) return;
+                  DATA = previous = data;
+                  const asof = $('asof');
+                  if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
+                  rerender();
+                });
+              }
+            }
+            later(); return;
+          }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
           // Only the authenticated status route can deliver its existing
           // display-only result. It did not become a qualified refresh.
