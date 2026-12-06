@@ -1386,6 +1386,14 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
   if (!advice) return unavailable('forecast-unavailable');
   if (operatingPlanUnavailable(data, advice)) {
     const reason = operatingPlanNote(data, advice);
+    const overlay = data.liveOverlay;
+    // The card-only gate withholds actionable cash advice, not the Bills card
+    // that Stack still renders. Keep its existing projection, not the wider
+    // obligations list. Never substitute a live row for a retained picture.
+    const stackBills = advice.cardCoverageUnavailable === true
+      && overlay?.applied === true && overlay.operatingPlan === 'live' && !overlay.retainedRefresh
+      && !Forecast.liveOperatingPlanUnavailable(advice, overlay)
+      ? projectStackBills(advice) : null;
     return {
       status: 'unavailable',
       reason,
@@ -1396,7 +1404,10 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       upcomingModeledCommitments: unavailable(reason),
       facilityCrossings: unavailable(reason),
       majorPlanFunding: unavailable(reason),
-      currentPeriodAction: unavailable(reason),
+      currentPeriodAction: {
+        ...unavailable(reason),
+        ...(stackBills?.length ? { stackBills } : {}),
+      },
       budgetCap: unavailable(reason),
       paydayAllocation: unavailable(reason),
       predictedEndingBalance: unavailable(reason),
