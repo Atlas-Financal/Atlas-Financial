@@ -56,7 +56,7 @@ async function observe(rows, billsBalance, lateCost = false) {
   assert.deepEqual(stack.errors, [], 'no page boot errors');
   const packet = Assistant.buildPacket({ data, periods, questionsMarkdown: '', env: {}, now: input.payload.fetchedAt });
   const shown = stripMarkup(['waterfall', 'cards', 'credit'].map(name => stack.blockHtml(name)).join(' '));
-  return { advice, shown, packet: packet.forecast.recommendation };
+  return { advice, shown, cards: stack.blockHtml('cards'), packet: packet.forecast.recommendation };
 }
 
 async function provePendingTwinVerdict() {
@@ -69,8 +69,12 @@ async function provePendingTwinVerdict() {
     [null, null, null, null], 'an unevaluated twin cannot publish a negative plan verdict');
   assert.deepEqual([twin.packet.mode, twin.packet.holds, twin.packet.infeasible, twin.packet.weekly],
     [null, null, null, null], 'the packet carries the same unknown verdict');
-  // The Stack page has no verdict panel: it never prints a negative plan verdict for an unevaluated twin.
-  assert.doesNotMatch(twin.shown, /INFEASIBLE|Stay under this|Payday check/);
+  // The approved #2095 neutral marker is not a verdict or spending permission. It has no figure and may
+  // be printed once; every other payday claim and both previous negative-plan/permission phrases stay barred.
+  const neutralMarkers = [...twin.cards.matchAll(/<span[^>]+data-shortfall-unavailable[^>]*>([^<]*)<\/span>/g)];
+  assert.deepEqual(neutralMarkers.map(marker => marker[1]), ['Payday check unavailable']);
+  assert.doesNotMatch(twin.shown.replace('Payday check unavailable', ''),
+    /INFEASIBLE|Stay under this|Payday check|Payday shortfall reported/);
 
   for (const rows of [
     [purchase()],

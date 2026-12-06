@@ -241,8 +241,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       'a future period is headed by its range alone: no "Projected" chip (owner)', JSON.stringify(later));
     ok(after.pressed.join() === target && last.key === target && after.block === 'test block ' + target,
       'tapping a chip selects it and the block renders for that period', JSON.stringify(after.pressed));
-    ok(last.keys === 'Forecast,data,plan,recommendation,selectedPeriodKey' && last.sameRec && last.plan && last.forecast,
-      'the block receives ctx = { data, plan, recommendation, selectedPeriodKey, Forecast }', last.keys);
+    ok(last.keys === 'Forecast,data,paydayMarker,plan,recommendation,selectedPeriodKey' && last.sameRec && last.plan && last.forecast,
+      'the block receives ctx = { data, paydayMarker, plan, recommendation, selectedPeriodKey, Forecast }', last.keys);
     await page.click('[data-stack-now]');
     const back = await page.evaluate(() => window.__stackCalls[window.__stackCalls.length - 1].key);
     ok(back === active.start, '"Now" returns to the current period');
