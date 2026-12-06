@@ -182,7 +182,7 @@ console.log('\n=== 2. ATM DEP never makes a categorised credit Other income ==='
 
 function withMortgage(plan) {
   plan.obligations = [{ id: 'mortgage', debtId: 'mortgage', effect: 'payment', label: 'Mortgage',
-    frequency: 'monthly', anchor: '2026-08-15', amount: 1600, confidence: 'confirmed', payingAccount: 'chequing-a' }];
+    frequency: 'monthly', day: 31, amount: 1600, confidence: 'confirmed', payingAccount: 'chequing-a' }];
   return plan;
 }
 const mortgageDebt = { id: 'mortgage', label: 'Mortgage', secured: true, structure: 'Amortising',

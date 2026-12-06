@@ -1391,6 +1391,8 @@
       // renderer change is required (or claimed) for it.
       const incomeUnavailableReason = invalidIncomeReasons.includes('income-anchor-invalid')
         ? 'A biweekly income has no valid anchor date (income-unavailable), so period income is not published.'
+        : invalidIncomeReasons.includes('income-monthly-day-invalid')
+        ? 'Monthly income: this month, date to confirm (income-unavailable), so period income is not published.'
         : incomeLoadUnknown
         ? 'A scheduled receipt in this period has an unknown amount (income-unavailable), so period income is not published.'
         : null;
