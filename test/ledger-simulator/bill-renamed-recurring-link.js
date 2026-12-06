@@ -69,13 +69,22 @@ async function proveBillRenamedRecurringLink() {
   assert.equal(linked.surplus, baseline.surplus,
     'the journal debit at plan replaces the deduction already reserved for the bill');
 
-  for (const mode of ['unlinked', 'wrong-item', 'pending']) {
+  // OD-089 (#2207): a sorted pending payment (here sorted by the recurring link) is the payment. It counts once, with
+  // no pending mark, and the debit is not also spent in Other. Unlinked and wrong-item rows still settle nothing.
+  const pending = await read('pending');
+  assert.equal(pending.bill.stackBillPaid, true, 'pending: the sorted pending payment counts as paid');
+  assert.equal(cents(pending.bill.remaining), 0);
+  assert.match(pending.row, /aria-label="Paid"/);
+  assert.doesNotMatch(pending.row, /ending/, 'pending: no pending mark');
+  assert.deepEqual(pending.owners, [], 'pending: the debit is not also spent in Other');
+  assert.equal(pending.surplus, baseline.surplus, 'pending: the payment replaces the deduction already reserved for the bill');
+  for (const mode of ['unlinked', 'wrong-item']) {
     const refused = await read(mode);
     assert.deepEqual(refused.links, [], mode + ': no posted link to this occurrence');
     assert.equal(refused.bill.stackBillPaid, false);
     assert.equal(cents(refused.bill.remaining), PLANNED);
     assert.doesNotMatch(refused.row, /aria-label="Paid"/);
-    if (mode !== 'pending') {
+    {
       assert.deepEqual(refused.owners, [['other-spending', PLANNED]], mode + ': posted debit keeps its separate allocation');
       assert.equal(refused.surplus, baseline.surplus - PLANNED);
     }

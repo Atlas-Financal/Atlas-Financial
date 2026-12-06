@@ -25,6 +25,7 @@ module.exports = function bindProviderObserveBills({
   normalizeLunchMoneyPayload,
   noteItemNames,
   occurrenceBillPaidTie,
+  transactionIdentityEvidence,
   parseIsoDate,
   postingDateRelation,
   ruleCategoryClaims,
@@ -897,6 +898,7 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
   if (!rules.length) return [];
   const plan = (opts && (opts.planForIdentity || opts.plan)) || null;
   const mapDoc = opts && opts.accountMap;
+  const absent = opts && opts.absentPendingIds;
   const taken = new Set((representedActuals || [])
     .filter(row => row && row.id && row.date)
     .map(row => row.id + '@' + row.date));
@@ -906,6 +908,21 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
     if (tx.pendingPostedDuplicate === true || tx.pendingPostedAmbiguous === true) continue;
     const mapping = mapDoc ? mappingFor(mapDoc, tx.providerAccountId) : null;
     if (atlasAccountRole(mapping) !== 'household-cash') continue;
+    // A note that names more than one item assigns the row to more than one bill. It clears none.
+    // When those names are two bill occurrences, the debit stays a bill payment and is not spent beside them.
+    const namedItems = noteItemNames(tx.notes || tx.note);
+    if (namedItems.length > 1) {
+      if (lunchMoneyDebitAmount(tx.amount) > 0 && opts && opts.ambiguousPendingBillIds) {
+        const owners = new Set();
+        for (const rule of rules) {
+          if (!rule || !isBillOrObligationEvent(plan, rule.eventId)) continue;
+          if (namedItems.some(name => ruleLunchMoneyItemNames(rule).includes(name))) owners.add(rule.eventId);
+        }
+        const localId = existingLocalId(tx.providerTransactionId);
+        if (owners.size >= 2 && localId) opts.ambiguousPendingBillIds.add(localId);
+      }
+      continue;
+    }
     const hits = collectIdentityHits(tx, {
       accountMap: mapDoc,
       plan,
@@ -923,8 +940,25 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
     if (taken.has(key)) continue;
     const localId = existingLocalId(hits[0].providerTransactionId);
     if (!localId) continue;
+    const rule = rules.find(item => item && item.eventId === hits[0].id);
+    const evidence = transactionIdentityEvidence(tx, rule);
+    // The ledger sort already on the row (transactionIdentityEvidence): a recurring link, or an item or
+    // "bill paid:" note. A payee match alone is not that sort, and neither is a category alone (pending-twin-counts-once case 1).
+    // Only the debit's own account shows who paid (#1916): a pending debit from another account never settles a bill
+    // the Bills account pays.
+    const fromBills = !!(mapping && mapping.canonical && mapping.canonical.id === 'chequing-a');
+    const sorted = fromBills && (evidence === 'recurring' || evidence === 'item-note');
+    const householdBill = ((plan && plan.bills) || []).some(bill => bill && bill.id === hits[0].id)
+      && !isCardPaidPlanBill(plan, hits[0].id);
+    const fellOff = !!(absent && tx.providerTransactionId != null && absent.has(String(tx.providerTransactionId)));
+    // A fell-off pre-authorisation is not a payment. Keep the link so the debit is not spent beside the bill.
+    let disposition = null;
+    if (householdBill && fellOff) disposition = 'mismatch';
+    else if (householdBill && !sorted) disposition = 'unsorted';
+    else if (householdBill) disposition = 'sorted';
+    else if (fellOff) continue;
     const list = groups.get(key) || [];
-    list.push({ hit: hits[0], localId });
+    list.push({ hit: hits[0], localId, disposition });
     groups.set(key, list);
   }
   const rows = [];
@@ -933,16 +967,21 @@ function pendingOnlyBillActuals(collapsed, opts, representedActuals, existingLoc
     const hit = list[0].hit;
     const amt = Number(hit.observedAmount);
     if (!isFinite(amt)) continue;
+    const disposition = list[0].disposition;
+    const tie = disposition === 'mismatch' || disposition === 'unsorted' ? false
+      : occurrenceBillPaidTie(hit.id, [hit.providerTransactionId], collapsed, opts && opts.identityRules);
     rows.push({
       id: hit.id,
       date: hit.date,
       actual: Math.round(amt * 100) / 100,
       postedOn: hit.postingDate || hit.date,
       transactionId: list[0].localId,
-      // A pending debit is linked evidence, never a payment: Forecast reads this mark and shows 'Payment pending', never Paid.
       pending: true,
-      // The bill-paid tie on the pending row itself (Dale: a pending payment carrying the tie counts, marked pending).
-      ...(occurrenceBillPaidTie(hit.id, [hit.providerTransactionId], collapsed, opts && opts.identityRules) ? { paidTie: true } : {}),
+      // Sorted: Forecast counts this pending payment once. Unsorted and mismatch rows stay linked and unpaid.
+      ...(disposition === 'sorted' ? { sortedPending: true } : {}),
+      ...(disposition === 'unsorted' ? { unsortedPending: true } : {}),
+      ...(disposition === 'mismatch' ? { pendingMismatch: true } : {}),
+      ...(tie ? { paidTie: true } : {}),
     });
   }
   return rows;

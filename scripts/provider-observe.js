@@ -6451,6 +6451,7 @@ const {
   normalizeLunchMoneyPayload,
   noteItemNames,
   occurrenceBillPaidTie,
+  transactionIdentityEvidence,
   parseIsoDate,
   postingDateRelation,
   ruleCategoryClaims,
@@ -7762,16 +7763,21 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
     representedActuals.push(row);
   }
+  const ambiguousPendingBillIds = new Set();
   for (const row of pendingOnlyBillActuals(collapsed, {
     transactionWindow: window,
     identityRules: opts.identityRules,
     planForIdentity: opts.planForIdentity,
     plan: opts.plan,
     accountMap: mapDoc,
+    absentPendingIds: opts.absentPendingIds,
+    ambiguousPendingBillIds,
   }, representedActuals, existingLocalId)) {
     representedActuals.push(row);
     if (row.transactionId) linkedLocalIds.add(row.transactionId);
   }
+  // Named at two bill occurrences: represented so it is not spent, and linked to neither occurrence.
+  for (const localId of ambiguousPendingBillIds) linkedLocalIds.add(localId);
   const pendingCardPaid = pendingCardPaidBillLocalIds(collapsed, {
     transactionWindow: window,
     identityRules: opts.identityRules,
