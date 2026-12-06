@@ -96,7 +96,7 @@ transaction, again inside every hold-set computation.
 
 ## 3. Budget page load
 
-Files the page loads (`index.html`, plus `nav-glass.css` through `@import`,
+Files the page loads (`index.html`,
 the second font through `fonts.css`, the manifest and the touch icon; the manifest icons are fetched only on install and are not counted). Sizes in
 bytes:
 
@@ -132,7 +132,7 @@ bytes:
 
 | Group | Files | Status |
 |---|---|---|
-| Loaded by the Budget page | the 32 `index.html` references, `nav-glass.css` (`@import` in household-view.css), `fonts/GeistMono.woff2` (fonts.css), `icon-192.png`, `icon-512.png`, `icon.svg` (manifest), `periods.json` (fetched by app.js) | used by the page |
+| Loaded by the Budget page | the 32 `index.html` references, `fonts/GeistMono.woff2` (fonts.css), `icon-192.png`, `icon-512.png`, `icon.svg` (manifest), `periods.json` (fetched by app.js) | used by the page |
 | Licence | `fonts/Geist-LICENSE.txt` | kept: the font licence requires it |
 | Switched-off pages | bills, credit, modellers, plan-spend, planning, subscriptions (`.html` + `.js`) | being deleted in #1155; not touched |
 | Used only by tests or proofs | none | — |
