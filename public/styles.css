@@ -38,7 +38,7 @@
   --road-pressure:var(--serious);
   --card-coverage-bg:#f3e8ff; --card-coverage-accent:#6b21a8;
 }
-@media (prefers-color-scheme: dark){
+@media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
     color-scheme: dark;
     --surface-1:#1b1b1a; --plane:#0e0e0d;
@@ -116,7 +116,7 @@ button, input, select { font-family:inherit; }
   background:var(--plane);
   border-bottom:1px solid var(--border);
 }
-@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))){
+@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
   .site-head {
     background:color-mix(in srgb, var(--plane) 82%, transparent);
     backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
@@ -168,13 +168,13 @@ button, input, select { font-family:inherit; }
    home indicator. The header stops being sticky so a long Budget page
    is not read through a letterbox. Diagnostic pages keep the shared
    text sitenav — they are not a six-column dock. */
-@media (max-width:640px){
+@media (max-width:640px) {
   .observation-controls { grid-column:1 / -1; flex-basis:100%; justify-content:flex-start; margin:6px 0; }
   body:has(.sitenav-household) {
     padding-bottom:calc(var(--nav-dock-height) + var(--nav-dock-lift) + 18px + env(safe-area-inset-bottom, 0px));
   }
   body:has(.sitenav-household) .site-head { position:static; border-bottom:0; background:var(--plane); }
-  @supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))){
+  @supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
     body:has(.sitenav-household) .site-head { background:var(--plane); backdrop-filter:none; -webkit-backdrop-filter:none; }}
   .site-head-inner { padding:12px 16px 0; }
   .site-head-row { gap:8px; }
@@ -195,7 +195,7 @@ button, input, select { font-family:inherit; }
     border-radius:24px;
     box-shadow:var(--shadow-1), 0 12px 32px color-mix(in srgb, var(--text-primary) 12%, transparent);
   }
-  @supports ((backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px))){
+  @supports ((backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px))) {
     .sitenav-household {
       background:color-mix(in srgb, var(--surface-1) 88%, transparent);
       backdrop-filter:blur(16px) saturate(1.2);
@@ -238,7 +238,7 @@ button, input, select { font-family:inherit; }
   .subnav a[aria-current] { border-color:var(--s1); color:var(--s1); }
   section[id] { scroll-margin-top:12px; }}
 
-@media (max-width:640px) and (prefers-reduced-motion: reduce){
+@media (max-width:640px) and (prefers-reduced-motion: reduce) {
   .sitenav-household a { transition:none; }
   .sitenav-household a:active { transform:none; }}
 
@@ -293,7 +293,7 @@ h3 { font-size:1rem; margin:28px 0 6px; letter-spacing:-0.01em; }
 .commit.sched { padding-top:16px; }
 .sched-row { display:grid; grid-template-columns:88px minmax(60px,1fr) 62px; align-items:center;
              column-gap:12px; row-gap:2px; padding:5px 0; font-size:.85rem; }
-@media (max-width:520px){
+@media (max-width:520px) {
   .sched-row { grid-template-columns:80px 1fr 58px; }}
 
 .commit.total { border-bottom:none; border-top:1px solid var(--axis); padding-bottom:2px; }
@@ -316,7 +316,7 @@ tr.soon td:first-child { font-weight:600; }
    sideways scroll. app.js labels each cell with its column heading and marks
    the table `stackable`; here every row becomes a short block — identity
    first, then each labelled value on its own line, numbers kept right. */
-@media (max-width:640px){
+@media (max-width:640px) {
   .scroll table.stackable, .scroll table.stackable tbody, .scroll table.stackable tr,
   .scroll table.stackable td { display:block; width:100%; }
   .scroll table.stackable thead { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
@@ -398,7 +398,7 @@ svg { display:block; width:100%; height:auto; overflow:visible; }
 .boot-mark-a { fill:#0c9a6a; }
 .boot-mark-b { fill:#5650e0; }
 .boot-mark-c { fill:#d23f8a; }
-@media (prefers-color-scheme: dark){
+@media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .boot-mark-bg { fill:#f4f5f7; }}
 :root[data-theme="dark"] .boot-mark-bg { fill:#f4f5f7; }
 .boot-wordmark { font-size:1.05rem; font-weight:700; letter-spacing:.42em;
@@ -427,10 +427,10 @@ svg { display:block; width:100%; height:auto; overflow:visible; }
   48%, 100% { transform:translate(0, 0); }
 }
 [data-boot-notice].crit, [data-boot-notice].crit * { animation:none; }
-@media (prefers-reduced-motion: reduce){
+@media (prefers-reduced-motion: reduce) {
   .boot-static .boot-blocks-mark rect:not(.boot-mark-bg),
   [data-boot-notice].is-loading .boot-blocks-mark rect:not(.boot-mark-bg) { animation:none; transform:none; }}
-@media (max-width:480px){
+@media (max-width:480px) {
   .boot-static, [data-boot-notice] { padding:20px 16px; }
   .boot-static-mark, .boot-treatment-mark { width:76px; height:76px; }}
 /* The campfire scene (owner, Dale, 2026-11-20: "Make this video the
@@ -471,16 +471,16 @@ svg { display:block; width:100%; height:auto; overflow:visible; }
 [data-boot-notice].is-loading > button:focus-visible { opacity:1; pointer-events:auto; }
 /* A wide screen shows the whole portrait scene, full height and centred,
    on the night colour, instead of cropping it to a band. */
-@media (min-aspect-ratio: 3/4){
+@media (min-aspect-ratio: 3/4) {
   .boot-static, [data-boot-notice] { background-size:auto 100%, auto; }
   [data-boot-notice].crit { background-size:auto, auto 100%, auto; }}
-@media (prefers-reduced-motion: reduce){
+@media (prefers-reduced-motion: reduce) {
   .boot-static, [data-boot-notice] { background-image:url('/boot-campfire.jpg'); }
   [data-boot-notice].crit { background-image:linear-gradient(180deg, rgba(6,8,18,.72), rgba(6,8,18,.55)), url('/boot-campfire.jpg'); }}
 
 /* ---------------------------------------------------------------- modeller */
 .model { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
-@media (max-width:760px){ .model { grid-template-columns:1fr; }}
+@media (max-width:760px) { .model { grid-template-columns:1fr; }}
 .control { margin-bottom:18px; }
 .control label { display:flex; justify-content:space-between; align-items:baseline;
                  font-size:.84rem; color:var(--text-secondary); margin-bottom:8px; gap:12px; }
@@ -517,7 +517,7 @@ footer a { color:var(--text-secondary); }
 footer strong { color:var(--text-secondary); font-weight:600; }
 
 /* ---------------------------------------------------------------- plan page */
-@media (min-width:641px){
+@media (min-width:641px) {
   .subnav { margin-top:0; }
   .subnav a { font-size:.8rem; min-height:36px; padding:4px 10px 6px; }}
 
@@ -572,7 +572,7 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 .budget-step-value { font-size:1.16rem; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:right; }
 .budget-step-value .est { display:block; font-size:.7rem; color:inherit; font-weight:500; }
 .budget-step-value[data-sign="negative"] { text-decoration:underline; text-underline-offset:4px; }
-@media (max-width:640px){
+@media (max-width:640px) {
   .budget-step-value { font-size:1rem; }}
 
 /* Running-balance thread: every "balance after…" step is a tinted band with
@@ -833,10 +833,10 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 .household-budget-tx-total span:last-child {
   text-align:right; font-variant-numeric:tabular-nums;
 }
-.other-income-tx-pending{
+.other-income-tx-pending {
   margin-left:.35em; color:var(--text-secondary); font-size:.78rem; font-weight:500;
 }
-@media (min-width:640px){
+@media (min-width:640px) {
   .household-budget-list { grid-template-columns:repeat(2,minmax(0,1fr)); }}
 .payday-budget-digest {
   padding:22px 24px; border-bottom:1px solid var(--grid);
@@ -849,14 +849,14 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 }
 .future-gravity-row.at-risk { border-left:3px solid var(--serious); }
 .future-gravity-row.funding-gap { border-left:3px solid var(--critical); }
-.future-gravity-row > p{
+.future-gravity-row > p {
   margin:8px 0 0; color:var(--text-secondary); font-size:.72rem; line-height:1.35;
 }
 .operating-limit { margin:7px 0 0; color:var(--text-secondary); font-size:.88rem; }
 .operating-limit.warn { color:var(--critical); }
 #payday-answer[hidden],
 #road-ahead[hidden] { display:none !important; }
-@media (max-width:700px){
+@media (max-width:700px) {
   /* One full-width column on a phone. Rows keep the amount on the right;
      labels wrap; nothing is clipped and nothing scrolls sideways. */
   .operating-answer { grid-column:auto; min-width:0; }
@@ -892,14 +892,14 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 .payday-status.warn { color:var(--critical); }
 .payday-done td { color:var(--text-secondary); }
 .payday-action-empty { margin:8px 0 0; font-size:1.05rem; }
-@media (max-width:640px){
+@media (max-width:640px) {
   .payday-card { padding:18px 16px; }
   .payday-hero { font-size:2rem; }
   .payday-hero-unit { font-size:1rem; }
   .payday-sheet td { font-size:1.05rem; padding:16px 0; }}
 
 .hero-tiles { grid-template-columns:repeat(3,1fr); }
-@media (max-width:640px){ .hero-tiles { grid-template-columns:1fr 1fr; }
+@media (max-width:640px) { .hero-tiles { grid-template-columns:1fr 1fr; }
   .hero-tiles .tile:first-child { grid-column:1 / -1; }}
 
 .ledger { font-size:.9rem; }
@@ -922,7 +922,7 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 
 .wk-cards { display:none; }
 
-@media (max-width:760px){
+@media (max-width:760px) {
   .wk-cards { display:block; }}
 
 /* the 90-day calendar */
@@ -962,7 +962,7 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 .cat-bar > span { display:block; height:100%; background:var(--s1); border-radius:4px; }
 .cat-amt { text-align:right; font-weight:650; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .cat-hist { color:var(--muted); font-size:.75rem; text-align:right; white-space:nowrap; }
-@media (max-width:560px){
+@media (max-width:560px) {
   .cat-row { grid-template-columns:1fr 90px; }
   .cat-bar { display:none; }
   .cat-hist { grid-column:1 / -1; text-align:left; }}
@@ -975,7 +975,7 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 
 /* records */
 
-@media (max-width:640px){
+@media (max-width:640px) {
   /* One tile per row on a phone: the notes under each figure are sentences,
      and two 170px columns turn them into ribbons. */
   .tiles { grid-template-columns:minmax(0,1fr); gap:10px; }
@@ -988,7 +988,7 @@ footer strong { color:var(--text-secondary); font-weight:600; }
   .kicker { margin-top:40px; }
   footer { margin-top:40px; }}
 
-@media (prefers-reduced-motion: reduce){
+@media (prefers-reduced-motion: reduce) {
   html { scroll-behavior:auto; }
   .tip { transition:none; }}
 
@@ -1033,7 +1033,7 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 
 /* Phones. The decision layer has to survive a 360px screen without any
    sideways scrolling — a plan you have to pan around is not a plan. */
-@media (max-width: 560px){
+@media (max-width: 560px) {
   .mission { font-size: 1rem; }}
 
 /* The scoreboard is four checkpoints wide. On a phone that means sideways
@@ -1049,12 +1049,12 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 /* Shared chrome for Credit, Bills, and Subscriptions. Credit remains the
    visual reference: one card, heading + confidence, a prominent amount,
    then labelled facts. These selectors only place Forecast output. */
-.credit-account{
+.credit-account {
   position:relative; overflow:hidden; min-width:0;
   background:var(--surface-1); border:1px solid var(--border); border-radius:var(--radius-lg);
   padding:16px 18px 15px; box-shadow:var(--shadow-1);
 }
-.credit-account::before{ content:""; position:absolute; top:0; left:0; right:0; height:3px; background:var(--axis); }
+.credit-account::before { content:""; position:absolute; top:0; left:0; right:0; height:3px; background:var(--axis); }
 .credit-pending { margin-top:2px; font-size:.82rem; color:var(--serious); font-variant-numeric:tabular-nums; }
 /* Forecast page cards stay the roomy planning-row. Plan Spend uses the
    tighter plan-spend-card so a phone can see more commitments at once. */
@@ -1114,14 +1114,14 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 }
 
 /* ------------------------------------------------ phone-first overrides */
-@media (max-width:640px){
+@media (max-width:640px) {
   #planning > .kicker,
   #planning > h1,
-  #planning > .sub{
+  #planning > .sub {
     display: none;
   }
   body:has(#planning) .site-head-row .brand,
-  body:has(#planning) .site-head-row .chip{
+  body:has(#planning) .site-head-row .chip {
     display: none;
   }
   body:has(#planning) .site-head-row {
