@@ -94,6 +94,58 @@ check('a drop in an earlier period leaves this period precise; that period stays
   assert.ok(!priorGroceries || priorGroceries.spent == null, 'the period holding the drop is not precise');
 });
 
+// #2213: a posted row in another currency is a dropped row too. Invented inputs: a 40.00 Groceries debit in
+// USD beside the control rows (Groceries 40.00 and Eating out 25.50 of a 100.00 budget). Hand expectation: only
+// Groceries is withheld (Unknown), Eating out stays 25.50 spent and 74.50 left, and every total that sums Groceries
+// is Unknown, exactly as for the unreadable amount above.
+console.log('\n=== #2213. a posted row in another currency withholds its own category only ===');
+const FOREIGN = { date: '2026-10-11', amount: 40, category: 'Groceries', payee: 'Invented grocer B',
+  originalName: 'INVENTED GROCER B 4521', raw: { currency: 'usd' } };
+const foreign = run([FOREIGN]);
+check('foreign currency: the stamp reads incomplete and names only the dropped category, with its own reason', () => {
+  assert.equal(foreign.packet.transactionCoverage, 'incomplete', 'never "complete" with a foreign-currency row');
+  assert.equal(foreign.packet.coverageExceptCategories, true);
+  assert.deepEqual(foreign.packet.droppedCategoryRows, [{ date: '2026-10-11', categoryId: 'groceries', reason: 'currency-unconfirmed' }]);
+  assert.deepEqual(foreign.packet.transactionCoverageCauses, ['category-row-dropped']);
+});
+check('foreign currency: privacy, the dropped-row record carries only category, date and reason', () => {
+  for (const row of foreign.packet.droppedCategoryRows) assert.deepEqual(Object.keys(row).sort(), ['categoryId', 'date', 'reason']);
+  const blob = JSON.stringify(foreign.packet.droppedCategoryRows);
+  for (const leak of ['Invented grocer B', 'INVENTED GROCER B', '4521', 'usd', 'USD', 'payee', 'merchant'])
+    assert.ok(!blob.includes(leak), 'no ' + leak);
+});
+check('foreign currency: Groceries is Unknown; Eating out (25.50 of 100) stays precise', () => {
+  const g = foreign.row('groceries'), e = foreign.row('restaurants');
+  assert.equal(g.spent, null); assert.equal(g.remaining, null); assert.equal(g.overspend, null);
+  assert.equal(g.withheldReason, 'dropped-row');
+  assert.equal(e.spent, 25.5); assert.equal(e.remaining, 74.5);
+});
+check('foreign currency: every total that sums Groceries is Unknown, equal to the unreadable-amount result', () => {
+  totalsUnknown(foreign, 'foreign currency');
+  for (const key of ['balanceAfterDeductions', 'balanceAfterDeductionsTrust', 'afterHouseholdBudget'])
+    assert.deepEqual(foreign.period[key], local.period[key], key);
+  assert.deepEqual(foreign.period.budgetProgress.household, local.period.budgetProgress.household);
+  assert.equal(foreign.action.remainingClaim, local.action.remainingClaim);
+});
+check('foreign currency: the observation is still applied, so the page is not blanked', () => {
+  assert.equal(foreign.packet.droppedCategoryRows.length, 1);
+  assert.ok(foreign.period.householdBudget.length >= 2, 'the other category rows are still printed');
+});
+check('foreign currency: the same row in a closed earlier period leaves this period precise', () => {
+  const r = run([{ ...FOREIGN, date: '2026-09-20' }]);
+  assert.deepEqual(r.packet.droppedCategoryRows, [{ date: '2026-09-20', categoryId: 'groceries', reason: 'currency-unconfirmed' }]);
+  assert.equal(r.row('groceries').spent, 40, 'the open period has no foreign row');
+  assert.equal(r.row('restaurants').spent, 25.5);
+});
+check('control: a row with no readable currency keeps the global withhold, never a localised hold', () => {
+  const r = run([{ ...FOREIGN, raw: { currency: '' } }]);
+  assert.notEqual(r.packet.transactionCoverage, 'complete');
+  assert.equal(r.packet.droppedCategoryRows, undefined, 'no droppedCategoryRows');
+  assert.equal(r.packet.coverageExceptCategories, undefined);
+  assert.equal(r.row('restaurants').spent, null, 'Eating out is withheld too, as on main');
+  totalsUnknown(r, 'blank currency');
+});
+
 console.log('\n=== C1. any doubt about the category keeps the global withhold (as on main) ===');
 const fallbacks = [
   ['undated row', [{ ...DROP, date: 'not-a-date' }]],
