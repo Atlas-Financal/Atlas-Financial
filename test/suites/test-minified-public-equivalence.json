@@ -1,0 +1,1 @@
+["Deploy-time minify of the page scripts changes only comments and whitespace: the figures page capture is byte-identical on the source and minified roots for every invented input, a changed literal is detected, the run is idempotent and fails closed, and render.yaml and the esbuild dev-only pin are as stated",1]

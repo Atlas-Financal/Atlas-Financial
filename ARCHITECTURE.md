@@ -245,6 +245,16 @@ When a statement file is the source:
 5. **Update `data.json`** with figures that belong on the site.
 6. **Commit and push.** Render deploys within a couple of minutes.
 
+**Deploy-time minify** (SPEED, lead ruling #2141 7454596932). Render's build is
+`npm ci && node scripts/minify-public.js && npm prune --omit=dev`: it removes
+comments and whitespace from `public/*.js` on the throwaway build checkout
+(esbuild, a dev-only exact pin; no renaming, no source maps), then prunes back
+to the runtime dependency set, so the running server never loads esbuild and
+the repository, tests and local runs keep the readable source. A failed minify
+fails the build and the previous release stays live.
+`test/test-minified-public-equivalence.js` proves the page captures the same
+figures from the source and the minified scripts.
+
 The pre-commit hook refuses file-path steps 1 and 3 from reaching git,
 whatever else goes wrong. GitHub API commits are judged by the same engine
 from the trusted default branch (`scripts/privacy-guard.js`).
