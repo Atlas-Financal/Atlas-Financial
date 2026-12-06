@@ -109,6 +109,68 @@ const freePort = () => new Promise(resolve => {
     assert.equal(throwing.win.AtlasEarlyData, undefined);
   });
 
+  console.log('\n=== app.js: only the ordinary read with no pending settlement may use the early request ===');
+  // The SettlementSave IIFE is lifted verbatim out of public/app.js (the technique of the settlement recovery suites):
+  // the code under test is the shipped code. `ordinary` records the argument initialData passes it.
+  const appSource = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+  const op = 'operation-' + '1'.padStart(32, '0'), generation = 'generation-' + 'a'.repeat(32);
+  function settlementSave({ marker, storageThrows = false, outcome } = {}) {
+    const start = appSource.indexOf('const SettlementSave = (() => {');
+    const end = appSource.indexOf('\n})();', start);
+    assert.ok(start >= 0 && end > start, 'the SettlementSave IIFE is extractable');
+    const storage = new Map();
+    if (marker !== undefined) storage.set('atlas-settlement-pending-v1', JSON.stringify(marker));
+    const sandbox = {
+      localStorage: { getItem: k => { if (storageThrows) throw new Error('blocked'); return storage.has(k) ? storage.get(k) : null; },
+        setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k) },
+      navigator: { locks: { request: async (_n, options, cb) => (typeof options === 'function' ? options() : cb()) } },
+      fetch: async url => {
+        const respond = payload => ({ ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload) });
+        if (String(url).endsWith('/outcome')) return respond(outcome);
+        if (String(url).endsWith('/capability')) return respond({ available: true });
+        throw new Error('unexpected fetch ' + url);
+      },
+      location: { origin: 'http://synthetic.local' }, URL, AbortController, setTimeout, clearTimeout, console };
+    vm.createContext(sandbox);
+    vm.runInContext(appSource.slice(start, end + 6) + '\n;this.__save = SettlementSave;', sandbox);
+    return sandbox.__save;
+  }
+  const qualified = () => ({ plan: { defaults: {}, startingCash: {}, income: [], bills: [], obligations: [], commitments: [] },
+    meta: {}, debts: [], settlementEvidenceStatus: { status: 'qualified' }, settlementEvidence: { status: 'qualified' } });
+  const arguments_ = [];
+  // What each ordinary read was told (read as plain values: the argument is built in the sandbox's realm).
+  const ordinary = async arg => { arguments_.push(arg === undefined ? 'no flag' : arg.early === true ? 'early' : 'other'); return qualified(); };
+  await check('no pending marker: the ordinary read is told it may use the early request', async () => {
+    arguments_.length = 0;
+    await settlementSave({}).initialData(ordinary, new AbortController().signal, {});
+    assert.deepEqual(arguments_, ['early']);
+  });
+  await check('an abandoned preview marker is the same ordinary read: early allowed', async () => {
+    arguments_.length = 0;
+    await settlementSave({ marker: { operationId: op, phase: 'preview' } }).initialData(ordinary, new AbortController().signal, {});
+    assert.deepEqual(arguments_, ['early']);
+  });
+  await check('a dispatched marker whose outcome was not applied reads fresh (a read before the outcome could predate it)', async () => {
+    arguments_.length = 0;
+    const save = settlementSave({ marker: { operationId: op, phase: 'dispatched', generation },
+      outcome: { status: 'not-applied', operationId: op, generation } });
+    await save.initialData(ordinary, new AbortController().signal, {});
+    assert.deepEqual(arguments_, ['no flag'], 'no early flag: app.js discards the early request and fetches fresh');
+  });
+  await check('storage that cannot be read reads fresh, never early', async () => {
+    arguments_.length = 0;
+    const save = settlementSave({ storageThrows: true });
+    await save.initialData(ordinary, new AbortController().signal, {}).catch(() => {});
+    assert.ok(arguments_.every(arg => arg === 'no flag'), 'never an early read on the preactivation branch');
+  });
+  await check('app.js builds its own request for every other read: refresh, retry, and an early request it did not use is cancelled', () => {
+    const body = appSource.slice(appSource.indexOf('const wants = [SettlementSave.initialData('), appSource.indexOf('wants.push(opts.periods'));
+    assert.ok(/!forceRefresh && ordinaryRead\?\.early === true/.test(body), 'a forced refresh never uses the early request');
+    assert.ok(/if \(!usable\) early\?\.discard\?\.\(\);/.test(body), 'an unused early request is cancelled');
+    assert.ok(/early\.take\(controller\.signal\)\.then\(r => r \|\| fresh\(\)\)/.test(body), 'a failed or unusable early response falls back to a fresh request');
+    assert.equal((body.match(/fetch\(/g) || []).length, 1, 'the page still has exactly one place that builds the /data.json request');
+  });
+
   console.log('\n=== the real server: the sign-in gate and the headers are unchanged ===');
   const { createApplication } = require('../server.js');
   const app = createApplication({ env: { SITE_PASSWORD: PASS, SESSION_SECRET: SECRET },
