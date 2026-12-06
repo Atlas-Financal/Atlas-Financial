@@ -7921,7 +7921,7 @@
     for (const row of rows) {
       if (!row || typeof row.date !== 'string' || !ISO_CALENDAR_DATE.test(row.date) || !realCalendarDate(row.date)
         || typeof row.categoryId !== 'string' || !row.categoryId
-        || row.categoryId === 'uncategorised' || row.categoryId === OTHER_SPEND_ID) return null;
+        || row.categoryId === 'uncategorised' || row.categoryId === OTHER_SPEND_ID) return null; // 'other-spending' (no category) is allowed
       out.push({ date: String(row.date), categoryId: row.categoryId });
     }
     return out;

@@ -92,7 +92,7 @@
         ? lookbackActualsCoverageState(cycle.start, cycle.end, opts)
         : actualsCoverageState(coverageAsOf, coverageOrigin, Object.assign({}, opts, { localizedDrops: true })))
       : { remainingClaim: 'unavailable' };
-    if (coverage.droppedCategoryRows && coverage.droppedCategoryRows.some(row => !printedCategoryIds.has(row.categoryId))) {
+    if (coverage.droppedCategoryRows && coverage.droppedCategoryRows.some(row => row.categoryId !== OTHER_SPENDING_ID && !printedCategoryIds.has(row.categoryId))) {
       coverage = actualsCoverageState(coverageAsOf, coverageOrigin, opts);
     }
     const actualsReady = useActuals && (coverage.remainingClaim === 'precise'
@@ -560,7 +560,8 @@
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
     } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null
-      || otherDetails.length > 0 || groupsToConfirmByRow.has(OTHER_SPENDING_ID)) {
+      || otherDetails.length > 0 || groupsToConfirmByRow.has(OTHER_SPENDING_ID)
+      || (actualsReady && withheldCategories.has(OTHER_SPENDING_ID))) {
       const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
         && confirmationRecon.some(r => r && r.pendingPostedDuplicate === true && r.pending === true);
@@ -583,7 +584,8 @@
         hold: otherHold,
         targetEffectiveFrom: targetKnown ? byId.get(OTHER_SPEND_ID).targetEffectiveFrom : null,
         ...(role === 'future' && targetKnown ? { confidence: 'estimated', trust: 'estimated' } : {}),
-        ...(otherReplacementUnresolved ? { withheldReason: 'pending-replacement-unresolved' } : {}),
+        ...(otherReplacementUnresolved ? { withheldReason: unresolvedCashReplacementCategories.has(OTHER_SPENDING_ID)
+          ? 'pending-replacement-unresolved' : 'dropped-row' } : {}),
         ...(otherPossibleDuplicate ? possibleDuplicateTrust : {}),
         needsConfirmation: true,
         otherSpending: true,
