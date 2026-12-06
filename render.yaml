@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm ci --include=dev && node scripts/minify-public.js && npm prune --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
     autoDeploy: true

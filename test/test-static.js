@@ -221,9 +221,14 @@ console.log('\n=== production code never requires a devDependency ===');
     const text = read(f).replace(/\/\*[\s\S]*?\*\//g, ' ');   // block comments cannot hide an import
     for (const n of dev) {
       const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // The one named build-time exemption: the deploy-time minify (render.yaml buildCommand) runs while the dev
+      // packages are installed and is pruned away before the server starts. Nothing else may import esbuild.
+      if (path.normalize(f) === path.join('scripts', 'minify-public.js') && n === 'esbuild') continue;
       if (new RegExp(`(?:require\\s*\\(|from\\s+|import\\s*\\(?)\\s*['"]${esc}(?:/[^'"]*)?['"]`).test(text)) offenders.push(`${f} -> ${n}`);
     }
   }
+  const loaders = files.filter(f => path.normalize(f) !== path.join('scripts', 'minify-public.js') && /minify-public/.test(read(f).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, '')));
+  ok(loaders.length === 0, 'no non-test file loads the build-time minify (only render.yaml runs it)', loaders.join('; '));
   ok(offenders.length === 0, `no non-test file requires a devDependency (${dev.join(', ') || 'none'}; ${files.length} files scanned)`, offenders.join('; '));
 }
 
