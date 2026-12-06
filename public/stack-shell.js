@@ -817,9 +817,12 @@ try {
     // a choice: when live data replaces that shell the page lands on today unless the household pressed a period chip.
     const wasShell = state.data?.liveOverlay?.operatingPlan === 'unavailable';
     const nowLive = d?.liveOverlay?.applied === true && d.liveOverlay.operatingPlan !== 'unavailable';
+    // A dated retained picture (old period) replaced by a qualified live view with no retained marker is the same hand-off.
+    const leavingRetained = !!state.data?.liveOverlay?.retainedRefresh && !d?.liveOverlay?.retainedRefresh && nowLive;
     const recoveringNow = (state.undatedFollowedNow || (wasFollowingNow && !state.savedBudgetClose
       && state.data?.liveOverlay?.applied === false && state.data.liveOverlay.operatingPlan === 'unavailable')
-      || (wasShell && nowLive && !state.chose))
+      || (wasShell && nowLive && !state.chose)
+      || (wasFollowingNow && leavingRetained && !state.chose))
       && d?.liveOverlay?.applied === true;
     state.undatedRefresh = state.undatedFollowedNow = false;
     state.data = d;
