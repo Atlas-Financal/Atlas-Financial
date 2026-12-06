@@ -11,7 +11,7 @@
  *      still to move, Already out) do not appear.
  *   3. Equal closed-card heights, in the default order and with each card last; opening grows the card taller.
  *   4. Stale, missing-observation, and pending-incomplete states: unreadable readings and unreadable lists show a dash
- *      with no explanatory sentence.
+ *      with no explanatory sentence about the Bills reading; the payday check is separate.
  *   5. An unpaired Bills transfer: still appears once on the open card with no matching/pairing and no sentence.
  *   6. No page errors; the other cards are unchanged in number and order.
  *
@@ -157,7 +157,8 @@ async function open(browser, width, mode) {
         ok(/Bills account/.test(head) && /Bank reading Aug 20/.test(head) && /\$1,373\s*now/.test(head),
           'pending-incomplete: bank reading head stays intact', head);
       } else {
-        ok(/^Bills account\s*—$/.test(head), mode + ': only the title and a dash in the head', head);
+        ok(/^Bills account\s*—\s*Payday check unavailable$/.test(head),
+          mode + ': the bank reading is a dash followed only by the separate payday check marker', head);
       }
       if (shots) await card.screenshot({ path: path.join(shots, 'bills-account-' + mode + '-390.png') });
       await card.locator('summary').click();

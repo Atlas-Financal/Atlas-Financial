@@ -508,12 +508,7 @@ try {
       : affected?.length ? 'Refresh updated. Card purchases to confirm: ' + affected.join(', ') + '.'
       : overlay?.retainedRefresh?.attempt?.qualified === false
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
-    const markerEl = el.querySelector('[data-stack-payday-marker]');
     const marker = saved ? null : paydayMarker(state.recommendation);
-    markerEl.textContent = marker ? marker.text : '';
-    markerEl.removeAttribute('data-shortfall-reported');
-    markerEl.removeAttribute('data-shortfall-unavailable');
-    if (marker) markerEl.setAttribute(marker.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     const cashControls = el.querySelector('[data-stack-cash-info]');
     const hideCash = state.undatedRefresh || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
     const restoreCash = cashControls.hidden && !hideCash;
@@ -532,7 +527,8 @@ try {
     timeline.innerHTML = timelineHtml();
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
-    const ctx = context();
+    const ctx = { ...context(), paydayMarker: marker };
+    let markerPlaced = false;
     for (const name of ORDER) {
       const container = el.querySelector(`[data-stack-block="${name}"]`);
       const renderFn = renderers.get(name);
@@ -542,11 +538,20 @@ try {
         else container.innerHTML = '';
         continue;
       }
-      try { renderFn(container, ctx); } catch (error) {
+      try {
+        const rendered = renderFn(container, ctx);
+        if (name === 'cards') markerPlaced = rendered === true;
+      } catch (error) {
         container.innerHTML = '';
         if (typeof console !== 'undefined') console.error('stack block ' + name + ' failed', error);
       }
     }
+    const markerEl = el.querySelector('[data-stack-payday-marker]');
+    const fallback = markerPlaced ? null : marker;
+    markerEl.textContent = fallback ? fallback.text : '';
+    markerEl.removeAttribute('data-shortfall-reported');
+    markerEl.removeAttribute('data-shortfall-unavailable');
+    if (fallback) markerEl.setAttribute(fallback.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     // Display order only: a failure here leaves the blocks where they were drawn (the default order).
     try { arrangePile(el); } catch (error) {
       if (typeof console !== 'undefined') console.warn('stack order failed; default order kept', error);

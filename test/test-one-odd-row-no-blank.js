@@ -8,7 +8,7 @@
 // Now the row is held out of its one budget category, the page shows, the
 // figures that row touches show the existing dash, and every other figure is
 // the clean ledger's own. A process that already holds a full picture keeps
-// serving it, as before. No word or label is added. Forecast stays the only
+// serving it, as before. No row-specific word or label is added. Forecast stays the only
 // calculator; no row is matched or re-sorted.
 //
 // Path: invented provider over a loopback GET fake -> the real server entry
@@ -50,6 +50,10 @@ const answer = edit => {
   return p;
 };
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const PAYDAY_CHECK_UNAVAILABLE = 'Payday check unavailable';
+const paydayMarkers = html => [...html.matchAll(
+  /<span[^>]+data-shortfall-(?:reported|unavailable)[^>]*>([^<]*)<\/span>/g,
+)].map(match => match[1]);
 // One line of the Budget card: its label and what follows, up to the next label.
 const line = (cards, label, next) => {
   const i = cards.indexOf(label + ' ');
@@ -72,7 +76,12 @@ const line = (cards, label, next) => {
   const page = async data => {
     const p = await loadStackPage({ data });
     assert.equal(p.status(), 'rendered', 'the Stack page renders the served document');
-    return { waterfall: text(p.blockHtml('waterfall')), cards: text(p.blockHtml('cards')) };
+    const cards = p.blockHtml('cards');
+    const billsHead = cards.match(/data-stack-card="billsacct"[^>]*>\s*<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1] || '';
+    const current = p.context().recommendation.payPeriodViews.find(v => v.timelineRole === 'current');
+    return { waterfall: text(p.blockHtml('waterfall')), cards: text(cards),
+      currentContribution: current?.fromTodayFunding?.contribution,
+      paydayMarkers: paydayMarkers(cards), billsHeadMarkers: paydayMarkers(billsHead) };
   };
   try {
     console.log('1. Control: a clean ledger on a fresh process');
@@ -98,11 +107,17 @@ const line = (cards, label, next) => {
       for (const label of ['Bills $1,605', 'Budget $2,152.99']) {
         eq(coldPage.waterfall.includes('− ' + label), true, name + ': ' + label + ' plan total shows');
       }
-      // The row's own category shows the existing dash (no spent figure), and no new word appears.
+      // The row's own category shows the existing dash (no spent figure), without a row-specific notice.
       eq(line(coldPage.cards, 'Groceries', 'Fuel'), 'Groceries / $450', name + ': Groceries spent shows the dash');
       eq(coldPage.waterfall.endsWith('Surplus after deductions —'), true, name + ': Surplus shows the dash');
-      eq(coldPage.cards.replace(/\$[\d,]+|—|\//g, '').split(/\s+/).filter(word => !cleanPage.cards.includes(word)), [],
-        name + ': no word the clean page does not already use');
+      // #2095's separate, unready payday check allows only one exact, amount-free line on the closed Bills account
+      // card. Nothing about the held-out transaction itself is labelled; every other word faces the original check.
+      eq(coldPage.currentContribution, null, name + ': the payday check publishes no contribution');
+      eq(coldPage.billsHeadMarkers, [PAYDAY_CHECK_UNAVAILABLE], name + ': one neutral marker on the closed Bills account card');
+      eq(coldPage.paydayMarkers, [PAYDAY_CHECK_UNAVAILABLE], name + ': no report, amount or second marker');
+      const unlabelled = coldPage.cards.replace(PAYDAY_CHECK_UNAVAILABLE, '');
+      eq(unlabelled.replace(/\$[\d,]+|—|\//g, '').split(/\s+/).filter(word => !cleanPage.cards.includes(word)), [],
+        name + ': no other word the clean page does not already use');
 
       console.log('3. ' + name + ', then a clean ledger on the next ordinary load, same process');
       const Cold = freshProcess();

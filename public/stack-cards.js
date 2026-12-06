@@ -107,7 +107,7 @@
     return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) { return r && r.stackBillPart === 'other'; });
   }
 
-  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar) {
+  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar, marker) {
     var f = figure == null && figureOf == null
       ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '')
       : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
@@ -117,7 +117,7 @@
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
     return '<details class="sc-card sc-' + kind + '" data-stack-card="' + kind + '" style="--sc-k:var(--sc-' + kind + ')">' +
       '<summary aria-expanded="false"><span class="sc-t">' + esc(title) + '</span>' + (sub ? '<span class="sc-s">' + esc(sub) + '</span>' : '') + (srSub ? '<span class="sc-sr">' + esc(srSub) + '</span>' : '') + f +
-      '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + '</summary>' + body + '</details>';
+      '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + (marker || '') + '</summary>' + body + '</details>';
   }
 
   // Tappable by attribute only; the shell's sheet owns what opens. A row without
@@ -356,7 +356,7 @@
       '<span class="sc-a' + (incoming ? ' sc-in' : '') + '"' + (incoming && a != null ? ' aria-label="Money in ' + esc(a) + '"' : '') + '>' +
       (a == null ? DASH : esc(a)) + '</span></li>';
   }
-  function billsAccountCard(view) {
+  function billsAccountCard(view, marker) {
     var ba = get(view, ['stackSummary', 'billsAccount']);
     if (!ba || typeof ba !== 'object' || !ba.now) return '';
     var now = money(ba.now.amount);
@@ -372,25 +372,34 @@
     // retained view (liveOverlay.retainedRefresh, the same signal that turns the current-period chip from "Now" to
     // "As of", plan.js budgetSurfaceHtml) drops the word, and the bank-reading date beside the figure stands alone (#1712).
     var dated = !!get(buildCtx, ['data', 'liveOverlay', 'retainedRefresh']);
-    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true);
+    return strip('billsacct', 'Bills account', sub, now, now == null || dated ? null : '', 0, body, ' now', null, false, true, null, true, marker);
   }
 
-  function buildCardsHTML(ctx) {
+  function buildCards(ctx) {
     var view = selectView(ctx);
-    if (!view) return '';
+    if (!view) return { html: '', markerPlaced: false };
     estView = view;
     buildCtx = ctx;
     try {
-      return '<div class="sc-cards">' + billsCard(view) + budgetCard(view) + savingsCard(view) + billsAccountCard(view) + '</div>';
+      // The shell owns the verdict; the card owns only its placement.
+      var marker = view.timelineRole === 'current' ? ctx.paydayMarker : null;
+      var markerHtml = marker ? '<span class="sc-payday-check" role="status" data-shortfall-'
+        + (marker.kind === 'reported' ? 'reported' : 'unavailable') + '>' + esc(marker.text) + '</span>' : '';
+      var billsAccount = billsAccountCard(view, markerHtml);
+      return { html: '<div class="sc-cards">' + billsCard(view) + budgetCard(view) + savingsCard(view) + billsAccount + '</div>',
+        markerPlaced: !!(markerHtml && billsAccount) };
     } finally {
       estView = null;
       buildCtx = null;
     }
   }
 
+  function buildCardsHTML(ctx) { return buildCards(ctx).html; }
+
   function render(container, ctx) {
     if (!container) return;
-    container.innerHTML = buildCardsHTML(ctx);
+    var cards = buildCards(ctx);
+    container.innerHTML = cards.html;
     // Enter or Space on a focused row acts as a click; a card's open state is mirrored onto its head. Listened for on the
     // pile (once), because the shell places each card in its own slot of the pile (reorderable stacks), outside this
     // container; only this block's cards are handled.
@@ -410,6 +419,7 @@
         }
       });
     }
+    return cards.markerPlaced;
   }
 
   if (typeof module !== 'undefined' && module.exports) {
