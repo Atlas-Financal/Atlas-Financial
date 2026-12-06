@@ -94,5 +94,27 @@ const active = page => page.context().recommendation.payPeriodViews.find(v => v.
     await page2.refreshInPlace(liveDoc(), { running: withheld, inspect: () => { during = page2.context().data.liveOverlay.retainedRefresh ? 'taken' : 'not-taken'; } });
     ok(during === 'not-taken', 'a body whose plan is itself unavailable is not taken');
   }
+  console.log('5. each guard, one case each (the shell stays, the page keeps following, the live answer still arrives)');
+  {
+    const cases = [
+      ['an applied body that is not a retained picture', () => { const d = picture(); delete d.liveOverlay.retainedRefresh; return { running: d }; }],
+      ['a valid picture answered with a non-ok status', () => ({ running: picture(), runningStatus: 503 })],
+      ['a retained picture with no date', () => { const d = picture(); delete d.liveOverlay.retainedRefresh.observedAt; return { running: d }; }],
+      ['a retained picture with an unparsable date', () => { const d = picture(); d.liveOverlay.retainedRefresh.observedAt = 'not a date'; return { running: d }; }],
+      ['a retained picture whose date is not a string', () => { const d = picture(); d.liveOverlay.retainedRefresh.observedAt = 20300201; return { running: d }; }],
+      ['a retained marker of the wrong shape', () => { const d = picture(); d.liveOverlay.retainedRefresh = 'yes'; return { running: d }; }],
+      ['a body that is not JSON', () => ({ running: picture(), runningJsonError: true })],
+    ];
+    for (const [label, make] of cases) {
+      const page = await openShell();
+      let during = null;
+      const swapped = await page.refreshInPlace(liveDoc(), { ...make(), inspect: () => {
+        const data = page.context()?.data;
+        during = data ? { plan: data.liveOverlay.operatingPlan, retained: !!data.liveOverlay.retainedRefresh } : { plan: 'page withheld', retained: false };
+      } });
+      ok(during && during.plan === 'unavailable' && !during.retained, label + ': the shell stays', JSON.stringify(during));
+      ok(swapped && page.context().data.liveOverlay.operatingPlan === 'live', label + ': the page kept following and the live answer arrived');
+    }
+  }
   console.log('\n' + checks + ' checks passed');
 })().catch(error => { console.error(error); process.exit(1); });

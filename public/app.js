@@ -963,9 +963,11 @@ const App = (() => {
             // has confirmed for this household while the refresh keeps running. Nothing else in a running answer is read.
             const showing = DATA?.liveOverlay;
             if (response.ok && showing?.applied === false && showing.operatingPlan === 'unavailable') {
-              const data = await response.json();
-              if (current() && data?.liveOverlay?.applied === true && data.liveOverlay.retainedRefresh
-                && data.liveOverlay.operatingPlan !== 'unavailable') {
+              // A body that cannot be read changes nothing: the page keeps following the refresh.
+              const data = await response.json().catch(() => null);
+              const retained = data?.liveOverlay?.retainedRefresh;
+              if (current() && data?.liveOverlay?.applied === true && data.liveOverlay.operatingPlan !== 'unavailable'
+                && typeof retained?.observedAt === 'string' && Number.isFinite(Date.parse(retained.observedAt))) {
                 await SettlementSave.publishBackground(() => {
                   if (!current()) return;
                   DATA = previous = data;
