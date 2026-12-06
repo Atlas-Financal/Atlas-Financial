@@ -7504,7 +7504,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (atlasAccountRole(mapping) === 'household-cash' && tx.currency !== 'cad'
         && droppedRowInCoverage(tx.date, window)) {
       const categoryId = droppedRowCategory(tx, mapping, amount, { foreign: true });
-      if (categoryId) {
+      // #2213: a no-category row that a bill identity rule also reads keeps the currency diagnostic below (settlement evidence).
+      if (categoryId && !(categoryId === 'other-spending'
+          && currencyRulesForTransaction(tx, mapDoc, opts.identityRules, opts.planForIdentity || opts.plan).length)) {
         markSavingsUnconfirmed(mapping, 'native-plan-currency-unconfirmed');
         noteDroppedRow(tx);
         droppedCategoryRows.push({ date: dateOnly(tx.date), categoryId, reason: 'currency-unconfirmed' });
