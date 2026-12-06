@@ -15,7 +15,8 @@
     try { spent.abort.abort(); } catch (_) { /* the request is already finished */ }
   }
   // Resolves the early response when it is usable (ok, or 401 so app.js can send the household to sign in), else null so
-  // the caller makes its own request. Rejects only when the caller's own signal aborts (Cancel, the load timeout).
+  // the caller makes its own request. Rejects when the caller's own signal aborts before the headers arrive; after that the
+  // same abort still cancels the early request, so a stalled body read ends with the caller's Cancel or timeout.
   function take(signal) {
     var mine = handle;
     if (!mine) return null;
@@ -28,8 +29,11 @@
       var unlistens = signal && typeof signal.removeEventListener === 'function';
       if (listens) signal.addEventListener('abort', aborted, { once: true });
       mine.request.then(function (response) {
-        if (unlistens) signal.removeEventListener('abort', aborted);
-        resolve(response && (response.ok || response.status === 401) ? response : null);
+        var usable = response && (response.ok || response.status === 401);
+        // A usable response keeps its abort link: Cancel and the load timeout must still reach the body app.js reads next
+        // (the request was made with this controller's own signal before). Aborting a finished request is harmless.
+        if (!usable && unlistens) signal.removeEventListener('abort', aborted);
+        resolve(usable ? response : null);
       }, function () {
         if (unlistens) signal.removeEventListener('abort', aborted);
         resolve(null);

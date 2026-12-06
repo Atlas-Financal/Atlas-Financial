@@ -92,6 +92,30 @@ const freePort = () => new Promise(resolve => {
     const done = new AbortController(); done.abort();
     await assert.rejects(async () => early.win.AtlasEarlyData.take(done.signal), error => error.name === 'AbortError');
   });
+  await check('after the headers arrive, the caller\'s Cancel or timeout still aborts a stalled body read (the early request\'s own signal)', async () => {
+    for (const how of ['cancel', 'timeout']) {
+      let bodyRejected = null;
+      const { win, calls } = run((_url, options) => Promise.resolve({
+        ok: true, status: 200,
+        // A body that never finishes until the request's own signal aborts, as a real fetch body does.
+        json: () => new Promise((_, reject) => options.signal.addEventListener('abort', () => { bodyRejected = how; reject(new Error('body aborted')); })),
+      }));
+      const controller = new AbortController();
+      const handed = await win.AtlasEarlyData.take(controller.signal);
+      const body = handed.json();
+      assert.equal(calls[0].options.signal.aborted, false, 'headers received, body still pending');
+      if (how === 'cancel') controller.abort(); else setTimeout(() => controller.abort(), 5);
+      await assert.rejects(body, /body aborted/);
+      assert.equal(bodyRejected, how);
+      assert.equal(calls[0].options.signal.aborted, true, how + ': the early request is aborted with the caller\'s signal');
+    }
+  });
+  await check('a usable response that finishes normally is never aborted by a later unrelated signal use', async () => {
+    const { win, calls } = run(() => Promise.resolve(response(200)));
+    const controller = new AbortController();
+    await win.AtlasEarlyData.take(controller.signal);
+    assert.equal(calls[0].options.signal.aborted, false);
+  });
   await check('discard cancels the request, clears the handle, and a later take gets nothing', () => {
     const { win, calls } = run(() => new Promise(() => {}));
     const early = win.AtlasEarlyData;
