@@ -24,11 +24,26 @@ async function read(rows) {
   const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
   const bill = view.bills.find(row => row.id === 'sim-card-minimum');
   const card = view.stackSummary.credit.lines.find(row => row.id === account.card);
-  return { due: bill.remaining, paid: card.paidBack.amount, covered: card.minimumCovered.value, close: view.billsAccountPeriodBalance.amount };
+  const balance = view.billsAccountPeriodBalance;
+  return { due: bill.remaining, paid: card.paidBack.amount, covered: card.minimumCovered.value,
+    close: balance.amount, cardFunding: balance.household.cardFunding };
 }
 async function proveUnlinkedTransferKeepsMinimum() {
   const none = await read([]);
   assert.deepEqual([none.due, none.paid, none.covered], [MINIMUM, 0, false], 'control: no payment, the minimum is due');
+  // #2229: the credit may be evidence on the card side but it cannot turn an outside debit into Bills funding.
+  // Fit the invented residual debt and purchase in the pair (larger than the minimum), so the old close really rises.
+  const poolDebit = debit(9521, 'pool', { cents: 6200 });
+  const equalReceipt = receipt(9522, 'card', { cents: -6200 });
+  const poolOnly = await read([poolDebit]);
+  assert.deepEqual(poolOnly, none, 'a pool debit alone is neutral to Bills and Credit');
+  assert.deepEqual(await read([debit(9523, 'reserve', { cents: 6200 }), equalReceipt]), none,
+    'the same pair from the separate reserve remains neutral');
+  const poolPair = await read([poolDebit, equalReceipt]);
+  assert.deepEqual([poolPair.due, poolPair.paid, poolPair.covered], [none.due, none.paid, none.covered],
+    'the equal receipt does not pay the card or clear the minimum');
+  assert.equal(poolPair.cardFunding, poolOnly.cardFunding, 'a pool-funded purchase never adds Bills funding');
+  assert.equal(poolPair.close, poolOnly.close, 'the Bills close does not rise when the equal receipt arrives');
   // Control: the same pair from Bills pairs one-to-one (#1703): paid back 20 and the minimum released.
   const fromBills = await read([debit(9501, 'bills'), receipt(9502, 'card')]);
   assert.deepEqual([fromBills.due, fromBills.paid, fromBills.covered], [0, 20, true], 'control: from Bills the pair is a payment');

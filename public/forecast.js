@@ -13169,8 +13169,8 @@
       const countParts = (record, cashRef, sign) => {
         const leg = byRef.get(cashRef);
         if (!leg || !cycle || leg.date < cycle.start || leg.date > through) return;
-        // A Bills leg funds the hold from Bills; a Savings leg funds it from
-        // outside Bills. Either way that purchase no longer needs Bills cash.
+        // Only a Bills leg satisfies the Bills funding hold. A Savings pool
+        // payment can still settle its purchase, but is not Bills funding.
         // A Weekly leg spends money Bills already sent to Weekly: its held
         // purchases were funded by that transfer (weeklyFunding), and the rest
         // (a minimum, older debt) left the hold, so it comes off weeklyFunding.
@@ -13183,7 +13183,7 @@
           weeklyCardOutside = roundCent(weeklyCardOutside + Math.max(0, Math.abs(debit) / 100 - amount));
           return;
         }
-        if (![BILLS_ACCOUNT_ID, DESIGNATED_RESERVE_ID].includes(location)) return;
+        if (location !== BILLS_ACCOUNT_ID) return;
         if (amount && takeFunding(String(leg.id))) cardFunding = roundCent(cardFunding + sign * amount);
       };
       for (const record of policy && policy.payments || []) countParts(record, record.debitRef, 1);
