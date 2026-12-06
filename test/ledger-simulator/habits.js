@@ -31,8 +31,9 @@ register(
   }
 );
 register('equal-card equal-two-cards', 0.026, (b, n) => {
-  b.move('bills', 'card', b.amount);
-  b.move('bills', n === 'equal-card' ? 'card' : 'second', b.amount, { at: n === 'equal-card' ? 2 : 0 });
+  const referencedReceipt = n === 'equal-card';
+  b.move('bills', 'card', b.amount, { referencedReceipt });
+  b.move('bills', referencedReceipt ? 'card' : 'second', b.amount, { at: referencedReceipt ? 2 : 0, referencedReceipt });
 });
 register('line-draw line-payment line-roundtrip', 0.028, (b, n) => {
   if (n !== 'line-payment') b.move('line', 'bills', b.t.lineMin);
@@ -302,6 +303,7 @@ function build(seed, name, start) {
       senderLag = 0,
       payerPending = false,
       receiptAt = 0,
+      referencedReceipt = false,
       ref,
     } = {}
   ) {
@@ -323,7 +325,8 @@ function build(seed, name, start) {
       auth.until = debit.sync = debit.when = start + at + 2;
       e.entries.at(-1).day = debit.when;
     }
-    const payee = ['card', 'second'].includes(to) ? 'PAYMENT - THANK YOU' : reference + ' TFR-FR INVENTED';
+    const payee = !referencedReceipt && ['card', 'second'].includes(to)
+      ? 'PAYMENT - THANK YOU' : reference + ' TFR-FR INVENTED';
     const receipt = out(to, -cents, category, { at: at + receiptAt, lag: pending ? 2 : lag, payee });
     if (pending) row(to, -cents, category, { at, pending: true, payee, until: receipt.sync });
     e.transfers.push({ from, to, cents, debit: debit.id, receipt: receipt.id, at: start + at });

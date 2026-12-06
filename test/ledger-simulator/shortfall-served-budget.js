@@ -25,15 +25,6 @@ const money = value => [...new Set([
   '$' + value.toLocaleString('en-US', { maximumFractionDigits: 0 }),
 ].filter(text => Number.isInteger(value) || text.includes('.')))];
 
-const MARKER = /<span[^>]+data-shortfall-(?:reported|unavailable)[^>]*>([^<]*)<\/span>/g;
-function assertPaydayMarker(cards, expected) {
-  const billSummary = cards.match(/data-stack-card="billsacct"[^>]*>\s*<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1];
-  assert.ok(billSummary, '#2095: the Bills account card has a closed summary');
-  const markers = html => [...html.matchAll(MARKER)].map(match => match[1]);
-  assert.deepEqual(markers(billSummary), expected, '#2095: the closed Bills account card prints one plain verdict or none');
-  assert.deepEqual(markers(cards), expected, '#2095: no marker on a different card or in the details');
-}
-
 async function proveShortfallServedBudget(seed = 73, day = 5) {
   for (const redate of [true, false]) {
     const input = world(seed, day, []);
@@ -65,37 +56,11 @@ async function proveShortfallServedBudget(seed = 73, day = 5) {
     // contribution is withheld, so the Stack has nothing to print as a spending permission.
     assert.deepEqual([current.paydaySchedule.status, current.fromTodayFunding.contribution], ['unavailable', null],
       '#1725 ' + label + ': Forecast publishes the payday check as unavailable');
-    assertPaydayMarker(cards, ['Payday check unavailable']);
     for (const phrase of ['Money available', 'Stay under this', 'This is the spending permission', 'Safe to spend', 'safe to spend', '/wk']) {
       assert.ok(!shown.includes(phrase), '#1725 ' + label + ': shows no "' + phrase + '"');
     }
     for (const form of money(pooled)) {
       assert.ok(!shown.includes(form), '#1725 ' + label + ': shows no pooled chequing figure ' + form);
-    }
-  }
-
-  // Three invented pictures: not enough Bills stock to back the purchases, enough to back purchases but
-  // not obligations and essentials, and enough for both. The first reports shortfall in allocation but is unready.
-  for (const [balance, reported, available] of [['1.00', true, false], ['100.00', true, true], ['10000.00', false, true]]) {
-    const input = world(seed, day, []);
-    input.payload.plaid_accounts.find(row => row.id === providerId('bills')).balance = balance;
-    input.payload.plaid_accounts.find(row => row.id === providerId('weekly')).balance = '0.00';
-    const reading = await observation(seed, day, [], null, input);
-    assert.ok(reading.qualified, '#2095: the invented provider reading is qualified');
-    for (const row of reading.data.plan.startingCash.breakdown) row.evidenceDate = reading.data.meta.asOf;
-    const page = await loadStackPage({ data: reading.data, periods: input.periods, Forecast: F });
-    assert.deepEqual([page.status(), page.errors], ['rendered', []]);
-    const { recommendation, selectedPeriodKey } = page.context();
-    const current = recommendation.payPeriodViews.find(view => view.start === selectedPeriodKey);
-    assert.equal(current.timelineRole, 'current');
-    assert.equal(Number.isFinite(current.fromTodayFunding.contribution), available, '#2095: check availability');
-    assert.equal(recommendation.paydayAllocation.obligations.shortfall > 0, reported, '#2095: the obligations verdict is known');
-    assert.equal(recommendation.paydayAllocation.essentials.shortfall > 0, reported, '#2095: the essentials verdict is known');
-    assertPaydayMarker(page.blockHtml('cards'), !available ? ['Payday check unavailable']
-      : reported ? ['Payday shortfall reported'] : []);
-    for (const other of page.periodKeys().filter(key => key !== selectedPeriodKey)) {
-      assert.equal(page.selectPeriod(other), other);
-      assert.doesNotMatch(page.blockHtml('cards'), /Payday (?:shortfall reported|check unavailable)/, '#2095: no current check on another period');
     }
   }
 }

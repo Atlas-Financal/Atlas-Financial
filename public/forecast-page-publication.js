@@ -310,7 +310,11 @@
     const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
       && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
-    const items = allItems.filter(item => !(item && gone.has(item.key)));
+    const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
+    const reserveCents = key => cardReserves.has(key) ? cardReserves.get(key).cents : 0;
+    // The row's old need leaves this pour, but a tagged card reservation is
+    // still cash in the pot until the card's payment is reflected in stock.
+    const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);
     const allRows = (funding && Array.isArray(funding.rows) ? funding.rows : [])
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
       .map(row => paidKeys.size && Array.isArray(row.members)
@@ -337,13 +341,16 @@
     let left = coherent ? balance.cents : null, running = balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
-      const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(item.needed)
-        && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
+      const need = gone.has(item?.key) ? 0 : item?.needed;
+      const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(need)
+        && need >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
       if (!known) { if (left !== null) reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item && item.key, null); continue; }
-      const take = Math.min(savingsFigureCents(item.needed), left);
-      left -= take;
+      const needed = savingsFigureCents(need);
+      const share = savingsLinkTarget.poolShare(needed, left, reserveCents(item.key));
+      if (!share) { reasons.push('pour-stopped-at-unknown-need'); left = null; poured.set(item.key, null); continue; }
+      left = share.left;
       running = stackWeakerTrust(running, item.trust);
-      poured.set(item.key, { saved: take, needed: savingsFigureCents(item.needed), trust: running });
+      poured.set(item.key, { saved: share.saved, needed, trust: running });
     }
     // An item gone from the pour but still on the card sorts first, by date
     // (each is dated before every item still in the pour).
@@ -365,7 +372,7 @@
     // The rows that still share the pour carry the card's figures; a row whose
     // items are all gone from the pour shows its tally only.
     const pourOut = out.filter(item => !afterDate.has(item.id));
-    const offCardPouring = items.some(item => item && offCard.has(item.key));
+    const offCardPouring = items.some(item => item && !gone.has(item.key) && offCard.has(item.key));
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
     const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
@@ -396,7 +403,7 @@
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });
-    return {
+    return savingsLinkTarget.bindStackCardReserves({
       items: out,
       ...(details.length ? { details } : {}),
       totals: {
@@ -408,7 +415,7 @@
         trust: complete ? running : 'unavailable',
         reasons,
       },
-    };
+    }, cardReserves);
   }
   const isStackFigure = v => typeof v === 'number' && Number.isFinite(v);
   const stackCents = v => Math.round(v * 100);
@@ -466,6 +473,8 @@
       if (row.billPaymentVerified === true) return posted === cents ? 'posted-verified' : 'posted-differs';
       return posted === cents && posted === stackBillPlannedCents(row) ? 'posted-equal' : 'posted-differs';
     }
+    // A sorted pending bill payment (OD-089) is paid. It is never more certain than estimated, and it draws no Pending mark.
+    if (row.sortedPendingPayment === true) return 'sorted-pending';
     // A pending payment that carries the bill-paid tie (billPaymentPendingTie): paid, marked pending, estimated at most.
     if (row.billPaymentPendingTie === true) return 'pending-tied';
     return billPaidState(row) === 'paid' ? 'pending' : 'none';
@@ -474,7 +483,7 @@
   // amount's trust below, the page's paid check (stackBillPaid) and stackSummary.bills.paid all read it,
   // so paid is the sum of the checked rows by construction.
   function stackBillPaidEvidence(evidence) {
-    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied';
+    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending';
   }
   function publishStackBillParts(view, bills) {
     const rows = Array.isArray(view.bills) ? view.bills : [];
@@ -492,7 +501,8 @@
       mark.row.stackBillPaid = stackBillPaidEvidence(evidence);
       // A tied pending payment is never more certain than estimated, nor than the plan it is counted at.
       const plan = billScheduleDisplayTrust(mark.row);
-      const trust = evidence === 'pending-tied' ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
+      const trust = evidence === 'pending-tied' || evidence === 'sorted-pending'
+        ? (plan == null || plan === 'calculated' ? 'estimated' : plan)
         : stackBillPaidEvidence(evidence) ? mark.row.displayAmountTrust : billScheduleDisplayTrust(mark.row);
       // Never more certain than the row's own word: no word stays no word.
       if (trust != null) mark.row.stackBillAmountTrust = trust;
@@ -651,22 +661,32 @@
     if (snapshot) periodRecordedSnapshotByPeriod.set(view, snapshot);
   }
   const STACK_SURPLUS_CARD_HOLD = 'Surplus after deductions is unavailable: a card purchase is not yet matched and no earlier reliable picture is saved.';
+  // Dale (#821 comment 7431852402, 2026-12-05): a paired, posted
+  // Bills-to-savings move dated on payday or up to 3 days after it counts as
+  // the closing surplus of the period that payday closes; anything later
+  // leaves the chip blank. The earliest move in the window is the closing
+  // transfer; moves on that one date sum, as before.
+  const PAYDAY_TRANSFER_WINDOW_DAYS = 3;
   function paydayTransferSurplus(view, plan, asOf, opts) {
     if (!(view.timelineRole === 'past' || view.lookback === true)) return null;
     const day = addDays(view.end, 1);
     if (!day || day < '2026-09-01' || day > asOf) return null;
-    const published = amount => ({ amount, asOf: day, basis: 'posted-payday-transfer', projected: false,
+    const lastDay = addDays(day, PAYDAY_TRANSFER_WINDOW_DAYS);
+    const published = (amount, transferDate) => ({ amount, asOf: transferDate, basis: 'posted-payday-transfer', projected: false,
       terms: null, trust: 'calculated' });
     // A close that saved its own surplus (OD-099) reads that field in stackSurplus, never this retained balance. A close
     // without it still shows the surplus its posted payday transfer proved (Dale: the next payday morning's Bills-to-savings
-    // move); nothing reconstructed or retained beyond that transfer is published.
+    // move, or up to 3 days later); nothing reconstructed or retained beyond that transfer is published.
     // The saved field always wins (OD-099): no later live read replaces it.
     if (view.capturedClose && view.closeStackSurplus) return null;
-    const proved = view.capturedClose && view.paydayTransferDate === day && Number.isFinite(view.balanceAfterDeductions)
-      ? published(view.balanceAfterDeductions) : null;
+    const inWindow = date => typeof date === 'string' && date >= day && date <= lastDay;
+    const proved = view.capturedClose && inWindow(view.paydayTransferDate) && Number.isFinite(view.balanceAfterDeductions)
+      ? published(view.balanceAfterDeductions, view.paydayTransferDate) : null;
     const saved = proved;
     // Only a later qualified observation can replace a sealed result, even if the
-    // original had no transfer. An older served record may have only its capture time.
+    // original had no transfer — and only with an earlier pair or a same-day
+    // correction, never with a later pair while the earlier proof stands.
+    // An older served record may have only its capture time.
     const sealedAt = view.paydayTransferReadAt ?? (proved ? null : view.capturedClose?.capturedAt);
     if (view.capturedClose && !(Date.parse(opts?.paydayTransferReadAt) > Date.parse(sealedAt))) return saved;
     const window = opts?.currentPeriodActuals?.transactionWindow;
@@ -676,12 +696,22 @@
     // notes, directions, duplicate identities and conflicting counterparties. Both sides of the Bills-to-savings
     // transfer must be posted and paired (Grok Bot, rule 17): a Bills debit whose receiving side is only inferred
     // from a learned destination (no destination transaction) is not proof of a surplus.
-    const transfers = householdInternalMovements(plan, opts).filter(row => row.date === day
+    const paired = householdInternalMovements(plan, opts).filter(row => inWindow(row.date)
       && row.destinationTransactionId != null && row.provenance?.evidence === 'td-tfr-reference-pair'
       && row.sourceAccountId === BILLS_ACCOUNT_ID && row.destinationAccountId === DESIGNATED_RESERVE_ID);
-    if (!transfers.length) return saved;
-    const cents = transfers.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
-    return Number.isSafeInteger(cents) ? published(cents / 100) : null;
+    if (!paired.length) return saved;
+    // The earliest move in the window closes the period; a later move in the
+    // window cannot replace it, and the window must cover the move's own date.
+    const transferDate = paired.reduce((earliest, row) => (row.date < earliest ? row.date : earliest), paired[0].date);
+    if (!(window.startDate <= transferDate && transferDate <= window.endDate) || transferDate > asOf) return saved;
+    // A retained earlier transfer is already proved: a newer cohort's later
+    // in-window pair does not replace it. Only a superseding archive
+    // correction moves the proved date; a same-day correction (same date, new
+    // amount) and an even earlier pair (the earliest-move rule) still apply.
+    if (proved && transferDate > view.paydayTransferDate) return proved;
+    const cents = paired.filter(row => row.date === transferDate)
+      .reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
+    return Number.isSafeInteger(cents) ? published(cents / 100, transferDate) : null;
   }
   function stackSurplus(view, bills) {
     const projected = view.evidenceState === 'projected';

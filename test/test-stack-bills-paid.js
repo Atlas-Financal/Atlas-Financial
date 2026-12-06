@@ -256,9 +256,32 @@ console.log('5. Mutants');
   const PAID_FILTER = "    const paid = rows.filter(row => row.stackBillPaid);";
   const allRows = compile(replaceOnce(SOURCE, PAID_FILTER, '    const paid = rows;', 'all rows'));
   ok(caseResult(allRows, CASES[1][1]).b.paid === 150, 'counting every Bills row as paid is caught (none paid reads 150)');
-  const pending = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied';\n", "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'pending';\n", 'pending'));
-  ok(caseResult(pending, CASES[2][1]).b.paid === 150, 'counting a pending payment as paid is caught (some paid reads 150)');
-  const differs = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied';\n", "    return evidence !== 'none';\n", 'differs'));
+  // A short sorted pending payment (note-tied, under the plan) publishes evidence 'pending' and stays out of Bills paid.
+  // An unsorted full pending publishes 'none', the same word as no payment, so it cannot show this mutant.
+  const shortPending = [
+    pay('Invented hydro', '2026-10-12', 90),
+    pay('Invented internet', '2026-10-13', 40, { pending: true, notes: 'bill paid: Invented internet' }),
+  ];
+  function sortedPartialView(Forecast) {
+    const w = H.baseWorld();
+    w.bills = [HYDRO, { ...NET, rule: { lunchMoneyItemNames: ['Invented internet'] } }];
+    w.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }), ...shortPending];
+    const o = H.observe(w); if (o.error) throw o.error;
+    const rec = Forecast.recommend(o.plan, w.asOf, { currentPeriodActuals: o.packet });
+    return rec.payPeriodViews.find(v => v.start === '2026-10-09');
+  }
+  function sortedPartialResult(Forecast, cards = CARDS) {
+    const v = sortedPartialView(Forecast);
+    const b = v && v.stackSummary && v.stackSummary.bills;
+    const h = billsCard(v, cards);
+    return { v, b, h, checkedOnCard: checkedCents(v, h) };
+  }
+  const shortLive = sortedPartialResult(F);
+  ok(shortLive.b && shortLive.b.paid === 90 && shortLive.v.bills.some(r => r.id === 'internet' && r.stackBillPaymentEvidence === 'pending' && r.stackBillPaid === false),
+    'a short sorted pending payment stays out of Bills paid', JSON.stringify(shortLive.b && { paid: shortLive.b.paid, internet: (shortLive.v.bills || []).filter(r => r.id === 'internet').map(r => [r.stackBillPaymentEvidence, r.stackBillPaid, r.stackBillAmount]) }));
+  const pending = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending';\n", "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending' || evidence === 'pending';\n", 'pending'));
+  ok(sortedPartialResult(pending).b.paid === 150, 'counting a pending payment as paid is caught (some paid reads 150)');
+  const differs = compile(replaceOnce(SOURCE, "    return evidence === 'posted-equal' || evidence === 'posted-verified' || evidence === 'pending-tied' || evidence === 'sorted-pending';\n", "    return evidence !== 'none';\n", 'differs'));
   ok(caseResult(differs, CASES[3][1]).b.paid === 150, 'counting a differing payment as paid is caught (it reads 150)');
   const PART = "    const rows = (Array.isArray(view.bills) ? view.bills : []).filter(row => row && row.stackBillPart === 'other');";
   const anyPart = compile(replaceOnce(SOURCE, PART, "    const rows = (Array.isArray(view.bills) ? view.bills : []).filter(row => row && row.stackBillPart);", 'any part'));
@@ -286,7 +309,7 @@ console.log('5. Mutants');
   ok(world(gateFuture, BOTH, p => p, '2026-11-06').stackSummary.bills.paid === null, 'gating a later period too is caught (it reads withheld, not 0)');
   // The card checks from its own rule (every matched payment) instead of Forecast's flag.
   const ownRule = loadCards(replaceOnce(fs.readFileSync(CARDS_FILE, 'utf8'), "var exact = r.stackBillPaid === true;", "var exact = r.stackBillPaymentEvidence !== 'none';", 'card rule'));
-  const r = caseResult(F, CASES[2][1], ownRule);
+  const r = sortedPartialResult(F, ownRule);
   ok(r.checkedOnCard !== cents(r.b.paid), 'a card check that is not Forecast\'s rule is caught (the checked rows no longer sum to paid)', `${r.checkedOnCard / 100} / ${r.b.paid}`);
 }
 

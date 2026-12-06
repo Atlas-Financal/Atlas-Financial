@@ -108,7 +108,7 @@ for (const [card, name] of [['travelvisa', 'Travel'], ['tdcc', 'Emerald']]) {
   ok(liBefore.filter(li => li.includes('class="is-pay')).map(titleOf).join() === OLD, `${name}: before, the same row printed "${OLD}"`);
   // The interest charge is also published under the generic payee (the observer keeps no name on it either); it is not a
   // payment, so it keeps exactly what Forecast published.
-  ok(liNow.map(titleOf).join('|') === ['Invented grocer', OLD, TITLE].join('|'),
+  ok(liNow.filter(li => !li.includes('class="is-sent')).map(titleOf).join('|') === ['Invented grocer', OLD, TITLE].join('|'),
     `${name}: ordinary card rows keep their published names (purchase, and the interest charge's generic one)`, liNow.map(titleOf).join('|'));
   ok(liNow.length === liBefore.length && liNow.every((li, i) => li === (li.includes('class="is-pay')
     ? liBefore[i].replace(`stack-sheet-txl">${OLD}<br>`, `stack-sheet-txl">${TITLE}<br>`) : liBefore[i]))

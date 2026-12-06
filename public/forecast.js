@@ -527,7 +527,7 @@
     opts = opts || {};
     const cycle = savingsDate(window?.start) ? spendingCycle(plan, window.start) : null;
     const packet = currentPeriodActualsPacket(opts);
-    const reconciliation = reconcileCardPurchases(packet?.transactions, { plan, debts, asOf, packet, paymentDiagnostics: true });
+    const reconciliation = reconcileCardPurchases(packet?.transactions, { plan, debts, asOf, packet, paymentDiagnostics: true, window, cycle });
     // The household budget's one pending/posted pairing (pendingPostedDuplicateIdSet): a pending row it calls a possible
     // replacement of its posted twin is that same charge, so a card counts the posted side once (Dale, 2026-11-22). Its own
     // exception carries through: a pending row the posting names as a distinct authorization (pendingEstimateIds) is a
@@ -536,7 +536,7 @@
     const pairs = new Map();
     const duplicateIds = pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs);
     return CardPeriodMovement.publish({ plan, debts, asOf, window, packet,
-      paymentAllocations: reconciliation.paymentAllocations,
+      paymentAllocations: reconciliation.paymentAllocations, purchaseRepaymentCarry: reconciliation.purchaseRepaymentCarry,
       windowQualified: cycle?.start === window?.start && cycle?.end === window?.end,
       balanceEvidence: opts.cardPeriodBalanceEvidence || null, overlay: opts.liveOverlay || null }, {
       date: savingsDate, cents: savingsCents, money: cardMoneyCents, addDays, skipParent: skipSplitParent,
@@ -13113,7 +13113,7 @@
       if (tx.coverageRef) byRef.set(tx.coverageRef, tx);
       if (tx.accountRole !== 'household-external' && (householdCashLocationId(tx) || isRevolvingCardAccount(tx))
         && (!finite(tx.amount) || !savingsDate(tx.date) || tx.currency?.trim().toLowerCase() !== 'cad'
-          || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence)) {
+          || tx.pendingPostedAmbiguous || (tx.pendingPostedDuplicate && !pendingBillReplacement(tx)) || tx.contradictoryEvidence)) {
         issue('cash-evidence-untrusted', 'Transaction dates, CAD units or pending identity are untrusted.');
       }
     }
@@ -13126,7 +13126,7 @@
     const recon = reconcileCardPurchases(transactions, {
       plan, asOf: day, packet: packet || {}, debts: opts.debts, observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay,
     });
-    let weeklyFunding = 0, directFunding = 0, cardFunding = 0, pendingBillsHousehold = 0, categoryCardCash = 0;
+    let weeklyFunding = 0, directFunding = 0, cardFunding = 0, pendingBillsHousehold = 0, categoryCardCash = 0, sortedPendingOut = 0;
     let weeklyCardOutside = 0;
     let fundingEventCount = 0;
     const usedCash = new Set();
@@ -13195,9 +13195,9 @@
     if (weeklyCardOutside > 0) weeklyFunding = roundCent(weeklyFunding - Math.min(weeklyCardOutside, Math.max(0, weeklyFunding)));
     for (const tx of transactions) {
       if (tx?.pending !== true || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || !(tx.amount > 0)) continue;
-      if (!eligibleIds.has(String(tx.id)) && tx.pendingMatchingCardPaidBill !== true) {
-        issue('pending-bills-purpose-unconfirmed', 'A pending Bills debit is not assigned to a known remaining cash requirement.');
-      }
+      const settles = settlesSortedPendingBill(packet, tx);
+      if (settles === 'sorted') sortedPendingOut = roundCent(sortedPendingOut + tx.amount);
+      if (!eligibleIds.has(String(tx.id)) && tx.pendingMatchingCardPaidBill !== true && !settles) issue('pending-bills-purpose-unconfirmed', 'A pending Bills debit is not assigned to a known remaining cash requirement.');
     }
     const target = budget && finite(budget.hold) ? budget.hold : null;
     const funded = roundCent(weeklyFunding + directFunding + cardFunding);
@@ -13207,7 +13207,7 @@
     // carry / noncategory card bills enter this separate cash term.
     const additionalCardCash = coverage.status === 'ready' && finite(coverage.reservedCash)
       ? roundCent(Math.max(0, coverage.reservedCash - categoryCardCash)) : coverage.status === 'incumbent' ? 0 : null;
-    let futureIncome = 0, remainingBills = 0, otherOutflows = 0;
+    let futureIncome = 0, remainingBills = 0, otherOutflows = sortedPendingOut; // a sorted pending bill payment: out of Bills at posting
     const futureCashKeys = new Set(), evidence = [], coveredMinimums = [];
     const addCash = (key, amount, kind, source) => {
       if (futureCashKeys.has(key)) { issue('future-cash-identity-reused', 'A remaining cash occurrence is duplicated.'); return; }
@@ -18500,7 +18500,7 @@
     billPaymentState, billPaymentHistorySummary, fixedBillPartialPayment, recurringInsideOpening,
     calendarOccurrenceRepresented, coveredCardMinimum, carriedCardRemainderEvents, billRowObligationId, TRAJECTORY_MINIMUM_ACTUALS,
     withCoveredCardMinimums, billRowObservationKeys, prepaidBillSettledBy, scheduledFeeReserve,
-    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections,
+    qualifiedBillTerms, billRowsAmountUnknown, isCarriedBillRow, calendarBillSections, settlesSortedPendingBill, pendingBillReplacement,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-bills') : root.ForecastBills);
 

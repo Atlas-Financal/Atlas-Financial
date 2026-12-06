@@ -65,3 +65,5 @@ html.stack-view .sc-acct.sc-pending{opacity:.72}
 html.stack-view .sc-unavailable{margin:14px 0 0;font-size:15px;color:var(--sc-muted)}
 /* On the narrowest phones the Bills account figure's "now" drops under the amount, so the title and the smaller sub line keep room to stay one line each and the closed head holds its height. */
 @media (max-width:359px){html.stack-view .sc-billsacct:not([open])>summary{column-gap:8px}html.stack-view .sc-billsacct:not([open]) .sc-f{white-space:normal;text-align:right;font-size:21px}html.stack-view .sc-billsacct:not([open]) .sc-s{font-size:12px}html.stack-view .sc-billsacct:not([open]) .sc-f i{display:block;line-height:1.1}}
+html.stack-view .sc-sub{margin:14px 0 2px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.7;list-style:none}
+html.stack-view .sc-when{display:block;margin-top:2px;font-size:13px;font-weight:500;opacity:.68}

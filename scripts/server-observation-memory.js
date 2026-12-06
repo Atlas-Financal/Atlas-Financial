@@ -106,7 +106,7 @@ function amountFixedDerivation(value) {
     billIds: [], obligationIds: [] };
 }
 // The bill sheet's payment history (Dale, 2026-11-18): per plan row only its id
-// and its payments' dates and amounts, the six month keys and the read date.
+// and its payments' dates and amounts, month-level exclusions and the read date.
 // Anything not in exactly this clean shape replays as unavailable.
 const BILL_HISTORY_REASONS = new Set(['history-unavailable', 'history-incomplete', 'history-too-short']);
 function billPaymentHistory(value) {
@@ -133,10 +133,14 @@ function billPaymentHistory(value) {
       && Array.isArray(row.excludedAmbiguousMonths) && row.excludedAmbiguousMonths.length > 0
       && row.excludedAmbiguousMonths.length <= row.excludedAmbiguous
       && row.excludedAmbiguousMonths.every((m, i, all) => months.includes(m) && (i === 0 || m > all[i - 1])))) return null;
+    const pendingGroups = row.unconfirmedGroupMonths;
+    if (pendingGroups !== undefined && !(Array.isArray(pendingGroups) && pendingGroups.length > 0
+      && pendingGroups.every((m, i) => months.includes(m) && (i === 0 || m > pendingGroups[i - 1])))) return null;
     return { billId: row.billId, status: 'complete',
       payments: row.payments.map(p => ({ date: p.date, amount: p.amount })),
       ...(row.excludedAmbiguous !== undefined
-        ? { excludedAmbiguous: row.excludedAmbiguous, excludedAmbiguousMonths: row.excludedAmbiguousMonths.slice() } : {}) };
+        ? { excludedAmbiguous: row.excludedAmbiguous, excludedAmbiguousMonths: row.excludedAmbiguousMonths.slice() } : {}),
+      ...(pendingGroups !== undefined ? { unconfirmedGroupMonths: pendingGroups.slice() } : {}) };
   };
   if (!day(value.asOf) || !Array.isArray(months) || months.length !== 6 || !months.every(month)
     || months[5] !== value.asOf.slice(0, 7) || !months.every((m, i) => i === 0 || m > months[i - 1])

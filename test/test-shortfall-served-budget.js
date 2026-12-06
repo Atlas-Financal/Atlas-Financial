@@ -13,8 +13,9 @@
 //      balance on its Bills account card and the surplus Forecast publishes for the active pay period, and prints no
 //      spending permission, no "Money available" and no pooled or available-now cash figure.
 //
-// What the Stack does not print: the Expected Bills balance at period end or the former funding-schedule notice.
-// The expected balance is proved at Forecast's publication. The closed face carries the amount-free #2095 marker.
+// What the Stack does not print: the Expected Bills balance at period end. The Stack prints none of that figure,
+// of "Payday check unavailable" or of the funding-schedule-unavailable line (those were the old page's wording), so
+// the figure is proved here at Forecast's publication, not on the page. If the Stack ever prints it, assert it here.
 //
 // Invented values only (test/fixtures/card-coverage-aggregate-world.js); data.json and periods.json are never read.
 // Every expected figure below is worked by hand from the invented inputs.
@@ -92,8 +93,6 @@ const WORLDS = [
     eq([s.schedule.status, s.schedule.reason, s.schedule.paydays], ['unavailable', 'Budget funding schedule unavailable.', []],
       w.label + ': Forecast publishes the payday funding schedule as unavailable');
     eq(s.today.contribution, null, w.label + ': the payday check (the from-today contribution) is withheld');
-    ok(s.cards.includes('data-shortfall-unavailable>Payday check unavailable</span>')
-      && !s.cards.includes('data-shortfall-reported'), w.label + ': a held check shows only the neutral marker');
 
     // Forecast: the period-end Bills balance, at its hand value, estimated and never a spending permission.
     eq([s.balance.status, s.balance.trust, s.balance.scope, s.balance.accountId], ['ready', 'estimated', 'bills-only', 'chequing-a'],
@@ -134,8 +133,6 @@ const WORLDS = [
     const allocation = s.advice.paydayAllocation;
     eq([allocation.obligations.shortfall, allocation.essentials.wanted, allocation.essentials.shortfall], [25 - 12, 150 - 10, 150 - 10],
       'control: Forecast reports the payday shortfall (obligations 25 - 12, essentials 150 - 10 unfunded)');
-    ok(s.cards.includes('data-shortfall-reported>Payday shortfall reported</span>')
-      && !s.cards.includes('data-shortfall-unavailable'), 'control: a known shortfall shows only the plain marker');
     eq(s.balance.amount, 12 - 25 - 150, 'control: period-end Bills ' + (12 - 25 - 150));
     ok(s.cards.includes('<span class="sc-f">' + money(12) + '<i> now</i>'), 'control: the Stack Bills account card prints the posted Bills balance ' + money(12));
   }
