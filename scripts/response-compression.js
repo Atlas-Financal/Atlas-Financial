@@ -15,8 +15,9 @@
 // compressed only when its status is 200, it carries no Content-Encoding of
 // its own, it sets no cookie, and its body is at least MIN_BYTES.
 //
-// Built-in zlib only: Brotli (quality 4, a fast level) when the client
-// accepts it, else gzip, else identity. Every allowlisted 200, whether
+// Built-in zlib only: Brotli (quality 4, a fast level; quality 11 for static
+// page files from a content-addressed cache filled at start and on first use)
+// when the client accepts it, else gzip, else identity. Every allowlisted 200, whether
 // compressed or not, carries Vary: Accept-Encoding so a shared cache never
 // serves one encoding to a client that asked for another. No other header
 // is changed; Content-Length is restated for the encoded body.
@@ -27,12 +28,81 @@
 // nothing), and no session token or CSRF value is ever in them.
 
 const zlib = require('zlib');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const MIN_BYTES = 1024;
 const STATIC_EXTENSIONS = /\.(?:html|js|css|json|svg|webmanifest)$/i;
 const ROUTES = new Set(['/', '/index.html', '/data.json', '/balance-history.json']);
 const EXCLUDED_PREFIXES = /^\/(?:login|logout|healthz|assistant|settlement|\.well-known)(?:[\/.]|$)/i;
 const COMPRESSIBLE_TYPE = /^(?:text\/|application\/(?:json|javascript|manifest\+json)|image\/svg\+xml)/i;
+
+// Static page files (scripts, stylesheets, HTML, SVG, the web manifest) are the same bytes on every request, so a
+// slower, smaller Brotli level is worth computing once. The cache is CONTENT-ADDRESSED: its key is the sha-256 of
+// the exact decoded body about to be sent, so a hit can only ever be the encoding of those very bytes (a changed
+// file, or a response that happens to differ, simply misses and is sent as before). Dynamic JSON never uses it.
+const STATIC_QUALITY = 11;
+const FAST_QUALITY = 4;
+const STATIC_CACHEABLE = /\.(?:js|css|html|svg|webmanifest)$/i;
+const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+const staticBrotli = new Map();   // sha-256 hex of the decoded body -> Buffer encoded at STATIC_QUALITY
+const staticPending = new Set();  // keys being computed now
+const staticNoGain = new Set();  // keys whose best-level encoding was not smaller: never retried
+let staticBytes = 0;
+
+function bodyKey(body) { return crypto.createHash('sha256').update(body).digest('hex'); }
+
+function brotliAt(body, quality, done) {
+  return zlib.brotliCompress(body, {
+    params: {
+      [zlib.constants.BROTLI_PARAM_QUALITY]: quality,
+      [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length,
+    },
+  }, done);
+}
+
+// Fill the cache for one decoded body in the background (an async zlib job, off the event loop). Any failure, a full
+// cache or a duplicate request leaves the fast path as the only path.
+function fillStatic(key, body) {
+  if (staticBrotli.has(key) || staticPending.has(key) || staticNoGain.has(key)) return;
+  if (staticBytes + body.length > MAX_CACHE_BYTES) return;
+  staticPending.add(key);
+  try {
+    brotliAt(body, STATIC_QUALITY, (err, encoded) => {
+      staticPending.delete(key);
+      if (err || !encoded) return;
+      if (encoded.length >= body.length) { staticNoGain.add(key); return; }
+      if (staticBrotli.has(key) || staticBytes + encoded.length > MAX_CACHE_BYTES) return;
+      staticBrotli.set(key, encoded);
+      staticBytes += encoded.length;
+    });
+  } catch (_) { staticPending.delete(key); }
+}
+
+// Warm the cache from the public directory right after the server starts listening: one file at a time, in the
+// background, never awaited by anything that serves. A file that cannot be read is skipped.
+async function warmStatic(dir) {
+  let names = [];
+  try { names = (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && STATIC_CACHEABLE.test(e.name)).map(e => e.name).sort(); } catch (_) { return 0; }
+  let warmed = 0;
+  for (const name of names) {
+    try {
+      const body = await fs.promises.readFile(path.join(dir, name));
+      if (body.length < MIN_BYTES) continue;
+      const key = bodyKey(body);
+      if (staticBrotli.has(key) || staticNoGain.has(key)) continue;
+      const encoded = await new Promise(resolve => brotliAt(body, STATIC_QUALITY, (err, out) => resolve(err ? null : out)));
+      if (!encoded) continue;
+      if (encoded.length >= body.length) { staticNoGain.add(key); continue; }
+      if (staticBrotli.has(key) || staticBytes + encoded.length > MAX_CACHE_BYTES) continue;
+      staticBrotli.set(key, encoded);
+      staticBytes += encoded.length;
+      warmed += 1;
+    } catch (_) { /* skipped: the fast path still serves it */ }
+  }
+  return warmed;
+}
 
 function allowlisted(req) {
   if (req.method !== 'GET') return false;
@@ -140,7 +210,27 @@ function compressAllowlisted(req, res, next) {
     // redirect, a 404 or an error keeps exactly the headers it had.
     if (res.statusCode === 200 && !res.headersSent) res.vary('Accept-Encoding');
     if (!coding || !shouldCompress(res, body)) return finishIdentity();
+    // A client that accepts Brotli gets the pre-computed best-level encoding of this exact static body when it is
+    // ready; otherwise today's fast path runs and the best level is computed in the background for the next request.
+    let staticKey = null;
+    if (coding === 'br' && STATIC_CACHEABLE.test(req.path)) {
+      staticKey = bodyKey(body);
+      const ready = staticBrotli.get(staticKey);
+      if (ready) {
+        // Same shape as the fast path below: answered on a later turn, and a response whose headers were flushed
+        // in the meantime goes out as is.
+        setImmediate(() => {
+          if (res.destroyed) return;
+          if (res.headersSent) return finishIdentity();
+          res.setHeader('Content-Encoding', coding);
+          res.setHeader('Content-Length', ready.length);
+          res.end(ready, callback);
+        });
+        return res;
+      }
+    }
     compressBody(coding, body, (err, encoded) => {
+      if (staticKey && !err) fillStatic(staticKey, body);
       if (res.destroyed) return;
       // Headers flushed while zlib ran cannot be changed any more: send the
       // body as is rather than throw ERR_HTTP_HEADERS_SENT in this callback.
@@ -155,4 +245,5 @@ function compressAllowlisted(req, res, next) {
   return next();
 }
 
-module.exports = { compressAllowlisted, negotiate, allowlisted, MIN_BYTES };
+module.exports = { compressAllowlisted, negotiate, allowlisted, MIN_BYTES, warmStatic,
+  staticCacheStatus: () => ({ entries: staticBrotli.size, bytes: staticBytes, pending: staticPending.size }) };

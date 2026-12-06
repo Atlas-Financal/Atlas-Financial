@@ -1,0 +1,1 @@
+["static page files are served at Brotli quality 11 from a content-addressed cache (start-up warm-up and first use); dynamic JSON, gzip and identity clients and every gate, cookie and CSP are unchanged"]
