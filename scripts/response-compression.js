@@ -48,6 +48,7 @@ const STATIC_CACHEABLE = /\.(?:js|css|html|svg|webmanifest)$/i;
 const MAX_CACHE_BYTES = 8 * 1024 * 1024;
 const staticBrotli = new Map();   // sha-256 hex of the decoded body -> Buffer encoded at STATIC_QUALITY
 const staticPending = new Set();  // keys being computed now
+const staticNoGain = new Set();  // keys whose best-level encoding was not smaller: never retried
 let staticBytes = 0;
 
 function bodyKey(body) { return crypto.createHash('sha256').update(body).digest('hex'); }
@@ -64,14 +65,15 @@ function brotliAt(body, quality, done) {
 // Fill the cache for one decoded body in the background (an async zlib job, off the event loop). Any failure, a full
 // cache or a duplicate request leaves the fast path as the only path.
 function fillStatic(key, body) {
-  if (staticBrotli.has(key) || staticPending.has(key)) return;
+  if (staticBrotli.has(key) || staticPending.has(key) || staticNoGain.has(key)) return;
   if (staticBytes + body.length > MAX_CACHE_BYTES) return;
   staticPending.add(key);
   try {
     brotliAt(body, STATIC_QUALITY, (err, encoded) => {
       staticPending.delete(key);
-      if (err || !encoded || encoded.length >= body.length) return;
-      if (staticBytes + encoded.length > MAX_CACHE_BYTES) return;
+      if (err || !encoded) return;
+      if (encoded.length >= body.length) { staticNoGain.add(key); return; }
+      if (staticBrotli.has(key) || staticBytes + encoded.length > MAX_CACHE_BYTES) return;
       staticBrotli.set(key, encoded);
       staticBytes += encoded.length;
     });
@@ -89,9 +91,11 @@ async function warmStatic(dir) {
       const body = await fs.promises.readFile(path.join(dir, name));
       if (body.length < MIN_BYTES) continue;
       const key = bodyKey(body);
-      if (staticBrotli.has(key)) continue;
+      if (staticBrotli.has(key) || staticNoGain.has(key)) continue;
       const encoded = await new Promise(resolve => brotliAt(body, STATIC_QUALITY, (err, out) => resolve(err ? null : out)));
-      if (!encoded || encoded.length >= body.length || staticBytes + encoded.length > MAX_CACHE_BYTES) continue;
+      if (!encoded) continue;
+      if (encoded.length >= body.length) { staticNoGain.add(key); continue; }
+      if (staticBrotli.has(key) || staticBytes + encoded.length > MAX_CACHE_BYTES) continue;
       staticBrotli.set(key, encoded);
       staticBytes += encoded.length;
       warmed += 1;

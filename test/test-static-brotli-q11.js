@@ -157,7 +157,7 @@ test('warmStatic precomputes the static files of a directory, skips small and no
 
 const PASS = ['synthetic', 'site', 'password'].join('-');
 const SECRET = ['synthetic', 'session', 'secret', '0123456789'].join('-');
-let child = null, port = 0, cookie = '';
+let child = null, port = 0, cookie = '', serverStderr = '';
 before(async () => {
   port = await freePort();
   const env = { ...process.env, SITE_PASSWORD: PASS, SESSION_SECRET: SECRET, PORT: String(port) };
@@ -165,7 +165,7 @@ before(async () => {
   delete env.NODE_ENV;
   child = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
-  child.stderr.on('data', c => { stderr += c; });
+  child.stderr.on('data', c => { stderr += c; serverStderr += c; });
   const deadline = Date.now() + 30000;
   for (;;) {
     try { if ((await request(port, { path: '/healthz' })).status === 200) break; } catch { /* not up yet */ }
@@ -219,6 +219,10 @@ test('server: signed in, scripts decode to the exact file bytes, reach the best 
     }
     assert.ok(varies(r), `${f}: Vary`);
   }
+  // The start-up warm-up must not take the server down (a thrown error in the start callback once did).
+  assert.equal(child.exitCode, null, 'the server process is still running');
+  assert.ok(!/FATAL/.test(serverStderr), 'no start-up failure on stderr: ' + serverStderr);
+  assert.equal((await request(port, { path: '/healthz' })).status, 200, 'and still healthy');
   const data = await request(port, { path: '/data.json', headers: { cookie, ...AE_BR } });
   assert.equal(data.status, 200);
   assert.ok(decode(data).equals((await request(port, { path: '/data.json', headers: { cookie } })).raw), 'data.json decodes to its identity bytes');
