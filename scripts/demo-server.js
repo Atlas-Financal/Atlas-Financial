@@ -29,7 +29,7 @@ const ASSETS = [
   'forecast-page-publication.js', 'forecast-bills.js', 'forecast-ledger-reading.js', 'forecast-savings.js', 'forecast-budget-inputs.js', 'forecast-period-waterfall.js', 'forecast-recommend.js', 'forecast-trajectory.js', 'forecast.js',
   'forecast-chequing.js', 'bill-detail.js',
   'stack-boot.js', 'stack-shell.js', 'stack-waterfall.js', 'stack-cards.js', 'stack-credit.js', 'stack-sheet.js',
-  'fonts.css', 'styles.css', 'nav-glass.css',
+  'fonts.css', 'styles.css',
   'bill-detail.css', 'running-build.css', 'atlas-toolbar.css',
   'budget-stack-fonts.css', 'stack.css', 'stack-waterfall.css', 'stack-cards.css',
   'stack-credit.css', 'stack-sheet.css', 'fonts/Geist.woff2', 'fonts/GeistMono.woff2',
