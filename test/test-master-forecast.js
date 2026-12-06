@@ -385,7 +385,7 @@ console.log('\n=== no planned debt unless explicitly permitted ===');
     defaults: { targetBuffer: 500 },
     income: [{
       id: 'keep-horizon', label: 'Horizon marker', frequency: 'monthly',
-      anchor: '2026-08-01', amount: 0, confidence: 'confirmed',
+      anchor: '2026-08-01', day: 1, amount: 0, confidence: 'confirmed',
     }],
     commitments: [
       { id: 'gap-item', label: 'Unfunded', date: F.addDays(AS_OF, 20), amount: 2000, confidence: 'confirmed' },
@@ -563,7 +563,7 @@ console.log('\n=== HELOC limit is a planning boundary, not cash (B70) ===');
     defaults: { targetBuffer: 500 },
     income: [{
       id: 'keep-horizon', label: 'Horizon marker', frequency: 'monthly',
-      anchor: '2026-08-01', amount: 0, confidence: 'confirmed',
+      anchor: '2026-08-01', day: 1, amount: 0, confidence: 'confirmed',
     }, {
       id: 'later-cover', label: 'Later cover', frequency: 'once', date: laterPay,
       amount: 2500, confidence: 'confirmed',
@@ -603,7 +603,7 @@ console.log('\n=== HELOC limit is a planning boundary, not cash (B70) ===');
     defaults: { targetBuffer: 500 },
     income: [{
       id: 'keep-horizon', label: 'Horizon marker', frequency: 'monthly',
-      anchor: '2026-08-01', amount: 0, confidence: 'confirmed',
+      anchor: '2026-08-01', day: 1, amount: 0, confidence: 'confirmed',
     }],
   });
   const unusedHeloc = { id: 'heloc', label: 'HELOC', rate: 4.90, balance: 100000, pending: 0, limit: 202654 };
@@ -636,7 +636,7 @@ console.log('\n=== HELOC limit is a planning boundary, not cash (B70) ===');
     defaults: { targetBuffer: 500 },
     income: [{
       id: 'keep-horizon', label: 'Horizon marker', frequency: 'monthly',
-      anchor: '2026-08-01', amount: 0, confidence: 'confirmed',
+      anchor: '2026-08-01', day: 1, amount: 0, confidence: 'confirmed',
     }, {
       id: 'after-deadline', label: 'Pay after deadline', frequency: 'once',
       date: F.addDays(AS_OF, 14), amount: 5000, confidence: 'confirmed',
@@ -736,7 +736,7 @@ console.log('\n=== HELOC limit is a planning boundary, not cash (B70) ===');
     defaults: { targetBuffer: buffer },
     income: [{
       id: 'keep-horizon', label: 'Horizon marker', frequency: 'monthly',
-      anchor: '2026-08-01', amount: 0, confidence: 'confirmed',
+      anchor: '2026-08-01', day: 1, amount: 0, confidence: 'confirmed',
     }, {
       id: 'after-deadline', label: 'Pay after deadline', frequency: 'once',
       date: laterIncome, amount: 5000, confidence: 'confirmed',
@@ -992,7 +992,7 @@ console.log('\n=== undated requirements withhold permission; ranges stay ranges 
     defaults: { targetBuffer: buffer },
     income: [{
       id: 'keep-horizon', label: 'Horizon marker', frequency: 'monthly',
-      anchor: '2026-08-01', amount: 0, confidence: 'confirmed',
+      anchor: '2026-08-01', day: 1, amount: 0, confidence: 'confirmed',
     }],
     commitments: [{
       id: 'dated-range', label: 'A dated range', date: due,
