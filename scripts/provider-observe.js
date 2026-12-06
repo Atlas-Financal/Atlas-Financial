@@ -5394,7 +5394,7 @@ function savingsPoolObservations(data, normalized, accountMap) {
 // an unresolved pool movement. It counts as paid on its item and leaves the pot
 // once (Forecast reads the sorted row itself), so it no longer marks the whole
 // pool "pending". Anything else pending on the account (an unsorted debit, a
-// credit, a replaced or mismatch-flagged row) keeps the hold, and so does a
+// replaced or mismatch-flagged row, a credit that is not a plain incoming move) keeps the hold, and so does a
 // pending row with no evidence entry. Only the observer's own link evidence
 // decides; nothing is matched here.
 function releaseSortedPendingSavingsState(pools, packet) {
@@ -5412,7 +5412,11 @@ function releaseSortedPendingSavingsState(pools, packet) {
         && typeof row.occurrenceKey === 'string' && row.occurrenceKey !== '' && tx.amount > 0
         && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null;
     };
-    if (!pendingRows.every(sorted)) continue;
+    // OD-094 / #2209: a pending credit INTO the account only adds to a balance the posted stock excludes, so the posted
+    // stock stays the safe one (it can understate, never overstate). Only a debit or an unknown row could overstate it.
+    const incoming = tx => tx.amount < 0 && Number.isFinite(tx.amount)
+      && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null;
+    if (!pendingRows.every(tx => sorted(tx) || incoming(tx))) continue;
     account.pendingState = onAccount.some(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence)) ? 'unknown'
       : packet.pendingCoverage === 'complete' ? 'clear' : 'unknown';
   }

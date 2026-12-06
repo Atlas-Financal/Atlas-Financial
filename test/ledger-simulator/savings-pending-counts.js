@@ -174,6 +174,18 @@ async function proveSavingsPendingCounts() {
   const [stray] = await read(strayDebit, 29000, [1]);
   assert.equal(stray.backing.status, 'unavailable', 'an unsorted pending Savings debit still holds the backing');
   assert.match(stray.backing.reason, /Pending savings movement/);
+  // (7b) OD-094 / #2209: a pending move INTO the Savings account (a credit of $27.93) is not a debit that could
+  // overstate the pot: the posted balance, which excludes it, is the safe stock. It holds no backing. By hand the pour is
+  // unchanged from the no-move opening: kite 251.85, loom 290.00 - 251.85 = 38.15 (Funded 38.15, Spent 0).
+  const moveIn = purchase(1, { tag: null, cents: -2793, pending: true, key: 'pool' });
+  const [incoming] = await read(moveIn, 29000, [1]);
+  assert.equal(incoming.backing.status, 'ready', 'a plain pending move into the pot holds no backing');
+  assert.deepEqual(incoming.pour.get(KITE), [251.85, 251.85]);
+  assert.deepEqual(incoming.pour.get(ITEM), [38.15, 251.85], 'the pending credit adds nothing until it posts (posted stock only)');
+  // The same move beside an unsorted pending DEBIT out of the pot still holds: the debit could overstate the stock.
+  const [both] = await read(merge(moveIn, purchase(2, { tag: null, cents: 2793, pending: true, key: 'pool' })), 29000, [2]);
+  assert.equal(both.backing.status, 'unavailable', 'a pending debit out of the pot still holds the backing, move or no move');
+  assert.match(both.backing.reason, /Pending savings movement/);
   // (8) Spent passes Funded (#2032, the goal-remaining floor): loom is funded at
   // $38.15; a pending $50.00 line takes Spent to $50.00. Remaining is
   // max(38.15 - 50.00, 0) = $0, never negative, and the sheet says the excess:
