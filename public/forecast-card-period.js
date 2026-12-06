@@ -180,7 +180,7 @@
       && !(typeof primitives.skipParent === 'function' && primitives.skipParent(tx, packet))
       && !primitives.replacedPending?.(tx)
       // A released authorization hold and a fuel pre-authorization are not purchases (#1711; Codex on #2230).
-      && primitives.holdReleaseLeg?.(tx) !== true && primitives.fuelRow?.(tx) !== true
+      && primitives.holdReleaseLeg?.(tx) !== true && primitives.hasExplicitFuelEvidence?.(tx) !== true && primitives.isConfirmedFuelMerchant?.(tx) !== true
       && byCard.has(tx.atlasAccountId || tx.account) && primitives.date(tx.date))
       .map(tx => ({ tx, cardId: tx.atlasAccountId || tx.account, cents: primitives.money(tx) }))
       .filter(row => Number.isSafeInteger(row.cents) && row.cents > 0);

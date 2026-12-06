@@ -581,8 +581,7 @@
       // The row this same pairing matched to tx one for one (its id), or null: never a second matcher.
       pendingPostedPartner: tx => (tx && tx.id != null && pairs.get(String(tx.id))) || null,
       // The one hold/release decision (pendingHoldReleases): both legs are left off the card's rows and Spent.
-      holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet),
-      fuelRow: tx => hasExplicitFuelEvidence(tx) || isConfirmedFuelMerchant(tx),
+      holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet), hasExplicitFuelEvidence, isConfirmedFuelMerchant,
       otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true,
       classify: (tx, selectedPlan) => classifyCurrentPeriodTransaction(tx, selectedPlan,
         Object.assign({}, opts, { currentPeriodActuals: packet, useActuals: true })),
