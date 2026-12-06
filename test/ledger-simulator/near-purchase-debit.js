@@ -75,7 +75,7 @@ async function proveNearPurchaseDebit() {
   const fuel = await read([purchase('card', 4000, { label: 'Fuel', payee: 'INVENTED FUEL BAR' }), debit(4200)]);
   assert.equal(fuel.card[0], 0, 'a fuel pre-authorization attracts nothing');
   // 3. An e-transfer description rules the debit out, even beside a near purchase (#1982).
-  const etransfer = await read([purchase('card', 4000), debit(4200, { payee: 'INTERAC E-TRANSFER SENT', label: 'Transfer' })]);
+  const etransfer = await read([purchase('card', 4000), debit(4200, { payee: 'INTERAC E-TRANSFER SENT' })]);
   assert.equal(etransfer.card[0], 0, 'an e-transfer debit is never placed by a near purchase');
   // 4. When the pending purchase is no longer pending (posted) the inference drops.
   const posted = await read([purchase('card', 4000, { pending: false }), debit(4200)]);
