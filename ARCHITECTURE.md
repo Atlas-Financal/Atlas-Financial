@@ -246,7 +246,7 @@ When a statement file is the source:
 6. **Commit and push.** Render deploys within a couple of minutes.
 
 **Deploy-time minify** (SPEED, lead ruling #2141 7454596932). Render's build is
-`npm ci && node scripts/minify-public.js && npm prune --omit=dev`: it removes
+`npm ci --include=dev && node scripts/minify-public.js && npm prune --omit=dev`: it removes
 comments and whitespace from `public/*.js` on the throwaway build checkout
 (esbuild, a dev-only exact pin; no renaming, no source maps), then prunes back
 to the runtime dependency set, so the running server never loads esbuild and
