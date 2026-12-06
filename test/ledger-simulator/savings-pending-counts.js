@@ -174,18 +174,39 @@ async function proveSavingsPendingCounts() {
   const [stray] = await read(strayDebit, 29000, [1]);
   assert.equal(stray.backing.status, 'unavailable', 'an unsorted pending Savings debit still holds the backing');
   assert.match(stray.backing.reason, /Pending savings movement/);
-  // (7b) OD-094 / #2209: a pending move INTO the Savings account (a credit of $27.93) is not a debit that could
-  // overstate the pot: the posted balance, which excludes it, is the safe stock. It holds no backing. By hand the pour is
-  // unchanged from the no-move opening: kite 251.85, loom 290.00 - 251.85 = 38.15 (Funded 38.15, Spent 0).
-  const moveIn = purchase(1, { tag: null, cents: -2793, pending: true, key: 'pool' });
-  const [incoming] = await read(moveIn, 29000, [1]);
-  assert.equal(incoming.backing.status, 'ready', 'a plain pending move into the pot holds no backing');
-  assert.deepEqual(incoming.pour.get(KITE), [251.85, 251.85]);
-  assert.deepEqual(incoming.pour.get(ITEM), [38.15, 251.85], 'the pending credit adds nothing until it posts (posted stock only)');
-  // The same move beside an unsorted pending DEBIT out of the pot still holds: the debit could overstate the stock.
-  const [both] = await read(merge(moveIn, purchase(2, { tag: null, cents: 2793, pending: true, key: 'pool' })), 29000, [2]);
-  assert.equal(both.backing.status, 'unavailable', 'a pending debit out of the pot still holds the backing, move or no move');
-  assert.match(both.backing.reason, /Pending savings movement/);
+  // (7b) OD-094 item 3 / #2209 (Grok Bot, 2026-12-06): a pending move INTO the Savings account holds no backing only
+  // when a posted Bills-side debit proves it, paired on account identity (the bank's transfer reference and date, one
+  // source, one receipt, equal and opposite, from the Bills account). Backing then comes from the posted stock alone: the
+  // pending credit adds nothing until it posts. By hand the pour is the no-move opening: kite 251.85, loom 290.00 - 251.85
+  // = 38.15. Every other shape of pending credit still holds the backing.
+  const transferPair = (start, { ref = 'QA123', receiptRef = ref, from = 'bills', sourcePending = false, idBase = 1109000, extraReceipt = false, extraSource = false, receiptCents = 2793 } = {}) => {
+    const event = build(SEED, 'savings-card', start);
+    const row = (id, key, cents, payee, pending) => ({ id, when: start, sync: start, key, cents, label: 'Payment, Transfer', payee, ...(pending ? { pending: true } : {}) });
+    event.rows = [row(idBase, from, 2793, ref + ' TFR-TO INVENTED', sourcePending), row(idBase + 1, 'pool', -receiptCents, receiptRef + ' TFR-FR INVENTED', true)];
+    if (extraReceipt) event.rows.push(row(idBase + 2, 'pool', -2793, receiptRef + ' TFR-FR INVENTED', true));
+    if (extraSource) event.rows.push(row(idBase + 3, from, 2793, ref + ' TFR-TO INVENTED', false));
+    event.entries = sourcePending ? [] : [{ id: idBase, key: from, cents: 2793, day: start }, ...(extraSource ? [{ id: idBase + 3, key: from, cents: 2793, day: start }] : [])];
+    event.purchases = []; event.transfers = [];
+    return event;
+  };
+  const [paired] = await read(transferPair(1), 29000, [1]);
+  assert.equal(paired.backing.status, 'ready', 'a pending move proved by a posted Bills debit holds no backing');
+  assert.deepEqual(paired.pour.get(KITE), [251.85, 251.85]);
+  assert.deepEqual(paired.pour.get(ITEM), [38.15, 251.85], 'the pending credit adds nothing until it posts (posted stock only)');
+  for (const [label, event, day] of [
+    ['a pending credit with no Bills debit at all', purchase(1, { tag: null, cents: -2793, pending: true, key: 'pool' }), 1],
+    ['an equal debit under a different transfer reference (amount alone proves nothing)', transferPair(1, { receiptRef: 'QB456' }), 1],
+    ['a debit that is itself still pending', transferPair(1, { sourcePending: true }), 1],
+    ['a debit from the Weekly account, not Bills', transferPair(1, { from: 'weekly' }), 1],
+    ['two receipts under one reference (ambiguous)', transferPair(1, { extraReceipt: true }), 1],
+    ['two debits under one reference for one receipt (ambiguous)', transferPair(1, { extraSource: true }), 1],
+    ['a debit and a receipt of different amounts under one reference', transferPair(1, { receiptCents: 2000 }), 1],
+    ['a proved move beside an unsorted pending debit out of the pot', merge(transferPair(1), purchase(2, { tag: null, cents: 2793, pending: true, key: 'pool' })), 2],
+  ]) {
+    const [held] = await read(event, 29000, [day]);
+    assert.equal(held.backing.status, 'unavailable', label + ' still holds the backing');
+    assert.match(held.backing.reason, /Pending savings movement|savings movement lacks/, label);
+  }
   // (8) Spent passes Funded (#2032, the goal-remaining floor): loom is funded at
   // $38.15; a pending $50.00 line takes Spent to $50.00. Remaining is
   // max(38.15 - 50.00, 0) = $0, never negative, and the sheet says the excess:

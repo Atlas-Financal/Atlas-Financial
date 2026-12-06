@@ -5412,9 +5412,11 @@ function releaseSortedPendingSavingsState(pools, packet) {
         && typeof row.occurrenceKey === 'string' && row.occurrenceKey !== '' && tx.amount > 0
         && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null;
     };
-    // OD-094 / #2209: a pending credit INTO the account only adds to a balance the posted stock excludes, so the posted
-    // stock stays the safe one (it can understate, never overstate). Only a debit or an unknown row could overstate it.
-    const incoming = tx => tx.amount < 0 && Number.isFinite(tx.amount)
+    // OD-094 item 3 / #2209: a pending credit INTO the account only adds to a balance the posted stock excludes, so the
+    // posted stock stays the safe one (it can understate, never overstate). It is released only when a posted Bills-side
+    // debit, paired on account identity, proves it (Forecast.provenPendingSavingsMoves, the one authority).
+    const proven = Forecast.provenPendingSavingsMoves(packet.transactions);
+    const incoming = tx => tx.pending === true && tx.amount < 0 && Number.isFinite(tx.amount) && proven.has(String(tx.id))
       && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.isGroup && tx.parentId == null;
     if (!pendingRows.every(tx => sorted(tx) || incoming(tx))) continue;
     account.pendingState = onAccount.some(tx => !['posted', 'pending'].includes(tx.savingsPostingEvidence)) ? 'unknown'
