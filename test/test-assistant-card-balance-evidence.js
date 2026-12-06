@@ -6,11 +6,13 @@ const { buildPacket } = require('../scripts/assistant-packet');
 const { AS_OF, served } = require('./fixtures/budget-surface-data');
 
 // The invented card has 2,000 posted, no pending charges and a 5,000 limit.
-function facility({ date = AS_OF, retained = false, pendingUnknown = false, balance = 2000, noCurrentView = false } = {}) {
+function facility({ date = AS_OF, retained = false, pendingUnknown = false, balance = 2000, noCurrentView = false, limit, pending } = {}) {
   const data = served();
   if (noCurrentView) data.plan.income = [];
   const card = data.debts[0];
   Object.assign(card, { balance, pendingUnknown });
+  if (limit !== undefined) card.limit = limit;
+  if (pending !== undefined) card.pending = pending;
   if (date) card.evidenceDate = date;
   else delete card.evidenceDate;
   if (retained) {
@@ -58,3 +60,21 @@ test('a missing current Credit view cannot certify a dated card balance', () => 
   assert.equal(row.available, null);
   assert.equal(row.overLimit, null);
 });
+
+// #1876: the limit verdict is Forecast's three-state answer (true, false, or null when it cannot be known), never a
+// definite "not over limit" where pending activity could change it. Invented card: limit 1,000. Hand expectation:
+//   980 posted + 0 pending = 980 used, 20 left, not over.
+//   980 posted + 40 pending = 1,020 used, over the limit (available shown as 0, never negative).
+//   980 posted + pending unknown: 980 to 1,020 or more is possible, so the verdict and the room are unknown.
+//   1,020 posted + pending unknown: already over on the posted amount alone, so the verdict is true.
+for (const [scenario, input, expected] of [
+  ['pending 0 leaves 20 free and not over', { balance: 980, limit: 1000, pending: 0 }, { pending: 0, available: 20, overLimit: false }],
+  ['pending 40 puts the card over', { balance: 980, limit: 1000, pending: 40 }, { pending: 40, available: 0, overLimit: true }],
+  ['pending unknown keeps the verdict and the room unknown', { balance: 980, limit: 1000, pendingUnknown: true }, { pending: null, available: null, overLimit: null }],
+  ['pending unknown but already over on the posted amount is over', { balance: 1020, limit: 1000, pendingUnknown: true }, { pending: null, available: 0, overLimit: true }],
+]) {
+  test('limit verdict: ' + scenario, () => {
+    const row = facility(input);
+    assert.deepEqual({ pending: row.pending, available: row.available, overLimit: row.overLimit }, expected);
+  });
+}
