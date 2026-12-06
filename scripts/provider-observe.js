@@ -7424,7 +7424,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (tx.isIncome === true || tx.excludeFromTotals === true || tx.excludeFromBudget === true) return null;
     if (tx.isGroup === true || tx.parentId != null || tx.splitIdentity === true) return null;
     if (kindHintFromTransaction(tx) || isMbnaCardPayment(tx) || outgoingETransferDescriptorIdentity(tx.originalName)) return null;
-    if (typeof tx.categoryLabel !== 'string' || !tx.categoryLabel.trim()) return null;
+    // #2213: a row with no provider category lands in Other spending (never a named row), so only that row is held.
+    const noCategory = typeof tx.categoryLabel !== 'string' || !tx.categoryLabel.trim();
     const atlasAccountId = mapping && mapping.canonical && mapping.canonical.id ? mapping.canonical.id : null;
     const resolvedTags = resolveRawTags(tx, tagsById);
     const asCharge = { payee: tx.payee, original_name: tx.originalName, originalName: tx.originalName,
@@ -7441,6 +7442,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const cls = Forecast.classifyCurrentPeriodTransaction({ ...asCharge, ...flags,
       currency: 'cad', pending: false, isIncome: false, excludeFromTotals: false, excludeFromBudget: false,
       accountRole: role }, opts.plan, {});
+    if (noCategory) {
+      return cls && cls.kind === 'unclassified' && cls.householdSpending === true && cls.categoryId === 'uncategorised'
+        && cls.needsConfirmation === true ? 'other-spending' : null;
+    }
     const categoryId = cls && cls.kind === 'spend' && cls.householdSpending === true
       && !cls.needsConfirmation ? cls.categoryId : null;
     const named = ((opts.plan && opts.plan.budget && opts.plan.budget.categories) || [])
@@ -7499,7 +7504,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (atlasAccountRole(mapping) === 'household-cash' && tx.currency !== 'cad'
         && droppedRowInCoverage(tx.date, window)) {
       const categoryId = droppedRowCategory(tx, mapping, amount, { foreign: true });
-      if (categoryId) {
+      // #2213: a no-category row that a bill identity rule also reads keeps the currency diagnostic below (settlement evidence).
+      if (categoryId && !(categoryId === 'other-spending'
+          && currencyRulesForTransaction(tx, mapDoc, opts.identityRules, opts.planForIdentity || opts.plan).length)) {
         markSavingsUnconfirmed(mapping, 'native-plan-currency-unconfirmed');
         noteDroppedRow(tx);
         droppedCategoryRows.push({ date: dateOnly(tx.date), categoryId, reason: 'currency-unconfirmed' });

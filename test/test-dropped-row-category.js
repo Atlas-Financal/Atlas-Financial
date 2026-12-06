@@ -97,7 +97,6 @@ check('a drop in an earlier period leaves this period precise; that period stays
 console.log('\n=== C1. any doubt about the category keeps the global withhold (as on main) ===');
 const fallbacks = [
   ['undated row', [{ ...DROP, date: 'not-a-date' }]],
-  ['no provider category', [{ ...DROP, category: null }]],
   ['Uncategorised category', [{ ...DROP, category: 'Uncategorised' }]],
   ['category with no budget row', [{ ...DROP, category: 'Gifts' }]],
   ['transfer category', [{ ...DROP, category: 'Transfer' }]],
@@ -216,6 +215,86 @@ check('consumers reading the stamp alone still withhold, exactly as under the gl
   const card = r => F.visaPaymentReconciliation(r.packet.transactions,
     { plan: H.dataOf(Object.assign(H.baseWorld(), { transactions: [] })).data.plan, asOf: '2026-10-14', packet: r.packet, debts: [] });
   assert.deepEqual([card(local).status, card(local).reservedCash], [card(global).status, card(global).reservedCash]);
+});
+
+// #2213: a dropped row with NO provider category lands in Other spending (Forecast reads a readable one there too), so
+// it holds Other spending and every total that sums it; the named categories stay precise. A row whose category is
+// present but uncertain keeps the global withhold (the fallback list above).
+console.log('\n=== #2213. a dropped row with no provider category holds Other spending only ===');
+const NOCAT = { ...DROP, category: null, payee: 'Invented shop', originalName: 'INVENTED SHOP 11' };
+const readable = run([{ date: '2026-10-11', amount: 10, category: null, payee: 'Invented shop', originalName: 'INVENTED SHOP 11' }]);
+check('control: a readable row with no category counts in Other spending, nothing else', () => {
+  assert.equal(readable.packet.transactionCoverage, 'complete');
+  assert.equal(readable.row('other-spending').spent, 10);
+  assert.equal(readable.row('groceries').spent, 40);
+});
+for (const [label, extra] of [
+  ['unreadable amount', [NOCAT]],
+  ['foreign currency', [{ date: '2026-10-11', amount: 12, category: null, payee: 'Invented shop US', originalName: 'INVENTED SHOP US', raw: { currency: 'usd' } }]],
+]) {
+  const r = run(extra);
+  check(label + ', no category: the stamp names Other spending only, with date and reason and nothing else', () => {
+    assert.equal(r.packet.transactionCoverage, 'incomplete');
+    assert.equal(r.packet.coverageExceptCategories, true);
+    assert.equal(r.packet.droppedCategoryRows.length, 1);
+    assert.deepEqual(Object.keys(r.packet.droppedCategoryRows[0]).sort(), ['categoryId', 'date', 'reason']);
+    assert.equal(r.packet.droppedCategoryRows[0].categoryId, 'other-spending');
+    assert.equal(JSON.stringify(r.packet.droppedCategoryRows).includes('INVENTED'), false, 'no payee text');
+  });
+  check(label + ', no category: Other spending is Unknown; Groceries and Eating out stay precise', () => {
+    const o = r.row('other-spending');
+    assert.ok(o, 'the Other spending row is printed, so the total can read it as withheld');
+    assert.equal(o.spent, null);
+    assert.equal(o.withheldReason, 'dropped-row');
+    assert.equal(r.row('groceries').spent, 40);
+    assert.equal(r.row('restaurants').spent, 25.5);
+  });
+  check(label + ', no category: every total that sums Other spending is Unknown', () => totalsUnknown(r, label + ' no category'));
+}
+check('a no-category drop in another period leaves this period precise', () => {
+  const r = run([{ ...NOCAT, date: '2026-09-20' }]);
+  assert.equal(r.packet.droppedCategoryRows[0].date, '2026-09-20');
+  assert.equal(r.row('groceries').spent, 40);
+  const other = r.row('other-spending');
+  assert.ok(!other || other.withheldReason == null, 'the open period has no Other spending drop');
+  const closed = r.advice.payPeriodViews.find(v => v.start === '2026-09-25');
+  const prior = closed && closed.householdBudget.find(x => x.id === 'other-spending');
+  assert.ok(!prior || prior.spent == null, 'the period holding the drop is not precise');
+});
+check('no-category drop beside another coverage gap: global withhold', () => {
+  const r = run([NOCAT, { date: '2026-10-13', amount: 5, category: 'Groceries', payee: 'Invented mystery', account: 'not-mapped', providerAccountId: 9999 }]);
+  assert.equal(r.packet.droppedCategoryRows, undefined);
+  assert.equal(r.row('restaurants').spent, null);
+  totalsUnknown(r, 'no-category with a second gap');
+});
+check('a no-category drop with a payment, transfer or split identity stays on the global withhold', () => {
+  for (const extra of [{ raw: { kind: 'payment' } }, { raw: { parent_id: 700001 } }, { pending: true },
+    { payee: 'Invented person', originalName: 'SEND E-TFR 1234' }]) {
+    const r = run([{ ...NOCAT, ...extra }]);
+    assert.equal(r.packet.droppedCategoryRows, undefined, JSON.stringify(extra));
+    assert.equal(r.row('restaurants').spent, null, JSON.stringify(extra));
+  }
+});
+check('with no category discovery, the withheld Other spending row still prints and the totals stay Unknown', () => {
+  const plan = run([NOCAT]);
+  const { categoryDiscovery, ...rest } = plan.packet;
+  const w = H.baseWorld();
+  const data = H.dataOf(Object.assign(w, { transactions: [] })).data;
+  const view = F.recommend(data.plan, w.asOf, { debts: [], currentPeriodActuals: rest }).payPeriodViews.find(v => v.start === '2026-10-09');
+  const other = view.householdBudget.find(x => x.id === 'other-spending');
+  assert.ok(other, 'the row is printed');
+  assert.equal(other.spent, null);
+  assert.equal(other.withheldReason, 'dropped-row');
+  assert.equal(view.balanceAfterDeductionsTrust, 'unavailable');
+  assert.equal(view.budgetProgress.household.actual.amount, null);
+});
+check('a packet naming Other spending with a malformed date: global withhold', () => {
+  const plan = run([NOCAT]);
+  const opts = { debts: [], currentPeriodActuals: { ...plan.packet, droppedCategoryRows: [{ date: '2026-02-31', categoryId: 'other-spending', reason: 'amount-unreadable' }] } };
+  const w = H.baseWorld();
+  const data = H.dataOf(Object.assign(w, { transactions: [] })).data;
+  const view = F.recommend(data.plan, w.asOf, opts).payPeriodViews.find(v => v.start === '2026-10-09');
+  assert.equal(view.householdBudget.find(x => x.id === 'restaurants').spent, null);
 });
 
 console.log(`\nAll ${passed} dropped-row category proofs passed.`);
