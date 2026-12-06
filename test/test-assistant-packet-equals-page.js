@@ -32,7 +32,8 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const periods = JSON.parse(read('public/periods.json'));
+const heldBillsOnly = process.argv.includes('--held-stack-bills');
+const periods = heldBillsOnly ? null : JSON.parse(read('public/periods.json'));
 
 let checks = 0, failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -154,7 +155,58 @@ function invented(extra) {
   return Object.assign(d, extra || {});
 }
 
+async function checkHeldStackBills() {
+  const assert = require('node:assert/strict');
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const { buildPacket } = require('../scripts/assistant-packet');
+  const packetFor = (data, periods) => buildPacket({
+    data: structuredClone(data), periods, questionsMarkdown: '', env: {},
+  });
+  for (const [name, held] of [['card-paid-clear', false], ['card-paid-held', true], ['card-paid-hard-hold', true]]) {
+    const { invented, data, periods } = require('./fixtures/figures-inputs/' + name + '.json');
+    assert.equal(invented, true);
+    const page = await loadStackPage({ data, periods });
+    assert.equal(page.status(), 'rendered');
+    const view = page.context().recommendation.payPeriodViews.find(period => period.start === page.selectedKey());
+    assert.equal(view.timelineRole, 'current');
+    assert.match(page.blockHtml('cards'), /Invented card-paid service/);
+    const bill = view.bills.find(row => row.label === 'Invented card-paid service');
+    assert.equal(bill.stackBillPaid, false);
+    const packet = packetFor(data, periods);
+    const action = packet.forecast.currentPeriodAction;
+    assert.equal(action.status, held ? 'unavailable' : 'ok');
+    const projected = action.stackBills?.find(row => row.id === bill.id && row.date === bill.date);
+    assert.ok(projected, name + ': assistant keeps the bill the page shows');
+    assert.equal(projected.amount, bill.stackBillAmount);
+    assert.equal(projected.amountTrust, bill.stackBillAmountTrust);
+    assert.equal(projected.stackBillPaid, bill.stackBillPaid);
+    assert.equal(projected.stackBillPaymentEvidence, bill.stackBillPaymentEvidence);
+    assert.equal(projected.paidCheck, false);
+    if (!held) continue;
+    assert.equal(packet.forecast.status, 'unavailable');
+    assert.equal(packet.forecast.payPeriodTotals.status, 'unavailable');
+    assert.equal(packet.forecast.paydayAllocation.status, 'unavailable');
+    assert.equal(packet.forecast.predictedEndingBalance.status, 'unavailable');
+    assert.deepEqual(Object.keys(action).sort(), ['reason', 'stackBills', 'status']);
+    const settled = structuredClone(data);
+    settled.settlementEvidenceStatus = { status: 'unavailable', reason: 'invalid-configuration' };
+    const settlement = packetFor(settled, periods).forecast;
+    assert.equal(settlement.source, 'settlement-evidence');
+    assert.deepEqual(Object.keys(settlement.currentPeriodAction).sort(), ['reason', 'status']);
+    for (const overlay of [
+      { operatingPlan: 'unavailable' },
+      { retainedRefresh: {} },
+    ]) {
+      const blocked = { ...data, liveOverlay: { ...data.liveOverlay, ...overlay } };
+      assert.deepEqual(Object.keys(packetFor(blocked, periods).forecast.currentPeriodAction).sort(), ['reason', 'status']);
+    }
+  }
+  ok(true, 'a card hold preserves only page-published Bills rows, not the held action or other gates');
+}
+
 (async () => {
+  await checkHeldStackBills();
+  if (heldBillsOnly) return;
   {
     const { data } = require('./fixtures/figures-inputs/card-hold-release.json');
     const history = { periods: { all: { months: 1, spending: [] } } };
