@@ -172,11 +172,14 @@ async function atlas(mock, { mcp = false, canonical = null, preload = null } = {
   };
   try {
     const base = 'http://127.0.0.1:' + await ready;
-  const login = await fetch(base + '/login', { method: 'POST', redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(PASS) });
-  const cookie = login.headers.get('set-cookie')?.split(';')[0];
-  if (!cookie) throw new Error('Synthetic login failed');
-    return { base, cookie, close, mcpToken: auth ? await auth.token(MCP_RESOURCE) : null };
+    const login = async () => {
+      const response = await fetch(base + '/login', { method: 'POST', redirect: 'manual',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(PASS) });
+      const cookie = response.headers.get('set-cookie')?.split(';')[0];
+      if (!cookie) throw new Error('Synthetic login failed');
+      return cookie;
+    };
+    return { base, cookie: await login(), login, close, mcpToken: auth ? await auth.token(MCP_RESOURCE) : null };
   } catch (error) { await close(); throw error; }
 }
 // Tests of the completed publication read it on a later browser open.

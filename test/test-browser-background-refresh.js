@@ -10,16 +10,20 @@ async function main() {
   const mock = await provider({ accountId: 424242 });
   mock.hold();
   const site = await atlas(mock);
-  const request = query => fetch(site.base + '/data.json' + (query || ''), {
-    headers: { cookie: site.cookie, connection: 'close' }, signal: AbortSignal.timeout(5000),
+  const request = (query, cookie = site.cookie) => fetch(site.base + '/data.json' + (query || ''), {
+    headers: { cookie, connection: 'close' }, signal: AbortSignal.timeout(5000),
   });
+  const admission = response => response.headers.get('X-Atlas-Refresh-Admission');
   const meCalls = () => mock.calls.filter(url => url === '/v2/me').length;
   try {
     assert.equal((await fetch(site.base + '/data.json')).status, 401);
-    assert.equal((await fetch(site.base + '/data.json?refresh=status')).status, 401);
+    const unauthenticated = await fetch(site.base + '/data.json?refresh=status');
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(admission(unauthenticated), null);
     const idle = await request('?refresh=status');
     assert.equal(idle.status, 200);
     assert.equal(idle.headers.get('X-Atlas-Refresh-State'), null);
+    assert.equal(admission(idle), 'not-observed');
     await idle.arrayBuffer();
     assert.equal(meCalls(), 0, 'a status read cannot start a provider refresh');
     const cold = await request();
@@ -62,8 +66,10 @@ async function main() {
     const bills = data => data.plan.startingCash.breakdown.find(x => x.id === 'chequing-a').value;
     const { loadStackPage } = require('./lib/budget-page-harness');
     let optionalReads = 0, samePageReloads = 0, publications = 0, statusReads = 0;
+    const browserStatus = [];
     const interactive = await loadStackPage({ data: first, globals: {
       location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { samePageReloads++; } },
+      console: { ...console, debug: (...args) => browserStatus.push(args) },
       setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 25 : ms); },
       fetch(url) {
         const route = String(url);
@@ -95,6 +101,13 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(statusReads, finalReads, 'the completed read terminates polling');
     assert.equal(publications, 1, 'only one qualified data update renders');
+    assert.deepEqual(browserStatus, [['atlas-refresh-install', 'installed']]);
+    const own = await request('?refresh=status');
+    assert.equal(admission(own), 'eligible-for-display');
+    await own.arrayBuffer();
+    const other = await request('?refresh=status', await site.login());
+    assert.equal(admission(other), 'not-observed', 'a different signed session cannot read the admission receipt');
+    await other.arrayBuffer();
 
     await until(async () => {
       const next = await request();
@@ -144,7 +157,57 @@ async function main() {
     assert.equal(reloads, 0, 'terminal failure does not reload the page');
     page.document.created.filter(node => node.textContent === 'Check for updated data').at(-1).listeners.click.forEach(fn => fn());
     assert.equal(reloads, 1, 'the household can still explicitly reopen');
-    console.log('Browser opens without waiting; refresh survives closed clients and the accepted button does not reload early.');
+    // A source-qualified but incomplete result must not masquerade as a
+    // whole-display hold or make the retained picture a new observation.
+    const incomplete = { ...Fixture.payload(), tags: [] };
+    incomplete.accounts[0].status = 'error';
+    mock.payload(incomplete);
+    const requested = await request('?refresh=force');
+    assert.equal(requested.headers.get('X-Atlas-Refresh-State'), 'running');
+    assert.equal(admission(requested), null);
+    await requested.arrayBuffer();
+    await until(async () => {
+      const status = await request('?refresh=status');
+      const result = await status.json();
+      if (status.headers.get('X-Atlas-Refresh-State') === 'running') return false;
+      assert.equal(admission(status), 'rejected-before-display');
+      assert.equal(status.headers.get('X-Atlas-Observation-Qualified'), 'false');
+      assert.equal(bills(result), bills(first) + 7);
+      return true;
+    }, 'the existing poll observes the same owned rejection without replacing the retained data');
+
+    // Exercise the clean vs skipped callback through real App, not a
+    // success flag inferred from the promise returned by the guard.
+    let rejectLock = false, blockedStatusReads = 0;
+    const blockedStatus = [];
+    const guarded = await loadStackPage({ data: first, globals: {
+      console: { ...console, debug: (...args) => blockedStatus.push(args) },
+      navigator: { locks: { request: (...args) => rejectLock
+        ? Promise.reject(new Error('invented lock refusal')) : Promise.resolve().then(args.at(-1)) } },
+      setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 25 : ms); },
+      fetch(url) {
+        const route = String(url);
+        if (route === '/data.json?refresh=status') {
+          blockedStatusReads++;
+          return Promise.resolve({ ok: true, headers: new Headers({
+            'X-Atlas-Observation-Qualified': 'true', 'X-Atlas-Refresh-Admission': 'eligible-for-display',
+          }), json: async () => structuredClone(first) });
+        }
+        return Promise.resolve({ ok: true, status: route.includes('refresh=force') ? 202 : 200,
+          json: async () => route.includes('periods') ? { monthly: [] } : structuredClone(first) });
+      },
+    } });
+    const guardedManual = guarded.document.created.find(node => node.hasAttribute('data-manual-refresh'));
+    assert.ok(guardedManual?.listeners.click?.length);
+    const guardedApp = require('node:vm').runInContext('App', guarded.sandbox);
+    const guardedBefore = guardedApp.data;
+    rejectLock = true;
+    guardedManual.listeners.click.forEach(fn => fn());
+    await until(() => blockedStatus.length, 'browser reports the eligible response it did not install');
+    assert.deepEqual(blockedStatus, [['atlas-refresh-install', 'not-installed']]);
+    assert.equal(guardedApp.data, guardedBefore);
+    assert.equal(blockedStatusReads, 1);
+    console.log('Browser opens without waiting; status separates publication, refusal and guarded installation.');
   } finally {
     mock.release();
     await site.close();
