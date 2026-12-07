@@ -149,5 +149,30 @@ const active = page => page.context().recommendation.payPeriodViews.find(v => v.
         'a period the household pressed is kept when the live view arrives', page.selectedKey());
     }
   }
+  console.log('7. a recent picture with no retained marker (the server shows it as current), then live on a later period');
+  {
+    // The server serves an ordinary applied picture, with no retained marker and no calendar-roll evidence, when its own
+    // last refresh is recent. If a pay period turns over before the next live answer, the page must still land on today.
+    const recent = () => {
+      const d = JSON.parse(JSON.stringify(input({ day: MID }).data));
+      delete d.plan.opening.incomeReconciliation;
+      d.liveOverlay = { applied: true, effectiveAsOf: MID, operatingPlan: 'live', currentPeriodActuals: { transactionCoverage: 'complete' } };
+      return d;
+    };
+    {
+      const page = await loadStackPage({ data: recent() });
+      ok(!page.context().data.liveOverlay.retainedRefresh && active(page) === START && page.selectedKey() === START,
+        'the page opened on the recent picture of the earlier period, with no retained marker', page.selectedKey() + ' / ' + active(page));
+      const swapped = await page.refreshInPlace(liveDoc());
+      ok(swapped && active(page) === NEXT && page.selectedKey() === NEXT,
+        "the page ends on the live view's current period", page.selectedKey() + ' / ' + active(page));
+    }
+    {
+      const page = await loadStackPage({ data: recent() });
+      ok(page.selectPeriod(START) === START, 'the household presses the earlier period');
+      const swapped = await page.refreshInPlace(liveDoc());
+      ok(swapped && page.selectedKey() === START, 'a period the household pressed is kept when the live view arrives', page.selectedKey());
+    }
+  }
   console.log('\n' + checks + ' checks passed');
 })().catch(error => { console.error(error); process.exit(1); });
