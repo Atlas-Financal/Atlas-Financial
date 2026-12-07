@@ -2811,6 +2811,14 @@
         || !coverageEvidenceComplete(packet.transactionCoverage, packet)
         || !coverageEvidenceComplete(packet.pendingCoverage, packet) || !Array.isArray(packet.transactions)
         || !Array.isArray(packet.representedActuals)) return unknown('Explicit complete current-cycle cash and transaction evidence is required.');
+    const allowedRoles = ['household-cash', 'household-reserve', 'revolving-credit', 'household-external'];
+    const diagnosticRoles = [...allowedRoles, 'heloc', 'mortgage', 'unmapped'];
+    const rowUnavailable = (tx, code) => ({
+      ...unknown('A transaction has unavailable date, currency, amount or account identity.'),
+      // Assistant-only status diagnostic. Never place row fields or raw role
+      // text here, and leave the ordinary funding/period wording as it was.
+      transactionDiagnostic: code + ':' + (diagnosticRoles.includes(tx?.accountRole) ? tx.accountRole : 'unknown'),
+    });
     const unique = new Map();
     const rowCounts = new Map(), groupChildren = new Map(), groupHeaders = new Set();
     const isAccountlessGroup = tx => tx?.accountRole === 'unmapped' && tx.isGroup === true && tx.isLedgerGroup === true;
@@ -2826,10 +2834,10 @@
       }
     }
     for (const tx of packet.transactions) {
-      if (!tx || tx.id == null || tx.id === '' || !savingsDate(tx.date) || tx.date > day
-          || savingsCents(tx.amount, true) == null || typeof tx.currency !== 'string' || tx.currency.toUpperCase() !== 'CAD') {
-        return unknown('A transaction has unavailable date, currency, amount or account identity.');
-      }
+      if (!tx || tx.id == null || tx.id === '') return rowUnavailable(tx, 'row-identity-unavailable');
+      if (!savingsDate(tx.date) || tx.date > day) return rowUnavailable(tx, 'row-date-unavailable');
+      if (savingsCents(tx.amount, true) == null) return rowUnavailable(tx, 'row-amount-unavailable');
+      if (typeof tx.currency !== 'string' || tx.currency.toUpperCase() !== 'CAD') return rowUnavailable(tx, 'row-currency-unavailable');
       const id = String(tx.id), prior = unique.get(id);
       const aliases = [tx.atlasAccountId, tx.accountId, tx.account];
       const identity = tx.atlasAccountId || tx.accountId || tx.account;
@@ -2847,8 +2855,8 @@
         unique.set(id, tx);
         continue;
       }
-      if (!['household-cash', 'household-reserve', 'revolving-credit', 'household-external'].includes(tx.accountRole)) {
-        return unknown('A transaction has unavailable date, currency, amount or account identity.');
+      if (!allowedRoles.includes(tx.accountRole)) {
+        return rowUnavailable(tx, isAccountlessGroup(tx) ? 'row-group-unproven' : 'row-role-unavailable');
       }
       // The observer emits household-external rows with null aliases. Only that
       // explicit role may omit identity; it stays external and gains none.
