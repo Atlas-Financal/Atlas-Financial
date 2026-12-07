@@ -460,7 +460,8 @@ const base = baseEngine();
 // independent pre-A4a engine.
 const withoutLinks = value => Array.isArray(value) ? value.map(withoutLinks)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
-    .filter(([key]) => key !== 'savingsLinks').map(([key, v]) => [key, withoutLinks(v)])) : value;
+    // #2249: the one new observer bit (savingsSpendReviewUncertain, emitted only on linked observations) is exempt; every other field must stay identical.
+    .filter(([key]) => key !== 'savingsLinks' && key !== 'savingsSpendReviewUncertain').map(([key, v]) => [key, withoutLinks(v)])) : value;
 // The frozen engine predates Other Spending's named details (OD-091), which only name categories and carry no figure.
 const withoutOtherDetails = value => Array.isArray(value) ? value.map(withoutOtherDetails)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
