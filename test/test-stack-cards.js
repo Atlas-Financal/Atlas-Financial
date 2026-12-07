@@ -192,14 +192,14 @@ const POURED = { items: [
 const cur = savingsOf(withSavings(POURED));
 assert(cur.includes('class="sc-f">' + fmt(119) + '<i> / ' + fmt(294) + '</i>'), 'head: total saved / total needed');
 assert(cur.includes('style="width:' + shell.barWidth(119, 294) * 100 + '%"'), 'head bar = barWidth(saved, needed)');
-// #2248 (Dale, 2026-12-07): a goal not yet funded reads "$funded of $needed" with its own bar and no badge; a funded goal
+// #2248 (Dale, 2026-12-07): a goal not yet funded reads "$funded of $needed" with no badge and no bar (the mock-up has none); a funded goal
 // shows a Funded badge with "$funded funded" under it (nothing is tagged here, so no Spent is published and none is shown).
-assert(cur.includes('<span class="sc-a">' + fmt(95) + '<i> of ' + fmt(230) + '</i></span>') && cur.includes('style="width:' + shell.barWidth(95, 230) * 100 + '%"'),
-  'a partly saved goal: "$95 of $230" and its own bar');
+assert(cur.includes('<span class="sc-a">' + fmt(95) + '<i> of ' + fmt(230) + '</i></span>') && !/sc-mini/.test(cur),
+  'a partly saved goal: "$95 of $230", no bar on any goal row');
 assert(cur.includes('<span class="sc-a sc-fd"><b class="sc-badge"><span aria-hidden="true">\u2713</span> Funded</b><small class="sc-fd-under">' + fmt(24) + ' funded</small></span>'),
   'a goal funded to its need: the Funded badge, and its funding under it');
 assert(!/\$0 spent/.test(cur), 'no Spent is published for an untagged goal, so none is shown and no $0 is invented');
-assert(cur.includes('<span class="sc-a">$0<i> of ' + fmt(40) + '</i></span>') && cur.includes('<i style="width:0%">'), 'a goal the pour has not reached: $0 and an empty bar');
+assert(cur.includes('<span class="sc-a">$0<i> of ' + fmt(40) + '</i></span>'), 'a goal the pour has not reached: $0 of its need');
 // The switch is at exactly funded = needed, to the cent.
 {
   const row = (saved, needed) => savingsOf(withSavings({ items: [{ id: 'g', label: 'Edge', saved, needed, trust: 'calculated' }],
@@ -211,7 +211,7 @@ assert(cur.includes('<span class="sc-a">$0<i> of ' + fmt(40) + '</i></span>') &&
   assert(!/sc-badge/.test(row(null, 3600)) && !/sc-badge/.test(row(3600, null)), 'a withheld figure is never funded');
 }
 assert(cur.includes('Club &lt;fund&gt;') && !cur.includes('<fund>'), 'goal names are escaped');
-assert((cur.match(/sc-full/g) || []).length === 2, 'a bar on each goal not yet funded; none on a funded goal or on Unallocated');
+assert(!/sc-full|sc-mini/.test(cur), 'no bar on any goal row, funded or not, nor on Unallocated (the head keeps its bar)');
 assert(/<b class="sc-n">Unallocated<\/b><\/span><span class="sc-a">\$41<\/span><\/li><\/ul>$/.test(cur), 'Unallocated is the last row, its amount alone');
 assert(txt(cur).indexOf('Club') < txt(cur).indexOf('Home') && txt(cur).indexOf('Home') < txt(cur).indexOf('Trip'), 'goals print in Forecast\'s pour order');
 amounts(cur).forEach(a => assert([119, 294, 95, 230, 24, 0, 40, 41].map(fmt).includes(a), 'unpublished amount ' + a));
@@ -230,7 +230,7 @@ const nt = savingsOf(withSavings({ items: [{ id: 'club', label: 'Club', saved: n
   totals: { balance: null, saved: null, needed: null, unallocated: null, trust: 'unavailable', reasons: ['owner-rule:balance-poured-nearest-due-first', 'balance-unavailable'] } }));
 assert(nt && /class="sc-f">\u2014</.test(nt) && (nt.match(/<span class="sc-a">\u2014<\/span>/g) || []).length === 2 && /Club/.test(nt) && /Home/.test(nt),
   'balance withheld: the card stays with every goal name and a dash, never hidden');
-assert(amounts(nt).length === 0 && !/sc-full/.test(nt) && /<i style="width:0%">/.test(nt), 'balance withheld: no amount, no goal bar, an empty head track');
+assert(amounts(nt).length === 0 && !/sc-full|sc-mini/.test(nt) && /<i style="width:0%">/.test(nt), 'balance withheld: no amount, no goal bar, an empty head track');
 // Forecast publishes null on every period but the current and next: no card
 {
   const v = withSavings(null);

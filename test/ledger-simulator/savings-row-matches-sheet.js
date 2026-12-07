@@ -66,9 +66,8 @@ async function proveSavingsRowMatchesSheet() {
   // #2248 (Dale, 2026-12-07): funded is not yet reached ($38.15 of the item's remaining need), so the row reads "$funded of $needed", no badge.
   assert.equal(rowLine(warm), '$38.15 | of $212');
   assert.ok(!/sc-badge/.test(warm.rowHtml), 'an item not yet funded has no badge');
-  // The bar is drawn from the same opening share the label prints: 38.15 of the item's remaining need 211.86 (= 251.85 - 39.99).
-  const width = Number(/width:([0-9.]+)%/.exec(warm.rowHtml)?.[1]);
-  assert.ok(Math.abs(width - 3815 / 21186 * 100) < 0.01, 'the warm bar is the label Funded over the item need, got ' + width);
+  // #2248 (Dale, mock-up): no bar on the row; the label alone carries the opening share.
+  assert.ok(!/width:|sc-mini/.test(warm.rowHtml), 'the warm row draws no bar');
 
   // (3) A pending purchase beside its posted twin (the pending row is not counted twice):
   // Spent 28.99 on the row and on the sheet.

@@ -310,11 +310,9 @@
       var est = estCls(isEst(trust));
       var right = plainText ? '<span class="sc-a' + est + '">' + esc(plainText) + '</span>' : f == null ? '<span class="sc-a">' + DASH + '</span>'
         : '<span class="sc-a' + est + '">' + esc(f) + (n == null ? '' : '<i>' + (sep || ' / ') + esc(n) + '</i>') + '</span>';
-      var bar = width == null ? '' : '<span class="sc-mini sc-full' + est + '"><i style="width:' + width + '%"></i></span>';
       var open = target ? ' sc-go-row' : '';
-      var name = bar ? '<span class="sc-n">' + esc(label) + '</span>' : '<span><b class="sc-n">' + esc(label) + '</b></span>';
-      var control = sheetAttrs(target) + '>' + name + right + (target ? RCV : '');
-      return '<li class="sc-row' + open + (bar ? ' sc-own' : '') + (isPaid ? ' sc-paid' : '') + '"' + control + bar + '</li>';
+      var control = sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) + '</b></span>' + right + (target ? RCV : '');
+      return '<li class="sc-row' + open + (isPaid ? ' sc-paid' : '') + '"' + control + '</li>';
     };
     // The Funded row (#2248): the item's name, a dark badge with a tick, and its published figures in small type under it.
     var fundedRow = function (label, trust, under, target) {
@@ -351,9 +349,9 @@
         var under = tagged && facts && facts.spentText != null ? facts.spentText + ' spent of ' + fundingText : fundingText + ' funded';
         return fundedRow(i.label, i.trust, under, target);
       }
-      if (fundingText != null && n != null) return row(i.label, fundingText, n, i.trust, fill(funding, i.needed), target, false, null, ' of ');
+      if (fundingText != null && n != null) return row(i.label, fundingText, n, i.trust, null, target, false, null, ' of ');
       var spentLine = detail ? itemSpentLine(detail) : null;
-      if (spentLine) return row(i.label, spentLine.funded, null, i.trust, spentLine.share == null ? null : fill(spentLine.share, i.needed), target, false, spentLine.text);
+      if (spentLine) return row(i.label, spentLine.funded, null, i.trust, null, target, false, spentLine.text);
       return row(i.label, null, null, null, null, target);
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
