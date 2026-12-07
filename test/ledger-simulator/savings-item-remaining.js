@@ -50,7 +50,7 @@ function billsPurchase(purchaseDay) {
   return event;
 }
 
-async function update(memory, event, day, openingCents, historyDays = 120) {
+async function update(memory, event, day, openingCents, historyDays = 120, editInput) {
   const input = world(SEED, day, [event]);
   for (const goal of input.data.plan.commitments) goal.sinkingFund = true;
   input.accountMap.savingsLinks.links.find(link => link.goalRef.id === 'loom').effectiveFrom = date(-40);
@@ -74,6 +74,7 @@ async function update(memory, event, day, openingCents, historyDays = 120) {
   input.payload.plaid_accounts.find(row => row.id === providerId('reserve')).balance = '0.00';
   for (const row of input.data.plan.savingsPoolObservation.accounts) row.value = row.accountId === 'savings' ? stock : 0;
   input.data.plan.startingCash.breakdown.find(row => row.id === 'savings').value = openingCents / 100;
+  if (editInput) editInput(input);
   const { data, qualified, payload } = await observation(SEED, day, [event], undefined, input);
   assert.ok(qualified, 'the invented reading qualifies');
   const advice = F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data));
@@ -99,10 +100,11 @@ async function opened(data) {
   const savings = view.stackSummary.savings;
   const item = savings.items.find(row => row.id === ITEM);
   const html = page.sandbox.StackSheet.html(page.context(), 'savings:' + ITEM);
-  const funding = savings.details.find(row => row.key === ITEM).itemFunding;
+  const detail = savings.details.find(row => row.key === ITEM);
+  const { itemFunding: funding, fundingBasis, commitmentCost } = detail;
   // The Stack row as the household reads it: the one list item that opens this sheet.
   const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + ITEM + '"[\\s\\S]*?</li>')) || [''])[0];
-  return { card: [item.saved, item.needed], terms: amounts(html), funding, text: walk(html).text, rowText: walk(rowHtml).text, rowHtml };
+  return { card: [item.saved, item.needed], terms: amounts(html), funding, fundingBasis, spend: commitmentCost.taggedSpend, text: walk(html).text, rowText: walk(rowHtml).text, rowHtml };
 }
 
 const expectWithheld = result => assert.equal(result.terms.get('Remaining'), '—',
@@ -162,6 +164,49 @@ async function proveOverspentItemRemaining() {
       if (notice) assert.ok(result.text.includes(notice), 'the sheet discloses spending beyond funding');
     }
   }
+}
+
+async function proveSavingsFundingBasis() {
+  const event = cardPurchase();
+  const heldInput = input => {
+    const row = input.payload.transactions.find(tx => tx.id === 410000);
+    assert.ok(row, 'the ordinary untagged debit lies in the watched window');
+    row.status = 'unreviewed';
+  };
+  const blocked = await opened(await update(Memory.create(), event, 0, 50370, 120, heldInput));
+  assert.equal(blocked.spend.status, 'withheld', 'an unreviewed debit cannot establish a zero');
+  assert.equal(blocked.spend.amount, null);
+  assert.equal(blocked.fundingBasis, undefined, 'do not establish a funding badge through an unclean read');
+
+  for (const [cash, fullyFunded] of [[50370, true], [50369, false]]) {
+    const memory = Memory.create();
+    const initial = await opened(await update(memory, event, 0, cash));
+    assert.equal(initial.spend.amount, 0, 'clean covered window establishes no spending');
+    assert.equal(initial.fundingBasis?.plannedCost, 251.85);
+    assert.equal(initial.fundingBasis?.funded, fullyFunded, 'one cent short is not funded');
+    const charged = await opened(await update(memory, event, 1, cash));
+    assert.equal(charged.spend.amount, 28.99);
+    assert.equal(charged.fundingBasis?.plannedCost, 251.85, 'spend never shrinks the planned cost');
+    assert.equal(charged.fundingBasis?.funded, fullyFunded, 'the earlier funded status survives the charge');
+  }
+
+  const noBit = await update(Memory.create(), event, 0, 50370);
+  const packetRow = noBit.liveOverlay.currentPeriodActuals.transactions.find(tx => tx.account === 'chequing-b' && tx.amount > 0);
+  assert.ok(packetRow && packetRow.savingsSpendReviewUncertain === false);
+  delete packetRow.savingsSpendReviewUncertain;
+  assert.equal((await opened(noBit)).spend.status, 'withheld', 'a legacy row without the bit fails closed');
+
+  const expensive = build(SEED, 'savings-card', 1);
+  const shares = expensive.purchases[0].ids;
+  for (const entry of [...expensive.rows, ...expensive.entries]) if (shares.includes(entry.id)) entry.cents = 26000;
+  for (const entry of expensive.rows) if (shares.includes(entry.id)) entry.tags = [72102];
+  for (const version of expensive.purchases[0].versions) version.cents = 26000;
+  const overspend = Memory.create();
+  await update(overspend, expensive, 0, 50370);
+  const overspent = await opened(await update(overspend, expensive, 1, 50370));
+  assert.equal(overspent.spend.amount, 260);
+  assert.equal(overspent.fundingBasis?.plannedCost, 251.85);
+  assert.equal(overspent.fundingBasis?.funded, true, 'spending more than planned does not erase funding already achieved');
 }
 
 async function proveSavingsItemRemaining({ served = false } = {}) {
@@ -226,6 +271,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
 
   await proveEarlierItemActivity();
   await proveOverspentItemRemaining();
+  await proveSavingsFundingBasis();
   if (served) {
     for (const data of [charged, moved]) {
       const browser = await H.openBudget(data, { view: 'stack' });
@@ -243,7 +289,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   }
 }
 
-module.exports = { proveSavingsItemRemaining, update, opened, SEED, ITEM };
+module.exports = { proveSavingsFundingBasis, proveSavingsItemRemaining, update, opened, SEED, ITEM };
 if (require.main === module) {
   proveSavingsItemRemaining({ served: process.argv.includes('--served') }).finally(() => H.closeBrowser())
     .catch(error => { console.error(error); process.exitCode = 1; });

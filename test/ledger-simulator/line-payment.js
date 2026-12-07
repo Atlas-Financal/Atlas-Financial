@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const H = require('../acceptance/harness');
 const { build } = require('./habits');
 const { terms } = require('./household');
 const { inspect } = require('./oracle');
@@ -8,7 +9,13 @@ const { digest } = require('./replay');
 const { evaluate } = require('./witness');
 const history = require('./line-payment-history.json');
 
+// #2249: the shared harness now marks every fixture row reviewed. This frozen historical observation must stay byte-for-byte, so it
+// is read with the provider status it was first captured with; its stored digest is not changed.
 async function historicalLinePayment() {
+  return H.withLegacyReviewStatus(historicalLinePaymentRead);
+}
+
+async function historicalLinePaymentRead() {
   const { revision, seed, day, inputDigest, baseline, view, finding } = history;
   const events = [build(seed, 'line-payment', day)];
   // Tie the captured publication to the same journal and provider reads.
