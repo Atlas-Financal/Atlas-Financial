@@ -202,6 +202,34 @@ record is the home until a rule file takes it up (OD-028).
 
 | OD-098 | 2026-12-04 | Keep each build and review within one stated finish line. One reviewer of record; other reviews are advisory. A bounded re-review checks the named fixes and what they changed. Out-of-scope observations take a disposition, not a new blocking round; real money, security, trust-tag, and owner-rule defects can still block. After two repair rounds, stop and send the invariant, cause, and boundary to the lead. Ask the lead about a reserved rule rather than blocking on the question. | The #821 record | [Owner decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7426816729), [review ruling](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7426759714), [build ruling](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7426861058) | settled; no authority or gate changes. For builds, explain or split above about eight implementation files or 600 implementation lines; tests and generated records are counted separately. |
 
+### December 7, 2026 OD-028 relays
+
+- **LEAD 15's direct Lunch Money connector grant (rule 17):**
+  [#821 7471080879](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7471080879).
+  Dale, directly to LEAD 15, exact words:
+
+  > Add this for your lunch money rules and your scope. You can use the lunch money connector to do whatever you want in lunch money. You can make edits and you can read things without Grokbot. My only ask is if it changes the way Grokbot operates its morning hygiene check, you have to let me and it know so we can update its morning routine.
+
+  This applies only to that LEAD 15 session. The connector's own preview,
+  confirmation and capability limits still apply. The
+  [LEAD 15 operating summary of Dale's Dec 7 decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7484007730)
+  separately lists the operating restrictions: no grouping rows, no manual entries, no amount, date or account edits,
+  and no deletion. Existing rules still bar bank actions, credentials,
+  and private ledger data in GitHub. Grok Bot keeps
+  morning hygiene; if a permitted edit changes it, tell Dale and give him
+  the ready prompt for Grok Bot. No other agent's grant or code gate changes.
+- **Display:** Dale: "no label and no discriptor".
+  [#2005 7481461490](https://github.com/Atlas-Financal/Atlas-Financial/issues/2005#issuecomment-7481461490)
+  and [#821 7471000685](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7471000685).
+  No on-page ledger/trust descriptors, tags, labels, banners or confirmation
+  notices for these figures. No change to internal evidence or trust.
+- **Routing only:** DeepSeek Flash reviews; Neon builds; Hydrogen only
+  if Neon is unavailable; avoid Carbon; Grok 4.7 rests until about Dec 9.
+  Record exact models. [#2141 7471238295](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7471238295).
+  Dale's relayed "review and it can merge" for DeepSeek Flash is **not in
+  effect**. A direct grant is required; review independence, the Merge
+  line and all existing gates remain. [#821 7471269513](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7471269513).
+
 ### Later records without a number
 
 Dated pointers to owner records on #821 and #1620 that carry no OD number in
