@@ -176,22 +176,35 @@ async function main() {
       return true;
     }, 'the existing poll observes the same owned rejection without replacing the retained data');
 
-    // Exercise the clean vs skipped callback through real App, not a
-    // success flag inferred from the promise returned by the guard.
-    let rejectLock = false, blockedStatusReads = 0;
-    const blockedStatus = [];
+    // The real App reports only a closed outcome after an eligible terminal
+    // reply. Check the guard, body gate, and successful install independently.
+    let rejectLock = false, blockedStatusReads = 0, mode = 'normal', releaseBody = null;
+    const reports = [];
     const guarded = await loadStackPage({ data: first, globals: {
-      console: { ...console, debug: (...args) => blockedStatus.push(args) },
+      console: { ...console, debug() {} },
       navigator: { locks: { request: (...args) => rejectLock
         ? Promise.reject(new Error('invented lock refusal')) : Promise.resolve().then(args.at(-1)) } },
       setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 25 : ms); },
-      fetch(url) {
+      fetch(url, init) {
         const route = String(url);
+        if (route === '/client-timing') {
+          assert.equal(init.method, 'POST');
+          assert.equal(init.credentials, 'same-origin');
+          reports.push(JSON.parse(init.body));
+          return Promise.resolve({ ok: true, status: 204 });
+        }
         if (route === '/data.json?refresh=status') {
           blockedStatusReads++;
           return Promise.resolve({ ok: true, headers: new Headers({
-            'X-Atlas-Observation-Qualified': 'true', 'X-Atlas-Refresh-Admission': 'eligible-for-display',
-          }), json: async () => structuredClone(first) });
+            'X-Atlas-Observation-Qualified': 'true',
+            'X-Atlas-Refresh-Admission': mode === 'no-receipt' ? 'not-observed' : 'eligible-for-display',
+          }), json: async () => {
+            if (mode === 'deferred') await new Promise(resolve => { releaseBody = resolve; });
+            if (mode === 'unreadable') throw new Error('invented unreadable body');
+            const candidate = structuredClone(first);
+            if (mode === 'retained') candidate.liveOverlay.retainedRefresh = {};
+            return candidate;
+          } });
         }
         return Promise.resolve({ ok: true, status: route.includes('refresh=force') ? 202 : 200,
           json: async () => route.includes('periods') ? { monthly: [] } : structuredClone(first) });
@@ -201,12 +214,42 @@ async function main() {
     assert.ok(guardedManual?.listeners.click?.length);
     const guardedApp = require('node:vm').runInContext('App', guarded.sandbox);
     const guardedBefore = guardedApp.data;
+    const tap = () => guardedManual.listeners.click.forEach(fn => fn());
+    async function after(outcome) {
+      const start = reports.length;
+      tap();
+      await until(() => reports.length > start, 'browser reports an eligible refresh outcome');
+      assert.deepEqual(reports.slice(start), [{ refreshInstall: outcome }]);
+    }
     rejectLock = true;
-    guardedManual.listeners.click.forEach(fn => fn());
-    await until(() => blockedStatus.length, 'browser reports the eligible response it did not install');
-    assert.deepEqual(blockedStatus, [['atlas-refresh-install', 'not-installed']]);
+    await after('not-installed');
     assert.equal(guardedApp.data, guardedBefore);
-    assert.equal(blockedStatusReads, 1);
+    rejectLock = false;
+    mode = 'unreadable';
+    await after('response-unreadable');
+    assert.equal(guardedApp.data, guardedBefore);
+    mode = 'retained';
+    await after('response-rejected');
+    assert.equal(guardedApp.data, guardedBefore);
+    mode = 'normal';
+    await after('installed');
+    assert.notEqual(guardedApp.data, guardedBefore);
+    mode = 'no-receipt';
+    const beforeNoReceipt = guardedApp.data;
+    tap();
+    await until(() => guardedApp.data !== beforeNoReceipt, 'the original no-receipt path still installs');
+    assert.equal(reports.length, 4);
+    assert.equal(blockedStatusReads, 5);
+
+    mode = 'deferred';
+    tap();
+    await until(() => releaseBody !== null, 'eligible status body is being read');
+    mode = 'no-receipt';
+    tap(); // take the same cancellation path as a replacement user refresh
+    releaseBody();
+    await until(() => reports.length === 5, 'the previous poll reports superseded');
+    assert.deepEqual(reports.at(-1), { refreshInstall: 'superseded' });
+    await until(() => blockedStatusReads === 7, 'replacement status read completes');
     console.log('Browser opens without waiting; status separates publication, refusal and guarded installation.');
   } finally {
     mock.release();
