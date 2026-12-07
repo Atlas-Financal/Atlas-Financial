@@ -210,12 +210,12 @@ record is the home until a rule file takes it up (OD-028).
 
   > Add this for your lunch money rules and your scope. You can use the lunch money connector to do whatever you want in lunch money. You can make edits and you can read things without Grokbot. My only ask is if it changes the way Grokbot operates its morning hygiene check, you have to let me and it know so we can update its morning routine.
 
-  This applies only to that LEAD 15 session. Separately from Dale's quote,
-  LEAD 15's ruling in the linked record keeps the connector's own limits
-  and preview step in force. The connector's operating limits include
-  preview and confirmation, no grouping, no manual transaction entries,
-  no amount/date/account edits, and no deletion. Existing rules still bar
-  bank actions, credentials, and private ledger data in GitHub. Grok Bot keeps
+  This applies only to that LEAD 15 session. The connector's own preview,
+  confirmation and capability limits still apply. Dale separately specified
+  the operating restrictions in the [Dec 7 instruction to Dot](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7488386763):
+  no grouping rows, no manual entries, no amount, date or account edits,
+  and no deletion. Existing rules still bar bank actions, credentials,
+  and private ledger data in GitHub. Grok Bot keeps
   morning hygiene; if a permitted edit changes it, tell Dale and give him
   the ready prompt for Grok Bot. No other agent's grant or code gate changes.
 - **Display:** Dale: "no label and no discriptor".
