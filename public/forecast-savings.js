@@ -9,11 +9,11 @@
   else root.ForecastSavings = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastSavings({
   BILLS_ACCOUNT_ID, CARD_COVERAGE_AGGREGATE_RULE, DESIGNATED_RESERVE_ID, HOUSEHOLD_CHEQUING_IDS,
-  SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost, below,
+  SAVINGS_ALIAS, SAVINGS_INSTRUCTIONS_HELD, addDays, aggregateCommitmentCost: aggregateNativeCommitmentCost, below,
   billBelongsOnPaydayWaterfall, billOccurrencePricingValid, billOccurrenceRequirementUnknown,
   billPricedPerOccurrence, budgetAllowanceDays, calendarPeriodWaterfallsLate: calendarPeriodWaterfalls, cardCoverageState,
   cardCoverageTrust, cardMatchEstimateEligible, cardMatchPeriodRemaining, cardStrictEstimateBasis,
-  cashWalkDate, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
+  cashWalkDate, classifyCurrentPeriodTransaction, commitmentCashDate, commitmentFlexibility, commitmentNeed, commitmentOwnerPaid,
   commitmentPaymentLifecycle, commitmentPublicationCost, commitmentRange, commitmentSettledBy,
   commitmentSettledOn, coverageEvidenceComplete, currentPeriodActualsPacket, diffDays,
   earlyReceiptSeedOverlap, establishPaydaySnapshot, expandEvents, financialDate,
@@ -173,6 +173,16 @@
     }
     byCutoff.set(cutoff, { base, index });
     return index;
+  }
+
+  function aggregateCommitmentCost(members, asOf, unresolvedTag) {
+    const cost = aggregateNativeCommitmentCost(members, asOf, unresolvedTag);
+    // A zero from a tagged member cannot establish zero for a whole group.
+    if (cost.taggedSpend?.amount === 0 && members.some(member => !member.inactive
+        && member.commitmentCost?.taggedSpend?.status !== 'known')) {
+      cost.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    }
+    return cost;
   }
 
   function savingsTaggedSpendFact(tally) {
@@ -861,11 +871,30 @@
     if (!dates.has(asOf)) {
       const tagged = savingsTaggedEvidence(plan, asOf, packet, publication);
       const txById = new Map((packet.transactions || []).map(tx => [tx?.id, tx]));
-      dates.set(asOf, { tagged, tallies: savingsTaggedTallies(tagged, txById) });
+      dates.set(asOf, { tagged, tallies: savingsTaggedTallies(tagged, txById, plan, asOf, packet) });
     }
     return dates.get(asOf);
   }
-  function savingsTaggedTallies(tagged, txById) {
+  function savingsTaggedTallies(tagged, txById, plan, asOf, packet) {
+    const byRef = new Map((tagged?.evidence || []).map(row => [row.transactionRef, row]));
+    const uncertain = [], unsorted = [];
+    if (tagged?.links.some(link => link.status === 'linked' && link.history === 'complete')) {
+      for (const tx of txById.values()) {
+        if (!tx || !['household-cash', 'household-reserve', 'household-external', 'revolving-credit'].includes(tx.accountRole)
+            || tx.isGroup === true || tx.representedBill === true || tx.cardMinimumOwned === true
+            || tx.pending === true && tx.pendingPostedDuplicate === true && tx.pendingPostedAmbiguous !== true
+            || isInternalTransferIdentity(tx) || isTdCardPaymentCredit(tx) || isTdRewardsRedemptionCredit(tx)
+            || payingSidePayment(tx)?.cardId || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) continue;
+        const evidence = byRef.get(tx.id);
+        const taggedOwner = evidence && evidence.state !== 'unresolved' ? evidence.occurrenceKey : null;
+        if (tx.savingsSpendReviewUncertain !== false || tx.pendingPostedAmbiguous === true
+            || taggedOwner && savingsPendingTwinUnproven(tx, packet)) {
+          uncertain.push({ date: tx.date, taggedOwner });
+        } else if (!taggedOwner && classifyCurrentPeriodTransaction(tx, plan, { packet })?.needsConfirmation === true) {
+          unsorted.push({ date: tx.date });
+        }
+      }
+    }
     const tallies = new Map();
     const withheld = { ...ledgerFact(null), withheld: true };
     for (const link of tagged?.links || []) {
@@ -880,6 +909,9 @@
         tallies.set(key, coverageIncomplete ? { ...withheld, coverageIncomplete } : withheld);
         continue;
       }
+      const couldBelong = row => (!row.taggedOwner || row.taggedOwner === key)
+        && (!savingsDate(row.date) || row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
+      if (uncertain.some(couldBelong)) { tallies.set(key, withheld); continue; }
       let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
       const recon = [];
       for (const row of rows) {
@@ -895,6 +927,7 @@
           ...reconTxFrom(tx, null, { displayIdentityOnly: true }) });
       }
       const known = recon.length === rows.length && refunds <= charges
+        && (charges !== refunds || packet.savingsLinks.asOf === asOf && !unsorted.some(couldBelong))
         && [charges, refunds, pendingCharges, pendingRefunds].every(Number.isSafeInteger);
       tallies.set(key, known ? { ...ledgerFact(charges - refunds, 'calculated'),
         pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon } : withheld);

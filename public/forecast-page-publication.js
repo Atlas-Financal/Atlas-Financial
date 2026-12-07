@@ -8,7 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
   const {
     addDays, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
-    billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
+    billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
   } = lookup;
@@ -398,9 +398,22 @@
       // #1767: every visible item opens, tagged or not; an owner-paid row still needs its tagged tally.
       if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
+      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys },
+        taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
+      // Use the same funded amount the sheet reads (pre-purchase opening
+      // after spending), never compare it to today's reduced remaining need.
+      const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
+        ? savingsFigureCents(originalCost.amount) : null;
+      const fundedAmount = itemFunding?.funded.amount;
+      const fundedCents = isSavingsFigure(fundedAmount) ? savingsFigureCents(fundedAmount) : null;
+      const fundingBasis = taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
+        && memberKeys.length > 0 && memberDetails.length === memberKeys.length
+        && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
+        && costCents > 0 && fundedCents != null
+        ? { plannedCost: costCents / 100, funded: fundedCents >= costCents } : null;
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
-        ...(taggedSpend && !ownerPaid ? { itemFunding: savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys },
-          taggedSpend, out.find(item => item.id === row.key), asOf, opts) } : {}),
+        ...(itemFunding ? { itemFunding } : {}),
+        ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });

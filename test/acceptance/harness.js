@@ -119,7 +119,9 @@ function lm(fields) {
     category_id: fields.category != null ? (CATEGORIES.find(c => c.name === fields.category) || { id: fields.category }).id : null,
     plaid_account_id: a ? a.providerId : fields.providerAccountId,
     is_pending: fields.pending === true,
-    status: fields.pending ? 'pending' : 'cleared',
+    // Posting and sorting are independent on provider rows. These fixtures
+    // are sorted unless the scenario deliberately overrides review status.
+    status: 'reviewed',
     tags: fields.tags || [],
     ...(fields.tagIds ? { tag_ids: fields.tagIds } : {}),
   };

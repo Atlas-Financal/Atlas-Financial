@@ -42,7 +42,7 @@ function link(kind, id = 'near', occurrenceDate = '2026-10-21') {
 }
 function raw(extra = {}) {
   return { id: 'invented-provider-tx', account_id: 'invented-account-a', date: '2026-10-03',
-    amount: '12.34', currency: 'cad', is_pending: false, category_id: 'invented-category',
+    amount: '12.34', currency: 'cad', status: 'reviewed', is_pending: false, category_id: 'invented-category',
     tag_ids: ['invented-tag'], payee: 'Invented merchant', ...extra };
 }
 function observe(x) {
@@ -54,7 +54,7 @@ function matches(x) { return evidence(x).evidence; }
 function withoutLinks(value) {
   if (Array.isArray(value)) return value.map(withoutLinks);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'savingsLinks').map(([k,v]) => [k, withoutLinks(v)]));
+  return Object.fromEntries(Object.entries(value).filter(([k]) => !['savingsLinks', 'savingsSpendReviewUncertain'].includes(k)).map(([k,v]) => [k, withoutLinks(v)]));
 }
 if (require.main === module) {
 {
@@ -199,7 +199,9 @@ for (const mutate of [
   const base = baseContext.module.exports;
   const x = fixture(), p = observe(x), noLink = clone(x); delete noLink.map.savingsLinks;
   const plain = observe(noLink);
-  assert.deepEqual(withoutLinks(p), plain, 'foundation leaves every existing observer field identical');
+  assert.ok(p.transactions.every(tx => tx.savingsSpendReviewUncertain === false), 'reviewed linked fixture carries the one authorized bit');
+  assert.ok(plain.transactions.every(tx => !Object.hasOwn(tx, 'savingsSpendReviewUncertain')), 'unlinked observations retain their prior shape');
+  assert.deepEqual(withoutLinks(p), plain, 'outside the authorized leaves the observer fields are identical');
   const Module = require('node:module');
   const oldObserver = new Module(path.join(root, 'scripts/provider-observe.base.js'), module);
   oldObserver.filename = path.join(root, 'scripts/provider-observe.base.js');

@@ -36,6 +36,22 @@ const costOf = (x, packet = observe(x)) => {
 };
 const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '2026-10-28'), tagId: 'invented-tag-far' }]);
 
+{ // #2249: one explicitly resolved sibling cannot affect this item's zero.
+  const other = raw({ status: 'unreviewed', tag_ids: ['invented-tag-far'] });
+  const { item: near, pub } = costOf(bothLinked([other]));
+  assert.deepEqual([near.commitmentCost.taggedSpend.status, near.commitmentCost.taggedSpend.amount], ['known', 0]);
+  assert.equal(pub.rows.find(row => row.key === 'group:club').commitmentCost.taggedSpend.status, 'withheld');
+
+  const partial = costOf(tagged([])).pub.rows.find(row => row.key === 'group:club');
+  assert.equal(partial.commitmentCost.taggedSpend.status, 'withheld', 'one zero cannot stand for a partly tagged group');
+  const complete = costOf(bothLinked([])).pub.rows.find(row => row.key === 'group:club');
+  assert.equal(complete.commitmentCost.taggedSpend.amount, 0);
+  const stale = tagged([]);
+  stale.asOf = '2026-10-06';
+  assert.equal(costOf(stale).item.commitmentCost.taggedSpend.status, 'withheld', 'an older clean packet is not a current zero');
+}
+
+
 { // (a) complete coverage: a posted purchase already showed as Paid and tally.
   const { ledger } = ledgerOf(tagged([raw()]));
   assert.deepEqual([cents(item(ledger).paid), cents(item(ledger).spent), item(ledger).spent.trust], [1234, 1234, 'calculated']);

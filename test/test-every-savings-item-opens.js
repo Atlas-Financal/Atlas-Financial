@@ -76,7 +76,7 @@ const oldRule = {
       H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
       H.lm({ date: '2026-10-12', amount: 35, payee: 'Invented merchant', tags: [TAG] }),
       // An untagged purchase is never listed under any item (Atlas builds no matching, rule 17).
-      H.lm({ date: '2026-10-13', amount: 20, payee: 'Invented corner shop' }),
+      H.lm({ date: '2026-10-13', amount: 20, category: 'Groceries', payee: 'Invented corner shop' }),
     ];
     H.productionOpening(w);
     const canonical = H.canonicalOf(w, H.planOf(w));
