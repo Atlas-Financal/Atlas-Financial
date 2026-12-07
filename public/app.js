@@ -991,6 +991,7 @@ const App = (() => {
             const data = await response.json();
             if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
+              let installed = false;
               await SettlementSave.publishBackground(() => {
                 if (!current()) return;
                 DATA = data;
@@ -998,7 +999,14 @@ const App = (() => {
                 if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
                 notice.remove();
                 rerender();
+                installed = true;
               });
+              const admission = response.headers?.get('X-Atlas-Refresh-Admission');
+              if (active === follow && !controller.signal.aborted
+                && ['rejected-before-display', 'held-by-display', 'eligible-for-display', 'not-observed'].includes(admission)) {
+                try { console.debug('atlas-refresh-install', installed ? 'installed' : 'not-installed'); }
+                catch (_) { /* Diagnostics only. */ }
+              }
               finish();
               return;
             }

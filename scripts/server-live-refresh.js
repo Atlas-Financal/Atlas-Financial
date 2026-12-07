@@ -210,8 +210,9 @@ if (!isMainThread) {
   // qualified publish, so the failure is not hidden behind the earlier
   // success and the next eligible load asks the provider.
   let replayHeld = false;
-  let pageRefresh = null, pageRetry = null, pageDisplay = null;
+  let pageRefresh = null, pageRetry = null, pageDisplay = null, pageAdmission = null;
   const pageDisplayReceipt = Symbol('page-display-receipt');
+  const pageAdmissionReceipt = Symbol('page-admission-receipt');
   const PAGE_DISPLAY_WINDOW_MS = 20000; // only the just-completed browser status poll
   // Item c (#822): one process-memory copy of the last qualified replay
   // result, so a later page load replaying the same retained observation
@@ -594,6 +595,16 @@ if (!isMainThread) {
     clearTimeout(waiter.timer);
     waiter.signal?.removeEventListener('abort', waiter.cancelled);
     let displayCheck = job.displayCheck;
+    // A closed observation of the incumbent job, not the result of looking
+    // at a retained picture. No receipt for invalidated/cancelled work.
+    const admission = job.pageAdmission || (error && job.observationEpoch === observationEpoch
+      && error.code !== 'live-refresh-invalidated' && error.code !== 'live-refresh-cancelled'
+      ? 'rejected-before-display' : null);
+    if (admission && job.cacheable && !job.evidence && job.generation === generation
+      && job.day === financialDay() && !activeWrites && waiter.pageAdmissionReceipt) {
+      waiter.pageAdmissionReceipt({ admission, context: job.context,
+        generation, epoch: observationEpoch, day: job.day });
+    }
     // Timing only: true where a retained display (not this job's own
     // result, such as a dated evidence-day view) was selected to serve.
     let servedRetained = job.servedRetained === true;
@@ -673,6 +684,7 @@ if (!isMainThread) {
     observationEpoch++;
     observations.clearCurrent();
     pageDisplay = null;
+    pageAdmission = null;
     replayReuse.clear();
     // Once a write may occur, no waiting reader can publish the obsolete job.
     // Slots still belong to those workers until their actual exit.
@@ -850,6 +862,7 @@ if (!isMainThread) {
           // retention/hold rule as a failed check.
           replayHeld = true;
         }
+        if (!completeDisplay && !job.evidence && !job.acquire) job.pageAdmission = 'rejected-before-display';
         if (job.evidence && result?.check?.qualified !== true) {
           observationEpoch++;
           observations.clearCurrent();
@@ -914,11 +927,13 @@ if (!isMainThread) {
           const clear = retainedDisplay(canonical, env, result.check?.householdAccountId || job.householdAccountId, attempt, false);
           if (clear && !ObservationMemory.displayWithheld(clear.data)) {
             // Only this attempt selected an older picture. Keep its candidate codes off that picture.
+            job.pageAdmission = 'held-by-display';
             job.displayCheck = { ...clear.check, displayHolds };
             job.servedRetained = true;
             return finishJob(job, null, clear.data);
           }
         }
+        if (completeDisplay && !job.evidence) job.pageAdmission = 'eligible-for-display';
         const cardHousehold = completeDisplay && (job.evidence
           ? observations.replayHousehold(job.context, result.check.checkedAt)
           : result.check.credentialSource === 'env' && result.check.householdAccountId);
@@ -1010,7 +1025,7 @@ if (!isMainThread) {
       // destroys the observation itself: the slot is replaced only by a
       // new qualified publish, a dated unqualified answer, or a hard
       // invalidator.
-      if (!evidence) { observationEpoch++; pageDisplay = null; }
+      if (!evidence) { observationEpoch++; pageDisplay = null; pageAdmission = null; }
       job = { key, context, evidence, provedPayerReceipts: priorProofs, contextInput: input, contextEnv: workerEnv, reuseKey, reused,
         priorPostedBillReceipts: !evidence && metadata.readable ? observations.readPostedBills(metadata.billContext) : null,
         cacheable: metadata.readable, day: financialDay(), generation, observationEpoch,
@@ -1020,7 +1035,8 @@ if (!isMainThread) {
     }
     return new Promise((resolve, reject) => {
       const waiter = { resolve, reject, signal, onCheck: options.onCheck, forceRefresh: options.forceRefresh === true,
-        onServedPath: options.onServedPath, pageDisplayReceipt: options[pageDisplayReceipt], started: fresh };
+        onServedPath: options.onServedPath, pageDisplayReceipt: options[pageDisplayReceipt],
+        pageAdmissionReceipt: options[pageAdmissionReceipt], started: fresh };
       const leave = code => {
         if (!job.waiters.has(waiter)) return;
         if (code === 'live-refresh-cancelled') job.cancelledWaiters++;
@@ -1050,6 +1066,7 @@ if (!isMainThread) {
   // coalescing, publication barriers, retained restore and bounded timeout.
   function discardBrowserDisplay(actor) {
     if (actor && pageDisplay?.actor === actor) pageDisplay = null;
+    if (actor && pageAdmission?.actor === actor) pageAdmission = null;
     if (actor && pageRefresh?.actor === actor) pageRefresh.actor = null;
   }
   function readBrowserDisplay(canonical, env, actor) {
@@ -1069,6 +1086,18 @@ if (!isMainThread) {
     pageDisplay = null;
     return null;
   }
+  function readPageAdmission(canonical, env, actor) {
+    const receipt = pageAdmission;
+    if (!receipt || !actor || receipt.actor !== actor || activeWrites || pageRefresh
+      || receipt.generation !== generation || receipt.epoch !== observationEpoch
+      || receipt.day !== financialDay()) return null;
+    const age = Date.now() - receipt.completedAt;
+    if (age < 0 || age >= PAGE_DISPLAY_WINDOW_MS) return null;
+    try {
+      const metadata = { readable: true };
+      return jobKey(canonical, env, metadata) === receipt.context && metadata.readable ? receipt : null;
+    } catch (_) { return null; }
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1077,6 +1106,11 @@ if (!isMainThread) {
       options.forceRefresh || pageRefresh ? 'pending' : true);
     // Same authenticated session only. This delivery is never used on
     // ordinary open, in source replay, or as the last complete publication.
+    if (options.refreshStatusOnly && !pageRefresh && options.onPageAdmission) {
+      const status = readPageAdmission(canonical, env, options.browserActor);
+      if (status) options.onPageAdmission(status.admission,
+        () => readPageAdmission(canonical, env, options.browserActor) === status);
+    }
     if (options.refreshStatusOnly && !picture) {
       const delivery = readBrowserDisplay(canonical, env, options.browserActor);
       if (delivery) {
@@ -1096,7 +1130,17 @@ if (!isMainThread) {
       const request = { actor: options.browserActor };
       let receipt = null;
       pageDisplay = null;
+      pageAdmission = null;
       pageRefresh = request;
+      let admission = null;
+      const rememberAdmission = () => {
+        if (!request.actor || !admission || pageRefresh !== request || activeWrites
+          || admission.epoch !== observationEpoch || admission.generation !== generation
+          || admission.day !== financialDay()) return;
+        const status = { ...admission, actor: request.actor, completedAt: Date.now() };
+        pageAdmission = status;
+        setTimeout(() => { if (pageAdmission === status) pageAdmission = null; }, PAGE_DISPLAY_WINDOW_MS).unref();
+      };
       const remember = reason => {
         // Preserve only known status, never a partial candidate or an error body.
         const allowed = Live.RETAINED_ATTEMPT_REASONS.includes(reason) || [
@@ -1108,7 +1152,8 @@ if (!isMainThread) {
       };
       void new Promise(resolve => setImmediate(resolve))
         .then(() => serve(canonical, env, { timeoutMs: options.timeoutMs,
-          [pageDisplayReceipt]: value => { receipt = value; } }))
+          [pageDisplayReceipt]: value => { receipt = value; },
+          [pageAdmissionReceipt]: value => { admission = value; } }))
         .then(data => {
           remember(data?.liveOverlay?.reason);
           if (!request.actor || !receipt || receipt.generation !== generation || receipt.epoch !== observationEpoch
@@ -1118,7 +1163,10 @@ if (!isMainThread) {
             check: receipt.displayCheck || { checkedAt: receipt.checkedAt } };
           setTimeout(() => { if (pageDisplay?.token === token) pageDisplay = null; }, PAGE_DISPLAY_WINDOW_MS).unref();
         }, error => remember(error?.code))
-        .finally(() => { if (pageRefresh === request) pageRefresh = null; });
+        .finally(() => {
+          rememberAdmission();
+          if (pageRefresh === request) pageRefresh = null;
+        });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
     if (picture) {

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { isMainThread } = require('node:worker_threads');
 const Fixture = require('./fixtures/budget-surface-data');
 const Helpers = require('./test-server-observation-memory');
-const MARKER = 23657;
+const MARKER = 23657, SCOPED = MARKER + 1;
 
 if (!isMainThread && process.env.ATLAS_SYNTHETIC_OBSERVATION_PRELOAD === '1') {
   const Live = require('../scripts/live-plan'), apply = Live.applyForServer;
@@ -14,6 +14,10 @@ if (!isMainThread && process.env.ATLAS_SYNTHETIC_OBSERVATION_PRELOAD === '1') {
     if (data?.liveOverlay?.applied === true && data.plan.startingCash.breakdown[0].value === MARKER) {
       data.liveOverlay.operatingPlan = 'unavailable';
       data.liveOverlay.operatingPlanNote = 'SYNTHETIC_REASON_NOT_FOR_STATUS';
+    }
+    if (data?.liveOverlay?.applied === true && data.plan.startingCash.breakdown[0].value === SCOPED) {
+      data.liveOverlay.scopedCardRefresh = true;
+      data.refreshTrust.coverageLimits = [{ id: 'card-purchase-coverage-unconfirmed' }];
     }
     return data;
   };
@@ -49,6 +53,11 @@ if (isMainThread && require.main === module) (async () => {
     assert.equal(second.status, 200);
     const held = await second.json();
     assert.equal(held.liveOverlay.retainedRefresh?.attempt?.reason, 'current-plan-withheld');
+    const status = () => fetch(site.base + '/data.json?refresh=status', { headers: { cookie: site.cookie } });
+    const heldStatus = await status();
+    assert.equal(heldStatus.headers.get('X-Atlas-Refresh-Admission'), 'held-by-display');
+    assert.equal(heldStatus.headers.get('X-Atlas-Observation-Qualified'), 'false');
+    await heldStatus.arrayBuffer();
 
     mock.hold();
     const before = mock.calls.length;
@@ -63,6 +72,14 @@ if (isMainThread && require.main === module) (async () => {
     const ordinary = await fetch(url, { headers });
     assert.equal(ordinary.status, 200, 'incumbent authorized packet contract is unchanged');
     assert.equal((await ordinary.json()).schema, 'atlas-assistant-packet/v1');
+    next.accounts[0].balance = SCOPED;
+    mock.payload(next);
+    const scoped = await browser();
+    assert.equal((await scoped.json()).liveOverlay.scopedCardRefresh, true);
+    const scopedStatus = await status();
+    assert.equal(scopedStatus.headers.get('X-Atlas-Refresh-Admission'), 'eligible-for-display');
+    assert.equal(scopedStatus.headers.get('X-Atlas-Observation-Qualified'), 'true');
+    await scopedStatus.arrayBuffer();
     mock.account(502);
     const other = await browser();
     assert.equal(other.status, 200);
