@@ -122,10 +122,11 @@ const oldRule = {
       'control: under the old rule the untagged item does not open (the reported fault)');
     const untaggedBefore = rowOf(beforeCard, 'Invented untagged goal');
     const chevron = rowOf(card, 'Invented quiet goal').match(/<svg class="sc-cv"[\s\S]*?<\/svg>/)[0];
+    // #2248: this untagged goal is funded, so its row is the Funded badge row (no bar); opening it adds the control and chevron.
     const opened = untaggedBefore
-      .replace('<li class="sc-row sc-own">',
-        '<li class="sc-row sc-go-row sc-own" data-stack-sheet="savings:commitment:untagged" role="button" tabindex="0">')
-      .replace('</span><span class="sc-mini', '</span>' + chevron + '<span class="sc-mini');
+      .replace('<li class="sc-row">',
+        '<li class="sc-row sc-go-row" data-stack-sheet="savings:commitment:untagged" role="button" tabindex="0">')
+      .replace(/<\/li>$/, chevron + '</li>');
     eq(card, beforeCard.replace(untaggedBefore, opened), 'the card equals the old card plus the untagged row\'s open control');
     eq(text(card), text(beforeCard), 'no figure, word or label on the card changes');
     eq(page.blockHtml('waterfall'), before.blockHtml('waterfall'), 'the waterfall is unchanged');

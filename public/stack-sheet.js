@@ -167,6 +167,20 @@
     return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' };
   }
 
+  // #2248 (Dale, 2026-12-07): the two published figures a Funded item's row prints under its badge, from the very figures
+  // savingsHtml prints for Funded and Spent (the same itemFunding and displaySpend), no arithmetic and no invented zero.
+  // funding: the sheet's Funded (null where the sheet has a dash). spent: the ledger's published Spent, a published zero
+  // included (a retained one too, as the sheet prints it), or null when it is withheld or unpublished. Null without tagged spending.
+  function savingsRowFacts(item) {
+    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
+    if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
+    const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
+    const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
+    const spent = spend?.status === 'known' && num(spend.amount) && spend.amount >= 0 ? spend.amount : null;
+    return { funding: share, fundingText: share == null ? null : txMoney(share),
+      spent, spentText: spent == null ? null : txMoney(spent) };
+  }
+
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
   function budgetHtml(item, v) {
     // Completed periods never borrow today's target from a rebuild.
@@ -336,6 +350,7 @@
   // card's choice of where a row's estimate is marked. The same rule the sheet draws by; never a second matcher.
   window.StackSheet = { html: (context, key) => { const saved = ctx; ctx = context; const item = find(key); ctx = saved; return item ? item.html : null; },
     savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
+    savingsRowFacts: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowFacts(item); } finally { ctx = saved; } },
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;

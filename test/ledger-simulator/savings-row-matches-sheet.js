@@ -43,10 +43,10 @@ function merge(first, ...rest) {
 const rowLine = result => result.rowText.replace(/^Invented loom\s*\|\s*/, '');
 const sheet = result => ['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label));
 
-async function read(event, { cold }) {
+async function read(event, { cold, balance = 29000 }) {
   const memory = Memory.create();
-  if (!cold) await update(memory, event, 0, 29000);
-  return opened(await update(memory, event, 3, 29000));
+  if (!cold) await update(memory, event, 0, balance);
+  return opened(await update(memory, event, 3, balance));
 }
 
 async function proveSavingsRowMatchesSheet() {
@@ -63,7 +63,9 @@ async function proveSavingsRowMatchesSheet() {
   // Remaining max(38.15 - 39.99, 0) = 0 stays on the sheet.
   const warm = await read(posted, { cold: false });
   assert.deepEqual(sheet(warm), ['$38.15', '$39.99', '$0']);
-  assert.equal(rowLine(warm), '$38.15 saved · $39.99 spent');
+  // #2248 (Dale, 2026-12-07): funded is not yet reached ($38.15 of the item's remaining need), so the row reads "$funded of $needed", no badge.
+  assert.equal(rowLine(warm), '$38.15 | of $212');
+  assert.ok(!/sc-badge/.test(warm.rowHtml), 'an item not yet funded has no badge');
   // The bar is drawn from the same opening share the label prints: 38.15 of the item's remaining need 211.86 (= 251.85 - 39.99).
   const width = Number(/width:([0-9.]+)%/.exec(warm.rowHtml)?.[1]);
   assert.ok(Math.abs(width - 3815 / 21186 * 100) < 0.01, 'the warm bar is the label Funded over the item need, got ' + width);
@@ -73,6 +75,14 @@ async function proveSavingsRowMatchesSheet() {
   const paired = await read(twin({ pendingWhen: 2, postedWhen: 3 }), { cold: true });
   assert.equal(paired.terms.get('Spent'), '$28.99');
   assert.equal(rowLine(paired), '— saved · $28.99 spent');
+
+  // (4) #2248: a funded item stays badged once it is spent. With $600.00 in the pool the loom's opening share is its whole
+  // planned cost, Funded 251.85 on the sheet; Spent 39.99 stays beneath it. Hand: 251.85 covers the item's need, so the
+  // badge, and the line under it is the sheet's own Spent of its own Funded (no arithmetic on the row).
+  const rich = await read(posted, { cold: false, balance: 60000 });
+  assert.deepEqual(sheet(rich).slice(0, 2), ['$251.85', '$39.99']);
+  assert.equal(rowLine(rich), '✓ | Funded | $39.99 spent of $251.85');
+  assert.ok(/sc-badge/.test(rich.rowHtml) && !/width:/.test(rich.rowHtml), 'the funded item keeps its badge after spending, with no bar');
 
   return { planned: 25185 };
 }

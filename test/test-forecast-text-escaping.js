@@ -60,12 +60,19 @@ function cardsWorld() {
   d.debts.find(x => x.id === 'travelvisa').label = H.LABEL;
   return d;
 }
-function savingsWorld() {
+function savingsWorldOf(id) {
   // Savings goals (the Savings card's rows), hostile goal labels.
-  const d = clone(INVENTED['savings-fully-backed']);
+  const d = clone(INVENTED[id]);
   for (const group of d.plan.groups || []) if (typeof group.label === 'string') group.label = H.LABEL;
   return d;
 }
+// Fully backed: every goal is funded (the Funded badge row). Deficit cover: a goal not yet funded ("$saved of $needed" row).
+const savingsWorld = () => savingsWorldOf('savings-fully-backed');
+const partlyFundedWorld = () => {
+  const d = savingsWorldOf('savings-deficit-cover');
+  for (const c of d.plan.commitments || []) if (c && c.sinkingFund && typeof c.label === 'string') c.label = H.LABEL;
+  return d;
+};
 // A world may force one Forecast answer a household cannot reach on its own: here every card
 // row the waterfall's Credit dropdown lists carries a hostile debt id (Forecast only publishes the fixed credit-line ids, so the
 // attribute cannot carry hostile text through the data alone). The dropdown lists the Credit breakdown's rows wherever
@@ -84,6 +91,7 @@ const STACK_WORLDS = {
   household: { data: H.hostileStack },
   cards: { data: cardsWorld },
   savings: { data: savingsWorld },
+  'savings (partly funded)': { data: partlyFundedWorld },
   'hostile card ids (forced)': { data: cardsWorld, recommend: hostileIds },
 };
 function stackMarkup(worldName, rootDir) {
@@ -119,7 +127,8 @@ const STACK_AREAS = {
   'a card sheet titles its card': ['household', 'sheet:card', new RegExp(`<h3 id="stack-sheet-title">Travel${POISON_ESC}`)],
   // The reviewer's four gaps (#1515): card-sheet transactions, Savings goals, the waterfall's debt-id attribute.
   'a card sheet lists a transaction by its (hostile) payee': ['cards', 'sheet:card', new RegExp(`<span class="stack-sheet-txl">${LABEL_ESC}`)],
-  'the Savings card names a goal by its (hostile) label': ['savings', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)? sc-own"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span class="sc-n">${LABEL_ESC}`)],
+  'the Savings card names a goal not yet funded by its (hostile) label': ['savings (partly funded)', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)? sc-own"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span class="sc-n">${LABEL_ESC}`)],
+  'the Savings card names a funded goal by its (hostile) label': ['savings', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)?"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span><b class="sc-n">${LABEL_ESC}`)],
   'the waterfall carries a hostile debt id in its row attribute': ['hostile card ids (forced)', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="${ID_ESC}"`)],
   'the waterfall names a card by a hostile debt id when no label is known': ['hostile card ids (forced)', 'waterfall', new RegExp(`data-debt-id="${ID_ESC}"><span class="wf-name"><b>${ID_ESC}`)],
 };
@@ -170,7 +179,8 @@ const MUTANTS = [
   ['the Credit card prints a card name unescaped', 'stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${String(line.label)}</b>', ['household']],
   ['a card sheet prints a transaction name unescaped', 'stack-credit.js', '${t.pending ? PENDING_DOT : \'\'}${escape(payer ? \'Payment sent\' : t.payment && paymentTitle ? paymentTitle : t.name || \'\')}`', '${t.pending ? PENDING_DOT : \'\'}${String(payer ? \'Payment sent\' : t.payment && paymentTitle ? paymentTitle : t.name || \'\')}`', ['cards']],
   ['the Bills card prints a bill id unescaped in its attribute', 'stack-cards.js', `' data-stack-sheet="' + esc(target) + '"`, `' data-stack-sheet="' + String(target) + '"`, ['household']],
-  ['the Savings card prints a goal label unescaped', 'stack-cards.js', `'<span class="sc-n">' + esc(label) + '</span>'`, `'<span class="sc-n">' + String(label) + '</span>'`, ['savings']],
+  ['the Savings card prints a goal label unescaped', 'stack-cards.js', `'<span class="sc-n">' + esc(label) + '</span>'`, `'<span class="sc-n">' + String(label) + '</span>'`, ['savings (partly funded)']],
+  ['the Savings card prints a funded goal label unescaped', 'stack-cards.js', `'><span><b class="sc-n">' + esc(label) +`, `'><span><b class="sc-n">' + String(label) +`, ['savings']],
   ['a sheet prints its title unescaped', 'stack-sheet.js', '<h3 id="stack-sheet-title">${esc(title)}</h3>', '<h3 id="stack-sheet-title">${String(title)}</h3>', ['household']],
 ];
 for (const [label, file, from, to, worlds] of MUTANTS) {
