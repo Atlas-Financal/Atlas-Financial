@@ -291,12 +291,10 @@
     var sheet = root.StackSheet;
     return detail && buildCtx && sheet && typeof sheet.savingsRowFacts === 'function' ? sheet.savingsRowFacts(buildCtx, detail) : null;
   }
-  // Funded means Forecast's published funding covers the item's whole cost, compared to the cent. An item with tagged spending is
-  // judged on the sheet's Funded (the share before its first purchase) against the cost that share was for, which is the current
-  // need plus the Spent the sheet prints (a need legitimately falls as the item is spent), so a funded item stays funded once spent.
-  function coversNeed(funding, needed, spent) {
-    var extra = spent == null ? 0 : spent;
-    return isNum(funding) && isNum(needed) && isNum(extra) && Math.round(funding * 100) >= Math.round(needed * 100) + Math.round(extra * 100);
+  // An item with nothing tagged is funded when the pour's own share covers its need, compared to the cent. (An item with tagged
+  // spending is never judged on the page: Forecast publishes its fundingBasis, #2249.)
+  function coversNeed(funding, needed) {
+    return isNum(funding) && isNum(needed) && Math.round(funding * 100) >= Math.round(needed * 100);
   }
   function savingsCard(view) {
     var sv = get(view, ['stackSummary', 'savings']);
@@ -341,18 +339,25 @@
       var n = money(i.needed);
       // #2248 (Dale, 2026-12-07): a funded item shows a dark Funded badge with '$spent of $funding' under it (an item with
       // nothing tagged has no published Spent, so it shows '$funding funded', never an invented $0); an item not yet funded
-      // shows '$funded of $needed' with no badge. The funding is the sheet's Funded for an item with tagged spending (one
-      // fact, one home, #2181), else the pour's own share. A funding the sheet withholds keeps its dash and plain words.
+      // shows '$funded of $total' with no badge and no bar. An item with tagged spending reads Forecast's published fundingBasis
+      // (planned cost and funded flag, #2249) through the opened sheet's facts: the badge is the flag, the 'of' figure is the
+      // planned cost, so both sit on one basis and a spent or overspent item keeps its status. No basis is unknown: no badge,
+      // and the sheet-faithful line below. An item with nothing tagged compares the pour's own share to its need.
       var facts = detail ? itemFacts(detail) : null;
       var tagged = !!(detail && detail.itemFunding);
-      var funding = tagged ? (facts ? facts.funding : null) : i.saved;
-      var fundingText = tagged ? (facts ? facts.fundingText : null) : money(i.saved);
-      if (fundingText != null && n != null && !(tagged && (!facts || facts.spent == null)) && coversNeed(funding, i.needed, tagged ? facts.spent : 0)) {
-        var under = tagged && facts && facts.spentText != null ? facts.spentText + ' spent of ' + fundingText : fundingText + ' funded';
-        return fundedRow(i.label, i.trust, under, target);
+      if (tagged) {
+        if (facts && facts.fundingText != null && facts.basisFunded === true) {
+          var under = facts.spentText != null ? facts.spentText + ' spent of ' + facts.fundingText
+            : facts.retainedLine ? facts.fundingText + ' funded \u00b7 ' + facts.retainedLine : facts.fundingText + ' funded';
+          return fundedRow(i.label, i.trust, under, target);
+        }
+        // A retained earlier Spent shows with its date in plain words (the line below), never beside a current-looking 'of' figure.
+        if (facts && facts.fundingText != null && facts.basisFunded === false && facts.plannedText != null && !facts.retainedAsOf)
+          return row(i.label, facts.fundingText, facts.plannedText, i.trust, null, target, false, null, ' of ');
+      } else if (n != null && money(i.saved) != null) {
+        if (coversNeed(i.saved, i.needed)) return fundedRow(i.label, i.trust, money(i.saved) + ' funded', target);
+        return row(i.label, money(i.saved), n, i.trust, null, target, false, null, ' of ');
       }
-      // A retained earlier Spent shows with its date in plain words (the line below), never beside a current-looking 'of' figure.
-      if (fundingText != null && n != null && !(facts && facts.retainedAsOf)) return row(i.label, fundingText, n, i.trust, null, target, false, null, ' of ');
       var spentLine = detail ? itemSpentLine(detail) : null;
       if (spentLine) return row(i.label, spentLine.funded, null, i.trust, null, target, false, spentLine.text);
       return row(i.label, null, null, null, null, target);

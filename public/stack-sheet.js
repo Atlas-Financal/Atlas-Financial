@@ -183,9 +183,15 @@
     // counted as current Spent, so the row cannot badge or print it as if it were today's.
     const retainedAsOf = known != null && spend.retainedAsOf ? spend.retainedAsOf : null;
     const spent = retainedAsOf ? null : known;
+    // Forecast's one published 'funded of planned cost' fact (fundingBasis, #2249): the planned cost and whether funding covers it.
+    // Absent means unknown, never unfunded. Passed through as published; the page does no arithmetic on it.
+    const basis = item.fundingBasis && num(item.fundingBasis.plannedCost) && typeof item.fundingBasis.funded === 'boolean'
+      ? item.fundingBasis : null;
     return { funding: share, fundingText: share == null ? null : txMoney(share),
       spent, spentText: spent == null ? null : txMoney(spent),
-      retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null };
+      retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
+      retainedLine: retainedAsOf ? txMoney(known) + ' spent · as of ' + date(retainedAsOf) : null,
+      basisFunded: basis ? basis.funded : null, plannedText: basis ? txMoney(basis.plannedCost) : null };
   }
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.

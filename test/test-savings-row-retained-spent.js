@@ -1,7 +1,7 @@
 'use strict';
 // #2252 (reviewer finding): a retained earlier Spent (Forecast's displaySpend with retainedAsOf) is printed by the opened sheet as
-// "<spent> · as of <date>". The Savings row must never show it as current: it keeps that date, is never counted toward the
-// Funded badge, and a current Spent shows no date. Invented figures; the sheet and the card are the served scripts, Forecast
+// "<spent> · as of <date>". The Savings row must never show it as current: it keeps that date and never reads as "spent of"; the
+// Funded badge is Forecast's published fundingBasis flag. A current Spent shows no date. Invented figures; the sheets and cards are the served scripts, Forecast
 // is stubbed at displaySpend only so the retained reading is exact.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,7 +16,8 @@ ctx.window = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 for (const f of ['shell', 'waterfall', 'credit', 'sheet', 'cards']) vm.runInContext(read(`public/stack-${f}.js`), ctx);
 
-const detail = { key: 'g', label: 'Invented loom', ownerPaid: false, itemFunding: { funded: { amount: 300, trust: 'calculated' }, remaining: { amount: 260.01 } } };
+const detail = { key: 'g', label: 'Invented loom', ownerPaid: false, itemFunding: { funded: { amount: 300, trust: 'calculated' }, remaining: { amount: 260.01 } },
+  fundingBasis: { plannedCost: 300, funded: true } };
 const world = spend => ({ data: { meta: {} }, Forecast: { budgetAsOf: () => '2026-12-01', savingsLinkTarget: { displaySpend: () => spend } } });
 const retained = world({ status: 'known', amount: 39.99, retainedAsOf: '2026-11-12' });
 const current = world({ status: 'known', amount: 39.99 });
@@ -39,8 +40,21 @@ const card = w => ctx.module.exports.buildCardsHTML({ ...w, plan: {}, recommenda
   .split('data-stack-card="savings"')[1] || '';
 const rowText = html => html.split('<li')[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const withheld = rowText(card(retained)), now = rowText(card(current));
-assert.ok(!/Funded/.test(withheld), 'a retained Spent gives no Funded badge: ' + withheld);
-assert.match(withheld, /\$39\.99 spent · as of Nov 12/, 'the card row names the retained Spent with its date: ' + withheld);
-assert.match(now, /Funded .*\$39\.99 spent of \$300/, 'the same Spent as a current figure badges with no date: ' + now);
+// Forecast's published fundingBasis (funded: true) is the badge, spent or not; a retained Spent is never shown as current.
+assert.match(withheld, /Funded/, 'the published funded flag badges the item even when the Spent is a retained one: ' + withheld);
+assert.match(withheld, /\$300 funded \u00b7 \$39\.99 spent \u00b7 as of Nov 12/, 'the card row names the retained Spent with its date: ' + withheld);
+assert.doesNotMatch(withheld, /spent of/, 'a retained Spent never reads as the current "spent of" line: ' + withheld);
+assert.match(now, /Funded .*\$39\.99 spent of \$300/, 'the same Spent as a current figure reads "spent of" with no date: ' + now);
 assert.ok(!/as of/.test(now));
-process.stdout.write('PASS savings row keeps the date of a retained Spent (' + 9 + ' checks)\n');
+// No published basis is unknown, never unfunded: no badge, and no invented "of" figure.
+const noBasis = { ...summary, stackSummary: { savings: { ...summary.stackSummary.savings, details: [{ key: 'g', ...detail, fundingBasis: undefined }] } } };
+const unknown = rowText(ctx.module.exports.buildCardsHTML({ ...current, plan: {}, recommendation: { payPeriodViews: [noBasis] }, selectedPeriodKey: 'k' })
+  .split('data-stack-card="savings"')[1] || '');
+assert.ok(!/Funded/.test(unknown) && !/ of /.test(unknown), 'an item with no published basis shows no badge and no "of" figure: ' + unknown);
+// A published unfunded flag reads "$funded of $planned" with no badge.
+const unfundedView = { ...summary, stackSummary: { savings: { ...summary.stackSummary.savings,
+  details: [{ key: 'g', ...detail, fundingBasis: { plannedCost: 351.5, funded: false } }] } } };
+const unfunded = rowText(ctx.module.exports.buildCardsHTML({ ...current, plan: {}, recommendation: { payPeriodViews: [unfundedView] }, selectedPeriodKey: 'k' })
+  .split('data-stack-card="savings"')[1] || '');
+assert.ok(!/Funded/.test(unfunded) && /\$300 of \$351\.50/.test(unfunded), 'a published unfunded flag reads funded of the planned cost: ' + unfunded);
+process.stdout.write('PASS savings row keeps the date of a retained Spent (10 checks)\n');
