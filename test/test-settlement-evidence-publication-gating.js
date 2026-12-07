@@ -171,7 +171,7 @@ test('packet: configured-unavailable withholds the forecast block with the reaso
     assert.equal(packet.forecast.reason, reason);
     for (const key of ['recommendation', 'horizon', 'upcomingModeledCommitments',
       'facilityCrossings', 'majorPlanFunding', 'currentPeriodAction', 'budgetCap',
-      'paydayAllocation', 'predictedEndingBalance', 'savingsStatus']) {
+      'paydayAllocation', 'predictedEndingBalance', 'savingsStatus', 'savingsItems']) {
       assert.deepEqual(packet.forecast[key], { status: 'unavailable', reason },
         `${key} withheld with the settlement reason (${reason})`);
     }
