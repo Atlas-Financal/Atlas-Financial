@@ -711,15 +711,24 @@ function projectPayPeriodTotals(advice) {
 }
 
 // Under a card coverage estimate (lead ruling on PR 2): the Bills ending
-// balance is withheld with the estimate disclosure, because its deduction
-// terms can exceed the confirmed figure; Balance After Deductions and the
+// balance is withheld with the estimate disclosure when a card payment or
+// credit can affect Bills deductions; Balance After Deductions and the
 // Stack surplus stay, already at most estimated.
+// Owner decision A (#821 / #2234, 2026-12-07; Grok Bot Plan #6, 2026-12-06):
+// when the only card-coverage estimate is an unconfirmed card-payment source
+// (card-payment-source-unconfirmed), the unclear receipt stays flagged on its
+// own card only and the assistant publishes Forecast's Bills closing balance
+// as the page does, tagged estimated with the estimate disclosure.
+const CARD_PAYMENT_SOURCE_ESTIMATE_BASIS = 'card-payment-source-unconfirmed';
 function tagPayPeriodTotalsEstimate(section, estimate) {
   if (!section || section.status !== 'ok') return section;
+  const publishBillsEnding = estimate.basis === CARD_PAYMENT_SOURCE_ESTIMATE_BASIS;
   return { ...section, trust: 'estimated', cardCoverageEstimate: estimate, periods: section.periods.map(period => ({
     ...period,
     billsEndingBalance: period.billsEndingBalance && period.billsEndingBalance.status === 'ok'
-      ? withheldForCardEstimate('Forecast.billsAccountPeriodBalance', estimate) : period.billsEndingBalance,
+      ? (publishBillsEnding ? tagCardEstimate(period.billsEndingBalance, estimate)
+        : withheldForCardEstimate('Forecast.billsAccountPeriodBalance', estimate))
+      : period.billsEndingBalance,
   })) };
 }
 
