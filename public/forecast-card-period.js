@@ -350,7 +350,7 @@
           // earns no notice on the Stack. Keep it in this list for trust,
           // coverage and minimum checks; reversals and contradictions are not silent.
           const silentDestination = value > 0 && !reason && tx.accountRole === 'household-cash'
-            && (tx.atlasAccountId || tx.account || tx.accountId) === 'chequing-a'
+            && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId
             && !tx.provedPayerReceipt && !tx.cardMinimumOwned && !tx.cardMinimumUnknown
             && !tx.cardMinimumDisagreement && !tx.representedBill && !tx.pendingPostedDuplicate;
           unconfirmedPayments.push({ date: tx.date, amount: value / 100, ...(reason ? { reason } : {}),

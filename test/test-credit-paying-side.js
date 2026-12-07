@@ -206,6 +206,31 @@ test('the quiet destination rule never hides unsettled payment evidence', async 
   }
 });
 
+test('the quiet payment notice follows the Bills identity supplied by Forecast', async () => {
+  const control = await render(FIRST, [payment()]);
+  assert.doesNotMatch(control.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
+
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const file = path.join(__dirname, '..', 'public', 'forecast.js');
+  const original = fs.readFileSync(file, 'utf8');
+  const wiring = 'billsAccountId: BILLS_ACCOUNT_ID';
+  assert.equal(original.split(wiring).length, 2, 'one canonical Bills identity is supplied to the notice decision');
+  const differentIdentity = original.replace(wiring, "billsAccountId: 'invented-other-cash'");
+  const read = fs.readFileSync;
+  fs.readFileSync = function (target, ...rest) {
+    return path.resolve(String(target)) === file ? differentIdentity : read.call(this, target, ...rest);
+  };
+  try {
+    const other = await render(FIRST, [payment()]);
+    assert.match(unconfirmedText(other, 'travelvisa'), /Card unidentified/,
+      'the former Bills account is not silently accepted when the supplied identity changes');
+    assert.equal(other.credit.lines.find(line => line.id === 'travelvisa').paidBack.amount, 0);
+  } finally {
+    fs.readFileSync = read;
+  }
+});
+
 test('a separate unconfirmed transfer cannot inflate or erase the known paying-side amount', async () => {
   const page = await render(FIRST, [payment(EXACT), payment(undefined, { id: 'second-transfer', amount: 71 })]);
   checkPayment(page, 43, 'estimated', 'card-payment-destination-unconfirmed');
