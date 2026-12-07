@@ -206,9 +206,14 @@ test('the quiet destination rule never hides unsettled payment evidence', async 
   }
 });
 
-test('the quiet payment notice follows the Bills identity supplied by Forecast', async () => {
+test('the notice, inference and pending payment use the Bills identity supplied by Forecast', async () => {
   const control = await render(FIRST, [payment()]);
   assert.doesNotMatch(control.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
+  const pending = payment(EXACT, { amount: 20, pending: true });
+  const fromLanding = [payment(undefined), issuer];
+  const paidBack = page => page.credit.lines.find(line => line.id === 'travelvisa').paidBack.amount;
+  assert.equal(paidBack(await render(FIRST, [pending])), 20, 'a named pending Bills debit is counted');
+  assert.equal(paidBack(await render(THIRD, fromLanding)), 43, 'a unique landing can name the card for a Bills debit');
 
   const fs = require('node:fs');
   const path = require('node:path');
@@ -225,7 +230,9 @@ test('the quiet payment notice follows the Bills identity supplied by Forecast',
     const other = await render(FIRST, [payment()]);
     assert.match(unconfirmedText(other, 'travelvisa'), /Card unidentified/,
       'the former Bills account is not silently accepted when the supplied identity changes');
-    assert.equal(other.credit.lines.find(line => line.id === 'travelvisa').paidBack.amount, 0);
+    assert.equal(paidBack(other), 0);
+    assert.equal(paidBack(await render(FIRST, [pending])), 0, 'the former Bills account cannot pay via pending');
+    assert.equal(paidBack(await render(THIRD, fromLanding)), 0, 'the former Bills account cannot infer a destination');
   } finally {
     fs.readFileSync = read;
   }

@@ -44,7 +44,7 @@
     const originalSentReference = tx => tx.originalDescriptionKnown === true && tx.tfrDirection === 'TO' && tx.tfrReference;
     const out = unassigned.map(entry => ({ ...entry, inferred: null }));
     const noteless = out.filter(({ tx, value, destination }) => value > 0 && !destination.reason
-      && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === 'chequing-a'
+      && tx.accountRole === 'household-cash' && (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId
       && typeof primitives.cardPaymentNote === 'function' && !primitives.cardPaymentNote(tx));
     // A debit whose own row names a line may only be confirmed to that line; two names that disagree infer nothing.
     const named = new Map(noteless.map(d => [d, typeof primitives.namedDestination === 'function' ? primitives.namedDestination(d.tx) : null]));
@@ -240,7 +240,7 @@
         }
         // OD-056 admits only a ledger-named Bills debit. OD-044 inference remains posted-only.
         if (pending && (buckets !== byCard || tx.savingsPostingEvidence !== 'pending'
-          || tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== 'chequing-a'
+          || tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== primitives.billsAccountId
           || !primitives.cardPaymentNote?.(tx) || primitives.replacedPending?.(tx))) continue;
         const destination = primitives.payingSidePayment(tx);
         if (destination && (!pending || buckets.has(destination.cardId))) {
