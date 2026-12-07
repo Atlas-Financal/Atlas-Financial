@@ -43,10 +43,10 @@ function merge(first, ...rest) {
 const rowLine = result => result.rowText.replace(/^Invented loom\s*\|\s*/, '');
 const sheet = result => ['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label));
 
-async function read(event, { cold }) {
+async function read(event, { cold, balance = 29000 }) {
   const memory = Memory.create();
-  if (!cold) await update(memory, event, 0, 29000);
-  return opened(await update(memory, event, 3, 29000));
+  if (!cold) await update(memory, event, 0, balance);
+  return opened(await update(memory, event, 3, balance));
 }
 
 async function proveSavingsRowMatchesSheet() {
@@ -63,16 +63,50 @@ async function proveSavingsRowMatchesSheet() {
   // Remaining max(38.15 - 39.99, 0) = 0 stays on the sheet.
   const warm = await read(posted, { cold: false });
   assert.deepEqual(sheet(warm), ['$38.15', '$39.99', '$0']);
-  assert.equal(rowLine(warm), '$38.15 saved · $39.99 spent');
-  // The bar is drawn from the same opening share the label prints: 38.15 of the item's remaining need 211.86 (= 251.85 - 39.99).
-  const width = Number(/width:([0-9.]+)%/.exec(warm.rowHtml)?.[1]);
-  assert.ok(Math.abs(width - 3815 / 21186 * 100) < 0.01, 'the warm bar is the label Funded over the item need, got ' + width);
+  // #2248 (Dale, 2026-12-07): funded is not yet reached, so the row reads "$funded of $planned cost", no badge. Both figures are on
+  // one basis, Forecast's published fundingBasis: the opening share 38.15 of the item's planned cost 251.85 (not of the 211.86 it
+  // still needs once 39.99 is spent, which is a different basis).
+  assert.equal(rowLine(warm), '$38.15 | of $251.85');
+  assert.ok(!/sc-badge/.test(warm.rowHtml), 'an item not yet funded has no badge');
+  // #2248 (Dale, mock-up): no bar on the row; the label alone carries the opening share.
+  assert.ok(!/width:|sc-mini/.test(warm.rowHtml), 'the warm row draws no bar');
 
   // (3) A pending purchase beside its posted twin (the pending row is not counted twice):
   // Spent 28.99 on the row and on the sheet.
   const paired = await read(twin({ pendingWhen: 2, postedWhen: 3 }), { cold: true });
   assert.equal(paired.terms.get('Spent'), '$28.99');
   assert.equal(rowLine(paired), '— saved · $28.99 spent');
+
+  // (4) #2248: a funded item stays badged once it is spent. With $600.00 in the pool the loom's opening share is its whole
+  // planned cost, Funded 251.85 on the sheet; Spent 39.99 stays beneath it. Hand: 251.85 covers the item's need, so the
+  // badge, and the line under it is the sheet's own Spent of its own Funded (no arithmetic on the row).
+  const rich = await read(posted, { cold: false, balance: 60000 });
+  assert.deepEqual(sheet(rich).slice(0, 2), ['$251.85', '$39.99']);
+  assert.equal(rowLine(rich), '✓ | Funded | $39.99 spent of $251.85');
+  assert.ok(/sc-badge/.test(rich.rowHtml) && !/width:/.test(rich.rowHtml), 'the funded item keeps its badge after spending, with no bar');
+
+  // (5) The badge is Forecast's published funded flag (#2249 fundingBasis), compared to the cent against the planned cost 251.85,
+  // never the page's own arithmetic on the shrinking remaining need. Funded 230 is short: no badge, and the row reads
+  // "$230 of $251.85" on the one basis. Funded 251.84 is one cent short: no badge. Funded 251.85 is exactly the cost: badge.
+  const between = await read(posted, { cold: false, balance: 48185 });
+  assert.deepEqual(sheet(between).slice(0, 2), ['$230', '$39.99']);
+  assert.equal(rowLine(between), '$230 | of $251.85');
+  assert.ok(!/sc-badge/.test(between.rowHtml), 'Funded short of the planned cost is not funded');
+  const oneShort = await read(posted, { cold: false, balance: 50369 });
+  assert.equal(sheet(oneShort)[0], '$251.84');
+  assert.equal(rowLine(oneShort), '$251.84 | of $251.85');
+  assert.ok(!/sc-badge/.test(oneShort.rowHtml), 'one cent short of the planned cost is not funded');
+  const exact = await read(posted, { cold: false, balance: 50370 });
+  assert.equal(sheet(exact)[0], '$251.85');
+  assert.ok(/sc-badge/.test(exact.rowHtml), 'exactly the planned cost is funded');
+
+  // (6) An overspent item stays funded (review of 9acaf0d5): funded 251.85 covers the planned 251.85, then 260.00 is spent, so the
+  // remaining need is floored at 0 and the page cannot rebuild the cost from it. The published flag still says funded.
+  const over = merge(purchase(1, 26000));
+  const overspent = await read(over, { cold: false, balance: 60000 });
+  assert.deepEqual(sheet(overspent).slice(0, 2), ['$251.85', '$260']);
+  assert.equal(rowLine(overspent), '✓ | Funded | $260 spent of $251.85');
+  assert.ok(/sc-badge/.test(overspent.rowHtml), 'an overspent funded item keeps its badge');
 
   return { planned: 25185 };
 }

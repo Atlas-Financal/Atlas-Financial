@@ -164,7 +164,34 @@
     if (spend?.status !== 'known' || !num(spend.amount) || !(spend.amount > 0)) return null;
     const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
     const funded = share == null ? '—' : txMoney(share);
-    return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' };
+    // A retained earlier Spent keeps the date the sheet prints for it ('· as of <date>'): the row never shows it as current.
+    const asOf = spend.retainedAsOf ? ' · as of ' + date(spend.retainedAsOf) : '';
+    return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' + asOf };
+  }
+
+  // #2248 (Dale, 2026-12-07): the two published figures a Funded item's row prints under its badge, from the very figures
+  // savingsHtml prints for Funded and Spent (the same itemFunding and displaySpend), no arithmetic and no invented zero.
+  // funding: the sheet's Funded (null where the sheet has a dash). spent: the ledger's published Spent, a published zero
+  // included (a retained one too, as the sheet prints it), or null when it is withheld or unpublished. Null without tagged spending.
+  function savingsRowFacts(item) {
+    const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
+    if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
+    const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
+    const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
+    const known = spend?.status === 'known' && num(spend.amount) && spend.amount >= 0 ? spend.amount : null;
+    // A retained earlier Spent is not the current one: it carries its date (the sheet's '· as of <date>') and is never
+    // counted as current Spent, so the row cannot badge or print it as if it were today's.
+    const retainedAsOf = known != null && spend.retainedAsOf ? spend.retainedAsOf : null;
+    const spent = retainedAsOf ? null : known;
+    // Forecast's one published 'funded of planned cost' fact (fundingBasis, #2249): the planned cost and whether funding covers it.
+    // Absent means unknown, never unfunded. Passed through as published; the page does no arithmetic on it.
+    const basis = item.fundingBasis && num(item.fundingBasis.plannedCost) && typeof item.fundingBasis.funded === 'boolean'
+      ? item.fundingBasis : null;
+    return { funding: share, fundingText: share == null ? null : txMoney(share),
+      spent, spentText: spent == null ? null : txMoney(spent),
+      retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
+      retainedLine: retainedAsOf ? txMoney(known) + ' spent · as of ' + date(retainedAsOf) : null,
+      basisFunded: basis ? basis.funded : null, plannedText: basis ? txMoney(basis.plannedCost) : null };
   }
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
@@ -336,6 +363,7 @@
   // card's choice of where a row's estimate is marked. The same rule the sheet draws by; never a second matcher.
   window.StackSheet = { html: (context, key) => { const saved = ctx; ctx = context; const item = find(key); ctx = saved; return item ? item.html : null; },
     savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
+    savingsRowFacts: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowFacts(item); } finally { ctx = saved; } },
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;

@@ -1,0 +1,1 @@
+["Savings card row keeps the date of a retained earlier Spent (#2252): the opened sheet prints a retained Spent as of its date, so the row names it with the same date, never counts it as current Spent and never badges Funded on it; a current Spent carries no date"]

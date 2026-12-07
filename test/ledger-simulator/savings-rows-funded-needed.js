@@ -86,8 +86,11 @@ async function proveSavingsRowsFundedNeeded() {
   const plainRow = without.loomRow || (without.savings.items.length ? null : '');
   assert.ok(plainItem, 'loom is on the untagged card too');
   if (plainRow) {
-    assert.equal(walk(plainRow).text, `Invented loom | ${whole(plainItem.saved)} | / ${whole(plainItem.needed)}`,
-      'control: the untagged row is funded / needed as before');
+    // #2248 (Dale, 2026-12-07): the loom is funded to its need and the ledger published a Spent of $0 for its tag, so the row
+    // is the Funded badge with that published zero, the same Spent and Funded its sheet prints. No bar draws.
+    assert.equal(walk(plainRow).text, `Invented loom | ✓ | Funded | $0 spent of ${cents(plainItem.saved)}`,
+      'control: a funded item with a published Spent of $0 reads "$0 spent of" its funding');
+    assert.ok(/sc-badge/.test(plainRow) && !/width:/.test(plainRow), 'the funded row has the badge and no bar');
   }
 }
 

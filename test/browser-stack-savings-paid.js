@@ -25,7 +25,8 @@ async function run() {
     assert.equal(await paid.isVisible(), true);
     assert.equal(await funded.isVisible(), true);
     assert.equal(await paid.locator('.sc-a').innerText(), 'Paid $100');
-    assert.match(await funded.innerText(), /\$100\s*\/\s*\$100/, 'fully funded without a settlement');
+    // #2248 (Dale, 2026-12-07): a goal funded to its need shows the Funded badge, with its funding under it.
+    assert.match(await funded.innerText(), /Funded\s*\$100 funded/, 'fully funded without a settlement');
     assert.doesNotMatch(await funded.innerText(), /Paid\b/);
     const color = node => getComputedStyle(node).color;
     for (const part of ['.sc-n', '.sc-a']) {
