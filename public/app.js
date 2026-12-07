@@ -952,12 +952,20 @@ const App = (() => {
       async function check() {
         if (!current()) return;
         const timeout = setTimeout(() => finish(statusUnavailable), 8000);
+        let installOutcome = null;
         try {
           const response = await fetch('/data.json?refresh=status', {
             credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
           });
-          if (!current()) return;
           const refreshState = response.headers?.get('X-Atlas-Refresh-State');
+          const admitted = refreshState !== 'running'
+            && response.headers?.get('X-Atlas-Observation-Qualified') === 'true'
+            && response.headers?.get('X-Atlas-Refresh-Admission') === 'eligible-for-display';
+          if (admitted) installOutcome = 'response-rejected';
+          if (!current()) {
+            if (admitted) installOutcome = 'superseded';
+            return;
+          }
           if (refreshState === 'running') {
             // #2242 option B: a page still showing the cold shell (no live data yet) takes the dated saved picture the server
             // has confirmed for this household while the refresh keeps running. Nothing else in a running answer is read.
@@ -988,12 +996,15 @@ const App = (() => {
             return;
           }
           if (response.ok && (qualified === 'true' || displayOnly)) {
+            if (admitted) installOutcome = 'response-unreadable';
             const data = await response.json();
+            if (admitted) installOutcome = current() ? 'response-rejected' : 'superseded';
             if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
-              let installed = false;
+              let installed = false, callbackEntered = false;
               await SettlementSave.publishBackground(() => {
                 if (!current()) return;
+                callbackEntered = true;
                 DATA = data;
                 const asof = $('asof');
                 if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
@@ -1001,6 +1012,8 @@ const App = (() => {
                 rerender();
                 installed = true;
               });
+              if (admitted) installOutcome = installed ? 'installed'
+                : callbackEntered || current() ? 'not-installed' : 'superseded';
               const admission = response.headers?.get('X-Atlas-Refresh-Admission');
               if (active === follow && !controller.signal.aborted
                 && ['rejected-before-display', 'held-by-display', 'eligible-for-display', 'not-observed'].includes(admission)) {
@@ -1013,7 +1026,18 @@ const App = (() => {
           }
           finish(statusUnavailable);
         } catch { finish(statusUnavailable); }
-        finally { clearTimeout(timeout); }
+        finally {
+          clearTimeout(timeout);
+          if (installOutcome !== null) {
+            // Best effort, status only. This is not a publication acknowledgment
+            // and never reaches the settlement or data routes.
+            try {
+              fetch('/client-timing', { method: 'POST', credentials: 'same-origin', cache: 'no-store', keepalive: true,
+                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshInstall: installOutcome }),
+              }).catch(() => {});
+            } catch (_) { /* The diagnostics path cannot affect the view. */ }
+          }
+        }
       }
       later();
     }

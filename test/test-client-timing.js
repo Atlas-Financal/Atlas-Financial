@@ -94,8 +94,24 @@ const VALID = () => ({ page: 'stack', device: 'desktop', ms: { fetch: 412, compu
       assert.ok(!lines[0].includes(CANARY.query) && !lines[0].includes(CANARY.amount), 'no query in the line');
     });
 
+    await check('a refresh install outcome is session-only and logs exactly one closed record', async () => {
+      const before = await count();
+      const body = JSON.stringify({ refreshInstall: 'not-installed' });
+      assert.equal((await post(null, body)).status, 302);
+      const r = await post(cookie, body);
+      assert.equal(r.status, 204);
+      assert.equal(await r.text(), '');
+      const lines = (await count(), captured.slice(before));
+      assert.deepEqual(lines.map(line => JSON.parse(line)), [
+        { type: 'atlas-refresh-install', outcome: 'not-installed' },
+      ]);
+    });
+
     // Each refused body: 400, no body, no line.
     const refused = {
+      'a refresh outcome with a second key': { refreshInstall: 'installed', payee: CANARY.payee },
+      'a refresh outcome with a free string': { refreshInstall: CANARY.token },
+      'a refresh outcome with a nested object': { refreshInstall: { id: CANARY.token } },
       'an extra top-level key (a payee)': { ...VALID(), payee: CANARY.payee },
       'an extra duration key (an amount)': { ...VALID(), ms: { ...VALID().ms, amount: Number(CANARY.amount) } },
       'a token as the page': { ...VALID(), page: CANARY.token },
