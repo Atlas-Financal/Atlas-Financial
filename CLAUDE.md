@@ -363,10 +363,13 @@ current and reads it at the start of every session and before going idle.
     > Add this for your lunch money rules and your scope. You can use the lunch money connector to do whatever you want in lunch money. You can make edits and you can read things without Grokbot. My only ask is if it changes the way Grokbot operates its morning hygiene check, you have to let me and it know so we can update its morning routine.
 
     This is a connector-only exception for the LEAD 15 session that received
-    it, not for any other agent or for Atlas code. The connector's preview,
-    confirmation and limits still apply: no grouping rows, manual
-    transaction entries, amount/date/account edits or deletion; no bank or
-    institution action, credentials, or private ledger data in GitHub.
+    it, not for any other agent or for Atlas code. Separately from Dale's
+    quote, LEAD 15's ruling above keeps the connector's own limits and
+    preview step in force. As connector operating limits, keep preview and
+    confirmation, and do not group rows, enter manual transactions, edit
+    amounts, dates or accounts, or delete entries. The existing rules still
+    bar bank or institution actions, credentials, and private ledger data
+    in GitHub.
     Grok Bot still owns morning hygiene. If a permitted change alters that
     check, LEAD 15 informs Dale and supplies a ready prompt for Dale to
     deliver to Grok Bot so the routine can be updated. This does not waive
