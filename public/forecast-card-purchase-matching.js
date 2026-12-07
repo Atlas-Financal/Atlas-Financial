@@ -835,12 +835,30 @@
             const incompleteFirstProof = billsNoteOnlyPeriods.has(previousKey)
               && (ambiguousPaymentPeriods.has(previousKey)
                 || destinationUnconfirmed.some(leg => periodOf(leg.tx.date) === previousPeriodStart));
-            for (const m of (previous && previous.minimums) || []) {
+            const priorMinimums = previous?.minimums || [];
+            // Rule 17 (#1765): a single, fully posted, named Bills pair may settle the one closed statement
+            // across payday even when it had no partial payment at close. Keep the original period intact:
+            // publish the late settlement on the carry with the statement's original identity.
+            const latePair = sortedPayments.length === 1 ? sortedPayments[0] : null;
+            const priorStatement = priorMinimums.length === 1 ? priorMinimums[0] : null;
+            const lateFullSettlement = priorStatement?.statement && priorStatement.covered === 0
+              && !(priorStatement.reserveCovered > 0) && !period.minimums.length && !reversedOut
+              && !cardIssues.has(account)
+              && !ambiguousPaymentPeriods.has(previousKey) && !ambiguousPaymentPeriods.has(paymentPeriodKey(account, start))
+              && !destinationUnconfirmed.some(leg => [previousPeriodStart, start].includes(periodOf(leg.tx.date)))
+              && latePair && latePair.cash.tx !== latePair.card.tx && latePair.scheduled === 0
+              && latePair.cash.tx.savingsPostingEvidence === 'posted' && latePair.card.tx.savingsPostingEvidence === 'posted'
+              && householdCashLocationId(latePair.cash.tx) === BILLS_ACCOUNT_ID
+              && latePair.cash.tx.date >= start && latePair.card.tx.date >= start
+              && (!priorStatement.reflectedThrough || latePair.cash.tx.date > priorStatement.reflectedThrough)
+              && confirmedCardPaymentNote(latePair, account) && effective.get(latePair) >= priorStatement.cents;
+            for (const m of priorMinimums) {
               if (incompleteFirstProof) continue;
               // Grok Bot (rule 17, #1620 7201859819): "partly paid" rests on confirmed card-payment notes only, never on
               // a transfer's amount: every payment that covered part of it must be noted to this card.
-              if (m.carriedFrom || !(m.covered > 0) || !(m.covered < m.cents)
-                || !(m.payments || []).length || !m.payments.every(part => part.confirmedNote)) continue;
+              const knownPartial = m.covered > 0 && m.covered < m.cents
+                && (m.payments || []).length && m.payments.every(part => part.confirmedNote);
+              if (m.carriedFrom || (!knownPartial && !(m === priorStatement && lateFullSettlement))) continue;
               period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: m.cents - m.covered,
                 covered: 0, carriedFrom: m.date, carriedInto: start });
             }
