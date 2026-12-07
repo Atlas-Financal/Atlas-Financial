@@ -364,9 +364,9 @@ current and reads it at the start of every session and before going idle.
 
     This is a connector-only exception for the LEAD 15 session that received
     it, not for any other agent or for Atlas code. The connector's own
-    preview, confirmation and capability limits still apply. In a
-    [separate Dec 7 instruction to Dot](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7488386763),
-    Dale specified the operating restrictions for the record: no grouping
+    preview, confirmation and capability limits still apply. The
+    [LEAD 15 operating summary of Dale's Dec 7 decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7484007730)
+    separately lists the operating restrictions: no grouping
     rows, no manual entries, no amount, date or account edits, and no
     deletion. The existing rules still bar bank or institution actions,
     credentials, and private ledger data in GitHub.
