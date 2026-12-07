@@ -291,10 +291,12 @@
     var sheet = root.StackSheet;
     return detail && buildCtx && sheet && typeof sheet.savingsRowFacts === 'function' ? sheet.savingsRowFacts(buildCtx, detail) : null;
   }
-  // Funded means Forecast's published funding covers its published need, compared to the cent. An item with tagged spending
-  // is judged on the sheet's Funded (the share before its first purchase), so a funded item stays funded once it is spent.
-  function coversNeed(funding, needed) {
-    return isNum(funding) && isNum(needed) && Math.round(funding * 100) >= Math.round(needed * 100);
+  // Funded means Forecast's published funding covers the item's whole cost, compared to the cent. An item with tagged spending is
+  // judged on the sheet's Funded (the share before its first purchase) against the cost that share was for, which is the current
+  // need plus the Spent the sheet prints (a need legitimately falls as the item is spent), so a funded item stays funded once spent.
+  function coversNeed(funding, needed, spent) {
+    var extra = spent == null ? 0 : spent;
+    return isNum(funding) && isNum(needed) && isNum(extra) && Math.round(funding * 100) >= Math.round(needed * 100) + Math.round(extra * 100);
   }
   function savingsCard(view) {
     var sv = get(view, ['stackSummary', 'savings']);
@@ -345,7 +347,7 @@
       var tagged = !!(detail && detail.itemFunding);
       var funding = tagged ? (facts ? facts.funding : null) : i.saved;
       var fundingText = tagged ? (facts ? facts.fundingText : null) : money(i.saved);
-      if (fundingText != null && n != null && coversNeed(funding, i.needed)) {
+      if (fundingText != null && n != null && !(tagged && (!facts || facts.spent == null)) && coversNeed(funding, i.needed, tagged ? facts.spent : 0)) {
         var under = tagged && facts && facts.spentText != null ? facts.spentText + ' spent of ' + fundingText : fundingText + ' funded';
         return fundedRow(i.label, i.trust, under, target);
       }

@@ -83,6 +83,19 @@ async function proveSavingsRowMatchesSheet() {
   assert.equal(rowLine(rich), '✓ | Funded | $39.99 spent of $251.85');
   assert.ok(/sc-badge/.test(rich.rowHtml) && !/width:/.test(rich.rowHtml), 'the funded item keeps its badge after spending, with no bar');
 
+  // (5) The reviewer's case (#2252): once spent, the item's need has fallen to 211.86, but Funded is the share before the
+  // purchase, so it must cover the whole planned 251.85 (= 211.86 + 39.99). Funded 230 covers the remaining need and not
+  // the planned cost: no badge. Funded 251.84 is one cent short: no badge. Funded 251.85 is exactly the cost: badge.
+  const between = await read(posted, { cold: false, balance: 48185 });
+  assert.deepEqual(sheet(between).slice(0, 2), ['$230', '$39.99']);
+  assert.ok(!/sc-badge/.test(between.rowHtml), 'Funded between the remaining need and the planned cost is not funded');
+  const oneShort = await read(posted, { cold: false, balance: 50369 });
+  assert.equal(sheet(oneShort)[0], '$251.84');
+  assert.ok(!/sc-badge/.test(oneShort.rowHtml), 'one cent short of the planned cost is not funded');
+  const exact = await read(posted, { cold: false, balance: 50370 });
+  assert.equal(sheet(exact)[0], '$251.85');
+  assert.ok(/sc-badge/.test(exact.rowHtml), 'exactly the planned cost is funded');
+
   return { planned: 25185 };
 }
 
