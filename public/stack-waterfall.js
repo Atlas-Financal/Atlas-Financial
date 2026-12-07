@@ -49,6 +49,7 @@
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isAmount = v => typeof v === 'number' && Number.isFinite(v);
   const money = (value, options) => globalThis.StackBlocks.money(value, options);
+  const exactMoney = (value, signed) => money(value, { signed, cents: true });
   // A repayment figure prints its cents whenever it is itself fractional: the ratio is the only paid
   // signal on the row, so a partial payment must never round to the planned figure ($24.63 paid of $25
   // planned printed "$25 / $25") and a fully paid sub-dollar minimum must never round to $0 ($0.37 paid
@@ -144,7 +145,7 @@
     const source = lineSource(view, key);
     const value = readPath(view, source);
     return isAmount(value)
-      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(money(value, { signed, cents: true }))}</span>`
+      ? `<span class="n${est(view, trustSource(view, key))}" data-source="${source}">${escape(exactMoney(value, signed))}</span>`
       : `<span class="n" data-source="${source}" data-unpublished="true"></span>`;
   }
   // The design's marks before a label: a letter tile for each income line, a colour swatch for each deduction that
@@ -279,7 +280,24 @@
     return row && row.id != null && row.date != null ? `mortgage:${row.id}@${row.date}` : null;
   }
 
+  function settlementFactsHtml(facts) {
+    const price = amount => escape(exactMoney(amount));
+    const date = day => '<time datetime="' + escape(day) + '">' + escape(day) + '</time>';
+    const categories = facts.categories.length ? '<h3>Budget categories</h3>'
+      + facts.categories.map(category => '<details data-settlement-independent-category><summary>'
+        + escape(category.label) + (category.spent == null ? '' : ' · Spent ' + price(category.spent))
+        + (category.planned == null ? '' : ' · Target ' + price(category.planned)) + '</summary>'
+        + category.transactions.map(tx => '<p>' + date(tx.date) + ' ' + escape(tx.payee)
+          + ' ' + price(tx.amount) + '</p>').join('') + '</details>').join('') : '';
+    return '<section class="stack-waterfall"><p>Settlement evidence unavailable.</p>'
+      + '<p>Available items for ' + escape(globalThis.StackBlocks.rangeLabel(facts)) + '</p>'
+      + facts.receipts.map(receipt => '<p data-settlement-independent-receipt>' + escape(receipt.label)
+        + ' received ' + date(receipt.postedOn) + ': ' + price(receipt.amount) + '</p>').join('')
+      + categories + '</section>';
+  }
+
   function html(ctx, state) {
+    if (ctx?.settlementFacts) return settlementFactsHtml(ctx.settlementFacts);
     const selected = selectedView(ctx);
     if (!selected) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
     const surplus = selected.stackSummary && selected.stackSummary.surplus;

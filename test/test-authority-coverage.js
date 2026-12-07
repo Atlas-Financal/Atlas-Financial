@@ -55,6 +55,7 @@ const FORECAST_NON_AUTHORITY = new Set([
   'billIsHouseholdObligation',
   'billAffectsJointCash',
   'recommendWeekly',
+  'budgetSettlementIndependentFacts', // Read-only page disclosure of already-qualified receipt and category facts.
   'publishedSpendType',
   'rollupSpending',
   'EPSILON',

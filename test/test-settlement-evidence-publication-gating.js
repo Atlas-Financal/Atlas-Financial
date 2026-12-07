@@ -366,6 +366,93 @@ test('gate: unavailable names the loader reason; the Stack page publishes no rec
   }
 });
 
+function independentFactsInput() {
+  const x = fixtureInput();
+  x.plan.opening.priorAsOf = '2026-10-02';
+  x.plan.budget.categories[0].targetEffectiveFrom = '2026-10-02';
+  const actuals = x.opts.currentPeriodActuals;
+  Object.assign(actuals.representedActuals[0], { postedOn: '2026-10-02', actual: -199 });
+  actuals.transactions[0].amount = -199;
+  x.plan.income.push({ id: 'invented-arrival', label: 'Invented scheduled income',
+    frequency: 'monthly', day: 8, amount: 220, confidence: 'confirmed' });
+  return x;
+}
+
+function independentFactsServed(x, settlement, overlay = {}) {
+  return { ...servedData(x, settlement), liveOverlay: {
+    applied: true, effectiveAsOf: x.asOf, currentPeriodActuals: x.opts.currentPeriodActuals, ...overlay,
+  } };
+}
+
+test('N2 whitelist carries only independent Budget-page facts through configured unavailable', async () => {
+  const x = independentFactsInput();
+  const render = (settlement, overlay) => loadStackPage({
+    data: independentFactsServed(x, settlement, overlay), periods: periods(),
+  });
+  const partial = await render(QUALIFIED());
+  const full = await render({ status: { status: 'qualified' }, evidence: linkEvidence(6000) });
+  const held = await render(UNAVAILABLE('pin-unavailable'));
+  const malformed = await render({ status: { status: 'unavailable' } });
+
+  for (const control of [partial, full]) {
+    assertPublished(control, 'qualified control');
+    const view = rec(control).payPeriodViews.find(v => v.role === 'active');
+    const food = view.householdBudget.find(row => row.id === 'groceries');
+    assert.equal(food.spent, 20, 'ordinary spending is already known');
+    assert.equal(food.planned, 80, 'valid target is already published');
+    assert.equal(food.reconMatchesSpent, true);
+    assert.equal(view.income.find(row => row.id === 'payroll').actual, -199, 'posted independent receipt');
+    assert.equal(view.income.find(row => row.id === 'invented-arrival').actual, null, 'expectation is not a receipt');
+  }
+
+  assert.equal(needOf(partial, 'near'), 35, 'the partial control actually relieves a dependent obligation');
+  assert.equal(needOf(full, 'near'), 0, 'the full control actually clears the dependent obligation');
+  assert.equal(held.errors.length, 0);
+  const income = rawBlock(held, 'waterfall');
+  const budget = income; // One bounded disclosure; ordinary Stack cards stay withheld.
+  assert.equal(textOf(rawBlock(held, 'cards')), '');
+  assert.match(income, /data-settlement-independent-receipt/, 'publish the posted receipt, not an empty waterfall');
+  assert.match(income, /2026-10-02/);
+  assert.match(textOf(income), /\$199/);
+  assert.doesNotMatch(income, /Invented scheduled income|\$200|\$220|Total income|Surplus/);
+  assert.match(budget, /data-settlement-independent-category/, 'publish the ordinary category, not an empty card');
+  assert.match(budget, /Invented grocer/);
+  assert.match(textOf(budget), /Spent[^$]*\$20/);
+  assert.match(textOf(budget), /Target[^$]*\$80/);
+  assert.doesNotMatch(budget, /Left|Over|Reserve|data-progress|data-stack-sheet/);
+  assert.equal(textOf(rawBlock(held, 'credit')), '');
+  assert.equal(held.context(), null, 'no full recommendation leaked into the ordinary Stack blocks');
+  const cashControl = page => page.document.__root.querySelector('[data-stack-cash-info]');
+  assert.equal(cashControl(held).hidden, true);
+  assert.equal(cashControl(held).innerHTML, '');
+  restageWith(partial, UNAVAILABLE('pin-unavailable'));
+  assert.equal(cashControl(partial).hidden, true);
+  assert.equal(cashControl(partial).innerHTML, '', 'the prior cash disclosure is removed, not merely hidden');
+  assert.deepEqual(blocksOf(partial), blocksOf(held));
+  restageWith(partial, QUALIFIED());
+  assertPublished(partial, 'qualified again in the same tab');
+  assert.doesNotMatch(rawBlock(partial, 'waterfall'), /data-settlement-independent-receipt/);
+  assertWithheld(malformed, 'malformed still fully closed');
+  assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { applied: false }), 'cold shell');
+  assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { operatingPlan: 'unavailable' }), 'separate operating hold');
+  assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { retainedRefresh: { figureTrust: 'estimated' } }),
+    'retained view cannot be recomputed');
+});
+
+test('N2 withholds category Spent when it would include a pending estimate', async () => {
+  const x = independentFactsInput();
+  const pending = x.opts.currentPeriodActuals.transactions.find(tx => tx.id === 'food-1');
+  Object.assign(pending, { pending: true, pendingAmountEstimated: true });
+  const page = await loadStackPage({ data: independentFactsServed(x, UNAVAILABLE('pin-unavailable')),
+    periods: periods() });
+  assert.equal(page.errors.length, 0);
+  const rendered = rawBlock(page, 'waterfall') + rawBlock(page, 'cards');
+  assert.match(rendered, /data-settlement-independent-category/);
+  assert.match(textOf(rendered), /Target[^$]*\$80/, 'the independent dated target is unchanged');
+  assert.doesNotMatch(textOf(rendered), /Spent[^$]*\$20|Invented grocer/, 'neither pending estimate nor its line looks settled');
+  assert.doesNotMatch(textOf(rendered), /Spent[^$]*\$0/, 'do not substitute the sum of the posted subset');
+});
+
 test('gate: withheld output does not depend on the settlement-dependent figures', async () => {
   assert.deepEqual(gate(servedData(fixtureInput(60), UNAVAILABLE('digest-mismatch'))),
     gate(servedData(fixtureInput(97), UNAVAILABLE('digest-mismatch'))));

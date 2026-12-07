@@ -154,7 +154,7 @@ try {
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
-    selectedPeriodKey: null, chose: false, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
+    selectedPeriodKey: null, chose: false, settlementFacts: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -513,13 +513,13 @@ try {
         ? 'Refresh withheld. Showing the last complete refresh.' : '';
     const marker = saved ? null : paydayMarker(state.recommendation);
     const cashControls = el.querySelector('[data-stack-cash-info]');
-    const hideCash = state.undatedRefresh || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
+    const hideCash = state.undatedRefresh || !!state.settlementFacts || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
     const restoreCash = cashControls.hidden && !hideCash;
     cashControls.hidden = hideCash;
     if (hideCash) {
       const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
       panel.hidden = true;
-      if (state.undatedRefresh) {
+      if (state.undatedRefresh || state.settlementFacts) {
         cashControls.innerHTML = '';
         panel.innerHTML = '';
       }
@@ -542,7 +542,8 @@ try {
         continue;
       }
       try {
-        const rendered = renderFn(container, ctx);
+        const rendered = renderFn(container, name === 'waterfall' && state.settlementFacts
+          ? { settlementFacts: state.settlementFacts } : ctx);
         if (name === 'cards') markerPlaced = rendered === true;
       } catch (error) {
         container.innerHTML = '';
@@ -809,7 +810,7 @@ try {
     if (d?.liveOverlay?.retainedRefresh && !updatedInstant(d)) {
       if (!state.undatedRefresh) state.undatedFollowedNow = wasFollowingNow;
       state.undatedRefresh = true;
-      state.data = state.periods = state.recommendation = state.savedBudgetClose = state.heldPaydayKey = null;
+      state.data = state.periods = state.recommendation = state.savedBudgetClose = state.heldPaydayKey = state.settlementFacts = null;
       state.ready = true;
       return;
     }
@@ -830,7 +831,7 @@ try {
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
-    // an unavailable outcome publishes nothing, so the shell renders its title and no figure.
+    // an unavailable outcome never publishes a recommendation. A separate, allowlisted disclosure may be available.
     const settlement = typeof planSettlementOutcome === 'function' ? planSettlementOutcome(d) : { kind: 'none' };
     // Timing only (public/client-timing.js): brackets this call as Forecast compute during the first render.
     const computeTimer = typeof AtlasClientTiming !== 'undefined' ? AtlasClientTiming.computeStart() : null;
@@ -838,6 +839,9 @@ try {
       : Forecast.recommend(d.plan, d.meta && d.meta.asOf, Forecast.budgetRecommendInputs(d, {
         periods, settlementEvidence: settlement.kind === 'qualified' ? settlement.evidence : null,
       }));
+    state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
+      && typeof Forecast.budgetSettlementIndependentFacts === 'function'
+      ? Forecast.budgetSettlementIndependentFacts(d, settlement, periods) : null;
     if (computeTimer) AtlasClientTiming.computeEnd(computeTimer);
     state.recommendation = withholdUnavailableHistory(state.recommendation);
     state.savedBudgetClose = settlement.kind === 'unavailable' ? null
