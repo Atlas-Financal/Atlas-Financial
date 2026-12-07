@@ -18,8 +18,9 @@
 // terms; a live adjustment (held outflows, linked savings spending, a manual
 // card payment beyond the minimum) left out of the terms; a figure more
 // certain than the lead's ruling allows (new rows at most 'estimated'); the
-// Bills ending balance published under an unconfirmed card payment; the
-// current period's total disagreeing with forecast.predictedEndingBalance.
+// Bills ending balance published under a non-source card-coverage estimate
+// (or withheld when the only basis is an unconfirmed card-payment source);
+// the current period's total disagreeing with forecast.predictedEndingBalance.
 // Release decision: any failure blocks.
 //
 // Invented worlds only (test/acceptance/harness.js and
