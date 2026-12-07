@@ -728,7 +728,12 @@ if (!isMainThread) {
       worker.on('message', result => {
         if (job.settled) return;
         if (result?.type === 'household-identity') {
-          if (typeof result.accountId === 'string' && /^\d+$/.test(result.accountId)) job.householdAccountId = result.accountId;
+          if (typeof result.accountId === 'string' && /^\d+$/.test(result.accountId)) {
+            job.householdAccountId = result.accountId;
+            // The refresh's own /me read has just answered: confirm (or drop) a picture restored at boot now, not at the end
+            // of the refresh. No new provider call; nothing happens when no restored picture is waiting.
+            observations.confirmRestored(result.accountId);
+          }
           return;
         }
         if (result?.type === StageTiming.MESSAGE) {
