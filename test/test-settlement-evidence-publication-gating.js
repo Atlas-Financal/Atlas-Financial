@@ -409,7 +409,8 @@ test('N2 whitelist carries only independent Budget-page facts through configured
   assert.equal(needOf(full, 'near'), 0, 'the full control actually clears the dependent obligation');
   assert.equal(held.errors.length, 0);
   const income = rawBlock(held, 'waterfall');
-  const budget = rawBlock(held, 'cards');
+  const budget = income; // One bounded disclosure; ordinary Stack cards stay withheld.
+  assert.equal(textOf(rawBlock(held, 'cards')), '');
   assert.match(income, /data-settlement-independent-receipt/, 'publish the posted receipt, not an empty waterfall');
   assert.match(income, /2026-10-02/);
   assert.match(textOf(income), /\$199/);
@@ -436,6 +437,20 @@ test('N2 whitelist carries only independent Budget-page facts through configured
   assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { operatingPlan: 'unavailable' }), 'separate operating hold');
   assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { retainedRefresh: { figureTrust: 'estimated' } }),
     'retained view cannot be recomputed');
+});
+
+test('N2 withholds category Spent when it would include a pending estimate', async () => {
+  const x = independentFactsInput();
+  const pending = x.opts.currentPeriodActuals.transactions.find(tx => tx.id === 'food-1');
+  Object.assign(pending, { pending: true, pendingAmountEstimated: true });
+  const page = await loadStackPage({ data: independentFactsServed(x, UNAVAILABLE('pin-unavailable')),
+    periods: periods() });
+  assert.equal(page.errors.length, 0);
+  const rendered = rawBlock(page, 'waterfall') + rawBlock(page, 'cards');
+  assert.match(rendered, /data-settlement-independent-category/);
+  assert.match(textOf(rendered), /Target[^$]*\$80/, 'the independent dated target is unchanged');
+  assert.doesNotMatch(textOf(rendered), /Spent[^$]*\$20|Invented grocer/, 'neither pending estimate nor its line looks settled');
+  assert.doesNotMatch(textOf(rendered), /Spent[^$]*\$0/, 'do not substitute the sum of the posted subset');
 });
 
 test('gate: withheld output does not depend on the settlement-dependent figures', async () => {

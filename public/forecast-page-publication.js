@@ -2,15 +2,16 @@
 /* Forecast page publications, using the shared helpers supplied by Forecast. */
 (function (root, factory) {
   // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
-  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap'];
+  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap', 'budgetSettlementIndependentFacts'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
-})(typeof window !== 'undefined' ? window : globalThis, function createPagePublication({
+})(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
+  const {
     addDays, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
-}) {
+  } = lookup;
   // Stack Wallet (owner decision, Dale, #821 7013976545, waterfall option 3;
   // reshaped by Dale to Income − Bills − Budget − Mortgage − Credit). The one
   // home of each pay period's `stackSummary`: it runs on the exported result
@@ -1036,8 +1037,91 @@
     return result;
   }
 
+  // ATLAS-080 N2: the unavailable settlement state never gets a recommendation.
+  // The Budget page may ask for this separate disclosure only; none of it feeds
+  // cash, reserves, the period close or the assistant. Reuse incumbent receipt,
+  // category coverage and dated target selectors; do not try to settle anything.
+  function budgetSettlementIndependentFacts(data, settlement, periods) {
+    // Budget's period module loads after this one. Look these up at the call, not factory initialization.
+    const { actualsCoverageState, budgetRecommendInputs, calendarHouseholdBudget, calendarIncomeSections,
+      CALENDAR_PERIOD_BUDGET_IDS, currentPeriodActualsPacket, householdIncomeAmount, liveOperatingPlanUnavailable,
+      operatingPayPeriodWindows, ownerTargetCategoryAt, PERIOD_WATERFALL_ROW_TRUST, probeCardCoverage,
+      singleIdentityIncomeReceipt, uniqueSpendingCycle } = lookup;
+    const asOf = data?.meta?.asOf, plan = data?.plan, overlay = data?.liveOverlay;
+    if (settlement?.kind !== 'unavailable' || settlement.reason === 'invalid-configuration'
+      || !plan || !savingsDate(asOf) || overlay?.applied !== true || overlay.retainedRefresh
+      || overlay.effectiveAsOf !== asOf || liveOperatingPlanUnavailable(null, overlay)) return null;
+    const opts = budgetRecommendInputs(data, { periods });
+    const window = operatingPayPeriodWindows(plan, asOf).find(w => w.role === 'active');
+    if (!window || opts.paydayViewAsOf && opts.paydayViewAsOf !== asOf) return null;
+    const { cycle, unresolved } = uniqueSpendingCycle(plan, asOf, new Set());
+    if (unresolved || !cycle || cycle.start !== window.start || cycle.end !== window.end) return null;
+    const packet = currentPeriodActualsPacket(opts);
+    if (!packet || !savingsDate(packet.coverageStart) || packet.coverageStart > cycle.start
+      || actualsCoverageState(asOf, cycle.start, opts).remainingClaim !== 'precise'
+      || probeCardCoverage(plan, asOf, opts).status === 'unavailable') return null;
+
+    const receipts = [];
+    const inWindow = date => savingsDate(date) && date >= window.start && date <= asOf;
+    for (const row of calendarIncomeSections(plan, asOf, [window], opts)[window.id] || []) {
+      // An opening/expected occurrence is not posted evidence. Use the same
+      // occurrence-to-posting read Forecast already qualifies, and never
+      // substitute a scheduled date or amount.
+      if (row.status !== 'received' || row.notReliedUpon || typeof row.label !== 'string'
+        || !Number.isFinite(row.actual) || !row.actual || !PERIOD_WATERFALL_ROW_TRUST.has(row.confidence)) continue;
+      const source = packet.salarySourceReceipts?.[row.id + '@' + row.date];
+      if (source && inWindow(source.postedOn) && source.actual < 0 && source.actual === row.actual) {
+        receipts.push({ label: row.label, postedOn: source.postedOn, amount: householdIncomeAmount(row.actual),
+          trust: row.confidence });
+        continue;
+      }
+      const entry = singleIdentityIncomeReceipt(row.id, row.date, packet, window.start, asOf);
+      const tx = entry && packet.transactions.find(tx => tx && String(tx.id) === String(entry.transactionId));
+      if (!tx || !inWindow(tx.date) || entry.actual !== row.actual
+        || tx.amount >= 0 || tx.accountRole !== 'household-cash' || tx.isIncome !== true) continue;
+      receipts.push({ label: row.label, postedOn: tx.date, amount: householdIncomeAmount(row.actual),
+        trust: row.confidence });
+    }
+
+    const budget = calendarHouseholdBudget(plan, asOf, window.start, window.end, 'active', { ...opts, cycle });
+    const view = { householdBudget: budget.items };
+    publishReconMatchesSpent({ payPeriodViews: [view] });
+    const discovery = packet.categoryDiscovery?.status === 'read' ? packet.categoryDiscovery : null;
+    const categories = [];
+    for (const row of view.householdBudget) {
+      if (typeof row.label !== 'string' || !row.label || row.otherSpending
+        || row.needsConfirmation || row.informational) continue;
+      const managed = row.managedCategory && ['essential', 'discretionary'].includes(row.categoryClass)
+        ? (discovery?.rows || []).find(item => item?.id === row.id) : null;
+      if (!managed && !CALENDAR_PERIOD_BUDGET_IDS.includes(row.id)) continue;
+      const declared = (plan.budget?.categories || []).find(cat => cat?.id === row.id);
+      const target = ownerTargetCategoryAt(declared, cycle.start);
+      const dated = managed ? !managed.archived && (managed.target?.periods || []).some(period =>
+        savingsDate(period.start) && savingsDate(period.end) && period.start <= cycle.start && cycle.start <= period.end)
+        : target && savingsDate(target.targetEffectiveFrom) && target.targetEffectiveFrom <= cycle.start;
+      const planned = dated && Number.isFinite(row.planned) ? row.planned : null;
+      const included = (row.recon || []).filter(reconRowCounted);
+      // This limited disclosure has no provisional Spent presentation. Do not
+      // print a pending/estimated total as settled or recompute a posted subtotal.
+      const spentTrust = row.spentTrust ?? row.trust;
+      const settled = spentTrust == null || ['calculated', 'verified', 'confirmed'].includes(spentTrust);
+      const spent = settled && !row.withheldReason && row.reconMatchesSpent === true && Number.isFinite(row.spent)
+        && included.every(tx => tx.pending === false && tx.pendingAmountEstimated !== true
+          && inWindow(tx.date) && Number.isFinite(tx.amount)) ? row.spent : null;
+      if (planned == null && spent == null) continue;
+      categories.push({ label: row.label, planned, spent, plannedTrust: row.plannedTrust ?? row.trust,
+        spentTrust: row.spentTrust ?? row.trust,
+        transactions: spent == null ? [] : included.map(tx => ({
+          date: tx.date, payee: tx.displayedPayee || tx.originalMerchant || '', amount: tx.amount,
+        })),
+      });
+    }
+    return receipts.length || categories.length
+      ? { start: window.start, end: window.end, receipts, categories } : null;
+  }
+
   return {
-    billPaidState, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });

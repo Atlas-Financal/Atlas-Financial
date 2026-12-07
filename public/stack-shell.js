@@ -493,27 +493,6 @@ try {
     return status === 'funding-gap' || short((alloc.obligations || {}).shortfall) || short((alloc.essentials || {}).shortfall)
       ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
   }
-  function drawSettlementFacts(container, name, facts) {
-    const money = amount => esc(StackBlocks.money(amount, { cents: true }));
-    const date = day => '<time datetime="' + esc(day) + '">' + esc(day) + '</time>';
-    if (name === 'waterfall') {
-      container.innerHTML = '<section class="stack-waterfall"><p>Settlement evidence unavailable.</p>'
-        + '<p>Available items for ' + esc(rangeLabel(facts)) + '</p>'
-        + facts.receipts.map(receipt => '<p data-settlement-independent-receipt>' + esc(receipt.label)
-          + ' received ' + date(receipt.postedOn) + ': ' + money(receipt.amount) + '</p>').join('')
-        + '</section>';
-    } else if (name === 'cards' && facts.categories.length) {
-      container.innerHTML = '<section class="stack-card"><h3>Budget categories</h3>'
-        + facts.categories.map(category => '<details data-settlement-independent-category><summary>'
-          + esc(category.label) + (category.spent == null ? '' : ' · Spent ' + money(category.spent))
-          + (category.planned == null ? '' : ' · Target ' + money(category.planned)) + '</summary>'
-          + category.transactions.map(tx => '<p>' + date(tx.date) + ' ' + esc(tx.payee)
-            + ' ' + money(tx.amount) + '</p>').join('') + '</details>').join('') + '</section>';
-    } else {
-      container.innerHTML = '';
-    }
-  }
-
   function renderAll(refreshCashEvidence = false) {
     if (failed) return;
     try { drawAll(refreshCashEvidence); } catch (error) { fallBack(error); }
@@ -557,17 +536,14 @@ try {
       const container = el.querySelector(`[data-stack-block="${name}"]`);
       const renderFn = renderers.get(name);
       if (!container || !renderFn) continue;
-      if (state.settlementFacts) {
-        drawSettlementFacts(container, name, state.settlementFacts);
-        continue;
-      }
       if (saved) {
         if (name === 'waterfall') renderFn(container, { ...ctx, savedBudgetClose: saved });
         else container.innerHTML = '';
         continue;
       }
       try {
-        const rendered = renderFn(container, ctx);
+        const rendered = renderFn(container, name === 'waterfall' && state.settlementFacts
+          ? { settlementFacts: state.settlementFacts } : ctx);
         if (name === 'cards') markerPlaced = rendered === true;
       } catch (error) {
         container.innerHTML = '';

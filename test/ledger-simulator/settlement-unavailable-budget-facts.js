@@ -32,6 +32,14 @@ function proveSettlementUnavailableBudgetFacts() {
   assert.equal(disclose().categories[0].planned, null);
   assert.equal(disclose().categories[0].spent, 20);
 
+  x.plan.budget.categories[0].targetEffectiveFrom = '2026-10-02';
+  const purchase = packet.transactions[1];
+  Object.assign(purchase, { pending: true, pendingAmountEstimated: true });
+  const heldCategory = disclose().categories[0];
+  assert.equal(heldCategory.spent, null, 'pending estimate cannot be published as settled Spent or zero');
+  assert.deepEqual(heldCategory.transactions, []);
+  assert.equal(heldCategory.planned, 80, 'the independently dated eligible target still shows');
+
   packet.coverageThrough = '2026-10-03';
   assert.equal(disclose(), null, 'a separate coverage hold stays closed, not a false zero');
 }
