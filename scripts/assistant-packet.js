@@ -780,6 +780,40 @@ function savingsStatusWordOrCode(value) {
   return typeof value === 'string' && /^[a-z][a-z-]*(:[a-z][a-z-]*)?$/.test(value) ? value : null;
 }
 
+// Item answers are a separate bounded projection. Keep savingsStatus
+// status-only and do not read the ledger or derive a new funding basis.
+function projectSavingsItems(data, advice) {
+  if (advice.currentPeriodAction?.scheduledActionsOnly) return unavailable('scheduled-actions-only');
+  const view = advice.payPeriodViews?.find(row => row?.timelineRole === 'current');
+  const savings = view?.stackSummary?.savings;
+  if (!Array.isArray(savings?.items)) return unavailable('stack-savings-unavailable');
+  const details = new Map((savings.details || []).map(row => [row.key, row]));
+  const rows = [
+    ...savings.items.filter(row => row?.label).map(row => [row, details.get(row.id)]),
+    ...Array.from(details.values()).filter(row => row.ownerPaid).map(row => [null, row]),
+  ];
+  return { status: 'ok', source: 'Forecast.stackSummary.savings', items: rows.map(([row, detail]) => {
+    const id = detail?.key ?? row?.id;
+    const amount = detail?.ownerPaid ? null : detail?.itemFunding ? detail.itemFunding.funded.amount : row?.saved;
+    const trust = detail?.itemFunding ? detail.itemFunding.funded.trust : row?.trust;
+    const basis = detail?.fundingBasis;
+    const spend = detail && Forecast.savingsLinkTarget.displaySpend(detail, Forecast.budgetAsOf(data), data.liveOverlay);
+    const spent = spend?.status === 'known' && Number.isFinite(spend.amount)
+      ? { status: 'known', amount: spend.amount,
+        ...(spend.retainedAsOf ? { retainedAsOf: spend.retainedAsOf } : {}) }
+      : { status: spend?.status === 'withheld' ? 'withheld' : 'unpublished', amount: null };
+    return {
+      id: clipPacketText(id, 120),
+      label: clipPacketText(detail?.label ?? row?.label, 120),
+      fundedAmount: Number.isFinite(amount) ? amount : null,
+      fundedTrust: Number.isFinite(amount) ? savingsStatusWord(trust) : null,
+      fundingBasis: Number.isFinite(basis?.plannedCost) && typeof basis.funded === 'boolean'
+        ? { plannedCost: basis.plannedCost, funded: basis.funded } : null,
+      spent,
+    };
+  }) };
+}
+
 // Smallest operating-picture projection: copy Forecast leftover stages plus
 // the leftover-consuming allocated amounts Talk reprints. Talk does not
 // reconstruct a stage by subtracting. This is not a payday calculator.
@@ -1390,6 +1424,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       predictedEndingBalance: unavailable(reason),
       payPeriodTotals: unavailable(reason),
       savingsStatus: unavailable(reason),
+      savingsItems: unavailable(reason),
     };
   }
   if (!advice) return unavailable('forecast-unavailable');
@@ -1422,6 +1457,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
       predictedEndingBalance: unavailable(reason),
       payPeriodTotals: unavailable(reason),
       savingsStatus: unavailable(reason),
+      savingsItems: unavailable(reason),
     };
   }
   const horizon = advice.knowledge || Forecast.knowledgeHorizon(data.plan, asOf);
@@ -1569,6 +1605,7 @@ function forecastBlock(data, asOf, advice, debtProj, periods, settlement) {
     predictedEndingBalance: projectPredictedEndingBalance(advice),
     payPeriodTotals: projectPayPeriodTotals(advice),
     savingsStatus: projectSavingsStatus(advice),
+    savingsItems: projectSavingsItems(data, advice),
     budgetCap: budget && budget.cap
       ? {
         status: 'ok',

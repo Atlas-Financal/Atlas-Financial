@@ -104,7 +104,7 @@ async function opened(data) {
   const { itemFunding: funding, fundingBasis, commitmentCost } = detail;
   // The Stack row as the household reads it: the one list item that opens this sheet.
   const rowHtml = (page.blockHtml('cards').match(new RegExp('<li[^>]*data-stack-sheet="savings:' + ITEM + '"[\\s\\S]*?</li>')) || [''])[0];
-  return { card: [item.saved, item.needed], terms: amounts(html), funding, fundingBasis, spend: commitmentCost.taggedSpend, text: walk(html).text, rowText: walk(rowHtml).text, rowHtml };
+  return { card: [item.saved, item.needed], terms: amounts(html), funding, fundingBasis, spend: commitmentCost.taggedSpend, retainedAsOf: page.sandbox.StackSheet.savingsRowFacts(page.context(), detail)?.retainedAsOf, text: walk(html).text, rowText: walk(rowHtml).text, rowHtml };
 }
 
 const expectWithheld = result => assert.equal(result.terms.get('Remaining'), '—',
@@ -166,6 +166,33 @@ async function proveOverspentItemRemaining() {
   }
 }
 
+async function assertAssistantMatchesSavingsSheet(data, expectedFundedFlag) {
+  const page = await opened(data);
+  const { forecast } = require('../../scripts/assistant-packet').buildPacket({
+    data, periods: null, env: {}, questionsMarkdown: '',
+  });
+  assert.equal(forecast.savingsItems?.status, 'ok', 'the packet publishes the Savings items, not only diagnostic status');
+  const item = forecast.savingsItems.items.find(row => row.id === ITEM);
+  assert.ok(item, 'the same Savings item is present');
+  const displayMoney = number => '$' + new Intl.NumberFormat('en-CA', {
+    minimumFractionDigits: Number.isInteger(number) ? 0 : 2, maximumFractionDigits: 2,
+  }).format(number);
+  assert.equal(item.fundedAmount == null ? '—' : displayMoney(item.fundedAmount), page.terms.get('Funded'));
+  if (item.spent.status === 'known') {
+    assert.equal(displayMoney(item.spent.amount), page.terms.get('Spent').split(' · as of ')[0]);
+    assert.equal(item.spent.retainedAsOf ?? null, page.retainedAsOf ?? null, 'a retained amount keeps its original date');
+  } else {
+    assert.equal(item.spent.status, 'withheld');
+    assert.equal(item.spent.amount, null, 'withheld spend is not a zero');
+    assert.equal(page.terms.get('Spent'), '—');
+  }
+  assert.equal(item.fundingBasis?.funded ?? null, expectedFundedFlag);
+  assert.equal(item.fundingBasis?.plannedCost ?? null, page.fundingBasis?.plannedCost ?? null);
+  assert.deepEqual(Object.keys(item.spent).sort(),
+    item.spent.retainedAsOf ? ['amount', 'retainedAsOf', 'status'] : ['amount', 'status'],
+    'no transaction evidence or provider identifiers enter the item projection');
+}
+
 async function proveSavingsFundingBasis() {
   const event = cardPurchase();
   const heldInput = input => {
@@ -173,18 +200,24 @@ async function proveSavingsFundingBasis() {
     assert.ok(row, 'the ordinary untagged debit lies in the watched window');
     row.status = 'unreviewed';
   };
-  const blocked = await opened(await update(Memory.create(), event, 0, 50370, 120, heldInput));
+  const blockedData = await update(Memory.create(), event, 0, 50370, 120, heldInput);
+  const blocked = await opened(blockedData);
+  await assertAssistantMatchesSavingsSheet(blockedData, null);
   assert.equal(blocked.spend.status, 'withheld', 'an unreviewed debit cannot establish a zero');
   assert.equal(blocked.spend.amount, null);
   assert.equal(blocked.fundingBasis, undefined, 'do not establish a funding badge through an unclean read');
 
   for (const [cash, fullyFunded] of [[50370, true], [50369, false]]) {
     const memory = Memory.create();
-    const initial = await opened(await update(memory, event, 0, cash));
+    const initialData = await update(memory, event, 0, cash);
+    const initial = await opened(initialData);
+    await assertAssistantMatchesSavingsSheet(initialData, fullyFunded);
     assert.equal(initial.spend.amount, 0, 'clean covered window establishes no spending');
     assert.equal(initial.fundingBasis?.plannedCost, 251.85);
     assert.equal(initial.fundingBasis?.funded, fullyFunded, 'one cent short is not funded');
-    const charged = await opened(await update(memory, event, 1, cash));
+    const chargedData = await update(memory, event, 1, cash);
+    const charged = await opened(chargedData);
+    await assertAssistantMatchesSavingsSheet(chargedData, fullyFunded);
     assert.equal(charged.spend.amount, 28.99);
     assert.equal(charged.fundingBasis?.plannedCost, 251.85, 'spend never shrinks the planned cost');
     assert.equal(charged.fundingBasis?.funded, fullyFunded, 'the earlier funded status survives the charge');
@@ -242,6 +275,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
 
   for (const data of [shortened, coldShortWindow, coldAfterPayment, afterSwitch, retained]) expectWithheld(await opened(data));
   assert.match((await opened(shortened)).terms.get('Spent'), /\$28\.99.*as of/i, 'the retained tally still has its date');
+  await assertAssistantMatchesSavingsSheet(shortened, null);
 
   const ambiguousMemory = Memory.create(), ambiguous = billsPurchase(5);
   await update(ambiguousMemory, ambiguous, 0, 33000);
