@@ -346,7 +346,15 @@
           bucket.debits.push({ date: tx.date, cents: value });
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
-          unconfirmedPayments.push({ date: tx.date, amount: value / 100, ...(reason ? { reason } : {}) });
+          // OD-028: a qualified ordinary outgoing Bills payment with no card
+          // earns no notice on the Stack. Keep it in this list for trust,
+          // coverage and minimum checks; reversals and contradictions are not silent.
+          const silentDestination = value > 0 && !reason && tx.accountRole === 'household-cash'
+            && (tx.atlasAccountId || tx.account || tx.accountId) === 'chequing-a'
+            && !tx.provedPayerReceipt && !tx.cardMinimumOwned && !tx.cardMinimumUnknown
+            && !tx.cardMinimumDisagreement && !tx.representedBill && !tx.pendingPostedDuplicate;
+          unconfirmedPayments.push({ date: tx.date, amount: value / 100, ...(reason ? { reason } : {}),
+            ...(silentDestination ? { silentDestination: true } : {}) });
         }
       }
       if (!payerObserved) globalGaps.add('paying-account-not-observed');

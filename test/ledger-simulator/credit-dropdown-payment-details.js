@@ -8,10 +8,10 @@ const { date } = require('./household');
 const { observation } = require('./replay');
 
 // #1873. The invented ledger has one named card payment and its issuer receipt.
-async function read(day, payment, openingBalance = 400, minimum = 25) {
+async function read(day, payment, openingBalance = 400, minimum = 25, unassigned = false) {
   const w = H.baseWorld(date(day));
   w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit',
-    collection: 'debts', label: 'Invented card', value: openingBalance - payment });
+    collection: 'debts', label: 'Invented card', value: openingBalance - (unassigned ? 0 : payment) });
   w.accounts.find(account => account.id === 'chequing-a').value -= payment;
   w.debts = [{ id: 'travelvisa', label: 'Invented card', structure: 'Revolving',
     balance: openingBalance, pending: 0, secured: false, rate: 0, limit: 1000, statementCloseDay: 9 }];
@@ -23,11 +23,11 @@ async function read(day, payment, openingBalance = 400, minimum = 25) {
     w.transactions.push(H.lm({ date: date(payday), amount: -1400, account: 'chequing-a', payee: 'Invented employer', category: 'Payroll' }));
   }
   w.transactions.push(
-    H.lm({ date: date(4), amount: payment, account: 'chequing-a', category: 'Transfer',
-      payee: 'AB123 TFR-TO C/C', notes: 'card payment: Travel Visa' }),
-    H.lm({ date: date(4), amount: -payment, account: 'travelvisa', providerAccountId: 9004,
-      category: 'Transfer', payee: 'PAYMENT - THANK YOU' })
+    H.lm({ date: date(4), amount: payment, account: 'chequing-a', category: unassigned ? 'Credit Card Payment' : 'Transfer',
+      payee: 'AB123 TFR-TO C/C', ...(unassigned ? {} : { notes: 'card payment: Travel Visa' }) })
   );
+  if (!unassigned) w.transactions.push(H.lm({ date: date(4), amount: -payment, account: 'travelvisa', providerAccountId: 9004,
+      category: 'Transfer', payee: 'PAYMENT - THANK YOU' }));
   H.productionOpening(w);
   const payload = H.rawPayload(w);
   payload.manual_accounts = [];
@@ -97,6 +97,20 @@ async function proveCreditDropdownPaymentDetails() {
   nameAndFigures(atLimit.row);
   assert.equal(atLimit.coverage, 'unknown');
   await proveZeroFloorWithCoveredSibling();
+  // #2250: an unresolved outgoing payment does not make any card paid and
+  // adds no notice to the served Credit sheet. The refresh remains qualified.
+  const unassigned = await read(5, 43, 400, 25, true);
+  const page = await loadStackPage({ data: unassigned });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');
+  const line = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
+  assert.equal(view.stackSummary.credit.unconfirmedPayments.length, 1, 'the ledger still records the unassigned row');
+  assert.equal(line.minimumCovered.value, false, 'the unnamed debit clears no minimum');
+  assert.equal(line.paidBack.amount, 0, 'the unnamed debit pays no card');
+  assert.ok(Number.isFinite(view.stackSummary.surplus.amount), 'Surplus is not held by the unnamed debit');
+  assert.doesNotMatch(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa'),
+    /data-stack-unconfirmed-payments/, 'the ordinary unassigned debit has no visible notice');
+
 }
 
 async function proveZeroFloorWithCoveredSibling() {

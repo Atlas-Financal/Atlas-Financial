@@ -161,22 +161,19 @@ test('the by-amount note can cover a minimum but retains estimated trust', async
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 
-test('payments without one recognized card remain visible and unassigned', async () => {
+test('ordinary outgoing Bills payments without one recognized card remain silent and unassigned', async () => {
   for (const notes of [undefined, 'card payment:', 'card payment: Invented Card', EXACT + '; card payment: TD Cash Back Visa']) {
     const page = await render(FIRST, [payment(notes)]);
     checkPayment(page, 0, 'estimated', 'card-payment-destination-unconfirmed');
     assert.equal(page.credit.unconfirmedPayments.length, 1);
     assert.equal(page.credit.unconfirmedPayments[0].amount, 43);
     assert.equal(page.credit.unconfirmedPayments[0].date, FIRST);
-    assert.deepEqual(Object.keys(page.credit.unconfirmedPayments[0]).sort(), ['amount', 'date']);
+    assert.deepEqual(Object.keys(page.credit.unconfirmedPayments[0]).sort(), ['amount', 'date', 'silentDestination']);
+    assert.equal(page.credit.unconfirmedPayments[0].silentDestination, true);
     for (const id of ['travelvisa', 'cashback']) {
       const line = page.credit.lines.find(item => item.id === id);
       assert.equal(line.paidBack.amount, 0);
-      const shown = unconfirmedText(page, id);
-      assert.match(shown, /Unconfirmed payments/);
-      assert.match(shown, /Aug 18/);
-      assert.match(shown, /Paying account · Card unidentified/);
-      assert.match(shown, /\$43(?:\.00)?\b/);
+      assert.doesNotMatch(page.sheet(id), /data-stack-unconfirmed-payments/);
     }
   }
 });
