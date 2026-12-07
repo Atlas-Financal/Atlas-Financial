@@ -161,23 +161,73 @@ test('the by-amount note can cover a minimum but retains estimated trust', async
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 
-test('payments without one recognized card remain visible and unassigned', async () => {
+test('ordinary outgoing Bills payments without one recognized card remain silent and unassigned', async () => {
   for (const notes of [undefined, 'card payment:', 'card payment: Invented Card', EXACT + '; card payment: TD Cash Back Visa']) {
     const page = await render(FIRST, [payment(notes)]);
     checkPayment(page, 0, 'estimated', 'card-payment-destination-unconfirmed');
     assert.equal(page.credit.unconfirmedPayments.length, 1);
     assert.equal(page.credit.unconfirmedPayments[0].amount, 43);
     assert.equal(page.credit.unconfirmedPayments[0].date, FIRST);
-    assert.deepEqual(Object.keys(page.credit.unconfirmedPayments[0]).sort(), ['amount', 'date']);
+    assert.deepEqual(Object.keys(page.credit.unconfirmedPayments[0]).sort(), ['amount', 'date', 'silentDestination']);
+    assert.equal(page.credit.unconfirmedPayments[0].silentDestination, true);
     for (const id of ['travelvisa', 'cashback']) {
       const line = page.credit.lines.find(item => item.id === id);
       assert.equal(line.paidBack.amount, 0);
-      const shown = unconfirmedText(page, id);
-      assert.match(shown, /Unconfirmed payments/);
-      assert.match(shown, /Aug 18/);
-      assert.match(shown, /Paying account · Card unidentified/);
-      assert.match(shown, /\$43(?:\.00)?\b/);
+      assert.doesNotMatch(page.sheet(id), /data-stack-unconfirmed-payments/);
     }
+  }
+});
+
+test('the quiet destination rule never hides unsettled payment evidence', async () => {
+  const disputedReceipt = {
+    id: 'outgoing', account: 'chequing-a', cardId: 'travelvisa', amountCents: 4200, trust: 'calculated',
+  };
+  const cases = [
+    ['an incompatible prior payer receipt', { provedPayerReceipt: disputedReceipt }],
+    ['an owned minimum', { cardMinimumOwned: true }],
+    ['an unknown minimum', { cardMinimumUnknown: true }],
+    ['a disputed minimum', { cardMinimumDisagreement: true }],
+    ['a represented bill', { representedBill: true }],
+    ['a potential duplicate', { pendingPostedDuplicate: true }],
+    ['a return credit', { amount: -43 }],
+  ];
+  for (const [label, evidence] of cases) {
+    const { amount, ...flags } = evidence;
+    const page = await render(FIRST, [payment(undefined, amount == null ? {} : { amount })], packet => {
+      Object.assign(packet.transactions[0], flags);
+    });
+    const rows = page.credit.unconfirmedPayments;
+    assert.equal(rows.length, 1, label + ': the row remains unassigned');
+    assert.notEqual(rows[0].silentDestination, true, label + ': the row must not be quiet');
+    const shown = unconfirmedText(page, 'travelvisa');
+    assert.match(shown, /Unconfirmed payments/, label + ': the sheet still shows the notice');
+    assert.notEqual(page.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.value, true,
+      label + ': no minimum is cleared');
+  }
+});
+
+test('the quiet payment notice follows the Bills identity supplied by Forecast', async () => {
+  const control = await render(FIRST, [payment()]);
+  assert.doesNotMatch(control.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
+
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const file = path.join(__dirname, '..', 'public', 'forecast.js');
+  const original = fs.readFileSync(file, 'utf8');
+  const wiring = 'billsAccountId: BILLS_ACCOUNT_ID';
+  assert.equal(original.split(wiring).length, 2, 'one canonical Bills identity is supplied to the notice decision');
+  const differentIdentity = original.replace(wiring, "billsAccountId: 'invented-other-cash'");
+  const read = fs.readFileSync;
+  fs.readFileSync = function (target, ...rest) {
+    return path.resolve(String(target)) === file ? differentIdentity : read.call(this, target, ...rest);
+  };
+  try {
+    const other = await render(FIRST, [payment()]);
+    assert.match(unconfirmedText(other, 'travelvisa'), /Card unidentified/,
+      'the former Bills account is not silently accepted when the supplied identity changes');
+    assert.equal(other.credit.lines.find(line => line.id === 'travelvisa').paidBack.amount, 0);
+  } finally {
+    fs.readFileSync = read;
   }
 });
 
