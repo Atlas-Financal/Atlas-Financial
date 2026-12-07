@@ -105,6 +105,7 @@ function baseWorld(asOf = '2026-10-14') {
 // Raw Lunch Money transaction. Lunch Money publishes debits as positive
 // strings and credits as negative strings.
 let autoId = 500000;
+let legacyReviewStatus = false;
 function lm(fields) {
   const account = fields.account || 'chequing-b';
   const a = ACCOUNTS.find(x => x.id === account);
@@ -121,7 +122,8 @@ function lm(fields) {
     is_pending: fields.pending === true,
     // Posting and sorting are independent on provider rows. These fixtures
     // are sorted unless the scenario deliberately overrides review status.
-    status: 'reviewed',
+    // A frozen historical observation (legacyReviewStatus) keeps the status it was first captured with.
+    status: legacyReviewStatus ? (fields.pending ? 'pending' : 'cleared') : 'reviewed',
     tags: fields.tags || [],
     ...(fields.tagIds ? { tag_ids: fields.tagIds } : {}),
   };
@@ -526,8 +528,15 @@ function lineWith(hay, label) {
   return String(hay).split('\n').filter(l => l.includes(label));
 }
 
+// Run fn with fixture rows carrying their original provider status (not reviewed); restores the default afterwards.
+async function withLegacyReviewStatus(fn) {
+  const before = legacyReviewStatus;
+  legacyReviewStatus = true;
+  try { return await fn(); } finally { legacyReviewStatus = before; }
+}
+
 module.exports = {
-  ROOT, clone, baseWorld, lm, planOf, canonicalOf, accountMapOf, rawPayload, identityOf, productionOpening, observe, dataOf,
+  ROOT, clone, baseWorld, lm, withLegacyReviewStatus, planOf, canonicalOf, accountMapOf, rawPayload, identityOf, productionOpening, observe, dataOf,
   resetCaptures, capturedRecords,
   openBudget, withBudget, closeBrowser, money, esc, snap, section, goal, category, bill, occurrences, figure,
   expect, present, expectFigure, expectIncludes, expectExcludes, expectMatch, expectNoMatch, lineWith, ScenarioFailure,
