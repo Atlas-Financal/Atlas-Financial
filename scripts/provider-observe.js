@@ -7591,6 +7591,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,
       savingsPostingEvidence,
+      // Only this boolean reaches Forecast; a posted row can still be unsorted.
+      ...(savingsLinks ? { savingsSpendReviewUncertain: tx.status !== 'reviewed' } : {}),
       currency: tx.currency || null,
       pendingTreatment: treatment.treatment,
       categoryLabel: tx.categoryId != null && discovery.neutral.has(tx.categoryId) ? noGroupLabel

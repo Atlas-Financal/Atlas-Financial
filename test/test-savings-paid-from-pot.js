@@ -41,6 +41,8 @@ const intoBills = H.lm({ date: '2026-10-11', amount: -80, account: 'chequing-a',
   payee: 'AA101 TFR-FR FAKE-SAV-2001', originalName: 'AA101 TFR-FR FAKE-SAV-2001' });
 const buy = tagged => H.lm({ date: '2026-10-12', amount: 80, account: 'chequing-a', payee: 'Invented shop',
   ...(tagged ? { tags: [TAG] } : {}) });
+// A sorted purchase carries a category, so it cannot belong to a Savings item (#2249 fail-closed rule).
+const buySorted = H.lm({ date: '2026-10-12', amount: 80, account: 'chequing-a', payee: 'Invented shop', category: 'Groceries' });
 const refund = H.lm({ date: '2026-10-13', amount: -20, account: 'chequing-a', payee: 'Invented shop return', tags: [TAG] });
 
 function household(transactions) {
@@ -98,7 +100,13 @@ function household(transactions) {
     console.log('4. Control: the same purchase untagged still lowers both figures');
     const untagged = await serve([pay, fromSavings, intoBills, buy(false)]);
     eq([untagged.bad, untagged.surplus], [none.bad - 80, none.surplus - 80], 'untagged spending lowers both by $80');
-    eq(untagged.tally, ['known', 0], 'and the item counts nothing');
+    // #2249 (LEAD 15 ruling, 2026-12-07): fail closed. This purchase is uncategorised, so it could belong to the item and a zero is
+    // not proven: the item's Spent is unknown, not 0. Both period figures above still fall by $80, as before.
+    eq(untagged.tally, ['withheld', null], 'and the item\'s Spent is unknown, not zero, because the row could belong to it');
+
+    console.log('5. The same purchase sorted into a category cannot belong to the item');
+    const sorted = await serve([pay, fromSavings, intoBills, buySorted]);
+    eq(sorted.tally, ['known', 0], 'a sorted purchase leaves the item a known zero');
   }
   console.log(`\n${checks} checks passed`);
 })().catch(error => { console.error(error); process.exit(1); });

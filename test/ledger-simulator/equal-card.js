@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const H = require('../acceptance/harness');
 const { build } = require('./habits');
 const { date, terms } = require('./household');
 const { inspect } = require('./oracle');
@@ -14,7 +15,13 @@ function unprovedEqualCard(seed, start) {
   return event;
 }
 
+// #2249: the shared harness now marks every fixture row reviewed. This frozen historical observation must stay byte-for-byte, so it
+// is read with the provider status it was first captured with; its stored digest is not changed.
 async function historicalEqualCard() {
+  return H.withLegacyReviewStatus(historicalEqualCardRead);
+}
+
+async function historicalEqualCardRead() {
   const { revision, seed, day, inputDigest, baseline, view, finding } = history;
   // Keep the historical observation byte-for-byte; only the current positive
   // control has the original bank identity required by the later Rule 17 ruling.

@@ -292,7 +292,7 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   ok(carriedRows(m7).every(r => r.stackBillPart === 'other'),
     'MUTANT (rows mapped to a plan obligation by their own id): the carry is split as "other", not its card\'s minimum, which section 7 rejects',
     J(carriedRows(m7).map(r => r.stackBillPart)));
-  const anyPayment = compile('|| !(m.payments || []).length || !m.payments.every(part => part.confirmedNote)) continue;', ') continue;', 'any-payment', MATCHER_FILE);
+  const anyPayment = compile('&& (m.payments || []).length && m.payments.every(part => part.confirmedNote);', ';', 'any-payment', MATCHER_FILE);
   const m9 = withEngine(anyPayment, () => run(world(payUnnamed(20, '2026-09-26'), OPTS)));
   ok(carriedLines(m9).length === 1,
     'MUTANT (any payment makes a carry): an unnamed transfer-to-card makes a 5.00 carry, which section 9 rejects', J(carriedLines(m9)));
