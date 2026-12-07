@@ -18,8 +18,9 @@
 // terms; a live adjustment (held outflows, linked savings spending, a manual
 // card payment beyond the minimum) left out of the terms; a figure more
 // certain than the lead's ruling allows (new rows at most 'estimated'); the
-// Bills ending balance published under an unconfirmed card payment; the
-// current period's total disagreeing with forecast.predictedEndingBalance.
+// Bills ending balance published under a non-source card-coverage estimate
+// (or withheld when the only basis is an unconfirmed card-payment source);
+// the current period's total disagreeing with forecast.predictedEndingBalance.
 // Release decision: any failure blocks.
 //
 // Invented worlds only (test/acceptance/harness.js and
@@ -186,6 +187,34 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
       assert.equal(READER[key](fig.terms), cents(fig.amount));
     }
   }
+});
+
+check('an unconfirmed card-payment source publishes the Bills ending balance as estimated, while mixed unconfirmed rows still withhold it', () => {
+  const purchase = ['card', 80, null, 'purchase'];
+  const unsourcedReceipt = ['card', -105, null, 'credit',
+    { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }];
+  // Hand-computed: 500 Bills cash - 25 unpaid minimum - 150 household hold (80 reserved purchase + 70 left) = 325.
+  const s = reconciles(packetOfCard([purchase, unsourcedReceipt]));
+  assert.equal(s.trust, 'estimated');
+  assert.equal(s.cardCoverageEstimate.basis, 'card-payment-source-unconfirmed');
+  const ending = s.periods[0].billsEndingBalance;
+  assert.equal(ending.status, 'ok');
+  assert.equal(ending.trust, 'estimated');
+  assert.equal(ending.source, 'Forecast.billsAccountPeriodBalance');
+  assert.equal(ending.amount, 325);
+  assert.equal(ending.cardCoverageEstimate.basis, 'card-payment-source-unconfirmed');
+  for (const period of s.periods.slice(1)) {
+    assert.deepEqual(period.billsEndingBalance, { status: 'unavailable', reason: 'bills-ending-balance-current-period-only' });
+  }
+  // Mixed basis (unconfirmed destination debit + unsourced receipt) still withholds Bills ending balance.
+  const unconfirmedLeg = ['bills', 104.99, null, 'cash',
+    { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer' }];
+  const mixed = totals(packetOfCard([purchase, unconfirmedLeg, unsourcedReceipt]));
+  assert.equal(mixed.cardCoverageEstimate.basis, 'card-coverage-rows-unconfirmed');
+  const mixedEnding = mixed.periods[0].billsEndingBalance;
+  assert.equal(mixedEnding.status, 'unavailable');
+  assert.equal(mixedEnding.cardCoverageEstimate.basis, 'card-coverage-rows-unconfirmed');
+  assert.ok(!('amount' in mixedEnding) && !('terms' in mixedEnding), 'mixed basis withholds amount and terms');
 });
 
 async function checkPrintedSurplus() {
