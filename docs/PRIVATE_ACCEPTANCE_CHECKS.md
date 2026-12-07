@@ -17,7 +17,7 @@ The designated private checker owns the page, archive and hosting checks. The le
 - **10 — Monthly targets.** Check the deployed source of named category targets and whether it changes correctly at the month boundary.
 - **11 — Date boundary.** For the requested Dec 3–4 observation, determine whether a next-day row was already included in the previous reading. If that observation cannot be recovered, report unavailable, not no. [Prior status](https://github.com/Atlas-Financal/Atlas-Financial/issues/1729#issuecomment-7349072023).
 - **12 — Shortfall duration.** Check how long the real shortfall state persists across pay periods.
-- **13 — Remaining withheld outputs.** Check the deployed output-by-output states not covered by the sampled reports.
+- **13 — Withheld outputs.** Check the deployed live page output by output, including the outputs sampled in the packet.
 - **15b — Incomplete coverage.** Identify the cause for the affected observations, status only.
 - **16 — Opening evidence.** Whether the opening row's evidence defeats the verified-reading test is still unverified. The [live shortfall result](https://github.com/Atlas-Financal/Atlas-Financial/issues/1742#issuecomment-7261938253) confirms display, not that private input.
 
@@ -29,8 +29,8 @@ The designated private checker owns the page, archive and hosting checks. The le
 | 2 | No duplicate bill spending in the audited period; qualifying off-date settlement also verified. | [Once-only](https://github.com/Atlas-Financal/Atlas-Financial/issues/1698#issuecomment-7257284243), [off-date](https://github.com/Atlas-Financal/Atlas-Financial/issues/1705#issuecomment-7282617247) |
 | 3 | Live display showed no duplicated pending/posted purchase. | [Live check](https://github.com/Atlas-Financal/Atlas-Financial/issues/1700#issuecomment-7257285871) |
 | 5 | Card transaction imports lagged the cash reading on the checked snapshot. | [Private-read disposition](https://github.com/Atlas-Financal/Atlas-Financial/issues/1729#issuecomment-7349072023) |
-| 6 | Ledger-side confirmation shape and main behavior established. | [Rule 17](https://github.com/Atlas-Financal/Atlas-Financial/issues/1713#issuecomment-7431835721), [code disposition](https://github.com/Atlas-Financal/Atlas-Financial/issues/1713#issuecomment-7471286577) |
+| 6 | Ledger-side confirmation shape and code disposition are recorded from invented data only; no qualifying live occurrence was observed. | [Rule 17](https://github.com/Atlas-Financal/Atlas-Financial/issues/1713#issuecomment-7431835721), [code disposition](https://github.com/Atlas-Financal/Atlas-Financial/issues/1713#issuecomment-7471286577) |
 | 7 | Tag existence verified; deployed map still pending. | [Readback](https://github.com/Atlas-Financal/Atlas-Financial/issues/1798#issuecomment-7481464909) |
 | 9 | Minimum-like outside transfers do not by themselves prove payment. | [Recorded closure](https://github.com/Atlas-Financal/Atlas-Financial/issues/1702) |
-| 13 | Sampled card hold and dependent Savings/Bills states recorded. | [Status-only live check](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7477254433) |
+| 13 | Sampled card hold and dependent Savings/Bills states were observed in the packet only; the live page was not observed. | [Status-only packet check](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7477254433) |
 | 14 | A retained picture was restored on recorded restarts; the post-fix display timing is unverified. | [Restore evidence](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7460680331), [scope](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7480311649) |
