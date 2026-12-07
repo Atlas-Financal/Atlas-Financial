@@ -2812,13 +2812,44 @@
         || !coverageEvidenceComplete(packet.pendingCoverage, packet) || !Array.isArray(packet.transactions)
         || !Array.isArray(packet.representedActuals)) return unknown('Explicit complete current-cycle cash and transaction evidence is required.');
     const unique = new Map();
+    const rowCounts = new Map(), groupChildren = new Map(), groupHeaders = new Set();
+    const isAccountlessGroup = tx => tx?.accountRole === 'unmapped' && tx.isGroup === true && tx.isLedgerGroup === true;
+    if (packet.transactions.some(isAccountlessGroup)) for (const tx of packet.transactions) {
+      if (tx?.id != null) {
+        const id = String(tx.id);
+        rowCounts.set(id, (rowCounts.get(id) || 0) + 1);
+      }
+      if (tx?.parentId != null) {
+        const id = String(tx.parentId);
+        if (!groupChildren.has(id)) groupChildren.set(id, []);
+        groupChildren.get(id).push(tx);
+      }
+    }
     for (const tx of packet.transactions) {
       if (!tx || tx.id == null || tx.id === '' || !savingsDate(tx.date) || tx.date > day
-          || savingsCents(tx.amount, true) == null || typeof tx.currency !== 'string' || tx.currency.toUpperCase() !== 'CAD'
-          || !['household-cash', 'household-reserve', 'revolving-credit', 'household-external'].includes(tx.accountRole)) return unknown('A transaction has unavailable date, currency, amount or account identity.');
+          || savingsCents(tx.amount, true) == null || typeof tx.currency !== 'string' || tx.currency.toUpperCase() !== 'CAD') {
+        return unknown('A transaction has unavailable date, currency, amount or account identity.');
+      }
       const id = String(tx.id), prior = unique.get(id);
       const aliases = [tx.atlasAccountId, tx.accountId, tx.account];
       const identity = tx.atlasAccountId || tx.accountId || tx.account;
+      // With complete observer coverage, an unmapped ledger group can only
+      // be a header for the full, independently mapped child roster. Keep it
+      // for Budget group context, but do not treat it as another movement.
+      const children = groupChildren.get(id);
+      if (isAccountlessGroup(tx)
+          && tx.groupMembersIncomplete !== true && tx.parentId == null && rowCounts.get(id) === 1
+          && aliases.every(account => account == null) && children?.length
+          && children.every(child => child.id != null && child.id !== '' && rowCounts.get(String(child.id)) === 1
+            && child.isGroup !== true && child.accountRole !== 'unmapped')
+          && children.reduce((sum, child) => sum + (savingsCents(child.amount, true) ?? NaN), 0) === savingsCents(tx.amount, true)) {
+        groupHeaders.add(id);
+        unique.set(id, tx);
+        continue;
+      }
+      if (!['household-cash', 'household-reserve', 'revolving-credit', 'household-external'].includes(tx.accountRole)) {
+        return unknown('A transaction has unavailable date, currency, amount or account identity.');
+      }
       // The observer emits household-external rows with null aliases. Only that
       // explicit role may omit identity; it stays external and gains none.
       const externalWithoutAlias = tx.accountRole === 'household-external'
@@ -2853,7 +2884,7 @@
     }
     const transfers = householdInternalMovements(plan, opts);
     const paired = new Set(transfers.flatMap(t => [t.sourceTransactionId, t.destinationTransactionId]));
-    if (opts.currentPeriodActuals.transactions.some(tx => tx.date >= cycle.start
+    if (opts.currentPeriodActuals.transactions.some(tx => tx.date >= cycle.start && !groupHeaders.has(String(tx.id))
       && (isInternalHouseholdTransfer(tx) && !isTdCardPaymentIdentity(tx)
         && (!paired.has(String(tx.id)) || tx.pending === true)
         // OD-089: a sorted pending item charge from a Savings pool account is the item's
