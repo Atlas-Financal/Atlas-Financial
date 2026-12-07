@@ -753,6 +753,12 @@ function savingsPart(part) {
 function projectSavingsStatus(advice) {
   const funding = advice && advice.savingsFunding;
   if (!funding || typeof funding !== 'object') return unavailable('savings-funding-unavailable');
+  // The transaction diagnostic is a two-part closed vocabulary, not a
+  // provider role, row field, or free-form reason. Scope it to the funding
+  // section and its identical period hold; do not change any other reason.
+  const diagnostic = funding.status === 'unavailable' && typeof funding.transactionDiagnostic === 'string'
+    && /^row-(?:identity-unavailable|date-unavailable|amount-unavailable|currency-unavailable|group-unproven|role-unavailable):(?:household-cash|household-reserve|revolving-credit|household-external|heloc|mortgage|unmapped|unknown)$/.test(funding.transactionDiagnostic)
+    ? funding.transactionDiagnostic : null;
   const reported = funding.stock && funding.stock.reportedStock;
   const current = (Array.isArray(advice.payPeriodViews) ? advice.payPeriodViews : [])
     .find(view => view && view.timelineRole === 'current');
@@ -761,8 +767,9 @@ function projectSavingsStatus(advice) {
   return {
     status: 'ok',
     source: 'Forecast.savingsFunding',
-    funding: savingsPart(funding),
-    period: savingsPart(funding.period),
+    funding: diagnostic ? { ...savingsPart(funding), reason: diagnostic } : savingsPart(funding),
+    period: diagnostic && funding.period?.status === 'unavailable' && funding.period.reason === funding.reason
+      ? { ...savingsPart(funding.period), reason: diagnostic } : savingsPart(funding.period),
     backing: savingsPart(funding.backing),
     goalAllocation: savingsPart(funding.goalAllocation),
     stock: savingsPart(funding.stock),
