@@ -351,7 +351,8 @@
         var under = tagged && facts && facts.spentText != null ? facts.spentText + ' spent of ' + fundingText : fundingText + ' funded';
         return fundedRow(i.label, i.trust, under, target);
       }
-      if (fundingText != null && n != null) return row(i.label, fundingText, n, i.trust, null, target, false, null, ' of ');
+      // A retained earlier Spent shows with its date in plain words (the line below), never beside a current-looking 'of' figure.
+      if (fundingText != null && n != null && !(facts && facts.retainedAsOf)) return row(i.label, fundingText, n, i.trust, null, target, false, null, ' of ');
       var spentLine = detail ? itemSpentLine(detail) : null;
       if (spentLine) return row(i.label, spentLine.funded, null, i.trust, null, target, false, spentLine.text);
       return row(i.label, null, null, null, null, target);

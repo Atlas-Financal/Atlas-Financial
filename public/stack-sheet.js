@@ -164,7 +164,9 @@
     if (spend?.status !== 'known' || !num(spend.amount) || !(spend.amount > 0)) return null;
     const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
     const funded = share == null ? '—' : txMoney(share);
-    return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' };
+    // A retained earlier Spent keeps the date the sheet prints for it ('· as of <date>'): the row never shows it as current.
+    const asOf = spend.retainedAsOf ? ' · as of ' + date(spend.retainedAsOf) : '';
+    return { funded, share, text: funded + ' saved · ' + txMoney(spend.amount) + ' spent' + asOf };
   }
 
   // #2248 (Dale, 2026-12-07): the two published figures a Funded item's row prints under its badge, from the very figures
@@ -176,9 +178,14 @@
     if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
     const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
     const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
-    const spent = spend?.status === 'known' && num(spend.amount) && spend.amount >= 0 ? spend.amount : null;
+    const known = spend?.status === 'known' && num(spend.amount) && spend.amount >= 0 ? spend.amount : null;
+    // A retained earlier Spent is not the current one: it carries its date (the sheet's '· as of <date>') and is never
+    // counted as current Spent, so the row cannot badge or print it as if it were today's.
+    const retainedAsOf = known != null && spend.retainedAsOf ? spend.retainedAsOf : null;
+    const spent = retainedAsOf ? null : known;
     return { funding: share, fundingText: share == null ? null : txMoney(share),
-      spent, spentText: spent == null ? null : txMoney(spent) };
+      spent, spentText: spent == null ? null : txMoney(spent),
+      retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null };
   }
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
