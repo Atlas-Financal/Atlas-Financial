@@ -1,0 +1,32 @@
+{
+  "source": "https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas/t4127-jan/t4127-jan-payroll-deductions-formulas-computer-programs.html",
+  "edition": 124,
+  "method": "CRA T4127 chapters 2, 4 and 8. Invented cases, federal only. Biweekly, claim code 1, annualized taxable pay already net of allowable deductions, base CPP and EI federal credit caps reached, no other credits. The bonus is already net of allowable deductions, with no previous bonus. Round the final deduction, not each annual tax in the difference.",
+  "cases": [
+    {
+      "id": "regular",
+      "payDate": "2027-01-15",
+      "regularTaxablePay": 3000,
+      "annualTaxablePay": 78000,
+      "expectedFederalCents": 34073,
+      "worksheet": "(78000 * .205 - 3903 - .14 * (16879 + 3477 + 1161.12 + 1540)) / 26"
+    },
+    {
+      "id": "bonus-crosses-bracket",
+      "payDate": "2027-07-16",
+      "regularTaxablePay": 4500,
+      "bonusTaxablePay": 9000,
+      "annualTaxablePay": 117000,
+      "expectedFederalCents": 217000,
+      "worksheet": "(126000 * .26 - 10508) - (117000 * .205 - 3903); identical federal credits cancel"
+    },
+    {
+      "id": "basic-personal-amount-phase-out",
+      "payDate": "2027-10-08",
+      "regularTaxablePay": 7500,
+      "annualTaxablePay": 195000,
+      "expectedFederalCents": 143293,
+      "worksheet": "BPA = round-to-cent(16879 - (195000 - 186157) * 1665 / 79046) = 16692.73; (195000 * .29 - 16092 - .14 * (16692.73 + 3477 + 1161.12 + 1540)) / 26"
+    }
+  ]
+}
