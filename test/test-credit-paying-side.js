@@ -178,6 +178,34 @@ test('ordinary outgoing Bills payments without one recognized card remain silent
   }
 });
 
+test('the quiet destination rule never hides unsettled payment evidence', async () => {
+  const disputedReceipt = {
+    id: 'outgoing', account: 'chequing-a', cardId: 'travelvisa', amountCents: 4200, trust: 'calculated',
+  };
+  const cases = [
+    ['an incompatible prior payer receipt', { provedPayerReceipt: disputedReceipt }],
+    ['an owned minimum', { cardMinimumOwned: true }],
+    ['an unknown minimum', { cardMinimumUnknown: true }],
+    ['a disputed minimum', { cardMinimumDisagreement: true }],
+    ['a represented bill', { representedBill: true }],
+    ['a potential duplicate', { pendingPostedDuplicate: true }],
+    ['a return credit', { amount: -43 }],
+  ];
+  for (const [label, evidence] of cases) {
+    const { amount, ...flags } = evidence;
+    const page = await render(FIRST, [payment(undefined, amount == null ? {} : { amount })], packet => {
+      Object.assign(packet.transactions[0], flags);
+    });
+    const rows = page.credit.unconfirmedPayments;
+    assert.equal(rows.length, 1, label + ': the row remains unassigned');
+    assert.notEqual(rows[0].silentDestination, true, label + ': the row must not be quiet');
+    const shown = unconfirmedText(page, 'travelvisa');
+    assert.match(shown, /Unconfirmed payments/, label + ': the sheet still shows the notice');
+    assert.notEqual(page.credit.lines.find(line => line.id === 'travelvisa').minimumCovered.value, true,
+      label + ': no minimum is cleared');
+  }
+});
+
 test('a separate unconfirmed transfer cannot inflate or erase the known paying-side amount', async () => {
   const page = await render(FIRST, [payment(EXACT), payment(undefined, { id: 'second-transfer', amount: 71 })]);
   checkPayment(page, 43, 'estimated', 'card-payment-destination-unconfirmed');
