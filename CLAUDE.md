@@ -352,8 +352,41 @@ current and reads it at the start of every session and before going idle.
     slices do not wait for a Grok Bot answer; the lead makes those calls,
     and owner-reserved stops still go to Dale. Grok Bot's earlier answers
     stand. Every ledger edit stays Dale-confirmed and Atlas stays
-    read-only. The pause ends when the lead posts Grok Bot's operating
-    contract in the Plan #6 thread.
+    read-only except for the separate LEAD 15-only grant below. The pause
+    ends when the lead posts Grok Bot's operating contract in the Plan #6
+    thread.
+
+    **LEAD 15's direct Lunch Money grant** (Dale, 2026-12-07, OD-028;
+    [#821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7471080879)).
+    Dale's exact words:
+
+    > Add this for your lunch money rules and your scope. You can use the lunch money connector to do whatever you want in lunch money. You can make edits and you can read things without Grokbot. My only ask is if it changes the way Grokbot operates its morning hygiene check, you have to let me and it know so we can update its morning routine.
+
+    This is a connector-only exception for the LEAD 15 session that received
+    it, not for any other agent or for Atlas code. The connector's preview,
+    confirmation and limits still apply: no grouping rows, manual
+    transaction entries, amount/date/account edits or deletion; no bank or
+    institution action, credentials, or private ledger data in GitHub.
+    Grok Bot still owns morning hygiene. If a permitted change alters that
+    check, LEAD 15 informs Dale and supplies a ready prompt for Dale to
+    deliver to Grok Bot so the routine can be updated. This does not waive
+    any code review, Plan #6 notice, figures or merge gate.
+
+    **Say nothing extra on the Budget page.** Dale: "no label and no discriptor"
+    ([#2005](https://github.com/Atlas-Financal/Atlas-Financial/issues/2005#issuecomment-7481461490);
+    [OD-028 relay](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7471000685)).
+    Do not show ledger/trust labels, descriptors, tags, banners or
+    confirmation notices for these figures. Internal evidence and trust
+    stay unchanged; unconfirmed entries are not promoted or counted early.
+
+    **Current T3 routing (2026-12-07, not a lasting grant).** DeepSeek Flash
+    reviews when assigned; Neon builds; Hydrogen only if Neon is unavailable.
+    Avoid Carbon; Grok 4.7 is resting until about Dec 9. Record exact models.
+    [Routing](https://github.com/Atlas-Financal/Atlas-Financial/issues/2141#issuecomment-7471238295).
+    Dale's relayed "review and it can merge" for DeepSeek Flash is **not in
+    effect**. It reviews only; it may not merge without Dale's direct grant
+    through an authorized channel, and every existing merge gate would still
+    apply. [#821](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7471269513).
     **Card-payment destination inference** (owner decision, Dale,
     2026-11-25; #821 7174658128; OD-044 in
     [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md)): the one place
