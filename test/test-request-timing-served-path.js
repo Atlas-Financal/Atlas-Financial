@@ -141,14 +141,14 @@ async function until(predicate, label) {
       const data = await R.serve(structuredClone(canonical), e, { ...options, onServedPath: p => paths.push(p), onCheck: c => { check = c; } });
       return { data, check, paths };
     };
-    const pageSlot = async (R, e, path, slot, reason) => {
+    const pageSlot = async (R, e, path, slot, reason, existingReason) => {
       const paths = [];
       slotLogs.length = 0;
       const data = await R.servePage(structuredClone(canonical), e, {
         refreshStatusOnly: true, onServedPath: value => paths.push(value),
       });
       assert.deepEqual(paths, [path]);
-      assert.deepEqual(slotLogs, [{ type: 'live-refresh-page-slot', slot, reason }],
+      assert.deepEqual(slotLogs, [{ type: 'live-refresh-page-slot', slot, reason, existingReason }],
         'exactly one status-only line describes the slot actually served');
       return data;
     };
@@ -161,9 +161,9 @@ async function until(predicate, label) {
       const clock = Date.now, start = Date.parse(Memory.CLOCK);
       try {
         Date.now = () => start + Refresh.FAILED_CHECK_RETRY_GAP_MS - 1;
-        const current = await pageSlot(R, env, 'replay', 'newest', 'current');
+        const current = await pageSlot(R, env, 'replay', 'newest', 'current', null);
         Date.now = () => start + Refresh.FAILED_CHECK_RETRY_GAP_MS;
-        const dated = await pageSlot(R, env, 'retained', 'newest', 'age-limit');
+        const dated = await pageSlot(R, env, 'retained', 'newest', 'age-limit', 'current-observation-unavailable');
         assert.deepEqual(dated.plan, current.plan);
         assert.deepEqual(dated.liveOverlay.currentPeriodActuals, current.liveOverlay.currentPeriodActuals);
       } finally { Date.now = clock; }
@@ -253,7 +253,7 @@ async function until(predicate, label) {
         const replay = await servedBy(R, withhold, { preferObservation: true });
         assert.deepEqual(replay.paths, ['retained']);
         assert.equal(holdLogs.length, 1, 'a held memory replay is not another attempt');
-        const page = await pageSlot(R, withhold, 'retained', 'earlier-clear', 'earlier-clear-selected');
+        const page = await pageSlot(R, withhold, 'retained', 'earlier-clear', 'earlier-clear-selected', 'current-plan-withheld');
         assert.deepEqual(page.plan, clean.data.plan);
         assert.equal(page.liveOverlay.retainedRefresh.attempt.reason, 'current-plan-withheld');
       } finally { fs.rmSync(path.dirname(flag), { recursive: true, force: true }); }

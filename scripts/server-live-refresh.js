@@ -1108,9 +1108,12 @@ if (!isMainThread) {
       return jobKey(canonical, env, metadata) === receipt.context && metadata.readable ? receipt : null;
     } catch (_) { return null; }
   }
-  function logPageSlot(slot, reason) {
-    try { console.log(JSON.stringify({ type: 'live-refresh-page-slot', slot, reason })); }
-    catch (_) { /* Diagnostics only; the existing response still wins. */ }
+  function logPageSlot(slot, reason, attemptReason = null) {
+    try {
+      const existingReason = require('./live-plan').RETAINED_ATTEMPT_REASONS.includes(attemptReason)
+        ? attemptReason : null;
+      console.log(JSON.stringify({ type: 'live-refresh-page-slot', slot, reason, existingReason }));
+    } catch (_) { /* Diagnostics only; the existing response still wins. */ }
   }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
@@ -1134,7 +1137,7 @@ if (!isMainThread) {
           displayWitness: () => readBrowserDisplay(canonical, env, options.browserActor) === delivery });
         options.onServedPath?.('retained'); // stored response, not a new job or source replay
         const data = structuredClone(delivery.data);
-        logPageSlot('none', 'stored-browser-delivery');
+        logPageSlot('none', 'stored-browser-delivery', data.liveOverlay?.retainedRefresh?.attempt?.reason);
         return data;
       }
     }
@@ -1188,7 +1191,8 @@ if (!isMainThread) {
     if (picture) {
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
-      logPageSlot(picture.pageSlot.slot, picture.pageSlot.reason);
+      logPageSlot(picture.pageSlot.slot, picture.pageSlot.reason,
+        picture.current ? null : picture.check?.reason);
       return picture.data;
     }
     // A pending persisted picture cannot be served before the provider has
