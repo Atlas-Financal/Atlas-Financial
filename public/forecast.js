@@ -250,6 +250,8 @@
     get resolvePaydayPeriodOpening() { return resolvePaydayPeriodOpening; },
     get resolveViewDays() { return resolveViewDays; },
     get roundCent() { return roundCent; },
+    get taxBracket() { return taxBracket; },
+    get CRA_2027_CONTRIBUTIONS() { return CRA_2027_CONTRIBUTIONS; },
     get rowIsSettledBill() { return rowIsSettledBill; },
     get runningLeftoverFromAlloc() { return runningLeftoverFromAlloc; },
     get SAVINGS_ALIAS() { return SAVINGS_ALIAS; },
@@ -16624,23 +16626,6 @@
     payPeriods: 26,
     source: 'cra-2027-published',
   };
-  // CRA T4127, 124th edition (effective 2027-01-01), chapters 2, 4 and 8.
-  // Federal-only inputs for the existing annualized planning estimate.
-  const CRA_2027_FEDERAL = {
-    federalLowRate: 0.14,
-    bpaf: 16879,
-    bpafPhaseOut: { from: 186157, through: 265203, minimum: 15214 },
-    cppBaseMax: 3477,
-    eiMax: CRA_2027_CONTRIBUTIONS.eiMax,
-    cea: 1540,
-    federalBrackets: [
-      { upTo: 60044, rate: 0.14, k: 0 },
-      { upTo: 120088, rate: 0.205, k: 3903 },
-      { upTo: 186157, rate: 0.26, k: 10508 },
-      { upTo: 265203, rate: 0.29, k: 16092 },
-      { upTo: Infinity, rate: 0.33, k: 26701 },
-    ],
-  };
   const BC_BRACKETS_2026_H1 = [
     { upTo: 50363, rate: 0.0506, k: 0 },
     { upTo: 100728, rate: 0.077, k: 1330 },
@@ -16757,20 +16742,6 @@
       if (amount <= row.upTo) return row;
     }
     return table[table.length - 1];
-  }
-  function t4127FederalAnnualTax(A, p) {
-    const fb = taxBracket(p.federalBrackets, A);
-    const phase = p.bpafPhaseOut;
-    // The estimate has no HD deductions, so its modeled NI is A.
-    let bpaf = p.bpaf;
-    if (phase && A >= phase.through) bpaf = phase.minimum;
-    else if (phase && A > phase.from) {
-      bpaf = roundCent(p.bpaf - (A - phase.from) * (p.bpaf - phase.minimum) / (phase.through - phase.from));
-    }
-    return Math.max(0, fb.rate * A - fb.k
-      - p.federalLowRate * bpaf
-      - p.federalLowRate * (p.cppBaseMax + p.eiMax)
-      - p.federalLowRate * p.cea);
   }
   function t4127AnnualTax(A, statutory, cppExhausted, eiExhausted) {
     const p = statutory.taxParams || statutory.params;
@@ -18537,7 +18508,7 @@
 
   // Baseline trajectory (A3 step 6e): public/forecast-trajectory.js.
   const {
-    projectDebts, baselineTrajectory, baselineTrajectoryWalk: prepareBaselineTrajectoryWalk,
+    projectDebts, baselineTrajectory, CRA_2027_FEDERAL, t4127FederalAnnualTax, baselineTrajectoryWalk: prepareBaselineTrajectoryWalk,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-trajectory') : root.ForecastTrajectory);
 

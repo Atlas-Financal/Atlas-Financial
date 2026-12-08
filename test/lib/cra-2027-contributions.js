@@ -11,7 +11,7 @@
 // lines stay untouched, so
 // every other field is still compared. Each splice point must occur exactly
 // once in both sources, or this throws (no silent pass on a moved engine).
-const { readForecastWithTrajectory } = require('./engine-source');
+const { readForecastWithTrajectory, readForecastTrajectoryFunction } = require('./engine-source');
 const CURRENT = readForecastWithTrajectory();
 
 function once(text, needle, where) {
@@ -40,13 +40,13 @@ const TAX_HEADS = [
 
 const NEW_LABEL = "statutory2027: regimeReady ? 'cra-2027-published-contributions;tax-cra-2027-published' : null,";
 once(CURRENT, NEW_LABEL, 'today\'s forecast.js');
-const table = slice(CURRENT, TABLE_START, BC_H1, 'today\'s forecast.js');
+const table = slice(CURRENT, TABLE_START, BC_H1, 'today\'s forecast.js')
+  + slice(CURRENT, '  const CRA_2027_FEDERAL = {', '  function t4127FederalAnnualTax(', 'today');
 const selector = slice(CURRENT, SELECTOR_START, SELECTOR_END, 'today\'s forecast.js');
 
-const FEDERAL_START = '  function t4127FederalAnnualTax(A, p) {';
 const ANNUAL_START = '  function t4127AnnualTax(';
 const PROVINCIAL_START = '    const pb = taxBracket(statutory.bc.brackets, A);';
-const federal = slice(CURRENT, FEDERAL_START, ANNUAL_START, 'today');
+const federal = readForecastTrajectoryFunction('t4127FederalAnnualTax') + '\n';
 const newBlock = slice(CURRENT, '    const federal = t4127FederalAnnualTax(', PROVINCIAL_START, 'today');
 
 function withCra2027Contributions(frozenSource) {

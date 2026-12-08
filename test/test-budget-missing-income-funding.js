@@ -3,6 +3,7 @@
 // household balances, an original payday allocation, or actual saved funds.
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
+const { expected2027Payroll } = require('./lib/federal-payroll-2027-oracle');
 const fixture = require('./fixtures/budget-funding-data');
 const cents = n => Math.round(n * 100);
 const period = (advice, start) => advice.payPeriodViews.find(p => p.start === start);
@@ -21,13 +22,9 @@ function state(bonusRate = .18, bonusBase = null, bonusDate = '2027-02-25') {
   return data;
 }
 const run = (data, opts = {}) => F.recommend(data.plan, data.meta.asOf, opts);
-// Independently reconciled regime example: 28456.38 gross bonus less
-// 11581.75 tax, 1636.24 CPP and 466.68 EI = 14771.71 net (CRA's published
-// 2027 contribution limits: CPP 5.75%, EI 1.64%). The first four regular
-// cheques are 3860.69; the fixture supplies 200 bills + 300 allowance.
-const BONUS = 28456.38 - 11581.75 - 1636.24 - 466.68;
-const REGULAR = 3860.69;
+// Independent federal/BC worksheet using pre-change contractual inputs.
 const missing = state();
+const { bonus: BONUS, regular: REGULAR } = expected2027Payroll(F, missing.plan);
 const before = JSON.stringify(missing);
 const advice = run(missing);
 assert.equal(period(advice, '2027-01-01').plannedCostFunding.contribution, 600,
