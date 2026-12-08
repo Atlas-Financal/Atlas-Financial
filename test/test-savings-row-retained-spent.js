@@ -57,4 +57,24 @@ const unfundedView = { ...summary, stackSummary: { savings: { ...summary.stackSu
 const unfunded = rowText(ctx.module.exports.buildCardsHTML({ ...current, plan: {}, recommendation: { payPeriodViews: [unfundedView] }, selectedPeriodKey: 'k' })
   .split('data-stack-card="savings"')[1] || '');
 assert.ok(!/Funded/.test(unfunded) && /\$300 of \$351\.50/.test(unfunded), 'a published unfunded flag reads funded of the planned cost: ' + unfunded);
-process.stdout.write('PASS savings row keeps the date of a retained Spent (10 checks)\n');
+// An already-published Funded amount is independent of missing Spent, Remaining and funding basis.
+const noSpend = world({ status: 'withheld' });
+for (const [amount, printed] of [[123.45, '$123.45'], [0, '$0'], [null, '—']]) {
+  const published = { ...detail, fundingBasis: undefined, commitmentCost: {}, memberDetails: [],
+    itemFunding: { funded: { amount }, remaining: { amount: null } } };
+  const selected = { ...summary, stackSummary: { savings: {
+    ...summary.stackSummary.savings, details: [published]
+  } } };
+  const renderCtx = { ...noSpend, plan: {}, recommendation: { payPeriodViews: [selected] }, selectedPeriodKey: 'k' };
+  const sheet = ctx.StackSheet.html(renderCtx, 'savings:g');
+  assert.ok(sheet.includes('<dt>Funded</dt><dd class="stack-n">' + printed + '</dd>'));
+  assert.match(sheet, /<dt>Spent<\/dt><dd class="stack-n"><span[^>]+>—<\/span>/);
+  assert.match(sheet, /<dt>Remaining<\/dt><dd class="stack-n">—<\/dd>/);
+  const html = ctx.module.exports.buildCardsHTML(renderCtx).split('data-stack-card="savings"')[1];
+  const row = html.split('<li')[1];
+  assert.ok(!/sc-badge| spent| of /.test(row), 'the fallback adds no badge, Spent or ratio');
+  assert.ok(row.includes('<span class="sc-a">' + (amount == null
+    ? '—'
+    : printed + ' funded') + '</span>'), 'the row preserves the sheet Funded field: ' + printed);
+}
+process.stdout.write('PASS savings row keeps the date of a retained Spent\n');
