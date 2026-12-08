@@ -969,6 +969,37 @@
   // `unconfirmedCardIds` (optional): the cards whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards, never blank).
   // Each loses only its own remainder (Still to pay back, covered flag, status), and its deduction counts none of its charges as
   // already counted above, so the target is deducted in full (the cautious side). Every other card and figure is unchanged.
+  // Keep the already-qualified payment proof attached to the assigned rows
+  // inside Forecast. The public Bills split remains debtId and amount only.
+  const minimumBillRows = new WeakMap();
+  function rememberMinimumBillRows(minimums, rows) {
+    if (minimums.length) minimumBillRows.set(minimums, rows.filter(part => part?.part === 'cardMinimum'));
+  }
+  function earlyMinimumPayments(minimums, start, cycleOf, expectedMinimums) {
+    const result = new Map();
+    const billRows = minimumBillRows.get(minimums) || [];
+    for (const { debtId } of minimums) {
+      const rows = billRows.filter(part => part.debtId === debtId);
+      if (rows.length !== 1) continue;
+      const { row } = rows[0];
+      // These fields come from Forecast.minimumPaymentFor, not from a card
+      // amount, pending row, or an inferred matching date.
+      if (!['paid', 'partial'].includes(row.householdPaymentStatus)
+          || typeof row.occurrenceKey !== 'string' || !(cents(row.cashPaid) > 0)
+          || !Array.isArray(row.cashSentDates)) continue;
+      const early = row.cashSentDates.filter(date => date < start);
+      if (!early.length) continue;
+      // Do not publish the same money as paying two minimums. If the old
+      // cycle has another scheduled minimum for this card, this display
+      // path cannot safely distinguish its incumbent card-total credit.
+      if (early.some(date => {
+        const cycle = cycleOf(date);
+        return !cycle || expectedMinimums(cycle.start, cycle.end).has(debtId);
+      })) continue;
+      result.set(String(debtId), { amount: row.cashPaid, trust: 'calculated', reasons: [] });
+    }
+    return result;
+  }
   const CARD_ACTIVITY_UNEXPECTED = 'card-activity-unexpected';
   function stackCreditLines(publication, bills, utilisation, beyondMinimumPaid, unconfirmedCardIds) {
     const unconfirmedCards = new Set((Array.isArray(unconfirmedCardIds) ? unconfirmedCardIds : []).map(String));
@@ -1293,7 +1324,16 @@
       // OD-056: a qualified pending Bills debit contributes to Paid back at estimated strength until it posts or
       // disappears. OD-088: that pending debit does not cover the minimum. The dropdown's check reads this flag.
       const paidForMinimum = progress;
-      const coveragePaid = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);
+      const postedMinimum = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);
+      const occurrencePaid = split?.occurrencePaid?.get(card.id);
+      // The due occurrence may already have its own posted proof. Use that
+      // allocation instead of the generic current-window total, never plus it.
+      // It does not change cash, the repayment target, or prior saved views.
+      const coveragePaid = occurrencePaid && !scoped(card.id) && !hasUnassignedReversal
+        && (future || (publication.role === 'current' && postedMinimum.amount !== null
+          && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero')))
+        ? { ...occurrencePaid, trust: future ? occurrencePaid.trust : weakest(postedMinimum.trust, occurrencePaid.trust) }
+        : postedMinimum;
       const covered = issuerUnknown || coveragePaid.amount === null || minimum.amount === null
         || (Array.isArray(coveragePaid.reasons) && coveragePaid.reasons.includes('paid-unavailable-counted-as-zero')) ? 'unknown'
         : cents(coveragePaid.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
@@ -1481,5 +1521,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { publish, stackCards, stackCreditLines, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
+  return { publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
 });
