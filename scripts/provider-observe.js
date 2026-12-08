@@ -638,6 +638,15 @@ function collectLunchMoneyAccounts(payload) {
 
 function normalizeLunchMoneyPayload(payload, fetchedAt, opts) {
   if (!payload || typeof payload !== 'object') fail('Lunch Money payload is not an object.');
+  // Account mappings and transaction references use the same untyped ID.
+  // Refuse an ambiguous read before either source can supply evidence.
+  const accountIds = new Set();
+  const accounts = collectLunchMoneyAccounts(payload).map(raw => {
+    const account = normalizeLunchMoneyAccount(raw);
+    if (accountIds.has(account.providerAccountId)) fail('ambiguous-provider-account-id');
+    accountIds.add(account.providerAccountId);
+    return account;
+  });
   const categoriesById = categoryIndexFromPayload(payload);
   const tagsById = tagIndexFromPayload(payload);
   const txWindow = payload.transactionWindow || payload.transaction_window || null;
@@ -660,7 +669,7 @@ function normalizeLunchMoneyPayload(payload, fetchedAt, opts) {
   return {
     provider: 'lunchmoney',
     fetchedAt: payload.fetchedAt || fetchedAt,
-    accounts: collectLunchMoneyAccounts(payload).map(normalizeLunchMoneyAccount),
+    accounts,
     transactions: (payload.transactions || []).map(tx =>
       normalizeLunchMoneyTransaction(tx, categoriesById, tagsById, opts)),
     // A missing collection is not an empty one: only a delivered array is
