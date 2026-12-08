@@ -77,7 +77,7 @@ const creditProof = async mutant => {
 test('Credit dropdown and stack rows keep plain paid / total on a held, estimated card', async () => {
   await creditProof();
   const waterfall = '${cell(\'target\')}</span>`';
-  const stack = '${esc(repaymentMoney(r.target))}</i>`';
+  const stack = '${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>`';
   const name = '<b>${esc(line.label)}</b></span>';
   for (const [mutation, message] of [
     [['stack-waterfall.js', waterfall, waterfall.replace('</span>', ' calculated</span>')], /only the name and paid \/ total/],

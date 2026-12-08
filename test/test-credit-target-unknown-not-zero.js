@@ -88,7 +88,7 @@ async function scenario(hasMinimum) {
     const fs = require('node:fs');
     const original = fs.readFileSync;
     const target = path.resolve(__dirname, '..', 'public', 'stack-credit.js');
-    const anchor = '${esc(repaymentMoney(r.target))}';
+    const anchor = '${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}';
     let replacements = 0;
     fs.readFileSync = function (file, ...args) {
       const text = original.call(this, file, ...args);
