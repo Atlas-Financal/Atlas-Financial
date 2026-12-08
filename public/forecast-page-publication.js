@@ -270,14 +270,18 @@
     : STACK_TRUST_RANK[b] > STACK_TRUST_RANK[a] ? b : a;
   function stackSavingsBalance(funding, pendingOutflowCents = 0) {
     const stock = funding && funding.stock && funding.stock.reportedStock;
-    if (!stock || typeof stock !== 'object') return { cents: null, trust: 'unavailable', reason: 'balance-unavailable' };
+    if (!stock || typeof stock !== 'object') return { cents: null, pourCents: null, trust: 'unavailable', reason: 'balance-unavailable' };
     const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };
     if (stock.status !== 'ready' || !isSavingsFigure(stock.amount) || !Object.hasOwn(fresh, stock.freshness))
-      return { cents: null, trust: 'unavailable', reason: 'balance-unavailable' };
+      return { cents: null, pourCents: null, trust: 'unavailable', reason: 'balance-unavailable' };
     // OD-089: a sorted pending charge from Savings has left the pot already.
     const cents = pendingOutflowCents == null ? null : savingsFigureCents(stock.amount) - pendingOutflowCents;
-    if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, trust: 'unavailable', reason: 'balance-negative' };
-    return { cents, trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness };
+    if (!Number.isSafeInteger(cents) || cents < 0) return { cents: null, pourCents: null, trust: 'unavailable', reason: 'balance-negative' };
+    const funds = savingsLinkTarget.reportedFundsAfterTaggedDebit(stock);
+    return { cents, pourCents: funds === undefined ? cents
+      : Number.isSafeInteger(funds) ? Math.max(0, funds) : null,
+      trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness,
+      ...(funds === null ? { pourReason: 'savings-balance-before-posted-item-debit' } : {}) };
   }
   function stackSavings(view, result, asOf, plan, opts) {
     const role = view.timelineRole;
@@ -320,8 +324,9 @@
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
       .map(row => paidKeys.size && Array.isArray(row.members)
         ? { ...row, members: row.members.filter(key => !paidKeys.has(key)) } : row);
-    const balance = !bounded ? { cents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding, savingsLinkTarget.pendingItemOutflowCents(plan, opts));
-    const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason, ...(offCard.size ? ['items-two-weeks-after-date-left'] : [])];
+    const balance = !bounded ? { cents: null, pourCents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding, savingsLinkTarget.pendingItemOutflowCents(plan, opts));
+    const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason,
+      ...(balance.pourReason ? [balance.pourReason] : []), ...(offCard.size ? ['items-two-weeks-after-date-left'] : [])];
     // The unpaid rows must name every unpaid item exactly once. Check before
     // removing members by date, so a hidden mismatch still withholds figures.
     const members = allRows.flatMap(row => Array.isArray(row.members) ? row.members : [null]);
@@ -339,7 +344,7 @@
         return da < db ? -1 : da > db ? 1 : a.rank - b.rank;
       });
     const poured = new Map(), position = new Map();
-    let left = coherent ? balance.cents : null, running = balance.trust;
+    let left = coherent ? balance.pourCents : null, running = balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
       const need = gone.has(item?.key) ? 0 : item?.needed;

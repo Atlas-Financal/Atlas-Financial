@@ -1563,6 +1563,9 @@
       && typeof policy.source === 'string' && !!policy.source.trim() && policy.source.length <= 200;
   }
   const savingsDailyBackingContexts = new WeakMap();
+  const savingsReportBeforeTaggedDebit = new WeakMap();
+  savingsLinkTarget.reportedFundsAfterTaggedDebit = reported =>
+    reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
   // One account boundary: qualify posted evidence and compare its own cutoff.
   // The incumbent owns pair identity; never reconstruct or adjust a report.
   function savingsReportedMovementCoherence(plan, day, opts, reported) {
@@ -1630,6 +1633,21 @@
       const cutoff = reported.balanceDates.find(item => item.accountId === accountId)?.date;
       return !savingsDate(cutoff) || cutoff === row.date ? null : cutoff > row.date;
     };
+    // A dated report remains readable on its own date, but it cannot fund a
+    // new pour whose needs already reflect a later, proved cash purchase.
+    // Check the positive contradiction independently of unrelated hold order.
+    for (const tx of transactions) {
+      const accountId = householdCashLocationId(tx);
+      if (!accounts.has(accountId) || !qualified(tx, accountId) || inclusion(tx, accountId) !== false
+          || !(savingsCents(tx.amount, true) > 0) || tx.isGroup || tx.parentId != null
+          || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+          || isInternalHouseholdTransfer(tx) || isTdCardPaymentIdentity(tx)) continue;
+      const item = savingsItemMember(tx, plan, { packet });
+      if (item?.tagged === true && item.direction === 'charge') {
+        savingsReportBeforeTaggedDebit.set(reported, null);
+        break;
+      }
+    }
     const checked = new Set();
     for (const tx of transactions) {
       const aliases = [tx?.atlasAccountId, tx?.accountId, tx?.account];
@@ -1989,6 +2007,10 @@
       const pool = savingsLedgerPool({ cashCents: reported[savingsReportedCents], liabilities: itemLiabilities.rows,
         needs: items.map((item, rank) => ({ key: item.key, needDate: item.date, rank, unpaidCents: item.needCents,
           cardReserveCents: cardReserves.has(item.key) ? cardReserves.get(item.key).cents : 0 })) });
+      // A consumer that displays this dated cohort must use the same known
+      // funds. E already accounts for applicable pending rows and refunds.
+      if (savingsReportBeforeTaggedDebit.has(reported))
+        savingsReportBeforeTaggedDebit.set(reported, pool.funds.cents);
       items.forEach((item, i) => { const take = pool.shares[i].cents; item.savedCents = take ?? 0; item.saved = take == null ? null : take / 100; });
       // Savings audit (PR 3): each share depends on its own need and every
       // need allocated before it; any estimated (or unknown) one makes it estimated.
