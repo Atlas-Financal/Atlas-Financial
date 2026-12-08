@@ -453,6 +453,7 @@
     get prepaidIncomeOccurrence() { return prepaidIncomeOccurrence; },
     get prepaidJointCashOutflow() { return prepaidJointCashOutflow; },
     get projectedDalePayroll() { return projectedDalePayroll; },
+    get readPayrollPlanningAssumptions() { return readPayrollPlanningAssumptions; },
     get representedEventEffectiveBy() { return representedEventEffectiveBy; },
     get representedOccurrence() { return representedOccurrence; },
     get resolveActions() { return resolveActions; },
@@ -14363,10 +14364,9 @@
   // rows: a represented occurrence keeps its incumbent event (evidence
   // wins), an unevidenced in-regime date takes the estimate tagged
   // estimated, and an in-regime date with no deposit is omitted. A 2026
-  // date, a date after the authorized year, or an unavailable regime
-  // returns no adjustment. The result is plain data (options stay
-  // structured-cloneable for the live-read cache); resolveDalePayrollWalk
-  // turns it into the occurrence adjustment where income is expanded.
+  // date or unavailable regime keeps its prior behavior; beyond the
+  // authorized year planned occurrences are omitted. Options stay
+  // structured-cloneable; resolveDalePayrollWalk applies the adjustment.
   // Trust only moves toward estimated here, never toward confirmed.
   function dalePayrollWalkAdjustment(plan, asOf, opts) {
     opts = opts || {};
@@ -14442,12 +14442,11 @@
       return state.present && !state.invalid ? state.value : null;
     };
     const stopped = (walk.regularIds || []).some(id => overrideOf(id) === 0);
-    const inRegime = date => !!date && !!through
-      && date >= DALE_PAYROLL_REGIME_FROM && date <= through;
+    const regimeStarts = date => !!date && !!through && date >= DALE_PAYROLL_REGIME_FROM;
     const incomeOccurrenceAdjust = (stream, date) => {
       const kind = daleWalkKind(stream);
-      if (!kind || !inRegime(date)) return null;
-      if (represented.has(stream.id + '@' + date)) return null;
+      if (!kind || !regimeStarts(date) || represented.has(stream.id + '@' + date)) return null;
+      if (date > through) return { omit: true };
       // #723: an unusable override is an invalid declaration (unknown), not
       // a reason to fall back to the regime's net amount.
       if (incomeOverrideState(opts, stream.id).invalid) return { amount: NaN, confidence: 'estimated' };
@@ -14465,10 +14464,11 @@
     const suppliedKeys = new Set();
     for (const row of opts.additionalIncomeEvents || []) {
       const kind = row && row.kind === 'income' ? daleWalkKind(row) : null;
-      if (!kind || !inRegime(row.date) || represented.has(row.id + '@' + row.date)) {
+      if (!kind || !regimeStarts(row.date) || represented.has(row.id + '@' + row.date)) {
         supplied.push(row);
         continue;
       }
+      if (row.date > through) continue;
       const key = kind + ':' + row.date;
       if (stopped || suppliedKeys.has(key)) continue;
       const net = (walk[kind] || {})[row.date];
