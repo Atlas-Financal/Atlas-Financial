@@ -1303,6 +1303,10 @@ function paydayGapCashFromReport(report, canonicalPlan, paydayDate) {
       amountsTrusted = false;
       break;
     }
+    // The observer attests group coverage; only the child movements enter
+    // the cash walk when the posted parent is represented by its split.
+    if (inGap && tx.id != null && String(tx.id)
+      && Forecast.classifyCurrentPeriodTransaction.skipSplitParent(tx, packet)) continue;
     const atlasAccountId = tx.atlasAccountId || tx.account || tx.accountId || null;
     const movement = {
       date: String(tx.date),
