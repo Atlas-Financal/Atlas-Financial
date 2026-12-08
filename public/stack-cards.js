@@ -157,9 +157,10 @@
     return pending ? 'pending' : exact ? 'paid' : r.stackBillPaid === false ? 'none' : null;
   }
 
-  function stateRow(label, r, target) {
+  function stateRow(label, r, target, view) {
     var amountText = money(r.stackBillAmount);
     var evidence = r.stackBillPaymentEvidence;
+    var partial = root.StackSheet?.partialBillAmounts?.(r, view);
     var mark = billPaymentMark(r);
     var pending = mark === 'pending', exact = mark === 'paid';
     // A pending or unmatched payment counts the plan; a differing posted payment may count above it (the Bills total
@@ -172,7 +173,9 @@
     // unpublished amount) or a different amount keeps the soft look here: its only place (lead rulings on pre-review
     // 7075040773 and Atlas 7075134982: every figure stays tagged).
     var soft = amountText != null && isEst(r.stackBillAmountTrust) && !sheetMarks(r, target);
-    return '<li class="sc-row sc-bill' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span class="sc-n">' + esc(label) + '</span>' +
+    return '<li class="sc-row sc-bill' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '>' +
+      (partial ? '<span><span class="sc-n">' + esc(label) + '</span><small class="sc-when">Paid ' +
+        esc(partial.paid) + ' · Left ' + esc(partial.left) + '</small></span>' : '<span class="sc-n">' + esc(label) + '</span>') +
       '<span class="sc-a' + estCls(soft) + '"' + (name ? ' aria-label="' + esc(name) + '"' : '') + '>' + (amountText == null ? DASH : esc(amountText)) + '</span>' +
       '<span class="sc-ck">' + (pending ? '<span class="sc-pend" role="img" aria-label="Payment pending">\u2026</span>'
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
@@ -219,7 +222,7 @@
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
     var paid = money(split.paid), total = money(split.other);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
-      return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r));
+      return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
     }).join('') + upcomingRows(upcoming) + '</ul>';
     // No greyed bill amounts on the rows (owner decision, Dale, 2026-11-22): an estimated bill amount keeps its published
     // trust and is drawn soft in its tap-in sheet (stack-sheet.js). The head (paid / total) and its bar have no sheet, so

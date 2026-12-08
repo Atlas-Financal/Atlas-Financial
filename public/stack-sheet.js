@@ -89,6 +89,16 @@
     const entry = match && match.paidState === bill.paidState && match.date === bill.date ? match : null;
     return { list, identity, keyed, match, entry, amount: shownAmount(entry, paid) };
   }
+  // Active fixed bills only. Forecast already proved the posting and the
+  // balance still due; never substitute today's proof into a saved close.
+  function partialBillAmounts(bill, v) {
+    if (v?.role !== 'active' || v.capturedClose || bill?.kind !== 'bill'
+        || bill.partlyPaidRemainder !== true || bill.paymentState !== 'partly-paid' || bill.shortfallTrust !== 'calculated'
+        || bill.stackBillPaid !== false || !num(bill.actual) || bill.actual <= 0
+        || !num(bill.remaining) || bill.remaining <= 0) return null;
+    const print = value => Number.isInteger(value) ? money(value) : txMoney(value);
+    return { paid: print(bill.actual), left: print(bill.remaining) };
+  }
   function billHtml(bill, kicker, v) {
     const paid = bill.paidState === 'paid';
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
@@ -105,10 +115,13 @@
       date: payment.date, amount: payment.amount, amountBasis: 'posted-actual',
       trust: entry.trust, paidState: 'paid', paidConfirmed: true,
     })).concat(earlier);
+    const partial = kicker === 'Bill' ? partialBillAmounts(bill, v) : null;
     return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
-      + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`
+      + (partial ? '<dl>' + row('Paid', partial.paid) + row('Left', partial.left) + '</dl>'
+        : `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (bill.status === 'to confirm' ? plain('To confirm') : '')
-      + (paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || ''))
+      + (partial ? plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || '')
+        : paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || ''))
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);
         return '<li>' + `<span class="stack-sheet-txd">${esc(date(e.date))}</span>`
@@ -357,6 +370,7 @@
   window.StackSheet = { html: (context, key) => { const saved = ctx; ctx = context; const item = find(key); ctx = saved; return item ? item.html : null; },
     savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
     savingsRowFacts: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowFacts(item); } finally { ctx = saved; } },
+    partialBillAmounts,
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;
