@@ -207,6 +207,7 @@
     }
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
+  const repaymentEvidence = new WeakMap();
   // The paying account owns this figure. Card postings, allocations and balances cannot establish who sent a payment.
   function periodPayerPayments(packet, start, through, observed, primitives, end) {
     const unconfirmedPayments = [];
@@ -296,7 +297,7 @@
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
-          bucket.debits?.push({ date: tx.date, cents: value });
+          bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef });
           assigned.push({ tx, value, cardId: destination.cardId });
         }
       }
@@ -343,7 +344,7 @@
           const bucket = byCard.get(destination.cardId);
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
-          bucket.debits.push({ date: tx.date, cents: value });
+          bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef });
           if (destination.reason) bucket.reasons.add(destination.reason);
         } else {
           // OD-028: a qualified ordinary outgoing Bills payment with no card
@@ -408,7 +409,7 @@
       }
       return { ...figures, issuerMinimumRemaining: remaining.reduce((sum, value) => sum + value, 0) / 100 };
     };
-    return { figures, unconfirmedPayments };
+    return { figures, unconfirmedPayments, postedDebits: id => byCard.get(id).debits };
   }
   function publish(input, primitives) {
     const { date, cents, addDays, skipParent, classify } = primitives;
@@ -527,6 +528,8 @@
       if (aliasCards.has(id)) issues.push('unmapped-card-identity');
       if ((packet?.cardCoverageUnconfirmed || []).length || (packet?.currencyUnconfirmed || []).length)
         issues.push('transaction-evidence-unconfirmed');
+      const allocationPayers = new Map();
+      repaymentEvidence.set(card, { debits: payer.postedDebits(id), allocationPayers });
       const seen = new Set();
       const postingIssues = [];
       let total = 0;
@@ -641,6 +644,7 @@
             && packetCurrent && coverage && covered(packet.pendingCoverage)
             && published.id && value !== null && !duplicateCards.has(id) && !aliasCards.has(id)
             && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence;
+          if (qualified) allocationPayers.set(published, paymentAllocations.payerRefFor?.(tx.coverageRef));
           published.paymentAllocation = qualified ? allocation : {
             status: 'unreconciled', kind: allocation?.kind || kind,
             reason: allocation?.status === 'unreconciled' ? allocation.reason
@@ -972,7 +976,14 @@
     if (held || publication.role !== 'current' || !card || card.id === 'heloc'
       || !date(publication.start) || !date(publication.through) || cents(spent.amount) === null
       || cents(card.payerPaid?.amount) === null) return unavailable;
-    let sent = 0, againstPurchases = 0, hasProof = false;
+    const evidence = repaymentEvidence.get(card);
+    if (!evidence?.debits.length) return unavailable;
+    const unmatched = new Map();
+    for (const { ref, cents: amount } of evidence.debits) {
+      if (typeof ref !== 'string' || !ref || unmatched.has(ref)) return unavailable;
+      unmatched.set(ref, amount);
+    }
+    let sent = 0, againstPurchases = 0;
     for (const tx of card.posted || []) {
       const allocation = tx.paymentAllocation;
       if (!allocation) continue;
@@ -980,7 +991,9 @@
       if (allocation.status !== 'reconciled' || !['payment', 'reversal'].includes(allocation.kind)
         || amount === null || (allocation.kind === 'payment' ? amount >= 0 : amount <= 0)
         || !Array.isArray(allocation.purchases)) return unavailable;
-      hasProof = true;
+      const payerRef = evidence.allocationPayers.get(tx);
+      if (unmatched.get(payerRef) !== -amount) return unavailable;
+      unmatched.delete(payerRef);
       sent -= amount;
       for (const purchase of allocation.purchases) {
         const part = cents(purchase?.amount);
@@ -989,9 +1002,9 @@
         againstPurchases += allocation.kind === 'reversal' ? -part : part;
       }
     }
-    // Require the whole observed paying-side amount to be explained, not a
-    // partial sum that would turn an unallocated payment into a false zero.
-    if (!hasProof || !Number.isSafeInteger(sent) || sent !== cents(card.payerPaid.amount)
+    // Every accepted paying-side leg must be matched exactly once. An equal
+    // amount on a receipt for a different debit cannot prove a zero.
+    if (unmatched.size || !Number.isSafeInteger(sent) || sent !== cents(card.payerPaid.amount)
       || !Number.isSafeInteger(againstPurchases) || againstPurchases < 0 || againstPurchases > cents(spent.amount))
       return unavailable;
     const trust = weakest(spent.trust, card.payerPaid.trust);

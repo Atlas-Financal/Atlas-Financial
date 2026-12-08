@@ -1686,11 +1686,21 @@
     // (its parent payment reconciled and no conflict) is the other side of the same movement and joins it, so a payment and its
     // full reversal each count once and cancel. An aggregate-period reversal is never accepted here (see aggregateReversalCashRefs).
     const acceptedCashRefs = new Set();
+    // Private join for the card-period proof. Never put these references on
+    // the published allocation, which also feeds display and diagnostics.
+    const payerRefs = new Map();
+    paymentAllocations.payerRefFor = ref => payerRefs.get(ref);
     for (const [ref, link] of paymentLinks) {
-      if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') acceptedCashRefs.add(link.refs[0]);
+      if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') {
+        acceptedCashRefs.add(link.refs[0]);
+        if (link.refs[0] !== ref) payerRefs.set(ref, link.refs[0]);
+      }
     }
     for (const [ref, link] of reversalLinks) {
-      if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[1] === 'string') acceptedCashRefs.add(link.refs[1]);
+      if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[1] === 'string') {
+        acceptedCashRefs.add(link.refs[1]);
+        if (link.refs[1] !== ref) payerRefs.set(ref, link.refs[1]);
+      }
     }
     const purchaseRepaymentCarry = new Map();
     for (const [account, proof] of repaymentCarryCandidates || []) {
