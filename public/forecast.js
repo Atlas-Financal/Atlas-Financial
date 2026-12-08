@@ -1483,12 +1483,7 @@
       const satisfies = occurrence?.confidence === 'confirmed' && occurrence.amount > 0
         && Math.round(p.amount * 100) >= Math.round(occurrence.amount * 100);
       if (explicit) {
-        if (occurrence?.confidence !== 'confirmed' || !(occurrence.amount > 0)) continue;
-        const key = p.id + '@' + p.scheduledDate;
-        const group = statementNotes.get(key) || { amount: 0, minimum: Math.round(occurrence.amount * 100), legs: [] };
-        group.legs.push(p);
-        group.amount += Math.round(p.amount * 100);
-        statementNotes.set(key, group);
+        CardPeriodMovement?.collectStatementNote(statementNotes, p, occurrence);
         continue;
       }
       if (p.evidence === 'card-payment-note' && !satisfies) continue;
@@ -1497,13 +1492,7 @@
         receipts.push({ id: p.id, date: p.scheduledDate, effectiveAsOf: packet.asOf });
       }
     }
-    // Household evidence for one statement: no issuer-side posting is made.
-    for (const [key, group] of statementNotes) {
-      if (group.legs.length !== keys.get(key) || !Number.isSafeInteger(group.amount) || group.amount < group.minimum) continue;
-      const { id, scheduledDate } = group.legs[0];
-      payments.push(...group.legs);
-      receipts.push({ id, date: scheduledDate, effectiveAsOf: packet.asOf });
-    }
+    CardPeriodMovement?.publishStatementNotes(statementNotes, keys, payments, receipts, packet.asOf);
     // Grok Bot Q2: debits whose ledger link contradicts an owner record (the observer's
     // derived packet names them; identities only, validated as such).
     const disagreements = Array.isArray(packet.disagreements)
