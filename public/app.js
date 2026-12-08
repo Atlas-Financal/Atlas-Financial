@@ -1010,6 +1010,7 @@ const App = (() => {
                   const asof = $('asof');
                   if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
                   rerender();
+                  showRefreshNotice('Updating. Showing the last complete refresh.');
                 });
               }
             }
@@ -1193,7 +1194,9 @@ const App = (() => {
         }
         refresh.disabled = false;
         restoreShell();
-        notice.remove();
+        if (backgroundRefresh) showRefreshNotice(d?.liveOverlay?.retainedRefresh
+          ? 'Updating. Showing the last complete refresh.' : 'Updating. Current data is not available yet.');
+        else notice.remove();
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;

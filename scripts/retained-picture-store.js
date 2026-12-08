@@ -127,7 +127,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
   let retryAt = 0;
   let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
-  let restoreContext = null;
+  let restoreContext = null, restoreAttestation = null;
   const note = (outcome) => { try { log(JSON.stringify({ type: 'retained-picture', outcome })); } catch (_) { /* Diagnostics only. */ } };
   const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
   async function session() {
@@ -165,8 +165,16 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
     if (!enabled(env) || !liveContext || !isDeepStrictEqual(picture.context, liveContext) ||
         !isDeepStrictEqual(liveContext, restoreContext)) return note('ignored-identity');
-    if (observations.restoreClear(picture)) { savedAt = picture.checkedAt; note('restored'); }
-    else note('kept-memory');
+    if (!observations.restoreClear(picture)) return note('kept-memory');
+    savedAt = picture.checkedAt;
+    const proof = restoreAttestation;
+    // A fast identity response can arrive after the caller's bounded wait
+    // but before the archive worker returns. Recheck that same in-flight
+    // proof now; it is never a substitute for a current household check.
+    if (proof && isDeepStrictEqual(proof.context, liveContext) && proof.current()) {
+      if (!observations.confirmRestored(proof.accountId)) return note('ignored-identity');
+    }
+    note('restored');
   }
   // Starts the one boot load (idempotent until it succeeds). Resolves, never rejects, within restoreWaitMs: a slow or
   // absent database delays the first refresh by at most that long and then changes nothing.
@@ -174,10 +182,18 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     env = callerEnv || baseEnv;
     restoreContext = liveContext;
     if (!enabled(env) || !observations || restored || observations.holdsPicture() || (!restoring && clock() < retryAt)) return null;
-    if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => { restoring = null; });
+    if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => {
+      restoring = null;
+      restoreAttestation = null;
+    });
     let timer;
     return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
       .finally(() => clearTimeout(timer));
+  }
+  function attestRestore(context, accountId, current) {
+    if (!context || !isDeepStrictEqual(context, restoreContext) || !current()) return;
+    if (restoring) restoreAttestation = { context, accountId, current };
+    observations.confirmRestored(accountId);
   }
   async function waitForArchiveRelease() {
     const holder = gate.currentRelease();
@@ -227,7 +243,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       if (pending) { pending = false; offer(env); }
     });
   }
-  return Object.freeze({ ready, offer });
+  return Object.freeze({ ready, offer, attestRestore });
 }
 
 module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, enabled, encode, decode, create };
