@@ -193,15 +193,24 @@ async function proveColdEmployerSavedClose() {
       assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
       assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
       assert.doesNotMatch(html, /733\.11|3,333\.11|6,789\.12|\$2,600\.00|data-live-current-balance|data-account-last-updated/);
-      // Older archives may keep incomeTotal and omit the qualified Income
-      // headline. As on the base, that keeps the Income drawer withheld.
+      // An older archive can omit the redundant available field while
+      // keeping the qualified income term and the receipt on its saved close.
       const sparse = structuredClone(data);
       delete sparse.periodHistory[0].content.publication.available;
       const sparsePage = await loadStackPage({ data: sparse });
       assert.equal(sparsePage.selectedKey(), start);
       assertArchivedChip(sparsePage);
-      assert.doesNotMatch(sparsePage.blockHtml('waterfall'), /Invented payroll|\+\$2,400\.25/);
-      assert.match(sparsePage.blockHtml('waterfall'), /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
+      const sparseHtml = sparsePage.blockHtml('waterfall');
+      assert.match(sparseHtml, /<span class="lab">Income<\/span><span class="n">\$2,400\.25<\/span>/);
+      assert.match(sparseHtml, /Invented payroll/);
+      assert.match(sparseHtml, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
+
+      const missingTerm = structuredClone(sparse);
+      delete missingTerm.periodHistory[0].content.publication.predictedEndingBalanceTerms.periodIncome;
+      const missingPage = await loadStackPage({ data: missingTerm });
+      const missingHtml = missingPage.blockHtml('waterfall');
+      assert.match(missingHtml, /<span class="lab">Income<\/span><span class="n">Unavailable<\/span>/);
+      assert.doesNotMatch(missingHtml, /Invented payroll/);
       // A separately stored extra card payment stays a separate archived term.
       const withCard = structuredClone(data);
       const terms = withCard.periodHistory[0].content.publication.predictedEndingBalanceTerms;
