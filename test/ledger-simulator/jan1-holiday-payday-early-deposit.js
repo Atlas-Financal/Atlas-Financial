@@ -39,6 +39,11 @@ const MUTATION_PATCHES = {
     find: 'const contributions2027 = year === 2027;',
     replace: 'const contributions2027 = false;',
   },
+  '2027-federal-table': {
+    file: path.join(ROOT, 'public', 'forecast.js'),
+    find: 'federalTaxParams: year === 2027 ? CRA_2027_FEDERAL : CRA_2026_STATUTORY,',
+    replace: 'federalTaxParams: CRA_2026_STATUTORY,',
+  },
   'counts-once': {
     file: path.join(ROOT, 'public', 'forecast.js'),
     find: 'return { inside: roundCent(inside), unproven };',
@@ -135,7 +140,7 @@ const CRA_2027 = {
   eiMie: 70800,
   eiRate: 0.0164,
   payPeriods: 26,
-  source: 'cra-2027-published-contributions;tax-cra-2026-last-published-planning-assumption',
+  source: 'cra-2027-published-contributions;tax-cra-2027-published',
 };
 const CRA_2026_RATES = { cppRate: 0.0595, eiRate: 0.0163 };
 
@@ -587,6 +592,7 @@ function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
 }
 
 async function proveJan1HolidayPaydayEarlyDeposit() {
+  require('../proofs/federal-payroll-2027').proveFederalPayroll2027();
   const schedule = prove2027ContributionTable();
   await proveOd092CalendarRollAcrossNewYear(schedule);
   proveEarlyOldYearDepositCountsOnce(schedule);
@@ -615,7 +621,7 @@ if (MUTATION && require.main === module) {
   proveJan1HolidayPaydayEarlyDeposit()
     .then(() => proveMutationsCaught())
     .then(
-      () => console.log('PASS #2253 Jan 1 holiday payday early deposit in old year (OD-092 roll, counted once, 2027 CRA table + 3/3 mutants caught)'),
+      () => console.log('PASS #2253 Jan 1 holiday payday early deposit in old year (OD-092 roll, counted once, 2027 CRA tables + 4/4 mutants caught)'),
       error => { console.error(error); process.exit(1); },
     );
 }

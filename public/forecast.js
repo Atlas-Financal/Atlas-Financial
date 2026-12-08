@@ -250,6 +250,8 @@
     get resolvePaydayPeriodOpening() { return resolvePaydayPeriodOpening; },
     get resolveViewDays() { return resolveViewDays; },
     get roundCent() { return roundCent; },
+    get taxBracket() { return taxBracket; },
+    get CRA_2027_CONTRIBUTIONS() { return CRA_2027_CONTRIBUTIONS; },
     get rowIsSettledBill() { return rowIsSettledBill; },
     get runningLeftoverFromAlloc() { return runningLeftoverFromAlloc; },
     get SAVINGS_ALIAS() { return SAVINGS_ALIAS; },
@@ -16568,14 +16570,8 @@
     '2026-02-25': 29168.11,
   };
 
-  // Last published CRA 2026 payroll-statutory table. 2027 contribution
-  // limits are now published (CRA_2027_CONTRIBUTIONS below, 2026-11-16,
-  // including the base CPP rate cut to 4.75%); 2027 federal indexation
-  // and withholding tables are not verified, so 2027 income tax still
-  // reuses this table as an explicitly labelled ESTIMATED planning
-  // assumption. Never invent a later year's ceilings by incrementing. BC 2027 first-bracket 5.60% is published
-  // (indexation paused at 2026 brackets) and is used, not the 2026 H2
-  // 6.14% payroll-withholding proration.
+  // Incumbent 2026 statutory inputs and the unchanged provincial-credit
+  // planning assumption. Do not infer a later year's unpublished figures.
   const CRA_2026_STATUTORY = {
     year: 2026,
     ybe: 3500,
@@ -16609,12 +16605,7 @@
   // YMPE 76,700, basic exemption 3,500, rate 5.75% (base 4.75% + first
   // enhancement 1%), max 4,209.00 = (76,700 - 3,500) x 5.75%; CPP2 YAMPE
   // 87,400, rate 4%, max 428 = (87,400 - 76,700) x 4%; EI outside Quebec
-  // MIE 70,800, rate 1.64%, max 1,161.12 = 70,800 x 1.64%. Contributions
-  // only: the 2027 federal and BC withholding tables are not verified, so
-  // income tax keeps the 2026 table (taxParams), exactly as before. A year
-  // after 2027 has no published table and keeps the 2026 planning
-  // assumption it used before (and the regime still fails closed after
-  // the owner-authorized year).
+  // MIE 70,800, rate 1.64%, max 1,161.12 = 70,800 x 1.64%.
   const CRA_2027_CONTRIBUTIONS = {
     year: 2027,
     ybe: 3500,
@@ -16724,19 +16715,20 @@
       : date < '2027-01-01'
         ? { brackets: BC_BRACKETS_2026_H2, low: 0.0614, label: 'bc-2026-h2-prorated' }
         : { brackets: BC_BRACKETS_2027, low: 0.056, label: 'bc-2027-subsequent-paused-indexation' };
-    // Contributions (CPP, CPP2, EI) read `params`; income tax reads
-    // `taxParams`. Only 2027 has a published contribution table beyond 2026.
+    // Contribution deductions and the federal table select the pay date.
+    // Keep the existing provincial addend and withholding approximation.
     const contributions2027 = year === 2027;
     return {
       year: year,
       tableYear: contributions2027 ? 2027 : 2026,
       params: contributions2027 ? CRA_2027_CONTRIBUTIONS : CRA_2026_STATUTORY,
       taxParams: CRA_2026_STATUTORY,
+      federalTaxParams: year === 2027 ? CRA_2027_FEDERAL : CRA_2026_STATUTORY,
       bc,
       source: year <= 2026
         ? 'cra-2026-published'
         : contributions2027
-          ? 'cra-2027-published-contributions;tax-cra-2026-last-published-planning-assumption'
+          ? 'cra-2027-published-contributions;tax-cra-2027-published'
           : 'cra-2026-last-published-planning-assumption',
     };
   }
@@ -16748,13 +16740,9 @@
   }
   function t4127AnnualTax(A, statutory, cppExhausted, eiExhausted) {
     const p = statutory.taxParams || statutory.params;
-    const fb = taxBracket(p.federalBrackets, A);
     const k2cpp = p.cppBaseMax;
     const k2ei = p.eiMax;
-    const federal = Math.max(0, fb.rate * A - fb.k
-      - p.federalLowRate * p.bpaf
-      - p.federalLowRate * (k2cpp + k2ei)
-      - p.federalLowRate * p.cea);
+    const federal = t4127FederalAnnualTax(A, statutory.federalTaxParams || p);
     const pb = taxBracket(statutory.bc.brackets, A);
     const provincial = Math.max(0, pb.rate * A - pb.k
       - statutory.bc.low * p.bcBpa
@@ -18515,7 +18503,7 @@
 
   // Baseline trajectory (A3 step 6e): public/forecast-trajectory.js.
   const {
-    projectDebts, baselineTrajectory, baselineTrajectoryWalk: prepareBaselineTrajectoryWalk,
+    projectDebts, baselineTrajectory, CRA_2027_FEDERAL, t4127FederalAnnualTax, baselineTrajectoryWalk: prepareBaselineTrajectoryWalk,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-trajectory') : root.ForecastTrajectory);
 

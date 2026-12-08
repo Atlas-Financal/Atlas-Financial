@@ -78,18 +78,20 @@ const nowAll = now.allDeposits || now.deposits;
 check(nowAll.length === oldByKey.size, 'the same deposits are published');
 for (const d of nowAll) {
   const o = oldByKey.get(key(d));
-  check(o && cents(o.gross) === cents(d.gross) && cents(o.pension) === cents(d.pension) && cents(o.tax) === cents(d.tax),
-    `${d.date} ${d.kind}: gross, pension and income tax are unchanged`);
+  check(o && cents(o.gross) === cents(d.gross) && cents(o.pension) === cents(d.pension),
+    `${d.date} ${d.kind}: gross and pension are unchanged`);
   if (d.date.slice(0, 4) !== '2027') {
-    check(['cpp', 'cpp2', 'ei', 'net'].every(f => cents(o[f]) === cents(d[f])),
-      `${d.date} ${d.kind}: ${d.date.slice(0, 4)} contributions and net are unchanged`);
+    check(['cpp', 'cpp2', 'ei', 'tax', 'net'].every(f => cents(o[f]) === cents(d[f])),
+      `${d.date} ${d.kind}: ${d.date.slice(0, 4)} contributions, tax and net are unchanged`);
   }
   check(d.trust === 'estimated' && d.confidence === 'estimated', `${d.date}: still estimated`);
 }
 check(byYear(now, 2027).some(d => ['cpp', 'cpp2', 'ei'].some(f => cents(d[f]) !== cents(oldByKey.get(key(d))[f]))),
   'positive control: 2027 contributions do move from the 2026 planning assumption');
-check(byYear(now, 2027).every(d => d.statutorySource === 'cra-2027-published-contributions;tax-cra-2026-last-published-planning-assumption'),
-  '2027 deposits name the published 2027 contribution table and the 2026 tax planning assumption');
+check(byYear(now, 2027).some(d => cents(d.tax) !== cents(oldByKey.get(key(d)).tax)),
+  'positive control: the 2027 federal table changes the estimated tax');
+check(byYear(now, 2027).every(d => d.statutorySource === 'cra-2027-published-contributions;tax-cra-2027-published'),
+  '2027 deposits name the published 2027 contribution and federal tax tables');
 check(byYear(now, 2028).every(d => d.statutorySource === 'cra-2026-last-published-planning-assumption'),
   '2028 (no published table) keeps its previous source');
 
