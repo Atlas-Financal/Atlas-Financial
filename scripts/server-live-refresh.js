@@ -752,9 +752,18 @@ if (!isMainThread) {
         if (result?.type === 'household-identity') {
           if (typeof result.accountId === 'string' && /^\d+$/.test(result.accountId)) {
             job.householdAccountId = result.accountId;
-            // The refresh's own /me read has just answered: confirm (or drop) a picture restored at boot now, not at the end
-            // of the refresh. No new provider call; nothing happens when no restored picture is waiting.
-            observations.confirmRestored(result.accountId);
+            // Reuse only this refresh's existing /me proof, even if the
+            // archive validation finishes after it. No new provider read.
+            const current = () => {
+              if (job.settled || job.acquire || job.evidence || !job.cacheable || activeWrites
+                || job.generation !== generation || job.observationEpoch !== observationEpoch || job.day !== financialDay()) return false;
+              try {
+                const metadata = { readable: true };
+                return !!Credentials.envToken(env) && jobKey(canonical, env, metadata) === job.context && metadata.readable;
+              } catch (_) { return false; }
+            };
+            try { retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
+            catch (_) { /* No proof for a context that cannot be read. */ }
           }
           return;
         }
