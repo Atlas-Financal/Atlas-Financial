@@ -12,6 +12,7 @@
  * `node test/test-budget-estimated-payroll-label.js`
  */
 const F = require('../public/forecast.js');
+const { expected2027Payroll } = require('./lib/federal-payroll-2027-oracle');
 
 let failures = 0;
 const ok = (condition, label, detail = '') => {
@@ -23,7 +24,7 @@ const near = (a, b, eps = 0.005) => Math.abs(Number(a) - Number(b)) <= eps;
 const ANCHOR = '2026-08-14';
 const AS_OF = '2026-10-09';
 const DALE = 4000;
-const DALE_2027 = 3860.69;
+const DALE_2027 = expected2027Payroll(F, timelinePlan(AS_OF)).regular;
 const OBSERVED = 4100;
 
 function timelinePlan(asOf) {
@@ -95,7 +96,7 @@ console.log('=== Forecast 2027 payroll stays an estimate ===');
   ok(dale && dale.status === 'estimated' && dale.settlement === 'estimated'
       && dale.confidence === 'estimated' && dale.incomeRegime === '2027-estimated'
       && near(dale.amount, DALE_2027) && dale.amount !== DALE,
-    'Forecast January payroll stays estimated at 3860.69',
+    'Forecast January payroll stays estimated and matches the independent worksheet',
     dale && [dale.status, dale.settlement, dale.confidence, dale.incomeRegime, dale.amount].join(' '));
 }
 

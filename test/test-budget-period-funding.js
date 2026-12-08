@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const F = require('../public/forecast');
+const { expected2027Payroll } = require('./lib/federal-payroll-2027-oracle');
 const fixture = require('./fixtures/budget-funding-data');
 const cents = n => Math.round(n * 100);
 const run = (data, asOf = data.meta.asOf) => F.recommend(data.plan, asOf, {});
@@ -205,13 +206,14 @@ assert.equal(selected(cadenceAdvice, '2026-08-14').plannedCostFunding.contributi
 const year = fixture(); year.meta.asOf = year.plan.opening.asOf = '2026-12-18';
 year.plan.bills.pop(); year.plan.commitments[0].date = '2027-01-14';
 year.plan.payrollPlanningAssumptions = { salaryRaiseFactor: 1.04, bonusRate: 0, authorizedThroughYear: 2027 };
+const januaryPay = expected2027Payroll(F, year.plan).regular;
 const yearAdvice = run(year);
 const january = selected(yearAdvice, '2027-01-01');
 assert.equal(january.end, '2027-01-14');
 assert.equal(january.plannedCostFunding.trust, 'estimated');
-assert.equal(january.plannedCostFunding.capacity, 3860.69 - 200 - 300,
-  'cash walk uses Budget\'s incumbent 2027 estimated income, not the old $1000 salary');
-assert.equal(january.plannedCostFunding.afterProposedFunding, 3860.69 - 200 - 300 - 600);
+assert.equal(january.plannedCostFunding.capacity, januaryPay - 200 - 300,
+  'cash walk uses the independently calculated 2027 estimate');
+assert.equal(january.plannedCostFunding.afterProposedFunding, januaryPay - 200 - 300 - 600);
 assert.equal(selected(yearAdvice, '2026-12-18').plannedCostFunding.contribution, 0);
 assert.equal(selected(yearAdvice, '2026-12-18').plannedCostFunding.end, '2026-12-31');
 // Unsettled overdue required principal — point and dated-range forms — and

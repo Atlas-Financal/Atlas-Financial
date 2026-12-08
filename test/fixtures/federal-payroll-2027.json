@@ -27,6 +27,15 @@
       "annualTaxablePay": 195000,
       "expectedFederalCents": 143293,
       "worksheet": "BPA = round-to-cent(16879 - (195000 - 186157) * 1665 / 79046) = 16692.73; (195000 * .29 - 16092 - .14 * (16692.73 + 3477 + 1161.12 + 1540)) / 26"
+    },
+    {
+      "id": "bonus-crosses-personal-amount-phase-out",
+      "payDate": "2027-02-25",
+      "regularTaxablePay": 7000,
+      "bonusTaxablePay": 10000,
+      "annualTaxablePay": 182000,
+      "expectedFederalCents": 279323,
+      "worksheet": "(192000 * .29 - 16092) - (182000 * .26 - 10508) + .14 * (16879 - 16755.92)"
     }
   ]
 }
