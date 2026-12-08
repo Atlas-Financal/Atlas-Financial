@@ -30,10 +30,11 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let passed = 0;
 async function check(name, fn) { await fn(); passed += 1; console.log('  ok ' + name); }
 // Keep the module's own diagnostics lines out of this test's output.
-const realLog = console.log, holdLogs = [];
+const realLog = console.log, holdLogs = [], slotLogs = [];
 console.log = (...args) => {
   if (typeof args[0] === 'string' && args[0].startsWith('{"type":"live-refresh')) {
     if (args[0].startsWith('{"type":"live-refresh-display-hold"')) holdLogs.push(JSON.parse(args[0]));
+    if (args[0].startsWith('{"type":"live-refresh-page-slot"')) slotLogs.push(JSON.parse(args[0]));
     return;
   }
   realLog(...args);
@@ -140,6 +141,34 @@ async function until(predicate, label) {
       const data = await R.serve(structuredClone(canonical), e, { ...options, onServedPath: p => paths.push(p), onCheck: c => { check = c; } });
       return { data, check, paths };
     };
+    const pageSlot = async (R, e, path, slot, reason) => {
+      const paths = [];
+      slotLogs.length = 0;
+      const data = await R.servePage(structuredClone(canonical), e, {
+        refreshStatusOnly: true, onServedPath: value => paths.push(value),
+      });
+      assert.deepEqual(paths, [path]);
+      assert.deepEqual(slotLogs, [{ type: 'live-refresh-page-slot', slot, reason }],
+        'exactly one status-only line describes the slot actually served');
+      return data;
+    };
+
+    await check('the newest picture remains the newest slot when its replay clock expires', async () => {
+      mock.mode('ok'); mock.payload({ ...Fixture.payload(), tags: [] });
+      const R = freshProcess();
+      const seed = await servedBy(R, env, { forceRefresh: true });
+      assert.equal(seed.check.qualified, true);
+      const clock = Date.now, start = Date.parse(Memory.CLOCK);
+      try {
+        Date.now = () => start + Refresh.FAILED_CHECK_RETRY_GAP_MS - 1;
+        const current = await pageSlot(R, env, 'replay', 'newest', 'current');
+        Date.now = () => start + Refresh.FAILED_CHECK_RETRY_GAP_MS;
+        const dated = await pageSlot(R, env, 'retained', 'newest', 'age-limit');
+        assert.deepEqual(dated.plan, current.plan);
+        assert.deepEqual(dated.liveOverlay.currentPeriodActuals, current.liveOverlay.currentPeriodActuals);
+      } finally { Date.now = clock; }
+    });
+
     const cacheHitOf = served => RequestTiming.record({ start: 0n, end: 0n, path: '/data.json', data: 0n, serialize: 0n,
       served, cold: false }, 200, 'GET', 'completed').cacheHit;
     const laneB = { ...env, ATLAS_TIMING_TEST_LANE: 'b' }; // a second job context, the same display context
@@ -224,6 +253,9 @@ async function until(predicate, label) {
         const replay = await servedBy(R, withhold, { preferObservation: true });
         assert.deepEqual(replay.paths, ['retained']);
         assert.equal(holdLogs.length, 1, 'a held memory replay is not another attempt');
+        const page = await pageSlot(R, withhold, 'retained', 'earlier-clear', 'earlier-clear-selected');
+        assert.deepEqual(page.plan, clean.data.plan);
+        assert.equal(page.liveOverlay.retainedRefresh.attempt.reason, 'current-plan-withheld');
       } finally { fs.rmSync(path.dirname(flag), { recursive: true, force: true }); }
     });
 

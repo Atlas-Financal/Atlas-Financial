@@ -340,8 +340,9 @@ if (!isMainThread) {
       const admitted = !holds.length || scoped || !clear;
       let current = false;
       const age = page ? Date.now() - Date.parse(newest?.checkedAt) : NaN;
-      if (page === true && admitted && newest && !newest.attempt && !newest.data.liveOverlay.retainedRefresh
-        && !replayHeld && !activeWrites && age >= 0 && age < FAILED_CHECK_RETRY_GAP_MS) {
+      const replayCandidate = page === true && admitted && newest && !newest.attempt
+        && !newest.data.liveOverlay.retainedRefresh && !replayHeld && !activeWrites;
+      if (replayCandidate && age >= 0 && age < FAILED_CHECK_RETRY_GAP_MS) {
         // A restored picture has no replay evidence and is dated only. The full
         // key preserves the incumbent day, configuration and write barriers.
         try {
@@ -373,7 +374,16 @@ if (!isMainThread) {
       const display = current ? retained.data : require('./live-plan').withLatestCompleteRefresh(retained, receipt, estimated);
       const withCards = observations.withLastKnownCardActivity(context, retained.householdAccountId, retained.checkedAt, display);
       const data = observations.withLastKnownSavingsDisplay(context, retained.householdAccountId, retained.checkedAt, withCards);
-      return { data, current, check: current ? { source: 'memory', qualified: true, checkedAt: retained.checkedAt }
+      // Keep the slot reason on the controller result, never in the response data.
+      const pageSlot = page ? {
+        slot: retained === newest ? 'newest' : 'earlier-clear',
+        reason: current ? 'current'
+          : retained !== newest ? 'earlier-clear-selected'
+            : page === 'pending' ? 'refresh-pending'
+              : replayCandidate && age >= FAILED_CHECK_RETRY_GAP_MS ? 'age-limit'
+                : 'replay-or-identity-barrier',
+      } : undefined;
+      return { data, current, pageSlot, check: current ? { source: 'memory', qualified: true, checkedAt: retained.checkedAt }
         : data.liveOverlay.retainedRefresh.attempt,
         checkedAt: retained.checkedAt, cashEvidenceAt: retained.cashEvidenceAt || null };
     } catch (_) { return null; }
@@ -1098,6 +1108,10 @@ if (!isMainThread) {
       return jobKey(canonical, env, metadata) === receipt.context && metadata.readable ? receipt : null;
     } catch (_) { return null; }
   }
+  function logPageSlot(slot, reason) {
+    try { console.log(JSON.stringify({ type: 'live-refresh-page-slot', slot, reason })); }
+    catch (_) { /* Diagnostics only; the existing response still wins. */ }
+  }
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1119,7 +1133,9 @@ if (!isMainThread) {
           // the same response could still be selected at that boundary.
           displayWitness: () => readBrowserDisplay(canonical, env, options.browserActor) === delivery });
         options.onServedPath?.('retained'); // stored response, not a new job or source replay
-        return structuredClone(delivery.data);
+        const data = structuredClone(delivery.data);
+        logPageSlot('none', 'stored-browser-delivery');
+        return data;
       }
     }
     const retry = pageRetry?.canonical === canonical && pageRetry.env === env && pageRetry.generation === generation
@@ -1172,12 +1188,15 @@ if (!isMainThread) {
     if (picture) {
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
+      logPageSlot(picture.pageSlot.slot, picture.pageSlot.reason);
       return picture.data;
     }
     // A pending persisted picture cannot be served before the provider has
     // confirmed its household, even on cold boot. Render an unavailable shell.
     options.onServedPath?.('canonical');
-    return Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
+    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
+    logPageSlot('none', 'no-compatible-picture');
+    return data;
   }
 
   // Explicit diagnostic read for the already-authorized assistant route.
