@@ -569,3 +569,29 @@ test('R16 late restore still requires the current source mapping', async () => {
   assert.equal(observations.holdsPicture(), false);
   assert.ok(out.lines.some(line => JSON.parse(line).outcome === 'ignored-identity'));
 });
+
+test('R17 a bounded boot restore can finish after the current refresh proves identity', async () => {
+  for (const [accountId, current, expect] of [['7', true, true], ['8', true, false], ['7', false, false]]) {
+    // The persisted identity uses the provider's normalized string.
+    const picture = { ...display(complete()), householdAccountId: '7', lastBudgetAccountId: '7' };
+    const db = fakeDatabase({ row: { record: Pictures.encode(picture) } });
+    const observations = Memory.create(), started = Promise.withResolvers(), decoded = Promise.withResolvers();
+    const store = Pictures.create({ env: ENV, observations, open: db.open, gate: SessionGate.create(),
+      log() {}, validate(_op, value) { started.resolve(); return decoded.promise.then(() => Pictures.decode(value)); } });
+    const ready = store.ready(ENV, CONTEXT);
+    await started.promise;
+    let stillCurrent = true;
+    if (store.attestRestore) store.attestRestore(CONTEXT, accountId, () => stillCurrent);
+    else observations.confirmRestored(accountId);
+    assert.equal(observations.readClearDisplay(CONTEXT), null, 'no picture is published before validation');
+    stillCurrent = current;
+    decoded.resolve();
+    await ready;
+    assert.equal(observations.readClearDisplay(CONTEXT)?.checkedAt ?? null, expect ? goodAt : null);
+    assert.equal(observations.replayHousehold('k', goodAt), null, 'never qualifies a restored picture for replay');
+    if (accountId !== '7') {
+      observations.confirmRestored('7');
+      assert.equal(observations.readClearDisplay(CONTEXT), null, 'a conflicting proof discards the saved picture');
+    }
+  }
+});
