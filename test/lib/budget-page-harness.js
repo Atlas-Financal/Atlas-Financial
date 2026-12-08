@@ -194,4 +194,12 @@ function loadHeldStackPage(data, periodHistory) {
   return loadStackPage({ data: shown });
 }
 
-module.exports = { loadStackPage, loadHeldStackPage, stripMarkup, STACK_SCRIPTS };
+// Read only the published Bills account heading figure, not a coincident
+// amount on another card. Attributes on the "now" suffix are immaterial.
+function billsAccountFigureText(cards) {
+  const summary = /<details\b[^>]*\bdata-stack-card="billsacct"[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/.exec(cards)?.[1];
+  const figure = /<span class="sc-f(?: [^"]*)?">([\s\S]*?)<\/span>/.exec(summary || '')?.[1];
+  return figure == null ? null : stripMarkup(figure);
+}
+
+module.exports = { loadStackPage, loadHeldStackPage, stripMarkup, billsAccountFigureText, STACK_SCRIPTS };
