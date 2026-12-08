@@ -1015,6 +1015,23 @@
   // `unconfirmedCardIds` (optional): the cards whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards, never blank).
   // Each loses only its own remainder (Still to pay back, covered flag, status), and its deduction counts none of its charges as
   // already counted above, so the target is deducted in full (the cautious side). Every other card and figure is unchanged.
+  function collectStatementNote(statementNotes, p, occurrence) {
+    if (occurrence?.confidence !== 'confirmed' || !(occurrence.amount > 0)) return;
+    const key = p.id + '@' + p.scheduledDate;
+    const group = statementNotes.get(key) || { amount: 0, minimum: Math.round(occurrence.amount * 100), legs: [] };
+    group.legs.push(p);
+    group.amount += Math.round(p.amount * 100);
+    statementNotes.set(key, group);
+  }
+  function publishStatementNotes(statementNotes, keys, payments, receipts, asOf) {
+    // Household evidence for one statement: no issuer-side posting is made.
+    for (const [key, group] of statementNotes) {
+      if (group.legs.length !== keys.get(key) || !Number.isSafeInteger(group.amount) || group.amount < group.minimum) continue;
+      const { id, scheduledDate } = group.legs[0];
+      payments.push(...group.legs);
+      receipts.push({ id, date: scheduledDate, effectiveAsOf: asOf });
+    }
+  }
   // Keep the already-qualified payment proof attached to the assigned rows
   // inside Forecast. The public Bills split remains debtId and amount only.
   const minimumBillRows = new WeakMap();
@@ -1569,5 +1586,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
+  return { collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
 });

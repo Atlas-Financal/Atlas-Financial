@@ -8,7 +8,7 @@ const { date } = require('./household');
 const { observation } = require('./replay');
 
 // #1873. The invented ledger has one named card payment and its issuer receipt.
-async function read(day, payment, openingBalance = 400, minimum = 25, unassigned = false) {
+async function read(day, payment, openingBalance = 400, minimum = 25, unassigned = false, cashOverride) {
   const w = H.baseWorld(date(day));
   w.accounts.push({ id: 'travelvisa', providerId: 9004, role: 'revolving-credit',
     collection: 'debts', label: 'Invented card', value: openingBalance - (unassigned ? 0 : payment) });
@@ -31,6 +31,8 @@ async function read(day, payment, openingBalance = 400, minimum = 25, unassigned
   H.productionOpening(w);
   const payload = H.rawPayload(w);
   payload.manual_accounts = [];
+  if (cashOverride !== undefined) payload.plaid_accounts.find(a => Number(a.id) ===
+    w.accounts.find(account => account.id === 'chequing-a').providerId).balance = cashOverride;
   for (const account of payload.plaid_accounts) account.last_fetch = w.asOf + 'T12:00:00Z';
   const input = { asOf: w.asOf, data: H.canonicalOf(w, H.planOf(w)), payload,
     identity: H.identityOf(w), accountMap: H.accountMapOf(w) };
@@ -49,7 +51,8 @@ async function render(data, start) {
   const row = html.match(/data-debt-id="travelvisa"[\s\S]*?<\/li>/)[0];
   const card = page.blockHtml('credit').match(/data-stack-sheet="card:travelvisa"[^>]*>[\s\S]*?<\/button>/)[0];
   const selected = page.context().recommendation.payPeriodViews.find(view => view.start === start);
-  return { head: text(head), row: text(row), paidGreen: card.includes('stack-credit-x is-good'),
+  return { card: text(card), sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa')),
+    billsAccount: text(page.blockHtml('cards')).split('Bills account').pop(), head: text(head), row: text(row), paidGreen: card.includes('stack-credit-x is-good'),
     coverage: selected.stackSummary.credit.totals.targetCovered.value };
 }
 
@@ -66,6 +69,11 @@ async function proveCreditDropdownPaymentDetails() {
   nameAndFigures(partial.row);
   assert.equal(partial.paidGreen, false);
 
+  const near = await render(await read(5, 39.76, 400, 40, false, -0.36), date(0));
+  assert.match(near.row, /\$39\.76 \/ \$40$/, 'dropdown still uses the exact published repayment');
+  assert.match(near.card, /\+\$39\.76 \/ \$40/, 'Credit never rounds a short payment to its target');
+  assert.match(near.sheet, /Paid back \$39\.76/, 'Credit details use the same amount');
+  assert.match(near.billsAccount, /\u2212\$0\.36 now/, 'small overdraft is not zero');
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
   assert.match(complete.head, /Credit \$20 \/ \$25/);

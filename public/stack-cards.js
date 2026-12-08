@@ -398,7 +398,9 @@
   function billsAccountCard(view, marker) {
     var ba = get(view, ['stackSummary', 'billsAccount']);
     if (!ba || typeof ba !== 'object' || !ba.now) return '';
-    var now = money(ba.now.amount);
+    var amount = ba.now.amount;
+    var now = isNum(amount) && amount !== 0 && amount > -0.5 && amount < 0.5
+      ? root.StackBlocks.money(amount, { cents: true }) : money(amount);
     var sub = now == null ? '' : 'Bank reading ' + day(ba.now.asOf);
     var body;
     if (ba.status !== 'ready' || !Array.isArray(ba.transactions)) {
