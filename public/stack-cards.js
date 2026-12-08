@@ -365,6 +365,7 @@
       }
       var spentLine = detail ? itemSpentLine(detail) : null;
       if (spentLine) return row(i.label, spentLine.funded, null, i.trust, null, target, false, spentLine.text);
+      if (tagged && facts?.fundingText != null) return row(i.label, facts.fundingText, null, i.trust, null, target, false, facts.fundingText + ' funded');
       return row(i.label, null, null, null, null, target);
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)

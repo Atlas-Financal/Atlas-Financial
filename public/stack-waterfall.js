@@ -391,6 +391,7 @@
 
     const terms = view.predictedEndingBalanceTerms;
     const published = terms?.identity === 'balance-after-deductions' && terms.closes === true;
+    const savedIncome = published ? terms.periodIncome : view.available;
     const term = (key, label, trust) => {
       const value = published ? terms[key] : null;
       const stamp = known(value, trust) ? trust : 'unavailable';
@@ -455,7 +456,7 @@
         ${balance ? '' : '<span class="wf-dash" role="img" aria-label="not available">—</span>'}<span class="n" data-budget-result-amount>${escape(balance)}</span>
       </div>
       ${view.openingKnown ? `<ul class="wf-math">${row('Opening balance · ' + formatDate(view.start), dollars(view.opening))}</ul>` : ''}
-      ${known(view.available, view.incomeTrust) ? detail('Income', dollars(view.available), incomeRows)
+      ${known(savedIncome, view.incomeTrust) ? detail('Income', dollars(savedIncome), incomeRows)
         : `<ul class="wf-math">${row('Income', 'Unavailable')}</ul>`}
       <div data-payday-period-bills>${detail('Bills', known(view.periodBillLoad, view.periodBillLoadTrust) ? dollars(view.periodBillLoad) : 'Unavailable', billRows)}</div>
       <ul class="wf-math">${row('Balance after bills', known(afterBills, view.afterBillsTrust) ? dollars(afterBills) : 'Unavailable')}</ul>
