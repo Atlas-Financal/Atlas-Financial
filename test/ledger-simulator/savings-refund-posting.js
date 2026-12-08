@@ -66,6 +66,25 @@ async function proveSavingsRefundPosting() {
     assert.equal(gift.saved, saved, state + ': Saved, as published');
   }
 
+  // A fully refunded item can know Spent is zero while its earlier opening
+  // is still unknown. The card should not discard the sheet's proved zero.
+  {
+    const w = refundWorld('posted');
+    w.commitments[0].sinkingFund = true;
+    w.commitments[0].amount = 650;
+    const [income, purchase, refund] = w.transactions;
+    refund.amount = -500;
+    w.transactions = [income, ...grouped([purchase, refund])];
+    const { data, error } = H.dataOf(w);
+    assert.ifError(error);
+    const page = await loadStackPage({ data });
+    assert.equal(page.status(), 'rendered');
+    const sheet = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
+    const row = page.blockHtml('cards').match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
+    assert.match(sheet, />Spent<\/dt><dd[^>]*>\$0<\/dd>/, 'the published zero is not unknown');
+    assert.match(row, /\$0 spent/, 'the card and detail both show the proved zero');
+  }
+
   // The served Stack uses the actual observer's group IDs and the actual
   // Savings card. With a fixed dated stock, the separately tagged unlinked
   // refund must not reopen need or raise Funded. The native group does both.

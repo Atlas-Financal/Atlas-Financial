@@ -128,8 +128,11 @@
       return label;
     };
     const spendHtml = (spend, funding) => {
-      const remainingHtml = funding ? row('Remaining', num(funding.remaining.amount) ? txMoney(funding.remaining.amount) : '—') : '';
-      if (spend?.status === 'withheld') return `<dl><div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`;
+      const remainingUnknown = !!funding && !num(funding.remaining.amount);
+      const remainingHtml = funding ? row('Remaining', remainingUnknown ? '—' : txMoney(funding.remaining.amount)) : '';
+      const remainingNote = remainingUnknown ? plain('Remaining needs confirmed funding and spending.') : '';
+      if (spend?.status === 'withheld') return `<dl><div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`
+        + plain('Spending could not be confirmed for this item.') + remainingNote;
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
@@ -137,7 +140,7 @@
       const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
       // A pending refund has not settled and is not counted, so it is not listed either.
       const lines = (spend.recon || []).filter(r => !(r && r.pending === true && num(r.amount) && r.amount < 0));
-      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
+      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + remainingNote + over + transactionList(lines, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
@@ -151,17 +154,18 @@
       + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
-        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '—' : null) + '</dl>')
+        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '—' : null) + '</dl>'
+          + (!num(funds) && item.itemFunding ? plain('Funding could not be confirmed for this item.') : ''))
       + spendHtml(spend, item.itemFunding) + members;
   }
 
   // The row line of a savings item with tagged spending, from the very figures savingsHtml prints for Funded and Spent (the
-  // same itemFunding and displaySpend, to the cent), so the row and its sheet cannot disagree (#2181). Null with nothing spent.
+  // same itemFunding and displaySpend, to the cent), so the row and its sheet cannot disagree (#2181). A proved zero is a figure.
   function savingsRowLine(item) {
     const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
     if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
     const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
-    if (spend?.status !== 'known' || !num(spend.amount) || !(spend.amount > 0)) return null;
+    if (spend?.status !== 'known' || !num(spend.amount) || spend.amount < 0) return null;
     const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
     const funded = share == null ? '—' : txMoney(share);
     // A retained earlier Spent keeps the date the sheet prints for it ('· as of <date>'): the row never shows it as current.

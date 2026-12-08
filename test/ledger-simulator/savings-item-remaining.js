@@ -204,6 +204,7 @@ async function proveSavingsFundingBasis() {
   const blocked = await opened(blockedData);
   await assertAssistantMatchesSavingsSheet(blockedData, null);
   assert.equal(blocked.spend.status, 'withheld', 'an unreviewed debit cannot establish a zero');
+  assert.match(blocked.text, /Spending could not be confirmed for this item/);
   assert.equal(blocked.spend.amount, null);
   assert.equal(blocked.fundingBasis, undefined, 'do not establish a funding badge through an unclean read');
 

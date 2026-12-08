@@ -56,6 +56,9 @@ async function proveSavingsRowMatchesSheet() {
   const posted = merge(purchase(1, 2899), purchase(2, 1100));
   const cold = await read(posted, { cold: true });
   assert.deepEqual(sheet(cold), ['—', '$39.99', '—']);
+  assert.match(cold.text, /Funding could not be confirmed for this item/);
+  assert.match(cold.text, /Remaining needs confirmed funding and spending/);
+  assert.doesNotMatch(cold.text, /Spending could not be confirmed/, 'the known spending is not marked unknown');
   assert.equal(rowLine(cold), '— saved · $39.99 spent', 'the row shows the sheet\'s dash and its Spent');
   assert.ok(!/width:/.test(cold.rowHtml), 'no bar draws a share the sheet withholds');
 
@@ -63,6 +66,7 @@ async function proveSavingsRowMatchesSheet() {
   // Remaining max(38.15 - 39.99, 0) = 0 stays on the sheet.
   const warm = await read(posted, { cold: false });
   assert.deepEqual(sheet(warm), ['$38.15', '$39.99', '$0']);
+  assert.doesNotMatch(warm.text, /could not be confirmed|Remaining needs confirmed/, 'a reported zero is not a gap');
   // #2248 (Dale, 2026-12-07): funded is not yet reached, so the row reads "$funded of $planned cost", no badge. Both figures are on
   // one basis, Forecast's published fundingBasis: the opening share 38.15 of the item's planned cost 251.85 (not of the 211.86 it
   // still needs once 39.99 is spent, which is a different basis).
