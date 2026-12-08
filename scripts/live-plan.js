@@ -381,6 +381,9 @@ function assertFreshLivePacket(data, report, liveAsOf) {
     ));
     if (previous) { lagging.push({ id, evidenceDate: previousDay }); continue; }
     const sample = rows.find(row => trustworthyNumeric(row)) || rows[0];
+    // The observer does not assign either balance from a colliding source.
+    // Preserve the existing conflict verdict rather than calling it absent.
+    if (!sample && report.ambiguousCashTargets?.includes(id)) fail(`conflicting-live-cash-evidence: ${locator}`);
     if (!sample) fail(`missing-live-cash-evidence: ${locator}`);
     const dated = liveEvidenceDate(sample) || 'unknown (no usable balance date)';
     if (!trustworthyNumeric(sample)) {

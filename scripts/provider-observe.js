@@ -534,12 +534,13 @@ function groupParentAccountId(raw) {
   return child.plaid_account_id != null ? child.plaid_account_id : child.manual_account_id;
 }
 
+function lunchMoneyTransactionAccountId(raw) {
+  return raw.account_id ?? raw.plaid_account_id ?? raw.manual_account_id ?? groupParentAccountId(raw);
+}
+
 function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
   if (!raw || !isTrustworthyTransactionId(raw.id)) fail('Lunch Money transaction is missing a stable id.');
-  const accountId = raw.account_id != null ? raw.account_id
-    : raw.plaid_account_id != null ? raw.plaid_account_id
-    : raw.manual_account_id != null ? raw.manual_account_id
-    : groupParentAccountId(raw);
+  const accountId = lunchMoneyTransactionAccountId(raw);
   const categoryId = raw.category_id != null ? String(raw.category_id) : null;
   const fromIndex = categoryId && categoriesById ? categoriesById.get(categoryId) : null;
   const categoryName = raw.category_name || raw.categoryName
@@ -638,17 +639,21 @@ function collectLunchMoneyAccounts(payload) {
 
 function normalizeLunchMoneyPayload(payload, fetchedAt, opts) {
   if (!payload || typeof payload !== 'object') fail('Lunch Money payload is not an object.');
-  // Account mappings and transaction references use the same untyped ID.
-  // Refuse an ambiguous read before either source can supply evidence.
-  const accountIds = new Set();
-  const accounts = collectLunchMoneyAccounts(payload).map(raw => {
-    const account = normalizeLunchMoneyAccount(raw);
-    if (accountIds.has(account.providerAccountId)) fail('ambiguous-provider-account-id');
-    accountIds.add(account.providerAccountId);
-    return account;
-  });
   const categoriesById = categoryIndexFromPayload(payload);
   const tagsById = tagIndexFromPayload(payload);
+  // Mapping and transaction references share an untyped account ID. Keep
+  // unique accounts usable, but neither copy of a repeated ID is evidence.
+  const accounts = collectLunchMoneyAccounts(payload).map(normalizeLunchMoneyAccount);
+  const seen = new Set(), ambiguousAccountIds = new Set();
+  for (const { providerAccountId } of accounts) {
+    if (seen.has(providerAccountId)) ambiguousAccountIds.add(providerAccountId);
+    seen.add(providerAccountId);
+  }
+  const transactions = [], ambiguousAccountTransactions = [];
+  for (const raw of payload.transactions || []) {
+    const tx = normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts);
+    (ambiguousAccountIds.has(tx.providerAccountId) ? ambiguousAccountTransactions : transactions).push(tx);
+  }
   const txWindow = payload.transactionWindow || payload.transaction_window || null;
   // Capture original declarations before any normalization or row inference.
   // Only literal query dates and an affirmative, noncontradictory completion
@@ -669,9 +674,10 @@ function normalizeLunchMoneyPayload(payload, fetchedAt, opts) {
   return {
     provider: 'lunchmoney',
     fetchedAt: payload.fetchedAt || fetchedAt,
-    accounts,
-    transactions: (payload.transactions || []).map(tx =>
-      normalizeLunchMoneyTransaction(tx, categoriesById, tagsById, opts)),
+    accounts: accounts.filter(account => !ambiguousAccountIds.has(account.providerAccountId)),
+    transactions,
+    ambiguousAccountIds,
+    ambiguousAccountTransactions,
     // A missing collection is not an empty one: only a delivered array is
     // evidence that there were no transactions (A1).
     transactionsPresent: Array.isArray(payload.transactions),
@@ -3065,6 +3071,7 @@ function observationReceipt(report, opts) {
   if (cashMissing.length) failClosedReasons.push('required-cash-unobserved');
   if (cashBalanceMissing.length) failClosedReasons.push('required-cash-balance-unproven');
   if (missingExpected.length) failClosedReasons.push('expected-mapped-identity-missing');
+  if (report?.ambiguousProviderAccount === true) failClosedReasons.push('ambiguous-provider-account-id');
   if (writeClaimed) failClosedReasons.push('canonical-write-claimed');
   const ready = failClosedReasons.length === 0;
   const fingerprint = observationFingerprintFromParts({
@@ -5678,6 +5685,12 @@ function observeCore(input, capture) {
     writesCanonicalState: false,
     provider: 'lunchmoney',
     fetchedAt: normalized.fetchedAt,
+    ...(normalized.ambiguousAccountIds.size ? {
+      ambiguousProviderAccount: true,
+      ambiguousCashTargets: (mapDoc.mappings || []).filter(mapping => mapping?.canonical?.collection === 'cash'
+        && normalized.ambiguousAccountIds.has(String(mapping.providerAccountId)))
+        .map(mapping => mapping.canonical.id),
+    } : {}),
     pendingCoverage: normalized.pendingCoverage,
     transactionWindow: normalized.transactionWindow,
     mapped,
@@ -5723,6 +5736,7 @@ function observeCore(input, capture) {
     asOf: dateOnly(normalized.fetchedAt),
     // N2: account sync fields reach the coverage stamp without joining the public report.
     accounts: normalized.accounts,
+    ambiguousAccountTransactions: normalized.ambiguousAccountTransactions,
     recurringItems: recurringWithoutPrivatePayroll(input.payload?.recurringItems,
       matchingRules !== identityRules ? input.payload.payrollRecurringItemId : null),
     lunchMoneyBudgets: input.payload && input.payload.lunchMoneyBudgets,
@@ -5757,10 +5771,17 @@ function observeCore(input, capture) {
   // Present only when a schedule applies, so every other report keeps its shape.
   if (recurringSchedules.length) assembled.recurringBillSchedules = recurringSchedules;
   if (recurringReview.fallbacks.length) assembled.recurringBillDateFallbacks = recurringReview.fallbacks;
+  // The separate bill history read must not attribute a colliding debit.
+  let amountHistory = input.payload.amountHistory;
+  if (normalized.ambiguousAccountIds.size && Array.isArray(amountHistory?.transactions)
+      && amountHistory.transactions.some(raw => raw
+        && normalized.ambiguousAccountIds.has(String(lunchMoneyTransactionAccountId(raw))))) {
+    amountHistory = { transactions: [], transactionWindow: { ...amountHistory.transactionWindow, complete: false } };
+  }
   // The fixed-amount derivation, for live-plan to apply to the served plan.
   // Internal to the report; present only when the history read was asked for.
-  if (input.payload && input.payload.amountHistory !== undefined) {
-    assembled.derivedAmountFixed = derivedAmountFixedBills(input.payload.amountHistory, {
+  if (amountHistory !== undefined) {
+    assembled.derivedAmountFixed = derivedAmountFixedBills(amountHistory, {
       plan: input.data && input.data.plan, debts: input.data && input.data.debts, accountMap: mapDoc, identityRules,
       categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt });
   } else if (input.payload && input.payload.amountFixedDerivation !== undefined) {
@@ -5771,10 +5792,10 @@ function observeCore(input, capture) {
   }
   // The bill sheet's payment history (Dale, 2026-11-18), from the same read and
   // identification; a replay carries the live series through its clean record.
-  if (input.payload && input.payload.amountHistory !== undefined) {
+  if (amountHistory !== undefined) {
     // Anchored on this observation's own as-of, never the request clock: the same
     // evidence publishes the same series whenever it is read.
-    assembled.billPaymentHistory = billPaymentHistory(input.payload.amountHistory, {
+    assembled.billPaymentHistory = billPaymentHistory(amountHistory, {
       asOf: assembled.currentPeriodActuals && assembled.currentPeriodActuals.observationAsOf,
       plan: input.data && input.data.plan, debts: input.data && input.data.debts, accountMap: mapDoc, identityRules,
       categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt });
@@ -6019,6 +6040,7 @@ function paydayGapCompleteFromEvidence(opts) {
   const lastGapDay = Forecast.addDays(paydayDate, -1);
   if (!firstGapDay || !lastGapDay) return false;
   if (String(lastGapDay) < String(firstGapDay)) return true;
+  if ((opts.ambiguousCashDates || []).some(day => !day || (day >= firstGapDay && day <= lastGapDay))) return false;
   if (!postedWindowIsComplete(window)) return false;
   const coverageStart = window.startDate || null;
   const coverageThrough = window.endDate || null;
@@ -7366,6 +7388,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       savingsMovementUnconfirmed.push({ accountId, reason });
     }
   };
+  const ambiguousCashDates = [];
+  for (const tx of opts.ambiguousAccountTransactions || []) {
+    const mapping = mapDoc ? mappingFor(mapDoc, tx.providerAccountId) : null;
+    const role = atlasAccountRole(mapping);
+    markSavingsUnconfirmed(mapping, 'transaction-amount-or-date-unconfirmed');
+    if (role === 'household-cash') ambiguousCashDates.push(dateOnly(tx.date));
+    if (COVERAGE_ACCOUNT_ROLES.has(role) && droppedRowInCoverage(tx.date, window)) {
+      noteDroppedRow(tx);
+      droppedCoverageRows += 1;
+    }
+  }
   const movementEvidenceRole = mapping => ['revolving-credit', 'heloc'].includes(atlasAccountRole(mapping));
   // Collapse omits undated rows; keep card and HELOC evidence unknown.
   for (const tx of report && report.transactions || []) {
@@ -8176,6 +8209,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     savingsFetchCoverage: window.savingsFetchCoverage || { complete: false, startDate: null, endDate: null },
     paydayGapComplete: paydayGapCompleteFromEvidence({
       plan: opts.plan,
+      ambiguousCashDates,
       asOf,
       window,
       transactions: txs,
