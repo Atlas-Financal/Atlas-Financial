@@ -250,6 +250,73 @@ async function main() {
     await until(() => reports.length === 5, 'the previous poll reports superseded');
     assert.deepEqual(reports.at(-1), { refreshInstall: 'superseded' });
     await until(() => blockedStatusReads === 7, 'replacement status read completes');
+    for (const mode of ['recover', 'withheld', 'deadline']) {
+      let now = Date.now(), reads = 0, forceCalls = 0, aborted = 0, pending = false;
+      const reports = [];
+      class PollClock extends Date { static now() { return now; } }
+      const page = await loadStackPage({ data: first, globals: {
+        Date: PollClock,
+        console: { ...console, debug() {} },
+        setTimeout(fn, ms) {
+          if (ms === 8000) return setTimeout(() => {
+            now += mode === 'deadline' ? 155000 : 8000;
+            fn();
+          }, 20);
+          return setTimeout(fn, ms >= 500 && ms <= 4000 ? 10 : ms);
+        },
+        fetch(url, options) {
+          const route = String(url);
+          if (route === '/client-timing') {
+            reports.push(JSON.parse(options.body));
+            return Promise.resolve({ ok: true, status: 204 });
+          }
+          if (route === '/data.json?refresh=status') {
+            assert.equal(pending, false, 'never overlap a stalled read with its retry');
+            if (++reads === 1) {
+              pending = true;
+              return new Promise((_, reject) => options.signal.addEventListener('abort', () => {
+                pending = false;
+                aborted++;
+                reject(new DOMException('invented request aborted', 'AbortError'));
+              }, { once: true }));
+            }
+            return Promise.resolve({ ok: true, headers: new Headers({
+              'X-Atlas-Observation-Qualified': mode === 'withheld' ? 'false' : 'true',
+              'X-Atlas-Refresh-Admission': mode === 'withheld' ? 'held-by-display' : 'eligible-for-display',
+            }), json: async () => structuredClone(first) });
+          }
+          if (route === '/data.json?refresh=force') forceCalls++;
+          return Promise.resolve({ ok: true, status: route.includes('refresh=force') ? 202 : 200,
+            json: async () => route.includes('periods') ? { monthly: [] } : structuredClone(first) });
+        },
+      } });
+      const app = require('node:vm').runInContext('App', page.sandbox);
+      const before = app.data;
+      const shows = text => page.document.created.some(node => node.textContent.includes(text));
+      const refresh = page.document.created.find(node => node.hasAttribute('data-manual-refresh'));
+      assert.ok(refresh?.listeners.click?.length);
+      refresh.listeners.click.forEach(fn => fn());
+      await until(() => reads === 2 || shows('Refresh status could not be confirmed'), 'stalled status read resolves');
+      assert.equal(aborted, 1, 'cancel the stalled status read');
+      assert.equal(forceCalls, 1, 'status retry must not start another provider refresh');
+      if (mode === 'deadline') {
+        assert.equal(reads, 1, 'do not retry at the overall deadline');
+        assert.equal(app.data, before);
+      } else {
+        assert.equal(reads, 2, 'retry after one stalled status read inside the window');
+        if (mode === 'recover') {
+          await until(() => reports.length === 1, 'qualified retry installs in the same tab');
+          assert.deepEqual(reports, [{ refreshInstall: 'installed' }]);
+          assert.notEqual(app.data, before);
+        } else {
+          await until(() => shows('Refresh withheld'), 'terminal hold remains terminal');
+          assert.equal(app.data, before);
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(reads, mode === 'deadline' ? 1 : 2, 'no more polling after a terminal outcome');
+      assert.equal(reports.length, mode === 'recover' ? 1 : 0);
+    }
     console.log('Browser opens without waiting; status separates publication, refusal and guarded installation.');
   } finally {
     mock.release();
