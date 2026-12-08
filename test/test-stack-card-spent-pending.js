@@ -267,10 +267,10 @@ console.log('10. A pending payment counts in Paid, never toward the minimum (lea
   const fs = require('node:fs'), Module = require('module'), pathMod = require('node:path');
   const file = require.resolve('../public/forecast-card-period.js');
   const src = fs.readFileSync(file, 'utf8');
-  const target = 'const coveragePaid = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);';
-  ok(src.includes(target), 'the mutant targets the posted-only minimum rule');
+  const target = 'const postedMinimum = postedCoverage(paidForMinimum, published(card.id)?.payerPaid);';
+  ok(src.split(target).length === 2, 'the mutant targets the posted-only minimum rule');
   const m = new Module(file, null); m.filename = file; m.paths = Module._nodeModulePaths(pathMod.dirname(file));
-  m._compile(src.replace(target, 'const coveragePaid = paid;'), file);
+  m._compile(src.replace(target, 'const postedMinimum = paid;'), file);
   ok(m.exports.stackCreditLines(publish(alone), bills(25)).lines.find(l => l.id === 'travelvisa').minimumCovered.value === true,
     'MUTANT: reading the pending-inclusive Paid makes the pending payment alone cover the minimum, which the check above rejects');
 }

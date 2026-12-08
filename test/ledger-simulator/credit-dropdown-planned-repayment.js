@@ -209,8 +209,13 @@ async function proveCreditDropdownPlannedRepayment() {
 
   const upcoming = await read(world, earlyRows, { asOf: '2026-10-01', earlyPayment: 12 });
   const future = upcoming.views.find(view => view.start === '2026-10-02');
-  assert.equal(future.stackSummary.credit.lines.find(row => row.id === 'travelvisa').minimumPaid.amount, 12,
-    'proof already posted is visible in the upcoming due period');
+  const futureLine = future.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
+  assert.equal(futureLine.minimum.amount, 20, 'the scheduled minimum is visible in the upcoming due period');
+  assert.equal(futureLine.minimumPaid.amount, null, 'the not-yet-active due view keeps its published unknown');
+  assert.equal(futureLine.minimumPaid.trust, 'unavailable');
+  assert.ok(futureLine.minimumPaid.reasons.includes('future-not-observed'));
+  assert.equal(futureLine.minimumCovered.value, 'unknown');
+  assert.equal(futureLine.minimumCovered.trust, 'unavailable');
 }
 
 module.exports = { proveCreditDropdownPlannedRepayment };

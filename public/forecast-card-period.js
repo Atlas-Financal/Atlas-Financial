@@ -1329,10 +1329,10 @@
       // The due occurrence may already have its own posted proof. Use that
       // allocation instead of the generic current-window total, never plus it.
       // It does not change cash, the repayment target, or prior saved views.
-      const coveragePaid = occurrencePaid && !scoped(card.id) && !hasUnassignedReversal
-        && (future || (publication.role === 'current' && postedMinimum.amount !== null
-          && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero')))
-        ? { ...occurrencePaid, trust: future ? occurrencePaid.trust : weakest(postedMinimum.trust, occurrencePaid.trust) }
+      const coveragePaid = publication.role === 'current' && occurrencePaid
+        && !scoped(card.id) && !hasUnassignedReversal && postedMinimum.amount !== null
+        && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero')
+        ? { ...occurrencePaid, trust: weakest(postedMinimum.trust, occurrencePaid.trust) }
         : postedMinimum;
       const covered = issuerUnknown || coveragePaid.amount === null || minimum.amount === null
         || (Array.isArray(coveragePaid.reasons) && coveragePaid.reasons.includes('paid-unavailable-counted-as-zero')) ? 'unknown'
