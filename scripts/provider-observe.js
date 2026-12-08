@@ -538,6 +538,24 @@ function lunchMoneyTransactionAccountId(raw) {
   return raw.account_id ?? raw.plaid_account_id ?? raw.manual_account_id ?? groupParentAccountId(raw);
 }
 
+// Private evidence: normalization may erase the distinction between missing
+// and explicitly empty fields. Do not infer negative proof from that shape.
+const savingsMarkerInput = Symbol('savings-marker-input');
+function readSavingsMarkerInput(raw) {
+  if (raw.is_pending !== false || raw.is_group === true || raw.is_group_parent === true
+      || raw.has_children === true || (raw.children != null && (!Array.isArray(raw.children) || raw.children.length))
+      || raw.pending_transaction_id != null || raw.pendingTransactionId != null) return null;
+  const notes = ['notes', 'note'].filter(key => Object.hasOwn(raw, key)).map(key => raw[key]);
+  const tagLists = ['tag_ids', 'tagIds', 'tags'].filter(key => Object.hasOwn(raw, key)).map(key => raw[key]);
+  if (!notes.length || !notes.every(note => note === null || typeof note === 'string')
+      || !tagLists.length || !tagLists.every(Array.isArray)) return null;
+  const ids = tagLists.flat().map(tag => tag && typeof tag === 'object' ? tag.id : tag);
+  if (!ids.every(isTrustworthyTransactionId)) return null;
+  if (notes.some(note => typeof note === 'string' && (noteItemNames(note).length
+      || note.split(/\r\n|\r|\n/).some(line => noteItemNames(line).length)))) return null;
+  return new Set(ids.map(String));
+}
+
 function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
   if (!raw || !isTrustworthyTransactionId(raw.id)) fail('Lunch Money transaction is missing a stable id.');
   const accountId = lunchMoneyTransactionAccountId(raw);
@@ -553,7 +571,9 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     || (fromIndex && fromIndex.excludeFromBudget === true);
   const minimumCategoryDebt = fromIndex && categoryName === fromIndex.name && raw.is_pending === false
     ? MinimumCategory.categoryDebt(fromIndex) : null;
+  const markerInput = opts?.savingsMarkerAccountIds?.has(String(accountId)) ? readSavingsMarkerInput(raw) : null;
   return {
+    ...(markerInput ? { [savingsMarkerInput]: markerInput } : {}),
     provider: 'lunchmoney',
     providerTransactionId: String(raw.id),
     providerAccountId: accountId != null ? String(accountId) : null,
@@ -5454,8 +5474,12 @@ function observeCore(input, capture) {
   const provider = input.provider;
   if (provider !== 'lunchmoney') fail(`Unsupported provider: ${provider || '(missing)'}.`);
   const fetchedAt = input.fetchedAt || new Date().toISOString();
-  const normalized = normalizeLunchMoneyPayload(input.payload, fetchedAt,
-    { savingsLinks: input.accountMap?.savingsLinks?.links?.length > 0 });
+  const savingsMarkerAccountIds = new Set((input.accountMap?.mappings || [])
+    .filter(mapping => mapping?.atlasRole === 'heloc' && mapping.canonical?.collection === 'debts'
+      && mapping.canonical.id === 'heloc').map(mapping => String(mapping.providerAccountId)));
+  const normalized = normalizeLunchMoneyPayload(input.payload, fetchedAt, {
+    savingsLinks: input.accountMap?.savingsLinks?.links?.length > 0, savingsMarkerAccountIds,
+  });
   const mapDoc = input.accountMap;
   if (!mapDoc || mapDoc.provider !== 'lunchmoney') fail('Account map is missing or is not a lunchmoney map.');
   // S2: reviewed recurring-item timing applies BEFORE any occurrence matching,
@@ -7727,6 +7751,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (overlap && carried?.cardId === 'heloc' && hasPostedReceipt(tx) && !emittedRow.pendingPostedAmbiguous
       && Forecast.payingSidePayment(emittedRow)?.cardId === 'heloc') {
       emittedRow.helocRecurringBillOverlap = overlap;
+    }
+    // The negative proof only travels on this existing typed HELOC interest
+    // observation. The source row, not its redacted display, supplies it.
+    if (emittedRow.accountRole === 'heloc' && emittedRow.helocFinanceChargeIdentity === true
+        && amount > 0 && savingsPostingEvidence === 'posted' && !tx.recurringId
+        && !LM_FOUND_ITEM.has(tx) && !LM_FOUND_AMBIGUOUS.has(tx) && !tx.isGroup && !tx.parentId
+        && !tx.splitIdentity && !tx.contradictoryEvidence && !tx.confirmedSettlement && !tx.kind
+        && tx[savingsMarkerInput] instanceof Set
+        && !privateLinks.some(link => (Object.hasOwn(link, 'tagId') && tx[savingsMarkerInput].has(String(link.tagId)))
+          || (Object.hasOwn(link, 'categoryId') && tx.categoryId === String(link.categoryId)))) {
+      emittedRow.savingsItemMarkersAbsent = true;
     }
     const explicitCardKind = kindHint === 'payment' && String(tx.kind).toLowerCase() === 'card-payment';
     if (amount !== 0 && emittedRow.savingsPostingEvidence === 'posted' && (flags.cardPaymentNoteDestination || explicitCardKind)) {

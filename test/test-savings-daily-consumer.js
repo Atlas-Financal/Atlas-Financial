@@ -36,6 +36,31 @@ for (const mode of ['ready', 'partial', 'full', 'multiple', 'returned', 'pending
   assert.equal(JSON.stringify(data), before, 'canonical fixture not mutated');
 }
 
+// An independent debt posting cannot disguise the paying side of the bridge.
+{
+  const interest = require('./ledger-simulator/savings-transaction-hold-status').proveIndependentHelocInterest();
+  const data = fixture('ready'), packet = data.liveOverlay.currentPeriodActuals;
+  const advise = () => F.recommend(data.plan, data.meta.asOf, { weeklyVariable: 40, ...data.liveOverlay }).savingsFunding;
+  data.plan.startingCash.breakdown[0].value -= 5;
+  data.liveOverlay.observedCash.accounts[0].value -= 5;
+  packet.transactions.push({ id: 'invented-paying-leg', date: '2026-10-04', amount: 5, currency: 'cad',
+    pending: false, savingsPostingEvidence: 'posted', accountRole: 'household-cash', atlasAccountId: 'chequing-a',
+    kindHint: 'payment', cardPaymentDestination: 'heloc' });
+  const withPayingLeg = advise();
+  packet.transactions.push(interest);
+  assert.deepEqual(advise(), withPayingLeg, 'keep the paying-side result with issuer interest present');
+  packet.transactions.splice(-2, 1);
+  assert.match(advise().reason, /posted operating legs do not reconcile/);
+  for (const amend of [
+    { savingsItemMarkersAbsent: undefined }, { atlasAccountId: 'chequing-a', account: 'chequing-a' },
+    { account: 'savings' }, { pending: true }, { internalTransferIdentity: true },
+    { representedBill: true }, { accountRole: 'mortgage' },
+  ]) {
+    packet.transactions[packet.transactions.length - 1] = { ...interest, ...amend };
+    assert.equal(advise().transactionDiagnostic?.split(':')[0], 'row-role-unavailable');
+  }
+}
+
 delete ctx.src.advice.savingsFunding;
 ctx.packet = dailySavingsFor(ctx.src);
 assert.equal(ctx.packet.stock, undefined, 'failed daily publication does not invent stock');
