@@ -73,7 +73,8 @@ const snapshots = {
     // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
     // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
     // and no amount, total or trust moved.
-    forecast: '9f3ac5c513daa238268d7ff15ce2a70c78af4d6dc66c07ec5cb007fa3382a986',
+    priorForecast: '9f3ac5c513daa238268d7ff15ce2a70c78af4d6dc66c07ec5cb007fa3382a986',
+    forecast: 'c6d2b4f117edd5e13706a72a7416209d07d2c88c173aa11f3659826fc79bba55',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -116,7 +117,8 @@ const snapshots = {
     // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
     // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
     // and no amount, total or trust moved.
-    forecast: '278c3544f562a9780c6a397ad2eb57c577f159bf18577c35938354ae82de34c6',
+    priorForecast: '278c3544f562a9780c6a397ad2eb57c577f159bf18577c35938354ae82de34c6',
+    forecast: '012515ec7012d05c55f1ae5d2c475006d8cc809e3d5497c4567efa3f19b7481d',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -159,10 +161,23 @@ const snapshots = {
     // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
     // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
     // and no amount, total or trust moved.
-    forecast: 'fec37f022bdb0bab8a811eb7da845b0976b8434496a0a52005a3f2dc7f6d417e',
+    priorForecast: 'fec37f022bdb0bab8a811eb7da845b0976b8434496a0a52005a3f2dc7f6d417e',
+    forecast: 'a9b7b020b773c802fc09712963c8b582ac03fbb448ddafc2976c57df52050bad',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+// #2281 B slice 1: keep the previous pins as an independent assertion.
+// Strip exactly the new field from the three published Credit line locations.
+function withoutPurchaseRepayment(forecast) {
+  const value = JSON.parse(JSON.stringify(forecast));
+  for (const views of [value.defaultView?.calendarPeriods, value.pastPeriodViews, value.payPeriodViews]) {
+    for (const view of views || []) {
+      for (const line of view.stackSummary?.credit?.lines || []) delete line.currentPurchaseRepayment;
+    }
+  }
+  return value;
+}
 
 async function main() {
   assert.deepStrictEqual(CASE_NAMES.slice().sort(), Object.keys(snapshots).sort());
@@ -170,6 +185,8 @@ async function main() {
     const { data, forecast } = await runCase(name);
     assert.equal(digest(data), snapshots[name].data, name + ' full refresh publication changed');
     assert.equal(digest(forecast), snapshots[name].forecast, name + ' full Forecast recommendation changed');
+    assert.equal(digest(withoutPurchaseRepayment(forecast)), snapshots[name].priorForecast,
+      name + ' only current purchase repayment may differ from the preceding recommendation');
   }
 }
 

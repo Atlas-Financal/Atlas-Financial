@@ -80,14 +80,14 @@
   function scopedCreditLine(line, held) {
     if (heldLineComplete(line, held) && savingsDate(held.asOf)) {
       const { observedAt, asOf, ...dated } = held;
-      return { ...estimateStackCredit(dated), deduction: cardHoldAmount(), cardActivityHold: true,
+      return { ...estimateStackCredit(dated), deduction: cardHoldAmount(), currentPurchaseRepayment: cardHoldAmount(), cardActivityHold: true,
         targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck(), status: null,
         activityObservedAt: observedAt, cardActivityAsOf: asOf };
     }
     return { id: line.id, label: line.label, status: null, statusReasons: [cardHoldReason],
       cardActivityHold: true, transactions: [],
       ...Object.fromEntries(['paid', 'spent', 'net', 'balance', 'minimum', 'target', 'deduction', 'paidToward',
-        'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid'].map(key => [key, cardHoldAmount()])),
+        'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid', 'currentPurchaseRepayment'].map(key => [key, cardHoldAmount()])),
       targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck() };
   }
   function scopedCreditTotals(totals) {
