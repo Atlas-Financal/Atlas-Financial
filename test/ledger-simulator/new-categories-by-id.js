@@ -1,7 +1,7 @@
 'use strict';
 
 // OD-091 (#2141 design note): a category or group Lunch Money gains later appears in Budget without a PR, found by its
-// stable id and type. Names are display labels only. A new eligible id is named under Other spending, active or not,
+// stable id and type. Names are display labels only. A new eligible id's transactions are counted under Other spending,
 // with no target of its own; a new child of a group the plan already covers belongs to that group, never also to Other;
 // an owner-approved private mapping gives an id a dedicated row, and its amount leaves Other in the same pass; a group's
 // budget (else its children's, never both) is that row's target; the class stays unclassified until the owner chooses.
@@ -12,6 +12,7 @@
 const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const Forecast = require('../../public/forecast');
+const { loadStackPage } = require('../lib/budget-page-harness');
 const { world: household } = require('./household');
 const { observation } = require('./replay');
 
@@ -62,40 +63,51 @@ function current(opts) {
   const rows = view.householdBudget || [];
   const byId = id => rows.find(r => r && r.id === id) || null;
   const other = rows.find(r => r && r.otherSpending) || null;
-  return { view, rows, byId, other, details: (other && other.details) || [] };
+  return { view, rows, byId, other };
 }
-const detail = (c, label) => c.details.find(d => d.label === label) || null;
-const detailLabels = c => c.details.flatMap(d => [d.label, ...(d.children || []).map(k => k.label)]);
+async function proveOtherTransactionsOnly() {
+  H.resetCaptures();
+  const { data, error } = H.dataOf(world({ purchases: [
+    [POTTERY, 12, '2026-10-11'], [KAYAK, 5, '2026-10-13'],
+  ] }));
+  assert.equal(error, null);
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(period => period.role === 'active');
+  page.selectPeriod(view.start);
+  const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:other-spending');
+  assert.ok(sheet, 'the served Other spending sheet opens');
+  assert.doesNotMatch(sheet, /data-stack-budget-details|Invented pottery|Invented outdoor group|Invented climbing/,
+    'no category, group or quiet child is printed');
+  const row = view.householdBudget.find(item => item.otherSpending);
+  assert.equal(row.spent, 17);
+  assert.equal(row.hold, 17);
+  assert.equal(Object.hasOwn(row, 'details'), false, 'the category display payload is not carried');
+  assert.match(sheet, /Invented shop 301[\s\S]*Invented shop 303/, 'transactions keep the ledger name and newest-first order');
+  assert.match(sheet, /\$17/, 'the sheet keeps the unchanged header total');
+}
 
 async function proveNewCategoriesById() {
+  await proveOtherTransactionsOnly();
   // 1. A new category with spending, not yet mapped: Other spending holds the 12 once, and names the category.
   const unmapped = current({ purchases: [[POTTERY, 12]] });
   assert.equal(unmapped.other.spent, 12, 'the 12 is in Other once');
-  assert.equal(detail(unmapped, 'Invented pottery').spent, 12, 'the new category is named under Other with its 12 (old behaviour: no detail)');
   assert.equal(unmapped.byId('groceries').spent, 0, 'the 12 is not Groceries');
   assert.equal(unmapped.other.planned, null, 'no invented plan target for Other');
 
-  // 2. Listed before any activity, as a named detail with nothing spent, and the group with its children beneath.
+  // 2. The top-level Other row can still appear before activity, but
+  // the category-only table is gone and its presence has no financial effect.
   const quiet = current({});
-  assert.ok(quiet.other, 'Other spending is published so the new names can be seen');
-  assert.equal(detail(quiet, 'Invented pottery').spent, 0, 'a category with no activity is named, at 0');
-  const group = detail(quiet, 'Invented outdoor group');
-  assert.deepEqual((group.children || []).map(c => c.label).sort(), ['Invented climbing', 'Invented kayaking'],
-    'a new group lists its children beneath it');
-  assert.equal(group.spent, 0, 'the group figure is its children\'s');
+  assert.ok(quiet.other, 'Other spending is still published before spending');
   assert.equal(quiet.other.spent, 0, 'nothing is deducted for a name alone');
   assert.equal(quiet.other.hold, 0, 'and nothing is held for it');
-  // Names the incumbent rules own are never discovered: income, the Groceries row and its group.
-  for (const owned of ['Payroll', 'Groceries', 'Invented food group', 'Invented bakery']) {
-    assert.ok(!detailLabels(quiet).includes(owned), owned + ' is not listed as a new category');
-  }
-  assert.ok(!detailLabels(quiet).includes('Invented old hobby'), 'an archived category with no spending is not listed');
+  assert.equal(quiet.other.recon.length, 0, 'there are no fabricated transactions');
+  assert.equal(Object.hasOwn(quiet.other, 'details'), false);
 
   // 3. A new child of a group the plan already covers belongs to that group, not also to Other.
   const child = current({ purchases: [[BAKERY, 15]] });
   assert.equal(child.byId('groceries').spent, 15, 'the 15 is Groceries spent (the group\'s row)');
   assert.equal(child.other.spent, 0, 'and not Other as well');
-  assert.ok(!detailLabels(child).includes('Invented bakery'), 'the child is not listed under Other');
 
   // 4. An owner-approved mapping gives the id a dedicated row; the amount moves out of Other, the total is unchanged.
   const rows = [{ rowId: 'kayaking', categoryIds: [KAYAK] }];
@@ -109,8 +121,6 @@ async function proveNewCategoriesById() {
   assert.equal(after.byId('kayaking').planned, null, 'no invented plan target');
   assert.equal(after.byId('kayaking').hold, 12, 'a row that plans nothing holds what is spent');
   assert.equal(after.byId('kayaking').categoryClass, 'unclassified', 'class stays unclassified until the owner chooses');
-  assert.ok(!detailLabels(after).includes('Invented kayaking'), 'a mapped category is no longer an Other detail');
-  assert.ok(detailLabels(after).includes('Invented pottery'), 'an unmapped one still is');
   assert.equal(after.byId('groceries').spent, 0, 'existing rows are untouched');
   assert.equal(after.byId('groceries').planned, 90, 'existing targets are untouched');
   const chosen = current({ purchases: [[KAYAK, 12]], rows: [{ rowId: 'kayaking', categoryIds: [KAYAK], class: 'discretionary' }] });
@@ -122,12 +132,10 @@ async function proveNewCategoriesById() {
   assert.equal(renamed.byId('kayaking').label, 'Invented paddling', 'the row follows the category\'s new name');
   assert.equal(renamed.byId('kayaking').spent, 12, 'the id keeps its row and its 12');
   assert.equal(renamed.other.spent, 7, 'a different id with the old name is not the mapped one: its 7 is in Other');
-  assert.equal(detail(renamed, 'Invented kayaking').spent, 7, 'and it is listed as its own, new, unmapped entry');
 
   // 6. Archived: no spending, no listing and no row; open-period spending stays once, under its last name.
   const archivedSpent = current({ purchases: [[OLD_ARCHIVED, 5]] });
   assert.equal(archivedSpent.other.spent, 5, 'archived with spending: the 5 stays counted once');
-  assert.equal(detail(archivedSpent, 'Invented old hobby').spent, 5, 'and is listed under its last name');
   const archivedRow = current({ rows: [{ rowId: 'oldhobby', categoryIds: [OLD_ARCHIVED] }] });
   assert.equal(archivedRow.byId('oldhobby'), null, 'an archived category given a row, with no spending, plans nothing and shows no row');
 
@@ -190,7 +198,6 @@ async function proveNewCategoriesById() {
   assert.equal(toNameOnly.byId('pets').spent, 0, 'the name-only row does not take it');
   const newId = current({ purchases: [[310, 9], [201, 6]], extraCategories: [{ id: 310, name: 'Groceries', group_id: null }] });
   assert.equal(newId.other.spent, 9, 'a new id named like a group-owned row is not that row\'s: its 9 is in Other (old behaviour: dropped, counted on Groceries)');
-  assert.equal(detail(newId, 'Groceries').spent, 9, 'listed under its own name, unmapped');
   assert.equal(newId.byId('groceries').spent, 6, 'Groceries keeps only the category it owns by id');
   assert.equal(newId.byId('groceries').planned, 90, 'and its target');
   // In a group the plan names no row for, a category is still read by its name, as before: a row found by its name alone
@@ -199,21 +206,14 @@ async function proveNewCategoriesById() {
   const inUnclaimed = current({ purchases: [[310, 9], [201, 6]], extraCategories: [unclaimed, { id: 310, name: 'Groceries', group_id: 9500 }] });
   assert.equal(inUnclaimed.other.spent, 9, 'a new id named like Groceries, in a group the plan names no row for: its 9 is in Other (old behaviour: counted on Groceries by its name)');
   assert.equal(inUnclaimed.byId('groceries').spent, 6, 'Groceries keeps only the category it owns by id');
-  assert.equal(detail(inUnclaimed, 'Invented misc group').children.map(c => c.label).join(), 'Groceries', 'listed under its own name, beneath its group');
   const incumbentByName = current({ purchases: [[310, 9]], extraBudget: pets, extraCategories: [unclaimed, { id: 310, name: 'Invented pets', group_id: 9500 }] });
-  assert.ok(!detailLabels(incumbentByName).includes('Invented pets'),
-    'control: a category a row finds by its name alone is that incumbent row, never listed again as a new category (existing mappings unchanged)');
+  assert.equal(incumbentByName.byId('pets').planned, 20, 'the incumbent target stays unchanged');
 
-  // 13. A live group with nothing in it yet is named before any activity, with no spending and no target of its own; an
-  // archived empty group is not.
+  // 13. Empty groups add no transaction or plan target.
   const emptyGroups = current({ extraCategories: [{ id: 9400, name: 'Invented empty group', is_group: true },
     { id: 9401, name: 'Invented retired group', is_group: true, archived: true }] });
-  const empty = detail(emptyGroups, 'Invented empty group');
-  assert.ok(empty, 'a new empty group is listed (old behaviour: it disappeared)');
-  assert.equal(empty.spent, 0, 'at 0, nothing invented');
-  assert.deepEqual(empty.children, [], 'with nothing beneath it');
   assert.equal(emptyGroups.other.planned, null, 'and no target');
-  assert.ok(!detailLabels(emptyGroups).includes('Invented retired group'), 'an archived empty group is not');
+  assert.equal(emptyGroups.other.recon.length, 0, 'empty groups add no transactions');
 
   // 14. Mapping a category never changes what the household sets aside. A 12.34 purchase on a second card counts once
   // either way: the Budget hold and Surplus are the same unmapped and mapped, so Credit still offsets the charge the
@@ -267,9 +267,7 @@ async function proveNewCategoriesById() {
   const labelled = current({ purchases: [[320, 8], [321, 3], [322, 2], [323, 1]], extraCategories: [
     { id: 320, name: 'Uncategorized', group_id: null }, { id: 321, name: 'Transfer', group_id: null },
     { id: 322, name: 'Insurance', group_id: null }, { id: 323, name: 'Credit card payment', group_id: null }] });
-  assert.equal(detail(labelled, 'Uncategorized').spent, 8, 'a new id sharing an unclassified label is named under Other with its 8 (old behaviour: dropped)');
-  assert.equal(detail(labelled, 'Insurance').spent, 2, 'a label that merely resembles a bill, with no bill evidence, is an ordinary purchase that reaches Other: named, with its 2');
-  for (const real of ['Transfer', 'Credit card payment']) assert.ok(!detailLabels(labelled).includes(real), real + ' is a real exclusion: never a new category');
+  assert.equal(labelled.other.spent, 14, 'the existing Other rollup is unchanged without the category table');
   const mappedLabel = current({ purchases: [[320, 8]], extraCategories: [{ id: 320, name: 'Uncategorized', group_id: null }],
     rows: [{ rowId: 'misc-box', label: 'Misc box', categoryIds: [320] }] });
   assert.equal(mappedLabel.byId('misc-box').spent, 8, 'and the owner can map it by its id: the 8 moves out of Other');
@@ -308,7 +306,7 @@ async function proveNewCategoriesById() {
   return { moved: after.byId('kayaking').spent, other: after.other.spent };
 }
 
-module.exports = { proveNewCategoriesById };
+module.exports = { proveNewCategoriesById, proveOtherTransactionsOnly };
 
 if (require.main === module)
   proveNewCategoriesById().then(

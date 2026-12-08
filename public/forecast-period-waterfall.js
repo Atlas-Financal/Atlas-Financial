@@ -168,7 +168,6 @@
     // Card charges a dedicated row holds: the Credit line already counts them where that row's hold deducts them, as it
     // does a charge held in Other spending (otherCardCharges), so mapping a category never changes the combined deduction.
     const managedCardCharges = new Map();
-    const detailSpent = new Map();
     const alreadyBudgeted = new Set();
     // Owner (Dale, 2026-11-30; #1760): the Shopping row lists what the ledger files under Shopping. alsoById holds, by row
     // id, the purchases that row shows in its Spent while the household counts them once, in another row.
@@ -239,7 +238,6 @@
             continue;
           }
           confirmationRecon.push(row);
-          if (tx.categoryRef) detailSpent.set(tx.categoryRef, roundCent((detailSpent.get(tx.categoryRef) || 0) + counted));
           confirmationSpent = roundCent(confirmationSpent + counted);
           if (counted > 0 && tx.accountRole === 'revolving-credit') otherCardCharges.add(tx);
           continue;
@@ -514,28 +512,19 @@
     // recon-visible at $0 confirmed spent rather than disappearing.
     const otherTarget = cycleResolved ? otherSpendPayPeriodTarget(plan, windowStart) : null;
     const otherReplacementUnresolved = withheldCategories.has(OTHER_SPENDING_ID);
-    // Each discovered category not given its own row is named under Other spending, active or not. A group's figure is
-    // its children's, listed beneath it; none of it is deducted again. An archived category shows only while it still
-    // holds spending in this window.
-    const detailKnown = actualsReady && !otherReplacementUnresolved;
-    const otherDetails = [];
-    if (discovery && role === 'active' && cycleResolved) {
+    // Preserve when the top-level Other row exists, even before new
+    // categories have activity. No per-category amounts or detail rows.
+    // Archived categories with spending already have confirmation recon.
+    const hasUnfiledCategory = !!(discovery && role === 'active' && cycleResolved && (() => {
+      const entries = discovery.entries;
       const unfiled = entry => !(entry.row && managedRows.has(entry.row));
-      const spentOf = entry => (detailKnown ? detailSpent.get(entry.ref) || 0 : null);
-      const shown = entry => unfiled(entry) && (!entry.archived || (spentOf(entry) || 0) !== 0);
-      const leaf = entry => ({ ref: entry.ref, label: entry.label, spent: spentOf(entry) });
-      for (const entry of discovery.entries) {
-        if (entry.kind === 'group') {
-          const kids = discovery.entries.filter(c => c.kind === 'category' && c.parentRef === entry.ref);
-          const children = kids.filter(shown).map(leaf);
-          // A live group with no children yet is named before it has any activity; an archived one, or one whose
-          // children are all hidden archived categories, is not.
-          if (!unfiled(entry) || !(children.length || (!kids.length && !entry.archived))) continue;
-          otherDetails.push({ ref: entry.ref, label: entry.label,
-            spent: detailKnown ? roundCent(children.reduce((sum, c) => sum + c.spent, 0)) : null, children });
-        } else if (entry.parentRef === null && shown(entry)) otherDetails.push(leaf(entry));
-      }
-    }
+      return entries.some(entry => {
+        if (!unfiled(entry)) return false;
+        if (entry.kind !== 'group') return !entry.archived && entry.parentRef === null;
+        const children = entries.filter(child => child.kind === 'category' && child.parentRef === entry.ref);
+        return children.some(child => unfiled(child) && !child.archived) || !children.length && !entry.archived;
+      });
+    })());
     const otherRowWithheldReason = otherWithheldReason
       || (otherCat && otherCat.ledgerTargetUnavailable ? 'ledger-budget-unavailable' : null);
     if (otherRowWithheldReason) {
@@ -554,13 +543,12 @@
           ? { trust: 'estimated', estimateReason: 'possible-duplicate' } : {}),
         needsConfirmation: true,
         otherSpending: true,
-        ...(otherDetails.length ? { details: otherDetails } : {}),
         projected: role === 'future',
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],
       });
     } else if (((actualsReady || coverageLost) && confirmationRecon.length > 0) || otherTarget != null
-      || otherDetails.length > 0 || groupsToConfirmByRow.has(OTHER_SPENDING_ID)
+      || hasUnfiledCategory || groupsToConfirmByRow.has(OTHER_SPENDING_ID)
       || (actualsReady && withheldCategories.has(OTHER_SPENDING_ID))) {
       const observed = actualsReady && !otherReplacementUnresolved ? confirmationSpent : null;
       const otherPossibleDuplicate = observed != null
@@ -589,7 +577,6 @@
         ...(otherPossibleDuplicate ? possibleDuplicateTrust : {}),
         needsConfirmation: true,
         otherSpending: true,
-        ...(otherDetails.length ? { details: otherDetails } : {}),
         projected: role === 'future',
         recon: actualsReady ? confirmationRecon : [],
         pendingRecon: actualsReady ? confirmationRecon.filter(r => r.pending === true) : [],

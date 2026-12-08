@@ -217,20 +217,9 @@
       + `<div class="stack-sheet-big stack-n"><span${spentClass ? ` class="${spentClass}"` : ''}>${groupNotices && !num(item.spent) ? '—' : esc(money(item.spent))}</span>`
       + `${targetPublished && num(item.planned) ? `<i${plannedClass ? ` class="${plannedClass}"` : ''}> / ${esc(money(item.planned))}</i>` : ''}</div>`
       + '<dl>' + (over ? row('Over', money(item.overspend), rest) : row('Left', money(item.remaining), rest)) + '</dl>'
-      + budgetDetailsHtml(item, v)
       + budgetTransactionsHtml(item, v)
       + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '')
       + budgetAlsoCountedHtml(item, v);
-  }
-
-  // Lunch Money categories and groups Atlas has no row for yet (OD-091): named under Other spending, active or not.
-  // Name and amount as Forecast publishes them; a group's amount is its children's, listed beneath it, and none of it
-  // is a second deduction. Not a saved close (its row keeps no detail) and not a projected period.
-  function budgetDetailsHtml(item, v) {
-    if (!v || v.capturedClose || item.projected === true || !Array.isArray(item.details) || !item.details.length) return '';
-    const line = (d, indent) => row((indent ? '  ' : '') + String(d.label), num(d.spent) ? money(d.spent) : '—');
-    return '<h3 class="stack-sheet-txh">Categories not yet in their own row</h3><dl data-stack-budget-details>'
-      + item.details.map(d => line(d, false) + (Array.isArray(d.children) ? d.children.map(c => line(c, true)).join('') : '')).join('') + '</dl>';
   }
 
   // Purchases the ledger files under this category that Forecast counts toward a person's allowance instead (an owner
