@@ -12605,8 +12605,8 @@
   // Other, including card-paid bills and scheduled fees, is the remainder so the split equals the total to the cent.
   // Covered or pending minimums keep the scheduled amount. An unknown total withholds the split.
   // The itemised rows are kept only when their Other cents agree with the remainder.
-  function periodAssignedBillParts(bills, amountOf, plan, total) {
-    if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+  function periodAssignedBillParts(bills, amountOf, plan, total, localBillsOnly) {
+    if (!localBillsOnly && (typeof total !== 'number' || !Number.isFinite(total))) return null;
     const amount = amountOf || billAssignedAmount;
     const context = stackBillPartContext(plan);
     let mortgageCents = 0, otherRowCents = 0;
@@ -12614,8 +12614,17 @@
     const rows = [];
     for (const row of bills || []) {
       const place = stackBillPartOf(row, context);
-      if (!place) continue;
+      if (!place || (localBillsOnly && place.part !== 'other')) continue;
       const cents = Math.round(Number(row.scheduledFeeAllowance ? row.scheduledFeeAllowance.periodCost : amount(row)) * 100);
+      if (localBillsOnly) {
+        // Membership is still authoritative. Never display the numeric fallback
+        // zero for a row with an unknown price.
+        const knownPrice = ((row.confidence == null || PERIOD_WATERFALL_ROW_TRUST.has(row.confidence))
+          && (Number.isFinite(row.planned) || Number.isFinite(row.amount)))
+          || row.billPaymentVerified === true && Number.isFinite(row.actual);
+        rows.push({ row, part: place.part, cents: knownPrice && Number.isSafeInteger(cents) ? cents : null });
+        continue;
+      }
       if (!Number.isFinite(cents)) {
         if (place.part === 'other') { rows.push(null); continue; }
         return null;
@@ -12625,6 +12634,7 @@
       else otherRowCents += cents;
       rows.push({ row, part: place.part, debtId: place.debtId, cents });
     }
+    if (localBillsOnly) return { localBillsOnly: true, rows };
     const totalCents = Math.round(total * 100);
     const minimumsCents = [...cardCents.values()].reduce((a, b) => a + b, 0);
     const otherCents = totalCents - mortgageCents - minimumsCents;
