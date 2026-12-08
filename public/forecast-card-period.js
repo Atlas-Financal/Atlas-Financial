@@ -964,6 +964,39 @@
     return { amount, asOf, trust: reasons.length ? 'estimated' : FRESH_BALANCE_TRUST, reasons };
   }
   const cents = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
+  // This uses only the existing exact purchase allocations. Generic amounts
+  // sent, the minimum and the repayment target do not establish what was paid.
+  function currentPurchaseRepayment(card, publication, spent, held) {
+    const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const unavailable = { amount: null, trust: 'unavailable', reasons: ['current-purchase-allocation-unavailable'] };
+    if (held || publication.role !== 'current' || !card || card.id === 'heloc'
+      || !date(publication.start) || !date(publication.through) || cents(spent.amount) === null
+      || cents(card.payerPaid?.amount) === null) return unavailable;
+    let sent = 0, againstPurchases = 0, hasProof = false;
+    for (const tx of card.posted || []) {
+      const allocation = tx.paymentAllocation;
+      if (!allocation) continue;
+      const amount = cents(tx.amount);
+      if (allocation.status !== 'reconciled' || !['payment', 'reversal'].includes(allocation.kind)
+        || amount === null || (allocation.kind === 'payment' ? amount >= 0 : amount <= 0)
+        || !Array.isArray(allocation.purchases)) return unavailable;
+      hasProof = true;
+      sent -= amount;
+      for (const purchase of allocation.purchases) {
+        const part = cents(purchase?.amount);
+        if (!date(purchase?.date) || part === null || part <= 0) return unavailable;
+        if (purchase.date < publication.start || purchase.date > publication.through) continue;
+        againstPurchases += allocation.kind === 'reversal' ? -part : part;
+      }
+    }
+    // Require the whole observed paying-side amount to be explained, not a
+    // partial sum that would turn an unallocated payment into a false zero.
+    if (!hasProof || !Number.isSafeInteger(sent) || sent !== cents(card.payerPaid.amount)
+      || !Number.isSafeInteger(againstPurchases) || againstPurchases < 0 || againstPurchases > cents(spent.amount))
+      return unavailable;
+    const trust = weakest(spent.trust, card.payerPaid.trust);
+    return trust === 'unavailable' ? unavailable : { amount: againstPurchases / 100, trust, reasons: [] };
+  }
   // `utilisation` (optional): Forecast.utilisation's rows (used against limit, pending included), read for each card's
   // over-limit amount; never recomputed here.
   // `unconfirmedCardIds` (optional): the cards whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards, never blank).
@@ -1348,6 +1381,8 @@
             trust: weakest(coveragePaid.trust, minimum.trust), reasons: [] };
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
+        currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
+          scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true)),
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
