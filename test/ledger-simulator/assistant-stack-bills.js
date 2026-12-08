@@ -73,6 +73,25 @@ async function proveAssistantStackBills({ served = false } = {}) {
   await compare(powerBill(true), [['power@2026-10-12', 'Invented power', 90, false, 'pending', null]], served);
   // A sorted pending payment that covers the plan is paid, with no Pending mark.
   await compare(powerBill(true, 90), [['power@2026-10-12', 'Invented power', 90, true, 'sorted-pending', 'Paid']], served);
+  const missingPrice = powerBill(false);
+  missingPrice.plan.bills.push({ id: 'unpriced', label: 'Invented unpriced bill', frequency: 'once',
+    date: '2026-10-19', amount: null, confidence: 'unknown', payingAccount: 'chequing-a' });
+  const page = await loadStackPage({ data: missingPrice });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
+  assert.deepEqual([view.stackSummary.bills.paid, view.stackSummary.bills.other], [null, null],
+    'an unknown bill never creates a subtotal from the visible subset');
+  const card = /data-stack-card="bills"[^>]*>([\s\S]*?)<\/details>/.exec(page.blockHtml('cards'))[1];
+  assert.match(card, /bill:power@2026-10-12[\s\S]*?\$84[\s\S]*?aria-label="Paid"/,
+    'independently proved payment survives on its own row');
+  assert.match(card, /bill:unpriced@2026-10-19[\s\S]*?Invented unpriced bill[\s\S]*?—/,
+    'the unpriced occurrence remains visible without a fabricated zero');
+  const actionWithoutTotal = Assistant.buildPacket({ data: missingPrice, periods: null,
+    questionsMarkdown: '' }).forecast.currentPeriodAction;
+  assert.deepEqual(actionWithoutTotal.stackBills.map(row => [row.id, row.amount, row.paidCheck]),
+    [['power', 84, true], ['unpriced', null, null]], 'the assistant uses the same two published rows');
+  assert.match(page.sandbox.StackSheet.html(page.context(), 'bill:power@2026-10-12'), /\$84/);
+  assert.match(page.sandbox.StackSheet.html(page.context(), 'bill:unpriced@2026-10-19'), /Oct 19/);
 }
 
 module.exports = { proveAssistantStackBills };
