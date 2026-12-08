@@ -37,6 +37,15 @@ function provePaydaySplitCashOnce() {
   assert.equal(snapshot(children)?.opening, expected, 'children alone show the whole debit');
   assert.equal(snapshot([parent, ...children])?.opening, expected, 'parent plus split children counts the same debit once');
   assert.equal(snapshot([parent, ...children], false), null, 'truncated/incomplete coverage cannot establish the opening');
+  const outside = children.map(child => ({ ...child, date: payday }));
+  assert.equal(snapshot([parent, ...outside]), null,
+    'an in-gap aggregate cannot disappear just because every child is outside the gap');
+  assert.equal(snapshot([parent, children[0], outside[1]]), null,
+    'one in-gap child cannot establish a partial debit for a boundary-spanning split');
+  assert.equal(snapshot([{ ...parent, date: payday }, ...children]), null,
+    'an outside aggregate cannot make its in-gap children an exact opening debit');
+  assert.equal(snapshot([{ ...parent, date: payday }, ...outside])?.opening, 950,
+    'a split wholly outside the gap does not affect the opening');
   assert.equal(snapshot([{ ...parent, amount: 'invalid' }, ...children]), null,
     'a malformed posted parent does not bypass the existing amount gate');
   assert.equal(snapshot([{ ...parent, pending: true }, ...children]), null,
