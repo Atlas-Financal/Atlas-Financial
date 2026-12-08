@@ -335,7 +335,7 @@ try {
     if (!view) return '';
     const chip = periodChip(view);
     return `<h2 class="stack-period-range">${esc(rangeLabel(view))}</h2>`
-      + (chip ? `<span class="stack-period-chip" data-stack-period-now>${esc(chip)}</span>` : '');
+      + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
 
   function context() {

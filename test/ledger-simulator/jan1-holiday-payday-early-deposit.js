@@ -380,7 +380,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
 // live plan, Dec 18 income total, Jan 1 payroll status, Jan 1 income row, and
 // Jan 15 payroll amount; its close and savings schedule are a known production
 // defect (PR #2262 Additional finding 1) and are not asserted here.
-function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
+async function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
   const OPEN_BILLS = 500;
   const OPEN_SAVINGS = 500;
   const BILLS_AFTER_PRIOR = roundCent(OPEN_BILLS + priorPay);
@@ -405,6 +405,7 @@ function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
     asOf = AS_OF_JAN5,
     bills = BILLS_AFTER_BOTH,
     pay2Amount = jan1.net,
+    priorPosted = true,
     pending = false,
     notes = null,
   } = {}) {
@@ -485,7 +486,7 @@ function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
           { id: 3003, name: 'Savings', type: 'cash', subtype: 'savings', currency: 'cad', balance: OPEN_SAVINGS, updated_at: asOf + 'T17:00:00Z', balance_last_update: asOf + 'T17:00:00Z' },
           { id: 3006, name: 'Reserve', type: 'cash', subtype: 'savings', currency: 'cad', balance: 0, updated_at: asOf + 'T17:00:00Z', balance_last_update: asOf + 'T17:00:00Z' },
         ],
-        transactions: [pay1, ...(pay2 ? [pay2] : [])],
+        transactions: [...(priorPosted ? [pay1] : []), ...(pay2 ? [pay2] : [])],
       },
     });
     assert.ifError(obs.error);
@@ -500,6 +501,7 @@ function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
     const c15 = closing(JAN15_PAYDAY);
     const c29 = closing(JAN29_PAYDAY);
     return {
+      data: obs.data,
       opPlan: obs.data.liveOverlay.operatingPlan,
       dec18IncomeTotal: pDec18.incomeTotal,
       dec18Income: pDec18.income,
@@ -557,6 +559,29 @@ function proveEarlyOldYearDepositCountsOnce({ jan1, jan15, jan29, priorPay }) {
   assert.equal(notYetReceived.c29Total, expectedC29Total,
     'unreceived Jan 1 pay is still expected once in the full cash chain');
 
+  async function overdueStack(reading, start) {
+    assert.equal(reading.opPlan, 'live');
+    const page = await loadStackPage({ data: reading.data });
+    assert.equal(page.status(), 'rendered');
+    assert.equal(page.selectedKey(), start);
+    const view = page.context().recommendation.payPeriodViews.find(v => v.start === start);
+    const payroll = view.income.find(row => row.id === 'payroll');
+    assert.equal(payroll.actual, null);
+    assert.equal(payroll.depositStatus, 'to-confirm');
+    assert.equal(payroll.businessDaysLate, 2);
+    assert.ok(view.stackSummary.income.total.amount === null && view.stackSummary.surplus.amount === null,
+      'an overdue payroll without a receipt withholds Stack Income and Surplus in either year');
+    assert.equal(chip(page, start).amount, '—');
+  }
+  // December control and the January rollover of the same business-day rule.
+  const decemberLate = runWorld(null, { asOf: '2026-12-22', bills: OPEN_BILLS, priorPosted: false });
+  await overdueStack(decemberLate, OLD_PAYDAY);
+  await overdueStack(notYetReceived, JAN1_PAYDAY);
+  const grace = runWorld(null, { asOf: '2027-01-04', bills: BILLS_AFTER_PRIOR });
+  assert.equal(grace.jan1Payroll.depositStatus, undefined);
+  assert.ok(grace.jan1StackIncome === jan1.net, 'the estimate remains visible inside the existing grace window');
+  assert.ok(onTime.jan1StackIncome === jan1.net, 'a posted receipt remains counted once');
+
   // 4. Control: a pending Dec 31 early credit is not inside posted Bills, so
   //    the chain fails closed rather than doubling or accepting pending cash.
   const pendingEarly = runWorld(OLD_YEAR_END, { bills: BILLS_AFTER_PRIOR, pending: true });
@@ -595,7 +620,7 @@ async function proveJan1HolidayPaydayEarlyDeposit() {
   require('../proofs/federal-payroll-2027').proveFederalPayroll2027();
   const schedule = prove2027ContributionTable();
   await proveOd092CalendarRollAcrossNewYear(schedule);
-  proveEarlyOldYearDepositCountsOnce(schedule);
+  await proveEarlyOldYearDepositCountsOnce(schedule);
 }
 
 module.exports = { proveJan1HolidayPaydayEarlyDeposit };

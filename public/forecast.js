@@ -14517,7 +14517,7 @@
     row.incomeClass = 'dale';
     row.otherIncome = false;
     row.incomeRegime = '2027-estimated';
-    delete row.incomeRecognition;
+    if (row.depositStatus !== 'to-confirm' || !Number.isInteger(row.businessDaysLate)) delete row.incomeRecognition;
     delete row.notReliedUponReason;
     return row;
   }
