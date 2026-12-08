@@ -384,12 +384,12 @@
     const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
     const complete = allDue ? left !== null : pourOut.length > 0 && pourOut.every(item => item.saved !== null);
     if (!out.length && !allDue) reasons.push('no-savings-items');
-    // A display-only side of the current card. Preserve the exact roster and
-    // denominator of the pour, and keep owner-paid details out of that pour.
-    const details = role !== 'current' || view.capturedClose ? [] : (funding?.rows || []).flatMap(row => {
+    // Next uses today's tagged evidence for its visible roster too. Only
+    // Current exposes full sheet details and owner-paid rows.
+    const details = view.capturedClose ? [] : (funding?.rows || []).flatMap(row => {
       const visible = rows.find(item => item.key === row.key);
       const confirmed = row.commitmentCost?.ownerConfirmation?.confirmedOn;
-      const ownerPaid = row.paymentSource === 'owner-confirmed' && row.paymentStatus === 'paid'
+      const ownerPaid = role === 'current' && row.paymentSource === 'owner-confirmed' && row.paymentStatus === 'paid'
         && savingsDate(confirmed) && confirmed >= pourStart && confirmed <= periodEnd;
       if ((!visible && !ownerPaid) || (funding.rows || []).filter(item => item.key === row.key).length !== 1) return [];
       const memberKeys = visible?.members || row.members || [];
@@ -413,6 +413,7 @@
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
       const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
+      if (role === 'next' && !itemFunding) return [];
       // Use the same funded amount the sheet reads (pre-purchase opening
       // after spending), never compare it to today's reduced remaining need.
       const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
@@ -424,6 +425,9 @@
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
         ? { plannedCost: costCents / 100, funded: fundedCents >= costCents } : null;
+      if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
+        ...(fundingBasis ? { fundingBasis } : {}),
+        commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(itemFunding ? { itemFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
@@ -432,7 +436,7 @@
     });
     return savingsLinkTarget.bindStackCardReserves({
       items: out,
-      ...(details.length ? { details } : {}),
+      ...(details.length ? role === 'next' ? { rowDetails: details } : { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue ? { balanceHeadTrust: balance.trust } : {}),
