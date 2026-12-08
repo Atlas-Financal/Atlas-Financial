@@ -945,18 +945,36 @@ const App = (() => {
       const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
       const later = () => {
         if (!current()) { finish(); return; }
-        if (Date.now() >= deadline) { finish(statusUnavailable); return; }
-        active.timer = setTimeout(check, delay);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) { finish(statusUnavailable); return; }
+        active.timer = setTimeout(check, Math.min(delay, remaining));
         delay = Math.min(delay * 2, 4000);
       };
       async function check() {
         if (!current()) return;
-        const timeout = setTimeout(() => finish(statusUnavailable), 8000);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) { finish(statusUnavailable); return; }
+        const read = new AbortController();
+        const abortRead = () => read.abort();
+        controller.signal.addEventListener('abort', abortRead, { once: true });
+        let readTimedOut = false, publishing = false;
+        const timeout = setTimeout(() => {
+          // Retry a stalled read, but don't retry through a publication guard.
+          if (publishing) { finish(statusUnavailable); return; }
+          readTimedOut = true;
+          abortRead();
+        }, Math.min(8000, remaining));
+        const retryTimedOutRead = () => {
+          if (!readTimedOut && Date.now() < deadline) return false;
+          later();
+          return true;
+        };
         let installOutcome = null;
         try {
           const response = await fetch('/data.json?refresh=status', {
-            credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+            credentials: 'same-origin', cache: 'no-store', signal: read.signal,
           });
+          if (retryTimedOutRead()) return;
           const refreshState = response.headers?.get('X-Atlas-Refresh-State');
           const admitted = refreshState !== 'running'
             && response.headers?.get('X-Atlas-Observation-Qualified') === 'true'
@@ -973,11 +991,13 @@ const App = (() => {
             if (response.ok && showing?.applied === false && showing.operatingPlan === 'unavailable') {
               // A body that cannot be read changes nothing: the page keeps following the refresh.
               const data = await response.json().catch(() => null);
+              if (retryTimedOutRead()) return;
               const retained = data?.liveOverlay?.retainedRefresh;
               if (current() && data?.liveOverlay?.applied === true && data.liveOverlay.operatingPlan !== 'unavailable'
                 && typeof retained?.observedAt === 'string' && Number.isFinite(Date.parse(retained.observedAt))) {
+                publishing = true;
                 await SettlementSave.publishBackground(() => {
-                  if (!current()) return;
+                  if (!current() || Date.now() >= deadline) return;
                   DATA = previous = data;
                   const asof = $('asof');
                   if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
@@ -998,12 +1018,14 @@ const App = (() => {
           if (response.ok && (qualified === 'true' || displayOnly)) {
             if (admitted) installOutcome = 'response-unreadable';
             const data = await response.json();
+            if (retryTimedOutRead()) return;
             if (admitted) installOutcome = current() ? 'response-rejected' : 'superseded';
             if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
               let installed = false, callbackEntered = false;
+              publishing = true;
               await SettlementSave.publishBackground(() => {
-                if (!current()) return;
+                if (!current() || Date.now() >= deadline) return;
                 callbackEntered = true;
                 DATA = data;
                 const asof = $('asof');
@@ -1025,9 +1047,11 @@ const App = (() => {
             }
           }
           finish(statusUnavailable);
-        } catch { finish(statusUnavailable); }
-        finally {
+        } catch {
+          if (!retryTimedOutRead()) finish(statusUnavailable);
+        } finally {
           clearTimeout(timeout);
+          controller.signal.removeEventListener('abort', abortRead);
           if (installOutcome !== null) {
             // Best effort, status only. This is not a publication acknowledgment
             // and never reaches the settlement or data routes.
