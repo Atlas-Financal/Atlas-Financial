@@ -69,10 +69,18 @@ const full = world(90), part = world(40), none = world(0);
 
 test('Stack reserves only the unpaid part of a fixed bill and counts the full bill once', async () => {
   for (const [fixture, paid, remainder, checked] of [[part, 40, 50, false], [full, 90, 0, true], [none, null, 90, false]]) {
-    const x = await stackBillAmounts(fixture.w, '2026-10-09', 'hydro', '2026-10-12');
+    const isPartial = paid === 40;
+    const x = await stackBillAmounts(fixture.w, '2026-10-09', 'hydro', '2026-10-12', isPartial);
     assert.deepEqual([x.bill.actual, x.bill.planned, x.bill.remaining, x.remaining, x.totals.other],
       [paid, 90, remainder, remainder, 90], 'the actual and held remainder assign the bill once');
     assert.equal(x.cardAmount, '$90', 'the card shows the full assigned bill');
+    if (isPartial) {
+      assert.deepEqual(x.sheetPartial, ['$40', '$50'], 'the sheet separates the paid instalment from what is left');
+      assert.match(x.disclosure, /Paid \$40 · Left \$50/, 'the row repeats the amounts without a Paid check');
+      assert.match(x.sheetHeadline, /Oct 12/, 'the sheet keeps the occurrence due date');
+    } else {
+      assert.equal(x.sheetPartial, null, 'the two controls are not partly paid');
+    }
     assert.deepEqual([x.cardPaid, x.sheetPaid], [checked, checked], 'only the fully paid occurrence gets the Paid check');
   }
 });

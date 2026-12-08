@@ -6,7 +6,7 @@ const { loadStackPage } = require('./budget-page-harness');
 
 // Read the real card and the sheet targeted by its row. The calling suite
 // supplies the planned and posted amounts from its own invented observation.
-async function stackBillAmounts(world, start, id, due) {
+async function stackBillAmounts(world, start, id, due, expectsPartial = false) {
   H.resetCaptures();
   const { data, error } = H.dataOf(world);
   if (error) throw error;
@@ -35,7 +35,12 @@ async function stackBillAmounts(world, start, id, due) {
   const headline = sheet.split('<ul class="stack-sheet-hist">')[0];
   assert.ok(headline.includes('>' + name + '</h3>'), 'the sheet names the selected bill');
   const amount = headline.match(/<div class="stack-sheet-big[^"]*">([\s\S]*?)<\/div>/);
-  assert.ok(amount, 'the selected bill has a headline amount');
+  const partial = headline.match(/<dl><div><dt>Paid<\/dt><dd[^>]*>([^<]+)<\/dd><\/div><div><dt>Left<\/dt><dd[^>]*>([^<]+)<\/dd><\/div><\/dl>/);
+  if (expectsPartial) {
+    assert.ok(partial && !amount, 'the selected fixed bill has two separate partial-payment amounts');
+  } else {
+    assert.ok(amount && !partial, 'the selected bill has a headline amount and no partial disclosure');
+  }
   function paidCheck(html) {
     const labelled = html.includes('aria-label="Paid"');
     assert.equal(html.includes('✓'), labelled, 'the visible Paid check agrees with its accessible label');
@@ -43,7 +48,8 @@ async function stackBillAmounts(world, start, id, due) {
   }
   return {
     bill: matches[0], history: history[0], totals: view.stackSummary.bills, remaining: view.remainingBills,
-    cardAmount: cardAmount[1], sheetAmount: amount[1].replace(/<[^>]*>/g, ''),
+    cardAmount: cardAmount[1], sheetAmount: amount ? amount[1].replace(/<[^>]*>/g, '') : null,
+    sheetPartial: partial ? partial.slice(1, 3) : null, sheetHeadline: headline,
     cardPaid: paidCheck(rows[0][0]), sheetPaid: paidCheck(headline),
     disclosure: (rows[0][0] + ' ' + headline).replace(/<[^>]*>/g, ' '),
   };
