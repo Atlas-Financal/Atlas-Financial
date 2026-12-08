@@ -449,7 +449,9 @@
   // its own (one owner: stackBillPartOf, via periodAssignedBillParts). Set on
   // exactly the rows the split counts, and only while the split is published
   // and every counted row is one of this view's own published rows; otherwise
-  // no row carries a mark (a page lists nothing rather than guess). Presentation
+  // no row carries a mark unless the active plan supplies its own ordinary-bill
+  // occurrences while a separate bill price is missing. Those local marks do
+  // not publish a subtotal or supply mortgage/minimum figures. Presentation
   // only: no figure reads it, and the save boundary drops it.
   //   stackBillPart    'mortgage' | 'cardMinimum' | 'other'
   //   stackBillAmount  the amount that row adds to its part (billAssignedAmount,
@@ -503,11 +505,14 @@
     const rows = Array.isArray(view.bills) ? view.bills : [];
     for (const row of rows) if (row && typeof row === 'object') for (const key of STACK_BILL_MARKS) delete row[key];
     const parts = periodBillLoadPartsByPeriod.get(view);
-    if (!bills || bills.trust === 'unavailable' || !parts || !Array.isArray(parts.rows)) return;
+    if (!bills || !parts || !Array.isArray(parts.rows)
+        || (bills.trust === 'unavailable' && !parts.localBillsOnly)
+        || (parts.localBillsOnly && (view.role !== 'active' || view.capturedClose || view.operatingPlanUnavailable))) return;
     const own = new Set(rows);
     if (!parts.rows.every(mark => own.has(mark.row))) return;
     for (const mark of parts.rows) {
       mark.row.stackBillPart = mark.part;
+      if (mark.cents == null) continue;
       mark.row.stackBillAmount = mark.cents / 100;
       if (mark.part === 'cardMinimum') mark.row.stackBillDebtId = mark.debtId;
       const evidence = stackBillPaymentEvidence(mark.row, mark.cents);
@@ -567,7 +572,7 @@
     const parts = periodBillLoadPartsByPeriod.get(view);
     const total = view.periodBillLoad;
     const { mortgage, cardMinimums, other } = parts || {};
-    const sums = parts && isStackFigure(total) && view.operatingPlanUnavailable !== true
+    const sums = parts && !parts.localBillsOnly && isStackFigure(total) && view.operatingPlanUnavailable !== true
       && stackCents(mortgage) + cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0)
         + stackCents(other) === stackCents(total);
     if (!sums) return { mortgage: null, cardMinimums: null, other: null, trust: 'unavailable',

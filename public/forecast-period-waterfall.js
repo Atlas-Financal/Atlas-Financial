@@ -1347,8 +1347,11 @@
       const periodBillLoad = planUnavailable || billLoadUnknown
         ? null
         : periodAssignedBillLoad(assignedBillRows, deductedBillAmount);
-      const billLoadParts = periodBillLoad == null ? null
-        : periodAssignedBillParts(assignedBillRows, deductedBillAmount, plan, periodBillLoad);
+      const localBillRowsOnly = role === 'active' && !planUnavailable && billLoadUnknown
+        && billLoadUnknownFrom.every(u => u.carrier === 'bill' && u.id != null)
+        && !windowLoadUnknowns.some(u => u.dateUnknown);
+      const billLoadParts = periodBillLoad == null && !localBillRowsOnly ? null
+        : periodAssignedBillParts(assignedBillRows, deductedBillAmount, plan, periodBillLoad, localBillRowsOnly);
       // The split counts the assigned rows; a completed period publishes their
       // qualified copies, so each mark names the row this view publishes.
       if (billLoadParts && billLoadParts.rows && qualifiedBillCopy) {
