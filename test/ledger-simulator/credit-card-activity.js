@@ -63,10 +63,10 @@ async function proveCurrentPurchaseRepayment() {
     x.payload.transactions.slice(1).forEach(tx => { tx.category_name = 'Payment, Transfer'; tx.notes = null; });
     x.payload.transactions[2].payee = x.payload.transactions[2].original_name = 'PAYMENT - THANK YOU';
     x.payload.accounts.forEach(row => { row.last_fetch = x.asOf + 'T17:00:00Z'; });
+    edit?.(x);
     if (purpose) fixture.confirm(x, 'invented-purpose', 80002, 80003,
       purpose === 'purchases' ? [[80001, 80]] : [], purpose === 'purchases' ? 0 : 80,
       purpose === 'purchases' ? null : 'prior-debt');
-    edit?.(x);
     const page = await loadStackPage({ data: Live.fromObservation(x).data });
     assert.equal(page.status(), 'rendered');
     const view = page.context().recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
@@ -74,6 +74,18 @@ async function proveCurrentPurchaseRepayment() {
     return { line, view };
   };
   const old = await read('prior-debt'), current = await read('purchases'), ambiguous = await read(null);
+  const crossed = await read('prior-debt', x => {
+    const [, debit, receipt] = x.payload.transactions;
+    x.payload.transactionWindow.startDate = '2026-09-16';
+    x.data.plan.cardPurchaseCoverage.opening.asOf = '2026-09-16';
+    debit.date = '2026-09-17';
+    receipt.date = '2026-09-18';
+    x.payload.transactions.push({ ...debit, id: 80004, date: x.asOf, notes: 'card payment: Travel Visa' });
+    x.payload.accounts[0].balance -= 80;
+  });
+  assert.equal(crossed.line.paidBack.amount, 80, 'only the new paying-side debit is in this window');
+  assert.equal(crossed.line.currentPurchaseRepayment?.amount, null,
+    'the earlier debit’s receipt does not explain the equal unallocated current debit');
   assert.equal(old.line.paidBack.amount, current.line.paidBack.amount, 'the generic posted payment is the same in both');
   assert.equal(old.line.spent.amount, current.line.spent.amount, 'the period purchase cost is the same in both');
   assert.equal(old.line.currentPurchaseRepayment?.amount, 0, 'a payment proved to be prior debt did not repay the new charge');
