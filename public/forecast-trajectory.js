@@ -1404,7 +1404,7 @@
         dalePayrollBoundary: 'deposit-year-cpp-ei-reset',
         dalePayrollTrust: regimeReady ? 'estimated' : 'unavailable',
         expandEvents2027DaleIncome: regimeReady ? 'replaced-trajectory-local' : 'not-published',
-        statutory2027: regimeReady ? 'cra-2027-published-contributions;tax-cra-2026-last-published-planning-assumption' : null,
+        statutory2027: regimeReady ? 'cra-2027-published-contributions;tax-cra-2027-published' : null,
         planningAssumptions: regimeReady ? regime.planningAssumptions : null,
         ranking: null,
         recommendation: null,

@@ -16573,14 +16573,8 @@
     '2026-02-25': 29168.11,
   };
 
-  // Last published CRA 2026 payroll-statutory table. 2027 contribution
-  // limits are now published (CRA_2027_CONTRIBUTIONS below, 2026-11-16,
-  // including the base CPP rate cut to 4.75%); 2027 federal indexation
-  // and withholding tables are not verified, so 2027 income tax still
-  // reuses this table as an explicitly labelled ESTIMATED planning
-  // assumption. Never invent a later year's ceilings by incrementing. BC 2027 first-bracket 5.60% is published
-  // (indexation paused at 2026 brackets) and is used, not the 2026 H2
-  // 6.14% payroll-withholding proration.
+  // Incumbent 2026 statutory inputs and the unchanged provincial-credit
+  // planning assumption. Do not infer a later year's unpublished figures.
   const CRA_2026_STATUTORY = {
     year: 2026,
     ybe: 3500,
@@ -16614,12 +16608,7 @@
   // YMPE 76,700, basic exemption 3,500, rate 5.75% (base 4.75% + first
   // enhancement 1%), max 4,209.00 = (76,700 - 3,500) x 5.75%; CPP2 YAMPE
   // 87,400, rate 4%, max 428 = (87,400 - 76,700) x 4%; EI outside Quebec
-  // MIE 70,800, rate 1.64%, max 1,161.12 = 70,800 x 1.64%. Contributions
-  // only: the 2027 federal and BC withholding tables are not verified, so
-  // income tax keeps the 2026 table (taxParams), exactly as before. A year
-  // after 2027 has no published table and keeps the 2026 planning
-  // assumption it used before (and the regime still fails closed after
-  // the owner-authorized year).
+  // MIE 70,800, rate 1.64%, max 1,161.12 = 70,800 x 1.64%.
   const CRA_2027_CONTRIBUTIONS = {
     year: 2027,
     ybe: 3500,
@@ -16634,6 +16623,23 @@
     eiMax: 1161.12,
     payPeriods: 26,
     source: 'cra-2027-published',
+  };
+  // CRA T4127, 124th edition (effective 2027-01-01), chapters 2, 4 and 8.
+  // Federal-only inputs for the existing annualized planning estimate.
+  const CRA_2027_FEDERAL = {
+    federalLowRate: 0.14,
+    bpaf: 16879,
+    bpafPhaseOut: { from: 186157, through: 265203, minimum: 15214 },
+    cppBaseMax: 3477,
+    eiMax: CRA_2027_CONTRIBUTIONS.eiMax,
+    cea: 1540,
+    federalBrackets: [
+      { upTo: 60044, rate: 0.14, k: 0 },
+      { upTo: 120088, rate: 0.205, k: 3903 },
+      { upTo: 186157, rate: 0.26, k: 10508 },
+      { upTo: 265203, rate: 0.29, k: 16092 },
+      { upTo: Infinity, rate: 0.33, k: 26701 },
+    ],
   };
   const BC_BRACKETS_2026_H1 = [
     { upTo: 50363, rate: 0.0506, k: 0 },
@@ -16729,19 +16735,20 @@
       : date < '2027-01-01'
         ? { brackets: BC_BRACKETS_2026_H2, low: 0.0614, label: 'bc-2026-h2-prorated' }
         : { brackets: BC_BRACKETS_2027, low: 0.056, label: 'bc-2027-subsequent-paused-indexation' };
-    // Contributions (CPP, CPP2, EI) read `params`; income tax reads
-    // `taxParams`. Only 2027 has a published contribution table beyond 2026.
+    // Contribution deductions and the federal table select the pay date.
+    // Keep the existing provincial addend and withholding approximation.
     const contributions2027 = year === 2027;
     return {
       year: year,
       tableYear: contributions2027 ? 2027 : 2026,
       params: contributions2027 ? CRA_2027_CONTRIBUTIONS : CRA_2026_STATUTORY,
       taxParams: CRA_2026_STATUTORY,
+      federalTaxParams: year === 2027 ? CRA_2027_FEDERAL : CRA_2026_STATUTORY,
       bc,
       source: year <= 2026
         ? 'cra-2026-published'
         : contributions2027
-          ? 'cra-2027-published-contributions;tax-cra-2026-last-published-planning-assumption'
+          ? 'cra-2027-published-contributions;tax-cra-2027-published'
           : 'cra-2026-last-published-planning-assumption',
     };
   }
@@ -16751,15 +16758,25 @@
     }
     return table[table.length - 1];
   }
+  function t4127FederalAnnualTax(A, p) {
+    const fb = taxBracket(p.federalBrackets, A);
+    const phase = p.bpafPhaseOut;
+    // The estimate has no HD deductions, so its modeled NI is A.
+    let bpaf = p.bpaf;
+    if (phase && A >= phase.through) bpaf = phase.minimum;
+    else if (phase && A > phase.from) {
+      bpaf = roundCent(p.bpaf - (A - phase.from) * (p.bpaf - phase.minimum) / (phase.through - phase.from));
+    }
+    return Math.max(0, fb.rate * A - fb.k
+      - p.federalLowRate * bpaf
+      - p.federalLowRate * (p.cppBaseMax + p.eiMax)
+      - p.federalLowRate * p.cea);
+  }
   function t4127AnnualTax(A, statutory, cppExhausted, eiExhausted) {
     const p = statutory.taxParams || statutory.params;
-    const fb = taxBracket(p.federalBrackets, A);
     const k2cpp = p.cppBaseMax;
     const k2ei = p.eiMax;
-    const federal = Math.max(0, fb.rate * A - fb.k
-      - p.federalLowRate * p.bpaf
-      - p.federalLowRate * (k2cpp + k2ei)
-      - p.federalLowRate * p.cea);
+    const federal = t4127FederalAnnualTax(A, statutory.federalTaxParams || p);
     const pb = taxBracket(statutory.bc.brackets, A);
     const provincial = Math.max(0, pb.rate * A - pb.k
       - statutory.bc.low * p.bcBpa

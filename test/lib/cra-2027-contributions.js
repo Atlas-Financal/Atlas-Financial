@@ -1,14 +1,14 @@
 'use strict';
 // Authorized change (agent/cra-2027-statutory-limits, lead dispatch
 // 2026-11-16): Dale's 2027 estimated payroll uses CRA's published 2027
-// contribution limits (CPP, CPP2, EI); income tax keeps the 2026 table.
+// contribution limits and, per #2212, federal inputs. BC is unchanged.
 //
 // Frozen-engine parity suites compare today's engine with an older merged
 // engine loaded from git. This applies exactly that change to the frozen
 // engine's source text, taking each piece verbatim from today's
-// public/forecast.js: the CRA_2027_CONTRIBUTIONS table, the
-// payrollStatutoryForDate selector, the three T4127 tax functions'
-// `taxParams` read, and the trajectory's `statutory2027` provenance label. Every other line of the frozen engine is untouched, so
+// public/forecast.js: the 2027 tables, date selector, federal calculation,
+// split tax inputs and the trajectory provenance label. All unrelated frozen
+// lines stay untouched, so
 // every other field is still compared. Each splice point must occur exactly
 // once in both sources, or this throws (no silent pass on a moved engine).
 const { readForecastWithTrajectory } = require('./engine-source');
@@ -38,10 +38,16 @@ const TAX_HEADS = [
   'function t4127BonusTax(regularGross, regularPension, bonusGross, statutory) {\n    const p = statutory.params;',
 ];
 
-const NEW_LABEL = "statutory2027: regimeReady ? 'cra-2027-published-contributions;tax-cra-2026-last-published-planning-assumption' : null,";
+const NEW_LABEL = "statutory2027: regimeReady ? 'cra-2027-published-contributions;tax-cra-2027-published' : null,";
 once(CURRENT, NEW_LABEL, 'today\'s forecast.js');
 const table = slice(CURRENT, TABLE_START, BC_H1, 'today\'s forecast.js');
 const selector = slice(CURRENT, SELECTOR_START, SELECTOR_END, 'today\'s forecast.js');
+
+const FEDERAL_START = '  function t4127FederalAnnualTax(A, p) {';
+const ANNUAL_START = '  function t4127AnnualTax(';
+const PROVINCIAL_START = '    const pb = taxBracket(statutory.bc.brackets, A);';
+const federal = slice(CURRENT, FEDERAL_START, ANNUAL_START, 'today');
+const newBlock = slice(CURRENT, '    const federal = t4127FederalAnnualTax(', PROVINCIAL_START, 'today');
 
 function withCra2027Contributions(frozenSource) {
   let s = frozenSource;
@@ -57,6 +63,13 @@ function withCra2027Contributions(frozenSource) {
     once(s, head, 'the frozen engine');
     s = s.replace(head, head.replace('statutory.params;', 'statutory.taxParams || statutory.params;'));
   }
+  const annual = once(s, ANNUAL_START, 'the frozen engine');
+  s = s.slice(0, annual) + federal + s.slice(annual);
+  const oldBlockStart = s.indexOf('    const federal = Math.max(0, fb.rate * A - fb.k', annual + federal.length);
+  if (oldBlockStart < 0) throw new Error('missing frozen federal tax calculation');
+  const oldBlockEnd = s.indexOf(PROVINCIAL_START, oldBlockStart);
+  if (oldBlockEnd < 0) throw new Error('missing frozen provincial start');
+  s = s.slice(0, oldBlockStart) + newBlock + s.slice(oldBlockEnd);
   return s;
 }
 
