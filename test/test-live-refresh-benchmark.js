@@ -73,7 +73,8 @@ const snapshots = {
     // payments, listed for the card sheet). Removing exactly the `activity` keys from the output reproduces the previous digest
     // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
     // and no amount, total or trust moved.
-    forecast: '9f3ac5c513daa238268d7ff15ce2a70c78af4d6dc66c07ec5cb007fa3382a986',
+    // #2280: dropping only the obsolete Other spending details from the previous output gives this exact digest.
+    forecast: '5366070a78f9bab1441cc694cdb471f65f0bd8f2f708634a283ea792bb72829f',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
