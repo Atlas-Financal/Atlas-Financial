@@ -904,13 +904,9 @@
     let openingChainLost = planInputUnknowns(plan, opts).length > 0;
     const heldCycleStarts = new Set();
     const sectionById = {};
-    // Future, next, and current windows that can hold a 2027 Dale date.
-    // Past rows stay on the incumbent printer. A 2026 window is not
-    // rewritten. This reads the payroll-regime authority, not Road
-    // Ahead stage, trajectory, or month-close results.
-    const needsProjectedDale = (windows || []).some(w =>
-      w && (w.role === 'future' || w.role === 'active')
-      && w.end >= DALE_PAYROLL_REGIME_FROM);
+    // Current and future use the estimated payroll. A completed window
+    // uses only the same regime's authority to reject a stale schedule.
+    const needsProjectedDale = (windows || []).some(w => w && w.end >= DALE_PAYROLL_REGIME_FROM);
     const daleRegime = needsProjectedDale
       ? timelineEstimatedDaleRegime(plan, asOf, opts) : null;
     const daleMaps = daleRegime ? futureTimelineDaleDepositMaps(daleRegime) : null;
@@ -938,6 +934,7 @@
         // pre-reset schedule used to identify the occurrence. Preserve
         // proved receipts here; a captured close is applied separately.
         if (sealed?.incomeClass === 'dale' && sealed.date >= DALE_PAYROLL_REGIME_FROM
+            && daleRegime?.estimatedThrough && sealed.date <= daleRegime.estimatedThrough
             && sealed.actual == null && historicalIncomeRowUnproven(sealed)) {
           return { ...sealed, planned: null, amount: null, remaining: null, movement: null, confidence: 'unknown' };
         }
