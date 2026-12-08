@@ -904,13 +904,9 @@
     let openingChainLost = planInputUnknowns(plan, opts).length > 0;
     const heldCycleStarts = new Set();
     const sectionById = {};
-    // Future, next, and current windows that can hold a 2027 Dale date.
-    // Past rows stay on the incumbent printer. A 2026 window is not
-    // rewritten. This reads the payroll-regime authority, not Road
-    // Ahead stage, trajectory, or month-close results.
-    const needsProjectedDale = (windows || []).some(w =>
-      w && (w.role === 'future' || w.role === 'active')
-      && w.end >= DALE_PAYROLL_REGIME_FROM);
+    // Current and future use the estimated payroll. A completed window
+    // uses only the same regime's authority to reject a stale schedule.
+    const needsProjectedDale = (windows || []).some(w => w && w.end >= DALE_PAYROLL_REGIME_FROM);
     const daleRegime = needsProjectedDale
       ? timelineEstimatedDaleRegime(plan, asOf, opts) : null;
     const daleMaps = daleRegime ? futureTimelineDaleDepositMaps(daleRegime) : null;
@@ -932,7 +928,18 @@
       }
       // Finalize historical rows before any dependent totals, trust,
       // identity terms or leftover stages are composed by this printer.
-      if (lookback) income = qualifyHistoricalScheduledIncome(income, window, opts).map(sealHistoricalIncomeRow);
+      if (lookback) income = qualifyHistoricalScheduledIncome(income, window, opts).map(row => {
+        const sealed = sealHistoricalIncomeRow(row);
+        // A completed new-year payroll needs its own history, not the
+        // pre-reset schedule used to identify the occurrence. Preserve
+        // proved receipts here; a captured close is applied separately.
+        if (sealed?.incomeClass === 'dale' && sealed.date >= DALE_PAYROLL_REGIME_FROM
+            && daleRegime?.estimatedThrough && sealed.date <= daleRegime.estimatedThrough
+            && sealed.actual == null && historicalIncomeRowUnproven(sealed)) {
+          return { ...sealed, planned: null, amount: null, remaining: null, movement: null, confidence: 'unknown' };
+        }
+        return sealed;
+      });
       // The incumbent assignment/opening exclusions are independent of
       // historical settlement disclosure. Retain that basis while sealing
       // copies for publication; a planned/unknown stamp cannot reassign a
