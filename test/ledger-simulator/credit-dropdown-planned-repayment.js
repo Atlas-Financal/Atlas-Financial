@@ -54,9 +54,23 @@ const unpairedReceipt = amount => ['card', -amount, null, 'credit', {
 
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
-async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null } = {}) {
-  const input = world(rows, { twoCards, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
-    candidate.data.plan.obligations[0].amount = minimum;
+async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false } = {}) {
+  const input = world(rows, { asOf, twoCards, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
+    const obligation = candidate.data.plan.obligations[0];
+    obligation.amount = minimum;
+    if (earlyPayment != null) {
+      const scheduledDate = '2026-09-30', dueDate = '2026-10-05';
+      obligation.date = scheduledDate;
+      obligation.statementOccurrences = [{ scheduledDate, dueDate, minimum, currency: 'cad', confidence: 'confirmed' }];
+      if (earlyPayment > 0) obligation.sentPayments = [{ scheduledDate, postedOn: scheduledDate,
+        amount: earlyPayment, currency: 'cad', confirmed, pending: false, intent: 'minimum',
+        debitId: 'invented-early-minimum-debit', fundingAccountId: 'chequing-a', cashIncludedAsOf: '2026-10-02' }];
+    }
+    if (earlierMinimum) candidate.data.plan.obligations.push({
+      id: 'invented-other-occurrence', label: 'Invented prior minimum', debtId: 'travelvisa',
+      effect: 'payment', frequency: 'once', date: '2026-09-23', amount: 19,
+      payingAccount: 'chequing-a', confidence: 'confirmed',
+    });
     if (secondMinimum != null) {
       candidate.data.plan.obligations.push({ id: 'mbna-minimum', label: 'Invented minimum', debtId: 'mbna',
         effect: 'payment', frequency: 'once', date: candidate.asOf, amount: secondMinimum,
@@ -79,7 +93,7 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
   };
   const tile = text(html.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/)[0]);
   const line = id => view.stackSummary.credit.lines.find(row => row.id === id);
-  return { view, line, rowOf, tile };
+  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile };
 }
 
 async function proveCreditDropdownPlannedRepayment() {
@@ -160,6 +174,48 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.match(control.tile, /^− Credit \$0 \/ \$20$/, 'case 6: the tile line is $0 / $20');
   const mbnaRow = control.rowOf('mbna');
   assert.ok(mbnaRow === null || !/\$\d/.test(mbnaRow), 'case 6: no figure is invented for the card with no minimum due', mbnaRow);
+
+  // The issuer places this minimum in the new period. A uniquely attributed posted
+  // payment in the old period pays that occurrence, not the new period's cash.
+  for (const [amount, confirmed] of [[0, true], [12, true], [34, true], [34, false]]) {
+    const rows = amount ? postedPayment(amount).map(([a, n, , k, extra]) => [a, n, '2026-09-30', k, extra]) : [];
+    const result = await read(world, rows, { asOf: '2026-10-06', earlyPayment: amount, confirmed });
+    const line = result.line('travelvisa');
+    const paid = confirmed ? Math.min(amount, 20) : 0;
+    assert.equal(result.view.start, '2026-10-02');
+    const due = result.view.bills.filter(row => row.id === 'sim-card-minimum' || row.id === 'travel');
+    assert.deepEqual(Array.from(due, row => row.date), ['2026-10-05'], 'exactly one occurrence in the due window');
+    if (amount && confirmed) assert.equal(due[0].householdPaymentStatus, amount >= 20 ? 'paid' : 'partial');
+    const actualPeriod = result.views.find(view => view.start === '2026-09-18');
+    const earlierLine = actualPeriod.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
+    assert.equal(earlierLine.paidBack.amount, amount, 'the old period retains the cash on its actual posting date');
+    assert.equal(earlierLine.minimum.amount, null, 'no second scheduled occurrence in the cash window');
+    assert.equal(line.paidBack.amount, 0, 'no generic paid-back cash moves to the due period');
+    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, 20, 'the existing cash deduction does not read the display proof');
+    assert.equal(result.view.stackSummary.credit.totals.minimumsPaidCapped.amount, paid);
+    assert.equal(line.minimumPaid.amount, paid, 'the exact early proof credits the later due minimum only');
+    assert.match(result.rowOf('travelvisa'), new RegExp('\\$' + paid + ' / \\$20$'));
+    assert.match(result.tile, new RegExp('\\$' + paid + ' / \\$20$'));
+  }
+  const earlyRows = postedPayment(12).map(([a, n, , k, extra]) => [a, n, '2026-09-30', k, extra]);
+  const unrelated = await read(world, [...earlyRows, ...postedPayment(7)], { asOf: '2026-10-06', earlyPayment: 12 });
+  assert.equal(unrelated.line('travelvisa').paidBack.amount, 7, 'the new period keeps its separate payment');
+  assert.equal(unrelated.line('travelvisa').minimumPaid.amount, 12, 'generic payments are not added to the occurrence proof');
+
+  const competing = await read(world, earlyRows, { asOf: '2026-10-06', earlyPayment: 12, earlierMinimum: true });
+  const closest = competing.views.find(view => view.start === '2026-09-18');
+  assert.equal(closest.stackSummary.credit.lines.find(row => row.id === 'travelvisa').minimum.amount, 19);
+  assert.equal(competing.line('travelvisa').minimumPaid.amount, 0, 'do not use a debit in both card-minimum views');
+
+  const upcoming = await read(world, earlyRows, { asOf: '2026-10-01', earlyPayment: 12 });
+  const future = upcoming.views.find(view => view.start === '2026-10-02');
+  const futureLine = future.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
+  assert.equal(futureLine.minimum.amount, 20, 'the scheduled minimum is visible in the upcoming due period');
+  assert.equal(futureLine.minimumPaid.amount, null, 'the not-yet-active due view keeps its published unknown');
+  assert.equal(futureLine.minimumPaid.trust, 'unavailable');
+  assert.ok(futureLine.minimumPaid.reasons.includes('future-not-observed'));
+  assert.equal(futureLine.minimumCovered.value, 'unknown');
+  assert.equal(futureLine.minimumCovered.trust, 'unavailable');
 }
 
 module.exports = { proveCreditDropdownPlannedRepayment };

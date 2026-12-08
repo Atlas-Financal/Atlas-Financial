@@ -12600,19 +12600,11 @@
     return line ? { part: 'cardMinimum', debtId: line } : { part: 'other', debtId: null };
   }
 
-  // Stack Wallet bills split (owner decision, Dale, waterfall reshape): the
-  // same rows and the same amount as periodAssignedBillLoad, each counted in
-  // exactly one part (stackBillPartOf). Mortgage is the planHasMortgagePayment
-  // obligation family (debtId or id 'mortgage'); a credit-line minimum is a
-  // payment row on a STACK_CREDIT_LINE_IDS debt (effect 'payment', not
-  // nonCash: the cards), or the cash-minimum row of a capitalising credit line
-  // (the HELOC), summed per debt. Everything else, card-paid bills and
-  // scheduled-fee allowances included, is `other`, taken as the remainder of
-  // the published total so the three parts equal periodBillLoad to the cent by
-  // construction. A covered or pending minimum keeps its full scheduled
-  // amount, as the load does. Null when the load is null. `rows` lists each
-  // counted row with its part and the cents it adds; it is null when the
-  // other rows' cents do not add up to `other` (a page then lists no rows).
+  // Stack Wallet bills split (owner decision, waterfall reshape): each assigned row counts once.
+  // Mortgage uses its obligation family; a credit minimum uses its payment row or the cash leg of a capitalising line.
+  // Other, including card-paid bills and scheduled fees, is the remainder so the split equals the total to the cent.
+  // Covered or pending minimums keep the scheduled amount. An unknown total withholds the split.
+  // The itemised rows are kept only when their Other cents agree with the remainder.
   function periodAssignedBillParts(bills, amountOf, plan, total) {
     if (typeof total !== 'number' || !Number.isFinite(total)) return null;
     const amount = amountOf || billAssignedAmount;
@@ -12636,9 +12628,11 @@
     const totalCents = Math.round(total * 100);
     const minimumsCents = [...cardCents.values()].reduce((a, b) => a + b, 0);
     const otherCents = totalCents - mortgageCents - minimumsCents;
+    const cardMinimums = [...cardCents].map(([debtId, cents]) => ({ debtId, amount: cents / 100 }));
+    CardPeriodMovement?.rememberMinimumBillRows(cardMinimums, rows);
     return {
       mortgage: mortgageCents / 100,
-      cardMinimums: [...cardCents].map(([debtId, cents]) => ({ debtId, amount: cents / 100 })),
+      cardMinimums,
       other: otherCents / 100,
       rows: rows.every(Boolean) && otherRowCents === otherCents ? rows : null,
     };
@@ -12780,7 +12774,8 @@
       otherCardCharges,
     });
     const split = minimums ? { cardMinimums: minimums.map(card => ({ debtId: card.debtId, amount: card.amount })),
-      trust: splitTrust || 'calculated' } : null;
+      trust: splitTrust || 'calculated', occurrencePaid: CardPeriodMovement.earlyMinimumPayments(minimums, window.start,
+        spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan)) } : null;
     const beyond = new Map();
     for (const row of (beyondMinimum && Array.isArray(beyondMinimum.rows) ? beyondMinimum.rows : [])) {
       const c = savingsCents(row && row.amount, true);
