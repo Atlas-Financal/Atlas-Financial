@@ -85,6 +85,27 @@ test('Stack reserves only the unpaid part of a fixed bill and counts the full bi
   }
 });
 
+test('an estimated fee shortfall never takes the firm fixed-bill display', async () => {
+  const feeFixture = require('./fixtures/scheduled-fee-routing-data');
+  const Live = require('../scripts/live-plan');
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const page = await loadStackPage({ data: Live.fromObservation(feeFixture(16)).data });
+  assert.equal(page.status(), 'rendered');
+  const ctx = page.context();
+  const view = ctx.recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
+  const fee = view.bills.find(b => b.id === 'tdfees');
+  assert.deepEqual([fee.actual, fee.shortfall, fee.shortfallTrust], [16, 8, 'estimated']);
+  const sheet = () => page.sandbox.StackSheet.html(ctx, 'bill:' + fee.id + '@' + fee.date);
+  assert.ok(sheet(), 'the fee still opens its own sheet');
+  assert.doesNotMatch(sheet(), /<dt>Left<\/dt>/);
+  // Isolate the trust gate: even if Forecast supplies the fixed-partial
+  // shape in the future, these existing estimated cents are not firm.
+  Object.assign(fee, { partlyPaidRemainder: true, remaining: 8 });
+  assert.doesNotMatch(sheet(), /<dt>Left<\/dt>/, 'an estimated remainder must not print as firm');
+  assert.equal(page.sandbox.StackSheet.partialBillAmounts(fee, view), null,
+    'the shared Bills row reader also withholds the firm partial display');
+});
+
 console.log('0. A confirmed bill without the amountFixed mark is unchanged (PAID, nothing held)');
 {
   // Confirmed is confidence in the planned 90, not a fixed price: 40 posted may simply be a cheaper bill. Every figure

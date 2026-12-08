@@ -93,7 +93,7 @@
   // balance still due; never substitute today's proof into a saved close.
   function partialBillAmounts(bill, v) {
     if (v?.role !== 'active' || v.capturedClose || bill?.kind !== 'bill'
-        || bill.partlyPaidRemainder !== true || bill.paymentState !== 'partly-paid'
+        || bill.partlyPaidRemainder !== true || bill.paymentState !== 'partly-paid' || bill.shortfallTrust !== 'calculated'
         || bill.stackBillPaid !== false || !num(bill.actual) || bill.actual <= 0
         || !num(bill.remaining) || bill.remaining <= 0) return null;
     const print = value => Number.isInteger(value) ? money(value) : txMoney(value);
