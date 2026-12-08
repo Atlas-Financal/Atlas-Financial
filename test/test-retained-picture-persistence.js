@@ -55,7 +55,7 @@ test('R1 restart after a good read, then a withheld read, serves the saved pictu
   const db = fakeDatabase();
   const first = process_(db);
   first.observations.publish('k', evidence, display(complete()));
-  first.store.offer(ENV); await settle();
+  await first.store.offer(ENV);
   assert.equal(db.writes.length, 1, 'the good read is saved');
   assert.equal(db.row.checkedAt, goodAt);
 
@@ -88,7 +88,7 @@ test('R2 a first-ever withheld read, with nothing saved, stays unavailable', asy
   assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'no saved picture: nothing to show');
   p.observations.publish('k', evidence, display(withheld()));
   assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'a withheld read never becomes the clear picture');
-  p.store.offer(ENV); await settle();
+  await p.store.offer(ENV);
   assert.equal(db.writes.length, 0, 'a withheld read is never saved');
   assert.ok(p.out.lines.some(line => line.includes('none-saved')));
 });
@@ -142,27 +142,27 @@ test('R4 a database that is down never crashes boot, blocks a read for long, or 
   p.observations.publish('k', evidence, display(complete()));
   assert.equal(p.observations.readClearDisplay(CONTEXT).checkedAt, goodAt);
   // A failed write never throws or blocks.
-  db.down = true; p.store.offer(ENV); await settle();
+  db.down = true; await p.store.offer(ENV);
 });
 
 test('R5 writes happen only after a complete, non-withheld read', async () => {
   const db = fakeDatabase();
   const p = process_(db);
   const incomplete = complete(); incomplete.liveOverlay.currentPeriodActuals.transactionCoverage = 'incomplete';
-  p.observations.publish('a', evidence, display(incomplete)); p.store.offer(ENV); await settle();
-  p.observations.publish('b', evidence, display(withheld())); p.store.offer(ENV); await settle();
+  p.observations.publish('a', evidence, display(incomplete)); await p.store.offer(ENV);
+  p.observations.publish('b', evidence, display(withheld())); await p.store.offer(ENV);
   assert.equal(db.writes.length, 0, 'neither an incomplete nor a withheld read is written');
-  p.observations.publish('c', evidence, display(complete())); p.store.offer(ENV); await settle();
+  p.observations.publish('c', evidence, display(complete())); await p.store.offer(ENV);
   assert.equal(db.writes.length, 1, 'a complete non-withheld read is written once');
-  p.store.offer(ENV); await settle();
+  await p.store.offer(ENV);
   assert.equal(db.writes.length, 1, 'the same picture is not written again');
   const at2 = '2026-08-21T10:00:00.000Z';
-  p.observations.publish('d', laterEvidence(at2), display(complete(), at2)); p.store.offer(ENV); await settle();
+  p.observations.publish('d', laterEvidence(at2), display(complete(), at2)); await p.store.offer(ENV);
   assert.equal(db.writes.length, 2, 'a newer good read is written');
   assert.equal(db.row.checkedAt, at2);
   // The statement's own guard: an older picture never replaces a newer saved one.
   const older = process_(db);
-  older.observations.publish('e', evidence, display(complete())); older.store.offer(ENV); await settle();
+  older.observations.publish('e', evidence, display(complete())); await older.store.offer(ENV);
   assert.equal(db.row.checkedAt, at2, 'an older picture never replaces a newer saved one');
 });
 
@@ -189,7 +189,7 @@ test('R7 privacy boundary: only the store sees the picture; no file, no log cont
   const p = process_(db);
   try {
     p.observations.publish('k', evidence, display(complete()));
-    p.store.offer(ENV); await settle();
+    await p.store.offer(ENV);
     const q = process_(db); await q.store.ready(ENV, CONTEXT);
   } finally { for (const [name, fn] of originals) fs[name] = fn; }
   assert.deepEqual(writes, [], 'nothing is written to any file');
@@ -210,7 +210,7 @@ test('R8 inert without the switch or the database URL', async () => {
     const p = process_(db, { env });
     assert.equal(p.store.ready(env), null);
     p.observations.publish('k', evidence, display(complete()));
-    p.store.offer(env); await settle();
+    await p.store.offer(env);
     assert.equal(db.opens, 0, 'no connection is opened');
   }
 });
@@ -229,7 +229,7 @@ test('R9 the archive release saves the newest clear picture, without another ref
   const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
     sessionWaitMs: 10, busyRetryWaitMs: 1000 });
   observations.publish('k', evidence, display(complete()));
-  store.offer(ENV);
+  const saved = store.offer(ENV);
   let watchdog;
   try {
     await Promise.race([notice.busy, new Promise((_, reject) => {
@@ -243,7 +243,7 @@ test('R9 the archive release saves the newest clear picture, without another ref
   // No later offer: retry must read memory at release, not hold a
   // pre-encoded copy or wait for another completed refresh.
   release();
-  await settle();
+  await saved;
   assert.deepEqual(db.writes.map(row => row.checkedAt), [latest]);
   const reboot = process_(db);
   await reboot.store.ready(ENV, CONTEXT);
@@ -260,20 +260,19 @@ test('R9b a release after the retry bound does not write or spin', async () => {
   const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
     sessionWaitMs: 5, busyRetryWaitMs: 15 });
   observations.publish('k', evidence, display(complete()));
-  store.offer(ENV);
+  const saved = store.offer(ENV);
   let watchdog;
   try {
     await Promise.race([notice.busy, new Promise((_, reject) => {
       watchdog = setTimeout(() => reject(new Error('archive never reported busy')), 1000);
     })]);
   } finally { clearTimeout(watchdog); }
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await Promise.race([saved, new Promise(resolve => setTimeout(resolve, 30))]);
   assert.equal(out.lines.filter(line => JSON.parse(line).outcome === 'busy').length, 1);
   release();
   await settle();
   assert.equal(db.opens, 0);
-  store.offer(ENV);
-  await settle();
+  await store.offer(ENV);
   assert.equal(db.writes.length, 1, 'a later normal offer still saves');
 });
 
@@ -325,7 +324,7 @@ test('I1 demo mode never loads or writes it, and demo never overwrites it', asyn
   const p = process_(db, { env: demoEnv });
   assert.equal(p.store.ready(demoEnv, CONTEXT), null, 'no load in demo mode');
   p.observations.publish('k', evidence, display(complete(), goodAt));
-  p.store.offer(demoEnv); await settle();
+  await p.store.offer(demoEnv);
   assert.equal(db.opens, 0, 'no connection is opened in demo mode');
   assert.equal(db.row.record, before, 'the saved picture is untouched');
   // The demo server's own startup refuses an environment carrying the switch or the database URL.
@@ -373,7 +372,7 @@ test('I3 identity unconfirmed at boot: nothing is served or saved (memory-only)'
   assert.equal(p.observations.readClearDisplay(CONTEXT), null);
   assert.equal(p.observations.readDisplay(CONTEXT), null);
   assert.equal(p.observations.exportClear(), null, 'an unconfirmed picture is never exported for saving');
-  p.store.offer(ENV); await settle();
+  await p.store.offer(ENV);
   assert.equal(db.writes.length, 0);
   // Confirmation by the same household serves it; a complete read afterwards replaces it normally.
   p.observations.observeBudget(7);
@@ -464,4 +463,109 @@ test('R12 structurally incomplete pictures stay unavailable after identity is co
   const shown = ok.observations.readClearDisplay(CONTEXT);
   assert.ok(shown);
   assert.ok(Array.isArray(F.recommend(shown.data.plan, shown.data.meta.asOf, F.budgetRecommendInputs(shown.data, { periods: null })).payPeriodViews));
+});
+
+test('R13 production save and restore run the same projection outside the request thread', async () => {
+  const db = fakeDatabase();
+  const p = process_(db);
+  p.observations.publish('k', evidence, display(complete()));
+  const forecastPath = require.resolve('../public/forecast');
+  const forecastModule = require.cache[forecastPath];
+  const original = forecastModule.exports;
+  let requestThreadCalls = 0;
+  // An in-process dry run is rejected; the real worker loads its own Forecast.
+  forecastModule.exports = { ...original, recommend() { requestThreadCalls++; throw new Error('request-thread projection'); } };
+  try {
+    await p.store.offer(ENV);
+    assert.equal(requestThreadCalls, 0);
+    assert.equal(db.writes.length, 1);
+    const reboot = process_(db);
+    await reboot.store.ready(ENV, CONTEXT);
+    assert.equal(requestThreadCalls, 0);
+    assert.equal(reboot.observations.readClearDisplay(CONTEXT), null);
+    reboot.observations.observeBudget(7);
+    assert.equal(reboot.observations.readClearDisplay(CONTEXT)?.checkedAt, goodAt);
+  } finally { forecastModule.exports = original; }
+});
+
+test('R14 delayed restore releases the archive, respects the wait, and cannot replace newer memory', async () => {
+  const gate = SessionGate.create(), db = fakeDatabase({ row: savedRow() });
+  const observations = Memory.create(), out = quiet();
+  const deferred = Promise.withResolvers();
+  let finish;
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: out.log,
+    restoreWaitMs: 20, validate(op, value) {
+      assert.equal(op, 'decode');
+      assert.equal(db.retired, 1, 'the database connection was already retired');
+      const release = gate.tryAcquire();
+      assert.ok(release, 'the validation job does not hold the shared archive gate');
+      release();
+      finish = () => deferred.resolve(Pictures.decode(value));
+      return deferred.promise;
+    } });
+  let watchdog;
+  try {
+    await Promise.race([store.ready(ENV, CONTEXT), new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error('the caller did not stop waiting')), 1000);
+    })]);
+    assert.equal(typeof finish, 'function');
+    assert.equal(observations.holdsPicture(), false);
+    const next = '2026-08-21T09:00:00.000Z';
+    observations.publish('newer', laterEvidence(next), display(complete(), next));
+    finish();
+    await settle();
+    assert.equal(observations.readClearDisplay(CONTEXT)?.checkedAt, next);
+    assert.ok(out.lines.some(line => JSON.parse(line).outcome === 'kept-memory'));
+  } finally { clearTimeout(watchdog); deferred.resolve(null); }
+});
+
+test('R15 a newer offer supersedes a slow save validation before any archive write', async () => {
+  const db = fakeDatabase(), gate = SessionGate.create();
+  const observations = Memory.create();
+  const deferred = Promise.withResolvers(), latestWritten = Promise.withResolvers();
+  let validations = 0;
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate,
+    log(line) { if (JSON.parse(line).outcome === 'written') latestWritten.resolve(); },
+    validate(op, input) {
+      assert.equal(op, 'encode');
+      const release = gate.tryAcquire();
+      assert.ok(release);
+      release();
+      return ++validations === 1 ? deferred.promise.then(() => Pictures.encode(input)) : Pictures.encode(input);
+    } });
+  observations.publish('older', evidence, display(complete()));
+  const older = store.offer(ENV);
+  const next = '2026-08-21T09:00:00.000Z';
+  observations.publish('newer', laterEvidence(next), display(complete(), next));
+  store.offer(ENV);
+  assert.equal(db.opens, 0);
+  deferred.resolve();
+  await older;
+  let watchdog;
+  try {
+    await Promise.race([latestWritten.promise, new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error('latest picture was not saved')), 1000);
+    })]);
+  } finally { clearTimeout(watchdog); }
+  assert.deepEqual(db.writes.map(row => row.checkedAt), [next]);
+  assert.equal(validations, 2);
+});
+
+test('R16 late restore still requires the current source mapping', async () => {
+  const db = fakeDatabase({ row: savedRow() }), observations = Memory.create(), out = quiet();
+  const deferred = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate: SessionGate.create(), log: out.log,
+    validate(_op, value) {
+      started.resolve();
+      return deferred.promise.then(() => Pictures.decode(value));
+    } });
+  const original = store.ready(ENV, CONTEXT);
+  await started.promise;
+  const changed = store.ready(ENV, { ...CONTEXT, categoryMapping: ['invented-remapping'] });
+  deferred.resolve();
+  await Promise.all([original, changed]);
+  observations.observeBudget(7);
+  assert.equal(observations.holdsPicture(), false);
+  assert.ok(out.lines.some(line => JSON.parse(line).outcome === 'ignored-identity'));
 });
