@@ -103,9 +103,9 @@ const oldRule = {
     }
 
     console.log('2. What each sheet shows');
-    eq(sheetText(sheet('tagged')), 'Invented tagged goal Funded — Spent $35 Remaining — Oct 12 Invented merchant $35',
+    eq(sheetText(sheet('tagged')), 'Invented tagged goal Funded — Funding could not be confirmed for this item. Spent $35 Remaining — Remaining needs confirmed funding and spending. Oct 12 Invented merchant $35',
       'a tagged item lists its tagged rows');
-    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Funded $60 Spent $0 Remaining —',
+    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Funded $60 Spent $0 Remaining — Remaining needs confirmed funding and spending.',
       'a tagged item with no rows shows the existing empty state');
     eq(sheet('tagged-empty').includes('stack-sheet-tx'), false, 'with no transaction list');
     eq(sheetText(sheet('untagged')), 'Invented untagged goal Funded $80',
