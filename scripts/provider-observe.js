@@ -5665,6 +5665,7 @@ function observeCore(input, capture) {
     transactions: collapsed.transactions, transactionWindow: normalized.transactionWindow,
     pendingCoverage: normalized.pendingCoverage,
     cycleOpensOn: (due, day) => statementCloseDateForDue(due, day) || due,
+    statementCloseForDue: statementCloseDateForDue,
     isExplicitlyPosted: tx => explicitlyPostedCounts.get(tx.providerTransactionId) === 1,
     coverageReference: cardCoverageReference,
     // The served row's payee card, by the same derivation and identity flags.

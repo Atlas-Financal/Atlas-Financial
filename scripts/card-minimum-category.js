@@ -32,10 +32,20 @@ function categoryDebt(category) {
     ? CATEGORIES[category.name] : null;
 }
 
+const STATEMENT_NOTE = 'card-statement-minimum-note';
+function statementNote(text) {
+  const lines = typeof text === 'string' ? text.split(/\r?\n/).filter(line => /^\s*minimum:/i.test(line)) : [];
+  if (!lines.length) return undefined;
+  const match = lines.length === 1 && /^\s*minimum: ([^,;]+), (\d{4}-\d{2}-\d{2}) statement\s*$/i.exec(lines[0]);
+  if (!match || !iso(match[2])) return null;
+  const card = Object.entries(CATEGORIES).find(([name]) => name.slice('Minimum payment - '.length).toLowerCase() === match[1].toLowerCase())?.[1];
+  return card ? { card, statementDate: match[2] } : null;
+}
+
 function observe(input) {
   const { plan, accountMap, asOf, transactionWindow: window, pendingCoverage,
     transactions = [], matchesIdentity, matchesPendingIdentity, matchesReversalIdentity, alreadyAllocated, cycleOpensOn,
-    isExplicitlyPosted, coverageReference, payeeCardDestination } = input;
+    isExplicitlyPosted, coverageReference, payeeCardDestination, statementCloseForDue } = input;
   const packet = { source: SOURCE, asOf, payments: [], disagreements: [] };
   if (!iso(asOf) || !window || window.complete !== true || window.hasMore === true
       || window.truncated === true || !iso(window.startDate) || !iso(window.endDate)
@@ -84,19 +94,25 @@ function observe(input) {
     const byCategory = CARD_IDS.has(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt
       : tx.pending === true && CARD_IDS.has(tx.pendingMinimumCategoryDebt) ? tx.pendingMinimumCategoryDebt : null;
     const byNote = !byCategory && NOTE_CARD_IDS.has(noted) && typeof coverageReference === 'function' ? noted : null;
-    const debtId = byCategory || byNote;
+    const explicit = statementNote(tx.notes);
+    const debtId = explicit?.card || byCategory || byNote;
+    if (explicit !== undefined && (!explicit || isExplicitlyPosted?.(tx) !== true
+      || tx.pending !== false || (noted && noted !== explicit.card) || (byCategory && byCategory !== explicit.card))) continue;
     const map = mapping(tx), amount = cents(tx.amount);
     // A pending debit is a label candidate only (Payment pending), and only by
     // the exact minimum category: a note needs the card's posted credit.
-    const pendingCandidate = tx.pending === true && !!byCategory;
+    const pendingCandidate = !explicit && tx.pending === true && !!byCategory;
     // A category, a payee identity and a "card payment:" note that name
     // different definite cards are a conflict (lead rulings, ATLAS LEAD 11,
     // 2026-11-19; Atlas blocker on #1412): neither wins, so it pays no card's
     // minimum and gets no pending label. An owner record of the debit still
     // decides it (the owned branch below).
-    const payeeCard = byCategory && typeof payeeCardDestination === 'function' ? payeeCardDestination(tx) : null;
+    const payeeCard = (byCategory || explicit) && typeof payeeCardDestination === 'function' ? payeeCardDestination(tx) : null;
     const noteConflict = !!byCategory && Forecast.cardPaymentDestinationConflict({ notes: tx.notes,
       minimumCategoryDebt: byCategory, ...(payeeCard ? { cardPaymentDestination: payeeCard } : {}) });
+    // The marker assigns purpose to an already identified paying-side card debit.
+    if (explicit && ((payeeCard && payeeCard !== explicit.card)
+        || ![noted, byCategory, payeeCard].includes(explicit.card))) continue;
     if (!debtId || (tx.pending === true && !pendingCandidate) || tx.contradictoryEvidence === true
         || tx.isGroup || tx.parentId || tx.currency !== 'cad' || tx.isIncome === true
         || !(amount > 0) || !iso(tx.date) || tx.date > asOf || tx.date < window.startDate
@@ -119,7 +135,7 @@ function observe(input) {
     const compatible = [];
     for (const row of rows) {
       // The note names the card; its identity is proved by coverage's pairing.
-      if (!byNote && !(pendingCandidate
+      if (!explicit && !byNote && !(pendingCandidate
         ? typeof matchesPendingIdentity === 'function' && matchesPendingIdentity(tx, row)
         : matchesIdentity(tx, row))) continue;
       const debt = (plan.debts || []).find(d => d.id === debtId);
@@ -127,6 +143,14 @@ function observe(input) {
         if (tx.date < cycleOpensOn(event.date, debt?.statementCloseDay)
             || tx.date > Forecast.addDays(event.date, 7)) continue;
         const original = event.scheduledDate || event.date;
+        if (explicit) {
+          const close = statementCloseForDue?.(original, debt?.statementCloseDay);
+          // A moved due date must not change which cycle the note names.
+          // If the schedule and effective due point to different closes, the
+          // note is not sufficient to choose one.
+          if (!iso(close) || close !== explicit.statementDate
+              || close !== statementCloseForDue?.(event.date, debt?.statementCloseDay)) continue;
+        }
         // An issuer minimum still owing already reflects payments through its read date.
         const reflectedThrough = Forecast.statementPaymentsReflectedThrough(plan, row.id, original);
         if (reflectedThrough && tx.date <= reflectedThrough) continue;
@@ -164,19 +188,20 @@ function observe(input) {
         || (/payment.*revers|revers.*payment/i.test(`${other.payee || ''} ${other.originalName || ''}`)
           && mapping(other)?.canonical?.id === debtId)));
     if (reversed) continue;
-    hits.push({ tx, map, amount, debitId, byNote: !!byNote, ...target });
+    hits.push({ tx, map, amount, debitId, explicit: !!explicit, byNote: !!byNote, ...target });
   }
   for (const hit of hits) {
-    const { tx, map, row, original, debitId, byNote } = hit;
+    const { tx, map, row, original, debitId, byNote, explicit } = hit;
     // A stable debit cannot confirm several cycles; several debits for one
     // occurrence are ambiguous in this bounded protocol (no guessed allocation).
+    const cohort = hits.filter(h => h.row.id === row.id && h.original === original);
     if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1
-        || hits.filter(h => h.row.id === row.id && h.original === original).length !== 1) continue;
+        || (cohort.length !== 1 && (!explicit || !cohort.every(h => h.explicit)))) continue;
     packet.payments.push({ id: row.id, scheduledDate: original, confirmed: true,
       intent: 'minimum', debitId, postedOn: tx.date, amount: tx.amount,
       currency: 'cad', fundingAccountId: map.canonical.id, pending: false, cashIncludedAsOf: asOf,
       movementIdentity: { source: SOURCE, debitId },
-      ...(byNote ? { evidence: 'card-payment-note', coverageRef: coverageReference(tx), debtId: row.debtId } : {}),
+      ...(explicit ? { evidence: STATEMENT_NOTE } : byNote ? { evidence: 'card-payment-note', coverageRef: coverageReference(tx), debtId: row.debtId } : {}),
       ...(verifiedIndependentOwnerDebitIds.length ? { verifiedIndependentOwnerDebitIds } : {}) });
   }
   // Payment pending: one pending categorized debit for one occurrence, with no

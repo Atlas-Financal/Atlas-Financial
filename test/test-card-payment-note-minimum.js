@@ -205,4 +205,51 @@ for (const name of ['Triangle Mastercard', 'MBNA']) {
     && owned(unpaired.live.report.currentPeriodActuals) === 0, 'unpaired note: no row stays marked owned');
 }
 
+// #2301: two separately posted manual-card debits name the same statement.
+// No issuer receipt, change in cash timing or new cash movement is asserted.
+{
+  const name = 'Triangle Mastercard';
+  const CLOSE = '2035-09-17';
+  const fixture = (statementDay, edit) => world({ card: 'triangle', id: 'triangle',
+    payee: 'CAN TIRE MC', note: 'card payment: ' + name, amount: 22,
+    edit: x => {
+      const first = x.payload.transactions[0];
+      first.notes += statementDay ? '\nminimum: ' + name + ', ' + statementDay + ' statement' : '';
+      x.payload.transactions.push({ ...first, id: 98004, date: NOW, amount: 24 });
+      x.payload.accounts[0].balance -= 24;
+      edit?.(x);
+    } });
+  const explicit = run(fixture(CLOSE));
+  check(explicit.evidence.payments.length === 2, 'two distinct posted statement legs reach Forecast');
+  check(explicit.state.payments.length === 2 && explicit.state.payments.every(p =>
+    p.scheduledDate === ORIGINAL && p.date === DUE && p.minimumConfirmationSource === 'household-statement-note'
+    && p.issuerMinimumStatus === 'satisfied'), 'both legs settle the same original occurrence and no other');
+  check(explicit.row?.householdPaymentStatus === 'paid' && explicit.row?.cashPaid === 46,
+    'the moved due row is paid by both partials once');
+  check(explicit.state.payments.map(p => p.cashSentOn).join() === '2035-10-05,' + NOW,
+    'both cash dates remain actual');
+  check(explicit.available === run(fixture(null)).available, 'opening cash is not deducted a second time');
+  toConfirm(run(fixture(null)), 'only the legacy card destination (manual card)');
+  toConfirm(run(fixture(ORIGINAL)), 'the original scheduled day is not the statement closing date');
+  toConfirm(run(fixture(DUE)), 'the moved due day does not also identify the statement');
+  toConfirm(run(fixture(CLOSE, x => { delete x.data.debts[0].statementCloseDay; })),
+    'an unavailable close date cannot be inferred from a due date');
+  const offset = run(fixture(CLOSE, x => {
+    const [first] = x.payload.transactions;
+    x.payload.transactions.push(
+      { ...first, id: 98100, date: '2035-10-03', amount: 17, notes: 'Invented cancelled autopay' },
+      { ...first, id: 98101, date: '2035-10-03', amount: -17, notes: 'Invented offset to cancelled autopay' }
+    );
+  }));
+  check(offset.evidence.payments.length === 2 && offset.row?.cashPaid === 46,
+    'separate offsetting rows do not become statement payments');
+  toConfirm(run(fixture(CLOSE, x => { x.payload.transactions[1].id = 98001; })),
+    'an ambiguous duplicate cannot settle the minimum');
+  toConfirm(run(fixture(CLOSE, x => { x.payload.transactions[1].is_pending = true; })),
+    'a pending second leg does not settle the minimum');
+  toConfirm(run(fixture(CLOSE, x => {
+    x.payload.transactions[1].notes += '\nminimum: ' + name + ', ' + DUE + ' statement';
+  })), 'two statement markers on a leg do not settle the minimum');
+}
+
 console.log(`  PASS  a noted TD minimum is confirmed by the card's paired credit, else To confirm (${checks} checks)`);
