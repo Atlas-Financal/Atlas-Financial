@@ -843,7 +843,8 @@
         payments.push({ id: row.id, scheduledDate: record.scheduledDate, date: dueDate,
           occurrenceKey: row.id + '@' + record.scheduledDate,
           ...(category?.payments.includes(record) ? { minimumConfirmationSource: record.evidence === 'card-payment-note'
-            ? 'card-payment-note-and-credit' : 'household-category' } : {}),
+            ? 'card-payment-note-and-credit' : record.evidence === 'card-statement-minimum-note'
+              ? 'household-statement-note' : 'household-category' } : {}),
           cashPaymentStatus: 'sent', cashPaid: record.amount, cashSentOn: record.postedOn,
           ...(identityCounts.get(record.debitId) > 1 ? { householdPaymentEvidence: 'conflict' } : {}),
           cashInclusionStatus: cashIncluded ? 'included' : 'unconfirmed',
@@ -1447,9 +1448,10 @@
       const key = p?.id + '@' + p?.scheduledDate;
       keys.set(key, (keys.get(key) || 0) + 1);
     }
-    const payments = [], receipts = [];
+    const payments = [], receipts = [], statementNotes = new Map();
     for (const p of packet.payments) {
       const row = (plan.obligations || []).find(r => r.id === p?.id);
+      const explicit = p?.evidence === 'card-statement-minimum-note';
       if (!row || row.effect !== 'payment' || row.nonCash
           || !['triangle', 'mbna', 'tdcc', 'cashback', 'travelvisa'].includes(row.debtId)
           || p.confirmed !== true || p.intent !== 'minimum' || p.pending !== false
@@ -1461,11 +1463,11 @@
           || !['chequing-a', 'chequing-b'].includes(p.fundingAccountId)
           || typeof p.debitId !== 'string' || !/^[a-f0-9]{64}$/.test(p.debitId)
           || minimumCategoryAllocationConflict(plan, p)
-          || counts.get(p.debitId) !== 1 || keys.get(p.id + '@' + p.scheduledDate) !== 1
+          || counts.get(p.debitId) !== 1 || (!explicit && keys.get(p.id + '@' + p.scheduledDate) !== 1)
           || occurrences(row, p.scheduledDate, p.scheduledDate).length !== 1
           || (row.sentPayments != null && !Array.isArray(row.sentPayments))
           || (row.sentPayments || []).some(o => o.scheduledDate === p.scheduledDate)
-          || (p.evidence !== undefined && (p.evidence !== 'card-payment-note'
+          || (!explicit && p.evidence !== undefined && (p.evidence !== 'card-payment-note'
             || !['cashback', 'travelvisa', 'tdcc'].includes(row.debtId)))) continue;
       const due = statementOccurrenceDate(plan, row.id, p.scheduledDate);
       const occurrence = obligationOccurrences(row, p.scheduledDate < due ? p.scheduledDate : due,
@@ -1480,11 +1482,27 @@
       // minimum stays To confirm rather than sent with the issuer unknown.
       const satisfies = occurrence?.confidence === 'confirmed' && occurrence.amount > 0
         && Math.round(p.amount * 100) >= Math.round(occurrence.amount * 100);
+      if (explicit) {
+        if (occurrence?.confidence !== 'confirmed' || !(occurrence.amount > 0)) continue;
+        const key = p.id + '@' + p.scheduledDate;
+        const group = statementNotes.get(key) || { amount: 0, minimum: Math.round(occurrence.amount * 100), legs: [] };
+        group.legs.push(p);
+        group.amount += Math.round(p.amount * 100);
+        statementNotes.set(key, group);
+        continue;
+      }
       if (p.evidence === 'card-payment-note' && !satisfies) continue;
       payments.push(p);
       if (satisfies) {
         receipts.push({ id: p.id, date: p.scheduledDate, effectiveAsOf: packet.asOf });
       }
+    }
+    // Household evidence for one statement: no issuer-side posting is made.
+    for (const [key, group] of statementNotes) {
+      if (group.legs.length !== keys.get(key) || !Number.isSafeInteger(group.amount) || group.amount < group.minimum) continue;
+      const { id, scheduledDate } = group.legs[0];
+      payments.push(...group.legs);
+      receipts.push({ id, date: scheduledDate, effectiveAsOf: packet.asOf });
     }
     // Grok Bot Q2: debits whose ledger link contradicts an owner record (the observer's
     // derived packet names them; identities only, validated as such).
