@@ -215,16 +215,66 @@ test('R8 inert without the switch or the database URL', async () => {
   }
 });
 
-test('R9 the session gate is respected: a busy archive session defers, never collides', async () => {
+function busyNotice(out) {
+  const { promise: busy, resolve } = Promise.withResolvers();
+  return { busy, log(line) { out.log(line); if (JSON.parse(line).outcome === 'busy') resolve(); } };
+}
+
+test('R9 the archive release saves the newest clear picture, without another refresh', async () => {
   const db = fakeDatabase();
   const gate = SessionGate.create();
   const release = gate.tryAcquire();
   const observations = Memory.create(), out = quiet();
-  const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: out.log, sessionWaitMs: 20 });
+  const notice = busyNotice(out);
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
+    sessionWaitMs: 10, busyRetryWaitMs: 1000 });
   observations.publish('k', evidence, display(complete()));
-  store.offer(ENV); await new Promise(resolve => setTimeout(resolve, 80));
+  store.offer(ENV);
+  let watchdog;
+  try {
+    await Promise.race([notice.busy, new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error('archive never reported busy')), 1000);
+    })]);
+  } finally { clearTimeout(watchdog); }
   assert.equal(db.opens, 0, 'no session is opened while another holds the archive');
+  const next = '2026-08-21T09:00:00.000Z', latest = '2026-08-21T10:00:00.000Z';
+  observations.publish('k2', laterEvidence(next), display(complete(), next));
+  observations.publish('k3', laterEvidence(latest), display(complete(), latest));
+  // No later offer: retry must read memory at release, not hold a
+  // pre-encoded copy or wait for another completed refresh.
   release();
+  await settle();
+  assert.deepEqual(db.writes.map(row => row.checkedAt), [latest]);
+  const reboot = process_(db);
+  await reboot.store.ready(ENV, CONTEXT);
+  assert.equal(reboot.observations.readClearDisplay(CONTEXT), null, 'restore still needs confirmed identity');
+  reboot.observations.observeBudget(7);
+  assert.equal(reboot.observations.readClearDisplay(CONTEXT).checkedAt, latest);
+});
+
+test('R9b a release after the retry bound does not write or spin', async () => {
+  const db = fakeDatabase();
+  const gate = SessionGate.create(), release = gate.tryAcquire();
+  const observations = Memory.create(), out = quiet();
+  const notice = busyNotice(out);
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
+    sessionWaitMs: 5, busyRetryWaitMs: 15 });
+  observations.publish('k', evidence, display(complete()));
+  store.offer(ENV);
+  let watchdog;
+  try {
+    await Promise.race([notice.busy, new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error('archive never reported busy')), 1000);
+    })]);
+  } finally { clearTimeout(watchdog); }
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(out.lines.filter(line => JSON.parse(line).outcome === 'busy').length, 1);
+  release();
+  await settle();
+  assert.equal(db.opens, 0);
+  store.offer(ENV);
+  await settle();
+  assert.equal(db.writes.length, 1, 'a later normal offer still saves');
 });
 
 test('R10 the SQL layer: fixed table, parameterised, guarded, sanitised', async () => {
