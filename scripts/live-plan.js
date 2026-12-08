@@ -1284,10 +1284,12 @@ function paydayGapCashFromReport(report, canonicalPlan, paydayDate) {
   const movements = [];
   let amountsTrusted = true;
   let pendingGapUnproven = false;
+  let splitGapUnproven = false;
+  const withinGap = row => !!row?.date && String(row.date) > String(openingAsOf)
+    && String(row.date) < String(paydayDate);
   for (const tx of packet.transactions) {
     if (!tx || !tx.date) continue;
-    const inGap = String(tx.date) > String(openingAsOf)
-      && String(tx.date) < String(paydayDate);
+    const inGap = withinGap(tx);
     if (tx.accountRole === 'household-cash'
       && tx.pending === true
       // A bill's pending copy (provider-observe pendingBillCopyIds) still
@@ -1303,6 +1305,16 @@ function paydayGapCashFromReport(report, canonicalPlan, paydayDate) {
       amountsTrusted = false;
       break;
     }
+    // The observer attests group cents, not which side of payday each
+    // component belongs to. Do not publish an exact walk for a split that
+    // straddles either boundary of this gap.
+    if (tx.id != null && String(tx.id) && Forecast.classifyCurrentPeriodTransaction.skipSplitParent(tx, packet)) {
+      const children = packet.transactions.filter(row => row?.parentId != null && String(row.parentId) === String(tx.id));
+      if (inGap ? !children.every(row => withinGap(row) && row.pending !== true) : children.some(withinGap)) {
+        splitGapUnproven = true;
+      }
+      if (inGap) continue;
+    }
     const atlasAccountId = tx.atlasAccountId || tx.account || tx.accountId || null;
     const movement = {
       date: String(tx.date),
@@ -1315,7 +1327,7 @@ function paydayGapCashFromReport(report, canonicalPlan, paydayDate) {
   const gapAttested = packet.paydayGapComplete === true;
   return {
     complete: !!(gapAttested && windowComplete && packetComplete && coversGap
-      && !hasUnmapped && amountsTrusted && !pendingGapUnproven),
+      && !hasUnmapped && amountsTrusted && !pendingGapUnproven && !splitGapUnproven),
     coverageStart,
     coverageThrough,
     movements,
