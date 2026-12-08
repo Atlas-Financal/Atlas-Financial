@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const { world, providerId } = require('./household');
 const { observation } = require('./replay');
 const F = require('../../public/forecast');
-const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
+const { loadStackPage, stripMarkup, billsAccountFigureText } = require('../lib/budget-page-harness');
 const BILLS = '1.00';
 // The printed spellings of a whole-dollar or cent amount (the Stack prints whole dollars without cents).
 const whole = value => '$' + value.toLocaleString('en-US');
@@ -50,7 +50,7 @@ async function proveShortfallServedBudget(seed = 73, day = 5) {
     const shown = stripMarkup(['waterfall', 'cards', 'credit'].map(name => page.blockHtml(name)).join(' '));
     const current = advice.payPeriodViews.find(view => view.timelineRole === 'current');
     const label = redate ? 'verified shortfall' : 'production-shaped opening (#1742)';
-    assert.ok(cards.includes('data-stack-card="billsacct"') && cards.includes('<span class="sc-f">' + whole(Number(BILLS)) + '<i> now</i>'),
+    assert.equal(billsAccountFigureText(cards), whole(Number(BILLS)) + ' now',
       '#1725 ' + label + ': the Stack Bills account card prints the posted Bills balance ' + whole(Number(BILLS)));
     // The payday check is Forecast's to publish: the payday funding schedule is unavailable and the from-today
     // contribution is withheld, so the Stack has nothing to print as a spending permission.

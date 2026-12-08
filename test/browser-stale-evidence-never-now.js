@@ -23,11 +23,15 @@ const clone = value => JSON.parse(JSON.stringify(value));
     // `bodies` is a queue: each /data.json request takes the next entry (the last repeats).
     const open = async (bodies, { clockAt } = {}) => {
       const page = await browser.newPage({ viewport: { width: 390, height: 1000 }, colorScheme: 'light', reducedMotion: 'reduce' });
-      const requests = { data: 0 };
+      const requests = { data: 0, timing: 0 };
       page.on('pageerror', err => errors.push(err.message));
       if (clockAt) await page.clock.install({ time: new Date(clockAt) });
       await page.route('**/*', route => {
         const u = new URL(route.request().url());
+        if (u.origin === 'http://budget.test' && u.pathname === '/client-timing' && route.request().method() === 'POST') {
+          requests.timing++;
+          return route.fulfill({ status: 204 });
+        }
         if (route.request().method() !== 'GET') { writes.push(u.pathname); return route.abort(); }
         if (u.origin !== 'http://budget.test') { external.push(u.origin); return route.abort(); }
         if (u.pathname === '/data.json') {
@@ -50,7 +54,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
     // (ii) A tab left open past the household day never reloads or fetches by itself. It marks
     // itself dated (a notice offers Reload for today), and only a click
     // reloads. Vancouver is UTC-7 in August: 2026-08-20T20:00Z is 13:00 Aug 20; +2h is still Aug 20;
-    // +10h more is 01:00 Aug 21.
+    // +34h more is 01:00 Aug 22, past the one-day grace in OD-068.
     {
       const next = clone(fresh);
       next.meta.asOf = '2026-08-21';
@@ -74,7 +78,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
         Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
       });
-      await page.clock.fastForward('10:00:00');
+      await page.clock.fastForward('34:00:00');
       await page.waitForTimeout(500);
       st = await state();
       ok(requests.data === 1 && await everything() === resources && st.marker === 'first-load',
@@ -108,6 +112,39 @@ const clone = value => JSON.parse(JSON.stringify(value));
       st = await state();
       ok(requests.data === 2 && st.marker === null && !st.notice,
         'a click on Reload for today reloads once: a second /data.json request, a fresh page, no notice', JSON.stringify({ data: requests.data, st }));
+      await page.close();
+    }
+
+    // At a real pay-period boundary, the day watcher also expires the two
+    // current labels without touching the period, the bank date, or data.
+    {
+      const Payday = require('./ledger-simulator/payday-previous-day-budget');
+      const realRead = fs.readFileSync;
+      fs.readFileSync = (file, ...args) => file === Payday.IDENTITY
+        ? JSON.stringify(Payday.IDENTITY_RULES) : realRead.call(fs, file, ...args);
+      let before;
+      try { before = await Payday.serve(Payday.bankReading({ requestDay: Payday.YESTERDAY })); }
+      finally { fs.readFileSync = realRead; }
+      assert.equal(before.observation.qualified, true);
+      const { page, requests } = await open([before.data], { clockAt: Payday.YESTERDAY + 'T20:00:00Z' });
+      const heading = page.locator('[data-stack-period-head]');
+      const bills = page.locator('[data-stack-card="billsacct"] > summary');
+      const figure = bills.locator('.sc-f');
+      const beforeDate = await bills.locator('.sc-s').innerText();
+      const range = await heading.locator('h2').innerText();
+      assert.match(beforeDate, /Bank reading Aug 27/);
+      assert.match(await heading.innerText(), /This pay period/);
+      assert.match(await figure.innerText(), / now$/);
+      await page.waitForTimeout(300); // Let the first-render timing beacon retire before testing the watcher.
+      const timing = requests.timing;
+      await page.clock.fastForward('24:00:00');
+      await page.locator('[data-page-day-notice]').waitFor({ state: 'visible' });
+      assert.doesNotMatch(await heading.innerText(), /This pay period/);
+      assert.doesNotMatch(await figure.innerText(), / now$/);
+      assert.equal(await bills.locator('.sc-s').innerText(), beforeDate);
+      assert.equal(await heading.locator('h2').innerText(), range);
+      assert.equal(requests.data, 1, 'no fetch or reload on payday');
+      assert.equal(requests.timing, timing, 'no timing beacon for the label-only transition');
       await page.close();
     }
 

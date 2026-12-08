@@ -111,7 +111,7 @@
     var f = figure == null && figureOf == null
       ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '')
       : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
-        + (figureOf == null ? '' : '<i>' + (sep || ' / ') + esc(figureOf) + (tail || '') + '</i>') + '</span>';
+        + (figureOf == null ? '' : (kind === 'billsacct' ? '<i data-stack-current-label>' : '<i>') + (sep || ' / ') + esc(figureOf) + (tail || '') + '</i>') + '</span>';
     // The bar sits in the head (always visible, closed or open), full width under the title and figure; an unpublished
     // figure draws an empty track, never a guessed fill.
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';

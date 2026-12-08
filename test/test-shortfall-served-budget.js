@@ -39,7 +39,7 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 
 const Forecast = require('../public/forecast');
 const Live = require('../scripts/live-plan');
-const { loadStackPage } = require('./lib/budget-page-harness');
+const { loadStackPage, billsAccountFigureText } = require('./lib/budget-page-harness');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const periods = { asOf: '2026-09-20', periods: { ytd: { label: 'Invented', months: 6, spending: [{ label: 'Groceries', total: 1800 }] } } };
 const money = value => '$' + value.toLocaleString('en-US');
@@ -104,7 +104,7 @@ const WORLDS = [
     eq(s.current.billsAccountPeriodBalance.amount, w.closing, w.label + ': the current pay period carries the same period-end Bills balance');
 
     // Stack: the posted Bills balance on the Bills account card, and the surplus Forecast publishes for the period.
-    ok(s.cards.includes('data-stack-card="billsacct"') && s.cards.includes('<span class="sc-f">' + money(w.bills) + '<i> now</i>'),
+    eq(billsAccountFigureText(s.cards), money(w.bills) + ' now',
       w.label + ': the Stack Bills account card prints the posted Bills balance ' + money(w.bills));
     const surplus = s.activeView.stackSummary.surplus;
     eq([surplus.terms.income, surplus.terms.household, surplus.amount],
@@ -134,7 +134,7 @@ const WORLDS = [
     eq([allocation.obligations.shortfall, allocation.essentials.wanted, allocation.essentials.shortfall], [25 - 12, 150 - 10, 150 - 10],
       'control: Forecast reports the payday shortfall (obligations 25 - 12, essentials 150 - 10 unfunded)');
     eq(s.balance.amount, 12 - 25 - 150, 'control: period-end Bills ' + (12 - 25 - 150));
-    ok(s.cards.includes('<span class="sc-f">' + money(12) + '<i> now</i>'), 'control: the Stack Bills account card prints the posted Bills balance ' + money(12));
+    eq(billsAccountFigureText(s.cards), money(12) + ' now', 'control: the Stack Bills account card prints the posted Bills balance ' + money(12));
   }
 
   // Known and left unasserted (#1720): the old page's "Current balance and funding details" panel printed
