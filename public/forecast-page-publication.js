@@ -7,7 +7,7 @@
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
   const {
-    addDays, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
+    addDays, aggregateCommitmentCost, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff,
@@ -393,13 +393,21 @@
         && savingsDate(confirmed) && confirmed >= pourStart && confirmed <= periodEnd;
       if ((!visible && !ownerPaid) || (funding.rows || []).filter(item => item.key === row.key).length !== 1) return [];
       const memberKeys = visible?.members || row.members || [];
-      const memberDetails = memberKeys.flatMap(key => {
+      const taggedMembers = memberKeys.flatMap(key => {
         const matches = fundingItems.filter(item => item.key === key);
         if (matches.length !== 1 || !matches[0].commitmentCost?.taggedSpend) return [];
-        const { label, commitmentCost } = matches[0];
-        return [{ key, label, commitmentCost: { taggedSpend: commitmentCost.taggedSpend } }];
+        return [matches[0]];
       });
-      const cost = memberKeys.length === row.members?.length ? row.commitmentCost : null;
+      const memberDetails = taggedMembers.map(({ key, label, commitmentCost }) =>
+        ({ key, label, commitmentCost: { taggedSpend: commitmentCost.taggedSpend } }));
+      // When an expired sibling leaves, the group displays only the surviving
+      // roster. Never carry over a wider tally or claim an unknown group tag.
+      const visibleGroupCostsKnown = visible && !ownerPaid && row.key.startsWith('group:')
+        && row.commitmentCost?.taggedSpend?.status === 'known'
+        && taggedMembers.length > 0 && taggedMembers.length === memberKeys.length
+        && taggedMembers.every(item => item.commitmentCost.taggedSpend.status === 'known');
+      const cost = memberKeys.length === row.members?.length ? row.commitmentCost
+        : visibleGroupCostsKnown ? aggregateCommitmentCost(taggedMembers, asOf) : null;
       // #1767: every visible item opens, tagged or not; an owner-paid row still needs its tagged tally.
       if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
