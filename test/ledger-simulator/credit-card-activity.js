@@ -53,7 +53,39 @@ function activity(html, section) {
   return found[1];
 }
 
+// Same posted payer/card legs; the existing qualified split alone says
+// whether the money went to current purchases or to the previous balance.
+async function proveCurrentPurchaseRepayment() {
+  const fixture = require('../fixtures/card-purchase-coverage-data');
+  const Live = require('../../scripts/live-plan');
+  const read = async (purpose, edit) => {
+    const x = fixture('backfill');
+    x.payload.transactions.slice(1).forEach(tx => { tx.category_name = 'Payment, Transfer'; tx.notes = null; });
+    x.payload.transactions[2].payee = x.payload.transactions[2].original_name = 'PAYMENT - THANK YOU';
+    x.payload.accounts.forEach(row => { row.last_fetch = x.asOf + 'T17:00:00Z'; });
+    if (purpose) fixture.confirm(x, 'invented-purpose', 80002, 80003,
+      purpose === 'purchases' ? [[80001, 80]] : [], purpose === 'purchases' ? 0 : 80,
+      purpose === 'purchases' ? null : 'prior-debt');
+    edit?.(x);
+    const page = await loadStackPage({ data: Live.fromObservation(x).data });
+    assert.equal(page.status(), 'rendered');
+    const view = page.context().recommendation.payPeriodViews.find(v => v.start === page.selectedKey());
+    const line = view.stackSummary.credit.lines.find(row => row.id === x.cardId);
+    return { line, view };
+  };
+  const old = await read('prior-debt'), current = await read('purchases'), ambiguous = await read(null);
+  assert.equal(old.line.paidBack.amount, current.line.paidBack.amount, 'the generic posted payment is the same in both');
+  assert.equal(old.line.spent.amount, current.line.spent.amount, 'the period purchase cost is the same in both');
+  assert.equal(old.line.currentPurchaseRepayment?.amount, 0, 'a payment proved to be prior debt did not repay the new charge');
+  assert.equal(current.line.currentPurchaseRepayment?.amount, 80, 'the proved current purchase paid once');
+  assert.equal(ambiguous.line.currentPurchaseRepayment?.amount ?? null, null, 'an unallocated payment is not a proved zero');
+  assert.equal(old.line.minimumPaid.amount, current.line.minimumPaid.amount, 'the new statistic cannot pay the minimum');
+  assert.equal(old.line.deduction.amount, current.line.deduction.amount, 'does not replace the independent deduction');
+  assert.equal(old.view.stackSummary.surplus.amount, current.view.stackSummary.surplus.amount);
+}
+
 async function proveCreditCardActivity() {
+  await proveCurrentPurchaseRepayment();
   const one = await render([payment, receipt, purchase, pendingPurchase, interest,
     { ...purchase, id: 'old', date: '2026-08-10', displayedPayee: 'Earlier period' },
     { ...purchase, id: 'future', date: '2026-08-21', displayedPayee: 'After cutoff' }]);
