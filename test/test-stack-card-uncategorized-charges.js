@@ -76,10 +76,11 @@ function assertPublishedRemainder(page, amount, displayed) {
   assert.doesNotMatch(page.waterfall + page.sheet, /Not yet known|At least|As of/i);
 }
 
-function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, paid, target = 25) {
+function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, paid, target = 25, shownPaid = String(paid)) {
+  const paidText = shownPaid.replace('.', '[.]');
   assert.equal(line.minimumCovered.value, true);
   assert.doesNotMatch(tile, /stack-credit-tick|Minimum covered/, 'the row prints no check mark');
-  assert.match(tile, new RegExp(`>\\+\\$${paid}</span><i class="stack-credit-of"> / \\$${target}</i>`));
+  assert.match(tile, new RegExp(`>\\+\\$${paidText}</span><i class="stack-credit-of"> / \\$${target}</i>`));
   assert.match(sheet, /<dt>Minimum<\/dt><dd[^>]*><span[^>]*>\$25<\/span> <span[^>]*>✓<\/span>/);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
   assert.equal(summary.credit.totals.minimumsCoveredCount, 1);
@@ -89,7 +90,7 @@ function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, pa
   assert.equal(Math.round(paidBack.amount), paid);
   assert.equal(Math.round(total.amount), target);
   assert.equal(total.amount, line.target.amount, 'the head target is this card\'s target');
-  assert.match(credit, new RegExp(`data-stack-credit-total><span class="stack-credit-x[^"]*">\\$${paid}</span><i> / \\$${target}</i>`));
+  assert.match(credit, new RegExp(`data-stack-credit-total><span class="stack-credit-x[^"]*">\\$${paidText}</span><i> / \\$${target}</i>`));
   assert.match(credit, new RegExp(`stack-credit-bar"[^>]*><i style="width:${(Math.min(1, paidBack.amount / total.amount) * 100).toFixed(1)}%">`));
   assert.doesNotMatch(waterfall, /wf-check|Minimum paid|✓/, 'the dropdown prints no check mark');
 }
@@ -263,7 +264,7 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   const nearlyCovered = await render([candidate('Transfer')], { paymentAmount: 116.60, editObservation: useOverLimitCard });
   assert.equal(nearlyCovered.line.paidBack.amount, 116.60);
   assertUnknownRepayment(nearlyCovered);
-  assertPaidMinimum(nearlyCovered, 117, 117);
+  assertPaidMinimum(nearlyCovered, 117, 117, '116.60');
   assertUnknownRemainderWithPaidMinimum(nearlyCovered);
   assertUnknownStillOwing(nearlyCovered);
 

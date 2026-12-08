@@ -498,7 +498,7 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   const zeroDue = src.replace('const min = published === 0 ? null : published;', 'const min = published;');
   ok(zeroDue !== src && run(zeroDue) === false, 'MUTANT: a published $0 minimum read as a minimum due is caught');
   // The printed sign: "+" on a payment, nothing on $0, never a minus (OD-033: the left side is never a net).
-  const noSign = src.replace("const signed = r => (r.x > 0 ? '+' + money(r.x) : money(r.x));", 'const signed = r => money(r.x);');
+  const noSign = src.replace("const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));", 'const signed = r => money(r.x);');
   ok(noSign !== src && run(noSign) === false, 'MUTANT: X printed without its "+" is caught');
   const zeroPlus = src.replace('r.x > 0 ?', 'r.x >= 0 ?');
   ok(zeroPlus !== src && run(zeroPlus) === false, 'MUTANT: a "+$0" (a sign on nothing) is caught');

@@ -22,6 +22,13 @@
   // The page's one money format (StackBlocks.money, whole dollars); '' for an unpublished amount.
   const money = v => window.StackBlocks.money(v);
   const repaymentMoney = v => window.StackBlocks.money(v, { cents: v > 0 && v < 0.5 });
+  const roundedToZero = v => num(v) && v > 0 && v < 0.5;
+  const hidesShortfall = (paid, target) => num(paid) && num(target) && paid < target
+    && money(paid) === money(target);
+  const progressMoney = (v, exact) => window.StackBlocks.money(v, { cents: !Number.isInteger(v)
+    && (exact || roundedToZero(v)) });
+  const paidMoney = r => progressMoney(r.x, hidesShortfall(r.x, r.target));
+
   const amountOf = figure => (figure && num(figure.amount) ? figure.amount : null);
   // The pending-row marker in the card sheet: a hollow dot with the accessible name "pending" (no printed word, rule B5).
   const PENDING_DOT = '<span class="stack-sheet-txp" role="img" aria-label="pending"></span>';
@@ -127,10 +134,10 @@
   // payment). The visible figure stays the number (with the pending ellipsis when pending); role="img" makes the name
   // the announcement.
   const xName = r => (r.x == null ? '' : (r.sentOnly ? 'Confirmed payment sent ' : 'Paid back ')
-    + money(r.x) + (r.paidPending ? ', payment pending' : ''));
+    + paidMoney(r) + (r.paidPending ? ', payment pending' : ''));
   // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
   // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
-  const signed = r => (r.x > 0 ? '+' + money(r.x) : money(r.x));
+  const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));
   const figureHtml = r => {
     // Class tokens only, from this file's fixed vocabulary: the tone ('', 'good', 'bad') and the shell's trust treatment
     // (StackBlocks.estClass: now always ''), never a published string.
@@ -139,7 +146,7 @@
     const targetSoft = r.targetSoft;
     return (r.paidPending ? PENDING_MARK : '')
       + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
-      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${esc(repaymentMoney(r.target))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
+      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   const paidOfSpent = line => (amountOf(line.paid) != null && amountOf(line.spent) != null
     ? `${money(amountOf(line.paid))} of ${money(amountOf(line.spent))}` : '');
@@ -190,8 +197,8 @@
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
       + '<span class="stack-credit-sr">paid back / total to pay back</span>'
       + (paid != null || target != null
-        ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(money(paid))}</span>` : dash}`
-          + (target != null ? `<i> / ${esc(repaymentMoney(target))}</i>` : `<i> / ${dash}</i>`) + '</span>'
+        ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${paid != null ? `<span class="${paidClass}">${esc(progressMoney(paid, hidesShortfall(paid, target)))}</span>` : dash}`
+          + (target != null ? `<i> / ${esc(progressMoney(target, hidesShortfall(paid, target)))}</i>` : `<i> / ${dash}</i>`) + '</span>'
         : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>—</span>')
       + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
       // A bar with no ratio to draw (a side withheld, or nothing to pay back) is an empty track, never a guessed fill.
@@ -285,7 +292,7 @@
         ? rowHtml('Minimum', soft(repaymentMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
         : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
       + (!heloc && r.x != null ? rowHtml(r.sentOnly ? 'Confirmed payment sent' : 'Paid back',
-        (r.paidPending ? PENDING_MARK : '') + soft(formatMoney(r.x), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : line.paidBack)))) : '')
+        (r.paidPending ? PENDING_MARK : '') + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : line.paidBack)))) : '')
       + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
       + (r.chargesUnavailable && line.stillToPayBack?.amount === null ? rowHtml('Repayment coverage', 'Not yet known') : '')
       + '</dl>'

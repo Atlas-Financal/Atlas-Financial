@@ -166,20 +166,21 @@ console.log('7. The one money format: whole dollars, printed by StackBlocks.mone
   });
   ok(!own.length, 'every block prints money through StackBlocks.money and formats none itself', own.join(', '));
   const cuts = BLOCKS.flatMap(n => (read(`public/stack-${n}.js`).match(/cents: true/g) || []).map(() => n));
-  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'sheet']),
-    'the waterfall equation, the Budget card reserve row and the two transaction lists each request cents at one formatting point', cuts.join(', '));
-  // Guard that cents: true in stack-cards.js is confined to two places: Bills account transaction rows (txMoney -> accountRow)
-  // and the one Budget reserve row, which prints the published deduction at the waterfall's precision (#2135). It never
-  // appears in the Bills, Savings or Budget heads, category rows or the Bills account closed head.
+  ok(JSON.stringify(cuts) === JSON.stringify(['waterfall', 'cards', 'cards', 'cards', 'sheet']),
+    'the five named formatting points include the Bills account narrow cents exception', cuts.join(', '));
+  // Cards request cents only for Bills-account transactions, the Budget reserve
+  // and a nonzero Bills balance that would otherwise print as zero.
   const cardsSrc = read('public/stack-cards.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const txMoneyFn = /function txMoney\([^)]*\)\s*\{[^}]*\}/.exec(cardsSrc);
   const accountRowFn = /function accountRow\([^)]*\)\s*\{[^}]*\}/.exec(cardsSrc);
   ok(!!txMoneyFn && /cents: true/.test(txMoneyFn[0]) && (cardsSrc.match(/txMoney\(/g) || []).length === 2
     && !!accountRowFn && /txMoney\(/.test(accountRowFn[0]),
-  'in stack-cards.js, cents: true lives in txMoney (called only by accountRow) and nowhere else but the Budget reserve row');
+  'in stack-cards.js, cents: true lives in txMoney (called only by accountRow) and not reused by other rows');
   const centsUses = (cardsSrc.match(/cents: true/g) || []).length;
   const reserveCents = cardsSrc.includes('money(reserveFigure, { cents: true })');
-  ok(centsUses === 2 && reserveCents, 'stack-cards.js has exactly two cents: true uses: txMoney and the Budget reserve row (the reserve figure)', String(centsUses));
+  const bankCents = /var now = isNum\(amount\) && amount !== 0 && amount > -0\.5 && amount < 0\.5\s*\? root\.StackBlocks\.money\(amount, \{ cents: true \}\) : money\(amount\)/.test(cardsSrc);
+  ok(centsUses === 3 && reserveCents && bankCents,
+    'only transaction, reserve and narrow nonzero Bills balance use cents: true', String(centsUses));
 }
 
 console.log('8. a sheet holds the page still (the browser proof is test/browser-stack-sheet-scroll.js, local; iOS Safari bug, owner phone, 2026-11-20)');

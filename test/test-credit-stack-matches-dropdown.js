@@ -94,7 +94,7 @@ function read2(card, wf) {
     descriptors: /Paid back|Target|Left|Minimum|Owed|✓/.test(text(wf)), line: text(line), linePaid: dollars(linePaid), lineCredit: dollars(lineCredit) };
 }
 // Section 4's agreement, read from the rendered page only (whole dollars, as printed).
-function agree(p, label, expectedDropdownIds) {
+function agree(p, label, expectedDropdownIds, targetCentsHiddenByTileRounding = 0) {
   // Expected membership is stated by each invented fixture, not inferred from
   // the tiles under test. Keep duplicates so an extra repeated row also fails.
   ok(Array.isArray(expectedDropdownIds), `${label}: the fixture states the expected dropdown membership`);
@@ -126,8 +126,8 @@ function agree(p, label, expectedDropdownIds) {
     ok(p.linePaid === (p.totals.capped == null ? null : Math.round(p.totals.capped)), `${label}: the waterfall Credit line's paid figure is the published capped total`, p.line);
     ok(p.lineCredit === (p.totals.due == null ? null : Math.round(p.totals.due)), `${label}: the waterfall Credit line's second figure is the published minimums due`, p.line);
   }
-  ok(p.headPaid === [...p.tiles.values()].reduce((s, tile) => s + (tile.paid ?? 0), 0) && p.headTarget === open.reduce((s, [, t]) => s + t.target, 0),
-    `${label}: the head is the sum of displayed payments over the sum of targets`, p.head);
+  ok(p.headPaid === [...p.tiles.values()].reduce((s, tile) => s + (tile.paid ?? 0), 0) && Math.round(p.headTarget * 100) === open.reduce((s, [, t]) => s + Math.round(t.target * 100), 0) + targetCentsHiddenByTileRounding,
+    `${label}: the head uses the same cards, accounting for the fixture’s tile rounding`, p.head);
 }
 
 // 1. A completed pay period (invented world: periods 09-18..10-01 and 10-02..10-15; a 25.00 minimum due 09-25; 20.00 left
@@ -161,7 +161,7 @@ console.log('1. A completed pay period: the dropdown prints the remainder Foreca
 
 // 2. A current pay period (the invented card week, test/fixtures/stack-card-week, worked in test-credit-paid-back.js):
 //   Travel target 236.00, paid back 100.00, 136.00 still; Cash Back target 114.20, paid back 250.00, 0 still (floored);
-//   every other card target 0. Deduction (E) 6.25. Head Σ paid 350.00 over Σ target 350.20, printed $350 / $350.
+//   every other card target 0. Deduction (E) 6.25. Head Σ paid 350.00 over Σ target 350.20, printed $350 / $350.20.
 const wk = week.fixture();
 const wkArgs = [wk.plan, wk.asOf, { debts: wk.debts, currentPeriodActuals: wk.packet, cardPeriodBalanceEvidence: wk.balanceEvidence, cardLiveOverlay: wk.overlay }];
 const wkWorld = { debts: wk.debts, asOf: wk.asOf, plan: wk.plan };
@@ -179,7 +179,7 @@ console.log('2. A current pay period: the head is Σ paid back / Σ target; the 
   ok(v.stackSummary.creditBreakdown.basis === 'targets' && Math.round(v.stackSummary.creditBreakdown.stillToPayBack.amount * 100) === 13600,
     'the published remainder is 136.00 + 0, on the targets basis', JSON.stringify(v.stackSummary.creditBreakdown.stillToPayBack));
   const p = current();
-  ok(p.head === '$350 / $350' && !p.headGreen, 'the head reads $350 / $350 and stays plain: Cash Back\'s overpayment never covers Travel', p.head);
+  ok(p.head === '$350 / $350.20' && !p.headGreen, 'the head reads $350 / $350.20 and stays plain: Cash Back\'s overpayment never covers Travel', p.head);
   ok(p.tiles.get('travelvisa').paid === 100 && p.tiles.get('travelvisa').target === 236 && p.tiles.get('cashback').paid === 250 && p.tiles.get('cashback').target === 114,
     'the rows read +$100 / $236 and +$250 / $114', JSON.stringify([...p.tiles]));
   // D3c: Travel's planned repayment is its 60.00 minimum, fully paid toward it (100.00 paid back, capped at 60);
@@ -188,7 +188,7 @@ console.log('2. A current pay period: the head is Σ paid back / Σ target; the 
     && p.drop.get('cashback').paid === null && p.drop.get('cashback').target === null,
     'the dropdown: no caption, Travel $60 / $60 (paid toward the minimum, capped) and Cash Back — / —', JSON.stringify([...p.drop]));
   ok(p.line === '− Credit $60 / $60' && p.lineCredit === 60, 'the Credit line reads $60 / $60: the capped paid total over the minimums due (the 6.25 deduction stays in the Surplus)', p.line);
-  agree(p, 'current', ['travelvisa', 'cashback', 'triangle', 'mbna']);
+  agree(p, 'current', ['travelvisa', 'cashback', 'triangle', 'mbna'], 20);
 }
 
 // 3. A card over its limit (the invented card-coverage world, as in test-credit-paid-back.js 2a): a manual pay-down card 200.00
@@ -229,7 +229,7 @@ console.log('5. Mutants: each must fail a check above');
   const overMinimums = csrc.replace("const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;", 'const pb = t.minimumsPaid;')
     .replace("const tg = t.target && typeof t.target === 'object' ? t.target : null;", 'const tg = t.minimumsDue;');
   const om = current(real, file => (file === 'public/stack-credit.js' ? overMinimums : read(file)));
-  ok(overMinimums !== csrc && om.head !== '$350 / $350', 'MUTANT: the head restored to paid over the minimums due is caught', om.head);
+  ok(overMinimums !== csrc && om.head !== '$350 / $350.20', 'MUTANT: the head restored to paid over the minimums due is caught', om.head);
   const msrc = read('public/forecast-card-period.js');
   const everyLine = msrc.replace('const unseenPaid = coverageLines.filter(line => line.paidBack.amount === null);',
     'const unseenPaid = lines.filter(line => line.paidBack.amount === null);');
