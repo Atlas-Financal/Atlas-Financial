@@ -2822,7 +2822,7 @@
     const unique = new Map();
     const rowCounts = new Map(), groupChildren = new Map(), groupHeaders = new Set();
     const isAccountlessGroup = tx => tx?.accountRole === 'unmapped' && tx.isGroup === true && tx.isLedgerGroup === true;
-    if (packet.transactions.some(isAccountlessGroup)) for (const tx of packet.transactions) {
+    if (packet.transactions.some(tx => isAccountlessGroup(tx) || tx?.savingsItemMarkersAbsent === true)) for (const tx of packet.transactions) {
       if (tx?.id != null) {
         const id = String(tx.id);
         rowCounts.set(id, (rowCounts.get(id) || 0) + 1);
@@ -2852,6 +2852,26 @@
             && child.isGroup !== true && child.accountRole !== 'unmapped')
           && children.reduce((sum, child) => sum + (savingsCents(child.amount, true) ?? NaN), 0) === savingsCents(tx.amount, true)) {
         groupHeaders.add(id);
+        unique.set(id, tx);
+        continue;
+      }
+      // A proved debt-side interest posting is not an operating/reserve
+      // movement. Keep it in the packet; waive only this Savings role veto.
+      const independentHelocInterest = tx.accountRole === 'heloc' && identity === 'heloc'
+        && aliases.every(account => account == null || account === identity)
+        && !derived.pools.some(pool => pool.accountId === identity) && rowCounts.get(id) === 1 && !children?.length
+        && tx.helocFinanceChargeIdentity === true && tx.savingsItemMarkersAbsent === true
+        && savingsCents(tx.amount, true) > 0 && tx.currency.toUpperCase() === 'CAD'
+        && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+        && !tx.coverageCurrencyConflict && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous
+        && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null
+        && !tx.recurringId && !tx.representedBill && !tx.billVerifiedNote
+        && !tx.isIncome && !tx.externalCashDeposit && !tx.cashWithdrawalIdentity && !tx.kindHint && !tx.cardPaymentIdentity && !tx.cardPaymentDestination
+        && !tx.cardPaymentNoteDestination && !tx.minimumCategoryDebt && !tx.provedPayerReceipt
+        && !tx.payingSideCardPaymentKind && !tx.internalTransferIdentity && !tx.tfrReference
+        && !tx.tfrDirection && !tx.bankTfrReceipt && !isInternalHouseholdTransfer(tx)
+        && !links?.evidence.some(item => item.transactionRef === id);
+      if (independentHelocInterest) {
         unique.set(id, tx);
         continue;
       }

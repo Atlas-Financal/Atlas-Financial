@@ -22,7 +22,60 @@ function probe(change, expected) {
   assert.deepEqual(status.period, status.funding);
   assert.doesNotMatch(JSON.stringify(status), /diagnostic privacy witness|invented-unknown-role|chequing-a|food-1|2026-10/);
 }
+function proveIndependentHelocInterest() {
+  const O = require('../../scripts/provider-observe');
+  const data = fixture();
+  const { payload, accountMap } = require('../fixtures/savings-v2-observation-data').input();
+  accountMap.mappings.push({ providerAccountId: 'invented-debt-account', atlasRole: 'heloc',
+    canonical: { collection: 'debts', id: 'heloc' } });
+  accountMap.savingsLinks = { version: 1, anchorRevision: 1, links: [{
+    tagId: 501, goalRef: { kind: 'commitment', id: 'near' }, occurrenceDate: '2026-10-12',
+    effectiveFrom: '2026-10-02', effectiveThrough: '2026-10-31',
+  }] };
+  const raw = { id: 'invented-debt-interest', account_id: 'invented-debt-account', date: '2026-10-03',
+    amount: '7', currency: 'cad', notes: null, tags: [], original_name: 'PURCHASE INTEREST', is_pending: false };
+  const advise = d => F.recommend(d.plan, d.meta.asOf, { weeklyVariable: 40, ...d.liveOverlay });
+  const before = advise(data);
+  assert.equal(before.savingsFunding.status, 'ready');
+  const read = (amend, mutate = () => {}) => {
+    const ledgerInput = { ...raw, ...amend };
+    mutate(ledgerInput);
+    const report = O.observe({ provider: 'lunchmoney', data, accountMap,
+      payload: { ...payload, transactions: [ledgerInput] }, fetchedAt: payload.fetchedAt });
+    const packet = report.currentPeriodActuals;
+    assert.equal(packet.transactions.length, 1);
+    return packet.transactions[0];
+  };
+  const add = (row, d = fixture()) => {
+    d.liveOverlay.currentPeriodActuals.transactions.push(row);
+    return d;
+  };
+  const row = read({});
+  const actual = advise(add(row));
+  assert.equal(actual.savingsFunding.status, 'ready', 'independent issuer interest no longer blocks daily Savings');
+  assert.equal(row.savingsItemMarkersAbsent, true);
+  assert.deepEqual(actual.savingsFunding.period, before.savingsFunding.period);
+  assert.deepEqual(actual.savingsFunding.rows, before.savingsFunding.rows);
+  assert.equal(actual.payPeriodViews.find(p => p.timelineRole === 'current').afterHouseholdBudget,
+    before.payPeriodViews.find(p => p.timelineRole === 'current').afterHouseholdBudget);
+  assert.doesNotMatch(JSON.stringify(row), /invented-debt|PURCHASE INTEREST|501|savings-marker-input/);
+
+  for (const [amend, mutate] of [
+    [{ notes: 'item: invented goal' }], [{ notes: 'memo; item: invented goal' }],
+    [{ notes: 'memo\nitem: invented goal' }], [{ tag_ids: [501] }], [{ tags: [{ id: 501 }] }],
+    [{ tags: 'unreadable' }], [{ notes: { text: 'unreadable' } }],
+    [{}, raw => { delete raw.notes; }], [{}, raw => { delete raw.tags; }],
+    [{ recurring_id: 91 }], [{ is_group_parent: true }], [{ kind: 'payment' }],
+  ]) {
+    const candidate = read(amend, mutate);
+    assert.equal(candidate.savingsItemMarkersAbsent, undefined);
+    assert.equal(advise(add(candidate)).savingsFunding.status, 'unavailable');
+  }
+  return row;
+}
+
 function proveSavingsTransactionHoldStatus() {
+  proveIndependentHelocInterest();
   const field = patch => rows => Object.assign(rows[1], patch);
   probe(field({ id: null, date: 'invalid', amount: null, currency: 'usd' }), 'row-identity-unavailable:household-cash');
   probe(field({ date: 'invalid', amount: null, currency: 'usd' }), 'row-date-unavailable:household-cash');
@@ -56,5 +109,5 @@ function proveSavingsTransactionHoldStatus() {
       'the assistant refuses a diagnostic outside the closed code list');
   } finally { F.recommend = recommend; }
 }
-module.exports = { proveSavingsTransactionHoldStatus };
+module.exports = { proveSavingsTransactionHoldStatus, proveIndependentHelocInterest };
 if (require.main === module) proveSavingsTransactionHoldStatus();
