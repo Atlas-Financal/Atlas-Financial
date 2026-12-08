@@ -973,8 +973,16 @@ const App = (() => {
         try {
           const response = await fetch('/data.json?refresh=status', {
             credentials: 'same-origin', cache: 'no-store', signal: read.signal,
+          }).catch(error => {
+            // Fetch reports a connection failure before headers as TypeError.
+            // Abort and all response/body decisions have their own paths.
+            if (!read.signal.aborted && current() && error?.name === 'TypeError') {
+              later();
+              return null;
+            }
+            throw error;
           });
-          if (retryTimedOutRead()) return;
+          if (response === null || retryTimedOutRead()) return;
           const refreshState = response.headers?.get('X-Atlas-Refresh-State');
           const admitted = refreshState !== 'running'
             && response.headers?.get('X-Atlas-Observation-Qualified') === 'true'

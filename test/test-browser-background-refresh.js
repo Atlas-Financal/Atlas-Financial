@@ -250,7 +250,7 @@ async function main() {
     await until(() => reports.length === 5, 'the previous poll reports superseded');
     assert.deepEqual(reports.at(-1), { refreshInstall: 'superseded' });
     await until(() => blockedStatusReads === 7, 'replacement status read completes');
-    for (const mode of ['recover', 'withheld', 'deadline']) {
+    for (const mode of ['recover', 'closed', 'withheld', 'deadline']) {
       let now = Date.now(), reads = 0, forceCalls = 0, aborted = 0, pending = false;
       const reports = [];
       class PollClock extends Date { static now() { return now; } }
@@ -273,6 +273,7 @@ async function main() {
           if (route === '/data.json?refresh=status') {
             assert.equal(pending, false, 'never overlap a stalled read with its retry');
             if (++reads === 1) {
+              if (mode === 'closed') return Promise.reject(new TypeError('invented connection closed before headers'));
               pending = true;
               return new Promise((_, reject) => options.signal.addEventListener('abort', () => {
                 pending = false;
@@ -297,14 +298,14 @@ async function main() {
       assert.ok(refresh?.listeners.click?.length);
       refresh.listeners.click.forEach(fn => fn());
       await until(() => reads === 2 || shows('Refresh status could not be confirmed'), 'stalled status read resolves');
-      assert.equal(aborted, 1, 'cancel the stalled status read');
+      assert.equal(aborted, mode === 'closed' ? 0 : 1, 'abort a stall, not a read already closed');
       assert.equal(forceCalls, 1, 'status retry must not start another provider refresh');
       if (mode === 'deadline') {
         assert.equal(reads, 1, 'do not retry at the overall deadline');
         assert.equal(app.data, before);
       } else {
-        assert.equal(reads, 2, 'retry after one stalled status read inside the window');
-        if (mode === 'recover') {
+        assert.equal(reads, 2, 'retry a stalled or closed status read inside the window');
+        if (mode === 'recover' || mode === 'closed') {
           await until(() => reports.length === 1, 'qualified retry installs in the same tab');
           assert.deepEqual(reports, [{ refreshInstall: 'installed' }]);
           assert.notEqual(app.data, before);
@@ -315,7 +316,7 @@ async function main() {
       }
       await new Promise(resolve => setTimeout(resolve, 40));
       assert.equal(reads, mode === 'deadline' ? 1 : 2, 'no more polling after a terminal outcome');
-      assert.equal(reports.length, mode === 'recover' ? 1 : 0);
+      assert.equal(reports.length, mode === 'recover' || mode === 'closed' ? 1 : 0);
     }
     console.log('Browser opens without waiting; status separates publication, refusal and guarded installation.');
   } finally {
