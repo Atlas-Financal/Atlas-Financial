@@ -102,6 +102,43 @@ async function main() {
     assert.equal(statusReads, finalReads, 'the completed read terminates polling');
     assert.equal(publications, 1, 'only one qualified data update renders');
     assert.deepEqual(browserStatus, [['atlas-refresh-install', 'installed']]);
+    // Cold shell, then the same verified archive supplied while fresh work
+    // is still running, then the terminal fresh response. All are one open.
+    let archived = false, fresh = false, bootReloads = 0;
+    const saved = structuredClone(first);
+    saved.liveOverlay.retainedRefresh = { asOf: first.meta.asOf,
+      observedAt: Fixture.payload().fetchedAt, attempt: { qualified: false } };
+    const nextBuild = structuredClone(first);
+    nextBuild.plan.startingCash.breakdown.find(x => x.id === 'chequing-a').value += 3;
+    const boot = await loadStackPage({ data: shell, globals: {
+      location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { bootReloads++; } },
+      console: { ...console, debug() {} },
+      setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 20 : ms); },
+      fetch(url) {
+        const route = String(url);
+        const status = route === '/data.json?refresh=status';
+        const initial = route === '/data.json';
+        if (!status && !initial) return Promise.resolve({ ok: true, json: async () => ({}) });
+        return Promise.resolve({ ok: true, headers: new Headers(status && fresh
+          ? { 'X-Atlas-Observation-Qualified': 'true', 'X-Atlas-Refresh-Admission': 'eligible-for-display' }
+          : { 'X-Atlas-Refresh-State': 'running' }),
+        json: async () => structuredClone(status && fresh ? nextBuild : status && archived ? saved : shell) });
+      },
+    } });
+    const bootApp = require('node:vm').runInContext('App', boot.sandbox);
+    const bootRoot = boot.document.__root;
+    const sees = phrase => boot.document.created.some(node => node.textContent.includes(phrase));
+    await until(() => sees('Updating. Current data is not available yet.'), 'cold open explicitly says it is updating');
+    archived = true;
+    await until(() => bootApp.data?.liveOverlay?.retainedRefresh?.observedAt === saved.liveOverlay.retainedRefresh.observedAt,
+      'the same tab installs the verified dated archive before the refresh finishes');
+    assert.ok(sees('Updating. Showing the last complete refresh.'));
+    fresh = true;
+    await until(() => bills(bootApp.data) === bills(nextBuild), 'the same tab installs the qualified new picture');
+    assert.equal(bootApp.data.liveOverlay.retainedRefresh, undefined);
+    assert.equal(boot.document.__root, bootRoot);
+    assert.equal(bootReloads, 0);
+
     const own = await request('?refresh=status');
     assert.equal(admission(own), 'eligible-for-display');
     await own.arrayBuffer();
