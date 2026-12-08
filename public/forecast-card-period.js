@@ -398,6 +398,7 @@
       // The reconciler owns posted coverage. Credit alone also admits identified pending
       // debits (OD-056). Apply each once to the eligible outstanding occurrences.
       const remaining = issuerMinimums.map(row => row.remaining);
+      const issuerPostedRemaining = remaining.reduce((sum, value) => sum + value, 0) / 100;
       for (const debit of pending.debits.slice().sort((a, b) => a.date.localeCompare(b.date))) {
         let available = debit.cents;
         for (const [i, minimum] of issuerMinimums.entries()) {
@@ -407,7 +408,7 @@
           available -= applied;
         }
       }
-      return { ...figures, issuerMinimumRemaining: remaining.reduce((sum, value) => sum + value, 0) / 100 };
+      return { ...figures, issuerPostedRemaining, issuerMinimumRemaining: remaining.reduce((sum, value) => sum + value, 0) / 100 };
     };
     return { figures, unconfirmedPayments, postedDebits: id => byCard.get(id).debits };
   }
@@ -1404,10 +1405,13 @@
       // 2026-12-03): the same posted paying-side evidence as the coverage check (coveragePaid), capped at the
       // minimum, and withheld on exactly the coverage check's unknown terms — a pending payment, an unpaired
       // receipt and an unobserved payer all leave it unpublished, never a $0 toward the minimum.
+      const postedIssuerRemainder = cents(published(card.id)?.issuerPostedRemaining);
+      const postedMinimumCap = postedIssuerRemainder === null ? cents(minimum.amount)
+        : Math.max(0, cents(minimum.amount) - postedIssuerRemainder);
       const minimumPaid = covered === 'unknown'
         ? { amount: null, trust: 'unavailable', reasons: [...new Set(coveragePaid.reasons.concat(minimum.reasons,
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] }
-        : { amount: Math.min(cents(coveragePaid.amount), cents(minimum.amount)) / 100,
+        : { amount: Math.min(cents(coveragePaid.amount), postedMinimumCap) / 100,
             trust: weakest(coveragePaid.trust, minimum.trust), reasons: [] };
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,

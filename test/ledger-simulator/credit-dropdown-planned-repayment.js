@@ -54,7 +54,7 @@ const unpairedReceipt = amount => ['card', -amount, null, 'credit', {
 
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
-async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false } = {}) {
+async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false, issuerCutoff } = {}) {
   const input = world(rows, { asOf, twoCards, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
     const obligation = candidate.data.plan.obligations[0];
     obligation.amount = minimum;
@@ -65,6 +65,12 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
       if (earlyPayment > 0) obligation.sentPayments = [{ scheduledDate, postedOn: scheduledDate,
         amount: earlyPayment, currency: 'cad', confirmed, pending: false, intent: 'minimum',
         debitId: 'invented-early-minimum-debit', fundingAccountId: 'chequing-a', cashIncludedAsOf: '2026-10-02' }];
+    }
+    if (issuerCutoff) {
+      const scheduledDate = '2026-09-23';
+      obligation.date = scheduledDate;
+      obligation.statementOccurrences = [{ scheduledDate, dueDate: scheduledDate, minimum,
+        currency: 'cad', confidence: 'confirmed', paymentsReflectedThrough: issuerCutoff }];
     }
     if (earlierMinimum) candidate.data.plan.obligations.push({
       id: 'invented-other-occurrence', label: 'Invented prior minimum', debtId: 'travelvisa',
@@ -166,6 +172,21 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(partial.line('travelvisa').minimumCovered.value, false);
   assert.match(partial.rowOf('travelvisa'), /Invented travelvisa \$12 \/ \$20$/, 'case 5: the row is $12 / $20');
   assert.match(partial.tile, /^− Credit \$12 \/ \$20$/, 'case 5: the tile line is $12 / $20');
+
+  // The issuer's remaining minimum already reflects the first payment.
+  // Display only the second posted payment as satisfying this minimum.
+  const datedPayment = (amount, date) => postedPayment(amount)
+    .map(([account, value, , kind, extra]) => [account, value, date, kind, extra]);
+  const preCutoff = datedPayment(17, '2026-09-19');
+  const postCutoff = datedPayment(16, '2026-09-21');
+  const issuerOpts = { minimum: 24, asOf: '2026-09-22', issuerCutoff: '2026-09-20' };
+  const issuer = await read(world, [...preCutoff, ...postCutoff], issuerOpts);
+  assert.equal(issuer.line('travelvisa').stillToPayBack.amount, 8, 'the issuer minimum still has eight left');
+  assert.equal(issuer.line('travelvisa').minimumPaid.amount, 16, 'the payment already reflected does not fill the paid numerator');
+  assert.match(issuer.rowOf('travelvisa'), /\$16 \/ \$24$/);
+  assert.match(issuer.tile, /\$16 \/ \$24$/);
+  const withPending = await read(world, [...preCutoff, ...postCutoff, pendingPayment(8)], issuerOpts);
+  assert.equal(withPending.line('travelvisa').minimumPaid.amount, 16, 'pending does not restore already reflected dollars to the posted numerator');
 
   // Case 6 (control): a second card with no minimum due this period contributes 0 to the tile line
   // and gets no paid/unpaid figure of its own.
