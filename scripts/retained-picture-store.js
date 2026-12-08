@@ -13,6 +13,8 @@
 // missing table, corrupt or oversized row, busy session) leaves exactly the memory-only behaviour that existed before.
 // Nothing here logs picture content: log lines carry fixed codes only.
 const { isDeepStrictEqual } = require('node:util');
+const { Worker } = require('node:worker_threads');
+const { join } = require('node:path');
 const SessionGate = require('./period-history-session-gate');
 const ObservationMemory = require('./server-observation-memory');
 
@@ -22,7 +24,10 @@ const SCHEMA = 'atlas-retained-picture/v1';
 const SOURCE = 'live';
 const MAX_BYTES = 8 * 1024 * 1024;
 const RESTORE_WAIT_MS = 4000;
+const VALIDATION_WAIT_MS = 30000;
 const SESSION_WAIT_MS = 3000;
+// The existing history holder may run its full worker deadline.
+const BUSY_RETRY_WAIT_MS = 120000;
 const RETRY_MS = 5 * 60 * 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
@@ -90,13 +95,39 @@ function decode(text) {
   } catch (_) { return null; }
 }
 
+// At most one save and one restore can reach this executor at a time per store.
+// No credentials, archive connection or retries belong to the validation worker.
+function validateOffThread(operation, input) {
+  return new Promise(resolve => {
+    let worker;
+    try {
+      worker = new Worker(join(__dirname, 'retained-picture-validation-worker.js'), {
+        workerData: { operation, input }, env: {}, execArgv: []
+      });
+    } catch (_) { resolve(null); return; }
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      void worker.terminate().catch(() => {});
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), VALIDATION_WAIT_MS);
+    worker.once('message', finish);
+    worker.once('error', () => finish(null));
+    worker.once('exit', () => finish(null));
+  });
+}
+
 function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
-  restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS } = {}) {
+  restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS, busyRetryWaitMs = BUSY_RETRY_WAIT_MS, validate = validateOffThread } = {}) {
   let env = baseEnv;
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
   let retryAt = 0;
   let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
+  let restoreContext = null;
   const note = (outcome) => { try { log(JSON.stringify({ type: 'retained-picture', outcome })); } catch (_) { /* Diagnostics only. */ } };
   const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
   async function session() {
@@ -112,8 +143,8 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       })]);
     }
   }
-  async function withStore(fn) {
-    const release = await session();
+  async function withStore(fn, wait = true) {
+    const release = wait ? await session() : gate.tryAcquire();
     if (!release) return { status: 'busy' };
     let store = null;
     try { store = await openStore(); return { status: 'ok', value: await fn(store) }; }
@@ -126,13 +157,14 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   async function load(liveContext) {
     const result = await withStore(store => store.readPicture());
     if (result.status !== 'ok') { retryAt = clock() + RETRY_MS; return note(result.status === 'busy' ? 'busy' : result.code); }
+    if (result.value == null) { restored = true; return note('none-saved'); }
+    const picture = await validate('decode', result.value);
     restored = true;
-    if (result.value == null) return note('none-saved');
-    const picture = decode(result.value);
     if (!picture) return note('ignored-unreadable');
     // Bound to the live source it came from: the account map and category mapping it was computed under must equal
     // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
-    if (!liveContext || !isDeepStrictEqual(picture.context, liveContext)) return note('ignored-identity');
+    if (!enabled(env) || !liveContext || !isDeepStrictEqual(picture.context, liveContext) ||
+        !isDeepStrictEqual(liveContext, restoreContext)) return note('ignored-identity');
     if (observations.restoreClear(picture)) { savedAt = picture.checkedAt; note('restored'); }
     else note('kept-memory');
   }
@@ -140,29 +172,60 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   // absent database delays the first refresh by at most that long and then changes nothing.
   function ready(callerEnv, liveContext) {
     env = callerEnv || baseEnv;
+    restoreContext = liveContext;
     if (!enabled(env) || !observations || restored || observations.holdsPicture() || (!restoring && clock() < retryAt)) return null;
     if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => { restoring = null; });
     let timer;
     return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
       .finally(() => clearTimeout(timer));
   }
-  // Called after a publication. Writes only when the in-memory clear picture is newer than what is saved, and only a
-  // complete non-withheld one (encode refuses anything else). Fire-and-forget; one write at a time; never throws.
-  function offer(callerEnv) {
+  async function waitForArchiveRelease() {
+    const holder = gate.currentRelease();
+    if (!holder) return true; // It released after the short attempt.
+    let timer;
     try {
-      env = callerEnv || baseEnv;
-      if (!enabled(env) || !observations) return;
-      if (saving) { pending = true; return; }
-      const picture = observations.exportClear();
-      if (!picture || (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt))) return;
-      const record = encode(picture);
-      if (!record) return;
-      saving = true;
-      withStore(store => store.writePicture({ checkedAt: picture.checkedAt, record })).then(result => {
-        if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value); }
-        else note(result.status === 'busy' ? 'busy' : result.code);
-      }).catch(() => {}).finally(() => { saving = false; if (pending) { pending = false; offer(env); } });
-    } catch (_) { saving = false; }
+      return await Promise.race([holder.then(() => true), new Promise(resolve => {
+        timer = setTimeout(() => resolve(false), busyRetryWaitMs);
+        timer.unref?.();
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  async function saveNewest(wait) {
+    if (!enabled(env) || !observations) return false;
+    const picture = observations.exportClear();
+    if (!picture || (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt))) return false;
+    const record = await validate('encode', picture);
+    if (!record) return false;
+    // A validation started before a new offer must not write the older picture.
+    // The DB guard remains authoritative if another process wrote a newer row.
+    if (pending) {
+      const current = observations.exportClear();
+      if (!current || current.checkedAt !== picture.checkedAt ||
+          current.householdAccountId !== picture.householdAccountId ||
+          !isDeepStrictEqual(current.context, picture.context)) return false;
+    }
+    const result = await withStore(store => store.writePicture({ checkedAt: picture.checkedAt, record }), wait);
+    if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value); }
+    else note(result.status === 'busy' ? 'busy' : result.code);
+    return result.status === 'busy';
+  }
+  // A busy attempt retains only one intent. After the holder releases, read
+  // the current clear slot again and attempt once, without another gate wait.
+  // A timeout or I/O failure does not schedule recurring work.
+  function offer(callerEnv) {
+    env = callerEnv || baseEnv;
+    if (!enabled(env) || !observations) return;
+    if (saving) { pending = true; return; }
+    saving = true;
+    return saveNewest(true).then(async busy => {
+      if (!busy) return;
+      const released = await waitForArchiveRelease();
+      pending = false; // All offers during this busy chain were coalesced.
+      if (released) await saveNewest(false);
+    }).catch(() => {}).finally(() => {
+      saving = false;
+      if (pending) { pending = false; offer(env); }
+    });
   }
   return Object.freeze({ ready, offer });
 }
