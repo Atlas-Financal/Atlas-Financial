@@ -40,7 +40,7 @@
   periodOriginDate, periodWaterfallCombinedTrust, periodWaterfallTotalTrust, planDefaultView, planNextPeriodView,
   planPastPeriodViews, planPaydayCarryoverTrend, planSpendPaydayFunding, planWeekViews, plannedDebt,
   postedAccountMovements, postedBillsAccountCash, postedHouseholdChequingCash, prependSavedOnlyCloses, projectDebts,
-  projectedDalePayroll, protectedEncumbered, protectedPlanCheck, publishMinimumCashWalk, publishOpeningCashWalk,
+  projectedDalePayroll, readPayrollPlanningAssumptions, protectedEncumbered, protectedPlanCheck, publishMinimumCashWalk, publishOpeningCashWalk,
   publishScheduledAmountCashWalk, publishUnavailableCashWalk, reconcileCardPurchases, representedKeySet,
   reserveFundedAmount, reserveFundingState, resolveActions, resolveFundingSources, resolvePaydayPeriodOpening,
   resolveViewDays, roundCent, rowIsSettledBill, runningLeftoverFromAlloc, savingsCents, savingsClosingProjection,
@@ -485,9 +485,17 @@
     return roundCent(dep.net);
   }
 
+  // A real posted receipt or an independent non-payroll source still
+  // stands. The old stream cannot supply a new day outside its authority.
+  function payrollPastAuthority(plan, id, day, opts) {
+    const through = readPayrollPlanningAssumptions(plan)?.estimatedThrough;
+    return !!through && day >= DALE_PAYROLL_REGIME_FROM && day > through
+      && !representedKeySet(plan, opts || {}, day).has(id + '@' + day);
+  }
+
   function dalePayrollEventOn(plan, day, opts) {
     const stream = seaspanPayroll(plan);
-    if (!stream || !isDalePayrollStream(stream) || !day) return null;
+    if (!stream || !isDalePayrollStream(stream) || !day || payrollPastAuthority(plan, stream.id, day, opts)) return null;
     const events = expandEvents(plan, day, day, Object.assign({}, opts || {}, {
       keepRepresented: true,
     }));
@@ -750,6 +758,11 @@
 
     const todayEvents = expandEvents(plan, asOf, asOf, opts);
     const today = financialDate(asOf);
+    let payrollAuthorityMissing = (plan.income || []).some(stream => stream
+      && !(opts.disabled || []).includes(stream.id)
+      && (isDalePayrollStream(stream) || stream.id === 'payrollBonus')
+      && payrollPastAuthority(plan, stream.id, today, opts)
+      && occurrences(stream, today, today).includes(today));
     let todayIncome = 0;
     // Trust input for the payday instruction shell (AMANDA SLICE 1): the
     // weakest input wins. A Dale-payroll amount replaced by the 2027
@@ -763,6 +776,10 @@
       let amount = Number(e.amount) || 0;
       if (e.date && e.date >= DALE_PAYROLL_REGIME_FROM
           && (isDalePayrollStream(e) || e.id === 'payrollBonus')) {
+        if (payrollPastAuthority(plan, e.id, e.date, opts)) {
+          payrollAuthorityMissing = true;
+          continue;
+        }
         const estimated = projectedDaleOccurrenceNet(
           plan, e.id, e.date, Object.assign({}, opts, { asOf: today || e.date }));
         if (estimated != null) { amount = estimated; todayIncomeEstimated = true; }
@@ -1439,6 +1456,11 @@
       result.allocatedTotal = result.identity = null;
       result.runningLeftover = null;
       result.paydayShellTrust.extraDebt = result.paydayShellTrust.optional = result.paydayShellTrust.remainder = 'unknown';
+    }
+    if (payrollAuthorityMissing) {
+      result.todayIncome = null;
+      withholdAllocationClaims(result, { status: 'unavailable', code: 'payroll-authority-ended',
+        reason: 'The payroll estimate is not authorized for this payday.' }, 'payrollAuthority');
     }
     return withholdPaydayBalanceAllocationClaims(withholdBudgetTargetAllocationClaims(withholdOpeningCashAllocationClaims(
       withholdScheduledAmountAllocationClaims(
