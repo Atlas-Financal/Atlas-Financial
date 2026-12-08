@@ -62,7 +62,10 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
             const { balanceAfterDeductions, paydayTransferDate } = correction.publication;
             close.content.publication = { ...close.content.publication, balanceAfterDeductions,
               afterHouseholdBudget: balanceAfterDeductions, balanceAfterDeductionsTrust: 'calculated',
-              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt };
+              predictedEndingBalanceTerms: null, paydayTransferDate, paydayTransferReadAt: correction.provenance.fetchedAt,
+              // An admitted archive revision replaces the saved transfer, not a live observation.
+              ...(close.content.publication.closeStackSurplus ? { closeStackSurplus: { amount: balanceAfterDeductions,
+                basis: 'posted-payday-transfer', asOf: paydayTransferDate, trust: 'calculated' } } : {}) };
           }
           continue;
         }

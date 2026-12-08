@@ -248,6 +248,27 @@ async function provePaydayTransferSurplus() {
   const cold = await view(reader2.withHistory(empty));
   assert.equal(cold.surplus.amount, 43.21);
   assert.equal(cold.surplus.asOf, date(14));
+
+  // This time the first sealed close already contains a transfer. A newer
+  // live view is not enough to replace it, but an admitted archive revision is.
+  rows2.length = 0;
+  candidates2.length = 0;
+  const filledClose = History.captureClosing(plus3.input, { now: now2 });
+  assert.equal(filledClose.content.publication.closeStackSurplus.amount, 43.21);
+  await store2.append({ candidate: filledClose });
+  const corrected = await readAt(17, [transfer(22, 5550, { when: 14 })], 'T19:15:00.000Z');
+  const beforeRevision = await loadHistory(store2, corrected.data);
+  assert.equal((await view(beforeRevision.withHistory(corrected.data))).surplus.amount, 43.21,
+    'without a stored revision the saved surplus still wins over the live picture');
+  await capture2(corrected);
+  assert.deepEqual(candidates2.filter(c => c.content.kind === 'actual-correction')
+    .map(c => [c.content.publication.paydayTransferDate, c.content.publication.balanceAfterDeductions]),
+    [[date(14), 55.5]], 'the store admits the latest proof on the earlier transfer date');
+  const revised = await loadHistory(store2, empty);
+  const afterRevision = await view(revised.withHistory(empty));
+  assert.equal(afterRevision.surplus.amount, 55.5, 'cold reopen reads the admitted correction rather than the sealed old figure');
+  assert.equal(afterRevision.surplus.asOf, date(14));
+  assert.match(afterRevision.html, /Transferred Oct 23/);
 }
 
 module.exports = { provePaydayTransferSurplus };
