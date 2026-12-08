@@ -38,6 +38,8 @@ async function provePastBudgetTargetSource() {
   assert.equal(saved.view.capturedClose?.source, 'period-history');
   assert.match(saved.sheet, /<span>\$12<\/span><i[^>]*> \/ \$40<\/i>/u, 'the archived spent and target appear in the sheet');
   assert.doesNotMatch(saved.sheet, /\$80\b/u, 'the recalculated target cannot replace the stored one');
+  assert.match(saved.row, / \/ \$40<\/i>/u, 'the card shows the same captured category target');
+  assert.doesNotMatch(saved.row, /\$80\b/u, 'the card cannot substitute today’s target');
 
   const current = await read(data, [record], NEXT);
   assert.match(current.row, / \/ \$80<\/i>/u, 'the current card still prints its current target');

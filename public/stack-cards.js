@@ -262,7 +262,9 @@
       (reserve == null ? DASH : esc(reserve)) + '</span></li>';
     var body = '<ul class="sc-list">' + reserveRow + cats.map(function (c) {
       var s = money(c.spent), p = planPublished ? money(c.planned) : null;
-      var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p;
+      // A captured category can have its own target even if the period-wide plan is withheld.
+      var capturedTarget = view.capturedClose?.source === 'period-history' ? money(c.planned) : null;
+      var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p ?? capturedTarget;
       var est = budgetEst(c);
       var tgt = c.id != null ? 'budget:' + c.id : null;
       // The mini bar is always drawn under the name; with no published plan it is an empty track, never a guessed fill.
