@@ -14,6 +14,8 @@ const H = require('../acceptance/harness');
 const { build } = require('./habits');
 const { update, opened, SEED } = require('./savings-item-remaining');
 const { twin } = require('./savings-pending-counts');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const { walk } = require('../lib/served-visibility');
 
 const LOOM_TAG = 72102;
 
@@ -111,6 +113,25 @@ async function proveSavingsRowMatchesSheet() {
   assert.deepEqual(sheet(overspent).slice(0, 2), ['$251.85', '$260']);
   assert.equal(rowLine(overspent), '✓ | Funded | $260 spent of $251.85');
   assert.ok(/sc-badge/.test(overspent.rowHtml), 'an overspent funded item keeps its badge');
+
+  // Next reads the same present-day Savings evidence, without offering a
+  // new sheet or turning a reduced remaining need into an opening balance.
+  for (const [event, warmOpening, expected] of [
+    [posted, true, '$39.99 spent of $251.85'],
+    [over, true, '$260 spent of $251.85'],
+    [posted, false, '— saved · $39.99 spent'],
+  ]) {
+    const memory = Memory.create();
+    if (warmOpening) await update(memory, event, 0, 60000);
+    const page = await loadStackPage({ data: await update(memory, event, 3, 60000) });
+    const next = page.context().recommendation.payPeriodViews.find(view => view.timelineRole === 'next');
+    assert.equal(page.selectPeriod(next.start), next.start);
+    const row = page.blockHtml('cards').match(/<li[^>]*><span><b class="sc-n">Invented loom<\/b>[\s\S]*?<\/li>/)?.[0];
+    assert.ok(row, 'the tagged goal remains on Next');
+    assert.ok(walk(row).text.includes(expected), 'Next displays proved spending and opening funding, not remaining need');
+    assert.doesNotMatch(row, /data-stack-sheet/, 'Next does not open a current-period sheet');
+    if (!warmOpening) assert.doesNotMatch(row, /sc-badge/, 'Next cannot supply a badge when the opening was never proved');
+  }
 
   return { planned: 25185 };
 }
