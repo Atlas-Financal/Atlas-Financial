@@ -25,9 +25,9 @@ scaffolding. The rule numbers are kept so existing references (for example
   own, one Merge line, frozen heads, the current address, the real page checked
   privately, and rule 16's owner-decided cases. Dale's 2026-11-29 landing
   decision amends rules 11 and 13 as set out below.
-- **Pace decision** (Dale, 2026-11-26; OD-064): nothing waits but merge
-  order, every open PR has a next action and owner, 60 idle minutes means
-  act at once, no cap on parallel builds. Set out after rule 16 below.
+- **Pace decision** (OD-064, amended by OD-102): every open item has a
+  next action and owner; 20 idle minutes means act at once without bypassing
+  merge order or holds. No cap on parallel builds. Set out after rule 16 below.
 - **Ledger rule 17** (Dale, 2026-11-11): Grok Bot owns the ledger-side work.
 
 **Roles**
@@ -109,8 +109,9 @@ scaffolding. The rule numbers are kept so existing references (for example
      (Claude builds, ChatGPT reviews, Grok merges)
      names models the lead may choose within these limits. It grants no
      role to the Grok Bot app and expands no agent's authority.
-  5. *Unchanged:* the review contract, findings format, Merge gate, private
-     figures diff, Dale's figures look and rule 15.
+  5. *Unchanged by this role decision:* the review contract, findings format,
+     Merge gate, private figures diff and rule 15. The timing of Dale's own
+     figures look follows OD-101.
 - **Reviewers of record:** the reviewer picked under "Review and merge
   eligibility" above, on a PR whose builder used a different model,
   including figures-moved changes, with one bounded review (Dale,
@@ -191,7 +192,9 @@ in these rules and the linked owner decisions.
     Immediately before merging, the merger confirms the PR's head equals the
     listed head and stops on any mismatch. A clean GitHub update with no
     hand-resolved files still qualifies as a frozen-head update. The **Merge
-    gate** governs review of the new head, including the B3 exception.
+    gate** governs review of the new head, including the B3 exception. After
+    20 minutes without action on a frozen-head PR, the lead acts under OD-102
+    below. The idle limit does not authorize a push or lift any hold.
 14. **Current address only.** New sessions start on
     `Atlas-Financal/Atlas-Financial`. Sessions tied to the old address finish
     their open PR and retire. New builders may start in parallel with
@@ -206,26 +209,33 @@ in these rules and the linked owner decisions.
     open with its next check. The live check is done by the designated
     read-only live checker session, which posts no figures
     ([#821 7284612585](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284612585);
-    [#1620 7282077549](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7282077549)). After each batch that
-    moves figures lands, the lead asks Dale for one walk of the live Budget
-    page against the bank.
-16. **Prior approval counts as the figures look** (owner decision, Dale,
-    2026-11-09). On a figures-moved PR, Dale's earlier direct approval of the
-    exact change stands in for his separate figures look only when all of
-    these hold on the exact base and head: the private diff
-    (`docs/PRIVATE_FIGURES_REVIEW.md`) shows 0 household fields moved; every
-    moved field is on an invented input and is the change the card states; a
-    non-builder records that disposition on the PR; and the PR records
-    Dale's direct approval of that change. Otherwise his look is required as
-    before. If the head moves, the private diff is re-run on the new exact
-    base and head before rule 16 can apply. Rule 15 is unchanged.
-    **Skip when 0** (owner decision, Dale, 2026-11-17; #821 6947634834;
-    OD-015 in [`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md)): his
-    separate look is also not needed, with no prior approval, when the
-    private diff on the exact base and head shows 0 household fields moved
-    and a non-builder records that result on the PR, naming that base and
-    head. A head move re-runs the diff first. When any household field
-    moves, his look is required.
+    [#1620 7282077549](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7282077549)).
+    Dale's own walk of the live Budget page against the bank is after deploy
+    only (OD-101); the designated check and its status-only report still apply.
+16. **Dale's own figures look is after deploy only** (OD-101, 2026-12-08).
+    Dale, exact words: "stop it with the figures chcek bull crap,"
+    ([#821 7516521205](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7516521205))
+    and "the only time im checking the figure is when it goes live on atlas"
+    ([#821 7516530970](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7516530970)).
+    Do not hold a PR for Dale's own pre-merge figures look or ask him for a
+    figures yes/no. After deploy, show him the before and after privately for
+    information only. On an unexpected move or an unsolicited "no" from Dale,
+    raise a revert at once. This changes only his own look and yes/no timing:
+    exact-head review, required checks, the figures evidence (including
+    applicable coverage and private comparison), B3 direct delivery, the full
+    Merge gate, rule 17 and owner-reserved stops 1–6 remain.
+    **Earlier owner-look dispositions.** The 2026-11-09 prior-approval
+    disposition applied when the private diff
+    (`docs/PRIVATE_FIGURES_REVIEW.md`) on the exact base and head showed 0
+    household fields moved, every moved field was on invented input and was
+    the change the card stated, a non-builder recorded that disposition,
+    and the PR recorded Dale's direct approval of the exact change.
+    The 2026-11-17 **Skip when 0** disposition (OD-015; #821 6947634834)
+    did not need prior approval when that exact-base/head private diff showed
+    0 household fields moved and a non-builder named that base and head and
+    recorded the result on the PR. OD-101 supersedes their pre-merge owner-look
+    requirement, not the evidence or any protected gate. A moved head still
+    requires rerunning the applicable comparison on the new exact base and head.
     **Public zero** (owner decision, Dale, 2026-11-30; recorded under OD-028 on
     [#821 7279617313](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7279617313)): when the required
     "Which published figures moved" report (the job of the "Published figures
@@ -234,17 +244,15 @@ in these rules and the linked owner decisions.
     `Comparison: unchanged` and `Coverage: complete`, that public record is the
     zero comparison for rule 16 and B3, and the merger cites it. A private
     comparison stays required when that check is changed, withheld or
-    incomplete, except under the interim below. Dale's figures look and
-    rule 15 are unchanged.
+    incomplete, except under the interim below. Rule 15 is unchanged.
     **Merge, then live check** (owner decision, Dale, 2026-11-30; recorded under
     OD-028 on [#821 7284497262](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7284497262)), until a
     private-comparison session is running again: a PR whose figures check is
     changed or withheld merges after its review of record and green required
     checks, provided the public report shows household fields compared with
-    coverage complete. It is live-checked promptly after deploy. If a household
-    figure moved, the lead shows Dale the before and after privately for a yes
-    or no; on "no", or on an unexpected movement, a revert goes up at once.
-    Rule 15 is unchanged. The exception ends when a private-comparison session
+    coverage complete. The full Merge gate still applies. It is live-checked
+    promptly after deploy under rule 15; the private before/after and revert
+    follow OD-101 above. The exception ends when a private-comparison session
     is running again.
     **Evidence versus status check.** Rule 16, B3 and the interim require the
     figures *evidence*: the report's `Comparison`, `Coverage` and household
@@ -257,23 +265,26 @@ in these rules and the linked owner decisions.
     reading ([#1620 7287180359](https://github.com/Atlas-Financal/Atlas-Financial/issues/1620#issuecomment-7287180359)),
     not Dale's words.
 
-**Pace decision** (owner decision, Dale, direct, 2026-11-26; OD-064 in
-[`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md), with his exact words;
-recorded on #821 7200635066, amended by #821 7201845978). Nothing waits
-unless it has to; the only acceptable wait is merge order. Every open PR
-always has a next action, an owner and a time; a PR with no action for 60
-minutes is acted on at once (pushed forward, reassigned or closed). No idle
-hand-offs: when a step finishes, the next starts immediately. Independent
-work runs in parallel; PRs touching the same files go one at a time in a
-stated order. There is no cap on parallel builds (the amendment replaces the
-original cap of 3). Anything needed from Dale (a figures look, a Grok edit
-preview, an owner stop) is asked in one short plain message with a yes/no
-the moment it is needed. The mailbox watcher checks every 10 minutes. Dale's
-one-off items (clearing #1645, #1657 and #1658 that day; stopping
-`scripts/demo-asset-digests.json` from causing conflicts between PRs as the
-next build after the credit fix) are in OD-064. Dale's figures look and rule
-17 still apply. Rules 11 and 13 and the **Merge gate** specify how the
-2026-11-29 decision applies to landing PRs.
+**Pace decision** (OD-064, amended by OD-102 in
+[`docs/OWNER_DECISIONS.md`](docs/OWNER_DECISIONS.md)). Dale, exact words:
+"Any thing idle for 20min gets pushed pleae"
+([#821 7546395279](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7546395279),
+tightening [#821 7516549627](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7516549627)).
+Every open PR, review, build, repair or hand-off has a next action, an owner
+and a time. At 20 minutes with no action, the lead acts at once: moves the item
+forward, reassigns it or closes it. Each sweep records the idle item, blocker
+and action taken. An intentional hold still gets a reason and next step;
+the timer does not bypass it, merge order, review independence, the Merge
+gate or any owner-reserved stop. No idle hand-offs: when a step finishes,
+the next starts immediately. Independent work runs in parallel; PRs touching
+the same files go one at a time in a stated order. There is no cap on parallel
+builds (OD-064 replaced the original cap of 3). If a Grok edit preview or an
+owner-reserved stop needs Dale, ask in one short plain message with a yes/no
+when needed; do not seek a figures yes/no (OD-101). Rule 17 still applies, and the mailbox
+watcher still checks every 10 minutes. The original OD-064 records
+(#821 7200635066 and 7201845978) retain its one-off instructions. Rules 11 and
+13 and the **Merge gate** specify how the 2026-11-29 decision applies to
+landing PRs.
 
 **Landing decision** (Dale, 2026-11-29, about 15:25 UTC in LEAD 15).
 Dale said, "Speed up landing by splitting the big files."
@@ -978,16 +989,16 @@ primary label is a projection of that row, not a second judgement.
   click. A high-risk trigger still requires the systems findings under the
   Merge gate.
 - **`figures-moved`** — the reviewer of record (picked under Roles, "Review and merge eligibility"; OD-027) reviews it, so money logic meets one standard.
-  The owner sees the figures diff before the merge. That
-  is a *look*, not a sign-off ritual: reconcile the bot's list against the card,
-  and if they disagree, one of them is wrong.
-  Public counts do not satisfy that look, except that an unchanged report with
-  complete coverage on the exact head is the zero comparison (rule 16, "Public
-  zero"), and the interim "merge, then live check" applies while private
-  comparison is unavailable. Changed or missing-baseline reports
-  withhold acceptance pending private exact-base/head figure-level reconciliation;
-  [`docs/PRIVATE_FIGURES_REVIEW.md`](docs/PRIVATE_FIGURES_REVIEW.md) describes
-  local evidence preparation without a public artifact or a new approval gate.
+  Dale's own look is on the live page after deploy only (OD-101), not a
+  pre-merge condition or a figures yes/no. The merger still needs the
+  applicable figures evidence and the full Merge gate. An unchanged report
+  with complete coverage on the exact head is the zero comparison (rule 16,
+  "Public zero"), and the interim "merge, then live check" applies while
+  private comparison is unavailable. Changed or missing-baseline reports
+  otherwise withhold acceptance pending private exact-base/head figure-level
+  reconciliation; [`docs/PRIVATE_FIGURES_REVIEW.md`](docs/PRIVATE_FIGURES_REVIEW.md)
+  describes local evidence preparation without a public artifact or a new
+  approval gate.
 - **`owner-decision`** — blocked on a person, not on code.
 - **`blocked`** — not mergeable as it stands.
 
