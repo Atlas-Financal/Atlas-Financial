@@ -333,7 +333,8 @@
       var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : money(i.saved);
       var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null) : n;
       if (funded == null) return row(i.label, null, null, null, null, target);
-      return row(i.label, funded, goal, i.trust, null, target, false, null, ' of ');
+      // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
+      return row(i.label, funded, goal == null ? '\u2014' : goal, i.trust, null, target, false, null, ' of ');
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);

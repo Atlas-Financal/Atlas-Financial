@@ -108,7 +108,7 @@ const oldRule = {
     eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Goal $60 Funded $60 Spent $0 Remaining —',
       'a tagged item with no rows shows the existing empty state');
     eq(sheet('tagged-empty').includes('stack-sheet-tx'), false, 'with no transaction list');
-    eq(sheetText(sheet('untagged')), 'Invented untagged goal Goal $80 Funded $80',
+    eq(sheetText(sheet('untagged')), 'Invented untagged goal Goal $80 Funded $80 Spent — Remaining —',
       'an untagged item shows its Funded figure and no tagged-spending lines');
     for (const id of ['tagged-empty', 'untagged']) {
       eq(/corner shop|Invented merchant/.test(sheet(id)), false, id + ': no other item\'s row and no untagged row is listed');

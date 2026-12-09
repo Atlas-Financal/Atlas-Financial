@@ -50,7 +50,7 @@ assert.ok(!/Funded|spent|as of/.test(now), 'no spent line on the row: ' + now);
 const noBasis = { ...summary, stackSummary: { savings: { ...summary.stackSummary.savings, details: [{ key: 'g', ...detail, fundingBasis: undefined }] } } };
 const unknown = rowText(ctx.module.exports.buildCardsHTML({ ...current, plan: {}, recommendation: { payPeriodViews: [noBasis] }, selectedPeriodKey: 'k' })
   .split('data-stack-card="savings"')[1] || '');
-assert.ok(!/Funded/.test(unknown) && !/ of /.test(unknown) && /\$300/.test(unknown), 'an item with no published basis shows funded alone, no badge and no "of" figure: ' + unknown);
+assert.ok(!/Funded/.test(unknown) && /\$300 of \u2014/.test(unknown) && !/ of \$/.test(unknown), 'an item with no published basis keeps funded of goal with the goal dashed, no badge, no invented figure: ' + unknown);
 // A published unfunded flag reads "$funded of $planned" with no badge.
 const unfundedView = { ...summary, stackSummary: { savings: { ...summary.stackSummary.savings,
   details: [{ key: 'g', ...detail, fundingBasis: { plannedCost: 351.5, funded: false } }] } } };
@@ -72,9 +72,8 @@ for (const [amount, printed] of [[123.45, '$123.45'], [0, '$0'], [null, '—']])
   assert.match(sheet, /<dt>Remaining<\/dt><dd class="stack-n">—<\/dd>/);
   const html = ctx.module.exports.buildCardsHTML(renderCtx).split('data-stack-card="savings"')[1];
   const row = html.split('<li')[1];
-  assert.ok(!/sc-badge| spent| of /.test(row), 'the fallback adds no badge, Spent or ratio');
-  assert.ok(row.includes('<span class="sc-a">' + (amount == null
-    ? '—'
-    : printed) + '</span>'), 'the row preserves the sheet Funded field: ' + printed);
+  assert.ok(!/sc-badge| spent/.test(row) && !/ of \$/.test(row), 'the fallback adds no badge, Spent or invented goal');
+  assert.ok(amount == null ? row.includes('<span class="sc-a">—</span>')
+    : row.includes('<span class="sc-a">' + printed + '<i> of —</i></span>'), 'the row preserves the sheet Funded field, goal dashed: ' + printed);
 }
 process.stdout.write('PASS savings row keeps the date of a retained Spent\n');

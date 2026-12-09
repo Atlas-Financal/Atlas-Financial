@@ -159,9 +159,12 @@
     // A withheld or unpublished figure is a dash, with no sentence beside it (#2005: no label and no descriptor).
     const spendHtml = (spend, funding, lead = '') => {
       const remainingUnknown = !!funding && !num(funding.remaining.amount);
-      const remainingHtml = funding ? row('Remaining', remainingUnknown ? '\u2014' : txMoney(funding.remaining.amount)) : '';
-      if (spend?.status === 'withheld') return `<dl>${lead}<div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`;
-      if (spend?.status !== 'known') return lead ? `<dl>${lead}</dl>` : '';
+      // An ordinary open goal (lead given) always prints all four slots; an unpublished one is a dash, never omitted or a zero.
+      const remainingHtml = funding ? row('Remaining', remainingUnknown ? '\u2014' : txMoney(funding.remaining.amount))
+        : lead ? row('Remaining', '\u2014') : '';
+      const spentDash = `<div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>`;
+      if (spend?.status === 'withheld') return `<dl>${lead}${spentDash}${remainingHtml}</dl>`;
+      if (spend?.status !== 'known') return lead ? `<dl>${lead}${spentDash}${remainingHtml}</dl>` : '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
       const overspend = funding?.overspend?.amount;
