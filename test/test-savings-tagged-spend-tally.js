@@ -326,3 +326,23 @@ if (!hasPlaywright) {
     console.log('Savings tagged-spend tally and previous-day authorization evidence passed.');
   }).catch(error => { console.error(error); process.exitCode = 1; });
 }
+
+{ // #2296: a tag link naming a multi-member group resolves to the one member
+  // due on the link's own occurrence date. No member due that day (or several)
+  // stays unresolved, so the item ledger never invents a funded item.
+  const grouped2 = (date) => {
+    const x = tagged([raw()], [{ ...link('tag'), goalRef: { kind: 'group', id: 'club' }, occurrenceDate: date }]);
+    x.plan.commitments.forEach(c => { if (c.id === 'near' || c.id === 'far') c.group = 'club'; });
+    x.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'group', id: 'club' }];
+    x.data.plan = x.plan;
+    return x;
+  };
+  const hit = grouped2('2026-10-21');
+  const served = observe(hit).savingsLinks.links[0];
+  assert.deepEqual([served.status, served.reason, served.occurrenceKey], ['linked', null, NEAR]);
+  assert.deepEqual(served.goalRef, { kind: 'group', id: 'club' }, 'the map ref is kept, not replaced by the member');
+  assert.equal(item(ledgerOf(hit).ledger).spent.cents, 1234, 'the group link now feeds the item ledger');
+  const none = observe(grouped2('2026-10-22')).savingsLinks.links[0];
+  assert.deepEqual([none.status, none.reason, none.goalRef], ['unresolved', 'native-target-unresolved', null],
+    'no member due that day stays unresolved');
+}

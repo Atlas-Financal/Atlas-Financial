@@ -444,8 +444,17 @@
     if (!savingsKeys(ref, ['kind', 'id']) || !['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(ref.kind)
         || !SAVINGS_ALIAS.test(ref.id || '') || !savingsDate(asOf) || !savingsDate(occurrenceDate)) return unresolved('native-target-unresolved');
     const goal = savingsGoal(plan, ref, asOf), config = savingsEarmarksState(plan, asOf);
-    if (!goal.resolved || goal.members.length !== 1 || config.status !== 'ready') return unresolved('native-target-unresolved');
-    const id = goal.members[0].slice(5);
+    if (!goal.resolved || config.status !== 'ready') return unresolved('native-target-unresolved');
+    // A group names several items; the link's own occurrenceDate picks the one
+    // member due that day. Zero or several due that day stay unresolved.
+    let member = goal.members.length === 1 ? goal.members[0] : null;
+    if (!member && ref.kind === 'group' && goal.members.length > 1) {
+      const due = goal.members.filter(m => (plan.commitments || []).some(c => c && c.id === m.slice(5)
+        && commitmentCashDate(c) === occurrenceDate));
+      if (due.length === 1) member = due[0];
+    }
+    if (!member) return unresolved('native-target-unresolved');
+    const id = member.slice(5);
     const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
       ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
     if (!refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id))) return unresolved('native-target-unresolved');
