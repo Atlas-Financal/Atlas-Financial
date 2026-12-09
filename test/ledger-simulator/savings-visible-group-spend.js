@@ -36,7 +36,7 @@ async function proveSavingsVisibleGroupSpend() {
   assert.ok(rowHtml, 'the group still opens');
   const sheet = walk(page.sandbox.StackSheet.html(page.context(), opening)).text;
   assert.match(sheet, /Spent \| \$27\.93/, 'the opened group knows the surviving member’s spend');
-  assert.match(walk(rowHtml).text, /— saved · \$27\.93 spent/, 'the row shows the same spend without claiming the remaining need was funded');
+  assert.equal(walk(rowHtml).text, 'Invented project | —', 'the row is a dash, without claiming the remaining need was funded');
   assert.doesNotMatch(rowHtml, /sc-badge/, 'a cold observation does not prove opening funding');
 
   // Reuse the normal opening reader. A prior aggregate of both members
@@ -49,7 +49,7 @@ async function proveSavingsVisibleGroupSpend() {
   const stale = await withOpening(['kite@2026-09-20', ...detail.members]);
   assert.doesNotMatch(groupRow(stale), /sc-badge/, 'the old roster is not an opening for this narrower group');
   const exact = await withOpening([...detail.members]);
-  assert.match(walk(groupRow(exact)).text, /Funded \| \$27\.93 spent of \$251\.85/,
+  assert.match(walk(groupRow(exact)).text, /\$251\.85 \| of \$251\.85/,
     'an exact opening for the same roster supplies Funded independently of the remaining need');
 }
 

@@ -66,18 +66,18 @@ async function proveSavingsRowsFundedNeeded() {
   assert.equal(spend.status, 'known', 'loom has a tagged purchase');
   assert.ok(spend.amount > 0 && spend.amount !== item.saved, 'the tagged amount differs from funded, so the row tells them apart');
   assert.ok(withTag.loomRow, 'loom has a row that opens');
-  assert.equal(walk(withTag.loomRow).text, `Invented loom | — saved · ${cents(spend.amount)} spent`,
-    'the row says the sheet\'s Funded (a dash) and the sheet\'s Spent in plain words');
+  assert.equal(walk(withTag.loomRow).text, 'Invented loom | —',
+    'the row says the sheet\'s Funded (a dash): one format, no spent line, no sentence');
   assert.ok(!/width:/.test(withTag.loomRow), 'no bar draws a share the sheet withholds');
 
   // This single observation proves the tally only. A past opening allocation requires an earlier qualified reading.
   assert.ok(typeof withTag.sheet === 'string', 'loom opens');
   const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(terms, [['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']],
+  assert.deepEqual(terms, [['Goal', '—'], ['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']],
     'the opened item shows the known tally and withholds its unproven opening and remaining amounts');
   assert.ok(!/Saved/.test(walk(withTag.sheet).text), 'no Saved label');
-  assert.ok(withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')
-    && withTag.sheet.indexOf('>Remaining<') < withTag.sheet.indexOf('<li'), 'the purchase list follows the three figures');
+  assert.ok(withTag.sheet.indexOf('>Goal<') < withTag.sheet.indexOf('>Funded<') && withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')
+    && withTag.sheet.indexOf('>Remaining<') < withTag.sheet.indexOf('<li'), 'the purchase list follows the four figures');
   assert.equal((withTag.sheet.match(/<li/g) || []).length, spend.recon.length, 'one list row per tagged purchase');
 
   // Control: with no tagged purchase the row is the same shape, from that run's own published funded and needed.
@@ -86,11 +86,10 @@ async function proveSavingsRowsFundedNeeded() {
   const plainRow = without.loomRow || (without.savings.items.length ? null : '');
   assert.ok(plainItem, 'loom is on the untagged card too');
   if (plainRow) {
-    // #2248 (Dale, 2026-12-07): the loom is funded to its need and the ledger published a Spent of $0 for its tag, so the row
-    // is the Funded badge with that published zero, the same Spent and Funded its sheet prints. No bar draws.
-    assert.equal(walk(plainRow).text, `Invented loom | ✓ | Funded | $0 spent of ${cents(plainItem.saved)}`,
-      'control: a funded item with a published Spent of $0 reads "$0 spent of" its funding');
-    assert.ok(/sc-badge/.test(plainRow) && !/width:/.test(plainRow), 'the funded row has the badge and no bar');
+    // Savings blitz S2: the loom is funded to its need, and the row has the one format, funded of goal, with no badge and no bar.
+    assert.equal(walk(plainRow).text, `Invented loom | ${cents(plainItem.saved)} | of ${cents(plainItem.saved)}`,
+      'control: a funded item reads funded of goal');
+    assert.ok(!/sc-badge/.test(plainRow) && !/width:/.test(plainRow), 'no badge and no bar');
   }
 }
 

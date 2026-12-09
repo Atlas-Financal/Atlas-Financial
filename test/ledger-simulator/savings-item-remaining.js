@@ -203,7 +203,8 @@ async function proveTallyOnlyOpeningAfterPayPeriodRoll() {
   assert.equal(rolled.funding.funded.trust, spend.funding.funded.trust, 'keep the opening’s original trust');
   assert.equal(rolled.fundingBasis, undefined, 'display history cannot create a Funded badge');
   assert.doesNotMatch(rolled.rowHtml, /sc-badge/);
-  assert.match(rolled.rowText, /\$251\.85 saved · \$27\.93 spent/);
+  assert.match(rolled.rowText, /\$251\.85/);
+  assert.doesNotMatch(rolled.rowText, /spent|saved/, 'the row has one format, funded of goal');
   assert.deepEqual(terms(await opened(await show(memory, 24))), terms(spend), 'the tally survives through the final visible day');
 
   const afterCutoff = await loadStackPage({ data: await show(memory, 25) });
@@ -252,11 +253,11 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
     'the reservation affects only its item and is not deducted again when settled');
   // Cold zero can show its current allocation. A second empty qualified
   // reading then proves an opening on an earlier day and zero spent since.
-  assert.deepEqual([...original.terms], [['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '—']]);
+  assert.deepEqual([...original.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '—']]);
   const unchanged = Memory.create(), futurePurchase = build(SEED, 'savings-card', 3);
   await update(unchanged, futurePurchase, 0, 29000);
   const emptyAgain = await opened(await update(unchanged, futurePurchase, 1, 29000));
-  assert.deepEqual([...emptyAgain.terms], [['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$38.15']]);
+  assert.deepEqual([...emptyAgain.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$38.15']]);
 
   for (const data of [shortened, coldShortWindow, coldAfterPayment, afterSwitch, retained]) expectWithheld(await opened(data));
   assert.match((await opened(shortened)).terms.get('Spent'), /\$28\.99.*as of/i, 'the retained tally still has its date');

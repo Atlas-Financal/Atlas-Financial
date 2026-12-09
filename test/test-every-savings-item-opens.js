@@ -103,12 +103,12 @@ const oldRule = {
     }
 
     console.log('2. What each sheet shows');
-    eq(sheetText(sheet('tagged')), 'Invented tagged goal Funded — Funding could not be confirmed for this item. Spent $35 Remaining — Remaining needs confirmed funding and spending. Oct 12 Invented merchant $35',
+    eq(sheetText(sheet('tagged')), 'Invented tagged goal Goal — Funded — Spent $35 Remaining — Oct 12 Invented merchant $35',
       'a tagged item lists its tagged rows');
-    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Funded $60 Spent $0 Remaining — Remaining needs confirmed funding and spending.',
+    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Goal $60 Funded $60 Spent $0 Remaining —',
       'a tagged item with no rows shows the existing empty state');
     eq(sheet('tagged-empty').includes('stack-sheet-tx'), false, 'with no transaction list');
-    eq(sheetText(sheet('untagged')), 'Invented untagged goal Funded $80',
+    eq(sheetText(sheet('untagged')), 'Invented untagged goal Goal $80 Funded $80 Spent — Remaining —',
       'an untagged item shows its Funded figure and no tagged-spending lines');
     for (const id of ['tagged-empty', 'untagged']) {
       eq(/corner shop|Invented merchant/.test(sheet(id)), false, id + ': no other item\'s row and no untagged row is listed');
@@ -122,7 +122,7 @@ const oldRule = {
       'control: under the old rule the untagged item does not open (the reported fault)');
     const untaggedBefore = rowOf(beforeCard, 'Invented untagged goal');
     const chevron = rowOf(card, 'Invented quiet goal').match(/<svg class="sc-cv"[\s\S]*?<\/svg>/)[0];
-    // #2248: this untagged goal is funded, so its row is the Funded badge row (no bar); opening it adds the control and chevron.
+    // #2248: this untagged goal is funded, so its row reads funded of goal (no badge, no bar); opening it adds the control and chevron.
     const opened = untaggedBefore
       .replace('<li class="sc-row">',
         '<li class="sc-row sc-go-row" data-stack-sheet="savings:commitment:untagged" role="button" tabindex="0">')

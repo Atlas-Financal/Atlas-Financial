@@ -155,26 +155,35 @@
       // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
       return label;
     };
-    const spendHtml = (spend, funding) => {
+    // lead: the Goal and Funded rows, printed in the same list as Spent and Remaining (Goal, Funded, Spent, Remaining).
+    // A withheld or unpublished figure is a dash, with no sentence beside it (#2005: no label and no descriptor).
+    const spendHtml = (spend, funding, lead = '') => {
       const remainingUnknown = !!funding && !num(funding.remaining.amount);
-      const remainingHtml = funding ? row('Remaining', remainingUnknown ? '—' : txMoney(funding.remaining.amount)) : '';
-      const remainingNote = remainingUnknown ? plain('Remaining needs confirmed funding and spending.') : '';
-      if (spend?.status === 'withheld') return `<dl><div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`
-        + plain('Spending could not be confirmed for this item.') + remainingNote;
-      if (spend?.status !== 'known') return '';
+      // An ordinary open goal (lead given) always prints all four slots; an unpublished one is a dash, never omitted or a zero.
+      const remainingHtml = funding ? row('Remaining', remainingUnknown ? '\u2014' : txMoney(funding.remaining.amount))
+        : lead ? row('Remaining', '\u2014') : '';
+      const spentDash = `<div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>`;
+      if (spend?.status === 'withheld') return `<dl>${lead}${spentDash}${remainingHtml}</dl>`;
+      if (spend?.status !== 'known') return lead ? `<dl>${lead}${spentDash}${remainingHtml}</dl>` : '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
       const overspend = funding?.overspend?.amount;
       const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
       // A pending refund has not settled and is not counted, so it is not listed either.
       const lines = (spend.recon || []).filter(r => !(r && r.pending === true && num(r.amount) && r.amount < 0));
-      return '<dl>' + row('Spent', total) + remainingHtml + '</dl>' + remainingNote + over + transactionList(lines, displayName);
+      return '<dl>' + lead + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
     const over = linkedPaid && cost.overspend?.status === 'known' ? cost.overspend.amount : null;
     const funds = item.itemFunding ? item.itemFunding.funded.amount : v.stackSummary.savings.items.find(entry => entry.id === item.key)?.saved;
     const planned = cost.originalCost?.status === 'known' ? cost.originalCost.amount : null;
+    // Goal: the planned cost Forecast publishes for the item (fundingBasis, #2249). An item with no tagged spending has no spend to
+    // shrink its need, so its goal is the one its card row carries. A tagged item with no published planned cost has no goal
+    // here: a dash, never the remaining need (which falls as Spent rises) and never a figure the page works out.
+    const goal = num(item.fundingBasis?.plannedCost) ? item.fundingBasis.plannedCost
+      : item.itemFunding ? null : v.stackSummary.savings.items.find(entry => entry.id === item.key)?.needed;
+    const goalRow = row('Goal', num(goal) ? txMoney(goal) : '\u2014');
     const spend = spendOf(item);
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
@@ -182,9 +191,9 @@
       + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
-        : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '—' : null) + '</dl>'
-          + (!num(funds) && item.itemFunding ? plain('Funding could not be confirmed for this item.') : ''))
-      + spendHtml(spend, item.itemFunding) + members;
+        : '')
+      + spendHtml(spend, item.itemFunding, item.ownerPaid ? '' : goalRow + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '\u2014' : null))
+      + members;
   }
 
   // The row line of a savings item with tagged spending, from the very figures savingsHtml prints for Funded and Spent (the

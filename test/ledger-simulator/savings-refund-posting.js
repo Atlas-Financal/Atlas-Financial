@@ -82,7 +82,7 @@ async function proveSavingsRefundPosting() {
     const sheet = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
     const row = page.blockHtml('cards').match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
     assert.match(sheet, />Spent<\/dt><dd[^>]*>\$0<\/dd>/, 'the published zero is not unknown');
-    assert.match(row, /\$0 spent/, 'the card and detail both show the proved zero');
+    assert.ok(row && !/spent/.test(row), 'the card row is one format, funded of goal; the proved zero is in the sheet (above)');
   }
 
   // The served Stack uses the actual observer's group IDs and the actual
@@ -105,10 +105,11 @@ async function proveSavingsRefundPosting() {
       spent, state + ': only the grouped refund reduces item spend');
     const card = page.blockHtml('cards');
     const item = card.match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
-    // #2181: with spending tagged, the row prints its sheet's Spent (and a dash for the Funded the sheet withholds on
-    // this single reading); the pour's Funded above is still published, only the row no longer prints it.
-    assert.ok(item?.includes('$' + spent + ' spent'), state + ': served Savings card displays the sheet\'s Spent');
-    assert.ok(!item.includes('$' + funded + ' saved'), state + ': and no saved figure the sheet calls unknown');
+    // Savings blitz S2: the row is one format, funded of goal, with no spent line; Spent is in the opened sheet. The row prints no
+    // saved figure the sheet calls unknown (the sheet's Funded is a dash on this single reading).
+    const sheetText = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
+    assert.ok(sheetText.includes('$' + spent), state + ': the opened sheet displays the Spent');
+    assert.ok(item && !/spent/.test(item) && !item.includes('$' + funded), state + ': the row prints no spent line and no figure the sheet calls unknown');
   }
 }
 

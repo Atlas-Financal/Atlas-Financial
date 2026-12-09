@@ -46,7 +46,7 @@ async function proveSavingsItemTwoWeeks() {
   assert.equal(own.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100);
   // #1808, amended by #2181: with spending tagged, the row prints what its opened sheet prints, to the cent. This single
   // reading records no opening share, so the sheet's Funded is a dash and so is the row's.
-  assert.equal(own.row, `Invented kite — saved · ${cents(purchase.cents)} spent`, 'the served card prints the sheet\'s Funded and Spent');
+  assert.equal(own.row, 'Invented kite —', 'the served card prints the sheet\'s Funded, a dash here, in the one row format');
 
   // The following period, on the last day of its two weeks (11-04): tally only, outside the card's totals.
   const after = await readCard(26, event);
@@ -56,8 +56,8 @@ async function proveSavingsItemTwoWeeks() {
   assert.deepEqual([afterItem.saved, afterItem.needed], [null, null], 'dated before the period: gone from the pour');
   assert.equal(after.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100,
     'its tally and list stay');
-  assert.equal(after.row, `Invented kite — saved · ${cents(purchase.cents)} spent`,
-    'the row is listed with the dash for saved (no funded figure) and the sheet\'s Spent; it opens to its tally (#2181)');
+  assert.equal(after.row, 'Invented kite —',
+    'the row is listed with the dash for funded (no funded figure); it opens to its tally (#2181)');
   const loom = after.savings.items.find(item => item.id === 'commitment:loom');
   assert.equal(after.savings.totals.needed, loom.needed, 'the tally-only row is outside the card totals');
 
