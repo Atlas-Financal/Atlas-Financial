@@ -133,7 +133,7 @@ test('2b. the expected minimum is the carried one (future minimums carry the lat
   // Mutant: the carry removed from the one occurrence reader; the 35 no longer matches, which the first check rejects.
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
   const source = readForecastSource(FILE);
-  const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
+  const anchor = '      if (prior && !statement) {\n';
   assert.equal(source.split(anchor).length, 2, 'carry mutant anchor found exactly once');
   const mod = new Module(FILE, module);
   mod.filename = FILE;

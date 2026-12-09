@@ -71,7 +71,10 @@ console.log('3. Controls');
   const tri = occ(p, 'triangle');
   ok(tri.length === 4 && tri.every(([, amount, trust]) => amount === 40 && trust === 'estimated'), 'a row with no statement keeps its plan amount (40)', J(tri));
   const mb = occ(p, 'mbna').slice(1);
-  ok(mb.length === 3 && mb.every(([, amount]) => amount === 50), 'a fixed interest minimum row takes max(fixed 50, carried 35) = 50', J(mb));
+  // #2386 (Dale, #821 7551983625; Dot's FINISH, #2307 7557101161): the stand-in is the previous statement's minimum, not the fixed
+  // plan amount and not a floor. This replaces the earlier max(fixed 50, carried 35) = 50 pin; the statement occurrence itself is unchanged.
+  ok(mb.length === 3 && mb.every(([, amount, trust]) => amount === 35 && trust === 'estimated'),
+    'a fixed interest minimum row takes the previous statement 35, estimated, not max(fixed 50, 35)', J(mb));
   const em = occ(p, 'emerald');
   ok(J(em) === J([['2026-10-17', 33, 'confirmed'], ['2026-11-17', 33, 'estimated'], ['2026-12-17', 70, 'estimated'], ['2027-01-17', 70, 'estimated']]),
     'November carries 33, estimated; the dated amount schedule wins from December (70, tagged as the schedule resolves it today)', J(em));
@@ -106,12 +109,34 @@ console.log('4. One reader: the walk follows (the un-noted payment inference: te
     J(ev.map(e => [e.date, e.amount, e.confidence])));
 }
 
+console.log('4. #2386: each occurrence reads its own nearest strictly earlier statement');
+{
+  // Statements for the 10th of Sep (35) and Nov (40); the Oct cycle has none. Hand-computed: Oct = 35 (estimated), Nov = 40
+  // (the statement itself), Dec = 40 (estimated). Before #2386 the Oct cycle fell back to the plan's 25 because the later
+  // Nov statement had become the row's "latest".
+  const two = plan().obligations.find(o => o.id === 'travel');
+  two.statementOccurrences = [statement('2026-09-10', '2026-09-10', 35), statement('2026-11-10', '2026-11-10', 40)];
+  const both = F.obligationOccurrences(two, '2026-09-01', '2026-12-31').map(o => [o.date, o.amount, o.confidence]);
+  ok(J(both) === J([['2026-09-10', 35, 'confirmed'], ['2026-10-10', 35, 'estimated'], ['2026-11-10', 40, 'confirmed'], ['2026-12-10', 40, 'estimated']]),
+    'the uncaptured October cycle keeps September\'s 35 although a later statement exists', J(both));
+  // No future leak: with only the November statement, September and October read the plan, never the later 40.
+  const late = plan().obligations.find(o => o.id === 'travel');
+  late.statementOccurrences = [statement('2026-11-10', '2026-11-10', 40)];
+  const early = F.obligationOccurrences(late, '2026-09-01', '2026-10-31').map(o => [o.date, o.amount, o.confidence]);
+  ok(J(early) === J([['2026-09-10', 25, 'estimated'], ['2026-10-10', 25, 'estimated']]), 'an occurrence never reads a statement dated after it', J(early));
+  // Ambiguity is not skipped: a malformed record between the earlier statement and the occurrence leaves the amount unknown.
+  const bad = plan().obligations.find(o => o.id === 'travel');
+  bad.statementOccurrences = [statement('2026-09-10', '2026-09-10', 35), { ...statement('2026-10-10', '2026-10-10', 0), currency: 'usd' }];
+  const amb = F.obligationOccurrences(bad, '2026-11-01', '2026-11-30').map(o => [o.date, o.amount]);
+  ok(J(amb) === J([['2026-11-10', null]]), 'a malformed statement between the earlier one and the month leaves the amount unknown, not the older 35', J(amb));
+}
+
 console.log('5. Mutant: the carry removed');
 {
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
   const { readForecastSource } = require('./lib/engine-source');
   const source = readForecastSource(FILE);
-  const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
+  const anchor = '      if (prior && !statement) {\n';
   assert.equal(source.split(anchor).length, 2, 'mutant anchor found exactly once');
   const mod = new Module(FILE, module);
   mod.filename = FILE;

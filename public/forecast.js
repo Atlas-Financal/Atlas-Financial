@@ -675,20 +675,20 @@
     });
     const st = {}, statements = statementRows(row, occurrences, st), byScheduled = new Map(), candidates = new Set(outflowDates(row, start, end));
     // Include a moved occurrence even when its original date lies outside the window. Replacement precedes filtering; no estimated twin is emitted.
-    let latest = null;
+    const records = [];
     for (const record of statements) {
       byScheduled.set(record.scheduledDate, record);
       if (record.dueDate <= end && (record.dueDate >= start || row.frequency === 'once')) candidates.add(record.scheduledDate);
-      if (!latest || record.scheduledDate > latest.scheduledDate) latest = record;
+      records.push(record);
     }
     for (const item of st.invalid.values()) {
       if (item.dueDate && item.dueDate <= end && (item.dueDate >= start || row.frequency === 'once')) candidates.add(item.scheduledDate);
-      if (!latest || item.scheduledDate > latest.scheduledDate) latest = { scheduledDate: item.scheduledDate, invalid: true };
+      records.push({ scheduledDate: item.scheduledDate, invalid: true });
     }
     // Future minimums carry the row's latest published minimum (owner, Dale, #821 7173859561, 2026-11-25: "make the
     // minimums for future pay periods what the minimums are for this pay period"): an occurrence of this row dated
     // after its latest statement, with no statement of its own, takes that statement's minimum, tagged estimated,
-    // never more certain (with a fixed interest minimum, the larger of the two). Within this row only: a dated
+    // never more certain (a fixed interest minimum is not a floor for it, #2386). Within this row only: a dated
     // successor row keeps its own planned amount until it has a statement of its own, and a dated amount-schedule
     // term wins over the carry.
     return Array.from(candidates).map(scheduledDate => {
@@ -696,16 +696,20 @@
       if (st.rowInvalid || invalidItem) return { scheduledDate, date: invalidItem?.dueDate || scheduledDate, amount: null,
         confidence: obligationScheduledBase(row, scheduledDate).confidence, statement: false, invalidStatement: true };
       const statement = byScheduled.get(scheduledDate);
-      if (latest && !statement && scheduledDate > latest.scheduledDate) {
+      // The nearest strictly earlier record for THIS occurrence (#2386): a later statement never hides an earlier one, and
+      // the occurrence never reads a statement dated after it.
+      let prior = null;
+      for (const record of records) if (record.scheduledDate < scheduledDate && (!prior || record.scheduledDate > prior.scheduledDate)) prior = record;
+      if (prior && !statement) {
         const regular = obligationScheduledBase(row, scheduledDate);
         // Only over a valid standing monthly amount above zero, on a row tagged estimated or confirmed: a malformed,
         // zero or impossible plan input, or an unknown or malformed tag, keeps its own path (never made more certain).
         if (row.frequency === 'monthly' && !regular.term && !regular.invalid && typeof regular.amount === 'number'
           && cents(regular.amount) != null && regular.amount > 0 && (regular.confidence === 'estimated'
-            || regular.confidence === 'confirmed')) return latest.invalid
+            || regular.confidence === 'confirmed')) return prior.invalid
           ? { scheduledDate, date: scheduledDate, amount: null, confidence: regular.confidence, statement: false, invalidStatement: true }
           : { scheduledDate, date: scheduledDate, statement: false, carriedMinimum: true,
-            amount: fixed == null ? latest.minimum : Math.max(fixed, latest.minimum), confidence: 'estimated' };
+            amount: prior.minimum, confidence: 'estimated' };
       }
       // Amount confirmation is statement.confidence. Date trust is separate:
       // omitted dateConfidence remains a fully confirmed statement-date override.
