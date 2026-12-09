@@ -2127,7 +2127,7 @@ function requiredCashEvidence(canonical, report, payload, accountMap) {
   // Replay keeps the original acquisition. A future balance disqualifies
   // the reading even if another account has no usable time or a different day.
   const acquiredAt = Date.parse(payload?.fetchedAt);
-  for (const raw of Array.isArray(payload?.accounts) ? payload.accounts : []) {
+  for (const raw of O.collectLunchMoneyAccounts(payload)) {
     if (raw?.id == null) continue;
     const target = O.mappingFor(accountMap || {}, raw.id)?.canonical;
     if (target?.collection !== 'cash' || !required.has(target.id)) continue;
