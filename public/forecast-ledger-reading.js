@@ -1134,6 +1134,54 @@
     return { unposted, add: addSupportingRow };
   }
 
+  // #1706 (Grok Bot, rule 17, Slack 2026-12-02 07:02 and 08:00 MST; issue comments 7348215375, 7349916291): a refund the ledger groups
+  // with its purchase counts only if it is posted, on the same account and in the same currency, and counts once. The capped part
+  // reduces only that purchase; any excess stays unmatched (no category, not income). Several refunds in one group share the one
+  // purchase, in date then id order. Returns null for a row that is not a grouped child refund; otherwise the part that matches and
+  // the part that does not. Atlas pairs nothing itself: it reads the ledger's own group and applies the ruling to it.
+  function groupedRefundShare(tx, packet, plan, opts) {
+    if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
+    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    if (tx.parentId == null) return null;
+    const parent = txs.find(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId));
+    if (!parent) return null;
+    // Identity must be proved on both sides: a row with no known account or currency matches nothing (Dot's FINISH, #2307 7546212250).
+    const where = row => { const account = row.atlasAccountId || row.account || row.accountId, currency = row.currency; return account && currency ? account + '|' + currency : null; };
+    if (!where(tx)) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
+    const category = linkedCategoryRefund(tx, classifyCurrentPeriodTransaction(tx, plan, opts), plan, opts);
+    // One proved, observable original makes the room (Dot, #2307 7560165808). A candidate is a positive exact-cents row of this group, on
+    // this proved account and currency, dated on or before the observation, that the page counts as spend in the refund's own category and
+    // that is no unresolved replacement candidate. Pending and posted rows pass the same tests: a pending row the existing evidence proves
+    // is the copy of a posted original is already out (pendingPostedDuplicateIdSet), and nothing prefers a row for having posted. Zero or two
+    // or more candidates apply none of the refund. A transfer, payment or other debit beside it never qualifies.
+    const cutoff = typeof packet.observationAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(packet.observationAsOf) ? packet.observationAsOf : null;
+    const dropped = pendingPostedDuplicateIdSet(packet);
+    const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
+    const original = row => {
+      const amount = Number(row.amount);
+      if (!(amount > 0) || !isFinite(amount) || roundCent(amount) !== amount || category == null || !cutoff) return false;
+      if (typeof row.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || row.date > cutoff) return false;
+      if (isPossibleReplacementPending(row, dropped) || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true) return false;
+      const cls = classifyCurrentPeriodTransaction(row, plan, opts);
+      return cls.kind === 'spend' && cls.categoryId === category;
+    };
+    if (parent.groupMembersIncomplete === true) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
+    const purchases = group.filter(original);
+    if (purchases.length !== 1) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
+    let room = Number(purchases[0].amount);
+    // Only a refund independently proved against this same purchase's category consumes its cap: a transfer credit, or a credit in another
+    // category, is not a refund of this purchase and takes none of it, wherever it sorts (Atlas review of 2e2a7758).
+    const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted'
+      && linkedCategoryRefund(row, classifyCurrentPeriodTransaction(row, plan, opts), plan, opts) === category)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+    for (const row of refunds) {
+      const take = Math.min(-Number(row.amount), Math.max(0, room));
+      room = roundCent(room - take);
+      if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take), parent };
+    }
+    return null;
+  }
+
   function sumCategoryActuals(plan, asOf, periodStart, opts) {
     const out = emptyCategoryActuals();
     const packet = currentPeriodActualsPacket(opts);
@@ -1243,12 +1291,14 @@
         // Signed: with no same-period spend to absorb it the category shows
         // negative spent. A refund dated after a period closes is outside
         // that period's window, so it never rewrites the closed period.
-        const refundCat = state === 'posted' ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts);
+        const refundCat = state === 'posted' && !(share && share.matched <= 0) ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
         if (refundCat) {
           if (!out.byId.has(refundCat)) out.byId.set(refundCat, { posted: 0, pending: 0, count: 0 });
           const row = out.byId.get(refundCat);
           row.count += 1;
-          add(row, state, amt);
+          add(row, state, share ? -share.matched : amt);
+          if (share && share.excess > 0) out.excluded.refunds = roundCent((out.excluded.refunds || 0) - share.excess);
         } else {
           out.excluded.refunds = roundCent((out.excluded.refunds || 0) + amt);
         }
@@ -1562,6 +1612,6 @@
 
   return {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
   };
 });
