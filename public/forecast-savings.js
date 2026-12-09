@@ -187,7 +187,10 @@
 
   function savingsTaggedSpendFact(tally) {
     if (!tally) return null;
-    if (tally.withheld) return { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    // A hold caused only by unreviewed ledger rows in the item's dates says so, with the count; the hold itself is unchanged.
+    if (tally.withheld) return Number.isSafeInteger(tally.unreviewed) && tally.unreviewed > 0
+      ? { status: 'withheld', amount: null, range: null, reason: 'unreviewed-in-window', unreviewedCount: tally.unreviewed }
+      : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
     return { status: 'known', amount: tally.cents / 100, range: null,
       ...(tally.pendingCents > 0 ? { pendingAmount: tally.pendingCents / 100 } : {}),
       ...(tally.pendingRefundCents > 0 ? { pendingRefundAmount: tally.pendingRefundCents / 100 } : {}),
@@ -466,6 +469,16 @@
     return { ...canonical, status: 'linked', reason: null, occurrenceKey: id + '@' + occurrenceDate,
       anchorConfirmedAt: anchor.confirmedAt };
   }
+  // Whether a Savings pool (or a confirmed history allocation) names every member of a row. null when the Savings
+  // configuration is not ready: no claim either way. Display wording only; it changes no figure.
+  savingsLinkTarget.namedByPool = function (plan, asOf, memberKeys) {
+    const config = savingsEarmarksState(plan, asOf);
+    if (config.status !== 'ready' || !Array.isArray(memberKeys) || !memberKeys.length) return null;
+    const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
+      ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
+    const named = new Set(refs.flatMap(ref => savingsKeys(ref, ['kind', 'id']) ? savingsGoal(plan, ref, asOf).members : []));
+    return memberKeys.every(key => typeof key === 'string' && named.has('goal:' + key.split('@')[0]));
+  };
   // The opened item's funding is the share observed before its first tagged
   // purchase. Today's allocation can already reflect both the purchase and
   // a later withdrawal. Only the card continues to use that allocation.
@@ -911,7 +924,8 @@
       }
       const couldBelong = row => (!row.taggedOwner || row.taggedOwner === key)
         && (!savingsDate(row.date) || row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
-      if (uncertain.some(couldBelong)) { tallies.set(key, withheld); continue; }
+      const unreviewed = uncertain.filter(couldBelong).length;
+      if (unreviewed) { tallies.set(key, { ...withheld, unreviewed }); continue; }
       let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
       const recon = [];
       for (const row of rows) {

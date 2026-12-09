@@ -430,6 +430,7 @@
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(itemFunding ? { itemFunding } : {}),
+        ...(itemFunding && savingsLinkTarget.namedByPool(plan, asOf, memberKeys) === false ? { poolAssigned: false } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];

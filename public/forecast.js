@@ -2006,7 +2006,7 @@
     }
     const tagged = members.map(i => i.commitmentCost.taggedSpend).filter(Boolean);
     if (unresolvedTag || tagged.some(fact => fact.status === 'withheld')) {
-      result.taggedSpend = { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+      result.taggedSpend = !unresolvedTag && members.length === 1 && tagged[0]?.reason === 'unreviewed-in-window' ? { ...tagged[0] } : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
     } else if (tagged.length && tagged.every(fact => fact.status === 'known'
         && Number.isSafeInteger(savingsCents(fact.amount)))) {
       const total = tagged.reduce((sum, fact) => sum + savingsCents(fact.amount), 0);

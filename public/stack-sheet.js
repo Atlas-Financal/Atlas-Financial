@@ -155,7 +155,9 @@
       const remainingHtml = funding ? row('Remaining', remainingUnknown ? '—' : txMoney(funding.remaining.amount)) : '';
       const remainingNote = remainingUnknown ? plain('Remaining needs confirmed funding and spending.') : '';
       if (spend?.status === 'withheld') return `<dl><div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>${remainingHtml}</dl>`
-        + plain('Spending could not be confirmed for this item.') + remainingNote;
+        + plain(num(spend.unreviewedCount) && spend.unreviewedCount > 0 && spend.reason === 'unreviewed-in-window'
+          ? `Spending can\u2019t be confirmed yet: ${spend.unreviewedCount} transaction${spend.unreviewedCount === 1 ? '' : 's'} in this item\u2019s dates ${spend.unreviewedCount === 1 ? 'is' : 'are'} still unreviewed in Lunch Money.`
+          : 'Spending could not be confirmed for this item.') + remainingNote;
       if (spend?.status !== 'known') return '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
@@ -178,7 +180,7 @@
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '<dl>' + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '—' : null) + '</dl>'
-          + (!num(funds) && item.itemFunding ? plain('Funding could not be confirmed for this item.') : ''))
+          + (!num(funds) && item.itemFunding ? plain(item.poolAssigned === false ? 'This item isn\u2019t assigned to a Savings pool yet.' : 'Funding could not be confirmed for this item.') : ''))
       + spendHtml(spend, item.itemFunding) + members;
   }
 

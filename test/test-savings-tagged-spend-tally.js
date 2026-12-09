@@ -326,3 +326,46 @@ if (!hasPlaywright) {
     console.log('Savings tagged-spend tally and previous-day authorization evidence passed.');
   }).catch(error => { console.error(error); process.exitCode = 1; });
 }
+
+{ // #2296: a withheld Spent says why (unreviewed rows in the item's dates, with the count) and an item no Savings pool names
+  // says so for Funded. Wording only: the hold, every figure and every trust tag are unchanged.
+  const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+  const sandbox = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date, location: { search: '' },
+    module: { exports: {} }, document: { addEventListener() {}, createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {}, addEventListener() {} }), head: { appendChild() {} }, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+      documentElement: { classList: { add() {}, remove() {}, toggle() {} }, style: {} }, body: { classList: { add() {}, remove() {}, toggle() {} }, style: {}, appendChild() {} } } };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox; vm.createContext(sandbox);
+  for (const f of ['shell', 'waterfall', 'credit', 'sheet', 'cards']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', `public/stack-${f}.js`), 'utf8'), sandbox);
+  const world = (extra, unnamed, key = ':near') => {
+    const x = tagged([raw(), ...extra]);
+    if (unnamed) {
+      x.plan.commitments.forEach(c => { if (c.id === 'near') { c.sinkingFund = true; delete c.group; } });
+      x.plan.savingsEarmarks.pools[0].goalRefs = [{ kind: 'commitment', id: 'far' }];
+      x.plan.savingsEarmarks.history = [];
+      x.data.plan = x.plan;
+    }
+    const packet = observe(x);
+    const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
+    const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
+    const detail = view.stackSummary.savings.details.find(d => d.key.endsWith(key));
+    const html = sandbox.StackSheet.html({ recommendation: advice, selectedPeriodKey: view.start,
+      data: { meta: { asOf: x.asOf }, plan: x.plan, liveOverlay: { currentPeriodActuals: packet } }, Forecast: F }, 'savings:' + detail.key);
+    return { detail, html };
+  };
+  const two = [raw({ id: 'invented-2', status: 'unreviewed', tag_ids: [], amount: '20.00', date: '2026-10-04' }),
+    raw({ id: 'invented-3', status: 'unreviewed', tag_ids: [], amount: '-5.00', date: '2026-10-05' })];
+  const held = world(two, true);
+  const spend = held.detail.commitmentCost.taggedSpend;
+  assert.deepEqual([spend.status, spend.amount, spend.reason, spend.unreviewedCount], ['withheld', null, 'unreviewed-in-window', 2],
+    'the hold names its cause and counts the rows');
+  assert.match(held.html, /Spending can.t be confirmed yet: 2 transactions in this item.s dates are still unreviewed in Lunch Money\./);
+  assert.match(held.html, /This item isn.t assigned to a Savings pool yet\./);
+  assert.equal(held.detail.poolAssigned, false);
+  assert.doesNotMatch(held.html, /Spending could not be confirmed|Funding could not be confirmed/);
+  const one = world(two.slice(0, 1), true);
+  assert.match(one.html, /1 transaction in this item.s dates is still unreviewed/);
+  // Nothing else moved: a reviewed world still shows the known Spent and no pool wording for a named item.
+  const clean = world([], false, 'group:club');
+  assert.equal(clean.detail.commitmentCost.taggedSpend.status, 'known');
+  assert.equal(clean.detail.poolAssigned, undefined);
+  assert.doesNotMatch(clean.html, /Savings pool yet|unreviewed/);
+}
