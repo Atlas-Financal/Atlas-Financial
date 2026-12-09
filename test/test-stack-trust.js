@@ -97,6 +97,8 @@ function context(v, totalsTrust = 'calculated') {
       totals: { paid: 500, spent: 660, trust: totalsTrust, completeness: 'complete', excluded: [], reasons: [],
         minimumsPaid: { amount: 500, trust: totalsTrust, reasons: [] }, minimumsDue: { amount: 55, trust: 'calculated', reasons: [] }, minimumsPaidCapped: { amount: 35, trust: totalsTrust, reasons: [] }, minimumsDueCount: 2, minimumsCoveredCount: 1, minimumsCoveredTrust: totalsTrust,
         paidBack: { amount: 500, trust: totalsTrust, reasons: [] }, target: { amount: 660, trust: totalsTrust, reasons: [] },
+        // #2281 (b): the head reads the current-spending totals: 400 + 100 repaid over 400 + 260 spent, by hand.
+        currentRepaid: { amount: 500, trust: totalsTrust, reasons: [] }, currentSpent: { amount: 660, trust: totalsTrust, reasons: [] },
         targetCovered: { value: false, trust: totalsTrust, reasons: [] } } }) },
   };
 }
