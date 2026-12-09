@@ -1642,16 +1642,18 @@
         && ids.every(id => id == null || id === '' || id === accountId)
         && cents != null && cents !== 0 && savingsDate(row.date) && row.date <= day && covered(row);
     };
+    const balanceDate = accountId => reported.balanceDates.find(item => item.accountId === accountId)?.date;
     const inclusion = (row, accountId) => {
-      const cutoff = reported.balanceDates.find(item => item.accountId === accountId)?.date;
+      const cutoff = balanceDate(accountId);
       return !savingsDate(cutoff) || cutoff === row.date ? null : cutoff > row.date;
     };
-    // A dated report remains readable on its own date, but it cannot fund a
-    // new pour whose needs already reflect a later, proved cash purchase.
-    // Check the positive contradiction independently of unrelated hold order.
+    // Keep the bank reading and the proved purchase. A same-day date does
+    // not say whether the reading includes the debit, so no current share
+    // can use either ordering as fact. A later debit uses the existing netting.
     for (const tx of transactions) {
       const accountId = householdCashLocationId(tx);
-      if (!accounts.has(accountId) || !qualified(tx, accountId) || inclusion(tx, accountId) !== false
+      const sameDay = balanceDate(accountId) === tx?.date;
+      if (!accounts.has(accountId) || !qualified(tx, accountId) || (!sameDay && inclusion(tx, accountId) !== false)
           || !(savingsCents(tx.amount, true) > 0) || tx.isGroup || tx.parentId != null
           || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
           || isInternalHouseholdTransfer(tx) || isTdCardPaymentIdentity(tx)) continue;
@@ -1661,8 +1663,8 @@
       const linkedCharge = item?.direction === 'charge' && (item.tagged === true
         || savingsItemMember(tx, plan, { packet }, true)?.occurrenceKey === item.occurrenceKey);
       if (linkedCharge) {
-        savingsReportBeforeTaggedDebit.set(reported, null);
-        break;
+        savingsReportBeforeTaggedDebit.set(reported, sameDay ? 'savings-balance-withdrawal-order-unconfirmed' : null);
+        if (sameDay) break;
       }
     }
     const checked = new Set();
@@ -2026,7 +2028,7 @@
           cardReserveCents: cardReserves.has(item.key) ? cardReserves.get(item.key).cents : 0 })) });
       // A consumer that displays this dated cohort must use the same known
       // funds. E already accounts for applicable pending rows and refunds.
-      if (savingsReportBeforeTaggedDebit.has(reported))
+      if (savingsReportBeforeTaggedDebit.get(reported) === null)
         savingsReportBeforeTaggedDebit.set(reported, pool.funds.cents);
       items.forEach((item, i) => { const take = pool.shares[i].cents; item.savedCents = take ?? 0; item.saved = take == null ? null : take / 100; });
       // Savings audit (PR 3): each share depends on its own need and every
