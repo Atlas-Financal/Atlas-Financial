@@ -82,15 +82,15 @@
       "id": "EXT-CRA-PAYROLL-2027-001",
       "trust_class": "external-reference",
       "content_class": "external",
-      "subject": "Publication status of next-year Canadian payroll statutory tables",
+      "subject": "Publication status of 2027 Canadian payroll statutory tables",
       "claims": [
-        "As of mid-September 2026, the Canada Revenue Agency had not published the next calendar year's Canada Pension Plan Year's Maximum Pensionable Earnings, additional CPP second-earnings ceiling, Employment Insurance Maximum Insurable Earnings, or federal personal-income-tax indexation amounts. The registered-plans limits table leaves those next-year CPP columns blank.",
-        "The latest official payroll-deductions formulas guide in force is the July 2026 T4127 edition. That edition records a Government of Canada intention to reduce the base Canada Pension Plan employee contribution rate from the following January. An intention recorded in a prior-year guide is not itself a next-year contribution-rates table.",
-        "British Columbia published a subsequent-year first-bracket personal-income-tax rate after the 2026 mid-year change, and paused indexation of those brackets for several following years. That subsequent-year table is distinct from the mid-year prorated withholding table used for the second half of 2026."
+        "The Canada Revenue Agency published the 2027 Canada Pension Plan Year's Maximum Pensionable Earnings, additional CPP second-earnings ceiling, and Employment Insurance Maximum Insurable Earnings and contribution rates. The lead verified those 2027 contribution limits from the CRA pages on 2026-11-16 and merged them in PR #1244 (public/forecast.js CRA_2027_CONTRIBUTIONS; proved by test/test-cra-2027-contribution-limits.js). No separate CRA Employment Insurance or CPP2 page URL is recorded in the merged repository artifacts, so no EI-specific or CPP2-specific URL is invented here.",
+        "The Canada Revenue Agency published the T4127 Payroll Deductions Formulas 124th edition (effective 2027-01-01). Its 2027 federal personal-income-tax brackets, income-dependent basic personal amount phase-out, and federal credit inputs are merged in PR #2291 (public/forecast-trajectory.js CRA_2027_FEDERAL, public/forecast.js payrollStatutoryForDate, test/fixtures/federal-payroll-2027.json, and test/proofs/federal-payroll-2027.js).",
+        "British Columbia published its 2027 first-bracket personal-income-tax rate after the 2026 mid-year change and paused bracket indexation for 2027 through 2030. That subsequent-year bracket table is merged in public/forecast.js (BC_BRACKETS_2027), distinct from the mid-year prorated withholding table used for the second half of 2026; provincial credit inputs remain tracked separately."
       ],
       "provenance": {
-        "researched_on": "2026-09-16",
-        "method": "Public web pages read during the 2026-09-16 Atlas research session. No institution login, no household account data, no provider feed.",
+        "researched_on": "2026-12-09",
+        "method": "Repository-state verification on 2026-12-09 against merged PR #1244 (lead-verified 2026-11-16 CRA 2027 contribution limits) and merged PR #2291 (CRA T4127 124th edition federal tables in public/forecast-trajectory.js, public/forecast.js, test/fixtures/federal-payroll-2027.json, and test/proofs/federal-payroll-2027.js). Live CRA and BC web pages were not re-fetched during this docs-only refresh; no separate CRA EI or CPP2 page URL is recorded in the merged artifacts and none is invented. No institution login, no household account data, no provider feed.",
         "sources": [
           {
             "publisher": "Canada Revenue Agency",
@@ -100,7 +100,7 @@
           {
             "publisher": "Canada Revenue Agency",
             "kind": "institution-published",
-            "url": "https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas/t4127-jul/t4127-jul-payroll-deductions-formulas.html"
+            "url": "https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas/t4127-jan/t4127-jan-payroll-deductions-formulas-computer-programs.html"
           },
           {
             "publisher": "Canada Revenue Agency",
@@ -115,15 +115,15 @@
         ]
       },
       "freshness": {
-        "checked_on": "2026-09-16",
-        "review_by": "2026-12-15",
-        "review_reason": "CRA typically publishes next-year YMPE, EI maxima, and T4127 near calendar year-end. Re-read the official sources before treating next-year statutory tables as known, and at least every 90 days. After review_by, treat the publication-status claim as needing re-checking, not as current."
+        "checked_on": "2026-12-09",
+        "review_by": "2027-06-15",
+        "review_reason": "2027 CRA contribution limits (PR #1244) and T4127 124th-edition federal tables (PR #2291) are merged. Re-check before a mid-year July 2027 T4127 revision or before 2028 statutory tables are needed. Live CRA/BC page URLs and any separate CRA EI page URL should be re-verified when statutory inputs are next updated."
       },
       "may_inform": [
         {
           "path": "docs/source_intake/EMPLOYMENT_PENSION_FACTS_2026-08-13.md",
           "heading": "2027 statutory planning assumption",
-          "as": "explanation of why next-year CPP, EI, and federal indexation are last-published prior-year tables labelled as a planning assumption, and why the British Columbia subsequent-year first-bracket rate is used rather than the mid-year prorated withholding table"
+          "as": "record of the merged 2027 CRA contribution limits (PR #1244), T4127 124th-edition federal tax tables (PR #2291), and British Columbia subsequent-year first-bracket rate"
         }
       ],
       "is_not": [
