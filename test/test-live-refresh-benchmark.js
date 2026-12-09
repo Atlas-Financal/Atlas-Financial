@@ -75,7 +75,10 @@ const snapshots = {
     // and no amount, total or trust moved.
     // #2280: removing only Other spending details from the preceding output gives these pins.
     priorForecast: '5366070a78f9bab1441cc694cdb471f65f0bd8f2f708634a283ea792bb72829f',
-    forecast: '0c184f4e0c29b849c672147a9ca3683bd209f4f7a566132b468853fe18d22f45',
+    // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
+    // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
+    // chain of pins; data is unchanged and no printed figure moved.
+    forecast: 'bd0390a1281479e6878a3f2893f59a1a452c517754e06e056990dfe364b6ad76',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -119,7 +122,10 @@ const snapshots = {
     // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
     // and no amount, total or trust moved.
     priorForecast: '278c3544f562a9780c6a397ad2eb57c577f159bf18577c35938354ae82de34c6',
-    forecast: '012515ec7012d05c55f1ae5d2c475006d8cc809e3d5497c4567efa3f19b7481d',
+    // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
+    // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
+    // chain of pins; data is unchanged and no printed figure moved.
+    forecast: '20086db7a2461fff292ff270bfbbb4d7c5bc432447968a62f89a70a9022e51e4',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -163,18 +169,24 @@ const snapshots = {
     // byte for byte (checked on all three cases against main b29c2553, which has no such key); the data publication is unchanged
     // and no amount, total or trust moved.
     priorForecast: 'fec37f022bdb0bab8a811eb7da845b0976b8434496a0a52005a3f2dc7f6d417e',
-    forecast: 'a9b7b020b773c802fc09712963c8b582ac03fbb448ddafc2976c57df52050bad',
+    // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
+    // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
+    // chain of pins; data is unchanged and no printed figure moved.
+    forecast: '60bbbe8c63576fa925bc013062a7448b21b409e765b93094f1ca79b333652621',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 // #2281 B slice 1: keep the previous pins as an independent assertion.
-// Strip exactly the new field from the three published Credit line locations.
+// Strip exactly the new fields from the three published Credit locations (lines and totals).
 function withoutPurchaseRepayment(forecast) {
   const value = JSON.parse(JSON.stringify(forecast));
   for (const views of [value.defaultView?.calendarPeriods, value.pastPeriodViews, value.payPeriodViews]) {
     for (const view of views || []) {
       for (const line of view.stackSummary?.credit?.lines || []) delete line.currentPurchaseRepayment;
+      // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
+      delete view.stackSummary?.credit?.totals?.currentSpent;
+      delete view.stackSummary?.credit?.totals?.currentRepaid;
     }
   }
   return value;

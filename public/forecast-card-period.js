@@ -1601,6 +1601,17 @@
       : { value: coverageLines.every(line => line.targetCovered.value === true),
         trust: weakest(...coverageLines.map(line => line.targetCovered.trust)), reasons: [] };
     out.minimumsPaidCapped = minimumsPaidCappedTotal(lines, unconfirmedPayments);
+    // The Credit stack's own question (Dale, 2026-12-08, OD-028): what the cards were charged this period and how much of
+    // it is proved repaid. Both sums run over exactly the listed cards (the HELOC has its own ledger) and are withheld
+    // whole when any listed card lacks either figure: never a false zero, never a total of incomplete cards.
+    const listedCards = lines.filter(line => line.id !== 'heloc');
+    const missing = listedCards.filter(line => cents(line.spent?.amount) === null || cents(line.currentPurchaseRepayment?.amount) === null);
+    const sumOf = key => missing.length || !listedCards.length
+      ? { amount: null, trust: 'unavailable', reasons: [...new Set(missing.flatMap(line => (line.spent?.reasons || []).concat(line.currentPurchaseRepayment?.reasons || [])))] }
+      : { amount: listedCards.reduce((sum, line) => sum + cents(line[key].amount), 0) / 100,
+        trust: weakest(...listedCards.map(line => line[key].trust)), reasons: [] };
+    out.currentSpent = sumOf('spent');
+    out.currentRepaid = sumOf('currentPurchaseRepayment');
     return out;
   }
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
