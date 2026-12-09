@@ -741,6 +741,14 @@
     return current.stackSummary?.savings?.details?.some(detail => detail.key === row.key && detail.tallyOnly === true) === true;
   };
 
+  // What the tagged display publishes beside a row's tally: the funding proof,
+  // and the tally-only flag when its members have all aged out of the pool.
+  savingsLinkTarget.rowEvidence = function (data, current, funding, row, scope) {
+    const fundingProof = savingsLinkTarget.fundingProof(data, current, funding, row, scope);
+    return { ...(savingsLinkTarget.isTallyOnly(current, row) ? { tallyOnly: true } : {}),
+      ...(fundingProof ? { fundingProof } : {}) };
+  };
+
   // The detail sheet's opening is the actual nearest-first share from a clear
   // observation before this occurrence was spent. Keep the inputs that could
   // change its priority. A later withdrawal cannot change that earlier share.
