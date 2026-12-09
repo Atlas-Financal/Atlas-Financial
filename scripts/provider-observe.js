@@ -1419,6 +1419,24 @@ function collapseByProviderTransactionId(transactions) {
         dropped: true,
         reason: disagrees.length ? 'posted-duplicate-disagrees' : 'posted-duplicate-identity',
       }, disagrees.length ? { disagreeingFields: disagrees } : {}));
+    } else if (pending.length > 1) {
+      // Upstream audit finding 3: one provider id delivered more than once as
+      // pending (with no posted replacement) is refused rather than
+      // double-counted or given duplicate local row IDs. None of the repeated
+      // pending copies enter the collapsed list; each affected card's pending
+      // exposure stays unknown and transaction coverage degrades to incomplete.
+      const disagrees = POSTED_DUPLICATE_FIELDS.filter(field => {
+        const first = postedDuplicateValue(pending[0], field);
+        return pending.some(t => postedDuplicateValue(t, field) !== first);
+      });
+      identityEvidence.push(Object.assign({
+        providerTransactionId: id,
+        transition: disagrees.length ? 'pending-duplicate-conflict' : 'pending-duplicate',
+        pendingCount: pending.length,
+        postedCount: posted.length,
+        dropped: true,
+        reason: disagrees.length ? 'pending-duplicate-disagrees' : 'pending-duplicate-identity',
+      }, disagrees.length ? { disagreeingFields: disagrees } : {}));
     } else {
       collapsed.push(...list);
     }
@@ -1485,6 +1503,35 @@ function invalidPendingRowsForCard(transactions, mapping) {
     && String(tx.providerAccountId) === accountId
     && tx.pending === true
     && (lunchMoneyDebitAmount(tx.amount) == null || !dateOnly(tx.date))).length;
+}
+
+// A pending provider identity delivered more than once with no posted
+// replacement is refused by collapseByProviderTransactionId. Count each such
+// repeated identity touching this card so its pending exposure stays unknown
+// instead of summing duplicate copies or silently publishing zero/partial spend.
+function duplicatePendingRowsForCard(transactions, identityEvidence, mapping) {
+  const accountId = mapping && mapping.providerAccountId != null
+    ? String(mapping.providerAccountId) : null;
+  if (!accountId || !CREDIT_ROLES.has(mapping.atlasRole)) return 0;
+  const hasEvidence = Array.isArray(identityEvidence);
+  const flaggedIds = hasEvidence
+    ? new Set(identityEvidence
+      .filter(row => row && (row.transition === 'pending-duplicate' || row.transition === 'pending-duplicate-conflict'))
+      .map(row => String(row.providerTransactionId)))
+    : null;
+  const countsById = new Map();
+  for (const tx of transactions || []) {
+    if (!tx || tx.pending !== true) continue;
+    const id = tx.providerTransactionId != null && tx.providerTransactionId !== ''
+      ? String(tx.providerTransactionId) : null;
+    if (!id || String(tx.providerAccountId) !== accountId) continue;
+    countsById.set(id, (countsById.get(id) || 0) + 1);
+  }
+  let duplicates = 0;
+  for (const [id, count] of countsById) {
+    if (hasEvidence ? flaggedIds.has(id) : count > 1) duplicates += 1;
+  }
+  return duplicates;
 }
 
 function netCurrentPending(components) {
@@ -1567,6 +1614,35 @@ function pendingObservationsFromTransactions(input) {
         canonical: { collection: 'debts', id: mapping.canonical.id, field: 'pending' },
         source: 'provider-observe:lunchmoney-transactions',
         note: 'A pending transaction on this card has an unusable amount or date. Pending exposure is unknown, not zero. Posted balance is a separate fact. Not household cash.',
+        components,
+      });
+      continue;
+    }
+    const duplicatePending = duplicatePendingRowsForCard(
+      input.unusablePendingSource || input.transactions,
+      input.identityEvidence,
+      mapping
+    );
+    if (duplicatePending > 0) {
+      out.push({
+        observationId: `lm-${mapping.providerAccountId}-pending`,
+        fact: 'pending',
+        cardId: mapping.canonical.id,
+        provider: 'lunchmoney',
+        providerAccountId: String(mapping.providerAccountId),
+        accountLabel: mapping.canonical.id,
+        evidenceValue: null,
+        observedAsOf: asOf,
+        evidenceDate: asOf,
+        unknown: true,
+        unknownReason: 'pending-duplicate-identity',
+        duplicatePendingCount: duplicatePending,
+        balanceIncludesPending: false,
+        pendingCoverage: coverage.status,
+        pendingProof: null,
+        canonical: { collection: 'debts', id: mapping.canonical.id, field: 'pending' },
+        source: 'provider-observe:lunchmoney-transactions',
+        note: 'A pending transaction identity appears more than once on this card with no posted replacement. Pending exposure is unknown, not a sum of copies. Posted balance is a separate fact. Not household cash.',
         components,
       });
       continue;
@@ -5591,6 +5667,7 @@ function observeCore(input, capture) {
   const pendingObs = pendingObservationsFromTransactions({
     transactions: collapsed.transactions,
     unusablePendingSource: preCollapseTransactions,
+    identityEvidence: collapsed.identityEvidence,
     accountMap: mapDoc,
     asOf: dateOnly(normalized.fetchedAt),
     fetchedAt: normalized.fetchedAt,
@@ -7453,12 +7530,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         reason: 'transaction-amount-or-date-unconfirmed' });
     }
   }
-  // Astra A3: a posted-duplicate group (identical or disagreeing copies) is
-  // counted as a dropped row; its rows stay in the packet as on main: coverage is incomplete for any household
-  // account any copy names, inside the window, and Savings movement unknown.
+  // Astra A3 / upstream audit finding 3: a posted-duplicate or
+  // pending-duplicate group (identical or disagreeing copies) is counted as a
+  // dropped row: coverage is incomplete for any household account any copy
+  // names inside the window, and Savings movement is unconfirmed.
   for (const row of report && report.identityEvidence || []) {
-    if (!row || !['posted-duplicate', 'posted-duplicate-conflict'].includes(row.transition)) continue;
-    const members = sourceTransactions.filter(tx => tx && tx.pending !== true
+    if (!row || !['posted-duplicate', 'posted-duplicate-conflict',
+      'pending-duplicate', 'pending-duplicate-conflict'].includes(row.transition)) continue;
+    const isPendingDup = row.transition === 'pending-duplicate' || row.transition === 'pending-duplicate-conflict';
+    const members = sourceTransactions.filter(tx => tx
+      && (isPendingDup ? tx.pending === true : tx.pending !== true)
       && String(tx.providerTransactionId) === String(row.providerTransactionId));
     let counted = false;
     for (const tx of members) {
