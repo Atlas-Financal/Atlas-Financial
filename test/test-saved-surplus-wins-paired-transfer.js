@@ -74,3 +74,37 @@ test('one posted leg alone (the Bills debit or the savings receipt) is not proof
   assert.notEqual(savingsOnly.amount, LATER_SWEEP, 'the savings receipt alone is not accepted either');
   assert.equal(savingsOnly.amount, null);
 });
+
+test('an out-of-window archived period cannot block a later qualified correction', async () => {
+  const Capture = require('../scripts/period-history-refresh-capture');
+  const earlier = { kind: 'closing', period: { start: '2026-01-02', end: '2026-01-15' } };
+  const newer = savedClose().content;
+  const input = reading(RELOAD, LATER_SWEEP, 'both', true);
+  const now = () => new Date(RELOAD);
+  async function run(transferPeriods, { failWrite = false } = {}) {
+    const corrections = [];
+    const store = {
+      read: async () => [earlier, newer],
+      append: async ({ candidate }) => {
+        if (candidate.content.kind === 'actual-correction') {
+          corrections.push(candidate.content);
+          if (failWrite) throw Object.assign(new Error('archive failed'), { code: 'history-commit-uncertain' });
+        }
+        return { status: 'appended' };
+      },
+    };
+    const result = await Capture.captureOnce({ input, store, now, transferPeriods });
+    return { result, corrections };
+  }
+  const control = await run([newer.period]);
+  assert.equal(control.result.closing, 'appended');
+  assert.equal(control.corrections.length, 1);
+  assert.equal(History.paydayCorrection(control.corrections[0]), true);
+  assert.equal(control.corrections[0].period.start, CLOSING);
+
+  const mixed = await run([earlier.period, newer.period]);
+  assert.deepEqual(mixed, control, 'same qualified correction with or without the unavailable older period');
+  const failed = await run([earlier.period, newer.period], { failWrite: true });
+  assert.equal(failed.corrections.length, 1);
+  assert.equal(failed.result.closing, 'history-commit-uncertain', 'a store write failure is not a period-local skip');
+});
