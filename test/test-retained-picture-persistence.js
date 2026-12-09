@@ -596,7 +596,16 @@ test('R17 a bounded boot restore can finish after the current refresh proves ide
   }
 });
 
-test('R18 a busy archive at boot waits for release and confirms with the still-current refresh proof', async () => {
+// Production retry timers are unref'd so they cannot keep the server alive.
+// These standalone tests intentionally wait on them. Keep only the test
+// process alive, and always clear the reference on exit or assertion failure.
+function keepRetryTestsAlive(t) {
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
+}
+
+test('R18 a busy archive at boot waits for release and confirms with the still-current refresh proof', { timeout: 15000 }, async t => {
+  keepRetryTestsAlive(t);
   for (const [accountId, current, expect] of [['7', true, true], ['8', true, false], ['7', false, false]]) {
     const picture = { ...display(complete()), householdAccountId: '7', lastBudgetAccountId: '7' };
     const db = fakeDatabase({ row: { checkedAt: goodAt, record: Pictures.encode(picture) } });
@@ -624,7 +633,8 @@ test('R18 a busy archive at boot waits for release and confirms with the still-c
   }
 });
 
-test('R19 a transient boot store failure recovers on bounded retry with the in-flight proof, and permanent errors do not retry', async () => {
+test('R19 a transient boot store failure recovers on bounded retry with the in-flight proof, and permanent errors do not retry', { timeout: 15000 }, async t => {
+  keepRetryTestsAlive(t);
   const picture = { ...display(complete()), householdAccountId: '7', lastBudgetAccountId: '7' };
   const db = fakeDatabase({ down: true, row: { checkedAt: goodAt, record: Pictures.encode(picture) } });
   const observations = Memory.create(), out = quiet();
