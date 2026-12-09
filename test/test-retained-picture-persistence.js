@@ -340,6 +340,24 @@ test('I1 demo mode never loads or writes it, and demo never overwrites it', asyn
   } finally { console.error = priorError; process.exitCode = priorExit; }
 });
 
+test('an unknown boot context cannot spend the valid retained-picture read', async () => {
+  const db = fakeDatabase({ row: savedRow() });
+  const p = process_(db);
+  await p.store.ready(ENV, null);
+  assert.equal(db.opens, 0, 'no archive session is opened without a source context');
+  assert.equal(db.reads, 0);
+  assert.equal(p.observations.readClearDisplay(CONTEXT), null);
+  assert.equal(p.observations.exportClear(), null);
+
+  await p.store.ready(ENV, CONTEXT);
+  assert.equal(db.reads, 1, 'a later request with the known context can still load once');
+  assert.equal(p.observations.readClearDisplay(CONTEXT), null, 'the source context is not a household confirmation');
+  assert.equal(p.observations.exportClear(), null);
+  p.observations.observeBudget(7);
+  assert.equal(p.observations.readClearDisplay(CONTEXT)?.checkedAt, goodAt);
+  assert.equal(p.observations.replayHousehold('k', goodAt), null, 'restoring does not qualify the picture for replay');
+});
+
 test('I2 a picture computed under another live source or household is ignored after a restart', async () => {
   const otherContext = { accountMap: { invented: 'other' }, categoryMapping: [] };
   for (const live of [otherContext, null, undefined]) {

@@ -385,7 +385,12 @@
     const note = close.planChangedSinceEarlierCapture
       ? 'Plan changed after this period’s earlier capture. Close captured ' + (captured || 'on an unknown date') + '.'
       : 'Shown as captured when this period closed (' + (captured || 'date unknown') + ').';
-    const amount = view.predictedEndingBalance ?? view.afterHouseholdBudget;
+    // An archived transfer leaves no prediction terms. Its named closing
+    // balance supplies this panel; the old prediction and Surplus stay saved.
+    const transferBalance = view.predictedEndingBalanceTerms === null
+      && typeof view.paydayTransferDate === 'string' && isAmount(view.balanceAfterDeductions);
+    const amount = transferBalance ? view.balanceAfterDeductions
+      : view.predictedEndingBalance ?? view.afterHouseholdBudget;
     const trust = known(amount, view.balanceAfterDeductionsTrust) ? view.balanceAfterDeductionsTrust : 'unavailable';
     const balance = trust === 'unavailable' ? '' : dollars(amount);
 

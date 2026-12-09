@@ -139,6 +139,25 @@ function directRecommend(x, eff) {
   });
 }
 
+test('packet: live Credit repayments withhold with the Budget settlement gate', async () => {
+  const { data } = require('./fixtures/figures-inputs/card-hold-release.json');
+  const packetFor = data => Assistant.buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+  const normal = packetFor(data);
+  assert.equal(normal.current.creditRepayments.status, 'ok');
+  assert.ok(normal.current.creditRepayments.lines.some(line => line.paidBack > 0), 'fixture has a proved repayment');
+
+  const held = { ...data, settlementEvidenceStatus: UNAVAILABLE('pin-unavailable').status };
+  const page = await loadStackPage({ data: held });
+  const pageContext = page.sandbox.StackBlocks.context();
+  assert.ok(pageContext, 'the Budget shell hands its blocks a context');
+  assert.equal(pageContext.recommendation, null, 'Budget withholds all recommendations');
+  const packet = packetFor(held);
+  assert.deepEqual(packet.current.creditRepayments, { status: 'unavailable', reason: 'pin-unavailable' });
+  for (const key of ['spendableHouseholdCash', 'pending', 'debts']) {
+    assert.deepEqual(packet.current[key], normal.current[key], key + ' stays independent');
+  }
+});
+
 test('packet: absent status and explicit unconfigured are identical', () => {
   const a = buildFor(fixtureInput(), null);
   const b = buildFor(fixtureInput(), UNCONFIGURED);
