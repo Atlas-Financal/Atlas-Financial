@@ -1016,6 +1016,11 @@
   // `unconfirmedCardIds` (optional): the cards whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards, never blank).
   // Each loses only its own remainder (Still to pay back, covered flag, status), and its deduction counts none of its charges as
   // already counted above, so the target is deducted in full (the cautious side). Every other card and figure is unchanged.
+  // Several paired "card payment:" notes for one occurrence are one split payment (#2301): they are collected together
+  // and count only when their total meets the minimum, the same rule a statement note's legs follow.
+  function splitNoteLeg(p, keys) {
+    return p?.evidence === 'card-payment-note' && keys.get(p.id + '@' + p.scheduledDate) > 1;
+  }
   function collectStatementNote(statementNotes, p, occurrence) {
     if (occurrence?.confidence !== 'confirmed' || !(occurrence.amount > 0)) return;
     const key = p.id + '@' + p.scheduledDate;
@@ -1617,5 +1622,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
+  return { splitNoteLeg, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
 });
