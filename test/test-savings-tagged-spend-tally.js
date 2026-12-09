@@ -40,7 +40,10 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   const other = raw({ status: 'unreviewed', tag_ids: ['invented-tag-far'] });
   const { item: near, pub } = costOf(bothLinked([other]));
   assert.deepEqual([near.commitmentCost.taggedSpend.status, near.commitmentCost.taggedSpend.amount], ['known', 0]);
-  assert.equal(pub.rows.find(row => row.key === 'group:club').commitmentCost.taggedSpend.status, 'withheld');
+  // The Savings tag is the trigger (Dale, #1877 lane S3): the sibling's tagged row counts although its ledger status is
+  // unreviewed, so the group's tally is known and is that one purchase, not withheld.
+  const club = pub.rows.find(row => row.key === 'group:club').commitmentCost.taggedSpend;
+  assert.deepEqual([club.status, club.amount], ['known', 12.34]);
 
   const partial = costOf(tagged([])).pub.rows.find(row => row.key === 'group:club');
   assert.equal(partial.commitmentCost.taggedSpend.status, 'withheld', 'one zero cannot stand for a partly tagged group');

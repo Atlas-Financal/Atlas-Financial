@@ -81,13 +81,14 @@ async function proveOneUnexpectedCardRowKeepsBudget() {
   assert.equal(spent.advice.paydayAllocation.protectedPath.status, 'calculated', 'A: the protected path publishes');
   assert.equal(dollars(spent.advice.paydayAllocation.supportedAllowance), 194071, 'A: spend allowance publishes');
   assert.equal(dollars(spent.summary.savings.totals.balance), 407676, 'A: Savings balance publishes');
-  // #2249 (LEAD 15 ruling, 2026-12-07): fail closed. This row is uncategorised and needs confirming, so it could belong to a
-  // Savings item, and a zero is not proven: each item's tagged Spent is unknown (null) here, not 0. The control reads 0 for both.
-  // Every other figure above still publishes. The two literals are invented kite and loom items with nothing tagged.
+  // #1877 lane S3 (Dale: the item counts only what money tags to it): this row is uncategorised and needs confirming but
+  // carries no Savings tag, so it neither counts toward an item nor withholds it. Each item's tagged Spent stays the known
+  // zero the control reads. (This replaces the #2249 fail-closed expectation for an untagged row.) Every other figure above
+  // still publishes. The literals are invented kite and loom items with nothing tagged.
   assert.deepEqual(control.goals.map(([goal, spentCents]) => [goal, spentCents]),
     [['commitment:kite', 0], ['commitment:loom', 0]], 'B: with no row, each Savings item publishes a known zero Spent');
   assert.deepEqual(spent.goals.map(([goal, spentCents]) => [goal, spentCents]),
-    [['commitment:kite', null], ['commitment:loom', null]], 'A: an uncategorised row that could belong to the item leaves its Spent unknown');
+    [['commitment:kite', 0], ['commitment:loom', 0]], 'A: an untagged row leaves each item\'s known zero Spent');
 
   // Case C: the one card's row changes nothing on any other card.
   for (const other of ['travelvisa', 'cashback', 'heloc', 'tdcc', 'triangle']) {
@@ -103,10 +104,10 @@ async function proveOneUnexpectedCardRowKeepsBudget() {
   const sorted = await read([{ ...ROW, label: 'Groceries' }]);
   assert.deepEqual(sorted.goals.map(([goal, spentCents]) => [goal, spentCents]), [['commitment:kite', 0], ['commitment:loom', 0]],
     'D: a categorised, reviewed row leaves each Savings item\'s Spent a known zero');
-  // Case E: the same categorised row left unreviewed (the provider has not marked it reviewed) is not proof of zero either.
+  // Case E: the same categorised row left unreviewed (the provider has not marked it reviewed) is untagged too: still a known zero.
   const unreviewed = await read([{ ...ROW, label: 'Groceries', raw: { status: 'cleared' } }]);
-  assert.deepEqual(unreviewed.goals.map(([goal, spentCents]) => [goal, spentCents]), [['commitment:kite', null], ['commitment:loom', null]],
-    'E: an unreviewed row that could belong to the item leaves its Spent unknown');
+  assert.deepEqual(unreviewed.goals.map(([goal, spentCents]) => [goal, spentCents]), [['commitment:kite', 0], ['commitment:loom', 0]],
+    'E: an unreviewed untagged row neither counts nor withholds (the tag is the trigger)');
 }
 
 module.exports = { proveOneUnexpectedCardRowKeepsBudget };

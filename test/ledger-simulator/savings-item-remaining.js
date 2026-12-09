@@ -139,18 +139,19 @@ async function assertAssistantMatchesSavingsSheet(data, expectedFundedFlag) {
 
 async function proveSavingsFundingBasis() {
   const event = cardPurchase();
+  // The Savings tag is the trigger (Dale, #1877 lane S3): an ordinary untagged debit that is unreviewed neither counts
+  // nor withholds, so the clean covered window still establishes no spending and the item shows its funding.
   const heldInput = input => {
     const row = input.payload.transactions.find(tx => tx.id === 410000);
     assert.ok(row, 'the ordinary untagged debit lies in the watched window');
     row.status = 'unreviewed';
   };
-  const blockedData = await update(Memory.create(), event, 0, 50370, 120, heldInput);
-  const blocked = await opened(blockedData);
-  await assertAssistantMatchesSavingsSheet(blockedData, null);
-  assert.equal(blocked.spend.status, 'withheld', 'an unreviewed debit cannot establish a zero');
-  assert.doesNotMatch(blocked.text, /could not be confirmed/, 'a withheld Spent is a dash, with no sentence');
-  assert.equal(blocked.spend.amount, null);
-  assert.equal(blocked.fundingBasis, undefined, 'do not establish a funding badge through an unclean read');
+  const unrelatedData = await update(Memory.create(), event, 0, 50370, 120, heldInput);
+  const unrelated = await opened(unrelatedData);
+  await assertAssistantMatchesSavingsSheet(unrelatedData, true);
+  assert.equal(unrelated.spend.status, 'known', 'an unrelated unreviewed debit does not withhold the item');
+  assert.equal(unrelated.spend.amount, 0);
+  assert.equal(unrelated.fundingBasis?.funded, true);
 
   for (const [cash, fullyFunded] of [[50370, true], [50369, false]]) {
     const memory = Memory.create();
@@ -167,12 +168,6 @@ async function proveSavingsFundingBasis() {
     assert.equal(charged.fundingBasis?.plannedCost, 251.85, 'spend never shrinks the planned cost');
     assert.equal(charged.fundingBasis?.funded, fullyFunded, 'the earlier funded status survives the charge');
   }
-
-  const noBit = await update(Memory.create(), event, 0, 50370);
-  const packetRow = noBit.liveOverlay.currentPeriodActuals.transactions.find(tx => tx.account === 'chequing-b' && tx.amount > 0);
-  assert.ok(packetRow && packetRow.savingsSpendReviewUncertain === false);
-  delete packetRow.savingsSpendReviewUncertain;
-  assert.equal((await opened(noBit)).spend.status, 'withheld', 'a legacy row without the bit fails closed');
 
   const expensive = build(SEED, 'savings-card', 1);
   const shares = expensive.purchases[0].ids;

@@ -905,7 +905,7 @@
   }
   function savingsTaggedTallies(tagged, txById, plan, asOf, packet) {
     const byRef = new Map((tagged?.evidence || []).map(row => [row.transactionRef, row]));
-    const uncertain = [], unsorted = [];
+    const uncertain = [];
     if (tagged?.links.some(link => link.status === 'linked' && link.history === 'complete')) {
       for (const tx of txById.values()) {
         if (!tx || !['household-cash', 'household-reserve', 'household-external', 'revolving-credit'].includes(tx.accountRole)
@@ -915,11 +915,11 @@
             || payingSidePayment(tx)?.cardId || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) continue;
         const evidence = byRef.get(tx.id);
         const taggedOwner = evidence && evidence.state !== 'unresolved' ? evidence.occurrenceKey : null;
-        if (tx.savingsSpendReviewUncertain !== false || tx.pendingPostedAmbiguous === true
-            || taggedOwner && savingsPendingTwinUnproven(tx, packet)) {
+        // The Savings tag is the trigger (Dale, #1877 lane S3): a row tagged to a pot counts toward its Spent whether or not
+        // its ledger status is reviewed, and a row no pot tag owns neither counts nor withholds, reviewed or not. A tagged
+        // row that is pending-ambiguous or whose pending twin is unproven still withholds.
+        if (taggedOwner && (tx.pendingPostedAmbiguous === true || savingsPendingTwinUnproven(tx, packet))) {
           uncertain.push({ date: tx.date, taggedOwner });
-        } else if (!taggedOwner && classifyCurrentPeriodTransaction(tx, plan, { packet })?.needsConfirmation === true) {
-          unsorted.push({ date: tx.date });
         }
       }
     }
@@ -955,7 +955,7 @@
           ...reconTxFrom(tx, null, { displayIdentityOnly: true }) });
       }
       const known = recon.length === rows.length && refunds <= charges
-        && (charges !== refunds || packet.savingsLinks.asOf === asOf && !unsorted.some(couldBelong))
+        && (charges !== refunds || packet.savingsLinks.asOf === asOf)
         && [charges, refunds, pendingCharges, pendingRefunds].every(Number.isSafeInteger);
       tallies.set(key, known ? { ...ledgerFact(charges - refunds, 'calculated'),
         pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon } : withheld);
