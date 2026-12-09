@@ -25,6 +25,12 @@ const SOURCE = 'live';
 const MAX_BYTES = 8 * 1024 * 1024;
 const RESTORE_WAIT_MS = 4000;
 const VALIDATION_WAIT_MS = 30000;
+// A restore validates in the background while the refresh runs (its caller waits only RESTORE_WAIT_MS), so it may keep
+// validating for as long as that refresh may run (LIVE_REFRESH_TIMEOUT_MS, 150 s in server-live-refresh.js). Beyond that
+// the refresh has finished and the saved picture would only be replaced. On the first boot after the reason codes shipped
+// (#2357) the 30 s bound was exceeded by the real picture while the refresh ran: ignored-validation-timeout, #2242/#2297.
+// A save keeps the shorter bound.
+const RESTORE_VALIDATION_WAIT_MS = 150000;
 const SESSION_WAIT_MS = 3000;
 // The existing history holder may run its full worker deadline.
 const BUSY_RETRY_WAIT_MS = 120000;
@@ -131,7 +137,9 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
 function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
   restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS, busyRetryWaitMs = BUSY_RETRY_WAIT_MS,
   bootRetryDelayMs = BOOT_RETRY_DELAY_MS, maxBootRetries = MAX_BOOT_RETRIES, validationWaitMs = VALIDATION_WAIT_MS,
-  validate = (operation, input, report) => validateOffThread(operation, input, report, validationWaitMs) } = {}) {
+  restoreValidationWaitMs = RESTORE_VALIDATION_WAIT_MS,
+  validate = (operation, input, report) => validateOffThread(operation, input, report,
+    operation === 'decode' ? restoreValidationWaitMs : validationWaitMs) } = {}) {
   let env = baseEnv;
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
@@ -139,7 +147,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
   let restoreContext = null, restoreAttestation = null;
   let bootRetries = 0, bootRetryTimer = null;
-  const note = (outcome) => { try { log(JSON.stringify({ type: 'retained-picture', outcome })); } catch (_) { /* Diagnostics only. */ } };
+  const note = (outcome, extra) => { try { log(JSON.stringify({ type: 'retained-picture', outcome, ...(extra || {}) })); } catch (_) { /* Diagnostics only. */ } };
   const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
   function cancelBootRetry() {
     if (!bootRetryTimer) return;
@@ -217,12 +225,16 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     cancelBootRetry();
     if (result.value == null) { restored = true; return note('none-saved'); }
     let why = null;
+    const validationStarted = process.hrtime.bigint();
     const picture = await validate('decode', result.value, reason => { why = reason; });
+    // Whole milliseconds the restore validation took: a number, never picture content. It shows how close a real picture
+    // runs to its bound.
+    const validationMs = Number((process.hrtime.bigint() - validationStarted) / 1000000n);
     restored = true;
     // Three different causes used to share one code: the validation worker timing out, the worker failing, and the picture
     // itself being judged invalid. Fixed codes only; no picture content.
     if (!picture) return note(why === 'timeout' ? 'ignored-validation-timeout'
-      : why === 'unavailable' ? 'ignored-validation-unavailable' : 'ignored-unreadable');
+      : why === 'unavailable' ? 'ignored-validation-unavailable' : 'ignored-unreadable', { validationMs });
     // Bound to the live source it came from: the account map and category mapping it was computed under must equal
     // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
     if (!enabled(env) || !liveContext || !isDeepStrictEqual(picture.context, liveContext) ||
@@ -236,7 +248,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     if (proof && isDeepStrictEqual(proof.context, liveContext) && proof.current()) {
       if (!observations.confirmRestored(proof.accountId)) return note('ignored-identity');
     }
-    note('restored');
+    note('restored', { validationMs });
   }
   // Starts the one boot load (idempotent until it succeeds). Resolves, never rejects, within restoreWaitMs: a slow or
   // absent database delays the first refresh by at most that long and then changes nothing.
@@ -325,4 +337,4 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   return Object.freeze({ ready, offer, attestRestore });
 }
 
-module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, enabled, encode, decode, create };
+module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, create };
