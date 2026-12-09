@@ -152,7 +152,11 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   const oldAdvice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: oldPacket, debts: [] });
   const old = oldAdvice.savingsFunding.rows.find(row => row.key === 'group:club');
   const newRow = pub.rows.find(row => row.key === 'group:club');
-  for (const field of ['saved', 'needed', 'stillToFund', 'thisPeriod']) assert.deepEqual(newRow[field], old[field], field);
+  // A legacy packet (no tag posting state) cannot qualify the tally, so its claim stays the full remaining need. With the tally
+  // qualified the claim is the goal less the tagged Spent (Dale, #821 7563782364): 250 - 80 = 170, still to fund 170 - 95 = 75.
+  for (const field of ['saved', 'thisPeriod']) assert.deepEqual(newRow[field], old[field], field);
+  assert.deepEqual([newRow.needed, newRow.stillToFund], [170, 75], 'a qualified tally lowers the open goal\u2019s claim');
+  assert.deepEqual([old.needed, old.stillToFund], [230, 135], 'an unqualified legacy packet keeps the earlier claim');
 }
 { // A tagged unresolved transfer is scoped to its own exact item.
   const x = bothLinked([raw(), raw({ id: 'made-up-transfer', kind: 'transfer', tag_ids: ['invented-tag-far'] })]);

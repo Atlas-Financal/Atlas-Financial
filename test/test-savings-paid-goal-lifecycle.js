@@ -202,3 +202,49 @@ test('scheduler: reversal, over-assignment and ambiguous native identity still w
     assert.equal(a.planSpendPaydayFunding.status,'unavailable',mode);
   }
 });
+
+// Dale (#821 7566240924): a goal with a month and no day finishes at the END of that month. Its 15th is only the planning day.
+// Invented figures: the 60 goal "near" is given the month "by Oct 2026" instead of an exact date.
+test('a month-only goal stays open and funded through the month, finishes on the 1st; an exact-dated goal is unchanged', () => {
+  const read = (day, monthOnly) => {
+    const x = input(day);
+    delete x.plan.commitments.find(row => row.id === 'near').group;
+    if (monthOnly) { const near = x.plan.commitments.find(row => row.id === 'near'); near.when = 'by Oct 2026'; delete near.date; }
+    const funding = F.savingsDailyFunding(x.plan, [], day, x.opts);
+    const item = funding.backing.items.find(row => row.id === 'near');
+    const advice = F.recommend(x.plan, x.asOf, { ...x.opts, debts: [] });
+    const card = advice.payPeriodViews.find(v => v.timelineRole === 'current').stackSummary.savings.items.find(row => row.id === 'commitment:near');
+    const next = advice.payPeriodViews.find(v => v.timelineRole === 'next').stackSummary?.savings?.items.find(row => row.id === 'commitment:near');
+    return { date: item.date, finished: item.finished === true, needed: item.needed, saved: item.saved, card: card ? [card.saved, card.needed] : null,
+      next: next ? [next.saved, next.needed] : null };
+  };
+  for (const day of ['2026-10-15', '2026-10-16', '2026-10-31']) {
+    const month = read(day, true);
+    assert.equal(month.date, '2026-10-15', 'its 15th stays the planning day');
+    assert.deepEqual([month.finished, month.needed, month.saved], [false, 60, 60], 'open and funded on ' + day);
+    assert.deepEqual(month.card, [60, 60], 'and on the card on ' + day);
+    assert.deepEqual(month.next, [60, 60], 'and still on the next card, across the pay opening (the 16th and the 31st open a new period)');
+  }
+  const first = read('2026-11-01', true);
+  assert.deepEqual([first.finished, first.needed, first.saved], [true, 0, 0], 'finished on the 1st of the next month');
+  assert.deepEqual(first.card, [null, null], 'and a figure-less record on the card (OD-062), as an exact-dated finished goal is');
+  assert.deepEqual(first.next, [null, null], 'and on the next card');
+  // Control: the exact-dated goal still finishes the day after its own date.
+  assert.equal(read('2026-10-21', false).finished, false);
+  assert.equal(read('2026-10-22', false).finished, true);
+});
+
+// Dot (#2307 7566070356): finishing a goal by date makes nothing newly actionable. The earmark inventory keeps its instruction
+// gate withheld (no funding proposal, contribution or transfer is eligible) before, on and after the goal's date and its month end.
+test('a date-finished or month-only goal never makes funding instructions eligible', () => {
+  for (const monthOnly of [false, true]) {
+    for (const day of ['2026-10-14', '2026-10-22', '2026-10-31', '2026-11-01']) {
+      const x = input(day);
+      if (monthOnly) { const near = x.plan.commitments.find(row => row.id === 'near'); near.when = 'by Oct 2026'; delete near.date; }
+      const inventory = F.savingsInventory(x.plan, day, x.opts);
+      assert.equal(inventory.incrementalInstructions, 'withheld', (monthOnly ? 'month-only ' : 'dated ') + day);
+      const funding = F.savingsDailyFunding(x.plan, [], day, x.opts);
+      assert.ok(!funding.contributions?.length && !funding.transfers?.length, 'no contribution or transfer is proposed on ' + day);
+    }
+  }
+});

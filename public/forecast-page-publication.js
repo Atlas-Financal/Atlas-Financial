@@ -313,11 +313,17 @@
     const paidKeys = new Set(fundingItems.filter(item => item?.paymentStatus === 'paid').map(item => item.key));
     const allItems = fundingItems.filter(item => item?.paymentStatus !== 'paid');
     const dated = item => item && typeof item.key === 'string' && typeof item.date === 'string';
-    const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
+    // A finished goal (its own date has passed, #2307 7563892628) is display-only for the rest of this pay period: its need and
+    // reserve already left the backing's pour, and it leaves this one the same way. An item whose claim already nets its tagged
+    // Spent holds no card reserve for that same spend.
+    const finishedKeys = new Set(allItems.filter(item => item?.finished === true).map(item => item.key));
+    const spendClaimKeys = new Set(allItems.filter(item => item?.claimsFromSpend === true).map(item => item.key));
+    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && (item.finishDate || item.date) < pourStart).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
-      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
+      && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
-    const reserveCents = key => cardReserves.has(key) ? cardReserves.get(key).cents : 0;
+    const reserveCents = key => !cardReserves.has(key) || finishedKeys.has(key) ? 0
+      : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? 0 : cardReserves.get(key).cents;
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
     const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);
@@ -379,7 +385,8 @@
     // The rows that still share the pour carry the card's figures; a row whose
     // items are all gone from the pour shows its tally only.
     const pourOut = out.filter(item => !afterDate.has(item.id));
-    const offCardPouring = items.some(item => item && !gone.has(item.key) && offCard.has(item.key));
+    const offCardPouring = items.some(item => item && !gone.has(item.key) && offCard.has(item.key))
+      || allItems.some(item => item && finishedKeys.has(item.key) && offCard.has(item.key));
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
     const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
@@ -416,17 +423,21 @@
       const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, goal: originalCost && { ...originalCost, trust: savingsLinkTarget.goalTrust(plan, memberKeys) }, unpooled: savingsLinkTarget.unpooled(plan, asOf, memberKeys) },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
       if (role === 'next' && !itemFunding) return [];
-      // Use the same funded amount the sheet reads (pre-purchase opening
-      // after spending), never compare it to today's reduced remaining need.
+      // The sheet's Funded is the current share; the badge compares it with the same reduced claim (goal less tagged Spent),
+      // never the stored opening or the original goal (Dot, #2307 7566070356).
       const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.funded.amount;
       const fundedCents = isSavingsFigure(fundedAmount) ? savingsFigureCents(fundedAmount) : null;
+      // The badge reads the same POSITIVE published claim the pour allocates (the card item's needed): a zero claim, an unknown one
+      // or a finished goal is never badged funded.
+      const publishedItem = out.find(item => item.id === row.key);
+      const publishedClaim = publishedItem && isSavingsFigure(publishedItem.needed) ? savingsFigureCents(publishedItem.needed) : null;
       const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
-        ? { plannedCost: costCents / 100, funded: fundedCents >= costCents } : null;
+        ? { plannedCost: costCents / 100, funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim } : null;
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];

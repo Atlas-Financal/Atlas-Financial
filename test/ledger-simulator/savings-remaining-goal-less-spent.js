@@ -88,13 +88,13 @@ async function proveSavingsRemainingIsGoalLessSpent() {
   // packet both show Remaining as withheld, never 222.86 beside a dashed Goal.
   const data = await update(Memory.create(), cardPurchase(), 4, 29000);
   const sheet = await opened(data);
-  assert.deepEqual([sheet.terms.get('Goal'), sheet.terms.get('Spent'), sheet.terms.get('Remaining')], ['—', '$28.99', '—'],
-    'the served sheet: Goal withheld, so Remaining is a dash');
+  assert.deepEqual([sheet.terms.get('Goal'), sheet.terms.get('Spent'), sheet.terms.get('Remaining')], ['$251.85', '$28.99', '$222.86'],
+    'the served sheet: the current share is Funded (no opening needed), so the Goal and Remaining are published');
   const { forecast } = Packet.buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' });
   const item = forecast.savingsItems.items.find(row => row.id === ITEM);
-  assert.equal(item.fundingBasis, null, 'the packet publishes no Goal for it');
-  assert.equal(item.remaining.status, 'withheld', 'and no Remaining beside the withheld Goal');
-  assert.equal(item.remaining.amount, null);
+  assert.equal(item.fundingBasis?.plannedCost, 251.85, 'the packet publishes the Goal the sheet shows');
+  assert.equal(item.remaining.status, 'known', 'and the same Remaining');
+  assert.equal(item.remaining.amount, 222.86);
 }
 
 module.exports = { proveSavingsRemainingIsGoalLessSpent };
