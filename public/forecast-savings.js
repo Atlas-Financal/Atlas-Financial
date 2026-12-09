@@ -480,6 +480,13 @@
     const named = new Set(refs.flatMap(ref => savingsKeys(ref, ['kind', 'id']) ? savingsGoal(plan, ref, asOf).members : []));
     return memberKeys.every(key => typeof key === 'string' && !named.has('goal:' + key.split('@')[0]));
   };
+  // The trust of an item's goal: its commitments' own confidence (#2388). A commitment that is not confirmed, or is missing,
+  // makes the goal an estimate; Remaining is no stronger than it.
+  savingsLinkTarget.goalTrust = function (plan, memberKeys) {
+    const ids = (Array.isArray(memberKeys) ? memberKeys : []).map(key => String(key).split('@')[0]);
+    const rows = ids.map(id => (plan?.commitments || []).filter(item => item?.id === id));
+    return ids.length && rows.every(match => match.length === 1 && match[0].confidence === 'confirmed') ? 'calculated' : 'estimated';
+  };
   // Dale (#821 7556473671): Remaining is the published goal (planned cost) less the tagged Spent, floored at zero. A dash where
   // the goal or Spent is unknown, and no stronger than the weaker input. It reads no opening, so a warm and a cold
   // observation agree, and it does not move Funded, the allocation or still-to-fund.
