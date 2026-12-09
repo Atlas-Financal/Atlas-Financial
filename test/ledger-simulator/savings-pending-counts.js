@@ -160,7 +160,7 @@ async function proveSavingsPendingCounts() {
     const fromPot = purchase(1, { tag: LOOM_TAG, cents: 2793, pending, key: 'pool' });
     const [sameDay, later] = await read(fromPot, 29000);
     if (!pending) {
-      assert.deepEqual(terms(sameDay), ['—', '$27.93', '$223.92'], 'posted on the stock date: Spent still counts; Remaining is the goal 251.85 less 27.93');
+      assert.deepEqual(terms(sameDay), ['—', '$27.93', '—'], 'posted on the stock date: Spent still counts; the Goal is withheld, so Remaining is a dash');
       assert.deepEqual(sameDay.pour.get(ITEM), [null, null], 'the dependent share is withheld');
       assert.equal(sameDay.backing.status, 'unavailable');
       assert.match(sameDay.backing.reason, /Reported balance cutoffs/);

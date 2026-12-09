@@ -10,6 +10,8 @@ const assert = require('node:assert/strict');
 const Memory = require('../../scripts/server-observation-memory');
 const { update, opened } = require('./savings-item-remaining');
 const { build } = require('./habits');
+const { cardPurchase, ITEM } = require('./savings-item-remaining-fixture');
+const Packet = require('../../scripts/assistant-packet');
 
 const seed = (cents) => {
   const event = build(37, 'savings-covered', 1);
@@ -80,6 +82,19 @@ async function proveSavingsRemainingIsGoalLessSpent() {
   const after = await show(29000 - 2899);
   assert.equal(after.funding.remaining.amount, below.funding.remaining.amount, 'the pot share falls by the spend; Remaining is unchanged');
   assert.notEqual(after.funding.funded.amount, below.funding.funded.amount, 'Funded did follow the share');
+
+  // Remaining is published only where the Goal itself is (Atlas, #2387). A cold read after the card payment proves no opening,
+  // so Funded and the Goal are withheld although Spent (28.99) and the planned cost are known: the sheet and the assistant
+  // packet both show Remaining as withheld, never 222.86 beside a dashed Goal.
+  const data = await update(Memory.create(), cardPurchase(), 4, 29000);
+  const sheet = await opened(data);
+  assert.deepEqual([sheet.terms.get('Goal'), sheet.terms.get('Spent'), sheet.terms.get('Remaining')], ['—', '$28.99', '—'],
+    'the served sheet: Goal withheld, so Remaining is a dash');
+  const { forecast } = Packet.buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' });
+  const item = forecast.savingsItems.items.find(row => row.id === ITEM);
+  assert.equal(item.fundingBasis, null, 'the packet publishes no Goal for it');
+  assert.equal(item.remaining.status, 'withheld', 'and no Remaining beside the withheld Goal');
+  assert.equal(item.remaining.amount, null);
 }
 
 module.exports = { proveSavingsRemainingIsGoalLessSpent };

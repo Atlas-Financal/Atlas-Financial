@@ -56,7 +56,7 @@ async function proveSavingsRowMatchesSheet() {
   // Hand: Spent 28.99 + 11.00 = 39.99. (Old row: "$38.15 / $211.86".)
   const posted = merge(purchase(1, 2899), purchase(2, 1100));
   const cold = await read(posted, { cold: true });
-  assert.deepEqual(sheet(cold), ['—', '$39.99', '$211.86'], 'Funded is unproven; Remaining is the goal 251.85 less 39.99 (Dale, #821 7556473671)');
+  assert.deepEqual(sheet(cold), ['—', '$39.99', '—'], 'Funded is unproven, so the Goal is withheld and Remaining is a dash with it');
   assert.doesNotMatch(cold.text, /could not be confirmed|Remaining needs confirmed/, 'a withheld figure is a dash, with no sentence');
   assert.equal(cold.terms.get('Goal'), '—', 'no published planned cost: the Goal is a dash, never the remaining need');
   assert.equal(rowLine(cold), '—', 'the row shows the sheet\'s dash, one format, no spent line');
