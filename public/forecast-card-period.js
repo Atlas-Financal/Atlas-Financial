@@ -244,7 +244,11 @@
           identities.set(key, count);
         }
         const inPeriod = primitives.date(tx.date) && tx.date >= start && tx.date <= through;
-        const outgoing = inPeriod && tx.accountRole !== 'revolving-credit' && primitives.money(tx) > 0;
+        // Only a row the ledger already recognises as payment-like (a card-payment identity, a card note, or an explicit
+        // payment or transfer kind) can hide a repayment; an independently classified purchase never vetoes the zero.
+        const paymentLike = tx.cardPaymentIdentity === true || !!primitives.cardPaymentNote?.(tx)
+          || ['payment', 'card-payment', 'bill-payment', 'transfer', 'internal-transfer'].includes(typeof tx.kindHint === 'string' ? tx.kindHint.trim().toLowerCase() : '');
+        const outgoing = inPeriod && paymentLike && tx.accountRole !== 'revolving-credit' && primitives.money(tx) > 0;
         // OD-056 admits only a ledger-named Bills debit. OD-044 inference remains posted-only.
         if (pending && (buckets !== byCard || tx.savingsPostingEvidence !== 'pending'
           || tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== primitives.billsAccountId
@@ -253,7 +257,7 @@
           continue;
         }
         const destination = primitives.payingSidePayment(tx);
-        if (!destination && !pending && buckets === byCard && outgoing && primitives.cardPaymentNote?.(tx)) ignoredPaymentLike = true;
+        if (!destination && !pending && buckets === byCard && outgoing) ignoredPaymentLike = true;
         if (destination && (!pending || buckets.has(destination.cardId))) {
           candidates.push({ tx, destination, id, keys, pending });
         }

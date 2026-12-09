@@ -14,6 +14,7 @@ const DAY = '2026-10-06';
 const purchase = ['card', 40, '2026-10-03', 'purchase'];
 const named = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa' };
 const unnamed = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer' };
+const grocer = { payee: 'Corner Grocer', original_name: 'Corner Grocer', category_name: 'Groceries' };
 const receipt = { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' };
 function loadWorld() {
   const modules = [registry, backfill, worldPath];
@@ -58,6 +59,16 @@ async function proveNoPaymentIsAKnownZero() {
   unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed, is_pending: true, status: 'pending' }]])); // pending, no card
   unavailable(await read(world, [purchase, ['weekly', 20, '2026-10-04', 'cash', { ...named, is_pending: true, status: 'pending' }]]));  // pending, other account
   unavailable(await read(world, [purchase, ['weekly', 20, '2026-10-04', 'cash', named]]));                                              // posted, other account
+
+  // An independently classified purchase is not a possible repayment, pending or posted, on any household account: it never
+  // vetoes a quiet card's zero (the veto is only for rows the ledger already recognises as payment-like).
+  for (const account of ['weekly', 'bills']) {
+    const pendingPurchase = await read(world, [purchase, [account, 12, '2026-10-04', 'purchase', { ...grocer, is_pending: true, status: 'pending' }]]);
+    assert.deepEqual([pendingPurchase.currentPurchaseRepayment.amount, pendingPurchase.currentPurchaseRepayment.trust], [0, 'estimated'],
+      'a pending unrelated purchase on ' + account + ' does not veto the zero');
+  }
+  const postedPurchase = await read(world, [purchase, ['weekly', 12, '2026-10-04', 'purchase', grocer]]);
+  assert.equal(postedPurchase.currentPurchaseRepayment.amount, 0, 'a posted unrelated purchase does not veto the zero');
 
   // A minimum credited by a payment sent BEFORE this period started: no debit exists inside the period, and that earlier
   // payment cannot repay a purchase made after it, so zero repaid of this period's spending is right (the minimum is covered).
