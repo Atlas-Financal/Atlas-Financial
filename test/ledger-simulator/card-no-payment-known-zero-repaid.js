@@ -14,6 +14,7 @@ const DAY = '2026-10-06';
 const purchase = ['card', 40, '2026-10-03', 'purchase'];
 const named = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa' };
 const unnamed = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer' };
+const mystery = { payee: 'Mystery Co', original_name: 'Mystery Co', category_name: 'Uncategorized' };
 const grocer = { payee: 'Corner Grocer', original_name: 'Corner Grocer', category_name: 'Groceries' };
 const receipt = { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' };
 function loadWorld() {
@@ -28,6 +29,7 @@ function loadWorld() {
 async function read(world, rows, extra) {
   const input = world(rows, { asOf: DAY, minimumDate: extra?.minimumDate || '2026-09-25', identity, ...(extra||{}), edit(candidate) {
     if (!extra?.minimumDate) candidate.data.plan.obligations.length = 0;
+    if (extra?.mutate) extra.mutate(candidate);
     for (const account of candidate.payload.accounts)
       account.last_fetch = account.plaid_last_successful_update = account.updated_at = account.balance_last_update = DAY + 'T17:00:00Z';
   } });
@@ -59,6 +61,17 @@ async function proveNoPaymentIsAKnownZero() {
   unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed, is_pending: true, status: 'pending' }]])); // pending, no card
   unavailable(await read(world, [purchase, ['weekly', 20, '2026-10-04', 'cash', { ...named, is_pending: true, status: 'pending' }]]));  // pending, other account
   unavailable(await read(world, [purchase, ['weekly', 20, '2026-10-04', 'cash', named]]));                                              // posted, other account
+
+  // A Bills debit whose purpose Forecast's own classification leaves unresolved (no note, no card identity, no recognised kind:
+  // 'unclassified') could be a repayment of any card, so it keeps the figure withheld, posted or pending. No matching is done.
+  unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', mystery]]));
+  unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...mystery, is_pending: true, status: 'pending' }]]));
+
+  // Missing or empty pending coverage: nothing is published at all (the live overlay refuses the reading before any card
+  // figure exists), and the card's own pendingCoverage gate also keeps the zero branch shut.
+  for (const mutate of [candidate => { candidate.payload.pendingCoverage = {}; }, candidate => { delete candidate.payload.pendingCoverage; }]) {
+    await assert.rejects(() => read(world, [purchase], { mutate }), /pending-freshness-unproven|live-plan-failed/);
+  }
 
   // An independently classified purchase is not a possible repayment, pending or posted, on any household account: it never
   // vetoes a quiet card's zero (the veto is only for rows the ledger already recognises as payment-like).

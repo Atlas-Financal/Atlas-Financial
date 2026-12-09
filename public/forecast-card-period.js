@@ -452,6 +452,14 @@
       && date(packet.coverageStart) && date(packet.coverageThrough)
       && packet.coverageStart <= start && packet.coverageThrough >= through;
     const payer = periodPayerPayments(packet, start, through, windowKnown && through && coverage, primitives, end);
+    // A debit on a household account whose purpose Forecast's own classification leaves unresolved ('unclassified' or
+    // 'unmapped') may be a repayment of any card: the quiet-card zero (currentPurchaseRepayment) stays withheld.
+    // The classification is the existing one; nothing is matched here.
+    const unresolvedOutgoing = windowKnown && through && ledgerValid && rows.some(tx => {
+      if (!tx || tx.accountRole === 'revolving-credit' || !date(tx.date) || tx.date < start || tx.date > through) return false;
+      if (skipParent(tx, packet) || !(primitives.money(tx) > 0)) return false;
+      try { return ['unclassified', 'unmapped'].includes(classify(tx, plan, packet)?.kind); } catch (error) { return true; }
+    });
     const known = new Set(identities.map(([id]) => id));
     const movementRole = tx => tx?.accountRole === 'revolving-credit' || tx?.accountRole === 'heloc';
     const duplicateCards = new Set();
@@ -503,6 +511,7 @@
         netChange: { amount: null, magnitude: null, direction: null, trust: 'unavailable', completeness: 'unavailable' },
         ...payer.figures(id, windowKnown && role !== 'future'
           ? paymentAllocations?.issuerMinimumsFor?.(id, start, end) : undefined),
+        ...(unresolvedOutgoing ? { payerIgnoredPaymentLike: true } : {}),
         ...(id !== 'heloc' ? { postedMovement: { amount: null, magnitude: null, direction: null,
           trust: 'unavailable', completeness: 'unavailable', reasons: issues } } : {}),
         opening: null, closing: null, reportedBalance: null, posted: [], pending: [],
@@ -1002,7 +1011,7 @@
       const sentOnlyReason = Array.isArray(card.payerPaid?.reasons) && card.payerPaid.reasons.length === 1
         && card.payerPaid.reasons[0] === 'no-confirmed-paying-side-payments';
       const paymentLike = row => row && (row.paymentAllocation || row.kind === 'payment' || row.kind === 'credit-unconfirmed');
-      if (anyUnconfirmedPayment || card.payerIgnoredPaymentLike || cents(card.payerPaid?.amount) !== 0 || !sentOnlyReason || card.payerPaidIncludingPending
+      if (anyUnconfirmedPayment || card.payerIgnoredPaymentLike || card.pendingCoverage !== 'complete-provider-response' || cents(card.payerPaid?.amount) !== 0 || !sentOnlyReason || card.payerPaidIncludingPending
         || (card.posted || []).some(paymentLike) || (card.pending || []).some(paymentLike)) return unavailable;
       // Never surer than the paying-side total it rests on (estimated here: it says only "no confirmed payment").
       const zeroTrust = weakest(spent.trust, card.payerPaid.trust);
