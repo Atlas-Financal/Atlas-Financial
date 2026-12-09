@@ -1631,7 +1631,7 @@ function pendingObservationsFromTransactions(input) {
       c.settlementTreatment === 'presumed-settled-for-current-forecast'
       || c.settlementTreatment === 'confirmed-settled');
     const unknown = !allSettledForForecast && components.length > 0
-      && components.every(c => c.conflict);
+      && components.some(c => c.conflict);
     out.push({
       observationId: `lm-${mapping.providerAccountId}-pending`,
       fact: 'pending',
