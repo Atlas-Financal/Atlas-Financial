@@ -78,7 +78,10 @@ function assertKeepsPayment(page) {
   assert.equal(page.line.minimumCovered.value, true);
   // The rows print no check and no "Left" (owner, Dale, 2026-12-02): the published coverage and $92 stay on the line above.
   assert.equal(page.row.includes('Minimum covered'), false);
-  assert.match(page.row, /\$25/);
+  // #2281 (b): the row prints proved repayment of current spending over spent. The $25 payment is proved onto the card (published Paid back, above)
+  // but not against a current purchase, so the row reads a dash over the published $117 spent (it read +$25 / $117 before); the $25 does not print.
+  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa — / $117');
+  assert.doesNotMatch(page.row, /\$25/);
   assert.ok(page.drop, 'the waterfall lists the card');
   assert.match(page.drop, /lines\.\d+\.minimumPaid\.amount">\$25<\/span>[\s\S]*lines\.\d+\.minimum\.amount">\$25<\/span>/);
   assert.doesNotMatch(page.drop, /Left|Minimum|\$92/);
@@ -88,7 +91,9 @@ function assertKeepsPayment(page) {
   const s = page.view.stackSummary;
   assert.equal(s.credit.totals.paidBack.amount, 25);
   assert.equal(s.credit.totals.target.amount, 117);
-  assert.match(page.tile, /data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/);
+  // The head prints the current-spending totals; withheld here, it is one dash (it read $25 / $117, the published paid back over target above).
+  assert.equal(s.credit.totals.currentRepaid.amount, null);
+  assert.match(page.tile, /data-stack-credit-total data-unpublished>—</);
   assert.equal(s.creditBreakdown.stillToPayBack.amount, 92);
   assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</);
   assert.equal(s.surplus.terms.credit, s.creditBreakdown.total);
@@ -166,7 +171,8 @@ test('a reversal still removes the proved payment', async () => {
   // BUILD 7: the reversal withholds the head's paid side and the Credit line's paid figure (dashes), never $0.
   assert.equal(page.view.stackSummary.credit.totals.paidBack.amount, null);
   assert.equal(page.view.stackSummary.creditBreakdown.stillToPayBack.amount, null);
-  assert.match(page.tile, /data-stack-credit-total><span class="stack-credit-dash"/);
+  // #2281 (b): the head prints the withheld current-spending totals as one dash (it printed a dash over the target before).
+  assert.match(page.tile, /data-stack-credit-total data-unpublished>—</);
   assert.match(page.water, /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount" data-unpublished="true">/);
 });
 
