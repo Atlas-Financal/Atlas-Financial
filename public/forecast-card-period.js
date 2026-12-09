@@ -222,6 +222,10 @@
       && primitives.coverageComplete(packet?.pendingCoverage);
     // The walk over the period's paying-side rows: per card its cents, reasons and gaps (in `buckets`), gaps with no
     // card identity in `outside`; returns the assigned and unassigned rows and whether a debit was seen.
+    // A payment-like debit in the period that the walk could not attribute to a card (a pending debit that is not a
+    // ledger-named Bills debit, a named debit from another account, or a card-noted debit with no destination): it
+    // may be a repayment, so no figure can claim "no payment" (#2384). Set by the real walk only.
+    let ignoredPaymentLike = false;
     const walk = (buckets, outside) => {
       let debitSeen = false;
       const candidates = [];
@@ -239,11 +243,21 @@
           if (!pending) count.posted++;
           identities.set(key, count);
         }
+        const inPeriod = primitives.date(tx.date) && tx.date >= start && tx.date <= through;
+        // Only a row the ledger already recognises as payment-like (a card-payment identity, a card note, or an explicit
+        // payment or transfer kind) can hide a repayment; an independently classified purchase never vetoes the zero.
+        const paymentLike = tx.cardPaymentIdentity === true || !!primitives.cardPaymentNote?.(tx)
+          || ['payment', 'card-payment', 'bill-payment', 'transfer', 'internal-transfer'].includes(typeof tx.kindHint === 'string' ? tx.kindHint.trim().toLowerCase() : '');
+        const outgoing = inPeriod && paymentLike && tx.accountRole !== 'revolving-credit' && primitives.money(tx) > 0;
         // OD-056 admits only a ledger-named Bills debit. OD-044 inference remains posted-only.
         if (pending && (buckets !== byCard || tx.savingsPostingEvidence !== 'pending'
           || tx.accountRole !== 'household-cash' || (tx.atlasAccountId || tx.account || tx.accountId) !== primitives.billsAccountId
-          || !primitives.cardPaymentNote?.(tx) || primitives.replacedPending?.(tx))) continue;
+          || !primitives.cardPaymentNote?.(tx) || primitives.replacedPending?.(tx))) {
+          if (buckets === byCard && outgoing && !primitives.replacedPending?.(tx)) ignoredPaymentLike = true;
+          continue;
+        }
         const destination = primitives.payingSidePayment(tx);
+        if (!destination && !pending && buckets === byCard && outgoing) ignoredPaymentLike = true;
         if (destination && (!pending || buckets.has(destination.cardId))) {
           candidates.push({ tx, destination, id, keys, pending });
         }
@@ -387,7 +401,7 @@
       // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
       const pending = inFlight.get(id);
       const postedFigure = paid(id), pendingFigure = paid(id, pending);
-      const figures = { payerPaid: postedFigure,
+      const figures = { payerPaid: postedFigure, ...(ignoredPaymentLike ? { payerIgnoredPaymentLike: true } : {}),
         ...(pending.cents || pending.gaps.size ? { payerPaidIncludingPending: pendingFigure } : {}),
         ...(id === 'heloc' ? {} : { payerActivity: {
           posted: activity(byCard.get(id).debits, postedFigure),
@@ -438,6 +452,21 @@
       && date(packet.coverageStart) && date(packet.coverageThrough)
       && packet.coverageStart <= start && packet.coverageThrough >= through;
     const payer = periodPayerPayments(packet, start, through, windowKnown && through && coverage, primitives, end);
+    // The quiet-card zero (currentPurchaseRepayment) needs every outgoing Bills debit in the period accounted for: it is
+    // either assigned by an authoritative card note to another card (calculated, no provenance reason), or Lunch Money marks
+    // the row reviewed. The observer's literal bit savingsSpendReviewUncertain === false is the only reviewed evidence; a
+    // missing, true or malformed bit is not reviewed. Posted and pending, whatever the category. Reviewed is not repayment
+    // proof: the unresolved, same-card, ambiguous, receipt-only and in-flight guards below still decide on their own.
+    const unreviewedBillsDebit = windowKnown && through && ledgerValid && rows.some(tx => {
+      if (!tx || !date(tx.date) || tx.date < start || tx.date > through) return false;
+      if ((tx.atlasAccountId || tx.account || tx.accountId) !== primitives.billsAccountId) return false;
+      if (skipParent(tx, packet) || !(primitives.money(tx) > 0)) return false;
+      if (typeof primitives.replacedPending === 'function' && primitives.replacedPending(tx) === true) return false;
+      if (tx.savingsSpendReviewUncertain === false) return false;
+      const destination = primitives.payingSidePayment(tx);
+      return !(destination && typeof destination.cardId === 'string' && destination.cardId !== ''
+        && destination.trust === 'calculated' && !destination.reason);
+    });
     const known = new Set(identities.map(([id]) => id));
     const movementRole = tx => tx?.accountRole === 'revolving-credit' || tx?.accountRole === 'heloc';
     const duplicateCards = new Set();
@@ -489,6 +518,7 @@
         netChange: { amount: null, magnitude: null, direction: null, trust: 'unavailable', completeness: 'unavailable' },
         ...payer.figures(id, windowKnown && role !== 'future'
           ? paymentAllocations?.issuerMinimumsFor?.(id, start, end) : undefined),
+        ...(unreviewedBillsDebit ? { payerUnreviewedBillsDebit: true } : {}),
         ...(id !== 'heloc' ? { postedMovement: { amount: null, magnitude: null, direction: null,
           trust: 'unavailable', completeness: 'unavailable', reasons: issues } } : {}),
         opening: null, closing: null, reportedBalance: null, posted: [], pending: [],
@@ -971,14 +1001,29 @@
   const cents = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
   // This uses only the existing exact purchase allocations. Generic amounts
   // sent, the minimum and the repayment target do not establish what was paid.
-  function currentPurchaseRepayment(card, publication, spent, held) {
+  function currentPurchaseRepayment(card, publication, spent, held, anyUnconfirmedPayment = true) {
     const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
     const unavailable = { amount: null, trust: 'unavailable', reasons: ['current-purchase-allocation-unavailable'] };
     if (held || publication.role !== 'current' || !card || card.id === 'heloc'
       || !date(publication.start) || !date(publication.through) || cents(spent.amount) === null
       || cents(card.payerPaid?.amount) === null) return unavailable;
     const evidence = repaymentEvidence.get(card);
-    if (!evidence?.debits.length) return unavailable;
+    if (!evidence) return unavailable;
+    if (!evidence.debits.length) {
+      // No paying-side debit at all. A known zero is only proved when the period's payer evidence is complete (a payer
+      // total exists, so no coverage, destination or direction gap stands) and it says exactly "no confirmed payment":
+      // no other reason, no in-flight payment, and no card-side receipt or unexplained credit that a payment could hide
+      // behind, and no payment of any kind left without a card (silent or not: it could be this card's). Anything else
+      // stays unavailable, as before. Dale, 2026-12-09: the stack measures spending not yet paid back.
+      const sentOnlyReason = Array.isArray(card.payerPaid?.reasons) && card.payerPaid.reasons.length === 1
+        && card.payerPaid.reasons[0] === 'no-confirmed-paying-side-payments';
+      const paymentLike = row => row && (row.paymentAllocation || row.kind === 'payment' || row.kind === 'credit-unconfirmed');
+      if (anyUnconfirmedPayment || card.payerIgnoredPaymentLike || card.payerUnreviewedBillsDebit || card.pendingCoverage !== 'complete-provider-response' || cents(card.payerPaid?.amount) !== 0 || !sentOnlyReason || card.payerPaidIncludingPending
+        || (card.posted || []).some(paymentLike) || (card.pending || []).some(paymentLike)) return unavailable;
+      // Never surer than the paying-side total it rests on (estimated here: it says only "no confirmed payment").
+      const zeroTrust = weakest(spent.trust, card.payerPaid.trust);
+      return zeroTrust === 'unavailable' ? unavailable : { amount: 0, trust: zeroTrust, reasons: [] };
+    }
     const unmatched = new Map();
     for (const { ref, cents: amount } of evidence.debits) {
       if (typeof ref !== 'string' || !ref || unmatched.has(ref)) return unavailable;
@@ -1432,7 +1477,7 @@
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
-          scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true)),
+          scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0),
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
