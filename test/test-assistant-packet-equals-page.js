@@ -464,19 +464,13 @@ async function checkHeldStackBills() {
 
   {
     const assert = require('node:assert/strict');
-    const { build } = require('./ledger-simulator/habits');
     const { date } = require('./ledger-simulator/household');
-    const { update, SEED, ITEM } = require('./ledger-simulator/savings-item-remaining');
+    const { update, cardPurchase, ITEM } = require('./ledger-simulator/savings-item-remaining-fixture');
     const { loadStackPage } = require('./lib/budget-page-harness');
     const { walk } = require('./lib/served-visibility');
     const Memory = require('../scripts/server-observation-memory');
     const Packet = require('../scripts/assistant-packet');
-    const event = build(SEED, 'savings-covered', 1);
-    for (const row of event.rows) {
-      if (event.purchases[0].ids.includes(row.id)) row.tags = [72102];
-      if (row.key === 'pool') row.payee = 'QQ129 TFR-TO C/C';
-    }
-    event.onlyItemOnCard = true;
+    const event = cardPurchase();
 
     const memory = Memory.create(), zeroMemory = Memory.create();
     const cold = await update(memory, event, 0, 29000);
