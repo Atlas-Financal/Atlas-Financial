@@ -115,11 +115,11 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     const head = await textOf(page, '[data-stack-credit-toggle]');
     ok(/^Credit/.test(head), 'the card is titled Credit', head);
     if (stub) {
-      ok(/^Credit paid back \/ total to pay back \$500 \/ \$660$/.test(head) && !!(await page.$('.stack-credit-bar')),
+      ok(/^Credit repaid current purchases \/ current purchases \$500 \/ \$660$/.test(head) && !!(await page.$('.stack-credit-bar')),
         'the published repaid over spent (#2281 b; it read the paid toward the minimums over the minimums due), whatever the totals\' completeness', head);
     } else {
       const complete = await page.evaluate(() => !!document.querySelector('[data-stack-credit-total]'));
-      ok(/^Credit paid back \/ total to pay back (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
+      ok(/^Credit repaid current purchases \/ current purchases (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
         'the head is "Credit", its subtitle and the total paid back over the total target (OD-052; a dash when withheld)', head);
     }
     ok(!(await page.$('[data-stack-credit-excludes]')), 'no "excludes" line');
@@ -243,7 +243,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await page.keyboard.press('Escape');
     }
     // the Credit head's subtitle (OD-052), exactly, is the one allowed wording
-    const clean = t => t.split('paid back / total to pay back').join(' ').split('Not due this period').join(' ');
+    const clean = t => t.split('repaid current purchases / current purchases').join(' ').split('Not due this period').join(' ');
     const hits = seen.filter(t => FORBIDDEN.test(clean(t))).map(t => clean(t).match(FORBIDDEN)[0]);
     ok(seen.length > 3 && hits.length === 0, `no explanatory word on the page or in ${seen.length - 1} sheets`, hits.join(', '));
     ok(FORBIDDEN.test('Upcoming $5') && FORBIDDEN.test('Due Mar 5') && !FORBIDDEN.test('Paid back $5 to go Minimum $5 covered ✓'),
