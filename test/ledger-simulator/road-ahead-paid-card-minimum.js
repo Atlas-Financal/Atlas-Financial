@@ -73,17 +73,22 @@ function proveCarriedMinimumClose(world) {
     ['card', -amount, date, 'credit'],
   ];
   // Prior payment, current payment, observation day, Bills remainders, cash close.
-  for (const [prior, current, asOf, remainders, close] of [
+  for (const [prior, current, asOf, remainders, close, statement = true] of [
     [20, 0, '2026-10-05', [5], 475],
     [25, 0, '2026-10-05', [], 475],
     [20, 2, '2026-10-05', [3], 475],
     [20, 5, '2026-10-05', [0], 475],
     [20, 0, '2026-10-20', [], 480],
+    [20, 0, '2026-10-05', [], 480, false],
   ]) {
     const rows = posted(prior, '2026-09-26');
     if (current) rows.push(...posted(current, '2026-10-03'));
     const input = world(rows, { asOf, minimumDate: '2026-09-25', identity: IDENTITY });
     const plan = input.data.plan;
+    // Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379): the 25 is the recorded statement
+    // minimum, due and scheduled 2026-09-25. The last row runs the same 20-of-25 payment against a planned amount.
+    if (statement) plan.obligations[0].statementOccurrences = [{ scheduledDate: '2026-09-25', dueDate: '2026-09-25',
+      minimum: MINIMUM, currency: 'cad', confidence: 'confirmed' }];
     plan.income[0].amount = 0;
     plan.budget.categories[0].plannedWeekly = 0;
     plan.budget.categories[0].plannedPayday = 0;

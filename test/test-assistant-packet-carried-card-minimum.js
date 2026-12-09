@@ -43,7 +43,12 @@ const Assistant = require('../scripts/assistant-packet');
 const { readForecastSource } = require('./lib/engine-source');
 const { FORECAST_BILLS_SCRIPT } = require('./lib/engine-scripts');
 const { loadStackPage } = require('./lib/budget-page-harness');
-const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { world: plainWorld, run } = require('./fixtures/card-coverage-aggregate-world');
+// Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379), so the carried minimum below is the
+// card's recorded statement minimum (25, due and scheduled 2026-09-25). A shortfall against a planned amount is check 5.
+const statementMinimum = x => { x.data.plan.obligations[0].statementOccurrences = [{ scheduledDate: '2026-09-25',
+  dueDate: '2026-09-25', minimum: 25, currency: 'cad', confidence: 'confirmed' }]; };
+const world = (rows, opts = {}) => plainWorld(rows, { ...opts, edit: x => { statementMinimum(x); if (opts.edit) opts.edit(x); } });
 
 const OPTS = { asOf: '2026-10-05', minimumDate: '2026-09-25' };
 const CARD_ID = world([], OPTS).cardId;
@@ -257,6 +262,10 @@ async function main() {
     const unnamed = await observeAndLoad(payUnnamed(20, '2026-09-26'));
     assert.equal(unnamed.packet.forecast.currentPeriodAction.billsTotal, 0);
     assert.deepEqual(unnamed.packet.forecast.currentPeriodAction.bills, []);
+
+    // A shortfall against a planned (not statement) minimum carries nothing (#2379).
+    const planned = await observeAndLoad(pay(20, '2026-09-26'), { ...OPTS, edit: x => { x.data.plan.obligations[0].statementOccurrences = undefined; } });
+    assert.equal(planned.packet.forecast.currentPeriodAction.bills.filter(b => b.id.includes('#carried@')).length, 0);
 
     const twoPeriodsLater = await observeAndLoad(pay(20, '2026-09-26'), { ...OPTS, asOf: '2026-10-20' });
     assert.equal(
