@@ -44,11 +44,13 @@ const fig = (amount, trust) => ({ amount, trust, reasons: [] });
 const blue = {
   id: 'invented-blue', label: 'Invented Blue Card',
   paidBack: fig(27, 'calculated'), target: fig(83, 'estimated'),
+  // #2281 (b): the stack row prints repaid over spent. This invented estimated line states both (27 of 83) so the printed row and the mutants stay observable.
+  currentPurchaseRepayment: fig(27, 'calculated'), spent: fig(83, 'estimated'),
   minimum: fig(16, 'calculated'), stillToPayBack: fig(56, 'estimated'),
   balance: fig(407, 'estimated'), cardActivityHold: true, cardActivityAsOf: '2026-10-03',
 };
 const credit = {
-  lines: [blue], totals: { paidBack: blue.paidBack, target: blue.target },
+  lines: [blue], totals: { paidBack: blue.paidBack, target: blue.target, currentRepaid: blue.currentPurchaseRepayment, currentSpent: blue.spent },
 };
 function withInventedCredit(...args) {
   const advice = Forecast.recommend(...args);
