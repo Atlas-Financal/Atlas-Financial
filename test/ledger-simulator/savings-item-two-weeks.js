@@ -37,12 +37,19 @@ async function proveSavingsItemTwoWeeks() {
   const goal = terms(SEED).goal, need = goal - purchase.cents;
   assert.equal(world(SEED, 13, []).data.plan.commitments.find(c => c.id === 'kite').date, '2026-10-21');
 
-  // Its own period, on the period's last day (after its date): on the card with its share and its tally.
+  // Its own period, on its date (10-21): still open, so it keeps its share (goal less the tagged purchase).
+  const onDate = await readCard(12, event);
+  const dateItem = onDate.savings.items.find(item => item.id === KITE);
+  assert.ok(dateItem, '#1802: the item is on the card on its own date');
+  assert.deepEqual([dateItem.saved, dateItem.needed], [need / 100, need / 100]);
+
+  // Its own period, on the period's last day (the day after its date): on the card as a finished goal (Dale's rule,
+  // #821 7563782364): display-only, no share and no claim, with its tally and list kept as record.
   const own = await readCard(13, event);
   assert.equal(own.view.start, date(0));
   const ownItem = own.savings.items.find(item => item.id === KITE);
   assert.ok(ownItem, '#1802: the item stays on the card in the pay period that holds its date');
-  assert.deepEqual([ownItem.saved, ownItem.needed], [need / 100, need / 100]);
+  assert.deepEqual([ownItem.saved, ownItem.needed], [null, null], 'finished the day after its date: no share, no claim');
   assert.equal(own.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100);
   // #1808, amended by #2181: with spending tagged, the row prints what its opened sheet prints, to the cent. This single
   // reading records no opening share, so the sheet's Funded is a dash and so is the row's.
