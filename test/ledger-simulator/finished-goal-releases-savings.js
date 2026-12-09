@@ -12,6 +12,7 @@ const Memory = require('../../scripts/server-observation-memory');
 const { update } = require('./savings-item-remaining');
 const { cardPurchase } = require('./savings-item-remaining-fixture');
 const { loadStackPage } = require('../lib/budget-page-harness');
+const { walk } = require('../lib/served-visibility');
 
 const KITE_TAG = 72101;
 const tagged = (id, tag, cents, date) => input => {
@@ -26,7 +27,8 @@ async function read(day, ...edits) {
   const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
   const savings = view.stackSummary.savings;
   const share = id => { const item = savings.items.find(row => row.id === 'commitment:' + id); return item ? [item.saved, item.needed] : null; };
-  return { kite: share('kite'), loom: share('loom'), totals: { needed: savings.totals.needed, saved: savings.totals.saved,
+  const sheet = id => { try { return walk(page.sandbox.StackSheet.html(page.context(), 'savings:commitment:' + id)).text; } catch (error) { return null; } };
+  return { kite: share('kite'), loom: share('loom'), kiteSheet: sheet('kite'), totals: { needed: savings.totals.needed, saved: savings.totals.saved,
     unallocated: savings.totals.unallocated }, details: savings.details || [] };
 }
 
@@ -45,6 +47,15 @@ async function proveFinishedGoalReleasesSavings() {
   const late = await read(13, tagged(990001, KITE_TAG, 10000, '2026-10-22'));
   assert.deepEqual([late.kite, late.loom, late.totals], [after.kite, after.loom, after.totals],
     'a late tag never reopens the goal, never changes its claim and never changes another goal’s funding');
+
+  // The finished goal's sheet still lists its Spent and tagged transactions as its record (no new label).
+  assert.match(late.kiteSheet, /Spent[^$]*\$100/, 'the finished goal\u2019s sheet shows its tagged Spent');
+  assert.match(late.kiteSheet, /Invented kite supplier/, 'and lists the tagged transaction');
+
+  // At the next opening the finished goal leaves the roster; the goals that remain are unaffected.
+  const next = await read(15);
+  assert.equal(next.kite, null, 'next pay period: the finished goal is no longer on the card');
+  assert.deepEqual(next.loom, [222.86, 222.86]);
 
   // Open goal part-spent: its claim is the goal less the tagged Spent, so the released cash reaches the later goal.
   const part = await read(1, tagged(990002, KITE_TAG, 10000, '2026-10-10'));

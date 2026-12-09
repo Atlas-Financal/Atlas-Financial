@@ -1956,8 +1956,11 @@
       const key=row.id+'@'+(row.date||'undated'); if(seen.has(key))return; seen.add(key);
       const matches=events.filter(e => e.id===row.id && e.date===row.date && ['commitment','bill','reserve'].includes(e.kind));
       const goal = !row.source || row.source === 'commitment' ? goalCost(row.id) : null;
-      const finished = !!goal && savingsDate(row.date) && row.date < day;
       let need=savingsCents(row.need), claimsFromSpend = false;
+      // Only a proved occurrence finishes: a known requirement and a stated confidence. An unknown or zero amount, a colliding
+      // identity or an unconfirmed requirement never retires by date; it stays unresolved and keeps withholding allocation.
+      const finished = !!goal && savingsDate(row.date) && row.date < day && need != null
+        && (row.confidence === 'confirmed' || row.confidence === 'estimated');
       const goalCents = goal?.cost.originalCost?.status === 'known' ? savingsCents(goal.cost.originalCost.amount) : null;
       const tally = goal?.cost.taggedSpend, spentCents = tally?.status === 'known' && !tally.retainedAsOf ? savingsCents(tally.amount) : null;
       if (finished) need = 0;
