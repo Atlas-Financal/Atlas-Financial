@@ -490,13 +490,14 @@
     const candidates = Array.isArray(openings?.rows) && openings.asOf === asOf && links && openings.version === links.version
       && openings.anchorRevision === links.anchorRevision && links.asOf === asOf
       ? openings.rows.filter(entry => entry?.key === row.key && savingsDate(entry.asOf) && entry.asOf < asOf
+        && (entry.tallyOnly === true) === (row.tallyOnly === true)
         && Array.isArray(entry.members) && entry.members.length === members.length
         && entry.members.every((member, i) => member === members[i])) : [];
     const opening = candidates.length === 1 ? candidates[0] : null;
     const cents = savingsCents(opening?.amount);
     const spent = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
     if (cents == null || !['calculated', 'estimated'].includes(opening.trust) || spent == null
-        || savingsCents(allocation?.saved) == null) {
+        || (row.tallyOnly !== true && savingsCents(allocation?.saved) == null)) {
       // Before any tagged activity the current share is still the ordinary
       // Funded reading. It cannot establish Remaining on a cold start.
       const unspent = spent === 0 && !spend.recon?.length && !spend.hasPurchases;
@@ -747,6 +748,18 @@
   savingsLinkTarget.bindStackCardReserves = function (stack, reserves) {
     stackCardReserveEvidence.set(stack, reserves);
     return stack;
+  };
+
+  savingsLinkTarget.isTallyOnly = function (current, row) {
+    return current.stackSummary?.savings?.details?.some(detail => detail.key === row.key && detail.tallyOnly === true) === true;
+  };
+
+  // What the tagged display publishes beside a row's tally: the funding proof,
+  // and the tally-only flag when its members have all aged out of the pool.
+  savingsLinkTarget.rowEvidence = function (data, current, funding, row, scope) {
+    const fundingProof = savingsLinkTarget.fundingProof(data, current, funding, row, scope);
+    return { ...(savingsLinkTarget.isTallyOnly(current, row) ? { tallyOnly: true } : {}),
+      ...(fundingProof ? { fundingProof } : {}) };
   };
 
   // The detail sheet's opening is the actual nearest-first share from a clear

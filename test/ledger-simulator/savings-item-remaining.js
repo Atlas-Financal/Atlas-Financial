@@ -244,6 +244,51 @@ async function proveSavingsFundingBasis() {
   assert.equal(overspent.fundingBasis?.funded, true, 'spending more than planned does not erase funding already achieved');
 }
 
+async function proveTallyOnlyOpeningAfterPayPeriodRoll() {
+  const event = build(SEED, 'savings-card', 1);
+  for (const row of event.rows) if (event.purchases[0].ids.includes(row.id)) row.tags = [72102];
+  const editDate = (offset, input) => {
+    input.data.plan.commitments.find(goal => goal.id === 'loom').date = date(offset);
+    input.accountMap.savingsLinks.links.find(link => link.goalRef.id === 'loom').occurrenceDate = date(offset);
+  };
+  const config = input => editDate(10, input);
+  const show = (memory, day, edit = config, history = 120) => update(memory, event, day, 29000, history, edit);
+  const terms = result => ['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label));
+  const memory = Memory.create();
+  await show(memory, 0);
+  const spend = await opened(await show(memory, 1));
+  assert.deepEqual(terms(spend), ['$251.85', '$27.93', '$223.92'], 'a warm pre-roll read proves and shows the opening');
+
+  const rolled = await opened(await show(memory, 14));
+  assert.deepEqual(rolled.card, [null, null], 'the earlier occurrence is not poured into current Savings');
+  assert.deepEqual(terms(rolled), terms(spend), 'the previously published opening and current tally survive the rollover');
+  assert.equal(rolled.funding.funded.trust, spend.funding.funded.trust, 'keep the opening’s original trust');
+  assert.equal(rolled.fundingBasis, undefined, 'display history cannot create a Funded badge');
+  assert.doesNotMatch(rolled.rowHtml, /sc-badge/);
+  assert.match(rolled.rowText, /\$251\.85 saved · \$27\.93 spent/);
+  assert.deepEqual(terms(await opened(await show(memory, 24))), terms(spend), 'the tally survives through the final visible day');
+
+  const afterCutoff = await loadStackPage({ data: await show(memory, 25) });
+  assert.equal(afterCutoff.status(), 'rendered');
+  assert.ok(!afterCutoff.blockHtml('cards').includes('data-stack-sheet="savings:' + ITEM + '"'));
+
+  const cold = await opened(await show(Memory.create(), 14));
+  assert.deepEqual(terms(cold), ['—', '$27.93', '—'], 'a complete cold read still cannot invent an opening');
+
+  const reconfigured = Memory.create();
+  await show(reconfigured, 0);
+  await show(reconfigured, 1);
+  const changed = await opened(await show(reconfigured, 14, input => editDate(11, input)));
+  assert.deepEqual(terms(changed), ['—', '$27.93', '—'], 'a changed occurrence cannot borrow the prior opening');
+
+  const partial = Memory.create();
+  await show(partial, 0);
+  await show(partial, 1);
+  const shortRead = await opened(await show(partial, 14, config, 30));
+  assert.equal(shortRead.funding.funded.amount, null, 'retained or withheld spending cannot carry an opening');
+  expectWithheld(shortRead);
+}
+
 async function proveSavingsItemRemaining({ served = false } = {}) {
   const memory = Memory.create(), event = cardPurchase();
   // A $290 opening funds the earlier goal's full $251.85, leaving $38.15
@@ -308,6 +353,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   await proveEarlierItemActivity();
   await proveOverspentItemRemaining();
   await proveSavingsFundingBasis();
+  await proveTallyOnlyOpeningAfterPayPeriodRoll();
   if (served) {
     for (const data of [charged, moved]) {
       const browser = await H.openBudget(data, { view: 'stack' });
