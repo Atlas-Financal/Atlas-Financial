@@ -221,11 +221,15 @@ ok(!!travelRow && !/Already counted above/.test(text(live.wf)) && !/data-row="al
   'the dropdown prints Travel as "$60 / $60" since D3c (paid toward its 60.00 planned minimum, capped; the stack keeps "$100 / $236") and no still-to-pay-back figure, and no "Already counted above" row (Dale, 7121410691)', JSON.stringify(dropRows));
 const cardRows = (live.card.match(/<li>[\s\S]*?<\/li>/g) || []).map(text);
 const travelCard = cardRows.find(r => /\/ \$236\b/.test(r)), cashCard = cardRows.find(r => /\/ \$114\b/.test(r));
-ok(!!travelCard && /\+\$100 \/ \$236/.test(travelCard) && !!cashCard && /\+\$250 \/ \$114/.test(cashCard),
-  'the Credit card rows read Paid back / Total to pay back: "+$100 / $236" and "+$250 / $114"', JSON.stringify(cardRows));
+// #2281 (b): the row reads the card's proved repayment of current spending over what it spent. This invented world carries no purchase
+// allocation, so Forecast withholds each repayment and the rows read a dash over the spent figure ("+$100 / $236" and "+$250 / $114" before).
+// The old paid-back figures stay published on the lines (asserted below) but no longer reach the Credit rows.
+ok(!!travelCard && /^Invented travelvisa — \/ \$236$|— \/ \$236$/.test(travelCard) && !!cashCard && /— \/ \$114$/.test(cashCard)
+  && !cardRows.some(r => /\+\$100|\+\$250/.test(r)),
+  'the Credit card rows read repaid / spent: "— / $236" and "— / $114" (no proved repayment, spending published)', JSON.stringify(cardRows));
 const rowHtml = id => (live.card.match(new RegExp('<li><button class="stack-credit-line" type="button" data-stack-sheet="card:' + id + '">[\\s\\S]*?</li>')) || [''])[0];
-ok(/stack-credit-x is-good"/.test(rowHtml('cashback')) && !/is-good/.test(rowHtml('travelvisa')),
-  'green only where paid back reached the target: Cash Back green, Travel plain', '');
+ok(!/is-good/.test(rowHtml('cashback')) && !/is-good/.test(rowHtml('travelvisa')),
+  'no green without a proved repayment: Cash Back (250 paid back over a 114 target, before) and Travel are both plain', '');
 ok(!/stack-est|≈|estimated/i.test(live.card + live.wf), 'no estimate styling or words anywhere (OD-034), though these figures are estimated inside Forecast');
 // Main (with #1617) printed the same card rows and an "Already counted above −$344" row: the same page scripts on main's engine and page.
 const mainPage = render(show, oldAdvice);
@@ -299,8 +303,8 @@ console.log('2b. A reversed card receipt cannot revoke or repeat the named payer
   ok(sameAsMain(yr, yOld), 'the same Credit, Balance After Deductions and scoped Surplus comparison holds with the debit too');
   const pg = render(read, yr);
   const row = (pg.card.match(/<li><button class="stack-credit-line" type="button" data-stack-sheet="card:travelvisa">[\s\S]*?<\/li>/) || [''])[0];
-  ok(/\+\$100 \/ \$236/.test(text(row)) && items(pg.wf).some(r => /\$60 \/ \$60$/.test(r)),
-    'both views continue to show the payer-derived amounts: the stack row "+$100 / $236", the dropdown "$60 / $60" since D3c');
+  ok(/— \/ \$236$/.test(text(row)) && !/\+\$100/.test(text(row)) && items(pg.wf).some(r => /\$60 \/ \$60$/.test(r)),
+    'the stack row reads "— / $236" (the payer-derived 100 is not a proved repayment of current spending, #2281 b) and the dropdown keeps "$60 / $60" since D3c');
 }
 
 console.log('2c. The HELOC reads the paying side like a card; its own posted rows are never read');
