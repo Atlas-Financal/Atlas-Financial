@@ -462,6 +462,64 @@ async function checkHeldStackBills() {
     ok(true, 'packet budget membership and amounts match Stack, and the old row source fails parity');
   }
 
+  {
+    const assert = require('node:assert/strict');
+    const { date } = require('./ledger-simulator/household');
+    const { update, cardPurchase, ITEM } = require('./ledger-simulator/savings-item-remaining-fixture');
+    const { loadStackPage } = require('./lib/budget-page-harness');
+    const { walk } = require('./lib/served-visibility');
+    const Memory = require('../scripts/server-observation-memory');
+    const Packet = require('../scripts/assistant-packet');
+    const event = cardPurchase();
+
+    const memory = Memory.create(), zeroMemory = Memory.create();
+    const cold = await update(memory, event, 0, 29000);
+    const charged = await update(memory, event, 1, 29000);
+    await update(memory, event, 4, 29000);
+    const retained = await update(memory, event, 6, 29000, 30);
+    await update(zeroMemory, event, 0, 28084);
+    const zero = await update(zeroMemory, event, 1, 28084);
+    const held = await update(Memory.create(), event, 0, 50370, 120, input => {
+      input.payload.transactions.find(row => row.id === 410000).status = 'unreviewed';
+    });
+    const paid = structuredClone(charged);
+    paid.plan.commitments.find(row => row.id === 'loom').settledOn = date(1);
+    const dollar = value => '$' + new Intl.NumberFormat('en-CA', {
+      minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2,
+    }).format(value);
+    for (const [caseName, data, status, amount] of [
+      ['proved positive Remaining', charged, 'known', 9.16], // 290 - 251.85 - 28.99
+      ['proved zero Remaining', zero, 'known', 0], // 280.84 - 251.85 - 28.99
+      ['cold opening', cold, 'withheld', null],
+      ['retained Spent', retained, 'withheld', null],
+      ['review hold', held, 'withheld', null],
+      ['owner-paid', paid, 'unpublished', null],
+    ]) {
+      const page = await loadStackPage({ data });
+      assert.equal(page.status(), 'rendered', caseName);
+      assert.ok(page.blockHtml('cards').includes('data-stack-sheet="savings:' + ITEM + '"'), caseName + ': the item opens a sheet');
+      const ctx = page.context();
+      const view = ctx.recommendation.payPeriodViews.find(row => row.timelineRole === 'current');
+      const detail = view.stackSummary.savings.details.find(row => row.key === ITEM);
+      const html = page.sandbox.StackSheet.html(ctx, 'savings:' + ITEM);
+      const terms = new Map([...html.matchAll(/<dt[^>]*>([^<]+)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)]
+        .map(([, label, cell]) => [label, walk(cell).text]));
+      const { forecast } = Packet.buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' });
+      const item = forecast.savingsItems.items.find(row => row.id === ITEM);
+      const shown = status === 'unpublished' ? undefined : amount === null ? '—' : dollar(amount);
+      assert.equal(terms.get('Remaining'), shown, caseName + ': the served sheet control');
+      assert.deepEqual(item.remaining, { status, amount, trust: detail.itemFunding?.remaining.trust ?? null },
+        caseName + ': packet copies the same visible Forecast fact and its trust');
+      assert.equal(terms.get('Funded'), item.fundedAmount == null ? (detail.ownerPaid ? undefined : '—') : dollar(item.fundedAmount));
+      assert.equal(terms.get('Spent')?.split(' · as of ')[0], item.spent.amount == null ? '—' : dollar(item.spent.amount));
+      const publishedDate = page.sandbox.StackSheet.savingsRowFacts(ctx, detail)?.retainedAsOf ?? null;
+      assert.equal(item.spent.retainedAsOf ?? null, publishedDate);
+      if (caseName === 'retained Spent') assert.ok(publishedDate && terms.get('Spent').includes(' · as of '));
+      if (caseName === 'owner-paid') assert.ok(detail.ownerPaid && terms.has('Paid'));
+      ok(true, 'Savings item agrees on the same served snapshot — ' + caseName);
+    }
+  }
+
   console.log(`\n${checks} checks, ${failures} failed`);
   if (failures) process.exit(1);
   console.log('The assistant packet answers the page\'s question.');
