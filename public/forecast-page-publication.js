@@ -413,7 +413,7 @@
       if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
       const tallyOnly = role === 'current' && coherent && afterDate.has(row.key) && memberKeys.length === row.members?.length;
-      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly },
+      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, unpooled: savingsLinkTarget.unpooled(plan, asOf, memberKeys) },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
       if (role === 'next' && !itemFunding) return [];
       // Use the same funded amount the sheet reads (pre-purchase opening

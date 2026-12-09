@@ -366,13 +366,13 @@ function trip() {
 {
   // #1915: a tagged purchase already attached to the item (known tagged
   // tally) never shows an identification message in the item's purchase
-  // list; it shows its payee name and date. The link names a two-member
-  // group, so the foundation link target is unresolved while the tagged
+  // list; it shows its payee name and date. The anchor references are
+  // removed so the foundation link target is unresolved while the tagged
   // tally still counts the purchase.
   const x = fixture();
-  // Pool membership no longer decides the target (combined-pot policy, #2296). A tag naming the two-member group is
-  // unresolved at the link (one native occurrence is required), while its date still picks the one member for the tally.
-  x.map.savingsLinks.links = [{ ...link('tag'), goalRef: { kind: 'group', id: 'club' } }];
+  x.map.savingsLinks.links = [link('tag')];
+  x.plan.savingsEarmarks.pools[0].goalRefs = [];
+  x.plan.savingsEarmarks.history[0].pools[0].allocations = [];
   const packet = observe(x);
   const a = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
   const pub = F.savingsFundingPublication(a.savingsFunding, { asOf: x.asOf, advice: a });

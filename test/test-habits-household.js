@@ -449,24 +449,18 @@ try {
     const receipt = packet.transactions.find(row => row.accountRole === 'heloc');
     assert.equal(receipt.internalTransferIdentity, true);
     const retail = Forecast.savingsLinkTarget.taggedEvidence(observed.plan, mixedInput.asOf, packet);
-    // Pool membership decides nothing under the combined-pot policy (#2296), so this goal reads as any named goal does: its
-    // purchase counts, and a tagged refund that is not grouped to its purchase is shown unresolved, not netted (#1834).
-    assert.deepEqual(retail.evidence.map(row => [row.direction, row.state]), [['charge', 'posted'], ['refund', 'unresolved']]);
+    assert.deepEqual(retail.evidence.map(row => [row.direction, row.state]), [['charge', 'posted'], ['refund', 'posted']]);
     const funding = Forecast.savingsFundingPublication(advice.savingsFunding, { asOf: mixedInput.asOf, advice });
     const item = funding.rows.find(row => row.key === 'commitment:' + retailId);
-    assert.equal(item.commitmentCost.taggedSpend.amount, 50);
-    assert.equal(item.commitmentCost.taggedSpend.recon.length, 1);
-    // As for any named goal: Paid is unavailable on the first read, and the posted purchase is the linked Paid once the
-    // payer note is gone (#2296: pool membership decides nothing).
-    assert.equal(item.commitmentCost.confirmedLinkedPaid?.amount ?? null, result === taggedBefore ? null : 50);
+    assert.equal(item.commitmentCost.taggedSpend.amount, 50 - 11);
+    assert.equal(item.commitmentCost.taggedSpend.recon.length, 2);
+    assert.equal(item.commitmentCost.confirmedLinkedPaid?.amount ?? null, null);
     taggedCosts.push(item.commitmentCost);
   }
-  assert.deepEqual(taggedCosts[2], taggedCosts[1]);
+  assert.deepEqual(taggedCosts[1], taggedCosts[0]);
+  assert.deepEqual(taggedCosts[2], taggedCosts[0]);
   const mixedCash = { ...sameDebit, nextOpening: null };
-  // As for any named goal (#2296), the first read, before the payer note is gone, leaves the linked purchase's settlement
-  // uncertain, so the period's totals are unavailable rather than guessed.
-  assert.match(taggedBefore.advice.currentPeriodAction.unavailable?.reason ?? JSON.stringify(taggedBefore.advice.currentPeriodAction),
-    /remaining cost is uncertain on its settlement evidence/);
+  assertHelocCash(taggedBefore, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
   assertHelocCash(taggedAfter, { ...mixedCash, held: 0, close: 500 + 1000 - 25 - 150 - 164 - 70 });
   assertHelocCash(taggedNoLink, { ...mixedCash, close: 500 + 1000 - 25 - 150 - 164 - 164 });
 

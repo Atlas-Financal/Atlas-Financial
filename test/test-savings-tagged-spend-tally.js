@@ -140,10 +140,8 @@ const bothLinked = txs => tagged(txs, [link('tag'), { ...link('tag', 'far', '202
   assert.deepEqual([spend.amount, spend.pendingAmount, spend.pendingRefundAmount], [80, undefined, 5]);
   assert.deepEqual(spend.recon.map(tx => [tx.amount, tx.pending]), [[105, false], [-25, false], [-5, true]]);
   assert.doesNotMatch(JSON.stringify(spend.recon), /invented-tag|made-up-(?:twin|resolved-refund|pending-refund)|providerTransactionId/);
-  // The target is named (pool membership decides nothing under the combined-pot policy, #2296) but its anchor revision is
-  // unconfirmed: Paid and Unpaid are unavailable, exactly as for a goal a pool names.
-  assert.equal(costItem.commitmentCost.confirmedLinkedPaid.status, 'unavailable');
-  assert.equal(costItem.commitmentCost.unpaidCost.status, 'unavailable');
+  assert.equal(costItem.commitmentCost.confirmedLinkedPaid.status, 'unconfigured');
+  assert.equal(costItem.commitmentCost.unpaidCost.status, 'unconfigured');
   assert.equal(pub.rows.find(row => row.key === 'group:club').commitmentCost.taggedSpend.amount, 80,
     'a visible group includes the member with a tag');
   const oldPacket = structuredClone(packet);
