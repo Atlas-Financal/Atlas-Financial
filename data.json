@@ -1145,7 +1145,8 @@
                 "budgetCategory": "travel",
                 "confidence": "confirmed",
                 "sinkingFund": true,
-                "note": "Owner-confirmed planning amount $1,500, Dec 2026 (owner 2026-09-23; supersedes the prior $1,200 estimate). Cash date 2026-12-04: Dale, 2026-11-21 (lead session, verbatim): \"the Seattle trip is December 4th and 5th\"; the item leaves the savings list in that pay period. Supersedes the earlier owner-assigned 2026-12-09 (tournament Dec 9). Not the month-only 15th. Distinct from Seattle November."
+                "settledOn": "2026-12-09",
+                "note": "Owner-confirmed planning amount $1,500, Dec 2026 (owner 2026-09-23; supersedes the prior $1,200 estimate). Cash date 2026-12-04: Dale, 2026-11-21 (lead session, verbatim): \"the Seattle trip is December 4th and 5th\"; the item leaves the savings list in that pay period. Supersedes the earlier owner-assigned 2026-12-09 (tournament Dec 9). Not the month-only 15th. Distinct from Seattle November. Owner fact 2026-12-09 (Dale, LEAD 15 session, verbatim): \"FYI the Seattle tournament savings item is now closed.\" Recorded on #821 (comment 7552375930); settledOn is the owner-confirmation date, not a payment date."
             },
             {
                 "id": "linden-birthday",
