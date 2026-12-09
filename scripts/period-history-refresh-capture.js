@@ -82,8 +82,16 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
     if (History.paydayTransferAmount(candidate.content) !== null) starts.add(candidate.content.period.start);
     for (const start of starts) {
       if (!closed.some(row => row.period.start === start)) continue;
-      const correction = History.capture({ ...input, kind: 'actual-correction', periodStart: start,
-        reason: History.PAYDAY_TRANSFER_CORRECTION }, { now });
+      let correction;
+      try {
+        correction = History.capture({ ...input, kind: 'actual-correction', periodStart: start,
+          reason: History.PAYDAY_TRANSFER_CORRECTION }, { now });
+      } catch (error) {
+        // This particular archived period has no row in today's Forecast.
+        // Do not give it a correction or interrupt other published periods.
+        if (error?.code === 'history-forecast-period-unavailable') continue;
+        throw error;
+      }
       if (!History.paydayCorrection(correction.content)) continue;
       const write = await store.append({ enabled: true, candidate: correction });
       if (write.status === 'appended') result.closing = 'appended';
