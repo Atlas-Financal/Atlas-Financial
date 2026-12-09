@@ -200,7 +200,7 @@ test('R7 privacy boundary: only the store sees the picture; no file, no log cont
   assert.deepEqual(Object.keys(body).sort(), ['picture', 'schema', 'source']);
   assert.deepEqual(Object.keys(body.picture).sort(), Object.keys(p.observations.exportClear()).sort(), 'exactly what the retained picture already holds');
   for (const out of [p.out, ...[]]) for (const line of out.lines) {
-    assert.match(line, /^\{"type":"retained-picture","outcome":"[a-z-]+"\}$/, 'log lines are fixed codes only');
+    assert.match(line, /^\{"type":"retained-picture","outcome":"[a-z-]+"(,"validationMs":\d+)?\}$/, 'log lines are fixed codes and one integer');
   }
 });
 
@@ -758,7 +758,7 @@ test('W3 a restore validation is bounded by how long the refresh may run, not by
   const Refresh = require('../scripts/server-live-refresh');
   assert.ok(Pictures.RESTORE_VALIDATION_WAIT_MS >= Refresh.LIVE_REFRESH_TIMEOUT_MS,
     'a restore may keep validating while the refresh it overlaps is still allowed to run');
-  assert.ok(Pictures.RESTORE_VALIDATION_WAIT_MS > Pictures.VALIDATION_WAIT_MS, 'the restore bound is the longer of the two');
+  assert.ok(Pictures.VALIDATION_WAIT_MS >= Refresh.LIVE_REFRESH_TIMEOUT_MS, 'a save has the same room as a restore');
   // The same real worker, a save-sized bound of 1 ms: a restore (decode) is not cut off by it, a save (encode) still is.
   const restore = withStore(fakeDatabase({ row: savedRow() }), { validationWaitMs: 1 });
   await restore.store.ready(ENV, CONTEXT);
@@ -771,4 +771,33 @@ test('W3 a restore validation is bounded by how long the refresh may run, not by
   save.observations.publish('k', evidence, display(complete()));
   await save.store.offer(ENV);
   assert.deepEqual(outcomes(save.out), ['save-validation-timeout'], 'a save keeps the shorter bound');
+});
+
+// #2297, second boot after #2361 (save-validation-timeout at 07:48:42 UTC): the real picture validates in 36 to 39 s, so the
+// 30 s bound also cut off the SAVE of every fresh picture and the next restart restored an old one. A deliberately slow
+// validation worker (600 ms) stands in for the real picture on invented data: shorter than the bound it is saved, longer it
+// is not, and the default bound leaves room for the real 36 to 39 s.
+const SLOW_WORKER = require('node:path').join(__dirname, 'fixtures', 'slow-retained-picture-validation-worker.js');
+test('W4 a save whose validation is slow is still saved, and says how long it took', async () => {
+  assert.ok(Pictures.VALIDATION_WAIT_MS >= 60000, 'the default save bound leaves room for a 36 to 39 s validation');
+  // A bound shorter than the validation (the old 30 s bound against the real picture): the save is lost, as the log showed.
+  const tooShort = withStore(fakeDatabase(), { validationWorker: SLOW_WORKER, validationWaitMs: 150 });
+  tooShort.observations.publish('k', evidence, display(complete()));
+  await tooShort.store.offer(ENV);
+  assert.deepEqual(outcomes(tooShort.out), ['save-validation-timeout']);
+  // The default bound: the same slow validation is saved, with the time it took.
+  const db = fakeDatabase();
+  const slow = withStore(db, { validationWorker: SLOW_WORKER });
+  slow.observations.publish('k', evidence, display(complete()));
+  await slow.store.offer(ENV);
+  assert.deepEqual(outcomes(slow.out), ['written'], 'a slow validation inside the bound is saved');
+  assert.equal(db.writes.length, 1);
+  const line = JSON.parse(slow.out.lines[0]);
+  assert.deepEqual(Object.keys(line).sort(), ['outcome', 'type', 'validationMs']);
+  assert.ok(line.validationMs >= 500, 'the line reports the validation time: ' + line.validationMs);
+  // The same slow worker on restore, default bound: restored.
+  const restore = withStore(fakeDatabase({ row: savedRow() }), { validationWorker: SLOW_WORKER });
+  await restore.store.ready(ENV, CONTEXT);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.ok(outcomes(restore.out).includes('restored'), 'a slow restore validation inside the bound is restored: ' + outcomes(restore.out));
 });
