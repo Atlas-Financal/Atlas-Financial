@@ -108,10 +108,13 @@ async function plainRun(rows) {
   eq(extra.purchases, [40, -25, 10], 'extra child: all three children listed');
   eq(extra.sheet, '$25', 'extra child: sheet $25');
 
-  // 5. A net-negative group (40 / -50, parent net -10) nets signed.
+  // 5. A refund larger than its purchase (40 / -50, parent net -10). This pinned spent -10 before Grok Bot's ruling (rule 17, Slack
+  //    2026-12-02, issue #1706 comments 7348215375 and 7349916291): the linked refund is capped at the purchase, so the category reads 0
+  //    (40 less the matched 40), the 10 excess stays unmatched (no category, not income) and lists on its own.
   const negative = await run(-10, [[7002, 40], [7003, -50]], { includeChildren: true });
-  eq(negative.spent, -10, 'net-negative group: spent -10');
-  eq(negative.purchases, [40, -50], 'net-negative group: list 40 and -50');
+  eq(negative.spent, 0, 'refund above its purchase: spent 0, capped at the purchase');
+  eq(negative.purchases, [40, -40], 'refund above its purchase: list 40 and the matched -40');
+  eq(negative.unlinkedTotal, 10, 'refund above its purchase: the 10 excess is unmatched');
 
   // 6. Control (rule 17): a standalone purchase and refund the ledger did
   //    NOT group never net; the refund is listed as unlinked.

@@ -1,0 +1,74 @@
+'use strict';
+
+// #1706 (Grok Bot, rule 17). The ruling, as recorded on the issue:
+//   7348215375 (Slack 2026-12-02 07:02 MST): "the linked/grouped refund credit is capped at the purchase. Several partial refunds in the same
+//   group or link add up only to that cap. Any excess stays unmatched, is not income, gets no category, and shows 'to confirm'."
+//   7349916291 (Slack 2026-12-02 08:00 MST): "The refund must be posted, on the same account and in the same currency, and counts once.
+//   The capped part reduces only that purchase. The excess stays unmatched, no category, not income, shows 'to confirm'."
+//
+// Invented household only. A Groceries purchase of 40 and a refund the ledger groups with it, plus (where noted) a separate
+// same-category purchase of 18. Every expected figure is worked by hand from those facts, never read back from the code under test:
+//   A  40 purchase, 25 refund, same account:            Groceries 40 - 25 + 18 = 33, nothing unmatched
+//   B  40 purchase, 50 refund:                          the refund counts 40, so Groceries 0 + 18 = 18, and 10 is unmatched
+//   C  40 purchase, two 25 refunds:                     25 + 15 counts, so 18, and 10 is unmatched
+//   D  40 purchase, 25 refund on ANOTHER account:       the refund matches nothing, so 40 + 18 = 58, and 25 is unmatched
+//   F  40 purchase, 50 refund, nothing else:            0, and 10 unmatched (it read -10)
+//   G  40 purchase, 25 refund, nothing else:            15, nothing unmatched
+//   H  40 purchase, 25 refund still PENDING:            the refund does not count yet, so 40 + 18 = 58
+// B, C, D and F fail on the code before this change (33, 8, 8 and -10 instead). The currency-mismatch case stays its own decision.
+//
+// The case drives the invented provider rows through the production reader (Live.fromObservation) and Forecast, as the other
+// simulator cases do. It runs before the fixed sample.
+const assert = require('node:assert/strict');
+const H = require('../acceptance/harness');
+const Live = require('../../scripts/live-plan');
+const Forecast = require('../../public/forecast');
+
+function read(kids, { separate }) {
+  const w = H.baseWorld('2026-10-14');
+  w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
+  H.productionOpening(w);
+  const child = ([id, amount, account = 'chequing-a', pending = false]) => ({
+    ...H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account, payee: 'Invented market', pending }), group_parent_id: 7001 });
+  const rows = kids.map(child);
+  const net = rows.reduce((sum, row) => sum + Number(row.amount), 0);
+  const parent = { ...H.lm({ id: 7001, date: '2026-10-11', amount: net, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }),
+    is_group_parent: true, plaid_account_id: null, manual_account_id: null,
+    children: rows.map(row => ({ id: row.id, plaid_account_id: row.plaid_account_id, manual_account_id: row.manual_account_id ?? null, group_parent_id: 7001 })) };
+  const payload = H.rawPayload(w);
+  payload.transactions.push(parent, ...rows);
+  if (separate) payload.transactions.push(H.lm({ id: 7100, date: '2026-10-12', amount: separate, category: 'Groceries', account: 'chequing-a', payee: 'Invented other shop' }));
+  const out = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload, accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
+  assert.equal(out.error, undefined, 'the invented observation qualifies');
+  const advice = Forecast.recommend(out.data.plan, Forecast.budgetAsOf(out.data), Forecast.budgetRecommendInputs(out.data, {}));
+  const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
+  const row = view.householdBudget.find(r => r.id === 'groceries');
+  return { spent: row.spent, unmatched: view.unlinkedRefunds ? view.unlinkedRefunds.total : 0, listed: row.recon.map(r => r.amount) };
+}
+
+async function proveGroupedRefundCapAccount() {
+  const cases = [
+    ['A: refund below its purchase, same account', [[7002, 40], [7003, -25]], 18, { spent: 33, unmatched: 0 }],
+    ['B: refund above its purchase is capped, the excess is unmatched', [[7002, 40], [7003, -50]], 18, { spent: 18, unmatched: 10 }],
+    ['C: two partial refunds add up only to the purchase', [[7002, 40], [7003, -25], [7004, -25]], 18, { spent: 18, unmatched: 10 }],
+    ['D: a refund on another account matches nothing', [[7002, 40], [7003, -25, 'chequing-b']], 18, { spent: 58, unmatched: 25 }],
+    ['F: refund above its purchase with nothing else in the category', [[7002, 40], [7003, -50]], 0, { spent: 0, unmatched: 10 }],
+    ['G: refund below its purchase with nothing else in the category', [[7002, 40], [7003, -25]], 0, { spent: 15, unmatched: 0 }],
+    ['H: a pending refund does not count yet', [[7002, 40], [7003, -25, 'chequing-a', true]], 18, { spent: 58, unmatched: 0 }],
+  ];
+  for (const [label, kids, separate, expected] of cases) {
+    const got = read(kids, { separate });
+    assert.deepEqual({ spent: got.spent, unmatched: got.unmatched }, expected, label + ' ' + JSON.stringify(got));
+  }
+  // The capped refund lists as the part it matched, never the full row (B: 40 and -40, the excess listed apart).
+  assert.deepEqual(read([[7002, 40], [7003, -50]], { separate: 0 }).listed, [40, -40], 'the category lists the matched part only');
+}
+
+module.exports = { proveGroupedRefundCapAccount };
+
+if (require.main === module) {
+  proveGroupedRefundCapAccount().then(() => console.log('PASS simulator grouped refund cap and account'), error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

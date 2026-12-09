@@ -1144,10 +1144,9 @@
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     if (!txs.some(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId))) return null;
     const where = row => (row.atlasAccountId || row.account || row.accountId || '') + '|' + (row.currency || '');
-    const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId)
-      && transactionPendingState(row) === 'posted' && where(row) === where(tx));
+    const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
     let room = group.reduce((sum, row) => (Number(row.amount) > 0 ? sum + Number(row.amount) : sum), 0);
-    const refunds = group.filter(row => Number(row.amount) < 0)
+    const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted')
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
     for (const row of refunds) {
       const take = Math.min(-Number(row.amount), Math.max(0, room));
