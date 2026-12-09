@@ -193,7 +193,8 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       // Deferred: no capture work, clone or worker start runs inside the
       // caller's publication turn.
       setImmediate(() => {
-        let worker, timer, settled = false;
+        let worker, timer, settled = false, timedOut = false;
+        const timeout = { closing: 'history-capture-timeout', opening: 'history-capture-timeout' };
         const finish = outcome => {
           if (settled) return;
           settled = true; running = false; clearTimeout(timer); release();
@@ -204,18 +205,20 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
             closing: outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed',
             opening: outcome && typeof outcome.opening === 'string' ? outcome.opening : 'history-capture-failed',
             ...(diagnostic ? { diagnostic } : {}) }));
-          // A finished worker exits on its own after retiring its session;
-          // only a timed-out one is stopped.
-          if (outcome && outcome.closing === 'history-capture-timeout' && worker) worker.terminate().catch(() => {});
         };
         try {
           worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods,
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
-          timer = setTimeout(() => finish({ closing: 'history-capture-timeout', opening: 'history-capture-timeout' }), WORKER_TIMEOUT_MS);
+          timer = setTimeout(() => {
+            timedOut = true;
+            // The timed-out worker may still own the only archive session.
+            // Wait for termination or exit; rejection itself proves neither.
+            Promise.resolve().then(() => worker.terminate()).then(() => finish(timeout), () => {});
+          }, WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();
-          worker.once('message', finish);
-          worker.once('error', () => finish(null));
-          worker.once('exit', () => finish(null));
+          worker.once('message', value => { if (!timedOut) finish(value); });
+          worker.once('error', () => { if (!timedOut) finish(null); });
+          worker.once('exit', () => finish(timedOut ? timeout : null));
           // An in-flight capture never holds process shutdown. Its store
           // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
           // partial, and the next refresh after restart offers the day again.
