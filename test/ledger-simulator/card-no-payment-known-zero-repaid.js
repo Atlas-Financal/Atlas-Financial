@@ -1,6 +1,6 @@
 'use strict';
 // Credit stack, Dale 2026-12-09: the stack measures card spending not yet paid back. A card with known spending and no
-// paying-side debit in the period publishes a KNOWN ZERO repaid (calculated) when the period's payment evidence is complete,
+// paying-side debit in the period publishes a KNOWN ZERO repaid (estimated: never surer than the paying-side total, which only says "no confirmed payment") when the period's payment evidence is complete,
 // not "unavailable". It stays unavailable when a card-side receipt, an in-flight payment or a payment with no card could
 // hide a repayment. Invented data only: a 40 purchase, payments of 20.
 const assert = require('node:assert/strict');
@@ -25,8 +25,8 @@ function loadWorld() {
   }
 }
 async function read(world, rows, extra) {
-  const input = world(rows, { asOf: DAY, minimumDate: '2026-09-25', identity, ...(extra||{}), edit(candidate) {
-    candidate.data.plan.obligations.length = 0;
+  const input = world(rows, { asOf: DAY, minimumDate: extra?.minimumDate || '2026-09-25', identity, ...(extra||{}), edit(candidate) {
+    if (!extra?.minimumDate) candidate.data.plan.obligations.length = 0;
     for (const account of candidate.payload.accounts)
       account.last_fetch = account.plaid_last_successful_update = account.updated_at = account.balance_last_update = DAY + 'T17:00:00Z';
   } });
@@ -43,7 +43,8 @@ async function proveNoPaymentIsAKnownZero() {
   const quiet = await read(world, [purchase]);
   assert.deepEqual([quiet.spent.amount, quiet.spent.trust], [40, 'calculated'], 'known spending');
   assert.deepEqual([quiet.currentPurchaseRepayment.amount, quiet.currentPurchaseRepayment.trust, [...quiet.currentPurchaseRepayment.reasons]],
-    [0, 'calculated', []], 'no paying-side debit with complete evidence is a known zero repaid, not a dash');
+    [0, 'estimated', []], 'no paying-side debit with complete evidence is a known zero repaid, not a dash');
+  assert.equal(quiet.currentPurchaseRepayment.trust, quiet.paidBack.trust, 'the zero is never surer than the paying-side total it rests on');
 
   const unavailable = line => assert.deepEqual([line.currentPurchaseRepayment.amount, line.currentPurchaseRepayment.trust],
     [null, 'unavailable']);
@@ -52,6 +53,18 @@ async function proveNoPaymentIsAKnownZero() {
   unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...named, is_pending: true, status: 'pending' }]])); // in flight
   unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed }]])); // payment with no card named
   unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...named, notes: 'card payment: Nonexistent Card' }]]));
+
+  // Payment-like debits the walk cannot attribute to a card are not "no payment": each stays withheld (the old dash).
+  unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed, is_pending: true, status: 'pending' }]])); // pending, no card
+  unavailable(await read(world, [purchase, ['weekly', 20, '2026-10-04', 'cash', { ...named, is_pending: true, status: 'pending' }]]));  // pending, other account
+  unavailable(await read(world, [purchase, ['weekly', 20, '2026-10-04', 'cash', named]]));                                              // posted, other account
+
+  // A minimum credited by a payment sent BEFORE this period started: no debit exists inside the period, and that earlier
+  // payment cannot repay a purchase made after it, so zero repaid of this period's spending is right (the minimum is covered).
+  const earlier = await read(world, [purchase, ['bills', 25, '2026-10-01', 'cash', named], ['card', -25, '2026-10-01', 'credit', receipt]],
+    { minimumDate: '2026-10-05' });
+  assert.equal(earlier.minimumCovered.value, true, 'the earlier payment credits this period\'s minimum');
+  assert.deepEqual([earlier.currentPurchaseRepayment.amount, earlier.currentPurchaseRepayment.trust], [0, 'estimated']);
 
   // Incomplete read window: the period's payments cannot be ruled out.
   unavailable(await read(world, [purchase], { windowStart: '2026-10-05' }));

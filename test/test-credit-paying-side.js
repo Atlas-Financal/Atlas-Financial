@@ -92,9 +92,9 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // world has no purchase allocation, so Forecast withholds the repayment and the row prints a dash with no dollar figure (it printed the
   // paying-side amount before). The paying-side figures asserted above are the published ones; they just do not print on the stack.
   // `repaid` is 0 only for a card with no paying-side debit and complete evidence: Forecast then publishes a known zero repaid
-  // (calculated) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
+  // (estimated, like the paying-side total) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
   assert.equal(line.currentPurchaseRepayment.amount, repaid);
-  if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'calculated');
+  if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated', 'never surer than the paying-side total it rests on');
   if (repaid === 0) assert.equal(plain(row).replace(/^.*?(\$[\d,.]+).*$/, '$1').match(/\$/g).length, 1, 'the row prints only the known zero repaid');
   else assert.doesNotMatch(plain(row), /\$/, 'the row prints no paying-side amount');
   // The head prints the withheld current-spending totals: one dash. The published paid back / target totals still reconcile, worked from the lines.
@@ -513,7 +513,7 @@ test('unnoted pending payments, a pending payment from another account and unrel
     payment(undefined, { id: 'ordinary-transfer', kindHint: 'transfer', categoryLabel: 'Transfer' }),
   ];
   const page = await render(FIRST, rows);
-  checkPayment(page, 0, 'estimated', 'no-confirmed-paying-side-payments', 'travelvisa', false, 0);
+  checkPayment(page, 0, 'estimated', 'no-confirmed-paying-side-payments');
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 
