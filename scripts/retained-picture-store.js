@@ -29,6 +29,11 @@ const SESSION_WAIT_MS = 3000;
 // The existing history holder may run its full worker deadline.
 const BUSY_RETRY_WAIT_MS = 120000;
 const RETRY_MS = 5 * 60 * 1000;
+// Bounded cold-start retries when the boot read hits transient archive
+// contention (e.g. CONNECTION LIMIT 1 during a rolling deploy or wake-up).
+const BOOT_RETRY_DELAY_MS = 5000;
+const MAX_BOOT_RETRIES = 2;
+const TRANSIENT_LOAD_FAILURES = new Set(['history-store-unavailable', 'history-io-failed']);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -121,15 +126,45 @@ function validateOffThread(operation, input) {
 }
 
 function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
-  restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS, busyRetryWaitMs = BUSY_RETRY_WAIT_MS, validate = validateOffThread } = {}) {
+  restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS, busyRetryWaitMs = BUSY_RETRY_WAIT_MS,
+  bootRetryDelayMs = BOOT_RETRY_DELAY_MS, maxBootRetries = MAX_BOOT_RETRIES, validate = validateOffThread } = {}) {
   let env = baseEnv;
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
   let retryAt = 0;
   let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
   let restoreContext = null, restoreAttestation = null;
+  let bootRetries = 0, bootRetryTimer = null;
   const note = (outcome) => { try { log(JSON.stringify({ type: 'retained-picture', outcome })); } catch (_) { /* Diagnostics only. */ } };
   const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
+  function cancelBootRetry() {
+    if (!bootRetryTimer) return;
+    clearTimeout(bootRetryTimer);
+    bootRetryTimer = null;
+  }
+  function scheduleBootRetry(liveContext) {
+    if (bootRetryTimer || bootRetries >= maxBootRetries || restored || observations.holdsPicture()
+        || !enabled(env) || !liveContext || !isDeepStrictEqual(liveContext, restoreContext)) return;
+    bootRetries++;
+    bootRetryTimer = setTimeout(() => {
+      bootRetryTimer = null;
+      if (restored || restoring || observations.holdsPicture() || !enabled(env)
+          || !isDeepStrictEqual(liveContext, restoreContext)) {
+        if (restored || observations.holdsPicture()) restoreAttestation = null;
+        return;
+      }
+      startRestore(liveContext);
+    }, bootRetryDelayMs);
+    bootRetryTimer.unref?.();
+  }
+  function startRestore(liveContext) {
+    if (restoring) return restoring;
+    restoring = load(liveContext).catch(() => {}).finally(() => {
+      restoring = null;
+      if (restored || observations.holdsPicture() || !bootRetryTimer) restoreAttestation = null;
+    });
+    return restoring;
+  }
   async function session() {
     // One archive session at a time (CONNECTION LIMIT 1): wait briefly for a holder, then give up quietly.
     const deadline = Date.now() + sessionWaitMs;
@@ -155,8 +190,27 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     }
   }
   async function load(liveContext) {
-    const result = await withStore(store => store.readPicture());
-    if (result.status !== 'ok') { retryAt = clock() + RETRY_MS; return note(result.status === 'busy' ? 'busy' : result.code); }
+    let result = await withStore(store => store.readPicture());
+    if (result.status === 'busy') {
+      note('busy');
+      const released = await waitForArchiveRelease();
+      if (released && !restored && !observations.holdsPicture() && enabled(env)
+          && isDeepStrictEqual(liveContext, restoreContext)) {
+        result = await withStore(store => store.readPicture(), false);
+      } else {
+        if (!observations.holdsPicture()) {
+          retryAt = clock() + RETRY_MS;
+          scheduleBootRetry(liveContext);
+        }
+        return;
+      }
+    }
+    if (result.status !== 'ok') {
+      retryAt = clock() + RETRY_MS;
+      if (result.status === 'busy' || TRANSIENT_LOAD_FAILURES.has(result.code)) scheduleBootRetry(liveContext);
+      return note(result.status === 'busy' ? 'busy' : result.code);
+    }
+    cancelBootRetry();
     if (result.value == null) { restored = true; return note('none-saved'); }
     const picture = await validate('decode', result.value);
     restored = true;
@@ -180,19 +234,22 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   // absent database delays the first refresh by at most that long and then changes nothing.
   function ready(callerEnv, liveContext) {
     env = callerEnv || baseEnv;
+    if (!isDeepStrictEqual(liveContext, restoreContext)) {
+      cancelBootRetry();
+      restoreAttestation = null;
+      bootRetries = 0;
+    }
     restoreContext = liveContext;
     if (!enabled(env) || !observations || restored || observations.holdsPicture() || (!restoring && clock() < retryAt)) return null;
-    if (!restoring) restoring = load(liveContext).catch(() => {}).finally(() => {
-      restoring = null;
-      restoreAttestation = null;
-    });
+    cancelBootRetry();
+    const active = startRestore(liveContext);
     let timer;
-    return Promise.race([restoring, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
+    return Promise.race([active, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
       .finally(() => clearTimeout(timer));
   }
   function attestRestore(context, accountId, current) {
     if (!context || !isDeepStrictEqual(context, restoreContext) || !current()) return;
-    if (restoring) restoreAttestation = { context, accountId, current };
+    if (restoring || bootRetryTimer) restoreAttestation = { context, accountId, current };
     observations.confirmRestored(accountId);
   }
   async function waitForArchiveRelease() {
@@ -230,6 +287,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   // A timeout or I/O failure does not schedule recurring work.
   function offer(callerEnv) {
     env = callerEnv || baseEnv;
+    if (observations?.holdsPicture()) { cancelBootRetry(); restoreAttestation = null; }
     if (!enabled(env) || !observations) return;
     if (saving) { pending = true; return; }
     saving = true;

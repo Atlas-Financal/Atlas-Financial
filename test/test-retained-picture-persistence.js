@@ -595,3 +595,81 @@ test('R17 a bounded boot restore can finish after the current refresh proves ide
     }
   }
 });
+
+// Production retry timers are unref'd so they cannot keep the server alive.
+// These standalone tests intentionally wait on them. Keep only the test
+// process alive, and always clear the reference on exit or assertion failure.
+function keepRetryTestsAlive(t) {
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
+}
+
+test('R18 a busy archive at boot waits for release and confirms with the still-current refresh proof', { timeout: 15000 }, async t => {
+  keepRetryTestsAlive(t);
+  for (const [accountId, current, expect] of [['7', true, true], ['8', true, false], ['7', false, false]]) {
+    const picture = { ...display(complete()), householdAccountId: '7', lastBudgetAccountId: '7' };
+    const db = fakeDatabase({ row: { checkedAt: goodAt, record: Pictures.encode(picture) } });
+    const gate = SessionGate.create(), release = gate.tryAcquire();
+    const observations = Memory.create(), out = quiet();
+    const notice = busyNotice(out);
+    const store = Pictures.create({ env: ENV, observations, open: db.open, gate, log: notice.log,
+      restoreWaitMs: 30, sessionWaitMs: 10, busyRetryWaitMs: 1000 });
+    const ready = store.ready(ENV, CONTEXT);
+    await notice.busy;
+    await ready;
+    assert.equal(db.opens, 0, 'no database session opens while another holder has the gate');
+    let stillCurrent = true;
+    store.attestRestore(CONTEXT, accountId, () => stillCurrent);
+    assert.equal(observations.readClearDisplay(CONTEXT), null, 'nothing is shown before the archive read completes');
+    stillCurrent = current;
+    release();
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && !out.lines.some(line => ['restored', 'ignored-identity'].includes(JSON.parse(line).outcome))) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(db.reads, 1, 'boot restore reads once after the archive gate releases');
+    assert.equal(observations.readClearDisplay(CONTEXT)?.checkedAt ?? null, expect ? goodAt : null);
+    assert.equal(observations.replayHousehold('k', goodAt), null, 'never qualifies a restored picture for replay');
+  }
+});
+
+test('R19 a transient boot store failure recovers on bounded retry with the in-flight proof, and permanent errors do not retry', { timeout: 15000 }, async t => {
+  keepRetryTestsAlive(t);
+  const picture = { ...display(complete()), householdAccountId: '7', lastBudgetAccountId: '7' };
+  const db = fakeDatabase({ down: true, row: { checkedAt: goodAt, record: Pictures.encode(picture) } });
+  const observations = Memory.create(), out = quiet();
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate: SessionGate.create(), log: out.log,
+    bootRetryDelayMs: 25, maxBootRetries: 2 });
+  await store.ready(ENV, CONTEXT);
+  assert.equal(db.opens, 1);
+  assert.equal(observations.readClearDisplay(CONTEXT), null);
+  // Proof arrives from the already-running boot refresh after the initial read failed.
+  let stillCurrent = true;
+  store.attestRestore(CONTEXT, '7', () => stillCurrent);
+  db.down = false;
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && !observations.readClearDisplay(CONTEXT)) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(observations.readClearDisplay(CONTEXT)?.checkedAt, goodAt, 'bounded boot retry restores and confirms the saved picture');
+  assert.equal(db.opens, 2);
+  stillCurrent = false;
+
+  // Bounded when the database stays down: at most maxBootRetries retries, never unbounded.
+  const downDb = fakeDatabase({ down: true });
+  const downObs = Memory.create();
+  const downStore = Pictures.create({ env: ENV, observations: downObs, open: downDb.open, gate: SessionGate.create(), log() {},
+    bootRetryDelayMs: 15, maxBootRetries: 2 });
+  await downStore.ready(ENV, CONTEXT);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(downDb.opens, 3, 'initial attempt plus at most maxBootRetries');
+
+  // Permanent configuration error does not schedule boot retries.
+  let configOpens = 0;
+  const badConfig = Pictures.create({ env: ENV, observations: Memory.create(), gate: SessionGate.create(), log() {},
+    bootRetryDelayMs: 15, maxBootRetries: 2,
+    open: async () => { configOpens++; const e = new Error('history-store-config-invalid'); e.code = 'history-store-config-invalid'; throw e; } });
+  await badConfig.ready(ENV, CONTEXT);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(configOpens, 1, 'permanent config error is not retried');
+});

@@ -306,6 +306,7 @@
     if (!sv || typeof sv !== 'object') return '';
     var items = Array.isArray(sv.items) ? sv.items.filter(function (i) { return i && i.label; }) : [];
     var details = new Map((sv.details || []).map(function (item) { return [item.key, item]; }));
+    var rowDetails = new Map((sv.rowDetails || []).map(function (item) { return [item.key, item]; }));
     var paid = [...details.values()].filter(function (item) { return item.ownerPaid; });
     var t = sv.totals || {};
     var saved = money(t.saved), needed = money(t.needed);
@@ -340,7 +341,8 @@
     var body = '<ul class="sc-list">' + items.map(function (i) {
       // #1808 (Dale, #821 7263574345): the row is always funded / needed with its bar on funding, tagged purchases
       // or not. Spent and what remains are in the opened item.
-      var detail = details.get(i.id), target = detail ? 'savings:' + i.id : null;
+      var sheetDetail = details.get(i.id), target = sheetDetail ? 'savings:' + i.id : null;
+      var detail = sheetDetail || rowDetails.get(i.id);
       var n = money(i.needed);
       // #2248 (Dale, 2026-12-07): a funded item shows a dark Funded badge with '$spent of $funding' under it (an item with
       // nothing tagged has no published Spent, so it shows '$funding funded', never an invented $0); an item not yet funded
