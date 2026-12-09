@@ -1154,12 +1154,15 @@
     // transfer, payment or other debit beside it never lends room; and with none or more than one such purchase, which one the refund
     // reverses cannot be proved, so none of the refund is applied as known spend (Atlas reviews of #2369).
     const dropped = pendingPostedDuplicateIdSet(packet);
+    const { unposted } = budgetGroupPosting(packet);
     const purchase = row => Number(row.amount) > 0 && where(row) === where(tx) && category != null && !isPossibleReplacementPending(row, dropped) && (() => {
       const cls = classifyCurrentPeriodTransaction(row, plan, opts);
       return cls.kind === 'spend' && cls.categoryId === category;
     })();
     const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
-    const purchases = group.filter(purchase);
+    // A purchase the Budget fold leaves unposted (budgetGroupPosting) lends no room and makes no ambiguity beside a posted one; with no posted
+    // purchase at all the unposted one stays the room, as before (the batch-10 pending-purchase control).
+    const proved = group.filter(purchase), purchases = proved.some(row => !unposted.has(row)) ? proved.filter(row => !unposted.has(row)) : proved;
     if (purchases.length !== 1) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
     let room = Number(purchases[0].amount);
     // Only a refund independently proved against this same purchase's category consumes its cap: a transfer credit, or a credit in another

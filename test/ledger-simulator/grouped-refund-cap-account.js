@@ -30,8 +30,8 @@ function read(kids, { separate, parentOnly = false, noRow = false }) {
   const w = H.baseWorld('2026-10-14');
   w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   H.productionOpening(w);
-  const child = ([id, amount, account = 'chequing-a', pending = false, category = 'Groceries']) => ({
-    ...H.lm({ id, date: '2026-10-11', amount, category, account, payee: 'Invented market', pending }), group_parent_id: 7001 });
+  const child = ([id, amount, account = 'chequing-a', pending = false, category = 'Groceries', date = '2026-10-11']) => ({
+    ...H.lm({ id, date, amount, category, account, payee: 'Invented market', pending }), group_parent_id: 7001 });
   const rows = kids.map(kid => {
     const row = child(kid);
     if (kid[2] === 'UNMAPPED') Object.assign(row, { plaid_account_id: 999999, manual_account_id: null });
@@ -51,7 +51,7 @@ function read(kids, { separate, parentOnly = false, noRow = false }) {
   const advice = Forecast.recommend(out.data.plan, Forecast.budgetAsOf(out.data), Forecast.budgetRecommendInputs(out.data, {}));
   const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
   const row = noRow ? view.householdBudget.find(r => r.otherSpending) : view.householdBudget.find(r => r.id === 'groceries');
-  return { spent: row.spent, unmatched: view.unlinkedRefunds ? view.unlinkedRefunds.total : 0, confirm: (row.groupsToConfirm || []).length, listed: row.recon.map(r => r.amount), data: out.data };
+  return { spent: row.spent, unmatched: view.unlinkedRefunds ? view.unlinkedRefunds.total : 0, confirm: (row.groupsToConfirm || []).length, listed: row.recon.map(r => r.amount), applied: 0 - row.recon.map(r => r.amount).filter(a => a < 0).reduce((t, a) => t + a, 0), data: out.data };
 }
 
 async function proveGroupedRefundCapAccount() {
@@ -90,6 +90,25 @@ async function proveGroupedRefundCapAccount() {
     const got = read(kids, { separate, ...options });
     assert.deepEqual({ spent: got.spent, unmatched: got.unmatched, confirm: got.confirm }, expected, label + ' ' + JSON.stringify({ ...got, data: undefined }));
   }
+  // Input-order matrix (Dot, #2307 reassessment): each group is read in EVERY order of its member rows (input order only; the dates and so the
+  // posting chronology never change, and ties on one date must not change a total). Spend, the amount applied against the purchase, the amount
+  // left unmatched and the existing "To confirm" count are asserted for the category row and, with Groceries unbudgeted, for Other spending.
+  // The different-date pending copy is the case that read 58 / 50 on fc7b752c: the page drops that unposted copy, so it lends no room.
+  const permutations = list => list.length < 2 ? [list] : list.flatMap((item, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map(rest => [item, ...rest]));
+  const P = [7002, 40], V = [7003, -25];
+  const matrix = [
+    ['pending copy of the purchase on another date', [P, [7006, 40, 'chequing-a', true, 'Groceries', '2026-10-13'], [7003, -50]], { spent: 18, applied: 40, unmatched: 10, confirm: 1 }],
+    ['transfer and other-category credits beside one valid refund', [P, [7000, -30, 'chequing-a', false, 'Transfer'], [7010, -30, 'chequing-a', false, 'Restaurants'], V], { spent: 33, applied: 25, unmatched: 30, confirm: 0 }],
+    ['two valid partial refunds above the purchase', [P, V, [7004, -20]], { spent: 18, applied: 40, unmatched: 5, confirm: 1 }],
+    ['two counted purchases (ambiguity control)', [P, [7007, 10], V], { spent: 68, applied: 0, unmatched: 25, confirm: 1 }],
+  ];
+  for (const [label, kids, expected] of matrix) {
+    for (const order of permutations(kids)) {
+      const got = read(order, { separate: 18 });
+      assert.deepEqual({ spent: got.spent, applied: got.applied, unmatched: got.unmatched, confirm: got.confirm }, expected, label + ' in order ' + order.map(k => k[0]).join(',') + ' ' + JSON.stringify({ ...got, data: undefined }));
+    }
+  }
+  for (const order of permutations(matrix[0][1])) assert.deepEqual(read(order, { separate: 18, noRow: true }).listed.slice().sort((a, b) => a - b), [-40, 18, 40], 'Other spending: the different-date pending copy lends no room, in order ' + order.map(k => k[0]).join(','));
   // The excess reaches the served category sheet through its existing "To confirm" notice (no new copy); a refund within its purchase shows none.
   for (const [kids, options, shown] of [[[[7002, 40], [7003, -50]], {}, true], [[[7002, 40], [7003, -25]], {}, false]]) {
     const page = await loadStackPage({ data: read(kids, { separate: 18, ...options }).data });
