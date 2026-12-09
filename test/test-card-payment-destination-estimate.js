@@ -272,6 +272,30 @@ console.log('8. The assistant packet: forward walks withheld, the rest estimated
     'currentPeriodAction.weeklyCap (165, below the true 230) is tagged estimated');
   check(p.current.spendableHouseholdCash.trust === 'unknown' && est(p.current.spendableHouseholdCash),
     'a section already tagged unknown stays unknown (never more certain), with the disclosure');
+  const credit = p.current.creditRepayments;
+  const paid = credit.lines.find(row => row.id === 'travelvisa');
+  check(credit.trust === 'estimated' && est(credit), 'Credit repayments disclose the coverage estimate');
+  check(paid.paidBack === 0 && paid.paidBackTrust === 'estimated', 'the zero allocated to this card is not an exact no-payment verdict');
+  check(!Object.hasOwn(credit, 'unconfirmedPaymentCount'), 'an ordinary unassigned Bills transfer stays silent as on the page');
+  const savingsRows = [purchase, cashLeg(105, {}, 'savings')];
+  const options = { reserveSavings: true, savingsOpening: 300 };
+  const savingsWorld = world(savingsRows, options);
+  const savingsCredit = run(savingsWorld).period.stackSummary.credit;
+  const visible = savingsCredit.unconfirmedPayments.filter(row => row.silentDestination !== true);
+  check(visible.length === 1, 'the visible control has one unconfirmed payment from Savings');
+  const savingsData = Live.fromObservation(world(savingsRows, options)).data;
+  const savingsPacketFor = data => Assistant.buildPacket({ data, periods: null, questionsMarkdown: '', env: {} });
+  const savingsRepayments = savingsPacketFor(savingsData).current.creditRepayments;
+  assert.equal(savingsRepayments.unconfirmedPaymentCount, visible.length, 'same visible count as the Credit sheet');
+  assert.ok(!Object.hasOwn(savingsRepayments, 'unconfirmedPayments'), 'no notice rows leave the page');
+  assert.deepEqual(savingsPacketFor({ ...savingsData,
+    settlementEvidenceStatus: { status: 'unavailable', reason: 'pin-unavailable' },
+  }).current.creditRepayments, { status: 'unavailable', reason: 'pin-unavailable' },
+  'settlement withholding takes precedence over the count and estimate');
+  const resolved = packetOf([purchase, cashLeg(105, { notes: TRAVEL })]).current.creditRepayments;
+  check(!resolved.cardCoverageEstimate && !Object.hasOwn(resolved, 'unconfirmedPaymentCount')
+    && resolved.lines.find(row => row.id === 'travelvisa').paidBack === 105,
+  'a resolved transfer counts on its own card and no disclosure remains');
   check(!JSON.stringify(p).includes('AB123') && !/coverageRef/.test(JSON.stringify(p.forecast)), 'no provider reference reaches the packet');
   // Packet tag audit against the withheld twin; packet numbers against the truth.
   const flat = (o, pre = '', m = {}) => { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) {

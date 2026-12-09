@@ -649,11 +649,12 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
 }
 
 function collectLunchMoneyAccounts(payload) {
+  if (!payload || typeof payload !== 'object') return [];
   if (Array.isArray(payload.accounts) && payload.accounts.length) return payload.accounts;
   return [].concat(
-    payload.plaid_accounts || [],
-    payload.manual_accounts || [],
-    payload.assets || []
+    Array.isArray(payload.plaid_accounts) ? payload.plaid_accounts : [],
+    Array.isArray(payload.manual_accounts) ? payload.manual_accounts : [],
+    Array.isArray(payload.assets) ? payload.assets : []
   );
 }
 
@@ -1419,6 +1420,22 @@ function collapseByProviderTransactionId(transactions) {
         dropped: true,
         reason: disagrees.length ? 'posted-duplicate-disagrees' : 'posted-duplicate-identity',
       }, disagrees.length ? { disagreeingFields: disagrees } : {}));
+    } else if (pending.length > 1) {
+      // Upstream finding 3: refuse only the repeated pending identity rather
+      // than letting both copies inflate exposure or emit duplicate local IDs.
+      // One posted replacement still takes the pending-to-posted branch above.
+      const disagrees = POSTED_DUPLICATE_FIELDS.filter(field => {
+        const first = postedDuplicateValue(pending[0], field);
+        return pending.some(t => postedDuplicateValue(t, field) !== first);
+      });
+      identityEvidence.push(Object.assign({
+        providerTransactionId: id,
+        transition: disagrees.length ? 'pending-duplicate-conflict' : 'pending-duplicate',
+        pendingCount: pending.length,
+        postedCount: 0,
+        dropped: true,
+        reason: disagrees.length ? 'pending-duplicate-disagrees' : 'pending-duplicate-identity',
+      }, disagrees.length ? { disagreeingFields: disagrees } : {}));
     } else {
       collapsed.push(...list);
     }
@@ -1438,14 +1455,51 @@ function postedDuplicateValue(tx, field) {
   return String(tx.currency);
 }
 
+// Accept the provider's explicit child roster, not a date/amount match.
+// A grouped view cannot contribute both the parent and its child movements.
+function pendingSplitProof(parent, transactions, asOf, opts) {
+  if (parent.isGroup !== true || !isTrustworthyTransactionId(parent.providerTransactionId)) return 'standalone';
+  const parentId = String(parent.providerTransactionId);
+  const children = transactions.filter(tx => tx && tx !== parent && tx.parentId === parentId);
+  const ids = parent.groupChildIds;
+  if (!children.length && !ids?.length) return 'standalone';
+  if (!Array.isArray(ids) || !ids.length || ids.length !== children.length
+      || ids.some(id => !isTrustworthyTransactionId(id)) || new Set(ids).size !== ids.length) return 'unresolved';
+  const present = children.map(row => row.providerTransactionId);
+  if (new Set(present).size !== present.length || !present.every(id => ids.includes(id))
+      || transactions.filter(tx => tx && tx.providerTransactionId === parent.providerTransactionId).length !== 1) return 'unresolved';
+  const exactCents = row => {
+    const amount = lunchMoneyDebitAmount(row.amount);
+    if (amount == null) return null;
+    const scaled = amount * 100, cents = Math.round(scaled);
+    return Number.isSafeInteger(cents) && Math.abs(scaled - cents) < 0.000001 ? cents : null;
+  };
+  const treatment = pendingForecastTreatment(parent, asOf, opts);
+  const stable = row => !row.pendingPostedDuplicate && !row.pendingPostedAmbiguous
+    && !pendingForecastTreatment(row, asOf, opts).conflict;
+  const total = children.reduce((sum, row) => {
+    const part = exactCents(row);
+    return sum != null && part != null && Number.isSafeInteger(sum + part) ? sum + part : null;
+  }, 0);
+  return stable(parent) && children.every(row => row.pending === true && row.isGroup !== true
+      && row.providerAccountId === parent.providerAccountId && row.date === parent.date && row.currency === parent.currency
+      && stable(row) && pendingForecastTreatment(row, asOf, opts).treatment === treatment.treatment)
+    && total != null && total === exactCents(parent)
+    ? 'represented' : 'unresolved';
+}
+
 function pendingComponentsForCard(transactions, mapping, asOf, opts) {
   const accountId = mapping && mapping.providerAccountId != null
     ? String(mapping.providerAccountId) : null;
-  if (!accountId || !CREDIT_ROLES.has(mapping.atlasRole)) return [];
   const components = [];
+  let splitUnresolved = false;
+  if (!accountId || !CREDIT_ROLES.has(mapping.atlasRole)) return { components, splitUnresolved };
   for (const tx of transactions || []) {
     if (String(tx.providerAccountId) !== accountId) continue;
     if (tx.pending !== true) continue;
+    const split = pendingSplitProof(tx, transactions, asOf, opts);
+    if (split === 'represented') continue;
+    if (split === 'unresolved') splitUnresolved = true;
     const amount = lunchMoneyDebitAmount(tx.amount);
     if (amount == null) continue;
     const treatment = pendingForecastTreatment(tx, asOf, opts);
@@ -1468,7 +1522,7 @@ function pendingComponentsForCard(transactions, mapping, asOf, opts) {
         ? { possibleReplacement: true } : {}),
     });
   }
-  return components;
+  return { components, splitUnresolved };
 }
 
 // A pending row on the card whose amount or date is unusable is not absent.
@@ -1485,6 +1539,33 @@ function invalidPendingRowsForCard(transactions, mapping) {
     && String(tx.providerAccountId) === accountId
     && tx.pending === true
     && (lunchMoneyDebitAmount(tx.amount) == null || !dateOnly(tx.date))).length;
+}
+
+// Repeated pending copies sharing one providerTransactionId (with no posted
+// replacement) are refused during collapse; keep every affected card's pending
+// exposure unknown instead of publishing zero or a partial sum.
+function duplicatePendingRowsForCard(transactions, mapping) {
+  const accountId = mapping && mapping.providerAccountId != null
+    ? String(mapping.providerAccountId) : null;
+  if (!accountId || !CREDIT_ROLES.has(mapping.atlasRole)) return 0;
+  const byId = new Map();
+  for (const tx of transactions || []) {
+    const id = tx && tx.providerTransactionId;
+    if (!id) continue;
+    const list = byId.get(id) || [];
+    list.push(tx);
+    byId.set(id, list);
+  }
+  let duplicates = 0;
+  for (const list of byId.values()) {
+    const posted = list.filter(t => t.pending !== true);
+    const pending = list.filter(t => t.pending === true);
+    if (posted.length === 0 && pending.length > 1
+        && pending.some(t => String(t.providerAccountId) === accountId)) {
+      duplicates += 1;
+    }
+  }
+  return duplicates;
 }
 
 function netCurrentPending(components) {
@@ -1542,12 +1623,12 @@ function pendingObservationsFromTransactions(input) {
     if (!CREDIT_ROLES.has(mapping.atlasRole) || !mapping.canonical || !mapping.canonical.id) {
       continue;
     }
-    const components = pendingComponentsForCard(
+    const { components, splitUnresolved } = pendingComponentsForCard(
       input.transactions, mapping, asOf, opts
     );
     const invalidPending = invalidPendingRowsForCard(
       input.unusablePendingSource || input.transactions, mapping);
-    if (invalidPending > 0) {
+    if (invalidPending > 0 || splitUnresolved) {
       out.push({
         observationId: `lm-${mapping.providerAccountId}-pending`,
         fact: 'pending',
@@ -1559,14 +1640,41 @@ function pendingObservationsFromTransactions(input) {
         observedAsOf: asOf,
         evidenceDate: asOf,
         unknown: true,
-        unknownReason: 'invalid-pending-row',
+        unknownReason: invalidPending > 0 ? 'invalid-pending-row' : 'pending-split-unresolved',
         invalidPendingCount: invalidPending,
         balanceIncludesPending: false,
         pendingCoverage: coverage.status,
         pendingProof: null,
         canonical: { collection: 'debts', id: mapping.canonical.id, field: 'pending' },
         source: 'provider-observe:lunchmoney-transactions',
-        note: 'A pending transaction on this card has an unusable amount or date. Pending exposure is unknown, not zero. Posted balance is a separate fact. Not household cash.',
+        note: splitUnresolved ? 'A pending split cannot be proved from the provider child roster. Pending exposure is unknown.'
+          : 'A pending transaction on this card has an unusable amount or date. Pending exposure is unknown, not zero. Posted balance is a separate fact. Not household cash.',
+        components,
+      });
+      continue;
+    }
+    const duplicatePending = duplicatePendingRowsForCard(
+      input.unusablePendingSource || input.transactions, mapping);
+    if (duplicatePending > 0) {
+      out.push({
+        observationId: `lm-${mapping.providerAccountId}-pending`,
+        fact: 'pending',
+        cardId: mapping.canonical.id,
+        provider: 'lunchmoney',
+        providerAccountId: String(mapping.providerAccountId),
+        accountLabel: mapping.canonical.id,
+        evidenceValue: null,
+        observedAsOf: asOf,
+        evidenceDate: asOf,
+        unknown: true,
+        unknownReason: 'pending-duplicate-identity',
+        duplicatePendingCount: duplicatePending,
+        balanceIncludesPending: false,
+        pendingCoverage: coverage.status,
+        pendingProof: null,
+        canonical: { collection: 'debts', id: mapping.canonical.id, field: 'pending' },
+        source: 'provider-observe:lunchmoney-transactions',
+        note: 'More than one pending transaction on this card shares one provider transaction identity. Pending exposure is unknown, not an exact sum. Posted balance is a separate fact. Not household cash.',
         components,
       });
       continue;
@@ -1631,7 +1739,7 @@ function pendingObservationsFromTransactions(input) {
       c.settlementTreatment === 'presumed-settled-for-current-forecast'
       || c.settlementTreatment === 'confirmed-settled');
     const unknown = !allSettledForForecast && components.length > 0
-      && components.every(c => c.conflict);
+      && components.some(c => c.conflict);
     out.push({
       observationId: `lm-${mapping.providerAccountId}-pending`,
       fact: 'pending',
@@ -5741,7 +5849,7 @@ function observeCore(input, capture) {
   assembled.obligationReconciliationReceipt = reconciliationReceipt(assembled, {
     data: input.data,
     accountMap: mapDoc,
-    identityRules,
+    identityRules: matchingRules,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
   });
   // A qualified previous-day view evaluates cash at the balance instant.
@@ -7453,17 +7561,30 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         reason: 'transaction-amount-or-date-unconfirmed' });
     }
   }
-  // Astra A3: a posted-duplicate group (identical or disagreeing copies) is
-  // counted as a dropped row; its rows stay in the packet as on main: coverage is incomplete for any household
-  // account any copy names, inside the window, and Savings movement unknown.
+  // Astra A3 / upstream finding 3: a duplicate-identity group (posted or
+  // pending, identical or disagreeing copies) is counted as a dropped row:
+  // coverage is incomplete for any household account any copy names inside the
+  // window, Savings movement is unknown, and affected card coverage is flagged.
   for (const row of report && report.identityEvidence || []) {
-    if (!row || !['posted-duplicate', 'posted-duplicate-conflict'].includes(row.transition)) continue;
-    const members = sourceTransactions.filter(tx => tx && tx.pending !== true
+    if (!row || !['posted-duplicate', 'posted-duplicate-conflict',
+      'pending-duplicate', 'pending-duplicate-conflict'].includes(row.transition)) continue;
+    const isPendingDup = row.transition === 'pending-duplicate' || row.transition === 'pending-duplicate-conflict';
+    const members = sourceTransactions.filter(tx => tx && (isPendingDup ? tx.pending === true : tx.pending !== true)
       && String(tx.providerTransactionId) === String(row.providerTransactionId));
     let counted = false;
+    const flaggedCardKeys = new Set();
     for (const tx of members) {
       const mapping = mapDoc ? mappingFor(mapDoc, tx.providerAccountId) : null;
       markSavingsUnconfirmed(mapping, 'transaction-amount-or-date-unconfirmed');
+      if (isPendingDup && movementEvidenceRole(mapping)) {
+        const ref = cardCoverageReference(tx);
+        const d = dateOnly(tx.date) || null;
+        const key = `${ref || ''}|${d || ''}`;
+        if (!flaggedCardKeys.has(key)) {
+          flaggedCardKeys.add(key);
+          cardCoverageUnconfirmed.push({ ref, date: d, reason: 'transaction-amount-or-date-unconfirmed' });
+        }
+      }
       if (!counted && COVERAGE_ACCOUNT_ROLES.has(atlasAccountRole(mapping))
           && droppedRowInCoverage(tx.date, window)) {
         noteDroppedRow(tx);
@@ -8602,6 +8723,7 @@ const api = {
   loanBalanceEvidenceInstant,
   savingsCashRequired,
   normalizeLunchMoneyTransaction,
+  collectLunchMoneyAccounts,
   normalizeLunchMoneyPayload,
   observationsFromMappedAccount,
   spendableCashFromObservations,

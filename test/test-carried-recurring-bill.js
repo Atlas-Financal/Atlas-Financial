@@ -304,6 +304,7 @@ check('timezone edge: the period closes on the household calendar day', () => {
     const input = { data: H.canonicalOf(w, H.planOf(w)), payload: H.rawPayload(w), accountMap: H.accountMapOf(w),
       identity: H.identityOf(w) };
     input.payload.fetchedAt = fetchedAt;
+    for (const a of input.payload.plaid_accounts || []) a.balance_last_update = fetchedAt;
     const data = Live.fromObservation(input).data;
     return read(w, { data, packet: data.liveOverlay.currentPeriodActuals, error: null });
   };

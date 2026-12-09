@@ -152,18 +152,24 @@ async function proveSavingsPendingCounts() {
   assert.deepEqual(funded.pour.get(KITE), [230.34, 230.34]);
   assert.deepEqual(funded.pour.get(ITEM), [38.15, 251.85]);
 
-  // (6) The charge comes out of the Savings account itself while still pending
-  // ($27.93, tagged loom). It has left the pot, so the pour shows the balance
-  // less that charge: 290.00 - 27.93 = 262.07; kite 251.85, loom 262.07 - 251.85 =
-  // 10.22. Funded 38.15, Spent 27.93, Remaining 38.15 - 27.93 = 10.22. The
-  // posted form of the same charge shows exactly the same figures.
+  // (6) Count a sorted pending charge from Savings on its item at once.
+  // A posted charge counts too, but a bank reading dated the same day cannot
+  // prove whether it already includes the debit. A newer reading restores the
+  // same pour without subtracting the charge twice.
   for (const pending of [true, false]) {
     const fromPot = purchase(1, { tag: LOOM_TAG, cents: 2793, pending, key: 'pool' });
-    for (const day of await read(fromPot, 29000)) {
-      assert.deepEqual(terms(day), ['$38.15', '$27.93', '$10.22'], 'pending ' + pending);
+    const [sameDay, later] = await read(fromPot, 29000);
+    if (!pending) {
+      assert.deepEqual(terms(sameDay), ['—', '$27.93', '—'], 'posted on the stock date: Spent still counts');
+      assert.deepEqual(sameDay.pour.get(ITEM), [null, null], 'the dependent share is withheld');
+      assert.equal(sameDay.backing.status, 'unavailable');
+      assert.match(sameDay.backing.reason, /Reported balance cutoffs/);
+    }
+    for (const day of pending ? [sameDay, later] : [later]) {
+      assert.deepEqual(terms(day), ['$38.15', '$27.93', '$10.22'], 'pending or proved included');
       assert.deepEqual(day.pour.get(ITEM), [10.22, 223.92]);
       assert.deepEqual(day.pour.get(KITE), [251.85, 251.85]);
-      if (pending) assert.equal(day.backing.status, 'ready', 'a sorted pending charge holds no backing');
+      assert.equal(day.backing.status, 'ready');
       assert.ok(!/pending/i.test(day.text));
     }
   }
