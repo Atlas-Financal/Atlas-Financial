@@ -437,6 +437,21 @@
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });
+    // A linked settlement already proved Paid on the native backing item.
+    // Show that occurrence, not the group, without returning it to the pour.
+    if (role === 'current' && bounded && !view.capturedClose) {
+      for (const item of fundingItems) {
+        if (item?.paymentStatus !== 'paid' || !savingsDate(item.paidOn) || item.paidOn < pourStart
+          || item.paidOn > periodEnd || item.paidOn > shownOn
+          || fundingItems.filter(other => other?.id === item.id).length !== 1) continue;
+        const { confirmedLinkedPaid, originalCost, taggedSpend } = item.commitmentCost || {};
+        if (confirmedLinkedPaid?.status !== 'known' || !(savingsFigureCents(confirmedLinkedPaid.amount) > 0)) continue;
+        const key = 'commitment:' + item.id;
+        if (details.some(detail => detail.key === key) || out.some(row => row.id === key)) continue;
+        details.push({ key, label: item.label, members: [item.key], ownerPaid: false, linkedPaid: true,
+          commitmentCost: { paid: confirmedLinkedPaid, originalCost, taggedSpend }, memberDetails: [] });
+      }
+    }
     return savingsLinkTarget.bindStackCardReserves({
       items: out,
       ...(details.length ? role === 'next' ? { rowDetails: details } : { details } : {}),
