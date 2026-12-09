@@ -1359,9 +1359,10 @@
     const none = { legs: new Set(), receipts: new Map() };
     if (!Array.isArray(transactions)) return none;
     if (setAsideShapes.has(transactions)) return setAsideShapes.get(transactions);
-    const members = new Map(), idCounts = new Map();
+    const members = new Map(), parents = new Map(), idCounts = new Map();
     for (const tx of transactions) {
       if (tx && tx.id != null) idCounts.set(String(tx.id), (idCounts.get(String(tx.id)) || 0) + 1);
+      if (tx && tx.isGroup === true && tx.isLedgerGroup === true && tx.id != null) parents.set(String(tx.id), tx);
       if (tx && tx.parentId != null && tx.isGroup !== true) {
         const id = String(tx.parentId);
         members.set(id, (members.get(id) || []).concat(tx));
@@ -1372,8 +1373,12 @@
       && tx.savingsPostingEvidence === 'posted' && String(tx.currency || '').toLowerCase() === 'cad'
       && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
       && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && savingsCents(tx.amount, true) != null;
-    members.forEach(rows => {
-      if (rows.length !== 2 || !rows.every(clean)) return;
+    members.forEach((rows, groupId) => {
+      // The group is complete and authoritative only when its parent row is read beside its children and the parent's
+      // own amount is their net. Children read without their parent are an incomplete group and prove nothing.
+      const parent = parents.get(groupId);
+      if (!parent || idCounts.get(groupId) !== 1 || rows.length !== 2 || !rows.every(clean)
+          || savingsCents(parent.amount, true) !== rows.reduce((sum, tx) => sum + savingsCents(tx.amount, true), 0)) return;
       const leg = rows.find(tx => parseTdInternalTransferIdentity(tx)?.tfrDirection === 'TO' && savingsCents(tx.amount, true) > 0);
       const receipt = rows.find(tx => tx !== leg);
       if (!leg || !receipt || savingsCents(receipt.amount, true) !== -savingsCents(leg.amount, true)
@@ -1390,7 +1395,9 @@
   function setAsideReceipts(transactions, opts) {
     const proved = new Map();
     setAsideGroups(transactions).receipts.forEach(({ leg, cents }, id) => {
-      if (provenInternalMovementForTx(leg, opts)?.role === 'source') proved.set(id, cents / 100);
+      const proof = provenInternalMovementForTx(leg, opts);
+      if (proof?.role === 'source' && proof.movement.destinationTransactionId != null
+          && ['savings', 'savings-dont-touch'].includes(proof.movement.destinationAccountId)) proved.set(id, cents / 100);
     });
     return proved;
   }
