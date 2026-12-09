@@ -3,12 +3,17 @@
  * the pending marker disappears. Display only: Forecast already publishes estimated trust and 'includes-pending' in
  * card.paidBack.reasons; public/stack-credit.js reads that published reason without moving any figure.
  *
- *   1. Pending payment: Credit row visible text shows the pending mark (…), accessible labels include "Payment pending"
- *      and "Paid back $20, payment pending", minimum covered check stays intact, and StackSheet.html marks both the
- *      headline figure and the Paid back detail row as pending.
- *   2. Posted payment: no pending marker on the row or sheet; "Paid back $20" and "+$20 / $20" unchanged.
- *   3. Mutant: with the paidPending flag forced false in public/stack-credit.js, the pending case loses its markers,
- *      which section 1 rejects.
+ * #2281 (b): the stack's row and sheet figure are the card's PROVED repayment of current spending over its spending, and a
+ * pending payment is never proved. So the pending mark no longer appears on a spend-card row or sheet figure, and the
+ * paying-side Paid back (which still includes the pending 20, published) is not printed there. The sheet still lists the
+ * pending payer debit as its own pending row.
+ *
+ *   1. Pending payment: Forecast still publishes paidBack $20 with includes-pending (control); the row reads "— / $2" with no
+ *      pending mark and no $20, and the sheet's figure and Paid back row carry no pending mark, while the pending payer debit
+ *      is listed as its own pending row.
+ *   2. Posted payment: the same, with the minimum covered published; no pending marker anywhere.
+ *   3. Mutant: restoring the pending flag on the repaid row (a pending payment passed off as repayment) prints the mark,
+ *      which sections 1 and 2 reject.
  *
  * Invented world: test/ledger-simulator/household.js (invented card, $20 obligation, $20 noted payment).
  * `node test/test-credit-pending-payment-mark.js`
@@ -57,33 +62,31 @@ async function renderCard(pending) {
   ok(pend.card.paidBack.reasons.includes('includes-pending') && pend.card.paidBack.amount === 20 && pend.card.minimumCovered.value === false,
     'control: Forecast publishes paidBack $20 with includes-pending, and the minimum stays not yet paid (OD-088)',
     JSON.stringify({ amount: pend.card.paidBack.amount, reasons: pend.card.paidBack.reasons, covered: pend.card.minimumCovered.value }));
-  ok(/\u2026\s*\+\$20\s*\/\s*\$20/.test(pend.rowText),
-    'Credit row visible text shows the pending mark beside +$20 / $20', pend.rowText);
-  ok(/aria-label="Payment pending"/.test(pend.row) && /aria-label="Paid back \$20, payment pending"/.test(pend.row),
-    'Credit row accessible labels announce Payment pending and Paid back $20, payment pending');
+  ok(pend.card.currentPurchaseRepayment.amount === null && /— \/ \$2$/.test(pend.rowText.replace(/^.*Invented card \w+ /, '')) && !/\$20|\u2026/.test(pend.rowText)
+    && !/pending/i.test(pend.row) && !pend.row.includes('stack-credit-pend'),
+  'Credit row reads "— / $2" (no proved repayment) with no pending mark and no paying-side $20', pend.rowText);
   ok(!/Minimum covered|stack-credit-tick/.test(pend.row),
-    'Credit row prints no Minimum covered check (owner, Dale, 2026-12-02); the pending mark and figure stay');
-  ok(/aria-label="Payment pending"/.test(pend.sheet) && /aria-label="Paid back \$20, payment pending"/.test(pend.sheet)
-    && /Paid back[\s\S]*stack-credit-pend/.test(pend.sheet),
-    'Credit card detail sheet (StackSheet.html) marks both the big figure and Paid back row as pending');
+    'Credit row prints no Minimum covered check (owner, Dale, 2026-12-02)');
+  const bigFigure = /stack-sheet-big[^>]*>([\s\S]*?)<\/div>/.exec(pend.sheet);
+  ok(bigFigure && !/stack-credit-pend|Payment pending/.test(bigFigure[1]) && !/<dt>Paid back<\/dt>/.test(pend.sheet) && !/Paid back[^<]*pending/.test(pend.sheet),
+    'Credit card detail sheet: the big figure and Paid back row carry no pending mark (the repayment is not proved)', bigFigure && stripTags(bigFigure[1]));
 
   console.log('2. Posted card payment has no pending marker');
   const post = await renderCard(false);
   ok(!post.card.paidBack.reasons.includes('includes-pending') && post.card.paidBack.amount === 20 && post.card.minimumCovered.value === true,
     'control: posted Forecast publishes paidBack $20 without includes-pending');
   ok(!/pending/i.test(post.row) && !post.row.includes('stack-credit-pend') && !/\u2026/.test(post.rowText)
-    && /aria-label="Paid back \$20"/.test(post.row) && /\+\$20\s*\/\s*\$20/.test(post.rowText),
-    'posted Credit row has no pending marker and keeps Paid back $20', post.rowText);
-  ok(!/pending/i.test(post.sheet) && !post.sheet.includes('stack-credit-pend') && !/\u2026/.test(post.sheetText)
-    && /aria-label="Paid back \$20"/.test(post.sheet),
+    && /— \/ \$2$/.test(post.rowText.replace(/^.*Invented card \w+ /, '')) && !/\$20/.test(post.rowText),
+  'posted Credit row has no pending marker and reads "— / $2" (the paying-side $20 is not a proved repayment of current spending)', post.rowText);
+  ok(!/pending/i.test(post.sheet.replace(/is-pending[^>]*>/g, '')) && !post.sheet.includes('stack-credit-pend') && !/\u2026/.test(post.sheetText),
     'posted Credit detail sheet has no pending marker');
 
-  console.log('3. Mutant: removing paidPending from public/stack-credit.js loses the pending markers');
+  console.log('3. Mutant: restoring the pending flag on the repaid row prints the pending mark');
   const targetFile = path.resolve(__dirname, '..', 'public', 'stack-credit.js');
   const source = fs.readFileSync(targetFile, 'utf8');
-  const anchor = "out.paidPending = toward != null && Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending');";
+  const anchor = 'out.repaidCurrent = true;';
   if (source.split(anchor).length !== 2) throw new Error('mutant anchor not found exactly once');
-  const mutated = source.replace(anchor, () => 'out.paidPending = false;');
+  const mutated = source.replace(anchor, () => "out.repaidCurrent = true; out.paidPending = Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending');");
   const realRead = fs.readFileSync;
   fs.readFileSync = function (file, ...rest) {
     return path.resolve(String(file)) === targetFile ? mutated : realRead.call(this, file, ...rest);
@@ -94,10 +97,10 @@ async function renderCard(pending) {
   // D10 (#2208): the sheet also lists the pending payer debit in its own "Payments in" list, with that row's own pending
   // marker. That marker is not the paidPending mark mutated here, so the mutant check names the markers section 1 requires.
   const paidPendingMarks = html => /aria-label="Payment pending"|aria-label="Paid back[^"]*pending|stack-credit-pend/i.test(html);
-  ok(!/pending/i.test(mutant.row) && !paidPendingMarks(mutant.sheet) && paidPendingMarks(pend.sheet),
-    'MUTANT (pending mark removed): pending row and sheet lose every paid-back pending marker, which section 1 rejects');
-  ok(/is-pending/.test(mutant.sheet) && /Payment sent/.test(mutant.sheet),
-    'control: the mutant sheet still lists the pending payer debit as its own row, so only the paid-back marker went');
+  ok(/stack-credit-pend|pending/i.test(mutant.row) && !paidPendingMarks(pend.sheet) && !/pending/i.test(pend.row),
+    'MUTANT (pending flag restored on the repaid row): the row prints the pending mark, which section 1 rejects');
+  ok(/is-pending/.test(pend.sheet) && /Payment sent/.test(pend.sheet),
+    'control: the real sheet still lists the pending payer debit as its own pending row');
 
   console.log(`\n${failures ? 'FAIL' : 'PASS'} credit pending payment mark (${checks - failures}/${checks})`);
   if (failures) process.exit(1);

@@ -17,6 +17,8 @@ const figure = (amount, trust = 'estimated') => ({ amount, trust, reasons: [] })
 const card = {
   id: 'invented-card', label: 'Invented Card', minimum: figure(13), target: figure(53),
   paidBack: figure(19), spent: figure(53), stillToPayBack: figure(34),
+  // #2281 (b): the Stack row prints repaid over spent; this invented card states its repayment (19 of its 53) so the printed row stays observable.
+  currentPurchaseRepayment: figure(19),
   minimumCovered: { value: true, trust: 'calculated' }, status: 'to-go',
   transactions: [{ name: 'Invented Card Purchase', date: DAY, amount: 7, pending: true }],
 };
@@ -44,7 +46,7 @@ function published({ reviewHold, pendingSavings }) {
       bills: { other: 39, paid: 0, trust: 'estimated' },
       credit: {
         lines: [reviewHold ? { ...card, cardActivityHold: true, cardActivityAsOf: DAY } : card],
-        totals: { paidBack: figure(19), target: figure(53), targetCovered: { value: false, trust: 'calculated' } },
+        totals: { paidBack: figure(19), target: figure(53), currentRepaid: figure(19), currentSpent: figure(53), targetCovered: { value: false, trust: 'calculated' } },
       },
       savings: { details: [tripRow(pendingSavings)],
         items: [{ id: 'invented-trip', label: 'Invented Trip', saved: 31, needed: 73, trust: 'estimated' }],
@@ -91,7 +93,7 @@ const compact = text => decode(text).replace(/\s+/g, ' ').trim();
 
 // The two CSS-clipped descriptors are not printed copy. Strip only their exact
 // markup; do not discard aria-hidden content in general (it may still paint).
-const SR = /<span class="(?:sc-sr|stack-credit-sr)">(spent \/ budget|paid back \/ total to pay back)<\/span>/g;
+const SR = /<span class="(?:sc-sr|stack-credit-sr)">(spent \/ budget|repaid current purchases \/ current purchases)<\/span>/g;
 function printed(html, separating = false) {
   return compact(html.replace(SR, '')
     .replace(/<\/?(?:header|section|div|button|summary|details|ul|li|h[1-6]|p|dl|dt|dd|br)\b[^>]*>/gi, ' ')

@@ -58,8 +58,10 @@ async function scenario(hasMinimum) {
   ok(a.card.target.amount === 25 && a.card.target.newCharges === null && a.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a target of 25 with new-charges-unavailable', JSON.stringify(a.card.target));
   ok(a.target === '$25', 'the card sheet Target reads the plain "$25"', a.target);
-  ok(/\/ \$25$/.test(a.head), 'the Credit head reads the plain "/ $25"', a.head);
-  ok(/\/ \$25$/.test(a.row), 'the Credit row reads the plain "/ $25"', a.row);
+  // #2281 (b): the head and row print current spending, not the target, so the plain $25 stays on the sheet only (above). This card's purchases are
+  // unconfirmed (spent unavailable) and no payment is proved against them, so the row reads a dash over a dash and the head one dash: never "$0", never "$25".
+  ok(a.head === '—' && !/\$/.test(a.head), 'the Credit head reads one dash, not the old "/ $25"', a.head);
+  ok(/— \/ —$/.test(a.row) && !/\$/.test(a.row), 'the Credit row reads "— / —", not the old "/ $25"', a.row);
   ok(noBound(a.sheet) && noBound(a.credit), 'no "≥" anywhere on the sheet or the Credit block');
 
   console.log('2. Unknown new charges, no minimum: a target of zero only because charges are unknown never prints as $0');
@@ -70,9 +72,12 @@ async function scenario(hasMinimum) {
   const zeroTarget = /\/ ?\$0(?![\d.])/;
   ok(noBound(b.sheet) && noBound(b.credit), 'no "≥" anywhere on the sheet or the Credit block');
   ok(!zeroTarget.test(b.target) && !zeroTarget.test(b.head) && !zeroTarget.test(b.row), 'no "$0" target on the sheet, the row or the head', [b.target, b.head, b.row].join(' | '));
-  ok(/\/ —$/.test(b.head) && /\/ —$/.test(b.row), 'the Credit row and head show a dash after the slash', b.head + ' | ' + b.row);
-  const big = /stack-credit-big[^>]*>([\s\S]*?)<\/div>/.exec(b.sheet);
-  ok(big && !/\/ \$0\b/.test(visible(big[1])) && /\/ —/.test(visible(big[1])), 'the sheet headline figure shows a dash after the slash', big && visible(big[1]));
+  ok(b.head === '—' && /\/ —$/.test(b.row), 'the Credit head shows its one dash and the row a dash after the slash', b.head + ' | ' + b.row);
+  // #2281 (b): with neither a repaid nor a spent figure to print, the sheet's headline is the card's last balance (the existing rule: a card with
+  // nothing else to print shows it), not a figure over zero. The Target row above stays the dash.
+  const big = /stack-sheet-big[^>]*>([\s\S]*?)<\/div>/.exec(b.sheet);
+  ok(big && !/\/ \$0\b/.test(visible(big[1])) && !/≥/.test(visible(big[1])) && /data-stack-credit-balance/.test(b.sheet),
+    'the sheet headline is never a "$0" target: with nothing repaid or spent to print, it is the last balance', big && visible(big[1]));
 
   console.log('3. Control: a published complete target prints exactly');
   {
@@ -85,6 +90,13 @@ async function scenario(hasMinimum) {
 
   console.log('4. Mutant: a Credit block that renders a "≥" is caught');
   {
+    // Control (the same injection on the unmutated page): the row reads the plain "/ $25" and no "≥".
+    a.card.spent = { amount: 25, trust: 'calculated', reasons: [] };
+    a.card.currentPurchaseRepayment = { amount: 0, trust: 'calculated', reasons: [] };
+    a.page.selectPeriod(a.page.selectedKey());
+    const plain = a.page.blockHtml('credit');
+    const plainRow = visible((/stack-credit-fig[^>]*>([\s\S]*?)<\/span><svg class="stack-chev"/.exec(plain) || [, ''])[1]);
+    ok(noBound(plain) && /\/ \$25$/.test(plainRow), 'control: with a published spent of 25 the unmutated row reads the plain "/ $25"', plainRow);
     const fs = require('node:fs');
     const original = fs.readFileSync;
     const target = path.resolve(__dirname, '..', 'public', 'stack-credit.js');
@@ -101,7 +113,14 @@ async function scenario(hasMinimum) {
     let mutated;
     try { mutated = await scenario(true); } finally { fs.readFileSync = original; }
     assert.equal(replacements, 1, 'mutate exactly one Credit row target');
-    ok(!noBound(mutated.credit) && /\/ ≥ \$25$/.test(mutated.row), 'MUTANT: a row printing "≥" fails the no-"≥" check', mutated.row);
+    // #2281 (b): the unconfirmed card prints a dash for spent, so give the published line a spent figure (an invented 25) and redraw, so the
+    // mutated target position actually prints (the mutant must be reachable, or the check proves nothing).
+    mutated.card.spent = { amount: 25, trust: 'calculated', reasons: [] };
+    mutated.card.currentPurchaseRepayment = { amount: 0, trust: 'calculated', reasons: [] };
+    mutated.page.selectPeriod(mutated.page.selectedKey());
+    const redrawn = mutated.page.blockHtml('credit');
+    const redrawnRow = visible((/stack-credit-fig[^>]*>([\s\S]*?)<\/span><svg class="stack-chev"/.exec(redrawn) || [, ''])[1]);
+    ok(!noBound(redrawn) && /\/ ≥ \$25$/.test(redrawnRow), 'MUTANT: a row printing "≥" fails the no-"≥" check', redrawnRow);
   }
   console.log(checks + ' checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -80,7 +80,10 @@ function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, pa
   const paidText = shownPaid.replace('.', '[.]');
   assert.equal(line.minimumCovered.value, true);
   assert.doesNotMatch(tile, /stack-credit-tick|Minimum covered/, 'the row prints no check mark');
-  assert.match(tile, new RegExp(`>\\+\\$${paidText}</span><i class="stack-credit-of"> / \\$${target}</i>`));
+  // #2281 (b): the row reads proved repayment of current spending over spent. This card's uncategorised charges leave its spending unconfirmed
+  // and no payment is proved against any purchase, so both are withheld: the row reads a dash over a dash (it read +$paid / $target before).
+  assert.equal(tile.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa — / —', 'the row reads a dash over a dash');
+  assert.doesNotMatch(tile, new RegExp(`\\$${paidText}|\\$${target}`), 'the old paid back and target do not print on the row');
   assert.match(sheet, /<dt>Minimum<\/dt><dd[^>]*><span[^>]*>\$25<\/span> <span[^>]*>✓<\/span>/);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
   assert.equal(summary.credit.totals.minimumsCoveredCount, 1);
@@ -90,8 +93,12 @@ function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, pa
   assert.equal(Math.round(paidBack.amount), paid);
   assert.equal(Math.round(total.amount), target);
   assert.equal(total.amount, line.target.amount, 'the head target is this card\'s target');
-  assert.match(credit, new RegExp(`data-stack-credit-total><span class="stack-credit-x[^"]*">\\$${paidText}</span><i> / \\$${target}</i>`));
-  assert.match(credit, new RegExp(`stack-credit-bar"[^>]*><i style="width:${(Math.min(1, paidBack.amount / total.amount) * 100).toFixed(1)}%">`));
+  // The head prints the two current-spending totals, withheld whole here: one dash and an empty bar (it read paid back over target).
+  assert.equal(summary.credit.totals.currentRepaid.amount, null);
+  assert.equal(summary.credit.totals.currentSpent.amount, null);
+  assert.match(credit, /data-stack-credit-total data-unpublished>—</);
+  assert.match(credit, /stack-credit-bar"[^>]*><i style="width:0%">/);
+  assert.doesNotMatch(credit.split('stack-credit-exp')[0].replace(/<[^>]+>/g, ' '), new RegExp(`\\$${paidText}|\\$${target}`));
   assert.doesNotMatch(waterfall, /wf-check|Minimum paid|✓/, 'the dropdown prints no check mark');
 }
 
@@ -256,10 +263,12 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   assertPublishedRemainder(aboveMinimum, 76, 76);
   assertPaidMinimum(aboveMinimum, 41, 117);
   assert.match(aboveMinimum.sheet, /<dt>Target<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the sheet prints the plain published target');
-  const shownTarget = Number(aboveMinimum.tile.match(/<i class="stack-credit-of"> \/ \$(\d+)<\/i>/)[1]);
+  // The published target (117) is the published remainder (76) plus what was paid back (41), by hand. #2281 (b): the row no longer prints it
+  // (it prints spent, a dash here), so the identity is asserted on the published figures, and the row is checked to carry no 117.
   const publishedRemainder = aboveMinimum.line.stillToPayBack.amount;
-  assert.equal(shownTarget, publishedRemainder + aboveMinimum.line.paidBack.amount,
-    'the Credit row target uses the same basis as the published remainder on an over-limit card');
+  assert.equal(aboveMinimum.line.target.amount, publishedRemainder + aboveMinimum.line.paidBack.amount,
+    'the published target uses the same basis as the published remainder on an over-limit card');
+  assert.doesNotMatch(aboveMinimum.tile, /\$117/, 'the Credit row does not print the target');
 
   const nearlyCovered = await render([candidate('Transfer')], { paymentAmount: 116.60, editObservation: useOverLimitCard });
   assert.equal(nearlyCovered.line.paidBack.amount, 116.60);
@@ -272,9 +281,12 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   assertPublishedRemainder(belowMinimum, 13, 13);
   assert.equal(belowMinimum.line.minimumCovered.value, false);
   assert.doesNotMatch(belowMinimum.tile, /stack-credit-tick is-on/);
-  // OD-052 (BUILD 7): the head bar is paid back over target, 12 / 25 by hand, not covered minimums over due ones.
-  assert.match(belowMinimum.credit, /data-stack-credit-total><span class="stack-credit-x">\$12<\/span><i> \/ \$25<\/i>/);
-  assert.match(belowMinimum.credit, /stack-credit-bar"[^>]*><i style="width:48\.0%">/);
+  // Forecast still publishes paid back 12 over target 25 (48% by hand); #2281 (b): the head no longer prints it, it prints the withheld
+  // current-spending totals as one dash with an empty bar.
+  assert.equal(belowMinimum.summary.credit.totals.paidBack.amount, 12);
+  assert.equal(belowMinimum.summary.credit.totals.target.amount, 25);
+  assert.match(belowMinimum.credit, /data-stack-credit-total data-unpublished>—</);
+  assert.match(belowMinimum.credit, /stack-credit-bar"[^>]*><i style="width:0%">/);
   assert.doesNotMatch(belowMinimum.waterfall, /Minimum paid|\$0\b/);
 
   const roundsToZero = await render([candidate('Transfer')], { paymentAmount: 24.51 });

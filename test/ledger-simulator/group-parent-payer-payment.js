@@ -40,7 +40,10 @@ async function read(kind) {
   const button = page.blockHtml('credit').match(new RegExp('<button\\b[^>]*data-stack-sheet="card:' + account.manual + '"[^>]*>[\\s\\S]*?<\\/button>'))?.[0];
   assert.ok(button, 'the served Credit card row is present');
   const paid = line.paidBack.amount;
-  assert.match(button, new RegExp('aria-label="Paid back \\$' + paid + '"'), 'the page prints the published card payment');
+  // #2281 (b): the row prints the proved repayment of current spending, not the paying-side payment (published above as `paid`). No purchase is proved
+  // repaid in this invented world, so the row prints no Paid back amount; the paying-side figure is asserted on the published line, and via the assistant below.
+  assert.equal(line.currentPurchaseRepayment.amount, null);
+  assert.doesNotMatch(button, /aria-label="Paid back/, 'the page prints no paying-side payment on the stack row');
   assert.equal(packet.predictedEndingBalance.amount, view.predictedEndingBalance, 'the assistant reads the same published ending balance');
   const terms = view.predictedEndingBalanceTerms;
   assert.ok(!Object.hasOwn(terms, 'manualCardPaymentBeyondMinimum') || Number.isFinite(terms.manualCardPaymentBeyondMinimum),

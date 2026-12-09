@@ -151,7 +151,12 @@ function membersAgree(r, label) {
     'the payday decision and the current action are the current observation\'s');
   const page = await loadStackPage({ data: thinCase.data });
   ok(page.status() === 'rendered', 'the Stack page renders the served data');
-  ok(/data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/.test(page.blockHtml('credit')), 'the page head reads $25 / $117');
+  // #2281 (b): a retained (held) line carries no proved repayment of current spending (Forecast withholds it, as it withholds the deduction),
+  // so the stack head's two current-spending totals are withheld and the head reads one dash. The retained 25 / 117 stay published on the
+  // totals (asserted above) but no longer reach the head; the row for the held Travel line reads its dash for repaid over the retained 117.
+  ok(held.s.credit.totals.currentRepaid.amount === null && held.s.credit.totals.currentSpent.amount === null
+    && /data-stack-credit-total data-unpublished>—</.test(page.blockHtml('credit')) && !/\$25|\$117/.test(page.blockHtml('credit').split('stack-credit-exp')[0].replace(/<[^>]*>/g, ' ')),
+  'the page head reads one dash, never the retained $25 / $117 (a held line has no proved repayment)');
   const wf = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
   ok(/data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</.test(wf)
     && /data-debt-id="travelvisa"[\s\S]*?lines\.\d+\.minimumPaid\.amount">\$25<[\s\S]*?lines\.\d+\.minimum\.amount">\$25</.test(wf)
@@ -196,8 +201,8 @@ function membersAgree(r, label) {
     'the deduction, Surplus, payment evidence and decisions stay on the current (gap) observation');
   const payerPage = await loadStackPage({ data: payerCase.data });
   const payerWf = payerPage.sandbox.StackWaterfall.html(payerPage.context(), { creditOpen: true });
-  ok(/data-stack-credit-total><span class="stack-credit-x">\$25<\/span><i> \/ \$117<\/i>/.test(payerPage.blockHtml('credit'))
-    && /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</.test(payerWf), 'the page reads $25 / $117 and the waterfall Credit line sums the retained line (its $25 planned repayment, paid)');
+  ok(/data-stack-credit-total data-unpublished>—</.test(payerPage.blockHtml('credit'))
+    && /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$25</.test(payerWf), 'the stack head reads a dash (a retained line has no proved repayment, #2281 b; it read $25 / $117), and the waterfall Credit line still sums the retained line (its $25 planned repayment, paid)');
   // Never carried across changed charges, a reversal, a cold start or another household; newer complete data replaces it.
   const changed = read(warmThen({ payerSyncFailed: true, extra: true }).data);
   ok(!changed.line.activityObservedAt && changed.s.creditBreakdown.stillToPayBack.amount === null, 'a payer gap with changed charges (129): not carried, a dash');

@@ -97,6 +97,8 @@ function context(v, totalsTrust = 'calculated') {
       totals: { paid: 500, spent: 660, trust: totalsTrust, completeness: 'complete', excluded: [], reasons: [],
         minimumsPaid: { amount: 500, trust: totalsTrust, reasons: [] }, minimumsDue: { amount: 55, trust: 'calculated', reasons: [] }, minimumsPaidCapped: { amount: 35, trust: totalsTrust, reasons: [] }, minimumsDueCount: 2, minimumsCoveredCount: 1, minimumsCoveredTrust: totalsTrust,
         paidBack: { amount: 500, trust: totalsTrust, reasons: [] }, target: { amount: 660, trust: totalsTrust, reasons: [] },
+        // #2281 (b): the head reads the current-spending totals: 400 + 100 repaid over 400 + 260 spent, by hand.
+        currentRepaid: { amount: 500, trust: totalsTrust, reasons: [] }, currentSpent: { amount: 660, trust: totalsTrust, reasons: [] },
         targetCovered: { value: false, trust: totalsTrust, reasons: [] } } }) },
   };
 }
@@ -540,7 +542,7 @@ console.log('8. no explanatory text anywhere on the page (owner, 2026-11-20)');
     let t = text(html).replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, '’');
     for (const n of names) t = t.split(n).join(' ');
     // the two head subtitles, exactly (no other wording); the Credit one names its two figures (OD-052)
-    t = t.split('paid back / total to pay back').join(' ').split('spent / budget').join(' ');
+    t = t.split('repaid current purchases / current purchases').join(' ').split('spent / budget').join(' ');
     // the design's Credit wording (Dale, 2026-11-20, the Credit Minimum mock-up), exactly: the row lines and the sheet rows
     for (const phrase of ['New charges', 'Over the limit by', 'Target', 'Paid back', 'Not due this period']) t = t.split(phrase).join(' ');
     t = t.replace(/[−+-]?\$[\d,]+(\.\d\d)?/g, ' ').replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}( \u2013 ((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )?\d{1,2})?\b/g, ' ')

@@ -133,7 +133,10 @@ if (threads.isMainThread) (async () => {
     assert.doesNotMatch(sheet, /Not yet known/);
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
     assert.match(page.blockHtml('waterfall'), /data-debt-id="travelvisa"[^]*?stackSummary\.credit\.lines\.\d+\.minimum\.amount">\$25/, `${name}: the dropdown row prints the retained card's planned repayment (its 25 minimum; the 117 target stays on the sheet and stack)`);
-    assert.match(page.blockHtml('credit'), /data-stack-credit-total><span class="stack-credit-x">\$0<\/span><i> \/ \$117<\/i>/, `${name}: the head reads $0 / $117`);
+    // #2281 (b): the retained card has no proved repayment of current spending, so both current-spending head totals are withheld and the
+    // head reads one dash (it read $0 / $117). The retained 117 still reaches the card's row and sheet (asserted above) and totals.target (by hand, above).
+    assert.match(page.blockHtml('credit'), /data-stack-credit-total data-unpublished>—</, `${name}: the head reads a dash (a held card carries no proved repayment)`);
+    assert.equal(held.view.stackSummary.credit.totals.currentRepaid.amount, null, `${name}: Forecast withholds the repaid total`);
     assert.match(page.blockHtml('waterfall'), /data-source="stackSummary\.credit\.totals\.minimumsPaidCapped\.amount">\$0</, `${name}: the Credit line's paid toward the planned repayments is $0`);
 
     const spentKey = `period.${held.view.start}.stackCard.${cardId}.spent`;

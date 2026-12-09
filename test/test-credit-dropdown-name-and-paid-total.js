@@ -51,8 +51,10 @@ const fig = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, re
 const cov = (value, trust = 'calculated') => ({ value, trust, reasons: [] });
 // One invented published line: paid back, the minimum, the target, the coverage, and (optionally) a last balance snapshot.
 // Since D3c the dropdown prints the line's minimumPaid (the paid figure capped at the minimum) against the minimum itself.
-const card = (id, label, { paid, minimum, target, covered, balance = null, activity = null }) => ({
-  id, label, paid: fig(paid), spent: fig(paid == null ? null : 1), net: fig(0), minimum: fig(minimum), toGo: fig(0),
+// #2281 (b): the Credit rows read `spent` and `currentPurchaseRepayment` (repaid), set here by hand per card; null is a published dash.
+const card = (id, label, { paid, minimum, target, covered, balance = null, activity = null, spent = null, repaid = null }) => ({
+  id, label, paid: fig(paid), spent: fig(spent, spent == null ? 'unavailable' : 'calculated'), net: fig(0),
+  currentPurchaseRepayment: fig(repaid, repaid == null ? 'unavailable' : 'calculated'), minimum: fig(minimum), toGo: fig(0),
   minimumPaid: fig(paid == null ? null : Math.min(paid, minimum), paid == null ? 'unavailable' : 'calculated'),
   paidBack: fig(paid, paid == null ? 'unavailable' : 'calculated'), target: fig(target),
   stillToPayBack: fig(paid == null ? null : Math.max(0, target - paid), paid == null ? 'unavailable' : 'calculated'),
@@ -64,12 +66,13 @@ const card = (id, label, { paid, minimum, target, covered, balance = null, activ
 // figure at the planned 25), Bravo has paid nothing, Charlie's paid back is withheld and shows only a stale balance
 // (the old balance snapshot with its "as of" date). The Credit stack still prints paid back / target, unchanged.
 const LINES = withTargets([
-  card('invAlpha', 'Invented Alpha', { paid: 40, minimum: 25, target: 100, covered: true }),
-  card('invBravo', 'Invented Bravo', { paid: 0, minimum: 30, target: 30, covered: false }),
+  card('invAlpha', 'Invented Alpha', { paid: 40, minimum: 25, target: 100, covered: true, spent: 60, repaid: 40 }),
+  card('invBravo', 'Invented Bravo', { paid: 0, minimum: 30, target: 30, covered: false, spent: 30, repaid: 0 }),
   card('invCharlie', 'Invented Charlie', { paid: null, minimum: 20, target: 20, covered: 'unknown', balance: 812, activity: '2031-03-02T12:00:00Z' }),
 ]);
 const EXPECT_DROPDOWN = ['Invented Alpha $25 / $25', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
-const EXPECT_STACK = ['Invented Alpha +$40 / $100', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
+// Repaid over spent (#2281 b): Alpha 40 of 60, Bravo 0 of 30, Charlie neither published. The old published paid back / target stay on the lines as controls.
+const EXPECT_STACK = ['Invented Alpha +$40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie — / —'];
 
 function view() {
   const mark = (id, debt, date) => ({ id, date, label: id, amount: 10, stackBillPart: 'cardMinimum', stackBillDebtId: debt });
@@ -83,6 +86,8 @@ function view() {
 }
 const TOTALS = { paid: 40, spent: 1, trust: 'calculated', completeness: 'complete', excluded: [], reasons: [],
   paidBack: fig(40), target: fig(150), targetCovered: cov(false),
+  // Charlie carries neither current figure, so Forecast withholds both totals whole.
+  currentSpent: fig(null, 'unavailable', ['spent-unavailable']), currentRepaid: fig(null, 'unavailable', ['current-purchase-allocation-unavailable']),
   minimumsDue: fig(75), minimumsPaidCapped: fig(null, 'unavailable') };
 function context(lines) {
   const v = view();

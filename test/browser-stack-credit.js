@@ -36,7 +36,10 @@ const STUB = `;(function (F) {
     // OD-033: Paid back (posted, here the line's paid) and whether it has reached the target, as Forecast publishes them.
     const paidToward = l.paid && l.paid.amount != null ? fig(l.paid.amount) : { amount: null, trust: 'unavailable', reasons: [] };
     const known = paidToward.amount != null && target.amount != null;
-    return { ...l, target, paidToward, paidBack: paidToward, targetCovered: { value: known ? target.amount > 0 && paidToward.amount >= target.amount : 'unknown', trust: known ? 'calculated' : 'unavailable', reasons: [] },
+    // #2281 (b): the row's proved repayment of current spending, as Forecast publishes it beside paid: here the line's posted paid (a withheld paid
+    // withholds it). The HELOC is not a spend card and carries none.
+    const currentPurchaseRepayment = l.id === 'heloc' ? undefined : paidToward;
+    return { ...l, target, paidToward, paidBack: paidToward, ...(currentPurchaseRepayment ? { currentPurchaseRepayment } : {}), targetCovered: { value: known ? target.amount > 0 && paidToward.amount >= target.amount : 'unknown', trust: known ? 'calculated' : 'unavailable', reasons: [] },
       stillToPayBack: known ? fig(Math.max(0, target.amount - paidToward.amount)) : { amount: null, trust: 'unavailable', reasons: [] } };
   };
   const lines = () => ({
@@ -58,7 +61,10 @@ const STUB = `;(function (F) {
     ],
     totals: { paid: 500, spent: 660, trust: 'calculated', completeness: 'partial', excluded: ['tdcc'], reasons: [],
       minimumsPaid: { amount: 500, trust: 'estimated', reasons: [] }, minimumsDue: { amount: 60, trust: 'calculated', reasons: [] }, minimumsDueCount: 4, minimumsCoveredCount: 2, minimumsCoveredTrust: 'calculated',
-      paidBack: fig(500), target: fig(60), targetCovered: { value: false, trust: 'calculated', reasons: [] } },
+      paidBack: fig(500), target: fig(60), targetCovered: { value: false, trust: 'calculated', reasons: [] },
+      // #2281 (b): the head's two current-spending totals, stated published here (500 repaid of 660 spent, by hand) so the head's print is exercised;
+      // Forecast's own withholding rule for them is pinned in the Ledger simulator.
+      currentRepaid: fig(500), currentSpent: fig(660) },
   });
   // Each invented line's target is its minimum here (the simplest case, OD-028); the page prints what Forecast publishes.
   F.stackCreditLines = () => { const r = lines(); return { ...r, lines: r.lines.map(withTarget) }; };
@@ -109,11 +115,11 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     const head = await textOf(page, '[data-stack-credit-toggle]');
     ok(/^Credit/.test(head), 'the card is titled Credit', head);
     if (stub) {
-      ok(/^Credit paid back \/ total to pay back \$500 \/ \$60$/.test(head) && !!(await page.$('.stack-credit-bar')),
-        'the published paid toward the due minimums over the minimums due, whatever the paid total\'s completeness (never a dash)', head);
+      ok(/^Credit repaid current purchases \/ current purchases \$500 \/ \$660$/.test(head) && !!(await page.$('.stack-credit-bar')),
+        'the published repaid over spent (#2281 b; it read the paid toward the minimums over the minimums due), whatever the totals\' completeness', head);
     } else {
       const complete = await page.evaluate(() => !!document.querySelector('[data-stack-credit-total]'));
-      ok(/^Credit paid back \/ total to pay back (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
+      ok(/^Credit repaid current purchases \/ current purchases (\u2014|\$[\d,.]+)( \/ (\$[\d,.]+|\u2014))?$/.test(head),
         'the head is "Credit", its subtitle and the total paid back over the total target (OD-052; a dash when withheld)', head);
     }
     ok(!(await page.$('[data-stack-credit-excludes]')), 'no "excludes" line');
@@ -125,9 +131,9 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     ok(expanded === 'true' && !(await page.$eval('.stack-credit-exp', el => el.hasAttribute('inert'))), 'the list opens');
     const rows = await page.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
     if (stub) {
-      ok(JSON.stringify(rows) === JSON.stringify(['Blue Visa +$400 / $25',
-        'Green Card +$100 / $260', 'Red Card \u2014 / $15', 'Gold Card $0 / $10',
-        'Line of credit \u2014 / $210']), 'one row per published line, each "Paid back / Total to pay back" (OD-033)', JSON.stringify(rows));
+      ok(JSON.stringify(rows) === JSON.stringify(['Blue Visa +$400 / $400',
+        'Green Card +$100 / $260', 'Red Card \u2014 / \u2014', 'Gold Card $0',
+        'Line of credit \u2014 / $210']), 'one row per published line, each repaid over spent (#2281 b; the HELOC keeps its minimum)', JSON.stringify(rows));
       ok(!(await page.$('.stack-credit-x.is-bad')), 'no red net on any row: a card behind reads its paid back, plain');
       const green = await page.$eval('.stack-credit-x.is-good', el => getComputedStyle(el).color);
       ok(green === 'rgb(15, 122, 67)', 'a card paid back to its target is green', green);
@@ -169,8 +175,8 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await fp.click('[data-stack-credit-toggle]');
       await settle(fp);
       const frows = await fp.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
-      ok(JSON.stringify(frows) === JSON.stringify(['Blue Visa +$400 / $25', 'Green Card +$100 / $260',
-        'Red Card \u2014 / $15', 'Gold Card $0 / $10', 'Line of credit \u2014 / $210']), 'each row reads "Paid back / Total to pay back"', JSON.stringify(frows));
+      ok(JSON.stringify(frows) === JSON.stringify(['Blue Visa +$400 / $400', 'Green Card +$100 / $260',
+        'Red Card \u2014 / \u2014', 'Gold Card $0', 'Line of credit \u2014 / $210']), 'each row reads repaid over spent (#2281 b)', JSON.stringify(frows));
       const colour = sel => fp.$eval(sel, el => getComputedStyle(el).color);
       ok(!(await fp.$('.stack-credit-x.is-bad')) && (await colour('.stack-credit-x.is-good')) === 'rgb(15, 122, 67)',
         'no red; a card paid back to its target is green');
@@ -182,7 +188,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await fp.click('[data-stack-sheet="card:travelvisa"]');
       await fp.waitForSelector('.stack-sheet');
       const big = await fp.$eval('.stack-sheet-big', el => ({ size: getComputedStyle(el).fontSize, x: getComputedStyle(el.querySelector('.stack-credit-x')).color, t: el.innerText.replace(/\s+/g, ' ').trim() }));
-      ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)' && big.t === '+$400 / $25', 'the sheet\'s big figure is the same "X / min", 64px and green', JSON.stringify(big));
+      ok(big.size === '64px' && big.x === 'rgb(15, 122, 67)' && big.t === '+$400 / $400', 'the sheet\'s big figure is the same "repaid / spent", 64px and green', JSON.stringify(big));
       const sh = await textOf(fp, '.stack-sheet');
       ok(/New charges \$400 Minimum \$25 ✓ Paid back \$400 Target \$25/.test(sh), 'the sheet rows: New charges, Minimum with its ✓, Paid back, Target', sh);
       // A pending row: dimmed, with a drawn hollow dot named "pending" (rule B5: no printed word); posted rows have none.
@@ -213,7 +219,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await assertSheetOrder('heloc', ['Minimum'], false);
       await fp.click('[data-stack-sheet="card:tdcc"]');
       await fp.waitForSelector('.stack-sheet');
-      ok(/Red Card \u2014 \/ \$15 .*Minimum \$15/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: "— / $15" and the minimum');
+      ok(/Red Card \u2014 \/ \u2014 .*Minimum \$15/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: "— / —" and the minimum');
       ok(forced.errors.length === 0, 'no page errors', forced.errors.join('; '));
       await fp.close();
     }
@@ -237,7 +243,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await page.keyboard.press('Escape');
     }
     // the Credit head's subtitle (OD-052), exactly, is the one allowed wording
-    const clean = t => t.split('paid back / total to pay back').join(' ').split('Not due this period').join(' ');
+    const clean = t => t.split('repaid current purchases / current purchases').join(' ').split('Not due this period').join(' ');
     const hits = seen.filter(t => FORBIDDEN.test(clean(t))).map(t => clean(t).match(FORBIDDEN)[0]);
     ok(seen.length > 3 && hits.length === 0, `no explanatory word on the page or in ${seen.length - 1} sheets`, hits.join(', '));
     ok(FORBIDDEN.test('Upcoming $5') && FORBIDDEN.test('Due Mar 5') && !FORBIDDEN.test('Paid back $5 to go Minimum $5 covered ✓'),

@@ -104,7 +104,16 @@ const l1 = v1.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
   ok(b.basis === 'targets' && b.rows[0].debtId === 'travelvisa' && b.rows[0].amount === 0 && b.rows.slice(1).every(r => r.amount === null)
     && b.stillToPayBack.amount === 0 && cents(b.total) === 900, 'the breakdown: Travel 0 still, line total 0, deduction 9');
   const p = page(one.rec, one.data, v1.start);
-  ok(p.head === '$105 / $89' && p.green, 'the page head reads $105 / $89, green (every target paid back)', p.head);
+  // CONTROL (the old reading, kept as the published figures it came from): Forecast still publishes Paid back 105 over target 89, covered (asserted above).
+  // #2281 (b): the stack no longer prints them. Its Travel row reads the proved repayment of current spending, 80 of the 89 spent (105 paid; the
+  // purchase is 80, the 9 interest is not a purchase), plain ink; the head's two totals are withheld whole because the other listed cards carry
+  // neither figure in this invented world, so the head prints one dash and is never green.
+  const rowOf = html => text((html.split('<li>').slice(1).find(r => /data-stack-sheet="card:travelvisa"/.test(r)) || ''));
+  ok(cents(l1.currentPurchaseRepayment.amount) === 8000 && t.currentSpent.amount === null && t.currentRepaid.amount === null
+    && /current-purchase-allocation-unavailable/.test(t.currentRepaid.reasons.join()),
+  'Forecast publishes Travel repaid 80 of 89 spent, and withholds both head totals (another listed card has neither figure)', JSON.stringify([l1.currentPurchaseRepayment.amount, t.currentSpent, t.currentRepaid]));
+  ok(p.head === '—' && !p.green && !/\$105|\$89 /.test(p.head) && /\+\$80 \/ \$89/.test(rowOf(p.card)) && !/is-good/.test((p.card.split('<li>').slice(1).find(r => /card:travelvisa/.test(r)) || '')),
+    'the page head reads a dash, never green; the Travel row reads +$80 / $89, plain', p.head + ' | ' + rowOf(p.card));
   ok(p.line === '− Credit $25 / $25' && p.row('travelvisa') === '$25 / $25' && !/Paid back \/ Target|Left|Minimum/.test(p.wf),
     'the page Credit line reads $25 / $25 and the dropdown row $25 / $25 since D3c (the planned repayment: the 25 minimum, its 105 payment capped at it; the head keeps $105 / $89 and the deduction stays 9)', p.line);
 }
@@ -159,8 +168,8 @@ console.log('3. A completed period beside a retained current-period reading');
       && cents(v.stackSummary.surplus.deductions.credit) === 2500,
       `${label}: the completed Credit term stays the 25 minimum, and the dropdown prints the published remainder 5`);
     const p = page(r.rec, r.data, '2026-09-18');
-    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '$20 / $25',
-      `${label}: the page prints the dropdown row $20 / $25 (no remainder, no minimum), the Credit line $20 / $25 and the head $20 / $25`, p.line);
+    ok(p.row('travelvisa') === '$20 / $25' && !/stackSummary\.bills\.cardMinimums/.test(p.wf) && p.line === '− Credit $20 / $25' && p.head === '—' && !p.green,
+      `${label}: the page prints the dropdown row $20 / $25 (no remainder, no minimum) and the Credit line $20 / $25; the stack head reads a dash, since a completed period carries no proved current-spending repayment (#2281 b; it read $20 / $25 before)`, p.line + ' | ' + p.head);
   }
   // Control: the retained reading did reach the current view, so the completed view's refusal is not vacuous.
   const cur = withHeld.rec.payPeriodViews.find(v => v.role === 'active');

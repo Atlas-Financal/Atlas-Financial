@@ -552,8 +552,13 @@ async function proveStaleAndLimitCases() {
       why + ': the real waterfall gives the card with no minimum due a two-dash dropdown row');
     yes(unresolved.header.includes('data-stack-credit-total') && !unresolved.header.includes('stack-credit-x is-good'),
       why + ': the real Credit head never draws a covered total');
-    eq(quiet.header.includes('stack-credit-x is-good'), sibling,
-      why + ': the backed sibling retains a green total when the other card truly owes nothing');
+    // #2281 (b): the head is green only when the published current-spending totals show repaid reached spent. In this invented world the backed
+    // sibling's payment is not proved against a purchase, so Forecast withholds both totals and the head is never green (it was green for the sibling
+    // when it read the published targetCovered, which the next check still asserts as the published figure).
+    eq(quiet.header.includes('stack-credit-x is-good'), false,
+      why + ': the head draws no green total without proved current-spending repayment, whatever the sibling');
+    eq([quiet.credit.totals.currentRepaid.amount, quiet.credit.totals.currentSpent.amount], [null, null],
+      why + ': Forecast withholds both current-spending totals');
     eq(quiet.credit.totals.targetCovered.value, sibling, why + ': a genuine zero still leaves coverage to active cards');
     eq(quiet.creditBreakdown.stillToPayBack.amount, 0, why + ': the known zero control has no remaining payment');
     yes(!quiet.creditBreakdown.rows.some(row => row.debtId === 'travelvisa'),

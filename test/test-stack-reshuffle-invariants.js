@@ -416,13 +416,26 @@ function cardTile(html, line) {
   const figure = plain(
     capture(card, /<span class="stack-credit-fig stack-n">([\s\S]*?)<\/button>/, 'card figures')
   ).replace(/[\s\u203a]+$/g, '');
-  // #1979: the plain published target; a target of 0 only because new charges are unknown is the dash.
-  const unknownZero = line.target.reasons.includes('new-charges-unavailable');
-  const target = line.target.amount === 0 ? (unknownZero ? ' / —' : '') : ' / ' + shown(line.target.amount);
-  const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
-  assert.equal(figure, paid + target, 'rendered paid / target');
   assert.equal(/Minimum covered|stack-credit-tick/.test(card), false, 'the tile prints no check (owner, Dale, 2026-12-02)');
-  assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
+  if (line.id === 'heloc' || line.state === 'not-a-spend-card') {
+    // The HELOC keeps its old reading (#1979: the plain published target; a target of 0 only because new charges are unknown is the dash).
+    const unknownZero = line.target.reasons.includes('new-charges-unavailable');
+    const target = line.target.amount === 0 ? (unknownZero ? ' / —' : '') : ' / ' + shown(line.target.amount);
+    const paid = (line.paidBack.amount > 0 ? '+' : '') + shown(line.paidBack.amount);
+    assert.equal(figure, paid + target, 'rendered paid / target');
+    assert.equal(card.includes('stack-credit-x is-good'), line.targetCovered.value === true, 'rendered payoff claim');
+    return;
+  }
+  // #2281 (b): a spend card's tile is its published proved repayment of current spending over its published spent: a dash for a withheld
+  // figure, no slash when nothing was spent. Green only when repaid has reached a spent above zero on a current trust in a non-upcoming period.
+  const repaid = line.currentPurchaseRepayment, spent = line.spent;
+  const paidText = repaid.amount === null ? '—' : (repaid.amount > 0 ? '+' : '') + shown(repaid.amount);
+  const spentText = spent.amount === null ? ' / —' : spent.amount === 0 ? '' : ' / ' + shown(spent.amount);
+  assert.equal(figure, paidText + spentText, 'rendered repaid / spent');
+  const current = trust => ['calculated', 'verified'].includes(trust);
+  const green = repaid.amount !== null && spent.amount !== null && spent.amount > 0 && repaid.amount >= spent.amount
+    && current(repaid.trust) && current(spent.trust) && line.status !== 'upcoming';
+  assert.equal(card.includes('stack-credit-x is-good'), green, 'rendered payoff claim');
 }
 function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   const box = { innerHTML: '', addEventListener() {} };
@@ -446,13 +459,15 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false) {
   assert.equal(r.s.credit.totals.target.amount, headTarget, 'head target is the sum of the displayed lines');
   if (r.s.credit.totals.paidBack.amount !== null)
     assert.equal(r.s.credit.totals.paidBack.amount, sum(open, 'paidBack'), 'head paid back is the sum of the displayed lines');
-  const unknownZero = headTarget === 0 && r.s.credit.lines.some((l) => l.id !== 'heloc' && l.target.reasons.includes('new-charges-unavailable'));
-  if (r.s.credit.totals.paidBack.amount === null && headTarget === null) {
+  // #2281 (b): the head prints the published current-spending totals (the published paid back / target totals above stay as controls): a single
+  // dash when both are withheld, otherwise repaid over spent with a dash for a withheld side.
+  const { currentRepaid, currentSpent } = r.s.credit.totals;
+  if (currentRepaid.amount === null && currentSpent.amount === null) {
     assert.match(box.innerHTML, /data-stack-credit-total data-unpublished>—<\/span>/,
       'withholding both sides prints a single dash, not a ratio');
   } else {
     const header = plain(capture(box.innerHTML, /data-stack-credit-total>([\s\S]*?)<\/i>/, 'Credit header'));
-    assert.equal(header, shown(r.s.credit.totals.paidBack.amount) + ' / ' + (unknownZero ? '—' : shown(headTarget)));
+    assert.equal(header, (currentRepaid.amount === null ? '—' : shown(currentRepaid.amount)) + ' / ' + (currentSpent.amount === null ? '—' : shown(currentSpent.amount)));
   }
   // Since D3c the Credit line is the capped paid total over the minimums due; the breakdown total still sums the dropdown rows.
   // A card the stack prints a dash for keeps a dash row beside them (never $0) and is no part of the total, as of the head.

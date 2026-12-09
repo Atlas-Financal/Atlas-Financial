@@ -111,8 +111,15 @@ async function run() {
   ok(credit1.totals.target.amount === expectedTarget1 && expectedTarget1 === 120,
     'header target sums the same included open-target cards ($120)');
 
+  // #2281 (b): the stack head reads the two current-spending totals, not the paidBack / target totals asserted above (those stay
+  // published as controls). In this invented world only the business card has a spent figure; every other card has no proved
+  // repayment, so Forecast withholds BOTH totals whole, for the same reasons, and the head prints one dash. The old head printed $40 / $120.
+  const t1 = credit1.totals;
+  ok(t1.currentSpent.amount === null && t1.currentRepaid.amount === null
+    && JSON.stringify(t1.currentSpent.reasons) === JSON.stringify(t1.currentRepaid.reasons) && t1.currentSpent.reasons.length > 0,
+  'Forecast withholds both current-spending totals together, for the same reasons (one set of cards behind both)');
   const head1 = readCreditHead(page1.blockHtml('credit'));
-  ok(head1.paid === 40 && head1.target === 120, 'Credit card header prints $40 / $120');
+  ok(head1.raw === '—' && head1.paid === null && head1.target === null, 'Credit card header prints one dash (it printed $40 / $120 before #2281 b)');
 
   const wf1 = page1.sandbox.StackWaterfall.html(ctx1, { creditOpen: true });
   ok(!/≥/.test(wf1), 'zero ≥ marks in the Credit dropdown (scenario 1)');
@@ -176,7 +183,7 @@ async function run() {
   // 4. Card with no minimum, unavailable new charges, and a named $20 posted payment:
   // the Credit stack displays "—" for Target, never "$0". Since D3c the dropdown has no planned repayment for
   // this card at all, so it reads "— / —"; the $20 still shows on the Credit stack, unchanged.
-  console.log('4. Unknown zero target (no minimum, new-charges-unavailable, $20 paid) shows "—" for Target in the stack and "— / —" in the dropdown');
+  console.log('4. Unknown zero target (no minimum, new-charges-unavailable, $20 paid) shows "— / —" in the stack (unproved repayment, withheld spending) and "— / —" in the dropdown');
   const unknownTargetWorld = agg.world([
     ['bills', 20, null, 'cash', { payee: 'TFR-TO C/C', category_name: 'Credit Card Payment', notes: 'card payment: Travel Visa' }],
   ], {
@@ -193,8 +200,10 @@ async function run() {
     'Forecast publishes $20 paidBack and $0 target with new-charges-unavailable');
   const creditHtml4 = page4.blockHtml('credit');
   const tvStackRow4 = (/data-stack-sheet="card:travelvisa"[\s\S]*?<\/button>/.exec(creditHtml4) || [])[0] || '';
-  ok(/\+\$20 \/ —/.test(text(tvStackRow4)) && !/\/ \$0\b/.test(text(tvStackRow4)),
-    'Credit stack displays "—", not "$0", for Target when new-charges-unavailable');
+  // #2281 (b): the $20 posted payment is not proved against any current purchase (its allocation is unavailable) and the card's
+  // spending is withheld, so the row reads "— / —" (it read "+$20 / —" before). Never "$0" on either side.
+  ok(/Invented travelvisa — \/ —$/.test(text(tvStackRow4)) && !/\$/.test(text(tvStackRow4)),
+    'Credit stack displays "— / —", not "$0" or the unproved $20, when spending and repayment are both unavailable');
   const wf4 = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
   const tvDrop4 = readWaterfallDropdown(wf4).get('travelvisa');
   ok(tvDrop4 && /— \/ —/.test(tvDrop4.text) && !/\$/.test(tvDrop4.text) && tvDrop4.paid === null && tvDrop4.target === null,
