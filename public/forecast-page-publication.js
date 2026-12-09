@@ -385,7 +385,8 @@
     // The rows that still share the pour carry the card's figures; a row whose
     // items are all gone from the pour shows its tally only.
     const pourOut = out.filter(item => !afterDate.has(item.id));
-    const offCardPouring = items.some(item => item && !gone.has(item.key) && offCard.has(item.key));
+    const offCardPouring = items.some(item => item && !gone.has(item.key) && offCard.has(item.key))
+      || allItems.some(item => item && finishedKeys.has(item.key) && offCard.has(item.key));
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
     const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
