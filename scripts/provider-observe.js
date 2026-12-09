@@ -7844,8 +7844,6 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(explicitOwner === 'dale' || explicitOwner === 'amanda' ? { ownerTag: explicitOwner } : {}),
       isGroup: tx.isGroup === true,
       ...(tx.isLedgerGroup === true ? { isLedgerGroup: true } : {}),
-      // The ledger lists members for this group parent (their ids are not exposed). With none of their rows beside it, the parent holds only the members' net.
-      ...(Array.isArray(tx.groupChildIds) && tx.groupChildIds.length ? { groupMembersListed: true } : {}),
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,

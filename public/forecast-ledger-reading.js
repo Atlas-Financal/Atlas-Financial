@@ -1142,13 +1142,6 @@
   function groupedRefundShare(tx, packet, plan, opts) {
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
-    const id = tx.id != null ? String(tx.id) : null;
-    // The ledger's own group parent that lists members, with none of their rows in the packet, holds only the NET of them. A net below zero
-    // means the refunds passed the purchase, but how much of it is purchase cannot be proved, so none of it is applied as known spend: it is
-    // unmatched (Atlas review of #2369).
-    if (tx.isGroup === true && tx.isLedgerGroup === true && tx.groupMembersListed === true && id && !txs.some(row => row && row.parentId != null && String(row.parentId) === id)) {
-      return { matched: 0, excess: roundCent(-Number(tx.amount)), parent: tx };
-    }
     if (tx.parentId == null) return null;
     const parent = txs.find(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId));
     if (!parent) return null;

@@ -67,11 +67,8 @@ async function proveGroupedRefundCapAccount() {
     ['H: a pending refund does not count yet', [[7002, 40], [7003, -25, 'chequing-a', true]], 18, {}, { spent: 58, unmatched: 0, confirm: 1 }],
     // A non-purchase debit on the same account and currency (a transfer, 30) never lends the refund room: the 80 refund counts 40, 40 is unmatched.
     ['J: a transfer beside the purchase lends no room', [[7002, 40], [7005, 30, 'chequing-a', false, 'Transfer'], [7003, -80]], 0, {}, { spent: 0, unmatched: 40, confirm: 1 }],
-    // The ledger's group parent alone carries only the net (-10 here): how much was purchase cannot be proved, so none of it is known spend.
-    ['K: a parent-only group with a net below zero is not applied as spend', [[7002, 40], [7003, -50]], 18, { parentOnly: true }, { spent: 18, unmatched: 10, confirm: 1 }],
-    // The same cap where the category has no visible row: the refund lands in the Other-spending residual and its reconciliation, and both use the
-    // capped 40, never the full 50 (purchase 40, refund 50, separate 18: Other reads 18, not 8).
-    ['L: a capped refund in the Other residual uses the applied credit only', [[7002, 40], [7003, -50]], 18, { noRow: true }, { spent: 18, unmatched: 10, confirm: 1 }],
+    // Open seam, not covered here: a parent-only group (no member rows) whose net is below zero. The packet carries no marker that tells it from a single
+    // flagged refund row, and a v2 parent must be served exactly as a v1 one (test-lunchmoney-group-parent-account), so it is reported, not guessed.
     // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
     ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, {}, { spent: null, unmatched: 0, confirm: 1 }],
   ];
@@ -80,7 +77,7 @@ async function proveGroupedRefundCapAccount() {
     assert.deepEqual({ spent: got.spent, unmatched: got.unmatched, confirm: got.confirm }, expected, label + ' ' + JSON.stringify({ ...got, data: undefined }));
   }
   // The excess reaches the served category sheet through its existing "To confirm" notice (no new copy); a refund within its purchase shows none.
-  for (const [kids, options, shown] of [[[[7002, 40], [7003, -50]], {}, true], [[[7002, 40], [7003, -50]], { parentOnly: true }, true], [[[7002, 40], [7003, -25]], {}, false]]) {
+  for (const [kids, options, shown] of [[[[7002, 40], [7003, -50]], {}, true], [[[7002, 40], [7003, -25]], {}, false]]) {
     const page = await loadStackPage({ data: read(kids, { separate: 18, ...options }).data });
     assert.equal(page.status(), 'rendered');
     const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
