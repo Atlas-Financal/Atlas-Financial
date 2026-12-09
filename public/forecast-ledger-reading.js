@@ -1162,7 +1162,10 @@
     const purchases = group.filter(purchase);
     if (purchases.length !== 1) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
     let room = Number(purchases[0].amount);
-    const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted')
+    // Only a refund independently proved against this same purchase's category consumes its cap: a transfer credit, or a credit in another
+    // category, is not a refund of this purchase and takes none of it, wherever it sorts (Atlas review of 2e2a7758).
+    const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted'
+      && linkedCategoryRefund(row, classifyCurrentPeriodTransaction(row, plan, opts), plan, opts) === category)
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
     for (const row of refunds) {
       const take = Math.min(-Number(row.amount), Math.max(0, room));

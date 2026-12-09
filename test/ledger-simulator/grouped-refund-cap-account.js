@@ -79,6 +79,10 @@ async function proveGroupedRefundCapAccount() {
     ['O: two counted purchases do not make one pooled cap', [[7002, 40], [7007, 10], [7003, -45]], 18, {}, { spent: 68, unmatched: 45, confirm: 1 }],
     // The refund's account picks out its purchase: the second purchase is on another account, so the refund has one eligible purchase and applies to it.
     ['P: a purchase on another account leaves the refund uniquely linked', [[7002, 40], [7007, 10, 'chequing-b'], [7003, -25]], 18, {}, { spent: 43, unmatched: 0, confirm: 0 }],
+    // An ineligible credit that sorts BEFORE the valid refund takes none of the purchase's cap: a transfer credit, or a credit in another category,
+    // is not a refund of this purchase (Atlas review of 2e2a7758). Same result as case A.
+    ['Q: a transfer credit sorted before the refund consumes no cap', [[7002, 40], [7000, -30, 'chequing-a', false, 'Transfer'], [7003, -25]], 18, {}, { spent: 33, unmatched: 0, confirm: 0 }],
+    ['R: a credit in another category sorted before consumes no cap', [[7002, 40], [7000, -30, 'chequing-a', false, 'Restaurants'], [7003, -25]], 18, {}, { spent: 33, unmatched: 30, confirm: 0 }], // the other-category credit has no purchase of its own, so it is unmatched on its own row
     // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
     ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, {}, { spent: null, unmatched: 0, confirm: 1 }],
   ];
