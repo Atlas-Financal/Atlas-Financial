@@ -69,7 +69,7 @@ function unconfirmedText(page, id) {
 const sumOf = (credit, key) => credit.lines.reduce((sum, line) =>
   sum + Math.round((line[key].amount ?? 0) * 100), 0) / 100;
 
-function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covered = amount >= 20) {
+function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covered = amount >= 20, repaid = null) {
   const { credit } = page;
   const line = credit.lines.find(item => item.id === cardId);
   for (const figure of [line.paidToward, line.paidBack, credit.totals.minimumsPaid]) {
@@ -91,8 +91,12 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // #2281 (b): the stack prints the card's proved repayment of current spending over its spending, not this paying-side Paid back. This invented
   // world has no purchase allocation, so Forecast withholds the repayment and the row prints a dash with no dollar figure (it printed the
   // paying-side amount before). The paying-side figures asserted above are the published ones; they just do not print on the stack.
-  assert.equal(line.currentPurchaseRepayment.amount, null);
-  assert.doesNotMatch(plain(row), /\$/, 'the row prints no paying-side amount');
+  // `repaid` is 0 only for a card with no paying-side debit and complete evidence: Forecast then publishes a known zero repaid
+  // (calculated) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
+  assert.equal(line.currentPurchaseRepayment.amount, repaid);
+  if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'calculated');
+  if (repaid === 0) assert.equal(plain(row).replace(/^.*?(\$[\d,.]+).*$/, '$1').match(/\$/g).length, 1, 'the row prints only the known zero repaid');
+  else assert.doesNotMatch(plain(row), /\$/, 'the row prints no paying-side amount');
   // The head prints the withheld current-spending totals: one dash. The published paid back / target totals still reconcile, worked from the lines.
   assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
   assert.equal(credit.totals.currentRepaid.amount, null);
@@ -104,7 +108,9 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // a pending mark, even when the published paying-side figure includes a pending payment (asserted above on the line).
   assert.ok(!sheetHtml.includes('stack-credit-pend') && !/aria-label="Payment pending"/.test(sheetHtml),
     'the sheet shows no pending mark: a pending payment is never a proved repayment of current spending');
-  assert.doesNotMatch(sheetText, new RegExp('(?<!Excluded from )Paid back [\u2026+]*\\$' + amount + '(?![\\d.])'));
+  // The one coincidence: a known zero repaid and a paying-side zero print the same "$0", so the check cannot tell them apart.
+  if (repaid === 0 && amount === 0) assert.match(sheetText, /Paid back \$0(?![\d.])/, 'the known zero repaid prints on the sheet');
+  else assert.doesNotMatch(sheetText, new RegExp('(?<!Excluded from )Paid back [\u2026+]*\\$' + amount + '(?![\\d.])'));
 }
 
 test('a ledger-named paying transfer pays its own card before the issuer posts and exactly once afterwards', async () => {
@@ -468,7 +474,7 @@ test('OD-056 counts a named pending Bills payment once until posted or withdrawn
   checkPayment(await render(THIRD, [
     { ...pending, pendingPostedDuplicate: true }, { ...posted, pendingPostedDuplicate: true },
   ]), 20, 'calculated');
-  checkPayment(await render(THIRD, []), 0, 'estimated');
+  checkPayment(await render(THIRD, []), 0, 'estimated', undefined, 'travelvisa', false, 0);
 });
 
 test('the named pending debit itself proves the payer was observed without a cash sync', async () => {
@@ -507,7 +513,7 @@ test('unnoted pending payments, a pending payment from another account and unrel
     payment(undefined, { id: 'ordinary-transfer', kindHint: 'transfer', categoryLabel: 'Transfer' }),
   ];
   const page = await render(FIRST, rows);
-  checkPayment(page, 0, 'estimated', 'no-confirmed-paying-side-payments');
+  checkPayment(page, 0, 'estimated', 'no-confirmed-paying-side-payments', 'travelvisa', false, 0);
   assert.doesNotMatch(page.sheet('travelvisa'), /data-stack-unconfirmed-payments/);
 });
 
