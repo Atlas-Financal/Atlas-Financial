@@ -2,7 +2,8 @@
 
 // Independent worksheet for the existing pre-raise estimate fixtures. Read
 // only pre-change contractual inputs from December, never the calculated
-// tax, contributions or net. Keep the contribution-era BC addend as before.
+// tax, contributions or net. The B.C. CPP/EI credit uses the 2027 maximums
+// (base CPP 3,477.00 and EI 1,161.12, T4127 ch. 5), as the federal line does.
 const assert = require('node:assert/strict');
 const round = value => Math.round(value * 100) / 100;
 const FEDERAL = [
@@ -22,7 +23,7 @@ function annualTax(taxable) {
   const phase = Math.max(0, Math.min(1, (taxable - 186157) / 79046));
   const personal = round(16879 - phase * 1665);
   return Math.max(0, beforeCredits(taxable, FEDERAL) - .14 * (personal + 3477 + 1161.12 + 1540))
-    + Math.max(0, beforeCredits(taxable, BC) - .056 * (13216 + 3519.45 + 1123.07));
+    + Math.max(0, beforeCredits(taxable, BC) - .056 * (13216 + 3477 + 1161.12));
 }
 function expected2027Payroll(Forecast, plan) {
   const baseline = Forecast.daleEstimatedPayrollDeposits(plan, '2026-12-01', '2026-12-31');
