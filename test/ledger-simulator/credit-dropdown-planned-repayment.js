@@ -187,6 +187,11 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.match(issuer.tile, /\$16 \/ \$24$/);
   const withPending = await read(world, [...preCutoff, ...postCutoff, pendingPayment(8)], issuerOpts);
   assert.equal(withPending.line('travelvisa').minimumPaid.amount, 16, 'pending does not restore already reflected dollars to the posted numerator');
+  assert.equal(withPending.line('travelvisa').minimumCovered.value, false,
+    'the minimum is not covered while the post-statement remainder is still pending');
+  const withPosted = await read(world, [...preCutoff, ...postCutoff, ...datedPayment(8, '2026-09-22')], issuerOpts);
+  assert.equal(withPosted.line('travelvisa').minimumCovered.value, true,
+    'a posted and paired replacement covers the remainder');
 
   // Case 6 (control): a second card with no minimum due this period contributes 0 to the tile line
   // and gets no paid/unpaid figure of its own.
