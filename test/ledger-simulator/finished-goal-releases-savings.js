@@ -70,8 +70,8 @@ async function proveFinishedGoalReleasesSavings() {
 // Astra's red-team findings 1 and 2 (#1611 7565844966), Dot (#2307 7566070356): the card, the opened sheet and the assistant read the
 // same current share, warm or cold. A finished goal supplies no Funded anywhere (its dated Goal-less Spent and transactions stay
 // readable); an open goal's Funded is its current share. Invented figures only.
-async function readAll(memory, event, day) {
-  const data = await update(memory, event, day, 29000);
+async function readAll(memory, event, day, edit) {
+  const data = await update(memory, event, day, 29000, 120, edit);
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
   const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
@@ -114,6 +114,18 @@ async function proveSurfacesAgreeOnTheCurrentShare() {
       assert.equal(read[id].assistant, read[id].card?.[0] ?? null, id + ' day ' + day + ': the assistant shows the card share');
     }
   }
+  // An early OWNER close finishes the goal the same way a date does (Dot, #2307 7566070356, finding 6): it supplies no Funded on any
+  // surface, a late tagged debit only changes its own record, and the other goal's share is the same with or without that debit.
+  const close = input => { input.data.plan.commitments.find(goal => goal.id === 'kite').settledOn = '2026-10-15'; };
+  const lateDebit = input => { close(input); tagged(990004, KITE_TAG, 10000, '2026-10-16')(input); };
+  const closed = await readAll(Memory.create(), cardPurchase(), 8, close);
+  const closedLate = await readAll(Memory.create(), cardPurchase(), 8, lateDebit);
+  for (const result of [closed, closedLate]) {
+    assert.equal(result.kite.funded === '—' || result.kite.funded === undefined, true, 'an owner-closed goal shows no current Funded on its sheet');
+    assert.ok(result.kite.assistant == null, 'nor in the assistant packet');
+  }
+  assert.deepEqual(closedLate.loom.card, closed.loom.card, 'a late tagged debit on the closed goal never changes the other goal\u2019s card share');
+  assert.equal(closedLate.loom.assistant, closed.loom.assistant);
   const afterPayment = await readAll(Memory.create(), later, 5);
   assert.deepEqual(afterPayment.loom.card, [9.16, 222.86], 'the later share falls with the observed balance once the card is paid');
   assert.equal(afterPayment.loom.badge, false, 'and its badge compares that share with the reduced claim: 9.16 of 222.86 is not funded');
