@@ -74,6 +74,11 @@ async function proveGroupedRefundCapAccount() {
     ['M: a dropped pending copy beside the purchase lends no room', [[7002, 40], [7006, 40, 'chequing-a', true], [7003, -50]], 18, {}, { spent: 18, unmatched: 10, confirm: 1 }],
     // Two counted purchases in one group: which of them the refund reverses cannot be proved, so none of it is applied (unmatched, To confirm).
     ['N: two counted purchases in the group, the refund cannot be placed', [[7002, 40], [7007, 10], [7003, -25]], 18, {}, { spent: 68, unmatched: 25, confirm: 1 }],
+    // Two counted purchases never pool into one cap: a 45 refund (below their 50 sum, above either alone) is not applied against the pool. Both
+    // purchases stay counted, the refund is unmatched, and the group stays on To confirm.
+    ['O: two counted purchases do not make one pooled cap', [[7002, 40], [7007, 10], [7003, -45]], 18, {}, { spent: 68, unmatched: 45, confirm: 1 }],
+    // The refund's account picks out its purchase: the second purchase is on another account, so the refund has one eligible purchase and applies to it.
+    ['P: a purchase on another account leaves the refund uniquely linked', [[7002, 40], [7007, 10, 'chequing-b'], [7003, -25]], 18, {}, { spent: 43, unmatched: 0, confirm: 0 }],
     // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
     ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, {}, { spent: null, unmatched: 0, confirm: 1 }],
   ];
