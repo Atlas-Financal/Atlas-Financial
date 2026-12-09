@@ -16,7 +16,11 @@ const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
 const note = { notes: 'card payment: Travel Visa' };
-const pay = (amount, date) => [['bills', amount, date, 'cash', note], ['card', -amount, date, 'credit']];
+// A posted, paired, noted payment: the Bills debit and the card's own receipt (the shape the paying-side figures read).
+const pay = (amount, date) => [
+  ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', ...note }],
+  ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }],
+];
 const base = { asOf: '2026-10-06', minimumDate: '2026-09-25' };
 
 function recurringShape(x) {
@@ -56,6 +60,10 @@ async function main() {
   assert.equal(shape.view.stackSummary.bills.cardMinimums.some(row => row.debtId === shape.id), false,
     'the bills split publishes no minimum for the card in period B');
   assert.equal(shape.line.minimum.amount, null);
+  // The small noted payment in period B is still paying-side evidence for the card: it keeps its paid-back figure (8) even
+  // though no minimum is due, so the carry fix removes the minimum without hiding what was paid. Hand-computed: 8.
+  assert.equal(shape.line.paidBack.amount, 8, 'the in-period noted payment keeps its paid-back figure');
+  assert.equal(shape.line.paidToward.amount, 8, 'and its paid-toward figure');
   assert.equal(JSON.stringify(shape.line.minimum.reasons), JSON.stringify(['no-minimum-due-in-period']));
   const start = shape.html.indexOf(`data-debt-id="${shape.id}"`);
   const dropdownRow = start < 0 ? '' : shape.html.slice(start, shape.html.indexOf('</li>', start)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
