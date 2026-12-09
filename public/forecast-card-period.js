@@ -1492,7 +1492,7 @@
       // card that only temporarily lacks its feed, and never for the HELOC (own ledger).
       if (card.id !== 'heloc' && publication.role === 'current' && published(card.id)?.manualStatement === true) {
         line.headPair = balanceOnlyPair(card, line, published(card.id), scoped(card.id) || hasUnassignedReversal
-          || unconfirmedPayments.some(row => row.silentDestination !== true));
+          || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0);
       }
       if (!scoped(card.id)) {
         const posted = published(card.id)?.payerPaid;
@@ -1637,7 +1637,7 @@
   // to it, taken only when every one of them came through an authoritative ledger note: a payment inferred by amount or
   // timing, a pending one, an unconfirmed destination or an unproved zero withholds it (no known-card subtotal). A figure
   // that cannot be proved is unavailable, never a zero.
-  function balanceOnlyPair(card, line, pub, held) {
+  function balanceOnlyPair(card, line, pub, held, anyUnconfirmedPayment) {
     const unavailable = reasons => ({ amount: null, trust: 'unavailable', reasons });
     const balance = line.balance;
     const owed = cents(balance?.amount) === null
@@ -1646,10 +1646,15 @@
         ...(balance.asOf ? { asOf: balance.asOf } : {}) };
     const paid = pub?.payerPaid;
     const unexplained = (paid?.reasons || []).filter(reason => reason !== 'no-confirmed-paying-side-payments');
+    // A zero is published only when the period's payer evidence proves no payment: the same bar as a fed card's known zero
+    // (every outgoing Bills debit accounted for by an authoritative note or a reviewed mark, none left without a card).
+    const zeroUnproved = cents(paid?.amount) === 0
+      && (anyUnconfirmedPayment || pub?.payerIgnoredPaymentLike === true || pub?.payerUnreviewedBillsDebit === true);
     const repaid = held ? unavailable(['card-payment-destination-unconfirmed'])
       : cents(paid?.amount) === null ? unavailable(paid?.reasons?.length ? paid.reasons.slice() : ['paying-account-not-observed'])
         : unexplained.length ? unavailable(['card-payment-not-an-authoritative-note'].concat(unexplained))
-          : { amount: paid.amount, trust: paid.amount > 0 ? paid.trust : 'estimated', reasons: [...(paid.reasons || [])] };
+          : zeroUnproved ? unavailable(['no-payment-not-proved'])
+            : { amount: paid.amount, trust: paid.amount > 0 ? paid.trust : 'estimated', reasons: [...(paid.reasons || [])] };
     return { owed, repaid };
   }
 
