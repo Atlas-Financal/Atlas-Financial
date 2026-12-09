@@ -59,7 +59,8 @@ async function proveSavingsItemFundingIsolation() {
   const [charged, sameDay, moved] = await read(purchase(72101, 2899, { paid: true }), [1, 3, 4]);
   assert.deepEqual(charged.rows, [[FIRST, 222.86, 222.86], [SECOND, 67.14, 251.85]], 'the observed balance funds the later item');
   assert.equal(charged.stock, 290, 'earmarking does not alter the observed stock');
-  assert.deepEqual([charged.first.Funded, charged.first.Spent, charged.first.Remaining], ['$251.85', '$28.99', '$222.86']);
+  // Funded is the current published share, the card's, against the goal less Spent; it never reads the pre-purchase opening.
+  assert.deepEqual([charged.first.Funded, charged.first.Spent, charged.first.Remaining], ['$222.86', '$28.99', '$222.86']);
   assert.equal(charged.second.Funded, '$67.14', 'the later item\u2019s served Funded follows its share');
   assert.deepEqual(moved.rows, [[FIRST, 222.86, 222.86], [SECOND, 38.15, 251.85]],
     'after the payment the observed pot falls by 28.99 and the later item\u2019s share falls with it, once');
@@ -77,6 +78,12 @@ async function proveSavingsItemFundingIsolation() {
   // The later item claims 251.85 - 50.00 = 201.85 and receives what the observed pot leaves after the earlier item: 38.15.
   assert.deepEqual(short.rows, [[FIRST, 251.85, 251.85], [SECOND, 38.15, 201.85]], 'no reserve for the same spend: the pot funds the later item');
   assert.deepEqual([short.second.Funded, short.second.Spent, short.second.Remaining], ['$38.15', '$50', '$201.85']);
+  // Controls for a card payment tagged to the later item (paid from Savings on day 3, the day of the balance reading). Ambiguous: the
+  // payment may or may not already be in that dated balance, so the later share stays HELD, never an exact figure. Independently
+  // ordered: the payment dated after the reading (day 4) is exact, counted once.
+  const [, shortSameDay, shortOrdered] = await read(purchase(72102, 5000, { paid: true }), [1, 3, 4]);
+  assert.equal(shortSameDay.rows[1][1], null, 'ambiguous same-day payment: the later share stays held');
+  assert.deepEqual(shortOrdered.rows, [[FIRST, 251.85, 251.85], [SECOND, 9.16, 201.85]], 'independently ordered payment: exact');
   // Spending beyond even the earlier item's full plan leaves it a zero claim (never negative); the observed 290 then funds the
   // later item's whole 251.85 and 38.15 stays unallocated.
   const [overPlan] = await read(purchase(72101, 27000));

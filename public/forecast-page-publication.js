@@ -318,9 +318,9 @@
     // Spent holds no card reserve for that same spend.
     const finishedKeys = new Set(allItems.filter(item => item?.finished === true).map(item => item.key));
     const spendClaimKeys = new Set(allItems.filter(item => item?.claimsFromSpend === true).map(item => item.key));
-    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && item.date < pourStart).map(item => item.key));
+    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && (item.finishDate || item.date) < pourStart).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
-      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
+      && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
     const reserveCents = key => !cardReserves.has(key) || finishedKeys.has(key) ? 0
       : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? 0 : cardReserves.get(key).cents;
@@ -423,8 +423,8 @@
       const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, goal: originalCost && { ...originalCost, trust: savingsLinkTarget.goalTrust(plan, memberKeys) }, unpooled: savingsLinkTarget.unpooled(plan, asOf, memberKeys) },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
       if (role === 'next' && !itemFunding) return [];
-      // Use the same funded amount the sheet reads (pre-purchase opening
-      // after spending), never compare it to today's reduced remaining need.
+      // The sheet's Funded is the current share; the badge compares it with the same reduced claim (goal less tagged Spent),
+      // never the stored opening or the original goal (Dot, #2307 7566070356).
       const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.funded.amount;
@@ -433,7 +433,7 @@
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
-        ? { plannedCost: costCents / 100, funded: fundedCents >= costCents } : null;
+        ? { plannedCost: costCents / 100, funded: fundedCents >= Math.max(0, costCents - (savingsFigureCents(taggedSpend.amount) || 0)) } : null;
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];

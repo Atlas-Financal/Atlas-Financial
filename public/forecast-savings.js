@@ -508,6 +508,17 @@
         && (entry.tallyOnly === true) === (row.tallyOnly === true)
         && Array.isArray(entry.members) && entry.members.length === members.length
         && entry.members.every((member, i) => member === members[i])) : [];
+    // Dale's rule (#821 7563782364) and Dot (#2307 7566070356): a finished goal supplies no current Funded; an open goal's Funded is
+    // the current published share (never a stored opening, so a warm and a cold read agree), read only beside a known, current Spent.
+    // A held or unknown share stays a dash. The goal, Spent and the tagged transactions remain readable.
+    const remainingNow = savingsItemRemaining(row.goal, spend);
+    if (row.tallyOnly === true) return { funded: unknown, remaining: remainingNow };
+    if (savingsCents(allocation?.saved) != null && ['calculated', 'estimated'].includes(allocation?.trust)
+        && spend?.status === 'known' && !spend.retainedAsOf) {
+      const over = savingsCents(spend.amount) - savingsCents(allocation.saved);
+      return { funded: { amount: allocation.saved, trust: allocation.trust }, remaining: remainingNow,
+        ...(over > 0 ? { overspend: { amount: over / 100, trust: allocation.trust === 'estimated' ? 'estimated' : 'calculated' } } : {}) };
+    }
     const opening = candidates.length === 1 ? candidates[0] : null;
     const cents = savingsCents(opening?.amount);
     const spent = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
@@ -1959,7 +1970,12 @@
       let need=savingsCents(row.need), claimsFromSpend = false;
       // Only a proved occurrence finishes: a known requirement and a stated confidence. An unknown or zero amount, a colliding
       // identity or an unconfirmed requirement never retires by date; it stays unresolved and keeps withholding allocation.
-      const finished = !!goal && savingsDate(row.date) && row.date < day && need != null
+      // Dale (#821 7566240924): a goal given a month and no day finishes at the END of that month. Its 15th is only the planning
+      // day; an exact date, when the owner gives one, replaces it.
+      const monthOnly = !!goal && savingsDate(row.date) && row.date.endsWith('-15')
+        && (goal.commitment.date == null || goal.commitment.date === '') && typeof goal.commitment.when === 'string' && goal.commitment.when.trim() !== '';
+      const finishDate = monthOnly ? row.date.slice(0, 8) + String(new Date(Date.UTC(Number(row.date.slice(0, 4)), Number(row.date.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0') : row.date;
+      const finished = !!goal && savingsDate(row.date) && finishDate < day && need != null
         && (row.confidence === 'confirmed' || row.confidence === 'estimated');
       const goalCents = goal?.cost.originalCost?.status === 'known' ? savingsCents(goal.cost.originalCost.amount) : null;
       const tally = goal?.cost.taggedSpend, spentCents = tally?.status === 'known' && !tally.retainedAsOf ? savingsCents(tally.amount) : null;
@@ -1977,6 +1993,7 @@
         neededRange:need==null&&!row.settlementUncertain&&row.amountMin!=null&&row.amountMax!=null?{min:row.amountMin,max:row.amountMax}:null,
         ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost} : {}),
         ...(row.paymentStatus ? {paymentStatus:row.paymentStatus,paidOn:row.paidOn,paymentRetired:false} : {}),
+        ...(monthOnly ? { finishDate } : {}),
         ...(finished ? { finished: true } : claimsFromSpend ? { claimsFromSpend: true } : {}),
         saved:null,inactive:false,trust,poolId:'combined-savings',needCents:need,savedCents:0,
         event:matches.length===1?matches[0]:null,dateBasis:'cash-planning-date'};

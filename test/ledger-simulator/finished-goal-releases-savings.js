@@ -64,9 +64,64 @@ async function proveFinishedGoalReleasesSavings() {
   assert.deepEqual(part.kite, [151.85, 151.85], 'part-spent open goal: claim 251.85 less 100.00');
   const over = await read(1, tagged(990003, KITE_TAG, 30000, '2026-10-10'));
   assert.deepEqual(over.kite, [0, 0], 'overspent open goal: claim zero, never negative');
+  await proveSurfacesAgreeOnTheCurrentShare();
 }
 
-module.exports = { proveFinishedGoalReleasesSavings };
+// Astra's red-team findings 1 and 2 (#1611 7565844966), Dot (#2307 7566070356): the card, the opened sheet and the assistant read the
+// same current share, warm or cold. A finished goal supplies no Funded anywhere (its dated Goal-less Spent and transactions stay
+// readable); an open goal's Funded is its current share. Invented figures only.
+async function readAll(memory, event, day) {
+  const data = await update(memory, event, day, 29000);
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
+  const savings = view.stackSummary.savings;
+  const { forecast } = require('../../scripts/assistant-packet').buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' });
+  const out = {};
+  for (const id of ['kite', 'loom']) {
+    const row = savings.items.find(item => item.id === 'commitment:' + id);
+    const terms = new Map([...walk(page.sandbox.StackSheet.html(page.context(), 'savings:commitment:' + id)).text.matchAll(/(Goal|Funded|Spent|Remaining) \| ([^|]+?)(?= \||$)/g)].map(([, k, v]) => [k, v.trim()]));
+    const item = forecast.savingsItems.items.find(entry => entry.id === 'commitment:' + id);
+    out[id] = { card: row ? [row.saved, row.needed] : null, funded: terms.get('Funded'), spent: terms.get('Spent'), assistant: item ? item.fundedAmount : undefined,
+      badge: item?.fundingBasis?.funded ?? null };
+  }
+  return out;
+}
+const money = amount => amount == null ? '—' : '$' + amount.toFixed(2).replace(/\.00$/, '');
+async function proveSurfacesAgreeOnTheCurrentShare() {
+  // A purchase tagged to the EARLIER goal (kite); kite finishes the day after day 12.
+  const event = cardPurchase();
+  for (const row of event.rows) if (row.tags?.length) row.tags = [KITE_TAG];
+  for (const cold of [false, true]) {
+    const memory = Memory.create();
+    if (!cold) { await readAll(memory, event, 0); await readAll(memory, event, 1); }
+    const finished = await readAll(memory, event, 13);
+    assert.deepEqual(finished.kite.card, [null, null], 'the finished goal is released on the card');
+    assert.equal(finished.kite.funded, '—', 'its sheet shows no Funded, warm or cold');
+    assert.equal(finished.kite.assistant, null, 'and the assistant packet shows no Funded');
+    assert.equal(finished.kite.spent, '$28.99', 'its dated Spent stays readable');
+    assert.equal(finished.loom.funded, money(finished.loom.card[0]), 'the later goal reads its card share on the sheet');
+    assert.equal(finished.loom.assistant, finished.loom.card[0], 'and in the assistant packet');
+  }
+  // A purchase tagged to the LATER goal (loom), warm: before and after Savings pays the card, the sheet and the assistant follow the card.
+  const later = cardPurchase();
+  for (const row of later.rows) if (row.tags?.length) row.tags = [72102];
+  const memory = Memory.create();
+  for (const day of [0, 1, 5, 13]) {
+    const read = await readAll(memory, later, day);
+    for (const id of ['kite', 'loom']) {
+      assert.equal(read[id].funded, money(read[id].card?.[0] ?? null), id + ' day ' + day + ': the sheet shows the card share');
+      assert.equal(read[id].assistant, read[id].card?.[0] ?? null, id + ' day ' + day + ': the assistant shows the card share');
+    }
+  }
+  const afterPayment = await readAll(Memory.create(), later, 5);
+  assert.deepEqual(afterPayment.loom.card, [9.16, 222.86], 'the later share falls with the observed balance once the card is paid');
+  assert.equal(afterPayment.loom.badge, false, 'and its badge compares that share with the reduced claim: 9.16 of 222.86 is not funded');
+  const covered = await readAll(Memory.create(), later, 13);
+  assert.equal(covered.loom.badge, true, 'once the earlier goal finishes the same balance covers the reduced claim: funded');
+}
+
+module.exports = { proveFinishedGoalReleasesSavings, proveSurfacesAgreeOnTheCurrentShare };
 if (require.main === module) proveFinishedGoalReleasesSavings().then(() => console.log('PASS finished goals release Savings and open goals claim goal less Spent'), error => {
   console.error(error);
   process.exitCode = 1;

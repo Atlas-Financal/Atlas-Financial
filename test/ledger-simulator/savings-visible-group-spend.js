@@ -36,7 +36,7 @@ async function proveSavingsVisibleGroupSpend() {
   assert.ok(rowHtml, 'the group still opens');
   const sheet = walk(page.sandbox.StackSheet.html(page.context(), opening)).text;
   assert.match(sheet, /Spent \| \$27\.93/, 'the opened group knows the surviving member’s spend');
-  assert.equal(walk(rowHtml).text, 'Invented project | —', 'the row is a dash, without claiming the remaining need was funded');
+  assert.equal(walk(rowHtml).text, 'Invented project | $223.92 | of $251.85', 'the row shows the current share the card allocates, never a stored opening');
   assert.doesNotMatch(rowHtml, /sc-badge/, 'a cold observation does not prove opening funding');
 
   // Reuse the normal opening reader. A prior aggregate of both members
@@ -46,11 +46,12 @@ async function proveSavingsVisibleGroupSpend() {
     savingsItemOpenings: { asOf, version, anchorRevision, rows: [{
       key: group.id, members, asOf: '2026-10-09', amount: 251.85, trust: 'calculated',
     }] } } } });
-  const stale = await withOpening(['kite@2026-09-20', ...detail.members]);
-  assert.doesNotMatch(groupRow(stale), /sc-badge/, 'the old roster is not an opening for this narrower group');
-  const exact = await withOpening([...detail.members]);
-  assert.match(walk(groupRow(exact)).text, /\$251\.85 \| of \$251\.85/,
-    'an exact opening for the same roster supplies Funded independently of the remaining need');
+  // Funded is the current published share (Dot, #2307 7566070356): a stored opening, whether for an old roster or for this exact
+  // roster, is never read, so neither can change what the row shows.
+  for (const members of [['kite@2026-09-20', ...detail.members], [...detail.members]]) {
+    assert.equal(walk(groupRow(await withOpening(members))).text, 'Invented project | $223.92 | of $251.85',
+      'a stored opening does not supply or replace the current share');
+  }
 }
 
 module.exports = { proveSavingsVisibleGroupSpend };
