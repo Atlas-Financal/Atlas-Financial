@@ -313,11 +313,16 @@
     const paidKeys = new Set(fundingItems.filter(item => item?.paymentStatus === 'paid').map(item => item.key));
     const allItems = fundingItems.filter(item => item?.paymentStatus !== 'paid');
     const dated = item => item && typeof item.key === 'string' && typeof item.date === 'string';
-    const gone = new Set(!bounded ? [] : allItems.filter(item => dated(item) && item.date < pourStart).map(item => item.key));
+    // A finished goal (its own date has passed, #2307 7563892628) is display-only for the rest of this pay period: its need and
+    // reserve already left the backing's pour, and it leaves this one the same way. An item whose claim already nets its tagged
+    // Spent holds no card reserve for that same spend.
+    const finishedKeys = new Set(allItems.filter(item => item?.finished === true).map(item => item.key));
+    const spendClaimKeys = new Set(allItems.filter(item => item?.claimsFromSpend === true).map(item => item.key));
+    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && item.date < pourStart).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
       && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
-    const reserveCents = key => cardReserves.has(key) ? cardReserves.get(key).cents : 0;
+    const reserveCents = key => cardReserves.has(key) && !finishedKeys.has(key) && !spendClaimKeys.has(key) ? cardReserves.get(key).cents : 0;
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
     const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);

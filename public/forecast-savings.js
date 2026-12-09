@@ -1810,8 +1810,13 @@
   // (conservative). A posted linked refund to Savings after the date offsets only that
   // account's direct and card-payment amounts. Any row that cannot be placed against its account's
   // balance date withholds the goal allocation; it is never a zero.
-  function savingsReportedItemLiabilities(plan, day, opts, reported, withheld) {
+  function savingsReportedItemLiabilities(plan, day, opts, reported, withheld, finishedKeys) {
     const packet = currentPeriodActualsPacket(opts), transactions = packet?.transactions;
+    // A finished goal's tagged transactions are only its record (Dale, #821 7563806796): the observed balance alone funds the
+    // goals that remain, so money attributed to a finished occurrence is not subtracted from it again.
+    const finishedOwner = finishedKeys && finishedKeys.size
+      ? new Map((savingsTaggedTalliesFor(plan, day, packet)?.tagged?.evidence || [])
+        .filter(row => finishedKeys.has(row.occurrenceKey)).map(row => [row.transactionRef, row.occurrenceKey])) : null;
     const members = savingsItemMembership(plan, packet, true);
     const rows = [];
     if (!members || !members.size || !Array.isArray(transactions)) return { rows, reason: null };
@@ -1822,6 +1827,7 @@
     const charges = new Map(), refunds = new Map(), cardRefs = new Set();
     for (const tx of transactions) {
       if (!tx || !savingsItemMember(tx, plan, { packet }, true)) continue;
+      if (finishedOwner && finishedOwner.has(tx.id)) continue;
       const cents = savingsCents(tx.amount, true);
       if (cents == null) return hold;
       if (isRevolvingCardAccount(tx)) { if (cents > 0 && tx.coverageRef) cardRefs.add(tx.coverageRef); continue; }
@@ -1935,20 +1941,43 @@
     savingsDailyReserveContexts.set(occurrencePlan, { status: 'incumbent', payments: [] });
     const events = expandEvents(occurrencePlan,day,end,{ ...rosterOpts, savingsAllocationPolicy: undefined });
     const items=[], unresolved=[], seen=new Set();
+    // Dale (#821 7563782364), Dot's FINISH (#2307 7563892628): a goal is finished the day after its own date (or by an owner
+    // close, which already leaves it inactive); a finished goal claims nothing and takes no share, and its tagged
+    // transactions are only its record. An open goal claims max(0, goal less tagged Spent), the same facts Remaining reads;
+    // an unknown, withheld or retained operand leaves the existing claim (never a newly exact or smaller one).
+    let goalRelief = null;
+    const goalCost = id => {
+      const c = (plan.commitments || []).filter(item => item?.id === id);
+      return c.length === 1 && c[0].sinkingFund === true
+        ? { commitment: c[0], cost: commitmentPublicationCost(plan, c[0], day,
+          goalRelief ??= savingsReliefIndex(plan, day, opts), opts.settlementEvidence != null, opts) } : null;
+    };
     const append = row => {
       const key=row.id+'@'+(row.date||'undated'); if(seen.has(key))return; seen.add(key);
       const matches=events.filter(e => e.id===row.id && e.date===row.date && ['commitment','bill','reserve'].includes(e.kind));
-      const need=savingsCents(row.need), trust=row.confidence==='confirmed'?'calculated'
+      const goal = !row.source || row.source === 'commitment' ? goalCost(row.id) : null;
+      const finished = !!goal && savingsDate(row.date) && row.date < day;
+      let need=savingsCents(row.need), claimsFromSpend = false;
+      const goalCents = goal?.cost.originalCost?.status === 'known' ? savingsCents(goal.cost.originalCost.amount) : null;
+      const tally = goal?.cost.taggedSpend, spentCents = tally?.status === 'known' && !tally.retainedAsOf ? savingsCents(tally.amount) : null;
+      if (finished) need = 0;
+      else if (goalCents != null && spentCents != null && need != null) {
+        const claim = Math.max(0, goalCents - spentCents);
+        if (claim < need) { need = claim; }
+        claimsFromSpend = true;
+      }
+      const trust=row.confidence==='confirmed'?'calculated'
         : row.confidence==='estimated'?'estimated':'unknown';
       const item={key,id:row.id,label:row.label,date:row.date||null,scheduledDate:row.date||null,
         when:row.when||null,group:row.group||null,groupLabel:row.groupLabel||null,source:row.source||null,
         rank:row.rank || Number.MAX_SAFE_INTEGER,needed:need==null?null:need/100,
         neededRange:need==null&&!row.settlementUncertain&&row.amountMin!=null&&row.amountMax!=null?{min:row.amountMin,max:row.amountMax}:null,
-        ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : {}),
+        ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost} : {}),
         ...(row.paymentStatus ? {paymentStatus:row.paymentStatus,paidOn:row.paidOn,paymentRetired:false} : {}),
+        ...(finished ? { finished: true } : claimsFromSpend ? { claimsFromSpend: true } : {}),
         saved:null,inactive:false,trust,poolId:'combined-savings',needCents:need,savedCents:0,
         event:matches.length===1?matches[0]:null,dateBasis:'cash-planning-date'};
-      if(!row.date || need==null || trust==='unknown') unresolved.push({...item,saved:null,contribution:null,
+      if(!finished && (!row.date || need==null || trust==='unknown')) unresolved.push({...item,saved:null,contribution:null,
         reason:!row.date?'Planning date not established.':'Point requirement or evidence not established.'});
       else items.push(item);
     };
@@ -2029,7 +2058,8 @@
       : savingsReportedStockOverlap(opts, reported, day)
         || (unresolved.length ? 'Unresolved protected requirements withhold allocation; no date or priority is invented.' : null);
     const itemLiabilities = allocationReason ? { rows: null, reason: null }
-      : savingsReportedItemLiabilities(plan, day, opts, reported, coherenceReason);
+      : savingsReportedItemLiabilities(plan, day, opts, reported, coherenceReason,
+        new Set(items.filter(item => item.finished).map(item => item.key)));
     const allocationHold = allocationReason || itemLiabilities.reason;
     const allocationReady = !allocationHold;
     // Decision 1 (owner 2026-10-29): a hold caused only by the movement
@@ -2057,7 +2087,7 @@
       const cardReserves = savingsLinkTarget.cardReserves(plan, day, opts, reported, true);
       const pool = savingsLedgerPool({ cashCents: reported[savingsReportedCents], liabilities: itemLiabilities.rows,
         needs: items.map((item, rank) => ({ key: item.key, needDate: item.date, rank, unpaidCents: item.needCents,
-          cardReserveCents: cardReserves.has(item.key) ? cardReserves.get(item.key).cents : 0 })) });
+          cardReserveCents: !item.finished && !item.claimsFromSpend && cardReserves.has(item.key) ? cardReserves.get(item.key).cents : 0 })) });
       // A consumer that displays this dated cohort must use the same known
       // funds. E already accounts for applicable pending rows and refunds.
       if (savingsReportBeforeTaggedDebit.get(reported) === null)
