@@ -192,11 +192,13 @@ function observe(input) {
   }
   for (const hit of hits) {
     const { tx, map, row, original, debitId, byNote, explicit } = hit;
-    // A stable debit cannot confirm several cycles; several debits for one
-    // occurrence are ambiguous in this bounded protocol (no guessed allocation).
+    // A stable debit cannot confirm several cycles. Several debits for one occurrence stay together only when every
+    // one is the same kind of explicit evidence (a statement note, or a "card payment:" note that coverage pairs with
+    // the card's own credit); Forecast then counts them only if together they meet the minimum. Anything else is
+    // ambiguous in this bounded protocol (no guessed allocation).
     const cohort = hits.filter(h => h.row.id === row.id && h.original === original);
     if (transactions.filter(t => t.providerTransactionId === tx.providerTransactionId && t.pending !== true).length !== 1
-        || (cohort.length !== 1 && (!explicit || !cohort.every(h => h.explicit)))) continue;
+        || (cohort.length !== 1 && !(cohort.every(h => h.explicit) || cohort.every(h => h.byNote)))) continue;
     packet.payments.push({ id: row.id, scheduledDate: original, confirmed: true,
       intent: 'minimum', debitId, postedOn: tx.date, amount: tx.amount,
       currency: 'cad', fundingAccountId: map.canonical.id, pending: false, cashIncludedAsOf: asOf,

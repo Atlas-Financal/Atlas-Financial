@@ -54,7 +54,7 @@ const unpairedReceipt = amount => ['card', -amount, null, 'credit', {
 
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
-async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false, issuerCutoff, qualifiedSurplus = false } = {}) {
+async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false, issuerCutoff, qualifiedSurplus = false, extraSent = [], extraObligation, noteLegs } = {}) {
   const incomeRule = { eventId: 'payroll', payeePattern: 'Invented employer deposit',
     atlasAccountId: 'chequing-a', direction: 'credit' };
   const input = world(rows, { asOf, twoCards, identity: { rules: qualifiedSurplus ? [incomeRule] : [], billPaymentPayees: [] },
@@ -75,6 +75,14 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
         debitId: 'invented-early-minimum-debit', fundingAccountId: 'chequing-a',
         cashIncludedAsOf: qualifiedSurplus ? '2026-09-18' : '2026-10-02' }];
     }
+    if (extraSent.length) obligation.sentPayments = (obligation.sentPayments || []).concat(extraSent.map((r, i) => ({
+      scheduledDate: obligation.date, currency: 'cad', confirmed: true, pending: false, intent: 'minimum',
+      debitId: 'invented-split-debit-' + i, fundingAccountId: 'chequing-a', ...r })));
+    if (noteLegs) candidate.data.plan.cardMinimumCategoryEvidence = { source: 'lunchmoney-minimum-category', asOf: candidate.asOf,
+      payments: noteLegs.map((leg, i) => ({ id: obligation.id, scheduledDate: obligation.date, confirmed: true, intent: 'minimum',
+        currency: 'cad', fundingAccountId: 'chequing-a', pending: false, cashIncludedAsOf: candidate.asOf,
+        evidence: 'card-statement-minimum-note', debitId: String(i + 1).repeat(64).slice(0, 64), ...leg })) };
+    if (extraObligation) candidate.data.plan.obligations.push(extraObligation);
     if (issuerCutoff) {
       const scheduledDate = '2026-09-23';
       obligation.date = scheduledDate;
@@ -286,6 +294,25 @@ async function proveCreditDropdownPlannedRepayment() {
   const noSpill = await read(world, priorPair(100), { ...dueWindow, earlyPayment: 100 });
   assert.equal(noSpill.line('travelvisa').deduction.amount, 100, 'the no-charge period outflow is unchanged');
 
+  // #2301: one minimum met by two paired, noted payments, one sent in the previous pay period and one in the due
+  // period. Hand-computed: minimum 20 = 12 + 8, so the row is paid 20 / 20 (it read 8 / 20: only the due-period
+  // leg counted). A single 20 payment reads 20 / 20 in either period, so the split reads the same as the whole.
+  const leg = (amount, date) => postedPayment(amount).map(([account, value, , kind, extra]) => [account, value, date, kind, extra]);
+  const splitOptions = { asOf: '2026-10-06', earlyPayment: 0 };
+  const split = await read(world, [...leg(12, '2026-09-30'), ...leg(8, '2026-10-03')], splitOptions);
+  assert.equal(split.line('travelvisa').minimumPaid.amount, 20, 'a minimum split over two periods counts both payments');
+  assert.equal(split.line('travelvisa').minimumCovered.value, true);
+  assert.match(split.rowOf('travelvisa'), /\$20 \/ \$20$/);
+  assert.match(split.tile, /\$20 \/ \$20$/);
+  assert.equal(split.line('travelvisa').paidBack.amount, 8, 'the due period keeps only its own cash');
+  // Short of the minimum together: the early leg is still unproved, so only the due-period payment shows.
+  const shortSplit = await read(world, [...leg(12, '2026-09-30'), ...leg(5, '2026-10-03')], splitOptions);
+  assert.equal(shortSplit.line('travelvisa').minimumPaid.amount, 5, 'two legs short of the minimum count nothing early');
+  assert.equal(shortSplit.line('travelvisa').minimumCovered.value, false);
+  // A leg with no card-side receipt is unpaired: the pair is not proved, so the early leg stays out.
+  const unpairedLeg = await read(world, [...leg(12, '2026-09-30'), postedPayment(8)[0].slice(0, 2).concat(['2026-10-03', 'cash', postedPayment(8)[0][4]])], splitOptions);
+  assert.equal(unpairedLeg.line('travelvisa').minimumPaid.amount, 8, 'an unpaired leg does not complete the split');
+
   const upcoming = await read(world, earlyRows, { asOf: '2026-10-01', earlyPayment: 12 });
   const future = upcoming.views.find(view => view.start === '2026-10-02');
   const futureLine = future.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
@@ -297,7 +324,7 @@ async function proveCreditDropdownPlannedRepayment() {
   assert.equal(futureLine.minimumCovered.trust, 'unavailable');
 }
 
-module.exports = { proveCreditDropdownPlannedRepayment };
+module.exports = { proveCreditDropdownPlannedRepayment, loadWorld, read, postedPayment, pendingPayment };
 
 if (require.main === module) {
   proveCreditDropdownPlannedRepayment()

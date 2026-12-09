@@ -1464,7 +1464,8 @@
           || !['chequing-a', 'chequing-b'].includes(p.fundingAccountId)
           || typeof p.debitId !== 'string' || !/^[a-f0-9]{64}$/.test(p.debitId)
           || minimumCategoryAllocationConflict(plan, p)
-          || counts.get(p.debitId) !== 1 || (!explicit && keys.get(p.id + '@' + p.scheduledDate) !== 1)
+          || counts.get(p.debitId) !== 1
+          || (!explicit && p.evidence !== 'card-payment-note' && keys.get(p.id + '@' + p.scheduledDate) !== 1)
           || occurrences(row, p.scheduledDate, p.scheduledDate).length !== 1
           || (row.sentPayments != null && !Array.isArray(row.sentPayments))
           || (row.sentPayments || []).some(o => o.scheduledDate === p.scheduledDate)
@@ -1483,7 +1484,9 @@
       // minimum stays To confirm rather than sent with the issuer unknown.
       const satisfies = occurrence?.confidence === 'confirmed' && occurrence.amount > 0
         && Math.round(p.amount * 100) >= Math.round(occurrence.amount * 100);
-      if (explicit) {
+      // Several paired "card payment:" notes for one occurrence are one split payment: they count only together, and
+      // only when their total meets the minimum (the same rule as a statement note's legs).
+      if (explicit || (p.evidence === 'card-payment-note' && keys.get(p.id + '@' + p.scheduledDate) > 1)) {
         CardPeriodMovement?.collectStatementNote(statementNotes, p, occurrence);
         continue;
       }
