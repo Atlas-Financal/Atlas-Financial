@@ -91,7 +91,7 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.deepEqual([next.line.deduction.amount, next.view.stackSummary.surplus.amount, next.view.plannedPeriodClose],
     [0, 850, 1225], 'no second cash deduction for a prior purchase');
   assert.deepEqual([next.line.target.amount, next.line.stillToPayBack.amount, / \/ \$55<\/i>/.test(next.row)],
-    [55, 55, true], 'one prior unpaid purchase remainder reaches Forecast and Stack');
+    [55, 55, false], 'one prior unpaid purchase remainder reaches Forecast (the row prints spent, 0 here, so not the carry: #2281 b); the sheet line below carries it');
   assert.match(next.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*><span[^>]*>\$55<\/span>/);
 
   const latePair = paid(20, NEXT_LATE);
