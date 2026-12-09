@@ -741,4 +741,23 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   }
 }
 
+// #2281 (b): a short proved repayment prints in cents and is never rounded up to the spent figure (this pin moved here from the Ledger simulator's
+// credit-dropdown-payment-details case, whose world proves no repayment of current spending any more). Invented: 39.76 repaid of 40 spent.
+{
+  const { fns, win } = load();
+  const totals = { ...TOTALS.complete, currentRepaid: fig(39.76), currentSpent: fig(40) };
+  const line = { ...LINES[0], id: 'travelvisa', label: 'Invented card', status: 'to-go', spent: fig(40), currentPurchaseRepayment: fig(39.76), paid: fig(39.76) };
+  const ctx = context(totals);
+  ctx.Forecast.stackCreditLines = () => ({ lines: withTargets([line]), totals });
+  const el = container();
+  fns.credit(el, ctx);
+  const rows = el.innerHTML.split('<li>').slice(1).map(text);
+  assert.deepEqual(rows, ['Invented card +$39.76 / $40'], 'a short proved repayment prints in cents over the spent figure: ' + JSON.stringify(rows));
+  assert.ok(!/is-good/.test(el.innerHTML.split('<li>')[1]), 'and is not green: it has not reached what was spent');
+  assert.match(text(el.innerHTML), /^Credit paid back \/ total to pay back \$39\.76 \/ \$40 /, 'the head prints the same cents');
+  assert.match(text(win.StackSheet.html(ctx, 'card:travelvisa')), /Paid back \$39\.76(?![\d.])/, 'the sheet prints the same amount');
+  checks += 4;
+  console.log('  PASS  a short proved repayment prints in cents (39.76 of 40), never rounded up, plain, on the row, head and sheet');
+}
+
 console.log(`\nPASS Stack credit card and sheet (${checks})`);
