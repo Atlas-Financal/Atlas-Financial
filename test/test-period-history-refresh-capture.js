@@ -136,6 +136,34 @@ test('C6 offer() is fire-and-forget: never throws, single-flight, throttled, don
   assert.ok(lines.every(line => Object.keys(line).join() === 'type,closing,opening'), 'fixed fields only');
 });
 
+test('timed-out capture keeps the archive session until its worker stops', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { EventEmitter } = require('node:events');
+  const gate = require('../scripts/period-history-session-gate').create();
+  const worker = new EventEmitter(), terminated = Promise.withResolvers();
+  let terminations = 0;
+  worker.terminate = () => { terminations++; return terminated.promise; };
+  const logs = [];
+  const owner = Capture.create({ gate, spawn: () => worker, log: line => logs.push(JSON.parse(line)) });
+  const request = { canonical: {}, evidence: { payload: {} }, env: { [Capture.FLAG]: 'on' }, day: 'invented-day' };
+  assert.equal(owner.offer(request), 'started');
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(120000);
+  await Promise.resolve();
+  assert.equal(terminations, 1);
+  assert.equal(gate.tryAcquire(), null, 'the competing reader cannot acquire a session while termination is pending');
+  worker.emit('message', { closing: 'appended', opening: 'already-captured' });
+  assert.equal(gate.tryAcquire(), null, 'a late message cannot release a timed-out worker');
+  assert.equal(logs.length, 0);
+  worker.emit('exit', 1);
+  terminated.resolve(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(logs, [{ type: 'period-history-capture', closing: 'history-capture-timeout', opening: 'history-capture-timeout' }]);
+  const release = gate.tryAcquire();
+  assert.equal(typeof release, 'function', 'a waiting reader can acquire after exit');
+  release();
+});
+
 test('C9 an in-flight capture worker never holds process shutdown', async () => {
   // The owner unrefs whatever worker it starts.
   const { EventEmitter } = require('node:events');

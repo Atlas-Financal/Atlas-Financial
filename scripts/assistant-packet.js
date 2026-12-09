@@ -1340,7 +1340,8 @@ function currentBlock(data, asOf, advice, used, settlement) {
           source: 'Forecast.spendableHouseholdCash',
         })
       : unavailable('starting-cash-not-finite'),
-    creditRepayments: currentCreditRepayments(creditLines),
+    creditRepayments: settlement && settlement.kind === 'unavailable'
+      ? unavailable(settlement.reason) : currentCreditRepayments(creditLines),
     pending: used
       ? {
         status: 'ok',
