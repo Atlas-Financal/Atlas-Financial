@@ -304,7 +304,7 @@ function applyCardEstimate(packet, advice) {
   const strictEstimate = Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, estimate.basis);
   const projectionReason = strictEstimate ? estimate.reason : 'Projection waits until the card payment is confirmed. ' + estimate.reason;
   const current = packet.current || {};
-  for (const key of ['spendableHouseholdCash', 'nextSignificantObligations']) {
+  for (const key of ['spendableHouseholdCash', 'nextSignificantObligations', 'creditRepayments']) {
     if (current[key]) current[key] = tagCardEstimate(current[key], estimate);
   }
   const forecast = packet.forecast;
@@ -1189,11 +1189,21 @@ function facilityBalanceFields(row, balance, creditUnavailable) {
   };
 }
 
-function currentCreditRepayments(lines) {
+function currentCreditRepayments(credit) {
+  const lines = credit?.lines;
   if (!Array.isArray(lines)) return unavailable('current-credit-lines-unavailable');
+  // Keep the same silence boundary as the Credit sheet. A visible notice is
+  // not a payment to any card; only its already published fields leave here.
+  const unconfirmedPayments = Array.isArray(credit.unconfirmedPayments)
+    ? credit.unconfirmedPayments.filter(row => row && row.silentDestination !== true
+        && settlementDateValid(row.date) && Number.isFinite(row.amount)).map(row => ({
+      date: row.date, amount: money(row.amount),
+      ...(row.reason === 'card-payment-destination-conflict' ? { reason: row.reason } : {}),
+    })) : [];
   return {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
+    ...(unconfirmedPayments.length ? { unconfirmedPayments } : {}),
     lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
       if (cardActivityHold === true) {
         // The hosted Budget page can show the dated card reading; this
@@ -1210,6 +1220,7 @@ function currentCreditRepayments(lines) {
       return {
         id, label,
         paidBack: money(paidBack?.amount),
+        paidBackTrust: paidBack?.trust || 'unavailable',
         paidBackIncludesPending: paidBack?.reasons?.includes('includes-pending') === true,
         target: chargesUnknown && target.amount === 0 ? null : money(target?.amount),
         newChargesUnavailable: chargesUnknown,
@@ -1334,7 +1345,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
           source: 'Forecast.spendableHouseholdCash',
         })
       : unavailable('starting-cash-not-finite'),
-    creditRepayments: currentCreditRepayments(creditLines),
+    creditRepayments: currentCreditRepayments(active?.stackSummary?.credit),
     pending: used
       ? {
         status: 'ok',
