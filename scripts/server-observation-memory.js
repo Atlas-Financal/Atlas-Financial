@@ -331,6 +331,24 @@ function sameSavingsItem(a, b) {
   return a.key === b.key && isDeepStrictEqual(a.members, b.members) && isDeepStrictEqual(a.scope, b.scope);
 }
 
+function currentFirstSavingsPurchase(spend) {
+  return spend?.status === 'known' && !spend.retainedAsOf
+    ? spend.recon?.filter(tx => tx.amount > 0).map(tx => tx.date).sort()[0] || null : null;
+}
+
+function resolvedItemOpening(row, candidates, observedActivity, asOf) {
+  if (!row.fundingProof || row.spend?.status !== 'known' || row.spend.retainedAsOf) return null;
+  // A charge that still belongs to the item establishes its first-spend day.
+  const firstPurchase = currentFirstSavingsPurchase(row.spend);
+  if (!firstPurchase && (observedActivity || !row.fundingProof.anchorEligible)) return null;
+  // Two untouched observations can prove the earlier share as well. Never
+  // use an observation as its own opening, even when the tally is zero.
+  const opening = candidates.find(candidate => candidate.asOf < (firstPurchase || asOf));
+  if (!opening) return null;
+  const cents = Forecast.savingsLinkTarget.openingFunding(opening, row.fundingProof, firstPurchase);
+  return Number.isSafeInteger(cents) ? { asOf: opening.asOf, amount: cents / 100, trust: opening.trust, firstPurchase } : null;
+}
+
 // A qualified reading with no item activity may establish what the item held.
 // Keep the preceding day's candidate as well: a purchase has a day, not a time,
 // so a second reading on the purchase day cannot establish that day's opening.
@@ -347,8 +365,15 @@ function updateItemOpenings(previous, current, checkedAt) {
       candidates = [structuredClone(proof), ...candidates.filter(candidate => candidate.asOf < proof.asOf).slice(0, 1)];
     }
     if (!candidates.length && !observedActivity) return [];
+    const resolved = resolvedItemOpening(row, candidates, observedActivity, current.asOf);
+    // A tally-only row is excluded from today's allocation by design. It can
+    // keep an already-proved opening, not qualify a new one. A different first
+    // charge date, unknown tally or changed member/link scope breaks the carry.
+    const firstPurchase = currentFirstSavingsPurchase(row.spend);
+    const opening = row.tallyOnly === true && !proof && firstPurchase && held?.opening?.firstPurchase === firstPurchase
+      ? held.opening : resolved;
     return [{ key: row.key, members: row.members, scope: row.scope, candidates, observedActivity,
-      observedProof: proof }];
+      observedProof: proof, opening, tallyOnly: row.tallyOnly === true }];
   });
   return { version: current.version, anchorRevision: current.anchorRevision, asOf: current.asOf, checkedAt, rows };
 }
@@ -356,20 +381,15 @@ function updateItemOpenings(previous, current, checkedAt) {
 function itemOpeningsForDisplay(state, current, checkedAt) {
   if (!compatibleSavingsDisplay(state, current) || state.asOf !== current.asOf || state.checkedAt !== checkedAt) return null;
   const rows = current.rows.flatMap(row => {
-    if (!row.fundingProof || row.spend?.status !== 'known') return [];
+    if (row.spend?.status !== 'known' || row.spend.retainedAsOf) return [];
     const item = state.rows.find(entry => sameSavingsItem(entry, row));
-    if (!item || !isDeepStrictEqual(item.observedProof, row.fundingProof)) return [];
-    // The current ledger can remove a tag or replace a pending purchase. Only
-    // a charge that still belongs to the item establishes its first-spend day.
-    const firstPurchase = row.spend.recon?.filter(tx => tx.amount > 0).map(tx => tx.date).sort()[0] || null;
-    if (!firstPurchase && (item.observedActivity || !row.fundingProof.anchorEligible)) return [];
-    // Two untouched observations can prove the earlier share as well. Never
-    // use the new observation as its own opening, even when the tally is zero.
-    const opening = item.candidates.find(candidate => candidate.asOf < (firstPurchase || current.asOf));
-    if (!opening) return [];
-    const cents = Forecast.savingsLinkTarget.openingFunding(opening, row.fundingProof, firstPurchase);
-    return Number.isSafeInteger(cents) ? [{ key: row.key, members: row.members, asOf: opening.asOf,
-      amount: cents / 100, trust: opening.trust }] : [];
+    if (!item?.opening || item.tallyOnly !== (row.tallyOnly === true)
+        || !isDeepStrictEqual(item.observedProof, row.fundingProof)
+        || item.opening.firstPurchase !== currentFirstSavingsPurchase(row.spend)
+        || (!row.fundingProof && !item.tallyOnly)) return [];
+    const { asOf, amount, trust } = item.opening;
+    return [{ key: row.key, members: row.members, asOf, amount, trust,
+      ...(item.tallyOnly ? { tallyOnly: true } : {}) }];
   });
   return rows.length ? { asOf: current.asOf, version: current.version, anchorRevision: current.anchorRevision, rows } : null;
 }

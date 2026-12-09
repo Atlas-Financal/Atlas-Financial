@@ -477,13 +477,14 @@
     const candidates = Array.isArray(openings?.rows) && openings.asOf === asOf && links && openings.version === links.version
       && openings.anchorRevision === links.anchorRevision && links.asOf === asOf
       ? openings.rows.filter(entry => entry?.key === row.key && savingsDate(entry.asOf) && entry.asOf < asOf
+        && (entry.tallyOnly === true) === (row.tallyOnly === true)
         && Array.isArray(entry.members) && entry.members.length === members.length
         && entry.members.every((member, i) => member === members[i])) : [];
     const opening = candidates.length === 1 ? candidates[0] : null;
     const cents = savingsCents(opening?.amount);
     const spent = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
     if (cents == null || !['calculated', 'estimated'].includes(opening.trust) || spent == null
-        || savingsCents(allocation?.saved) == null) {
+        || (row.tallyOnly !== true && savingsCents(allocation?.saved) == null)) {
       // Before any tagged activity the current share is still the ordinary
       // Funded reading. It cannot establish Remaining on a cold start.
       const unspent = spent === 0 && !spend.recon?.length && !spend.hasPurchases;
@@ -734,6 +735,18 @@
   savingsLinkTarget.bindStackCardReserves = function (stack, reserves) {
     stackCardReserveEvidence.set(stack, reserves);
     return stack;
+  };
+
+  savingsLinkTarget.isTallyOnly = function (current, row) {
+    return current.stackSummary?.savings?.details?.some(detail => detail.key === row.key && detail.tallyOnly === true) === true;
+  };
+
+  // What the tagged display publishes beside a row's tally: the funding proof,
+  // and the tally-only flag when its members have all aged out of the pool.
+  savingsLinkTarget.rowEvidence = function (data, current, funding, row, scope) {
+    const fundingProof = savingsLinkTarget.fundingProof(data, current, funding, row, scope);
+    return { ...(savingsLinkTarget.isTallyOnly(current, row) ? { tallyOnly: true } : {}),
+      ...(fundingProof ? { fundingProof } : {}) };
   };
 
   // The detail sheet's opening is the actual nearest-first share from a clear
@@ -1629,23 +1642,29 @@
         && ids.every(id => id == null || id === '' || id === accountId)
         && cents != null && cents !== 0 && savingsDate(row.date) && row.date <= day && covered(row);
     };
+    const balanceDate = accountId => reported.balanceDates.find(item => item.accountId === accountId)?.date;
     const inclusion = (row, accountId) => {
-      const cutoff = reported.balanceDates.find(item => item.accountId === accountId)?.date;
+      const cutoff = balanceDate(accountId);
       return !savingsDate(cutoff) || cutoff === row.date ? null : cutoff > row.date;
     };
-    // A dated report remains readable on its own date, but it cannot fund a
-    // new pour whose needs already reflect a later, proved cash purchase.
-    // Check the positive contradiction independently of unrelated hold order.
+    // Keep the bank reading and the proved purchase. A same-day date does
+    // not say whether the reading includes the debit, so no current share
+    // can use either ordering as fact. A later debit uses the existing netting.
     for (const tx of transactions) {
       const accountId = householdCashLocationId(tx);
-      if (!accounts.has(accountId) || !qualified(tx, accountId) || inclusion(tx, accountId) !== false
+      const sameDay = balanceDate(accountId) === tx?.date;
+      if (!accounts.has(accountId) || !qualified(tx, accountId) || (!sameDay && inclusion(tx, accountId) !== false)
           || !(savingsCents(tx.amount, true) > 0) || tx.isGroup || tx.parentId != null
           || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
           || isInternalHouseholdTransfer(tx) || isTdCardPaymentIdentity(tx)) continue;
       const item = savingsItemMember(tx, plan, { packet });
-      if (item?.tagged === true && item.direction === 'charge') {
-        savingsReportBeforeTaggedDebit.set(reported, null);
-        break;
+      // The category link must also be the same proved settlement
+      // membership that the net backing allocation uses.
+      const linkedCharge = item?.direction === 'charge' && (item.tagged === true
+        || savingsItemMember(tx, plan, { packet }, true)?.occurrenceKey === item.occurrenceKey);
+      if (linkedCharge) {
+        savingsReportBeforeTaggedDebit.set(reported, sameDay ? 'savings-balance-withdrawal-order-unconfirmed' : null);
+        if (sameDay) break;
       }
     }
     const checked = new Set();
@@ -2009,7 +2028,7 @@
           cardReserveCents: cardReserves.has(item.key) ? cardReserves.get(item.key).cents : 0 })) });
       // A consumer that displays this dated cohort must use the same known
       // funds. E already accounts for applicable pending rows and refunds.
-      if (savingsReportBeforeTaggedDebit.has(reported))
+      if (savingsReportBeforeTaggedDebit.get(reported) === null)
         savingsReportBeforeTaggedDebit.set(reported, pool.funds.cents);
       items.forEach((item, i) => { const take = pool.shares[i].cents; item.savedCents = take ?? 0; item.saved = take == null ? null : take / 100; });
       // Savings audit (PR 3): each share depends on its own need and every

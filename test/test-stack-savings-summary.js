@@ -457,12 +457,14 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
     return { s: sav(byRole(advice, 'current')[0]), sf: advice.savingsFunding };
   };
   const goals = s => s.items.map(x => [x.id, x.saved, x.needed]);
-  // A dated balance and a later linked purchase of 500 from Savings: the trip's need is 100 (600 less the 500 it
-  // already took), and the reported 1,000 is poured as reported: trip 100 / 100, gift 600 / 600, 300 left.
+  // OD-028 (Dale, Dec 9): "yes" to stopping a proved-spent Savings withdrawal from funding another goal.
+  // https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7537868354
+  // This exception applies only to the proved later withdrawal; the dated bank reading is unchanged.
+  // The trip needs 100 (600 less its 500 purchase), so the next goal gets 400 and nothing is unallocated.
   const dated = engine(shipped, linked(1000, '2026-10-10', [{ date: '2026-10-12', amount: 500, account: 'savings' }]));
-  ok(JSON.stringify(goals(dated.s)) === JSON.stringify([['commitment:trip', 100, 100], ['commitment:gift', 600, 600]])
-    && dated.s.totals.balance === 1000 && dated.s.totals.unallocated === 300 && dated.s.items.every(x => x.trust === 'estimated'),
-    'a later purchase from Savings: the reported 1,000 poured as is: trip 100 / 100, gift 600 / 600, 300 left (dated: estimated)',
+  ok(JSON.stringify(goals(dated.s)) === JSON.stringify([['commitment:trip', 100, 100], ['commitment:gift', 400, 600]])
+    && dated.s.totals.balance === 1000 && dated.s.totals.unallocated === 0 && dated.s.items.every(x => x.trust === 'estimated'),
+    'a later purchase from Savings: dated reported balance stays intact; the pour cannot use cash already withdrawn',
     JSON.stringify(pick(dated.s)));
   // (a) An unpaid card charge of 500 for the trip: its need is 100, and the allocator withholds its own Saved. The card
   // pours the reported total as is: trip 100, gift 600, 300 left.
