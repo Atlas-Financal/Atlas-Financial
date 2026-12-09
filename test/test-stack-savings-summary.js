@@ -457,7 +457,9 @@ console.log('7. The card pours the reported total as is (owner ruling, Dale 2026
     return { s: sav(byRole(advice, 'current')[0]), sf: advice.savingsFunding };
   };
   const goals = s => s.items.map(x => [x.id, x.saved, x.needed]);
-  // The reported 1,000 stays dated. The proved later linked withdrawal of 500 leaves 500 available to pour.
+  // OD-028 (Dale, Dec 9): "yes" to stopping a proved-spent Savings withdrawal from funding another goal.
+  // https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-7537868354
+  // This exception applies only to the proved later withdrawal; the dated bank reading is unchanged.
   // The trip needs 100 (600 less its 500 purchase), so the next goal gets 400 and nothing is unallocated.
   const dated = engine(shipped, linked(1000, '2026-10-10', [{ date: '2026-10-12', amount: 500, account: 'savings' }]));
   ok(JSON.stringify(goals(dated.s)) === JSON.stringify([['commitment:trip', 100, 100], ['commitment:gift', 400, 600]])
