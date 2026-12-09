@@ -335,7 +335,7 @@ if (!hasPlaywright) {
       documentElement: { classList: { add() {}, remove() {}, toggle() {} }, style: {} }, body: { classList: { add() {}, remove() {}, toggle() {} }, style: {}, appendChild() {} } } };
   sandbox.window = sandbox; sandbox.globalThis = sandbox; vm.createContext(sandbox);
   for (const f of ['shell', 'waterfall', 'credit', 'sheet', 'cards']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', `public/stack-${f}.js`), 'utf8'), sandbox);
-  const world = (extra, unnamed, key = ':near') => {
+  const world = (extra, unnamed, key = ':near', mutate) => {
     const x = tagged([raw(), ...extra]);
     if (unnamed) {
       x.plan.commitments.forEach(c => { if (c.id === 'near') { c.sinkingFund = true; delete c.group; } });
@@ -344,6 +344,7 @@ if (!hasPlaywright) {
       x.data.plan = x.plan;
     }
     const packet = observe(x);
+    if (mutate) mutate(packet);
     const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
     const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
     const detail = view.stackSummary.savings.details.find(d => d.key.endsWith(key));
@@ -363,6 +364,17 @@ if (!hasPlaywright) {
   assert.doesNotMatch(held.html, /Spending could not be confirmed|Funding could not be confirmed/);
   const one = world(two.slice(0, 1), true);
   assert.match(one.html, /1 transaction in this item.s dates is still unreviewed/);
+  // A reviewed row the observer flags as an ambiguous pending/posted twin holds the tally too, but it is not "unreviewed in Lunch
+  // Money": generic reason, no count; an unreviewed row beside it does not turn the count back on (it would misdescribe the twin).
+  const twin = raw({ id: 'invented-twin', amount: '9.00', date: '2026-10-04' });
+  for (const rows of [[twin], [two[0], twin]]) {
+    const vague = world(rows, true, ':near', packet => { packet.transactions.find(tx => tx.amount === 9).pendingPostedAmbiguous = true; });
+    const vagueSpend = vague.detail.commitmentCost.taggedSpend;
+    assert.deepEqual([vagueSpend.status, vagueSpend.amount, vagueSpend.reason, vagueSpend.unreviewedCount], ['withheld', null, 'tag-tally-withheld', undefined],
+      'a hold not proved to be unreviewed rows in the dates keeps the generic reason');
+    assert.match(vague.html, /Spending could not be confirmed for this item\./);
+    assert.doesNotMatch(vague.html, /still unreviewed/);
+  }
   // Nothing else moved: a reviewed world still shows the known Spent and no pool wording for a named item.
   const clean = world([], false, 'group:club');
   assert.equal(clean.detail.commitmentCost.taggedSpend.status, 'known');

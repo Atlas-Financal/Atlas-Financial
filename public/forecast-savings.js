@@ -915,7 +915,8 @@
         const taggedOwner = evidence && evidence.state !== 'unresolved' ? evidence.occurrenceKey : null;
         if (tx.savingsSpendReviewUncertain !== false || tx.pendingPostedAmbiguous === true
             || taggedOwner && savingsPendingTwinUnproven(tx, packet)) {
-          uncertain.push({ date: tx.date, taggedOwner });
+          // Only a row Lunch Money itself shows as not reviewed, with a real date, is provably "unreviewed in this item's dates".
+          uncertain.push({ date: tx.date, taggedOwner, unreviewed: tx.savingsSpendReviewUncertain === true && Boolean(savingsDate(tx.date)) });
         } else if (!taggedOwner && classifyCurrentPeriodTransaction(tx, plan, { packet })?.needsConfirmation === true) {
           unsorted.push({ date: tx.date });
         }
@@ -937,8 +938,13 @@
       }
       const couldBelong = row => (!row.taggedOwner || row.taggedOwner === key)
         && (!savingsDate(row.date) || row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
-      const unreviewed = uncertain.filter(couldBelong).length;
-      if (unreviewed) { tallies.set(key, { ...withheld, unreviewed }); continue; }
+      const blocking = uncertain.filter(couldBelong);
+      // The count is stated only when every blocking row is proved unreviewed and dated in the window; an ambiguous twin or an
+      // undated row holds the tally the same way but keeps the generic reason.
+      if (blocking.length) {
+        tallies.set(key, blocking.every(row => row.unreviewed) ? { ...withheld, unreviewed: blocking.length } : withheld);
+        continue;
+      }
       let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
       const recon = [];
       for (const row of rows) {
