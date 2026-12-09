@@ -83,7 +83,7 @@ async function proveEarlierItemActivity() {
   const sparse = Memory.create();
   await update(sparse, event, 0, 29000);
   const refunded = await opened(await update(sparse, event, 3, 29000));
-  assert.equal(refunded.card[0], 9.16, 'after the earlier refund, the later item still reserves its own card purchase');
+  assert.equal(refunded.card[0], 38.15, 'after the earlier refund the later item receives what the observed pot leaves after the earlier goal');
   assert.equal(refunded.terms.get('Spent'), '$28.99');
   expectWithheld(refunded); // Funded is unproven here, so the Goal and Remaining are dashes together
 }
@@ -251,8 +251,11 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   assert.ok(shortened.liveOverlay.retainedSavingsSpend?.rows.some(row => row.key === ITEM));
   assert.ok(retained.liveOverlay.retainedRefresh);
   const [original, afterCharge, afterMove] = await Promise.all([before, charged, moved].map(opened));
-  assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [9.16, 222.86], [9.16, 222.86]],
-    'the reservation affects only its item and is not deducted again when settled');
+  // The observed balance funds the open goals due-date-first and an open goal claims its goal less its tagged Spent, with no card
+  // reserve for that same spend (Dot, #2307 7563892628). Before the card is paid the 28.99 is still in the observed pot, so loom
+  // holds 290 - 251.85 = 38.15 of its 222.86 claim; after the payment the pot is 261.01 and it holds 9.16: one subtraction.
+  assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [38.15, 222.86], [9.16, 222.86]],
+    'the claim follows the goal less its Spent and the share follows the observed balance, once');
   // Cold zero can show its current allocation. Remaining is the goal less the known Spent (Dale, #821 7556473671): the
   // whole $251.85 when nothing is spent, from the same figures cold or warm.
   assert.deepEqual([...original.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$251.85']]);

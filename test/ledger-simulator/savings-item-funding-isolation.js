@@ -64,7 +64,10 @@ async function proveSavingsItemFundingIsolation() {
   assert.deepEqual(moved.rows, [[FIRST, 222.86, 222.86], [SECOND, 38.15, 251.85]],
     'after the payment the observed pot falls by 28.99 and the later item\u2019s share falls with it, once');
   assert.equal(moved.stock, 261.01, 'the actual posted payment is visible in observed cash');
-  assert.deepEqual(sameDay.rows, moved.rows, 'a same-day payment reads as the posted one');
+  // Control, ambiguous: a same-day payment may or may not already be in the dated balance, so the later share stays HELD (not an
+  // exact figure) exactly as before; removing a duplicate reserve is not proof of order.
+  assert.equal(sameDay.rows[1][1], null, 'inclusion of a same-day reserve debit in the dated stock is unproven: held');
+  // Control, independently ordered: the payment dated after the balance reading is exact (see moved above).
   const [pending] = await read(purchase(72101, 2899, { pending: true }));
   assert.deepEqual(pending.rows, charged.rows, 'the sorted pending debit reserves the same item share');
 

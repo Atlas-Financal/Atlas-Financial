@@ -320,10 +320,10 @@
     const spendClaimKeys = new Set(allItems.filter(item => item?.claimsFromSpend === true).map(item => item.key));
     const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && item.date < pourStart).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
-      && (savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn
-        || finishedKeys.has(item.key) && item.date < pourStart)).map(item => item.key));
+      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
-    const reserveCents = key => cardReserves.has(key) && !finishedKeys.has(key) && !spendClaimKeys.has(key) ? cardReserves.get(key).cents : 0;
+    const reserveCents = key => !cardReserves.has(key) || finishedKeys.has(key) ? 0
+      : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? 0 : cardReserves.get(key).cents;
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
     const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);

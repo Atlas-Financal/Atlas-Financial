@@ -2090,7 +2090,11 @@
       const cardReserves = savingsLinkTarget.cardReserves(plan, day, opts, reported, true);
       const pool = savingsLedgerPool({ cashCents: reported[savingsReportedCents], liabilities: itemLiabilities.rows,
         needs: items.map((item, rank) => ({ key: item.key, needDate: item.date, rank, unpaidCents: item.needCents,
-          cardReserveCents: !item.finished && !item.claimsFromSpend && cardReserves.has(item.key) ? cardReserves.get(item.key).cents : 0 })) });
+          // Finished: no item-attributed reserve. An open goal whose claim already nets its tagged Spent does not hold that same spend
+          // twice, but an UNKNOWN reserve (a same-day payment that may or may not be in the dated balance, an unplaced card
+          // payment) stays unknown and holds the share: removing a duplicate is not proof of order.
+          cardReserveCents: item.finished ? 0 : !cardReserves.has(item.key) ? 0
+            : item.claimsFromSpend && cardReserves.get(item.key).cents !== null ? 0 : cardReserves.get(item.key).cents })) });
       // A consumer that displays this dated cohort must use the same known
       // funds. E already accounts for applicable pending rows and refunds.
       if (savingsReportBeforeTaggedDebit.get(reported) === null)

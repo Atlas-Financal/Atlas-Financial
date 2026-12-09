@@ -73,8 +73,7 @@ function copy(text, name) {
 const mutant = (from, to, label) => copy(replaceOnce(SOURCE, from, to, label), label.replace(/\W+/g, '-'));
 const ORDER = '        return da < db ? -1 : da > db ? 1 : a.rank - b.rank;';
 const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)\n'
-  + '      && (savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn\n'
-  + '        || finishedKeys.has(item.key) && item.date < pourStart)).map(item => item.key));';
+  + '      && savingsOccurrenceCutoff(item.key, item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));';
 const CUTOFF = "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);";
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
@@ -312,8 +311,7 @@ function audit(F) {
       // A goal finished by its own date (#2395, Dot's FINISH #2307 7563892628) holds no claim or share from the day after its
       // date, and leaves the card at the next opening.
       const gone = new Set(every.filter(i => i.finished === true || typeof i.date === 'string' && i.date < curStart).map(i => i.key));
-      const spent = new Set(every.filter(i => typeof i.date === 'string'
-        && (dayAfter(i.date, 14) < shownOn || i.finished === true && i.date < curStart)).map(i => i.key));
+      const spent = new Set(every.filter(i => typeof i.date === 'string' && dayAfter(i.date, 14) < shownOn).map(i => i.key));
       const rows = (funding && Array.isArray(funding.rows) ? funding.rows.filter(row => row.paymentStatus !== 'paid') : [])
         .map(row => ({ ...row, members: row.members.filter(m => !spent.has(m)) })).filter(row => row.members.length > 0)
         .map(row => ({ ...row, pouring: row.members.filter(m => !gone.has(m)) }));

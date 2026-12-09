@@ -52,10 +52,12 @@ async function proveFinishedGoalReleasesSavings() {
   assert.match(late.kiteSheet, /Spent[^$]*\$100/, 'the finished goal\u2019s sheet shows its tagged Spent');
   assert.match(late.kiteSheet, /Invented kite supplier/, 'and lists the tagged transaction');
 
-  // At the next opening the finished goal leaves the roster; the goals that remain are unaffected.
+  // In the next pay period the finished goal is still its record only (OD-062: listed with its tally, no figures, outside the
+  // totals) until two weeks after its date; the goals that remain are unaffected.
   const next = await read(15);
-  assert.equal(next.kite, null, 'next pay period: the finished goal is no longer on the card');
+  assert.deepEqual(next.kite, [null, null], 'next pay period: the finished goal is a figure-less record');
   assert.deepEqual(next.loom, [222.86, 222.86]);
+  assert.equal(next.totals.needed, 222.86);
 
   // Open goal part-spent: its claim is the goal less the tagged Spent, so the released cash reaches the later goal.
   const part = await read(1, tagged(990002, KITE_TAG, 10000, '2026-10-10'));
