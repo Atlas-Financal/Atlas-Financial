@@ -221,16 +221,6 @@ function versionIdentifier(env) {
   return { gitSha: null, source: 'unknown' };
 }
 
-function effectiveAsOf(data) {
-  const overlay = data && data.liveOverlay;
-  if (overlay && overlay.applied === true && overlay.effectiveAsOf) {
-    return overlay.effectiveAsOf;
-  }
-  return (data && data.plan && data.plan.opening && data.plan.opening.asOf)
-    || (data && data.meta && data.meta.asOf)
-    || null;
-}
-
 // The page's own PA-5 (#775) verdict, owned by Forecast (finish-line audit
 // finding 12): a refresh rejected before any household date was observed
 // reads unavailable here exactly as it does on the Budget page. Card coverage
@@ -950,9 +940,8 @@ function scheduledPaymentEvents(action, events) {
 // The Budget page's own Forecast call (finish-line audit finding 12): one
 // shared input builder, so the packet and the page give the same figures for
 // the same served data.
-function forecastAdvice(data, periods, settlementEvidence) {
+function forecastAdvice(data, asOf, periods, settlementEvidence) {
   const plan = data && data.plan;
-  const asOf = Forecast.budgetAsOf(data);
   if (!plan || !asOf) return null;
   // collectHeldTransactions only adds currentPeriodAction.heldTransactions
   // (projected by heldCurrentPeriodProjection below); every figure is the page's.
@@ -1099,7 +1088,7 @@ function retainedRefreshMetadata(retained, check) {
     ...(retained.figureTrust === 'estimated' ? { figureTrust: 'estimated' } : {}) };
 }
 
-function metadataBlock(data, opts, advice, settlement) {
+function metadataBlock(data, asOf, opts, advice, settlement) {
   const salaryMatcherDiagnostic = SalaryDiagnostic.project(
     data?.liveOverlay?.observationReceipt?.salaryMatcherDiagnostic);
   const overlay = data && data.liveOverlay;
@@ -1122,7 +1111,7 @@ function metadataBlock(data, opts, advice, settlement) {
     generatedAt: opts.now,
     canonicalAsOf: canonicalAsOf(data),
     liveObservationAsOf: liveAsOf,
-    effectiveAsOf: effectiveAsOf(data),
+    effectiveAsOf: asOf,
     version: versionIdentifier(opts.env),
     ...(salaryMatcherDiagnostic ? { observationReceipt: { salaryMatcherDiagnostic } } : {}),
     sourceCheck: projectSourceCheck(opts.sourceCheck),
@@ -1332,7 +1321,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
       ? { status: 'unavailable', value: null, reason: unavailableReason,
         ...cardCoverageIssueFields(data, advice),
         observedCash: Number.isFinite(spendable) ? money(spendable) : null,
-        asOf, source: 'Forecast.recommend' }
+        asOf: openingCash.asOf, source: 'Forecast.recommend' }
       : openingCash.status === 'unavailable'
       ? { status: 'unavailable', value: null, reason: openingCash.reason,
         asOf: canonicalAsOf(data), source: 'Forecast.spendableHouseholdCash' }
@@ -2075,16 +2064,16 @@ function buildPacket(opts) {
     : (fs.existsSync(opts.questionsPath || DEFAULT_QUESTIONS)
       ? fs.readFileSync(opts.questionsPath || DEFAULT_QUESTIONS, 'utf8')
       : '');
-  const asOf = effectiveAsOf(data);
+  const asOf = Forecast.budgetAsOf(data);
   // ATLAS-080: normalize the served settlement outcome once. Only a
   // qualified outcome's verified effective evidence is threaded into
   // Forecast; an unavailable outcome withholds below and passes no
   // evidence anywhere.
   const settlement = settlementOutcomeOf(data);
   const qualifiedEvidence = settlement.kind === 'qualified' ? settlement.evidence : null;
-  const advice = forecastAdvice(data, periods, qualifiedEvidence);
+  const advice = forecastAdvice(data, asOf, periods, qualifiedEvidence);
   const used = Forecast.utilisation(data.debts, data.revolvingExtra, data.plan);
-  const debtProj = projectDebtsFromAdvice(data, Forecast.budgetAsOf(data), advice);
+  const debtProj = projectDebtsFromAdvice(data, asOf, advice);
   const packet = {
     schema: SCHEMA,
     writesCanonicalState: false,
@@ -2100,7 +2089,7 @@ function buildPacket(opts) {
     policy: {
       decisionPosture: projectDecisionPosture(data),
     },
-    metadata: metadataBlock(data, {
+    metadata: metadataBlock(data, asOf, {
       now: opts.now || new Date().toISOString(),
       env: opts.env || process.env,
       sourceCheck: opts.sourceCheck,

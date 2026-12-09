@@ -101,7 +101,32 @@ function checkAssistantSchedule(data, view, bill) {
   return packet.forecast;
 }
 
+async function proveCanonicalScheduleDate() {
+  const data = inventedPlan();
+  data.meta.asOf = YESTERDAY;
+  data.debts = [];
+  delete data.plan.cardPurchaseCoverage;
+  data.plan.bills = data.plan.bills.filter(row => row.id === NEW_UTILITY.id);
+  assert.equal(data.liveOverlay, undefined);
+  const { page, action, recommendation } = await render(data);
+  assert.equal(action.asOf, YESTERDAY, 'the page plans on the served day, not the opening day');
+  const F = page.context().Forecast;
+  const packet = buildPacket({ data, periods: { monthly: [] }, questionsMarkdown: '', env: {},
+    now: YESTERDAY + 'T18:00:00Z' });
+  const { nextDue, nextPaymentOut } = packet.current.nextSignificantObligations;
+  const stackDue = F.nextDue(recommendation.sim.events, action.asOf);
+  const stackPayment = F.nextPaymentOut(recommendation.sim.events, action.asOf);
+  assert.deepEqual([stackDue.due, stackDue.daysUntil, stackPayment.date, stackPayment.daysUntil],
+    [PAYDAY, 1, PAYDAY, 1], 'the fixture has exactly one day until the next bill and payment');
+  assert.deepEqual([nextDue.date, nextDue.daysUntil, nextPaymentOut.date, nextPaymentOut.daysUntil],
+    [stackDue.due, stackDue.daysUntil, stackPayment.date, stackPayment.daysUntil]);
+  assert.equal(packet.metadata.effectiveAsOf, YESTERDAY);
+  assert.equal(packet.metadata.canonicalAsOf, Fixture.OPENING, 'the opening keeps its own provenance');
+  assert.equal(packet.metadata.liveObservationAsOf, null, 'the served day is not a live reading');
+}
+
 async function provePaydayPreviousDayBudget() {
+  await proveCanonicalScheduleDate();
   const mock = await provider({ accountId: 731717 });
   const realRead = fs.readFileSync;
   fs.readFileSync = (file, ...args) => {
