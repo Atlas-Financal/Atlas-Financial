@@ -27,13 +27,16 @@ function paid(amount, date = '2026-09-30') {
       category_name: 'Transfer' }],
   ];
 }
-async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null } = {}) {
+async function read(world, day, rows, { stale = false, minimum = 25, secondMinimum = null, cardBalance = null, statement = false } = {}) {
   const expectedStart = day === CLOSE ? BASE : NEXT;
   const input = world(rows, { asOf: day, minimumDate: '2026-09-25', identity, edit(candidate) {
     candidate.data.plan.obligations[0].amount = minimum;
     if (cardBalance !== null) candidate.payload.accounts[3].balance = cardBalance;
     if (secondMinimum !== null) candidate.data.plan.obligations.push({ ...candidate.data.plan.obligations[0],
       id: 'invented-next-card-minimum', date: '2026-10-11', amount: secondMinimum });
+    // Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379).
+    if (statement) candidate.data.plan.obligations[0].statementOccurrences = [{ scheduledDate: '2026-09-25',
+      dueDate: '2026-09-25', minimum, currency: 'cad', confidence: 'confirmed' }];
     for (const account of candidate.payload.accounts) {
       const observed = stale && account === candidate.payload.accounts[3] ? '2026-09-16' : day;
       account.last_fetch = account.plaid_last_successful_update
@@ -65,9 +68,13 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.deepEqual([before.line.target.amount, before.line.paidBack.amount, before.line.stillToPayBack.amount],
     [100, 45, 55], 'one posted pair pays the prior target once');
   assert.match(before.row, / \/ \$100<\/i>/);
-  const minimumOnly = await read(world, NEXT, paid(20));
+  const minimumOnly = await read(world, NEXT, paid(20), { statement: true });
   assert.deepEqual([minimumOnly.line.minimum.amount, minimumOnly.line.target.amount, minimumOnly.line.stillToPayBack.amount],
     [5, 5, 5], 'the existing minimum-only carry remains five');
+  // The same 20-of-25 payment against a planned (not statement) minimum carries nothing (#2379).
+  const plannedOnly = await read(world, NEXT, paid(20));
+  assert.deepEqual([plannedOnly.line.minimum.amount, plannedOnly.line.target.amount, plannedOnly.line.stillToPayBack.amount],
+    [null, 0, 0], 'a shortfall against a planned minimum is not carried');
   const settled = await read(world, NEXT, [purchase, ...paid(100)]);
   assert.deepEqual([settled.line.target.amount, settled.line.stillToPayBack.amount], [0, 0]);
   assert.doesNotMatch(settled.sheet, /Earlier purchases to repay/);
@@ -95,7 +102,7 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.match(next.sheet, /<dt>Earlier purchases to repay<\/dt><dd[^>]*><span[^>]*>\$55<\/span>/);
 
   const latePair = paid(20, NEXT_LATE);
-  const late = await read(world, NEXT_LATE, [...history, ...latePair], { secondMinimum: 30 });
+  const late = await read(world, NEXT_LATE, [...history, ...latePair], { secondMinimum: 30, statement: true });
   assert.deepEqual([late.line.minimum.amount, late.line.target.amount, late.line.paidBack.amount,
     late.line.stillToPayBack.amount, late.line.deduction.amount],
     [30, 85, 20, 65, 30], 'the confirmed minimum payment reduces the combined target exactly once');
@@ -117,7 +124,7 @@ async function proveUnpaidCardPurchaseCarry() {
   assert.deepEqual([unmarkedWithMinimum.line.target.amount, unmarkedWithMinimum.line.stillToPayBack.amount],
     [85, 85], 'amount/destination alone cannot turn backfill into a minimum-confirmed carry repayment');
 
-  const partlyPaid = await read(world, NEXT, [purchase, ...paid(20)], { secondMinimum: 30 });
+  const partlyPaid = await read(world, NEXT, [purchase, ...paid(20)], { secondMinimum: 30, statement: true });
   assert.deepEqual([partlyPaid.line.minimum.amount, partlyPaid.line.target.amount,
     partlyPaid.line.stillToPayBack.amount, partlyPaid.line.deduction.amount],
     [35, 110, 110, 35], '80 carry includes the older five: add this period’s own 30, not the combined 35');
