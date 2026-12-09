@@ -15,6 +15,8 @@
 const { isDeepStrictEqual } = require('node:util');
 const { Worker } = require('node:worker_threads');
 const { join } = require('node:path');
+const { createHash } = require('node:crypto');
+const { readdirSync, readFileSync } = require('node:fs');
 const SessionGate = require('./period-history-session-gate');
 const ObservationMemory = require('./server-observation-memory');
 
@@ -50,13 +52,13 @@ function enabled(env) {
 }
 
 // A complete, non-withheld, service-ENV retained picture: the only thing ever saved or restored.
-function validPicture(p) {
+function validPicture(p, proven = false) {
   return isObject(p) && isObject(p.context) && p.credentialSource === 'env'
     && p.householdAccountId != null && p.lastBudgetAccountId === p.householdAccountId
     && typeof p.checkedAt === 'string' && ISO.test(p.checkedAt) && Number.isFinite(Date.parse(p.checkedAt))
     && isObject(p.data) && p.data.liveOverlay?.applied === true
     && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data)
-    && projectable(p);
+    && projectable(p, proven);
 }
 // The picture must be USABLE, not only well-formed: it is proved by running, in a guarded dry run, the same path the page
 // runs on it. That is the retained dated projection the server serves (live-plan withLatestCompleteRefresh), then the
@@ -65,7 +67,7 @@ function validPicture(p) {
 // date that is not a real calendar day (Forecast.financialDate, the existing date helper) rejects the row, so an
 // incomplete or mistyped plan is never installed, whatever field it is missing. This class is closed here once: the test
 // asserts a family of structurally incomplete pictures, not one example.
-function projectable(p) {
+function projectable(p, proven = false) {
   try {
     const Live = require('./live-plan');
     const Forecast = require('../public/forecast');
@@ -77,6 +79,9 @@ function projectable(p) {
     if (!isObject(plan) || !Array.isArray(plan.bills) || !plan.bills.every(isObject) || !isObject(plan.budget) || !Array.isArray(plan.budget.categories)
       || !isObject(plan.startingCash) || !Array.isArray(plan.startingCash.breakdown) || !plan.startingCash.breakdown.every(isObject)
       || !isObject(p.data.meta) || !isObject(p.data.refreshTrust) || !isObject(p.data.liveOverlay.currentPeriodActuals)) return false;
+    // The same code already ran the dry run below on these exact bytes when the picture was saved (see `proofOf`), so the
+    // run is not repeated; everything above, which is cheap, always is.
+    if (proven) return true;
     const shown = Live.withLatestCompleteRefresh(p, { source: null, qualified: false, checkedAt: null, attemptedAt: null,
       reason: 'current-plan-withheld' });
     const retained = shown?.liveOverlay?.retainedRefresh;
@@ -88,11 +93,32 @@ function projectable(p) {
     return true;
   } catch (_) { return false; }
 }
+// What a restore may rely on instead of repeating the dry run: the picture was saved by code whose sources are the same as
+// this process's (every direct .js file in public/ and scripts/, so no file the dry run can reach is left out, and the
+// Node version), and the picture's bytes are the ones that passed. A saved record without it, or with a different
+// fingerprint (any deploy that changes one of those files), is validated in full exactly as before.
+let fingerprint = null;
+function engineFingerprint() {
+  if (fingerprint) return fingerprint;
+  const hash = createHash('sha256');
+  hash.update(process.version + '\n');
+  for (const dir of ['public', 'scripts']) {
+    const root = join(__dirname, '..', dir);
+    for (const name of readdirSync(root).filter(file => file.endsWith('.js')).sort()) {
+      hash.update(dir + '/' + name + '\0');
+      hash.update(readFileSync(join(root, name)));
+      hash.update('\0');
+    }
+  }
+  return (fingerprint = hash.digest('hex'));
+}
+const digestOf = picture => createHash('sha256').update(JSON.stringify(picture)).digest('hex');
+const proofOf = picture => ({ engine: engineFingerprint(), picture: digestOf(picture) });
 // The saved text for a picture, or null when it is not one this module may save.
 function encode(picture) {
   try {
     if (!validPicture(picture)) return null;
-    const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture });
+    const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture, proof: proofOf(picture) });
     return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
   } catch (_) { return null; }
 }
@@ -101,8 +127,13 @@ function decode(text) {
   try {
     if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) return null;
     const parsed = JSON.parse(text);
-    if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || Object.keys(parsed).length !== 3) return null;
-    return validPicture(parsed.picture) ? parsed.picture : null;
+    const keys = Object.keys(parsed || {}).length;
+    if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || keys !== (parsed.proof === undefined ? 3 : 4)) return null;
+    // Proven only by an exact match on both parts; anything else (no proof, other code, other bytes) gets the full check.
+    const proof = parsed.proof;
+    const proven = isObject(proof) && Object.keys(proof).length === 2 && proof.engine === engineFingerprint()
+      && isObject(parsed.picture) && proof.picture === digestOf(parsed.picture);
+    return validPicture(parsed.picture, proven) ? parsed.picture : null;
   } catch (_) { return null; }
 }
 
@@ -337,4 +368,4 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   return Object.freeze({ ready, offer, attestRestore });
 }
 
-module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, create };
+module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, create, engineFingerprint };

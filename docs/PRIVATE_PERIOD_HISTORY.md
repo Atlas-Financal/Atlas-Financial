@@ -446,6 +446,11 @@ public output.
   30 s. Restore lines carry `validationMs`, whole milliseconds, never content.
 - **Size**: one row, capped at 8 MiB of UTF-8 bytes.
 - **Usable**: a saved row is installed only if the page can build its dated retained display from it (dates, metadata and plan present); a row that is well-formed but incomplete is ignored at restore.
+  The dry run that proves this (the page's own build path, `Forecast.recommend` on the saved plan) costs time linear in the
+  picture's transactions. A saved record carries a `proof`: a fingerprint of every `.js` file in `public/` and `scripts/` plus
+  the Node version, and a digest of the picture's bytes. A restore whose fingerprint equals this process's and whose digest
+  matches does not repeat the dry run (the same code already ran it on those bytes); the cheap structural checks always run.
+  A record without a proof, saved by other code, or with changed bytes gets the full dry run.
 
 **Owner setup (one time, only if the archive above is already running).** Paste the
 block below into Neon's SQL Editor and run it once. It reuses the existing writer

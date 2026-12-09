@@ -197,7 +197,9 @@ test('R7 privacy boundary: only the store sees the picture; no file, no log cont
   const record = db.writes[0].record;
   for (const secret of [CANARY, SECRET, 'postgresql://']) assert.ok(!record.includes(secret), 'the saved picture holds no secret: ' + secret);
   const body = JSON.parse(record);
-  assert.deepEqual(Object.keys(body).sort(), ['picture', 'schema', 'source']);
+  assert.deepEqual(Object.keys(body).sort(), ['picture', 'proof', 'schema', 'source']);
+  assert.deepEqual(Object.keys(body.proof).sort(), ['engine', 'picture'], 'the proof is two digests and nothing else');
+  for (const digest of Object.values(body.proof)) assert.match(digest, /^[0-9a-f]{64}$/);
   assert.deepEqual(Object.keys(body.picture).sort(), Object.keys(p.observations.exportClear()).sort(), 'exactly what the retained picture already holds');
   for (const out of [p.out, ...[]]) for (const line of out.lines) {
     assert.match(line, /^\{"type":"retained-picture","outcome":"[a-z-]+"\}$/, 'log lines are fixed codes only');
@@ -771,4 +773,54 @@ test('W3 a restore validation is bounded by how long the refresh may run, not by
   save.observations.publish('k', evidence, display(complete()));
   await save.store.offer(ENV);
   assert.deepEqual(outcomes(save.out), ['save-validation-timeout'], 'a save keeps the shorter bound');
+});
+
+// #2242 follow-up (boot line: restored, validationMs 38694). The restore's dry run is the page's own build path and costs
+// time linear in the picture's transactions. When the same code already ran it on these exact bytes at save, it is not
+// repeated; any other record, code or bytes still gets the full check.
+test('P1 a restore proved by the same code and the same bytes skips the dry run; anything else runs it', async () => {
+  const picture = (() => { const p = process_(fakeDatabase()); p.observations.publish('k', evidence, display(complete())); return p.observations.exportClear(); })();
+  const text = Pictures.encode(picture);
+  const record = JSON.parse(text);
+  // Count the dry run through the one thing only it does: build the retained display with Live.withLatestCompleteRefresh.
+  let dryRuns = 0;
+  const live = Live.withLatestCompleteRefresh;
+  Live.withLatestCompleteRefresh = (...args) => { dryRuns++; return live.apply(Live, args); };
+  try {
+    assert.ok(Pictures.decode(text), 'a proved record decodes');
+    assert.equal(dryRuns, 0, 'proved by this code and these bytes: no dry run');
+    const older = { ...record }; delete older.proof;
+    assert.ok(Pictures.decode(JSON.stringify(older)), 'a record from before the proof existed still decodes');
+    assert.equal(dryRuns, 1, '... by the full check');
+    const otherCode = { ...record, proof: { ...record.proof, engine: '0'.repeat(64) } };
+    assert.ok(Pictures.decode(JSON.stringify(otherCode)), 'a record saved by other code decodes');
+    assert.equal(dryRuns, 2, '... by the full check');
+    const otherBytes = JSON.parse(text);
+    otherBytes.picture.checkedAt = new Date(Date.parse(otherBytes.picture.checkedAt) + 1000).toISOString();
+    assert.ok(Pictures.decode(JSON.stringify(otherBytes)), 'a record whose picture changed after it was proved decodes');
+    assert.equal(dryRuns, 3, '... by the full check');
+    // A proof never rescues a picture the checks that always run reject.
+    const broken = JSON.parse(text);
+    broken.picture.data.plan.bills = 'invented';
+    broken.proof.picture = require('node:crypto').createHash('sha256').update(JSON.stringify(broken.picture)).digest('hex');
+    assert.equal(Pictures.decode(JSON.stringify(broken)), null, 'a forged proof over an unusable picture is still refused');
+    // A proof with extra or missing parts is not a proof.
+    assert.ok(Pictures.decode(JSON.stringify({ ...record, proof: { ...record.proof, extra: 1 } })));
+    assert.equal(dryRuns >= 4, true, 'a malformed proof gets the full check');
+  } finally { Live.withLatestCompleteRefresh = live; }
+  assert.match(Pictures.engineFingerprint(), /^[0-9a-f]{64}$/);
+  assert.equal(Pictures.engineFingerprint(), Pictures.engineFingerprint(), 'stable within a process');
+});
+
+test('P2 the dry run does not depend on today\'s date, so a picture proved on one day is proved on the next', async () => {
+  const text = (() => { const p = process_(fakeDatabase()); p.observations.publish('k', evidence, display(complete())); return Pictures.encode(p.observations.exportClear()); })();
+  const record = JSON.parse(text);
+  const noProof = JSON.stringify({ schema: record.schema, source: record.source, picture: record.picture });
+  const real = Date.now;
+  try {
+    for (const days of [0, 1, 40, 400]) {
+      Date.now = () => real() + days * 86400000;
+      assert.ok(Pictures.decode(noProof), 'the full dry run passes ' + days + ' days later');
+    }
+  } finally { Date.now = real; }
 });
