@@ -146,7 +146,7 @@ the repository are used; no household figures.
 | Separate cash-opening-to-payday proof cutoff on 2026-12-19 | #1611 7234055667; #1620 7234197077 | Lead (dated work) | Confirmed by the lead; not fixed by rolling the card opening. Needs its own fix before that date |
 | Proof that period closes are saved | #1620 7233385595, 7233619845 | Lead | No stored receipt for the close of the period that ended 2026-11-19 was found; route recovery if it is missing. Require a dated stored receipt for the 2026-12-03 close. Related: §9b F6 (with a late-evening sync no scheduled window sees a same-day balance) and §9d rank 7 (an unsaved past period is redrawn and printed like history) |
 | 2027 statutory tables and the dated pay step | #1620 7233617162 (item 9) | Lead to place | Do before January; the lead targets January prerequisites by 12-10 |
-| Astra's calendar items | #1611 7233167483 | Lead to place | Statutory source review due 2026-12-15; insurance terms to confirm in February 2027; Node 24 support ends 2028-04-30. Give each an owner and a reminder or an automatic rollover |
+| Astra's calendar items | #1611 7233167483 | Lead to place | ~~Statutory source review due 2026-12-15~~ (closed 2026-12-09: `EXT-CRA-PAYROLL-2027-001` in `docs/knowledge_evidence/register.json` and `docs/source_intake/EMPLOYMENT_PENSION_FACTS_2026-08-13.md` §9 refreshed to cite merged 2027 CRA contribution limits from PR #1244 and T4127 124th-edition federal tables from PR #2291; next `review_by` 2027-06-15); insurance terms to confirm in February 2027; Node 24 support ends 2028-04-30. Give each remaining item an owner and a reminder or an automatic rollover |
 
 ### 4. Bills
 
