@@ -94,12 +94,28 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // `repaid` is 0 only for a card with no paying-side debit and complete evidence: Forecast then publishes a known zero repaid
   // (estimated, like the paying-side total) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
   assert.equal(line.currentPurchaseRepayment.amount, repaid);
+  if (line.headPair) {
+    // A balance-only card (a hand-entered statement) prints its own published pair: the ledger-noted paying-side payments
+    // over its latest reported balance (Dale, 2026-12-09), not a dash. The pair's repaid side is the paying-side amount.
+    assert.equal(line.headPair.repaid.amount, amount, 'the pair repaid is the noted paying-side amount');
+    assert.match(plain(row), new RegExp((amount > 0 ? '\\+' : '') + '\\$' + amount + ' / \\$[\\d,]+'), 'the row prints repaid over the balance');
+  } else {
   if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated', 'never surer than the paying-side total it rests on');
   if (repaid === 0) assert.equal(plain(row).replace(/^.*?(\$[\d,.]+).*$/, '$1').match(/\$/g).length, 1, 'the row prints only the known zero repaid');
   else assert.doesNotMatch(plain(row), /\$/, 'the row prints no paying-side amount');
+  }
   // The head prints the withheld current-spending totals: one dash. The published paid back / target totals still reconcile, worked from the lines.
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
-  assert.equal(credit.totals.currentRepaid.amount, null);
+  // With a balance-only card in the world, the head is the sum of the cards' published pairs when every card has one (the
+  // balance-only card's noted payments over its balance), and withheld whole otherwise (Dale, 2026-12-09).
+  const pairs = credit.lines.filter(item => item.id !== 'heloc')
+    .map(item => item.headPair || { owed: item.spent, repaid: item.currentPurchaseRepayment });
+  if (pairs.every(pair => pair.owed.amount !== null && pair.repaid.amount !== null)) {
+    assert.equal(credit.totals.currentRepaid.amount, pairs.reduce((sum, pair) => sum + Math.round(pair.repaid.amount * 100), 0) / 100);
+    assert.equal(credit.totals.currentSpent.amount, pairs.reduce((sum, pair) => sum + Math.round(pair.owed.amount * 100), 0) / 100);
+  } else {
+    assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+    assert.equal(credit.totals.currentRepaid.amount, null);
+  }
   assert.equal(credit.totals.paidBack.amount, sumOf(credit, 'paidBack'));
   assert.equal(credit.totals.target.amount, sumOf(credit, 'target'));
   const sheetHtml = page.sheet(cardId);
@@ -109,7 +125,8 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   assert.ok(!sheetHtml.includes('stack-credit-pend') && !/aria-label="Payment pending"/.test(sheetHtml),
     'the sheet shows no pending mark: a pending payment is never a proved repayment of current spending');
   // The one coincidence: a known zero repaid and a paying-side zero print the same "$0", so the check cannot tell them apart.
-  if (repaid === 0 && amount === 0) assert.match(sheetText, /Paid back \$0(?![\d.])/, 'the known zero repaid prints on the sheet');
+  if (line.headPair) assert.match(sheetText, new RegExp('Paid back [\u2026+]*\\$' + amount + '(?![\\d.])'), 'a balance-only card prints its noted payments on the sheet');
+  else if (repaid === 0 && amount === 0) assert.match(sheetText, /Paid back \$0(?![\d.])/, 'the known zero repaid prints on the sheet');
   else assert.doesNotMatch(sheetText, new RegExp('(?<!Excluded from )Paid back [\u2026+]*\\$' + amount + '(?![\\d.])'));
 }
 
