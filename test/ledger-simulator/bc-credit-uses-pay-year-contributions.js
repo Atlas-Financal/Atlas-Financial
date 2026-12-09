@@ -95,6 +95,27 @@ function proveBcCreditUsesPayYearContributions() {
     }
   }
 
+  // The planning raise is effective from 2027-02-22, so the raise factor only
+  // changes the pay level from the first March 2027 payday. These are the
+  // paydays where distinct invented levels really differ: the six levels
+  // below land in at least four different B.C. brackets, checked here from
+  // each payday's own annual amount, so a collapse back to one level fails.
+  const bcBracketOf = a => YEARS[2027].bc.table.findIndex(r => a <= r.upTo);
+  const bracketsSeen = new Set();
+  const levelsSeen = new Set();
+  for (const factor of [0.3, 0.5, 0.7, 0.8, 1, 1.2]) {
+    const rows = deposits(factor, '2027-03-01', '2027-03-31').filter(d => d.kind === 'regular');
+    assert.ok(rows.length >= 2, 'March 2027 has regular paydays');
+    for (const d of rows) {
+      assert.equal(d.statutoryYear, 2027);
+      assert.equal(d.tax, regularTax(2027, d), `${d.date} (level ${factor}): the credit uses the 2027 base CPP and EI maximums`);
+      bracketsSeen.add(bcBracketOf(26 * (d.gross - d.pension)));
+      levelsSeen.add(d.gross);
+    }
+  }
+  assert.equal(levelsSeen.size, 6, 'six distinct pay levels, one per factor');
+  assert.ok(bracketsSeen.size >= 4, 'the levels exercise at least four different B.C. brackets');
+
   // The December to January boundary: the last 2026 payday keeps 2026's inputs
   // and the first 2027 payday takes 2027's, in one walk.
   for (const factor of [0.6, 1, 1.2]) {
