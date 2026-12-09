@@ -128,6 +128,22 @@
     out.paidPending = toward != null && Array.isArray(line.paidBack?.reasons) && line.paidBack.reasons.includes('includes-pending');
     const covered = line.targetCovered && line.targetCovered.value === true && COVERAGE_TRUST.includes(line.targetCovered.trust);
     if (out.x != null && !out.sentOnly && covered && line.status !== 'upcoming') out.tone = 'good';
+    // Dale, 2026-12-08 (OD-028): a card's row asks "what was charged this period, and is it proved repaid", not "how far toward
+    // the target". For a card (not the HELOC) X is Forecast's currentPurchaseRepayment and the divisor is the same period's
+    // published spent. Either one unavailable is a dash, never a false zero; a held card keeps its own dash. The minimum,
+    // the target and the carry stay in the sheet as their own rows and no longer count as progress here.
+    if (line.id !== 'heloc' && !out.sentOnly) {
+      const repaid = amountOf(line.currentPurchaseRepayment);
+      out.x = repaid;
+      out.paidPending = false;
+      out.xSoft = est(view, trustOf(line.currentPurchaseRepayment));
+      out.target = spent != null && spent > 0 ? spent : null;
+      out.targetOff = spent == null;
+      out.targetSoft = est(view, trustOf(line.spent));
+      out.repaidCurrent = true;
+      out.tone = repaid != null && spent != null && repaid >= spent && line.status !== 'upcoming'
+        && COVERAGE_TRUST.includes(trustOf(line.currentPurchaseRepayment)) && COVERAGE_TRUST.includes(trustOf(line.spent)) ? 'good' : '';
+    }
     return out;
   }
   // X is named for a screen reader: "Paid back $20" (or "Paid back $20, payment pending" when it includes a pending
@@ -182,15 +198,17 @@
     // paid back) and the period is not upcoming. A withheld side is a dash, never a blank or a guessed fill. Every figure
     // displays the same way whatever its trust word (OD-034).
     // The bar is the same ratio, drawn by the shell's one helper.
-    const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;
+    // The Credit stack's own head (Dale, 2026-12-08): Forecast's published currentRepaid over currentSpent, each withheld whole
+    // when any listed card lacks its figure. The income dropdown keeps totals.paidBack and the minimums.
+    const pb = t.currentRepaid && typeof t.currentRepaid === 'object' ? t.currentRepaid : null;
     const paid = pb && num(pb.amount) ? pb.amount : null;
-    const tg = t.target && typeof t.target === 'object' ? t.target : null;
+    const tg = t.currentSpent && typeof t.currentSpent === 'object' ? t.currentSpent : null;
     // The published total is printed as Forecast publishes it, except that a total of zero beside a card whose own published
     // target is an unknown zero is no known total: a dash, never "$0" (a presence check on the lines, never a sum).
     const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
     const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
-    const covered = t.targetCovered && t.targetCovered.value === true && COVERAGE_TRUST.includes(t.targetCovered.trust)
-      && !reading.lines.some(line => line && line.status === 'upcoming');
+    const covered = paid != null && target != null && paid >= target && target > 0 && COVERAGE_TRUST.includes(pb.trust)
+      && COVERAGE_TRUST.includes(tg.trust) && !reading.lines.some(line => line && line.status === 'upcoming');
     const paidClass = 'stack-credit-x' + (covered ? ' is-good' : '');
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
       + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
@@ -292,7 +310,7 @@
         ? rowHtml('Minimum', soft(repaymentMoney(r.min), r.minSoft) + (r.ok ? ' ' + soft('✓', r.tickSoft) : ''))
         : rowHtml('Minimum', r.notDue ? 'Not due this period' : dash))
       + (!heloc && r.x != null ? rowHtml(r.sentOnly ? 'Confirmed payment sent' : 'Paid back',
-        (r.paidPending ? PENDING_MARK : '') + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : line.paidBack)))) : '')
+        (r.paidPending ? PENDING_MARK : '') + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack)))) : '')
       + (heloc ? '' : overLimitRow(line, view, rowHtml, soft, formatMoney) + targetRow(line, view, rowHtml, soft))
       + (!heloc && !line.cardActivityHold && amountOf({ amount: line.target?.priorPurchaseRemaining }) > 0
         ? rowHtml('Earlier purchases to repay', soft(repaymentMoney(line.target.priorPurchaseRemaining), est(view, trustOf(line.target)))) : '')
