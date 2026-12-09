@@ -69,6 +69,11 @@ async function proveGroupedRefundCapAccount() {
     ['J: a transfer beside the purchase lends no room', [[7002, 40], [7005, 30, 'chequing-a', false, 'Transfer'], [7003, -80]], 0, {}, { spent: 0, unmatched: 40, confirm: 1 }],
     // Open seam, not covered here: a parent-only group (no member rows) whose net is below zero. The packet carries no marker that tells it from a single
     // flagged refund row, and a v2 parent must be served exactly as a v1 one (test-lunchmoney-group-parent-account), so it is reported, not guessed.
+    // A pending copy of the same purchase (same payee, date and amount) is dropped by the page and counts as nothing, so it lends no room:
+    // the 50 refund still counts only the one counted 40 (Atlas review of 53aa8939).
+    ['M: a dropped pending copy beside the purchase lends no room', [[7002, 40], [7006, 40, 'chequing-a', true], [7003, -50]], 18, {}, { spent: 18, unmatched: 10, confirm: 1 }],
+    // Two counted purchases in one group: which of them the refund reverses cannot be proved, so none of it is applied (unmatched, To confirm).
+    ['N: two counted purchases in the group, the refund cannot be placed', [[7002, 40], [7007, 10], [7003, -25]], 18, {}, { spent: 68, unmatched: 25, confirm: 1 }],
     // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
     ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, {}, { spent: null, unmatched: 0, confirm: 1 }],
   ];

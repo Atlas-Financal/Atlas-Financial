@@ -103,10 +103,13 @@ async function plainRun(rows) {
   eq(edited.sheet, '$25', 'edited children: sheet $25');
 
   // 4. A child added to the group (40 + 10 / -25, parent net 25).
+  //    Two counted purchases in one group: which of them the refund reverses cannot be proved, so none of the refund is applied as known
+  //    spend (Atlas review of #2369, 53aa8939): spent 50, the refund 25 unmatched. This pinned 25 before.
   const extra = await run(25, [[7002, 40], [7003, -25], [7004, 10]], { includeChildren: true });
-  eq(extra.spent, 25, 'extra child: spent 25');
-  eq(extra.purchases, [40, -25, 10], 'extra child: all three children listed');
-  eq(extra.sheet, '$25', 'extra child: sheet $25');
+  eq(extra.spent, 50, 'extra child: spent 50, the refund cannot be placed');
+  eq(extra.purchases, [40, 10], 'extra child: the two purchases listed, the refund apart');
+  eq(extra.unlinkedTotal, 25, 'extra child: the refund is unmatched');
+  eq(extra.sheet, '$50', 'extra child: sheet $50');
 
   // 5. A refund larger than its purchase (40 / -50, parent net -10). This pinned spent -10 before Grok Bot's ruling (rule 17, Slack
   //    2026-12-02, issue #1706 comments 7348215375 and 7349916291): the linked refund is capped at the purchase, so the category reads 0

@@ -1149,14 +1149,19 @@
     const where = row => { const account = row.atlasAccountId || row.account || row.accountId, currency = row.currency; return account && currency ? account + '|' + currency : null; };
     if (!where(tx)) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
     const category = linkedCategoryRefund(tx, classifyCurrentPeriodTransaction(tx, plan, opts), plan, opts);
-    // Only the original purchase makes room: a positive row in this group, on this account and currency, that the page itself counts as
-    // spend in the refund's own category. A transfer, payment or other debit beside it never lends room (Atlas review of #2369).
-    const purchase = row => Number(row.amount) > 0 && where(row) === where(tx) && category != null && (() => {
+    // Only the original purchase makes room, and only when it is the one purchase the group proves: a positive row in this group, on this
+    // account and currency, that the page itself counts as spend in the refund's own category (not a pending copy the page drops). A
+    // transfer, payment or other debit beside it never lends room; and with none or more than one such purchase, which one the refund
+    // reverses cannot be proved, so none of the refund is applied as known spend (Atlas reviews of #2369).
+    const dropped = pendingPostedDuplicateIdSet(packet);
+    const purchase = row => Number(row.amount) > 0 && where(row) === where(tx) && category != null && !isPossibleReplacementPending(row, dropped) && (() => {
       const cls = classifyCurrentPeriodTransaction(row, plan, opts);
       return cls.kind === 'spend' && cls.categoryId === category;
     })();
     const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
-    let room = group.reduce((sum, row) => (purchase(row) ? sum + Number(row.amount) : sum), 0);
+    const purchases = group.filter(purchase);
+    if (purchases.length !== 1) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
+    let room = Number(purchases[0].amount);
     const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted')
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
     for (const row of refunds) {
