@@ -1379,6 +1379,13 @@
       const remainderUnavailable = remainderCents === null || unknownZeroTarget || ((chargesUnavailable || overLimitUnknown) && remainderCents > 0 && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
         .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? repaymentProgress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitReasons))];
+      // Disclose only the part of the proved carry that the existing
+      // allocation has not retired. This never feeds either repayment total.
+      if (!remainderUnavailable && !hasUnassignedReversal && !scoped(card.id)
+          && Number.isSafeInteger(carry?.cents) && Number.isSafeInteger(carry?.settledCents)
+          && carry.cents > carry.settledCents) {
+        target = { ...target, priorPurchaseRemaining: (carry.cents - carry.settledCents) / 100 };
+      }
       const stillToPayBack = remainderUnavailable
         ? { amount: null, trust: 'unavailable', reasons: coverageReasons }
         : { amount: remainderCents / 100, trust: weakest(target.trust, repaymentProgress.trust), reasons: [] };
