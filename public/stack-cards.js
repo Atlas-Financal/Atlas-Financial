@@ -296,7 +296,7 @@
     var items = Array.isArray(sv.items) ? sv.items.filter(function (i) { return i && i.label; }) : [];
     var details = new Map((sv.details || []).map(function (item) { return [item.key, item]; }));
     var rowDetails = new Map((sv.rowDetails || []).map(function (item) { return [item.key, item]; }));
-    var paid = [...details.values()].filter(function (item) { return item.ownerPaid; });
+    var paid = [...details.values()].filter(function (item) { return item.ownerPaid || item.linkedPaid; });
     var t = sv.totals || {};
     var saved = money(t.saved), needed = money(t.needed);
     var known = saved != null && needed != null;

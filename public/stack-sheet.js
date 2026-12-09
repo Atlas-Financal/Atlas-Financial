@@ -187,12 +187,13 @@
     const spend = spendOf(item);
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
+    const paid = item.ownerPaid || item.linkedPaid;
     return head('Savings', item.label)
-      + (item.ownerPaid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
+      + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '')
-      + spendHtml(spend, item.itemFunding, item.ownerPaid ? '' : goalRow + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '\u2014' : null))
+      + spendHtml(spend, item.itemFunding, paid ? '' : goalRow + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '\u2014' : null))
       + members;
   }
 
