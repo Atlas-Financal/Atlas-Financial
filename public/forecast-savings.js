@@ -915,8 +915,10 @@
             || payingSidePayment(tx)?.cardId || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) continue;
         const evidence = byRef.get(tx.id);
         const taggedOwner = evidence && evidence.state !== 'unresolved' ? evidence.occurrenceKey : null;
-        if (tx.savingsSpendReviewUncertain !== false || tx.pendingPostedAmbiguous === true
-            || taggedOwner && savingsPendingTwinUnproven(tx, packet)) {
+        // The Savings tag is the trigger (Dale, #1877 lane S3): a row tagged to a pot counts toward its Spent whether or
+        // not its ledger status is reviewed, and an untagged row neither counts nor withholds on review status alone.
+        // An ambiguous pending row and a tagged row with an unproven pending twin still withhold.
+        if (tx.pendingPostedAmbiguous === true || taggedOwner && savingsPendingTwinUnproven(tx, packet)) {
           uncertain.push({ date: tx.date, taggedOwner });
         } else if (!taggedOwner && classifyCurrentPeriodTransaction(tx, plan, { packet })?.needsConfirmation === true) {
           unsorted.push({ date: tx.date });
