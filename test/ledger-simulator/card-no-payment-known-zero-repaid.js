@@ -1,0 +1,67 @@
+'use strict';
+// Credit stack, Dale 2026-12-09: the stack measures card spending not yet paid back. A card with known spending and no
+// paying-side debit in the period publishes a KNOWN ZERO repaid (calculated) when the period's payment evidence is complete,
+// not "unavailable". It stays unavailable when a card-side receipt, an in-flight payment or a payment with no card could
+// hide a repayment. Invented data only: a 40 purchase, payments of 20.
+const assert = require('node:assert/strict');
+const Live = require('../../scripts/live-plan');
+const { loadStackPage } = require('../lib/budget-page-harness');
+const identity = { rules: [], billPaymentPayees: [] };
+const registry = require.resolve('../../docs/connectivity/transaction-identity.json');
+const worldPath = require.resolve('../fixtures/card-coverage-aggregate-world');
+const backfill = require.resolve('../fixtures/card-backfill-data');
+const DAY = '2026-10-06';
+const purchase = ['card', 40, '2026-10-03', 'purchase'];
+const named = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa' };
+const unnamed = { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer' };
+const receipt = { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' };
+function loadWorld() {
+  const modules = [registry, backfill, worldPath];
+  const prior = modules.map(id => require.cache[id]);
+  require.cache[registry] = { id: registry, loaded: true, exports: identity };
+  try { return require(worldPath).world; }
+  finally {
+    modules.forEach((id, i) => { if (prior[i]) require.cache[id] = prior[i]; else delete require.cache[id]; });
+  }
+}
+async function read(world, rows, extra) {
+  const input = world(rows, { asOf: DAY, minimumDate: '2026-09-25', identity, ...(extra||{}), edit(candidate) {
+    candidate.data.plan.obligations.length = 0;
+    for (const account of candidate.payload.accounts)
+      account.last_fetch = account.plaid_last_successful_update = account.updated_at = account.balance_last_update = DAY + 'T17:00:00Z';
+  } });
+  const { data } = Live.fromObservation(input);
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
+  const line = view.stackSummary.credit.lines.find(row => row.id === 'travelvisa');
+  assert.ok(line, 'the Credit stack lists the card');
+  return line;
+}
+async function proveNoPaymentIsAKnownZero() {
+  const world = loadWorld();
+  const quiet = await read(world, [purchase]);
+  assert.deepEqual([quiet.spent.amount, quiet.spent.trust], [40, 'calculated'], 'known spending');
+  assert.deepEqual([quiet.currentPurchaseRepayment.amount, quiet.currentPurchaseRepayment.trust, [...quiet.currentPurchaseRepayment.reasons]],
+    [0, 'calculated', []], 'no paying-side debit with complete evidence is a known zero repaid, not a dash');
+
+  const unavailable = line => assert.deepEqual([line.currentPurchaseRepayment.amount, line.currentPurchaseRepayment.trust],
+    [null, 'unavailable']);
+  // Controls: each could hide a repayment, so the figure stays withheld.
+  unavailable(await read(world, [purchase, ['card', -20, '2026-10-04', 'credit', receipt]]));      // card-side receipt, no paying debit
+  unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...named, is_pending: true, status: 'pending' }]])); // in flight
+  unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed }]])); // payment with no card named
+  unavailable(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...named, notes: 'card payment: Nonexistent Card' }]]));
+
+  // Incomplete read window: the period's payments cannot be ruled out.
+  unavailable(await read(world, [purchase], { windowStart: '2026-10-05' }));
+
+  // A proved payment is unchanged: the allocation, not the new rule, supplies the figure.
+  const paid = await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', named], ['card', -20, '2026-10-04', 'credit', receipt]]);
+  assert.deepEqual([paid.currentPurchaseRepayment.amount, paid.currentPurchaseRepayment.trust], [20, 'calculated']);
+}
+module.exports = { proveNoPaymentIsAKnownZero };
+if (require.main === module) {
+  proveNoPaymentIsAKnownZero().then(() => console.log('PASS no payment is a known zero repaid'))
+    .catch(error => { console.error(error); process.exit(1); });
+}

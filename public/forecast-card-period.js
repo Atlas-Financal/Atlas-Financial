@@ -971,14 +971,28 @@
   const cents = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
   // This uses only the existing exact purchase allocations. Generic amounts
   // sent, the minimum and the repayment target do not establish what was paid.
-  function currentPurchaseRepayment(card, publication, spent, held) {
+  function currentPurchaseRepayment(card, publication, spent, held, anyUnconfirmedPayment = true) {
     const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
     const unavailable = { amount: null, trust: 'unavailable', reasons: ['current-purchase-allocation-unavailable'] };
     if (held || publication.role !== 'current' || !card || card.id === 'heloc'
       || !date(publication.start) || !date(publication.through) || cents(spent.amount) === null
       || cents(card.payerPaid?.amount) === null) return unavailable;
     const evidence = repaymentEvidence.get(card);
-    if (!evidence?.debits.length) return unavailable;
+    if (!evidence) return unavailable;
+    if (!evidence.debits.length) {
+      // No paying-side debit at all. A known zero is only proved when the period's payer evidence is complete (a payer
+      // total exists, so no coverage, destination or direction gap stands) and it says exactly "no confirmed payment":
+      // no other reason, no in-flight payment, and no card-side receipt or unexplained credit that a payment could hide
+      // behind, and no payment of any kind left without a card (silent or not: it could be this card's). Anything else
+      // stays unavailable, as before. Dale, 2026-12-09: the stack measures spending not yet paid back.
+      const sentOnlyReason = Array.isArray(card.payerPaid?.reasons) && card.payerPaid.reasons.length === 1
+        && card.payerPaid.reasons[0] === 'no-confirmed-paying-side-payments';
+      const paymentLike = row => row && (row.paymentAllocation || row.kind === 'payment' || row.kind === 'credit-unconfirmed');
+      if (anyUnconfirmedPayment || cents(card.payerPaid?.amount) !== 0 || !sentOnlyReason || card.payerPaidIncludingPending
+        || (card.posted || []).some(paymentLike) || (card.pending || []).some(paymentLike)) return unavailable;
+      const zeroTrust = weakest(spent.trust, 'calculated');
+      return zeroTrust === 'unavailable' ? unavailable : { amount: 0, trust: zeroTrust, reasons: [] };
+    }
     const unmatched = new Map();
     for (const { ref, cents: amount } of evidence.debits) {
       if (typeof ref !== 'string' || !ref || unmatched.has(ref)) return unavailable;
@@ -1432,7 +1446,7 @@
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
-          scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true)),
+          scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0),
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
