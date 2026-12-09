@@ -202,8 +202,11 @@ async function observe(world, paid, held = 0) {
       displayedCovered: /<dt>Minimum<\/dt><dd[^>]*>(?:(?!<\/dd>)[\s\S])*✓/.test(sheet) && !/Minimum covered|stack-credit-tick/.test(cardButton),
     },
     paidBack: {
-      row: readAmount(cardButton, /aria-label="Paid back ([^"]+)"/, 'Credit row Paid back'),
-      sheet: readAmount(sheet, /<dt>Paid back<\/dt><dd[^>]*>\s*<span[^>]*>([^<]+)</, 'Credit sheet Paid back'),
+      // #2281 (b): the Credit row and sheet print the card's proved repayment of current spending, not this paying-side Paid back, so they are
+      // no longer one of the surfaces that must agree on it. They print an amount only when Forecast publishes one (here it withholds it).
+      rowPrints: /aria-label="Paid back/.test(cardButton),
+      sheetPrints: /<dt>Paid back<\/dt>/.test(sheet),
+      currentRepaid: credit.currentPurchaseRepayment.amount === null ? null : dollarsToCents(credit.currentPurchaseRepayment.amount, 'Credit published current repayment'),
       credit: dollarsToCents(credit.paidBack.amount, 'Credit published Paid back'),
       minimumApplied: dollarsToCents(minimumRow.actual, 'actual applied to the minimum'),
       assistantMinimumApplied: dollarsToCents(actionRow.actual, 'assistant actual applied to the minimum'),
@@ -257,7 +260,12 @@ function agree(record, e) {
   all('minimum', e.covered, minimum, ['covered', 'displayedCovered']);
   // This world has one remittance and it is no greater than the minimum.
   // Paid back and actual applied to minimum therefore coincide here only.
-  all('paidBack', e.paid, paidBack, ['row', 'sheet', 'credit', 'minimumApplied', 'assistantMinimumApplied']);
+  all('paidBack', e.paid, paidBack, ['credit', 'minimumApplied', 'assistantMinimumApplied']);
+  // The stack row and sheet print the proved repayment of current spending: no purchase is proved repaid in this invented world, so Forecast
+  // publishes none and neither prints a Paid back amount (the paying-side figure above is not theirs to print).
+  assert.equal(paidBack.currentRepaid, null, 'paidBack.currentRepaid');
+  assert.equal(paidBack.rowPrints, false, 'paidBack.rowPrints');
+  assert.equal(paidBack.sheetPrints, false, 'paidBack.sheetPrints');
   all('remaining', e.remaining, remaining, ['bills', 'billsClose', 'walk', 'assistant', 'assistantClose']);
   all('billsClose', e.billsClose, billsClose, ['published', 'assistant']);
   assert.equal(billsClose.observedCash, e.billsNow, 'billsClose.observedCash');
@@ -289,7 +297,9 @@ async function proveCrossSurfaceConsistency() {
     ['deficit', 'page', 2500],
     ['deficit', 'published', -2500], // the fallback figure where the bound applies
     ['minimum', 'displayedCovered', true],
-    ['paidBack', 'sheet', 3000],
+    ['paidBack', 'credit', 3000],
+    ['paidBack', 'sheetPrints', true],
+    ['paidBack', 'rowPrints', true],
     ['remaining', 'walk', 2000],
     ['billsClose', 'assistant', -2500],
     ['trust', 'assistantBillsClose', 'calculated'],
