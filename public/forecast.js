@@ -13743,7 +13743,9 @@
         ({ ref, goalKey, occurrenceKey, effectiveFrom, effectiveThrough })).sort((a, b) => a.ref.localeCompare(b.ref));
       const coverageGap = spend.status === 'withheld' && links.every(link => tallies.get(link.occurrenceKey)?.coverageIncomplete);
       const fundingProof = savingsLinkTarget.fundingProof(data, current, publication, row, scope);
+      const tallyOnly = savingsLinkTarget.isTallyOnly(current, row);
       rows.push({ key: row.key, members, scope, coverageGap, spend: spend.status === 'known' ? spend : null,
+        ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(fundingProof ? { fundingProof } : {}) });
     }
     return { asOf, version: packet.savingsLinks.version, anchorRevision: packet.savingsLinks.anchorRevision, rows };

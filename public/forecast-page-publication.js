@@ -411,7 +411,8 @@
       // #1767: every visible item opens, tagged or not; an owner-paid row still needs its tagged tally.
       if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
-      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys },
+      const tallyOnly = role === 'current' && coherent && afterDate.has(row.key) && memberKeys.length === row.members?.length;
+      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
       if (role === 'next' && !itemFunding) return [];
       // Use the same funded amount the sheet reads (pre-purchase opening
@@ -420,7 +421,7 @@
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.funded.amount;
       const fundedCents = isSavingsFigure(fundedAmount) ? savingsFigureCents(fundedAmount) : null;
-      const fundingBasis = taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
+      const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
@@ -429,6 +430,7 @@
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
+        ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(itemFunding ? { itemFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
