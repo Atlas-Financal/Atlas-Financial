@@ -205,7 +205,8 @@ const OWNER_2026_11_20_CARD_ROWS = new Set(['triangle-day8', 'mbna-auto30', 'tri
 ok(JSON.stringify((before.plan.obligations || []).map(obligationKey))
     === JSON.stringify((plan.obligations || []).filter(row => !OWNER_2026_11_20_CARD_ROWS.has(row.id)).map(obligationKey)),
   'plan.obligations identity, amount and cadence are unchanged');
-const OWNER_SETTLED_COMMITMENT_IDS = new Set(['seattle-nov']);
+// seattle-dec: owner-confirmed closed 2026-12-09 (Dale, #821 7552375930); settledOn and note only.
+const OWNER_SETTLED_COMMITMENT_IDS = new Set(['seattle-nov', 'seattle-dec']);
 function commitmentKey(row) {
   const copy = Object.assign({}, row);
   if (copy.id === 'home-insurance' || copy.id === 'tryouts') delete copy.note;
