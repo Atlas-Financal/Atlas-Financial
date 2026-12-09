@@ -101,12 +101,12 @@ async function proveSavingsPendingCounts() {
 
   // (1) A posted $28.99 line and a pending $5.00 line, both tagged loom, both on
   // a card. Hand: Spent 28.99 + 5.00 = 33.99; Funded 38.15; Remaining 38.15 - 33.99
-  // = 4.16; loom still needs 251.85 - 33.99 = 217.86. The pending line is listed
+  // = 4.16 as the old opening-based figure; Remaining is now the goal less Spent, 251.85 - 33.99 = 217.86, which is also loom's still-needed pour. The pending line is listed
   // like the posted one. (Old behaviour: the loom row is withheld and the sheet
   // shows Funded and Remaining as dashes beside a Pending badge.)
   const mixed = merge(purchase(1, { tag: LOOM_TAG, cents: 2899 }), purchase(2, { tag: LOOM_TAG, cents: 500, pending: true }));
   for (const day of await read(mixed, 29000, [2, 3])) {
-    assert.deepEqual(terms(day), ['$38.15', '$33.99', '$4.16'], 'posted and pending lines both count');
+    assert.deepEqual(terms(day), ['$38.15', '$33.99', '$217.86'], 'posted and pending lines both count; Remaining is the goal 251.85 less 33.99 (Dale, #821 7556473671)');
     assert.deepEqual(day.pour.get(ITEM), [4.16, 217.86], 'both lines reserve loom’s own share and lower its need');
     assert.deepEqual(day.pour.get(KITE), [251.85, 251.85], 'the earlier item is untouched');
     assert.ok(!/pending/i.test(day.text), 'no Pending badge or confirm wording');
@@ -118,7 +118,7 @@ async function proveSavingsPendingCounts() {
   // 28.99; Remaining 38.15 - 28.99 = 9.16; need 251.85 - 28.99 = 222.86.
   const unsorted = merge(purchase(1, { tag: LOOM_TAG, cents: 2899 }), purchase(2, { tag: null, cents: 500, pending: true }));
   for (const day of await read(unsorted, 29000, [2, 3])) {
-    assert.deepEqual(terms(day), ['$38.15', '$28.99', '$9.16'], 'an unsorted pending row counts nothing');
+    assert.deepEqual(terms(day), ['$38.15', '$28.99', '$222.86'], 'an unsorted pending row counts nothing');
     assert.deepEqual(day.pour.get(ITEM), [9.16, 222.86]);
     assert.ok(!day.text.includes('$5.00'), 'and is not listed on the item');
   }
@@ -129,7 +129,7 @@ async function proveSavingsPendingCounts() {
   const released = purchase(1, { tag: LOOM_TAG, cents: 2899, pending: true });
   for (const row of released.rows) row.until = 3;
   const [whilePending, afterRelease] = await read(released, 29000);
-  assert.deepEqual(terms(whilePending), ['$38.15', '$28.99', '$9.16'], 'counted while the ledger shows it');
+  assert.deepEqual(terms(whilePending), ['$38.15', '$28.99', '$222.86'], 'counted while the ledger shows it');
   assert.deepEqual(whilePending.pour.get(ITEM), [9.16, 222.86]);
   assert.equal(afterRelease.terms.get('Spent'), '$0', 'released, it counts nothing');
   assert.deepEqual(afterRelease.pour.get(ITEM), [38.15, 251.85], 'the item is back to its full need');
@@ -160,13 +160,13 @@ async function proveSavingsPendingCounts() {
     const fromPot = purchase(1, { tag: LOOM_TAG, cents: 2793, pending, key: 'pool' });
     const [sameDay, later] = await read(fromPot, 29000);
     if (!pending) {
-      assert.deepEqual(terms(sameDay), ['—', '$27.93', '—'], 'posted on the stock date: Spent still counts');
+      assert.deepEqual(terms(sameDay), ['—', '$27.93', '$223.92'], 'posted on the stock date: Spent still counts; Remaining is the goal 251.85 less 27.93');
       assert.deepEqual(sameDay.pour.get(ITEM), [null, null], 'the dependent share is withheld');
       assert.equal(sameDay.backing.status, 'unavailable');
       assert.match(sameDay.backing.reason, /Reported balance cutoffs/);
     }
     for (const day of pending ? [sameDay, later] : [later]) {
-      assert.deepEqual(terms(day), ['$38.15', '$27.93', '$10.22'], 'pending or proved included');
+      assert.deepEqual(terms(day), ['$38.15', '$27.93', '$223.92'], 'pending or proved included');
       assert.deepEqual(day.pour.get(ITEM), [10.22, 223.92]);
       assert.deepEqual(day.pour.get(KITE), [251.85, 251.85]);
       assert.equal(day.backing.status, 'ready');
@@ -219,8 +219,8 @@ async function proveSavingsPendingCounts() {
   // 50.00 - 38.15 = $11.85 over the funded amount. Pending and posted agree.
   for (const pending of [true, false]) {
     for (const day of await read(purchase(1, { tag: LOOM_TAG, cents: 5000, pending }), 29000)) {
-      assert.deepEqual(terms(day), ['$38.15', '$50', '$0'], 'pending ' + pending);
-      assert.equal(day.funding.remaining.amount, 0);
+      assert.deepEqual(terms(day), ['$38.15', '$50', '$201.85'], 'pending ' + pending);
+      assert.equal(day.funding.remaining.amount, 201.85, 'Remaining is the goal 251.85 less 50, not the funded amount less 50');
       assert.equal(day.funding.overspend.amount, 11.85);
       assert.ok(day.text.includes('$11.85 over the funded amount'));
       assert.ok(!day.text.includes('-') && !day.text.includes('−'), 'no negative figure');
@@ -231,7 +231,7 @@ async function proveSavingsPendingCounts() {
   // Hand: one $28.99 line, loom Funded 38.15, Spent 28.99, Remaining 9.16, need
   // 251.85 - 28.99 = 222.86. The twin is dated the same day or earlier than the
   // posted row, and the pending row may later vanish: same figures every time.
-  const once = ['$38.15', '$28.99', '$9.16'];
+  const once = ['$38.15', '$28.99', '$222.86'];
   const lines = text => (text.match(/PAYPAL/g) || []).length; // one listed line per purchase
   const twins = [
     ['pending dated the day before its posted twin, both present', { pendingWhen: 2, postedWhen: 3, days: [3, 4] }],
@@ -267,7 +267,7 @@ async function proveSavingsPendingCounts() {
   // Remaining max(38.15 - 57.98, 0) = 0; over by 19.83.
   const genuine = merge(purchase(2, { tag: LOOM_TAG, cents: 2899 }), purchase(3, { tag: LOOM_TAG, cents: 2899 }));
   const [pair] = await read(genuine, 29000, [3]);
-  assert.deepEqual(terms(pair), ['$38.15', '$57.98', '$0'], 'two genuine same-value purchases stay two');
+  assert.deepEqual(terms(pair), ['$38.15', '$57.98', '$193.87'], 'two genuine same-value purchases stay two');
   return { planned: PLANNED };
 }
 

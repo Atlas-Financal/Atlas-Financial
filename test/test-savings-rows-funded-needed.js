@@ -88,7 +88,7 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
     assert.ok(item.saved > 0, 'the pour still publishes its own share; the row does not print it');
   });
   check(`${name}: the opened item shows its tally and purchases with dashes for unproven amounts`, () => {
-    assert.deepEqual(terms(s.sheet), [['Goal', '—'], ['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']]);
+    assert.deepEqual(terms(s.sheet), [['Goal', '—'], ['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', cents(100 - spend.amount)]], 'Remaining is the 100 planned cost less Spent (Dale, #821 7556473671)');
     assert.ok(s.sheet.indexOf('>Remaining<') < s.sheet.indexOf('<li'));
     assert.equal((s.sheet.match(/<li/g) || []).length, rows.length, 'one row per tagged transaction');
     assert.ok(!/Saved/.test(walk(s.sheet).text), 'no Saved label');

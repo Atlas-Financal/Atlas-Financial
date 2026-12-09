@@ -67,7 +67,7 @@ async function proveSavingsItemFundingIsolation() {
   // funding. The earlier item still holds its full share, not $240.00.
   const [short] = await read(purchase(72102, 5000));
   assert.deepEqual(short.rows, [[FIRST, 251.85, 251.85], [SECOND, 0, 201.85]], 'reserve is capped at the tagged share');
-  assert.deepEqual([short.second.Funded, short.second.Spent, short.second.Remaining], ['$38.15', '$50', '$0']);
+  assert.deepEqual([short.second.Funded, short.second.Spent, short.second.Remaining], ['$38.15', '$50', '$201.85']);
   // Spending beyond even the earlier item's full plan cannot reserve the
   // excess from a later item's already-funded share.
   const [overPlan] = await read(purchase(72101, 27000));

@@ -52,12 +52,11 @@ async function read(event, { cold, balance = 29000 }) {
 }
 
 async function proveSavingsRowMatchesSheet() {
-  // (1) No opening was ever recorded (a cold start): the sheet withholds Funded and
-  // Remaining; the row must not print a saved figure the sheet calls unknown.
+  // (1) No opening was ever recorded (a cold start): the sheet withholds Funded (Remaining is the goal less Spent); the row must not print a saved figure the sheet calls unknown.
   // Hand: Spent 28.99 + 11.00 = 39.99. (Old row: "$38.15 / $211.86".)
   const posted = merge(purchase(1, 2899), purchase(2, 1100));
   const cold = await read(posted, { cold: true });
-  assert.deepEqual(sheet(cold), ['—', '$39.99', '—']);
+  assert.deepEqual(sheet(cold), ['—', '$39.99', '$211.86'], 'Funded is unproven; Remaining is the goal 251.85 less 39.99 (Dale, #821 7556473671)');
   assert.doesNotMatch(cold.text, /could not be confirmed|Remaining needs confirmed/, 'a withheld figure is a dash, with no sentence');
   assert.equal(cold.terms.get('Goal'), '—', 'no published planned cost: the Goal is a dash, never the remaining need');
   assert.equal(rowLine(cold), '—', 'the row shows the sheet\'s dash, one format, no spent line');
@@ -66,7 +65,7 @@ async function proveSavingsRowMatchesSheet() {
   // (2) The opening was recorded: Funded 38.15 on both; Spent 39.99 on both.
   // Remaining max(38.15 - 39.99, 0) = 0 stays on the sheet.
   const warm = await read(posted, { cold: false });
-  assert.deepEqual(sheet(warm), ['$38.15', '$39.99', '$0']);
+  assert.deepEqual(sheet(warm), ['$38.15', '$39.99', '$211.86']);
   assert.doesNotMatch(warm.text, /could not be confirmed|Remaining needs confirmed/, 'a reported zero is not a gap');
   // #2248 (Dale, 2026-12-07): funded is not yet reached, so the row reads "$funded of $planned cost", no badge. Both figures are on
   // one basis, Forecast's published fundingBasis: the opening share 38.15 of the item's planned cost 251.85 (not of the 211.86 it

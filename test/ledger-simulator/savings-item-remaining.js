@@ -78,14 +78,14 @@ async function proveEarlierItemActivity() {
   const before = await opened(await update(observed, event, 1, 29000));
   assert.equal(before.card[0], 59.66, 'the earlier purchase has released another $21.51 to the later goal');
   const after = await opened(await update(observed, event, 2, 29000));
-  assert.deepEqual([after.terms.get('Funded'), after.terms.get('Remaining')], ['$59.66', '$30.67']);
+  assert.deepEqual([after.terms.get('Funded'), after.terms.get('Remaining')], ['$59.66', '$222.86']); // Remaining: the goal 251.85 less the $28.99 spent, whatever was funded
 
   const sparse = Memory.create();
   await update(sparse, event, 0, 29000);
   const refunded = await opened(await update(sparse, event, 3, 29000));
   assert.equal(refunded.card[0], 9.16, 'after the earlier refund, the later item still reserves its own card purchase');
   assert.equal(refunded.terms.get('Spent'), '$28.99');
-  expectWithheld(refunded);
+  assert.equal(refunded.terms.get('Remaining'), '$222.86', 'goal less the known Spent');
 }
 
 async function proveOverspentItemRemaining() {
@@ -101,8 +101,8 @@ async function proveOverspentItemRemaining() {
     for (const day of [1, 4]) {
       const result = await opened(await update(memory, event, day, opening));
       assert.deepEqual(['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label)),
-        [funded, '$28.99', '$0']);
-      assert.equal(result.funding.remaining.amount, 0);
+        [funded, '$28.99', '$222.86']);
+      assert.equal(result.funding.remaining.amount, 222.86, 'Remaining is the goal less Spent, not the funded amount less Spent');
       assert.equal(result.funding.overspend?.amount ?? null, over);
       assert.equal(result.text.includes('over the funded amount'), notice !== null);
       if (notice) assert.ok(result.text.includes(notice), 'the sheet discloses spending beyond funding');
@@ -212,13 +212,13 @@ async function proveTallyOnlyOpeningAfterPayPeriodRoll() {
   assert.ok(!afterCutoff.blockHtml('cards').includes('data-stack-sheet="savings:' + ITEM + '"'));
 
   const cold = await opened(await show(Memory.create(), 14));
-  assert.deepEqual(terms(cold), ['—', '$27.93', '—'], 'a complete cold read still cannot invent an opening');
+  assert.deepEqual(terms(cold), ['—', '$27.93', '$223.92'], 'a complete cold read still cannot invent an opening (Funded), but Remaining is the goal 251.85 less 27.93');
 
   const reconfigured = Memory.create();
   await show(reconfigured, 0);
   await show(reconfigured, 1);
   const changed = await opened(await show(reconfigured, 14, input => editDate(11, input)));
-  assert.deepEqual(terms(changed), ['—', '$27.93', '—'], 'a changed occurrence cannot borrow the prior opening');
+  assert.deepEqual(terms(changed), ['—', '$27.93', '$223.92'], 'a changed occurrence cannot borrow the prior opening for Funded; Remaining is goal less Spent');
 
   const partial = Memory.create();
   await show(partial, 0);
@@ -251,15 +251,22 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   const [original, afterCharge, afterMove] = await Promise.all([before, charged, moved].map(opened));
   assert.deepEqual([original.card, afterCharge.card, afterMove.card], [[38.15, 251.85], [9.16, 222.86], [9.16, 222.86]],
     'the reservation affects only its item and is not deducted again when settled');
-  // Cold zero can show its current allocation. A second empty qualified
-  // reading then proves an opening on an earlier day and zero spent since.
-  assert.deepEqual([...original.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '—']]);
+  // Cold zero can show its current allocation. Remaining is the goal less the known Spent (Dale, #821 7556473671): the
+  // whole $251.85 when nothing is spent, from the same figures cold or warm.
+  assert.deepEqual([...original.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$251.85']]);
   const unchanged = Memory.create(), futurePurchase = build(SEED, 'savings-card', 3);
   await update(unchanged, futurePurchase, 0, 29000);
   const emptyAgain = await opened(await update(unchanged, futurePurchase, 1, 29000));
-  assert.deepEqual([...emptyAgain.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$38.15']]);
+  assert.deepEqual([...emptyAgain.terms], [['Goal', '$251.85'], ['Funded', '$38.15'], ['Spent', '$0'], ['Remaining', '$251.85']]);
 
-  for (const data of [shortened, coldShortWindow, coldAfterPayment, afterSwitch, retained]) expectWithheld(await opened(data));
+  // Remaining is the goal less the known Spent, whatever opening exists (Dale, #821 7556473671): a retained or withheld
+  // Spent leaves the dash, a known $28.99 leaves 251.85 - 28.99 cold as warm.
+  for (const data of [shortened, coldShortWindow]) expectWithheld(await opened(data));
+  for (const data of [coldAfterPayment, afterSwitch, retained]) {
+    const known = await opened(data);
+    assert.equal(known.terms.get('Spent'), '$28.99');
+    assert.equal(known.terms.get('Remaining'), '$222.86', 'cold, Remaining is the goal less the known Spent');
+  }
   assert.match((await opened(shortened)).terms.get('Spent'), /\$28\.99.*as of/i, 'the retained tally still has its date');
   await assertAssistantMatchesSavingsSheet(shortened, null);
 
@@ -267,26 +274,28 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
   await update(ambiguousMemory, ambiguous, 0, 33000);
   const unclear = await opened(await update(ambiguousMemory, ambiguous, 6, 33000));
   assert.equal(unclear.terms.get('Spent'), '$28.99');
-  expectWithheld(unclear);
+  // Funded is unproven here, so the sheet's Goal row prints a dash (it reads the funding basis); the published planned cost is
+  // still 251.85, so Remaining is the goal less the known Spent.
+  assert.equal(unclear.terms.get('Remaining'), '$222.86', 'an unproven opening no longer matters: goal less the known Spent');
 
   const laterTransfer = billsPurchase(1), laterMemory = Memory.create();
   await update(laterMemory, laterTransfer, 0, 33000);
   const priorToTransfer = await opened(await update(laterMemory, laterTransfer, 1, 33000));
-  assert.equal(priorToTransfer.terms.get('Remaining'), '$49.16');
+  assert.equal(priorToTransfer.terms.get('Remaining'), '$222.86', 'goal 251.85 less 28.99; it used to be derived from the stored opening');
   const afterTransfer = await opened(await update(laterMemory, laterTransfer, 6, 33000));
   assert.equal(afterTransfer.terms.get('Spent'), '$28.99');
-  expectWithheld(afterTransfer);
+  assert.equal(afterTransfer.terms.get('Remaining'), '$222.86', 'the same answer before and after the transfer');
 
   // An earlier reading placed the purchase before the withdrawal. The
   // corrected ledger now puts it after the withdrawal, just as above.
   const correctedMemory = Memory.create();
   await update(correctedMemory, event, 0, 33000);
   await update(correctedMemory, event, 1, 33000);
-  expectWithheld(await opened(await update(correctedMemory, ambiguous, 6, 33000)));
+  assert.equal((await opened(await update(correctedMemory, ambiguous, 6, 33000))).terms.get('Remaining'), '$222.86');
 
   for (const result of [afterCharge, afterMove]) {
-    assert.deepEqual(['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label)), ['$38.15', '$28.99', '$9.16'],
-      'the opened item subtracts the purchase from the funded-before amount exactly once');
+    assert.deepEqual(['Funded', 'Spent', 'Remaining'].map(label => result.terms.get(label)), ['$38.15', '$28.99', '$222.86'],
+      'Funded is the pre-purchase share; Remaining is the goal less the purchase, counted once');
   }
 
   await proveEarlierItemActivity();

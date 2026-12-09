@@ -114,7 +114,7 @@ function checkLastVisibleDay() {
     const cold1 = await serve(freshProcess(), linked, '2026-10-14', BEFORE);
     eq(cold1.data.liveOverlay.operatingPlan, 'live', 'the invented refresh is current');
     eq([cold1.tally?.status, cold1.tally?.amount], ['known', 35], 'the tally counts the tagged purchase');
-    eq(cold1.sheet, 'Invented tagged goal Goal — Funded — Spent $35 Remaining — Oct 12 Invented merchant $35', 'the sheet lists it');
+    eq(cold1.sheet, 'Invented tagged goal Goal — Funded — Spent $35 Remaining $65 Oct 12 Invented merchant $35', 'the sheet lists it');
 
     console.log('2. After the next payday, fresh process');
     const cold2 = await serve(freshProcess(), linked, '2026-10-26', AFTER);
@@ -122,7 +122,7 @@ function checkLastVisibleDay() {
     eq([cold2.tally?.status, cold2.tally?.amount], ['known', 50], 'the tally carries: both tagged purchases, not withheld');
     eq(cold2.tally?.trust === 'verified', false, 'and is never called verified');
     eq(cold2.sheet.includes('Withheld'), false, 'the sheet is not withheld');
-    eq(/Spent \$50 Remaining — Oct 25 Invented second shop \$15 Oct 12 Invented merchant \$35$/.test(cold2.sheet), true,
+    eq(/Spent \$50 Remaining \$50 Oct 25 Invented second shop \$15 Oct 12 Invented merchant \$35$/.test(cold2.sheet), true,
       'the sheet lists both tagged purchases, the earlier one from the previous pay period');
 
     console.log('3. After the next payday, warm process');

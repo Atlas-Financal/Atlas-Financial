@@ -488,11 +488,12 @@ async function checkHeldStackBills() {
       minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2,
     }).format(value);
     for (const [caseName, data, status, amount] of [
-      ['proved positive Remaining', charged, 'known', 9.16], // 290 - 251.85 - 28.99
-      ['proved zero Remaining', zero, 'known', 0], // 280.84 - 251.85 - 28.99
-      ['cold opening', cold, 'withheld', null],
+      // Remaining is the goal 251.85 less the known Spent (Dale, #821 7556473671), whatever opening exists.
+      ['spend below the goal', charged, 'known', 222.86], // 251.85 - 28.99
+      ['spend below the goal, thin pot', zero, 'known', 222.86], // the pot does not change the goal
+      ['nothing spent yet', cold, 'known', 251.85],
       ['retained Spent', retained, 'withheld', null],
-      ['review hold', held, 'withheld', null],
+      ['unrelated unreviewed row (no longer a hold)', held, 'known', 251.85],
       ['owner-paid', paid, 'unpublished', null],
     ]) {
       const page = await loadStackPage({ data });

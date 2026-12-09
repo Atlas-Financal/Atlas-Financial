@@ -3,7 +3,7 @@
 // Fix-forward for #2378 (LEAD 15 on #2307): once Spent became known for an item with tagged spending, the Funded and
 // Remaining of a combined-pot goal that no pool names went to a dash on a cold observation, although Forecast still
 // publishes its share. #2296: the published share is that item's Funded (a true zero when the pot is spent before it);
-// it is no proven opening, so Remaining stays unknown. Spent is shown beside it, never instead of it.
+// Remaining is the goal 251.85 less the tagged Spent (Dale, #821 7556473671), whatever the share. Spent is shown beside it.
 // Read through the observer, Forecast and the served Stack sheet; invented data only. Expected figures are hand-written
 // from the invented seed: the share is 38.15 (cash 29000) or 0 (cash 10000), the tagged purchase is 28.99.
 const assert = require('node:assert/strict');
@@ -44,27 +44,27 @@ const facts = sheet => [sheet.spend.status, sheet.spend.amount, sheet.funding.fu
 async function proveUnpooledShareStaysFunded() {
   // Cold observation: no stored opening for the item, Spent known.
   const below = await show(29000);
-  assert.deepEqual(facts(below), ['known', 28.99, 38.15, null], '(a) tagged spend below the share: Funded is the share, Spent is known');
+  assert.deepEqual(facts(below), ['known', 28.99, 38.15, 222.86], '(a) tagged spend below the share: Funded is the share, Spent is known');
   assert.match(below.rowText, /\$38\.15/, '(a) the row carries the same Funded figure');
   assert.doesNotMatch(below.rowText, /— saved/, '(a) the row is not the dashed saved-and-spent form');
   assert.equal(below.terms.get('Funded'), '$38.15');
   assert.equal(below.terms.get('Spent'), '$28.99');
 
   const above = await show(10000);
-  assert.deepEqual(facts(above), ['known', 28.99, 0, null], '(b) tagged spend above the share: a true zero is a figure, never a dash');
+  assert.deepEqual(facts(above), ['known', 28.99, 0, 222.86], '(b) tagged spend above the share: a true zero is a figure, never a dash');
   assert.equal(above.terms.get('Funded'), '$0');
 
   const pending = await show(29000, pendingPurchase);
-  assert.deepEqual(facts(pending), ['known', 28.99, 38.15, null], '(c) a pending tagged row leaves Funded at the share');
+  assert.deepEqual(facts(pending), ['known', 28.99, 38.15, 222.86], '(c) a pending tagged row leaves Funded at the share');
 
   // Controls: the paths this fallback does not touch keep their values.
   const warm = await show(29000, null, true);
-  assert.deepEqual(facts(warm), ['known', 28.99, 38.15, 9.16], 'warm: a stored opening still proves Funded and Remaining');
+  assert.deepEqual(facts(warm), ['known', 28.99, 38.15, 222.86], 'warm: a stored opening gives the cold Funded and Remaining');
   const warmAbove = await show(10000, null, true);
-  assert.deepEqual(facts(warmAbove), ['known', 28.99, 0, 0], 'warm, spend above funded: Funded 0 and Remaining 0');
+  assert.deepEqual(facts(warmAbove), ['known', 28.99, 0, 222.86], 'warm, spend above the share: Funded 0, Remaining unchanged');
   const memory = Memory.create();
   const none = await opened(await update(memory, seed(), 0, 29000, 120, unnamed()));
-  assert.deepEqual(facts(none), ['known', 0, 38.15, null], 'no tagged spending: Funded is the share, Remaining unknown');
+  assert.deepEqual(facts(none), ['known', 0, 38.15, 251.85], 'no tagged spending: Funded is the share, Remaining is the whole goal');
 }
 
 module.exports = { proveUnpooledShareStaysFunded };
