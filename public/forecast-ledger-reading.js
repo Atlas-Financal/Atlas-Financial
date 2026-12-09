@@ -1142,6 +1142,12 @@
   function groupedRefundShare(tx, packet, plan, opts) {
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    // A ledger group parent (is_group or is_group_parent, the same flag after normalization) none of whose member rows (parentId) are in the packet
+    // holds only a net: not applied as known spend.
+    const idStr = tx.id != null ? String(tx.id) : null;
+    if (tx.isLedgerGroup === true && tx.isGroup === true && idStr && !txs.some(row => row && row.parentId != null && String(row.parentId) === idStr)) {
+      return { matched: 0, excess: roundCent(-Number(tx.amount)), parent: tx };
+    }
     if (tx.parentId == null) return null;
     const parent = txs.find(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId));
     if (!parent) return null;
