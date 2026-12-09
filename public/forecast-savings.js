@@ -480,6 +480,16 @@
     const named = new Set(refs.flatMap(ref => savingsKeys(ref, ['kind', 'id']) ? savingsGoal(plan, ref, asOf).members : []));
     return memberKeys.every(key => typeof key === 'string' && !named.has('goal:' + key.split('@')[0]));
   };
+  // Dale (#821 7556473671): Remaining is the published goal (planned cost) less the tagged Spent, floored at zero. A dash where
+  // the goal or Spent is unknown, and no stronger than the weaker input. It reads no opening, so a warm and a cold
+  // observation agree, and it does not move Funded, the allocation or still-to-fund.
+  function savingsItemRemaining(goal, spend) {
+    const goalCents = goal?.status === 'known' ? savingsCents(goal.amount) : null;
+    const spentCents = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
+    if (goalCents == null || spentCents == null) return { amount: null, trust: 'unknown' };
+    const weaker = [goal.trust, spend.trust].includes('estimated') ? 'estimated' : 'calculated';
+    return { amount: Math.max(0, goalCents - spentCents) / 100, trust: weaker };
+  }
   savingsLinkTarget.itemFunding = function (row, spend, allocation, asOf, opts) {
     const unknown = { amount: null, trust: 'unknown' };
     const openings = opts?.savingsItemOpenings;
@@ -494,6 +504,7 @@
     const opening = candidates.length === 1 ? candidates[0] : null;
     const cents = savingsCents(opening?.amount);
     const spent = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
+    const remaining = savingsItemRemaining(row.goal, spend);
     if (cents == null || !['calculated', 'estimated'].includes(opening.trust) || spent == null
         || (row.tallyOnly !== true && savingsCents(allocation?.saved) == null)) {
       // Before any tagged activity the current share is still the ordinary
@@ -503,13 +514,13 @@
       // held or known (#2378 made it known; the share must not go to a dash). It is no opening, so Remaining stays unknown.
       const unpooledShare = row.unpooled === true && ['calculated', 'estimated'].includes(allocation?.trust);
       return { funded: (unspent || unpooledShare) && savingsCents(allocation?.saved) != null
-        ? { amount: allocation.saved, trust: allocation.trust } : unknown, remaining: unknown };
+        ? { amount: allocation.saved, trust: allocation.trust } : unknown, remaining };
     }
     // OD-089: a sorted pending charge counts as the posted one does; it adds no estimate.
     const trust = opening.trust === 'estimated' ? 'estimated' : 'calculated';
     const remainingCents = cents - spent;
     return { funded: { amount: cents / 100, trust: opening.trust, asOf: opening.asOf },
-      remaining: { amount: Math.max(0, remainingCents) / 100, trust },
+      remaining,
       ...(remainingCents < 0 ? { overspend: { amount: -remainingCents / 100, trust } } : {}) };
   };
   // A4a: the single resolution of one transaction's matched links. Every

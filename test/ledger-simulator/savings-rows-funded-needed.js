@@ -74,7 +74,7 @@ async function proveSavingsRowsFundedNeeded() {
   assert.ok(typeof withTag.sheet === 'string', 'loom opens');
   const terms = [...withTag.sheet.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map(m => [m[1], m[2]]);
   assert.deepEqual(terms, [['Goal', '—'], ['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']],
-    'the opened item shows the known tally and withholds its unproven opening and remaining amounts');
+    'the opened item shows the known tally; its Goal is withheld, so Remaining is a dash too (the goal less Spent only where the Goal is published)');
   assert.ok(!/Saved/.test(walk(withTag.sheet).text), 'no Saved label');
   assert.ok(withTag.sheet.indexOf('>Goal<') < withTag.sheet.indexOf('>Funded<') && withTag.sheet.indexOf('>Funded<') < withTag.sheet.indexOf('>Spent<')
     && withTag.sheet.indexOf('>Remaining<') < withTag.sheet.indexOf('<li'), 'the purchase list follows the four figures');

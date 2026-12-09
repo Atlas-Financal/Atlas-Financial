@@ -105,7 +105,7 @@ const oldRule = {
     console.log('2. What each sheet shows');
     eq(sheetText(sheet('tagged')), 'Invented tagged goal Goal — Funded — Spent $35 Remaining — Oct 12 Invented merchant $35',
       'a tagged item lists its tagged rows');
-    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Goal $60 Funded $60 Spent $0 Remaining —',
+    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Goal $60 Funded $60 Spent $0 Remaining $60',
       'a tagged item with no rows shows the existing empty state');
     eq(sheet('tagged-empty').includes('stack-sheet-tx'), false, 'with no transaction list');
     eq(sheetText(sheet('untagged')), 'Invented untagged goal Goal $80 Funded $80 Spent — Remaining —',
