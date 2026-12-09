@@ -12389,13 +12389,13 @@
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
           && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
-        const refundCat = linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts), refundCat = share && share.matched <= 0 ? null : linked; if (linked && share && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
         if (refundCat && visibleCategories.has(refundCat)) {
-          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), amount);
+          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), shown);
         } else if (refundCat) {
           // A refund inherits its original bucket: here, the Other residual
           // (a calendar category with no row, or a named non-calendar one).
-          addSupportingRow(tx, confirmationResult('no-row-category-refund'), amount);
+          addSupportingRow(tx, confirmationResult('no-row-category-refund'), shown);
         }
         continue;
       }
@@ -13702,7 +13702,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   classifyCurrentPeriodTransaction.postedUnassignedCashIds = postedUnassignedCashIds;
