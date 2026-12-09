@@ -469,6 +469,17 @@
   // The opened item's funding is the share observed before its first tagged
   // purchase. Today's allocation can already reflect both the purchase and
   // a later withdrawal. Only the card continues to use that allocation.
+  // True when the combined-pot policy is effective and no physical pool (or confirmed allocation) names a member of the row.
+  // False when unproved: no claim without a ready Savings configuration. Reads nothing else; it adds no figure.
+  savingsLinkTarget.unpooled = function (plan, asOf, memberKeys) {
+    if (!savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, asOf) || !Array.isArray(memberKeys) || !memberKeys.length) return false;
+    const config = savingsEarmarksState(plan, asOf);
+    if (config.status !== 'ready') return false;
+    const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
+      ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
+    const named = new Set(refs.flatMap(ref => savingsKeys(ref, ['kind', 'id']) ? savingsGoal(plan, ref, asOf).members : []));
+    return memberKeys.every(key => typeof key === 'string' && !named.has('goal:' + key.split('@')[0]));
+  };
   savingsLinkTarget.itemFunding = function (row, spend, allocation, asOf, opts) {
     const unknown = { amount: null, trust: 'unknown' };
     const openings = opts?.savingsItemOpenings;
@@ -488,7 +499,11 @@
       // Before any tagged activity the current share is still the ordinary
       // Funded reading. It cannot establish Remaining on a cold start.
       const unspent = spent === 0 && !spend.recon?.length && !spend.hasPurchases;
-      return { funded: unspent && savingsCents(allocation?.saved) != null
+      // Combined pot (owner, 2026-10-07): a goal no pool names has the published share all the same. While its Spent is
+      // held, that share is read as it stands today; it is no opening, so Remaining stays unknown.
+      const unpooledShare = row.unpooled === true && spend?.status !== 'known'
+        && ['calculated', 'estimated'].includes(allocation?.trust);
+      return { funded: (unspent || unpooledShare) && savingsCents(allocation?.saved) != null
         ? { amount: allocation.saved, trust: allocation.trust } : unknown, remaining: unknown };
     }
     // OD-089: a sorted pending charge counts as the posted one does; it adds no estimate.
