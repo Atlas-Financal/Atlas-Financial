@@ -16756,13 +16756,12 @@
   }
   function t4127AnnualTax(A, statutory, cppExhausted, eiExhausted) {
     const p = statutory.taxParams || statutory.params;
-    const k2cpp = p.cppBaseMax;
-    const k2ei = p.eiMax;
-    const federal = t4127FederalAnnualTax(A, statutory.federalTaxParams || p);
+    const credit = statutory.federalTaxParams || p; // the pay year's CPP/EI maximums (#2299)
+    const federal = t4127FederalAnnualTax(A, credit);
     const pb = taxBracket(statutory.bc.brackets, A);
     const provincial = Math.max(0, pb.rate * A - pb.k
       - statutory.bc.low * p.bcBpa
-      - statutory.bc.low * (k2cpp + k2ei));
+      - statutory.bc.low * (credit.cppBaseMax + credit.eiMax));
     return federal + provincial;
   }
   function t4127RegularTax(gross, pension, statutory) {

@@ -1,7 +1,8 @@
 'use strict';
 // Authorized change (agent/cra-2027-statutory-limits, lead dispatch
 // 2026-11-16): Dale's 2027 estimated payroll uses CRA's published 2027
-// contribution limits and, per #2212, federal inputs. BC is unchanged.
+// contribution limits and, per #2212, federal inputs. Per #2299 the B.C.
+// CPP/EI credit follows the pay year's maximums too; the rest of B.C. is unchanged.
 //
 // Frozen-engine parity suites compare today's engine with an older merged
 // engine loaded from git. This applies exactly that change to the frozen
@@ -47,7 +48,10 @@ const selector = slice(CURRENT, SELECTOR_START, SELECTOR_END, 'today\'s forecast
 const ANNUAL_START = '  function t4127AnnualTax(';
 const PROVINCIAL_START = '    const pb = taxBracket(statutory.bc.brackets, A);';
 const federal = readForecastTrajectoryFunction('t4127FederalAnnualTax') + '\n';
-const newBlock = slice(CURRENT, '    const federal = t4127FederalAnnualTax(', PROVINCIAL_START, 'today');
+const newBlock = slice(CURRENT, '    const credit = statutory.federalTaxParams || p;', PROVINCIAL_START, 'today');
+const OLD_BC_CREDIT = '      - statutory.bc.low * (k2cpp + k2ei));';
+const NEW_BC_CREDIT = '      - statutory.bc.low * (credit.cppBaseMax + credit.eiMax));';
+once(CURRENT, NEW_BC_CREDIT, 'today');
 
 function withCra2027Contributions(frozenSource) {
   let s = frozenSource;
@@ -70,7 +74,8 @@ function withCra2027Contributions(frozenSource) {
   const oldBlockEnd = s.indexOf(PROVINCIAL_START, oldBlockStart);
   if (oldBlockEnd < 0) throw new Error('missing frozen provincial start');
   s = s.slice(0, oldBlockStart) + newBlock + s.slice(oldBlockEnd);
-  return s;
+  once(s, OLD_BC_CREDIT, 'the frozen engine');
+  return s.replace(OLD_BC_CREDIT, NEW_BC_CREDIT);
 }
 
 module.exports = { withCra2027Contributions };
