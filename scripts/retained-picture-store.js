@@ -102,32 +102,36 @@ function decode(text) {
 
 // At most one save and one restore can reach this executor at a time per store.
 // No credentials, archive connection or retries belong to the validation worker.
-function validateOffThread(operation, input) {
+// `report` is told why a null result is not an answer about the picture: 'timeout' (the worker did not finish in time) or
+// 'unavailable' (it could not start, errored or exited). A null with no report means the picture itself was judged invalid.
+function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS) {
   return new Promise(resolve => {
     let worker;
     try {
       worker = new Worker(join(__dirname, 'retained-picture-validation-worker.js'), {
         workerData: { operation, input }, env: {}, execArgv: []
       });
-    } catch (_) { resolve(null); return; }
+    } catch (_) { try { report?.('unavailable'); } catch (__) { /* Diagnostics only. */ } resolve(null); return; }
     let settled = false;
-    const finish = result => {
+    const finish = (result, why) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (why) { try { report?.(why); } catch (_) { /* Diagnostics only. */ } }
       void worker.terminate().catch(() => {});
       resolve(result);
     };
-    const timer = setTimeout(() => finish(null), VALIDATION_WAIT_MS);
-    worker.once('message', finish);
-    worker.once('error', () => finish(null));
-    worker.once('exit', () => finish(null));
+    const timer = setTimeout(() => finish(null, 'timeout'), waitMs);
+    worker.once('message', result => finish(result));
+    worker.once('error', () => finish(null, 'unavailable'));
+    worker.once('exit', () => finish(null, 'unavailable'));
   });
 }
 
 function create({ env: baseEnv = process.env, observations, clock = Date.now, open, gate = SessionGate.shared, log = line => console.log(line),
   restoreWaitMs = RESTORE_WAIT_MS, sessionWaitMs = SESSION_WAIT_MS, busyRetryWaitMs = BUSY_RETRY_WAIT_MS,
-  bootRetryDelayMs = BOOT_RETRY_DELAY_MS, maxBootRetries = MAX_BOOT_RETRIES, validate = validateOffThread } = {}) {
+  bootRetryDelayMs = BOOT_RETRY_DELAY_MS, maxBootRetries = MAX_BOOT_RETRIES, validationWaitMs = VALIDATION_WAIT_MS,
+  validate = (operation, input, report) => validateOffThread(operation, input, report, validationWaitMs) } = {}) {
   let env = baseEnv;
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
@@ -212,9 +216,13 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     }
     cancelBootRetry();
     if (result.value == null) { restored = true; return note('none-saved'); }
-    const picture = await validate('decode', result.value);
+    let why = null;
+    const picture = await validate('decode', result.value, reason => { why = reason; });
     restored = true;
-    if (!picture) return note('ignored-unreadable');
+    // Three different causes used to share one code: the validation worker timing out, the worker failing, and the picture
+    // itself being judged invalid. Fixed codes only; no picture content.
+    if (!picture) return note(why === 'timeout' ? 'ignored-validation-timeout'
+      : why === 'unavailable' ? 'ignored-validation-unavailable' : 'ignored-unreadable');
     // Bound to the live source it came from: the account map and category mapping it was computed under must equal
     // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
     if (!enabled(env) || !liveContext || !isDeepStrictEqual(picture.context, liveContext) ||
@@ -272,9 +280,16 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   async function saveNewest(wait) {
     if (!enabled(env) || !observations) return false;
     const picture = observations.exportClear();
-    if (!picture || (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt))) return false;
-    const record = await validate('encode', picture);
-    if (!record) return false;
+    // Nothing clear to save (every read since boot was held or incomplete) is now said, not silent. A picture that is not
+    // newer than the saved one is the ordinary quiet case.
+    if (!picture) { note('save-skipped-no-clear-picture'); return false; }
+    if (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt)) return false;
+    let why = null;
+    const record = await validate('encode', picture, reason => { why = reason; });
+    if (!record) {
+      note(why === 'timeout' ? 'save-validation-timeout' : why === 'unavailable' ? 'save-validation-unavailable' : 'save-invalid');
+      return false;
+    }
     // A validation started before a new offer must not write the older picture.
     // The DB guard remains authoritative if another process wrote a newer row.
     if (pending) {

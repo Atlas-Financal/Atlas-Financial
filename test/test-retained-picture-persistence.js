@@ -691,3 +691,61 @@ test('R19 a transient boot store failure recovers on bounded retry with the in-f
   await new Promise(resolve => setTimeout(resolve, 80));
   assert.equal(configOpens, 1, 'permanent config error is not retried');
 });
+
+// #2242 / #2297: a saved picture that is not restored, or a good picture that is not saved, says why in one fixed code. A
+// validation timeout, a validation worker that cannot run and a picture judged invalid used to share one code on restore
+// ("ignored-unreadable"), and a save that failed validation or had nothing clear to save logged nothing at all.
+const outcomes = out => out.lines.map(line => JSON.parse(line).outcome);
+const withStore = (db, options) => {
+  const observations = Memory.create(), out = quiet();
+  const store = Pictures.create({ env: ENV, observations, open: db.open, gate: SessionGate.create(), log: out.log, ...options });
+  return { observations, store, out };
+};
+
+test('W1 restore: a validation worker that is too slow, one that cannot run, and an invalid picture are three different codes', async () => {
+  const slow = withStore(fakeDatabase({ row: savedRow() }), { validationWaitMs: 1 });
+  await slow.store.ready(ENV, CONTEXT);
+  assert.deepEqual(outcomes(slow.out), ['ignored-validation-timeout'], 'the real worker cannot answer in 1 ms');
+  assert.equal(slow.observations.holdsPicture(), false, 'nothing is installed on a timeout');
+
+  const broken = withStore(fakeDatabase({ row: savedRow() }), { validate: (_op, _text, report) => { report('unavailable'); return null; } });
+  await broken.store.ready(ENV, CONTEXT);
+  assert.deepEqual(outcomes(broken.out), ['ignored-validation-unavailable']);
+
+  const invalid = withStore(fakeDatabase({ row: { checkedAt: goodAt, record: JSON.stringify({ schema: Pictures.SCHEMA, source: 'live', picture: { invented: true } }) } }), {});
+  await invalid.store.ready(ENV, CONTEXT);
+  assert.deepEqual(outcomes(invalid.out), ['ignored-unreadable'], 'only a picture judged invalid keeps the old code');
+
+  const fine = withStore(fakeDatabase({ row: savedRow() }), {});
+  await fine.store.ready(ENV, CONTEXT);
+  assert.deepEqual(outcomes(fine.out), ['restored'], 'control: a good saved picture still restores');
+});
+
+test('W2 save: nothing clear to save, a validation timeout, a worker that cannot run and an invalid picture are said, a good save is unchanged', async () => {
+  const empty = withStore(fakeDatabase(), {});
+  await empty.store.offer(ENV);
+  assert.deepEqual(outcomes(empty.out), ['save-skipped-no-clear-picture']);
+
+  const slow = withStore(fakeDatabase(), { validationWaitMs: 1 });
+  slow.observations.publish('k', evidence, display(complete()));
+  await slow.store.offer(ENV);
+  assert.deepEqual(outcomes(slow.out), ['save-validation-timeout']);
+
+  const broken = withStore(fakeDatabase(), { validate: (_op, _picture, report) => { report('unavailable'); return null; } });
+  broken.observations.publish('k', evidence, display(complete()));
+  await broken.store.offer(ENV);
+  assert.deepEqual(outcomes(broken.out), ['save-validation-unavailable']);
+
+  const invalid = withStore(fakeDatabase(), { validate: () => null });
+  invalid.observations.publish('k', evidence, display(complete()));
+  await invalid.store.offer(ENV);
+  assert.deepEqual(outcomes(invalid.out), ['save-invalid']);
+
+  const db = fakeDatabase();
+  const good = withStore(db, {});
+  good.observations.publish('k', evidence, display(complete()));
+  await good.store.offer(ENV);
+  assert.deepEqual(outcomes(good.out), ['written']);
+  assert.equal(db.writes.length, 1);
+  for (const run of [empty, slow, broken, invalid, good]) assert.ok(!run.out.lines.join('').includes(CANARY), 'no log line carries the database address');
+});

@@ -435,8 +435,13 @@ public output.
   memory-only behaviour that existed before. Boot never fails and a refresh never
   waits on the database beyond the bound above. A failed load is retried at most
   every five minutes. Log lines carry fixed codes only (`restored`,
-  `none-saved`, `ignored-unreadable`, `kept-memory`, `busy`, `written`,
-  `kept-newer` or a `history-*` code), never picture content.
+  `none-saved`, `ignored-unreadable`, `ignored-validation-timeout`,
+  `ignored-validation-unavailable`, `kept-memory`, `busy`, `written`,
+  `kept-newer`, `save-skipped-no-clear-picture`, `save-invalid`,
+  `save-validation-timeout`, `save-validation-unavailable` or a `history-*`
+  code), never picture content. Of the restore codes, `ignored-unreadable` means
+  only that the picture itself was judged invalid; a validation worker that ran
+  out of time or could not run has its own code.
 - **Size**: one row, capped at 8 MiB of UTF-8 bytes.
 - **Usable**: a saved row is installed only if the page can build its dated retained display from it (dates, metadata and plan present); a row that is well-formed but incomplete is ignored at restore.
 
