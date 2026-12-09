@@ -284,22 +284,11 @@
   // own small bar, then what is left over as Unallocated (only when Forecast publishes it above $0). A withheld figure
   // is a dash, never $0 and never hidden: the goal names always show. Forecast publishes the card for the current
   // and next periods only (stackSummary.savings is null elsewhere, and then there is no card).
-  // The row line for an item with tagged spending: the opened sheet's own figures, asked of the sheet (one home). Null
-  // when nothing is spent, so the ordinary saved / needed row stands.
-  function itemSpentLine(detail) {
-    var sheet = root.StackSheet;
-    return detail && buildCtx && sheet && typeof sheet.savingsRowLine === 'function' ? sheet.savingsRowLine(buildCtx, detail) : null;
-  }
   // #2248 (Dale, 2026-12-07): the two published figures a Funded row prints under its badge, asked of the opened sheet (one
   // home): the sheet's Funded and the ledger's Spent, text and number each. Null for an item with no tagged spending.
   function itemFacts(detail) {
     var sheet = root.StackSheet;
     return detail && buildCtx && sheet && typeof sheet.savingsRowFacts === 'function' ? sheet.savingsRowFacts(buildCtx, detail) : null;
-  }
-  // An item with nothing tagged is funded when the pour's own share covers its need, compared to the cent. (An item with tagged
-  // spending is never judged on the page: Forecast publishes its fundingBasis, #2249.)
-  function coversNeed(funding, needed) {
-    return isNum(funding) && isNum(needed) && Math.round(funding * 100) >= Math.round(needed * 100);
   }
   function savingsCard(view) {
     var sv = get(view, ['stackSummary', 'savings']);
@@ -320,14 +309,6 @@
       var control = sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) + '</b></span>' + right + (target ? RCV : '');
       return '<li class="sc-row' + open + (isPaid ? ' sc-paid' : '') + '"' + control + '</li>';
     };
-    // The Funded row (#2248): the item's name, a dark badge with a tick, and its published figures in small type under it.
-    var fundedRow = function (label, trust, under, target) {
-      var est = estCls(isEst(trust));
-      var right = '<span class="sc-a sc-fd' + est + '"><b class="sc-badge"><span aria-hidden="true">\u2713</span> Funded</b>' +
-        '<small class="sc-fd-under">' + esc(under) + '</small></span>';
-      return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) +
-        '</b></span>' + right + (target ? RCV : '') + '</li>';
-    };
     var paidRows = paid.map(function (i) {
       var amount = money(i.commitmentCost.paid?.amount);
       return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key, true);
@@ -344,31 +325,15 @@
       var sheetDetail = details.get(i.id), target = sheetDetail ? 'savings:' + i.id : null;
       var detail = sheetDetail || rowDetails.get(i.id);
       var n = money(i.needed);
-      // #2248 (Dale, 2026-12-07): a funded item shows a dark Funded badge with '$spent of $funding' under it (an item with
-      // nothing tagged has no published Spent, so it shows '$funding funded', never an invented $0); an item not yet funded
-      // shows '$funded of $total' with no badge and no bar. An item with tagged spending reads Forecast's published fundingBasis
-      // (planned cost and funded flag, #2249) through the opened sheet's facts: the badge is the flag, the 'of' figure is the
-      // planned cost, so both sit on one basis and a spent or overspent item keeps its status. No basis is unknown: no badge,
-      // and the sheet-faithful line below. An item with nothing tagged compares the pour's own share to its need.
-      var facts = detail ? itemFacts(detail) : null;
-      var tagged = !!(detail && detail.itemFunding);
-      if (tagged) {
-        if (facts && facts.fundingText != null && facts.basisFunded === true) {
-          var under = facts.spentText != null ? facts.spentText + ' spent of ' + facts.fundingText
-            : facts.retainedLine ? facts.fundingText + ' funded \u00b7 ' + facts.retainedLine : facts.fundingText + ' funded';
-          return fundedRow(i.label, i.trust, under, target);
-        }
-        // A retained earlier Spent shows with its date in plain words (the line below), never beside a current-looking 'of' figure.
-        if (facts && facts.fundingText != null && facts.basisFunded === false && facts.plannedText != null && !facts.retainedAsOf)
-          return row(i.label, facts.fundingText, facts.plannedText, i.trust, null, target, false, null, ' of ');
-      } else if (n != null && money(i.saved) != null) {
-        if (coversNeed(i.saved, i.needed)) return fundedRow(i.label, i.trust, money(i.saved) + ' funded', target);
-        return row(i.label, money(i.saved), n, i.trust, null, target, false, null, ' of ');
-      }
-      var spentLine = detail ? itemSpentLine(detail) : null;
-      if (spentLine) return row(i.label, spentLine.funded, null, i.trust, null, target, false, spentLine.text);
-      if (tagged && facts?.fundingText != null) return row(i.label, facts.fundingText, null, i.trust, null, target, false, facts.fundingText + ' funded');
-      return row(i.label, null, null, null, null, target);
+      // One format on every item (lead brief, Savings blitz S2, 2026-12-09): '$funded of $goal'. Funded is the opened sheet's Funded
+      // (the item's own funding when tagged spending is linked, else the pour's share); the goal is Forecast's published planned
+      // cost (fundingBasis, #2249), or, with nothing tagged, the goal the row itself carries. Both are read as published, never computed. A figure
+      // that is not published is a dash, with no badge, label or descriptor (#2005); Spent and what remains are in the opened item.
+      var facts = detail && detail.itemFunding ? itemFacts(detail) : null;
+      var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : money(i.saved);
+      var goal = detail && detail.itemFunding ? (facts ? facts.plannedText : null) : n;
+      if (funded == null) return row(i.label, null, null, null, null, target);
+      return row(i.label, funded, goal, i.trust, null, target, false, null, ' of ');
     }).join('') + paidRows + (isNum(t.unallocated) && t.unallocated > 0 && known ? row('Unallocated', money(t.unallocated), null, t.trust, null) : '') + '</ul>';
     if (t.balanceHeadTrust) // no row is still in the pour (#1802: tally-only rows may remain listed)
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, body, null, null, isEst(t.balanceHeadTrust), true);

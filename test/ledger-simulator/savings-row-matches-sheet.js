@@ -58,10 +58,9 @@ async function proveSavingsRowMatchesSheet() {
   const posted = merge(purchase(1, 2899), purchase(2, 1100));
   const cold = await read(posted, { cold: true });
   assert.deepEqual(sheet(cold), ['—', '$39.99', '—']);
-  assert.match(cold.text, /Funding could not be confirmed for this item/);
-  assert.match(cold.text, /Remaining needs confirmed funding and spending/);
-  assert.doesNotMatch(cold.text, /Spending could not be confirmed/, 'the known spending is not marked unknown');
-  assert.equal(rowLine(cold), '— saved · $39.99 spent', 'the row shows the sheet\'s dash and its Spent');
+  assert.doesNotMatch(cold.text, /could not be confirmed|Remaining needs confirmed/, 'a withheld figure is a dash, with no sentence');
+  assert.equal(cold.terms.get('Goal'), '—', 'no published planned cost: the Goal is a dash, never the remaining need');
+  assert.equal(rowLine(cold), '—', 'the row shows the sheet\'s dash, one format, no spent line');
   assert.ok(!/width:/.test(cold.rowHtml), 'no bar draws a share the sheet withholds');
 
   // (2) The opening was recorded: Funded 38.15 on both; Spent 39.99 on both.
@@ -73,6 +72,7 @@ async function proveSavingsRowMatchesSheet() {
   // one basis, Forecast's published fundingBasis: the opening share 38.15 of the item's planned cost 251.85 (not of the 211.86 it
   // still needs once 39.99 is spent, which is a different basis).
   assert.equal(rowLine(warm), '$38.15 | of $251.85');
+  assert.equal(warm.terms.get('Goal'), '$251.85', 'the sheet\'s Goal is the published planned cost');
   assert.ok(!/sc-badge/.test(warm.rowHtml), 'an item not yet funded has no badge');
   // #2248 (Dale, mock-up): no bar on the row; the label alone carries the opening share.
   assert.ok(!/width:|sc-mini/.test(warm.rowHtml), 'the warm row draws no bar');
@@ -81,15 +81,15 @@ async function proveSavingsRowMatchesSheet() {
   // Spent 28.99 on the row and on the sheet.
   const paired = await read(twin({ pendingWhen: 2, postedWhen: 3 }), { cold: true });
   assert.equal(paired.terms.get('Spent'), '$28.99');
-  assert.equal(rowLine(paired), '— saved · $28.99 spent');
+  assert.equal(rowLine(paired), '—');
 
   // (4) #2248: a funded item stays badged once it is spent. With $600.00 in the pool the loom's opening share is its whole
   // planned cost, Funded 251.85 on the sheet; Spent 39.99 stays beneath it. Hand: 251.85 covers the item's need, so the
   // badge, and the line under it is the sheet's own Spent of its own Funded (no arithmetic on the row).
   const rich = await read(posted, { cold: false, balance: 60000 });
   assert.deepEqual(sheet(rich).slice(0, 2), ['$251.85', '$39.99']);
-  assert.equal(rowLine(rich), '✓ | Funded | $39.99 spent of $251.85');
-  assert.ok(/sc-badge/.test(rich.rowHtml) && !/width:/.test(rich.rowHtml), 'the funded item keeps its badge after spending, with no bar');
+  assert.equal(rowLine(rich), '$251.85 | of $251.85');
+  assert.ok(!/sc-badge/.test(rich.rowHtml) && !/width:/.test(rich.rowHtml), 'a funded item reads funded of goal, with no badge and no bar');
 
   // (5) The badge is Forecast's published funded flag (#2249 fundingBasis), compared to the cent against the planned cost 251.85,
   // never the page's own arithmetic on the shrinking remaining need. Funded 230 is short: no badge, and the row reads
@@ -104,22 +104,22 @@ async function proveSavingsRowMatchesSheet() {
   assert.ok(!/sc-badge/.test(oneShort.rowHtml), 'one cent short of the planned cost is not funded');
   const exact = await read(posted, { cold: false, balance: 50370 });
   assert.equal(sheet(exact)[0], '$251.85');
-  assert.ok(/sc-badge/.test(exact.rowHtml), 'exactly the planned cost is funded');
+  assert.equal(rowLine(exact), '$251.85 | of $251.85', 'exactly the planned cost reads funded of goal');
 
   // (6) An overspent item stays funded (review of 9acaf0d5): funded 251.85 covers the planned 251.85, then 260.00 is spent, so the
   // remaining need is floored at 0 and the page cannot rebuild the cost from it. The published flag still says funded.
   const over = merge(purchase(1, 26000));
   const overspent = await read(over, { cold: false, balance: 60000 });
   assert.deepEqual(sheet(overspent).slice(0, 2), ['$251.85', '$260']);
-  assert.equal(rowLine(overspent), '✓ | Funded | $260 spent of $251.85');
-  assert.ok(/sc-badge/.test(overspent.rowHtml), 'an overspent funded item keeps its badge');
+  assert.equal(rowLine(overspent), '$251.85 | of $251.85');
+  assert.ok(!/sc-badge/.test(overspent.rowHtml), 'an overspent funded item reads funded of goal, no badge');
 
   // Next reads the same present-day Savings evidence, without offering a
   // new sheet or turning a reduced remaining need into an opening balance.
   for (const [event, warmOpening, expected] of [
-    [posted, true, '$39.99 spent of $251.85'],
-    [over, true, '$260 spent of $251.85'],
-    [posted, false, '— saved · $39.99 spent'],
+    [posted, true, '$251.85 | of $251.85'],
+    [over, true, '$251.85 | of $251.85'],
+    [posted, false, '—'],
   ]) {
     const memory = Memory.create();
     if (warmOpening) await update(memory, event, 0, 60000);

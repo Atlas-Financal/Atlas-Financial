@@ -50,7 +50,7 @@ async function proveSavingsCombinedPotTarget() {
     assert.equal(sheet.terms.get('Funded'), funded, name + ': the sheet reads the published share, a true zero and never a dash');
     assert.equal(sheet.terms.get('Spent'), '—', name + ': Spent stays held');
     assert.equal(sheet.terms.get('Remaining'), '—', name + ': Remaining stays unknown, the share is no proven opening');
-    assert.equal(sheet.rowText, 'Invented loom | ' + funded + ' funded', name + ': the row says what the sheet says');
+    assert.equal(sheet.rowText, 'Invented loom | ' + funded, name + ': the row says what the sheet says');
     assert.equal(sheet.fundingBasis, undefined, name + ': no funded badge is established from it');
   }
 

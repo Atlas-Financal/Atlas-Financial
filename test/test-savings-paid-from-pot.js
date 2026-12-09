@@ -90,7 +90,7 @@ function household(transactions) {
     eq(/Savings items/.test(tagged.waterfall), false, 'the waterfall shows no Savings items deduction');
     eq(tagged.waterfall, none.waterfall, 'the rendered waterfall reads exactly as with no purchase');
     eq(tagged.tally, ['known', 80], 'the item counts the purchase');
-    eq(tagged.sheet, 'Invented tagged goal Funded — Funding could not be confirmed for this item. Spent $80 Remaining — Remaining needs confirmed funding and spending. Oct 12 Invented shop $80', 'and its sheet lists it');
+    eq(tagged.sheet, 'Invented tagged goal Goal $20 Funded — Spent $80 Remaining — Oct 12 Invented shop $80', 'and its sheet lists it');
 
     console.log('3. A tagged refund nets within the pot');
     const netted = await serve([pay, fromSavings, intoBills, ...grouped([buy(true), refund])]);

@@ -192,23 +192,22 @@ const POURED = { items: [
 const cur = savingsOf(withSavings(POURED));
 assert(cur.includes('class="sc-f">' + fmt(119) + '<i> / ' + fmt(294) + '</i>'), 'head: total saved / total needed');
 assert(cur.includes('style="width:' + shell.barWidth(119, 294) * 100 + '%"'), 'head bar = barWidth(saved, needed)');
-// #2248 (Dale, 2026-12-07): a goal not yet funded reads "$funded of $needed" with no badge and no bar (the mock-up has none); a funded goal
-// shows a Funded badge with "$funded funded" under it (nothing is tagged here, so no Spent is published and none is shown).
+// Savings blitz S2 (lead brief, 2026-12-09): every goal row has one format, "$funded of $needed", with no badge and no bar, funded or not.
 assert(cur.includes('<span class="sc-a">' + fmt(95) + '<i> of ' + fmt(230) + '</i></span>') && !/sc-mini/.test(cur),
   'a partly saved goal: "$95 of $230", no bar on any goal row');
-assert(cur.includes('<span class="sc-a sc-fd"><b class="sc-badge"><span aria-hidden="true">\u2713</span> Funded</b><small class="sc-fd-under">' + fmt(24) + ' funded</small></span>'),
-  'a goal funded to its need: the Funded badge, and its funding under it');
+assert(cur.includes('<span class="sc-a">' + fmt(24) + '<i> of ' + fmt(24) + '</i></span>'), 'a goal funded to its need reads the same way: funded of goal');
+assert(!/sc-badge|sc-fd|\bfunded<|Funded</.test(cur), 'no badge and no "funded" wording on any row');
 assert(!/\$0 spent/.test(cur), 'no Spent is published for an untagged goal, so none is shown and no $0 is invented');
 assert(cur.includes('<span class="sc-a">$0<i> of ' + fmt(40) + '</i></span>'), 'a goal the pour has not reached: $0 of its need');
-// The switch is at exactly funded = needed, to the cent.
+// One format at every funded level, to the cent.
 {
   const row = (saved, needed) => savingsOf(withSavings({ items: [{ id: 'g', label: 'Edge', saved, needed, trust: 'calculated' }],
     totals: { balance: 100, saved, needed, unallocated: 0, trust: 'calculated', reasons: [] } }));
-  assert(/sc-badge/.test(row(3600, 3600)), 'funded = needed: the badge');
-  assert(/sc-badge/.test(row(3600.01, 3600)), 'funded above needed: the badge');
-  assert(!/sc-badge/.test(row(3599.99, 3600)) && /3,599\.99|3,600/.test(row(3599.99, 3600)), 'one cent short: no badge');
-  assert(!/sc-badge/.test(row(0, 3000)) && txt(row(0, 3000)).includes('$0 of $3,000'), '$0 of $3,000: no badge');
-  assert(!/sc-badge/.test(row(null, 3600)) && !/sc-badge/.test(row(3600, null)), 'a withheld figure is never funded');
+  assert(txt(row(3600, 3600)).includes('$3,600 of $3,600') && !/sc-badge/.test(row(3600, 3600)), 'funded = needed: funded of goal');
+  assert(txt(row(3600.01, 3600)).includes('of $3,600') && !/sc-badge/.test(row(3600.01, 3600)), 'funded above needed: funded of goal');
+  assert(!/sc-badge/.test(row(3599.99, 3600)) && /3,599\.99|3,600/.test(txt(row(3599.99, 3600))), 'one cent short: funded of goal');
+  assert(txt(row(0, 3000)).includes('$0 of $3,000'), '$0 of $3,000');
+  assert(!/sc-badge/.test(row(null, 3600)) && !/sc-badge/.test(row(3600, null)), 'a withheld figure is a dash or a bare figure, never a badge');
 }
 assert(cur.includes('Club &lt;fund&gt;') && !cur.includes('<fund>'), 'goal names are escaped');
 assert(!/sc-full|sc-mini/.test(cur), 'no bar on any goal row, funded or not, nor on Unallocated (the head keeps its bar)');
