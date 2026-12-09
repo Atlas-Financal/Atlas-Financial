@@ -649,11 +649,12 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
 }
 
 function collectLunchMoneyAccounts(payload) {
+  if (!payload || typeof payload !== 'object') return [];
   if (Array.isArray(payload.accounts) && payload.accounts.length) return payload.accounts;
   return [].concat(
-    payload.plaid_accounts || [],
-    payload.manual_accounts || [],
-    payload.assets || []
+    Array.isArray(payload.plaid_accounts) ? payload.plaid_accounts : [],
+    Array.isArray(payload.manual_accounts) ? payload.manual_accounts : [],
+    Array.isArray(payload.assets) ? payload.assets : []
   );
 }
 
@@ -8602,6 +8603,7 @@ const api = {
   loanBalanceEvidenceInstant,
   savingsCashRequired,
   normalizeLunchMoneyTransaction,
+  collectLunchMoneyAccounts,
   normalizeLunchMoneyPayload,
   observationsFromMappedAccount,
   spendableCashFromObservations,
