@@ -12387,8 +12387,10 @@
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
           && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
-        const share = groupedRefundShare(tx, packet), shown = share ? -share.matched : amount;
-        const refundCat = share && share.matched <= 0 ? null : linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        // An unmatched part keeps the group in the existing To confirm status (no new copy).
+        if (linked && share && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, { atlasRow: linked }, tx, false);
+        const refundCat = share && share.matched <= 0 ? null : linked;
         if (refundCat && visibleCategories.has(refundCat)) {
           addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), shown);
         } else if (refundCat) {

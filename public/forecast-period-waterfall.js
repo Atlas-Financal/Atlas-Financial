@@ -328,7 +328,7 @@
         const cls = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
         if (cls.kind !== 'refund') continue;
         // #1706: a grouped refund counts only up to its purchase, on the same account and currency; the rest is unmatched and lists on its own.
-        const share = groupedRefundShare(tx, packet), unmatchedOf = share && share.matched <= 0 && linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts), unmatchedOf = share && share.matched <= 0 && linkedCategoryRefund(tx, cls, plan, classifyOpts);
         if (share && share.matched > 0 && share.excess > 0) {
           unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -share.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
           continue;

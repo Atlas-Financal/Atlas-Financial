@@ -24,13 +24,14 @@ const assert = require('node:assert/strict');
 const H = require('../acceptance/harness');
 const Live = require('../../scripts/live-plan');
 const Forecast = require('../../public/forecast');
+const { loadStackPage } = require('../lib/budget-page-harness');
 
-function read(kids, { separate }) {
+function read(kids, { separate, parentOnly = false }) {
   const w = H.baseWorld('2026-10-14');
   w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   H.productionOpening(w);
-  const child = ([id, amount, account = 'chequing-a', pending = false]) => ({
-    ...H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account, payee: 'Invented market', pending }), group_parent_id: 7001 });
+  const child = ([id, amount, account = 'chequing-a', pending = false, category = 'Groceries']) => ({
+    ...H.lm({ id, date: '2026-10-11', amount, category, account, payee: 'Invented market', pending }), group_parent_id: 7001 });
   const rows = kids.map(kid => {
     const row = child(kid);
     if (kid[2] === 'UNMAPPED') Object.assign(row, { plaid_account_id: 999999, manual_account_id: null });
@@ -41,31 +42,44 @@ function read(kids, { separate }) {
     is_group_parent: true, plaid_account_id: null, manual_account_id: null,
     children: rows.map(row => ({ id: row.id, plaid_account_id: row.plaid_account_id, manual_account_id: row.manual_account_id ?? null, group_parent_id: 7001 })) };
   const payload = H.rawPayload(w);
-  payload.transactions.push(parent, ...rows);
+  payload.transactions.push(parent, ...(parentOnly ? [] : rows));
   if (separate) payload.transactions.push(H.lm({ id: 7100, date: '2026-10-12', amount: separate, category: 'Groceries', account: 'chequing-a', payee: 'Invented other shop' }));
   const out = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload, accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
   assert.equal(out.error, undefined, 'the invented observation qualifies');
   const advice = Forecast.recommend(out.data.plan, Forecast.budgetAsOf(out.data), Forecast.budgetRecommendInputs(out.data, {}));
   const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
   const row = view.householdBudget.find(r => r.id === 'groceries');
-  return { spent: row.spent, unmatched: view.unlinkedRefunds ? view.unlinkedRefunds.total : 0, listed: row.recon.map(r => r.amount) };
+  return { spent: row.spent, unmatched: view.unlinkedRefunds ? view.unlinkedRefunds.total : 0, confirm: (row.groupsToConfirm || []).length, listed: row.recon.map(r => r.amount), data: out.data };
 }
 
 async function proveGroupedRefundCapAccount() {
+  // Each case: label, children, separate same-category purchase, options, expected. `confirm` is the number of groups on the Groceries row's existing
+  // "To confirm" list: an unmatched refund keeps its group there (no new copy).
   const cases = [
-    ['A: refund below its purchase, same account', [[7002, 40], [7003, -25]], 18, { spent: 33, unmatched: 0 }],
-    ['B: refund above its purchase is capped, the excess is unmatched', [[7002, 40], [7003, -50]], 18, { spent: 18, unmatched: 10 }],
-    ['C: two partial refunds add up only to the purchase', [[7002, 40], [7003, -25], [7004, -25]], 18, { spent: 18, unmatched: 10 }],
-    ['D: a refund on another account matches nothing', [[7002, 40], [7003, -25, 'chequing-b']], 18, { spent: 58, unmatched: 25 }],
-    ['F: refund above its purchase with nothing else in the category', [[7002, 40], [7003, -50]], 0, { spent: 0, unmatched: 10 }],
-    ['G: refund below its purchase with nothing else in the category', [[7002, 40], [7003, -25]], 0, { spent: 15, unmatched: 0 }],
-    ['H: a pending refund does not count yet', [[7002, 40], [7003, -25, 'chequing-a', true]], 18, { spent: 58, unmatched: 0 }],
+    ['A: refund below its purchase, same account', [[7002, 40], [7003, -25]], 18, {}, { spent: 33, unmatched: 0, confirm: 0 }],
+    ['B: refund above its purchase is capped, the excess is unmatched', [[7002, 40], [7003, -50]], 18, {}, { spent: 18, unmatched: 10, confirm: 1 }],
+    ['C: two partial refunds add up only to the purchase', [[7002, 40], [7003, -25], [7004, -25]], 18, {}, { spent: 18, unmatched: 10, confirm: 1 }],
+    ['D: a refund on another account matches nothing', [[7002, 40], [7003, -25, 'chequing-b']], 18, {}, { spent: 58, unmatched: 25, confirm: 1 }],
+    ['F: refund above its purchase with nothing else in the category', [[7002, 40], [7003, -50]], 0, {}, { spent: 0, unmatched: 10, confirm: 1 }],
+    ['G: refund below its purchase with nothing else in the category', [[7002, 40], [7003, -25]], 0, {}, { spent: 15, unmatched: 0, confirm: 0 }],
+    ['H: a pending refund does not count yet', [[7002, 40], [7003, -25, 'chequing-a', true]], 18, {}, { spent: 58, unmatched: 0, confirm: 1 }],
+    // A non-purchase debit on the same account and currency (a transfer, 30) never lends the refund room: the 80 refund counts 40, 40 is unmatched.
+    ['J: a transfer beside the purchase lends no room', [[7002, 40], [7005, 30, 'chequing-a', false, 'Transfer'], [7003, -80]], 0, {}, { spent: 0, unmatched: 40, confirm: 1 }],
+    // The ledger's group parent alone carries only the net (-10 here): how much was purchase cannot be proved, so none of it is known spend.
+    ['K: a parent-only group with a net below zero is not applied as spend', [[7002, 40], [7003, -50]], 18, { parentOnly: true }, { spent: 18, unmatched: 10, confirm: 1 }],
     // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
-    ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, { spent: null, unmatched: 0 }],
+    ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, {}, { spent: null, unmatched: 0, confirm: 1 }],
   ];
-  for (const [label, kids, separate, expected] of cases) {
-    const got = read(kids, { separate });
-    assert.deepEqual({ spent: got.spent, unmatched: got.unmatched }, expected, label + ' ' + JSON.stringify(got));
+  for (const [label, kids, separate, options, expected] of cases) {
+    const got = read(kids, { separate, ...options });
+    assert.deepEqual({ spent: got.spent, unmatched: got.unmatched, confirm: got.confirm }, expected, label + ' ' + JSON.stringify({ ...got, data: undefined }));
+  }
+  // The excess reaches the served category sheet through its existing "To confirm" notice (no new copy); a refund within its purchase shows none.
+  for (const [kids, options, shown] of [[[[7002, 40], [7003, -50]], {}, true], [[[7002, 40], [7003, -50]], { parentOnly: true }, true], [[[7002, 40], [7003, -25]], {}, false]]) {
+    const page = await loadStackPage({ data: read(kids, { separate: 18, ...options }).data });
+    assert.equal(page.status(), 'rendered');
+    const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    assert.equal(/Transaction group · Oct 11 To confirm/.test(sheet), shown, JSON.stringify({ options, shown, sheet: sheet.slice(0, 160) }));
   }
   // The capped refund lists as the part it matched, never the full row (B: 40 and -40, the excess listed apart).
   assert.deepEqual(read([[7002, 40], [7003, -50]], { separate: 0 }).listed, [40, -40], 'the category lists the matched part only');

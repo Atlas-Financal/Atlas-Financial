@@ -1139,21 +1139,37 @@
   // reduces only that purchase; any excess stays unmatched (no category, not income). Several refunds in one group share the one
   // purchase, in date then id order. Returns null for a row that is not a grouped child refund; otherwise the part that matches and
   // the part that does not. Atlas pairs nothing itself: it reads the ledger's own group and applies the ruling to it.
-  function groupedRefundShare(tx, packet) {
-    if (!tx || tx.parentId == null || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
+  function groupedRefundShare(tx, packet, plan, opts) {
+    if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
-    if (!txs.some(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId))) return null;
+    const id = tx.id != null ? String(tx.id) : null;
+    // The ledger's own group parent that lists members, with none of their rows in the packet, holds only the NET of them. A net below zero
+    // means the refunds passed the purchase, but how much of it is purchase cannot be proved, so none of it is applied as known spend: it is
+    // unmatched (Atlas review of #2369).
+    if (tx.isGroup === true && tx.isLedgerGroup === true && tx.groupMembersListed === true && id && !txs.some(row => row && row.parentId != null && String(row.parentId) === id)) {
+      return { matched: 0, excess: roundCent(-Number(tx.amount)), parent: tx };
+    }
+    if (tx.parentId == null) return null;
+    const parent = txs.find(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId));
+    if (!parent) return null;
     // Identity must be proved on both sides: a row with no known account or currency matches nothing (Dot's FINISH, #2307 7546212250).
     const where = row => { const account = row.atlasAccountId || row.account || row.accountId, currency = row.currency; return account && currency ? account + '|' + currency : null; };
-    if (!where(tx)) return { matched: 0, excess: roundCent(-Number(tx.amount)) };
+    if (!where(tx)) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
+    const category = linkedCategoryRefund(tx, classifyCurrentPeriodTransaction(tx, plan, opts), plan, opts);
+    // Only the original purchase makes room: a positive row in this group, on this account and currency, that the page itself counts as
+    // spend in the refund's own category. A transfer, payment or other debit beside it never lends room (Atlas review of #2369).
+    const purchase = row => Number(row.amount) > 0 && where(row) === where(tx) && category != null && (() => {
+      const cls = classifyCurrentPeriodTransaction(row, plan, opts);
+      return cls.kind === 'spend' && cls.categoryId === category;
+    })();
     const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
-    let room = group.reduce((sum, row) => (Number(row.amount) > 0 ? sum + Number(row.amount) : sum), 0);
+    let room = group.reduce((sum, row) => (purchase(row) ? sum + Number(row.amount) : sum), 0);
     const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted')
       .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
     for (const row of refunds) {
       const take = Math.min(-Number(row.amount), Math.max(0, room));
       room = roundCent(room - take);
-      if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take) };
+      if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take), parent };
     }
     return null;
   }
@@ -1267,7 +1283,7 @@
         // Signed: with no same-period spend to absorb it the category shows
         // negative spent. A refund dated after a period closes is outside
         // that period's window, so it never rewrites the closed period.
-        const share = groupedRefundShare(tx, packet);
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts);
         const refundCat = state === 'posted' && !(share && share.matched <= 0) ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
         if (refundCat) {
           if (!out.byId.has(refundCat)) out.byId.set(refundCat, { posted: 0, pending: 0, count: 0 });
