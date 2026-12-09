@@ -5741,7 +5741,7 @@ function observeCore(input, capture) {
   assembled.obligationReconciliationReceipt = reconciliationReceipt(assembled, {
     data: input.data,
     accountMap: mapDoc,
-    identityRules,
+    identityRules: matchingRules,
     priorPostedBillReceipts: input.priorPostedBillReceipts,
   });
   // A qualified previous-day view evaluates cash at the balance instant.
