@@ -430,9 +430,13 @@
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
+      // Remaining is the goal less Spent only where the Goal itself is published (the funding basis): never a figure beside a
+      // dashed Goal (Atlas, #2387).
+      const shownFunding = itemFunding && !fundingBasis && itemFunding.remaining.amount != null
+        ? { ...itemFunding, remaining: { amount: null, trust: 'unknown' } } : itemFunding;
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(tallyOnly ? { tallyOnly: true } : {}),
-        ...(itemFunding ? { itemFunding } : {}),
+        ...(shownFunding ? { itemFunding: shownFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
