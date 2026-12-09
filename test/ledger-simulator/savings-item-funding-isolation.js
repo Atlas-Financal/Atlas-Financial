@@ -52,27 +52,33 @@ async function proveSavingsItemFundingIsolation() {
   // the reservation releases once, with the same item shares either way.
   const [ordinary] = await read(purchase(null, 2899));
   assert.deepEqual(ordinary.rows, [[FIRST, 251.85, 251.85], [SECOND, 38.15, 251.85]]);
+  // Dale (#821 7563782364), Dot's FINISH (#2307 7563892628): the observed Savings balance funds the open goals due-date-first,
+  // and an open goal claims only its goal less its tagged Spent, with no card reserve for that same spend. Before the card is
+  // paid the 28.99 is still in the observed pot, so the later item receives it: 290 - 222.86 = 67.14. After the matching payment
+  // the observed pot is 261.01, so the later item's share falls by the payment (38.15): one subtraction, never two.
   const [charged, sameDay, moved] = await read(purchase(72101, 2899, { paid: true }), [1, 3, 4]);
-  assert.deepEqual(charged.rows, [[FIRST, 222.86, 222.86], [SECOND, 38.15, 251.85]], 'tagged purchase may not fund a different item');
+  assert.deepEqual(charged.rows, [[FIRST, 222.86, 222.86], [SECOND, 67.14, 251.85]], 'the observed balance funds the later item');
   assert.equal(charged.stock, 290, 'earmarking does not alter the observed stock');
   assert.deepEqual([charged.first.Funded, charged.first.Spent, charged.first.Remaining], ['$251.85', '$28.99', '$222.86']);
-  assert.deepEqual(charged.second, ordinary.second, 'other item’s served terms are unchanged');
-  assert.deepEqual(moved.rows, charged.rows, 'proved Savings payment and its reservation are not both deducted');
+  assert.equal(charged.second.Funded, '$67.14', 'the later item\u2019s served Funded follows its share');
+  assert.deepEqual(moved.rows, [[FIRST, 222.86, 222.86], [SECOND, 38.15, 251.85]],
+    'after the payment the observed pot falls by 28.99 and the later item\u2019s share falls with it, once');
   assert.equal(moved.stock, 261.01, 'the actual posted payment is visible in observed cash');
-  assert.equal(sameDay.rows[1][1], null, 'inclusion of a same-day reserve debit in the dated stock is unproven');
+  assert.deepEqual(sameDay.rows, moved.rows, 'a same-day payment reads as the posted one');
   const [pending] = await read(purchase(72101, 2899, { pending: true }));
   assert.deepEqual(pending.rows, charged.rows, 'the sorted pending debit reserves the same item share');
 
   // A $50.00 card purchase tagged to the later item exceeds its $38.15 own
   // funding. The earlier item still holds its full share, not $240.00.
   const [short] = await read(purchase(72102, 5000));
-  assert.deepEqual(short.rows, [[FIRST, 251.85, 251.85], [SECOND, 0, 201.85]], 'reserve is capped at the tagged share');
+  // The later item claims 251.85 - 50.00 = 201.85 and receives what the observed pot leaves after the earlier item: 38.15.
+  assert.deepEqual(short.rows, [[FIRST, 251.85, 251.85], [SECOND, 38.15, 201.85]], 'no reserve for the same spend: the pot funds the later item');
   assert.deepEqual([short.second.Funded, short.second.Spent, short.second.Remaining], ['$38.15', '$50', '$201.85']);
-  // Spending beyond even the earlier item's full plan cannot reserve the
-  // excess from a later item's already-funded share.
+  // Spending beyond even the earlier item's full plan leaves it a zero claim (never negative); the observed 290 then funds the
+  // later item's whole 251.85 and 38.15 stays unallocated.
   const [overPlan] = await read(purchase(72101, 27000));
-  assert.deepEqual(overPlan.rows, [[FIRST, 0, 0], [SECOND, 38.15, 251.85]]);
-  assert.deepEqual(overPlan.second, ordinary.second);
+  assert.deepEqual(overPlan.rows, [[FIRST, 0, 0], [SECOND, 251.85, 251.85]]);
+  assert.equal(overPlan.second.Funded, '$251.85');
 }
 
 module.exports = { proveSavingsItemFundingIsolation };
