@@ -717,7 +717,7 @@ function tagPayPeriodTotalsEstimate(section, estimate) {
     ...period,
     billsEndingBalance: period.billsEndingBalance && period.billsEndingBalance.status === 'ok'
       ? (publishBillsEnding ? tagCardEstimate(period.billsEndingBalance, estimate)
-        : withheldForCardEstimate('Forecast.billsAccountPeriodBalance', estimate))
+        : withheldForCardEstimate('Forecast.billsAccountPeriodBalance', estimate, estimate.reason))
       : period.billsEndingBalance,
   })) };
 }
@@ -1734,6 +1734,8 @@ function actualsBlock(data, periods, advice, settlement) {
     ...history,
     currentPeriodCategories: settlementWithheld
       ? settlementWithheld
+      : Forecast.liveOperatingPlanUnavailable(advice, data.liveOverlay)
+      ? unavailable(operatingPlanNote(data, advice))
       : currentStackBudgetCategories(advice, action),
     exclusionsCoverageConfidence: {
       uncategorisedTotal: uncategorised ? money(uncategorised.total) : (window ? 0 : null),

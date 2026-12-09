@@ -177,6 +177,9 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
   assert.equal(ending.status, 'unavailable');
   assert.equal(ending.source, 'Forecast.billsAccountPeriodBalance');
   assert.equal(ending.cardCoverageEstimate.basis, 'card-payment-destination-unconfirmed');
+  const serialized = JSON.parse(JSON.stringify(ending));
+  assert.ok(typeof s.cardCoverageEstimate.reason === 'string' && s.cardCoverageEstimate.reason.length > 0);
+  assert.equal(serialized.reason, s.cardCoverageEstimate.reason);
   assert.ok(!('amount' in ending) && !('terms' in ending), 'no amount and no terms');
   // The other totals stay published, estimated, and still rebuild.
   for (const period of s.periods) {
@@ -187,6 +190,19 @@ check('an unconfirmed card payment withholds the Bills ending balance, with the 
       assert.equal(READER[key](fig.terms), cents(fig.amount));
     }
   }
+});
+
+check('an unconfirmed card credit purpose serializes the reason for withholding the Bills ending balance', () => {
+  const purchase = ['card', 80, null, 'purchase'];
+  const credit = ['card', -30, null, 'credit',
+    { payee: 'Invented credit', original_name: 'Invented credit', category_name: 'Payment, Transfer' }];
+  const s = totals(packetOfCard([purchase, credit]));
+  assert.equal(s.cardCoverageEstimate.basis, 'card-credit-purpose-unconfirmed');
+  const ending = JSON.parse(JSON.stringify(s.periods[0].billsEndingBalance));
+  assert.equal(ending.status, 'unavailable');
+  assert.ok(typeof s.cardCoverageEstimate.reason === 'string' && s.cardCoverageEstimate.reason.length > 0);
+  assert.equal(ending.reason, s.cardCoverageEstimate.reason);
+  assert.ok(!Object.hasOwn(ending, 'amount') && !Object.hasOwn(ending, 'terms'));
 });
 
 check('an unconfirmed card-payment source publishes the Bills ending balance as estimated, while mixed unconfirmed rows still withhold it', () => {

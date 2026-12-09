@@ -155,6 +155,47 @@ function invented(extra) {
   return Object.assign(d, extra || {});
 }
 
+async function checkUnavailableStackCategories() {
+  const assert = require('node:assert/strict');
+  const { loadStackPage } = require('./lib/budget-page-harness');
+  const { buildPacket } = require('../scripts/assistant-packet');
+  const { invented, data, periods } = require('./fixtures/figures-inputs/card-hold-release.json');
+  assert.equal(invented, true);
+  const packetFor = (served, history = periods) => buildPacket({
+    data: structuredClone(served), periods: history, questionsMarkdown: '', env: {},
+  });
+  for (const overlay of [
+    { applied: false, operatingPlan: 'dated-opening', reason: 'provider-unavailable' },
+    { ...data.liveOverlay, operatingPlan: 'unavailable', operatingPlanNote: 'Invented income hold.' },
+  ]) {
+    const served = { ...data, liveOverlay: overlay };
+    const page = await loadStackPage({ data: served, periods });
+    assert.equal(page.status(), 'rendered');
+    const { Forecast, recommendation } = page.context();
+    assert.equal(Forecast.liveOperatingPlanUnavailable(recommendation, overlay), true);
+    const packet = packetFor(served);
+    assert.equal(packet.forecast.status, 'unavailable');
+    assert.ok(typeof packet.forecast.reason === 'string' && packet.forecast.reason.length > 0);
+    assert.deepEqual(packet.actuals.currentPeriodCategories,
+      { status: 'unavailable', reason: packet.forecast.reason });
+  }
+  assert.ok(packetFor(data).actuals.currentPeriodCategories.length > 0, 'available categories remain a list');
+
+  const held = require('./fixtures/figures-inputs/card-paid-held.json');
+  assert.equal(held.invented, true);
+  const page = await loadStackPage({ data: held.data, periods: held.periods });
+  assert.equal(page.status(), 'rendered');
+  const { Forecast, recommendation } = page.context();
+  assert.equal(Forecast.liveOperatingPlanUnavailable(recommendation, held.data.liveOverlay), false);
+  assert.equal(recommendation.cardCoverageUnavailable, true);
+  const view = recommendation.payPeriodViews.find(period => period.role === 'active');
+  const rows = packetFor(held.data, held.periods).actuals.currentPeriodCategories;
+  assert.ok(rows.length > 0, 'a card-only hold preserves Budget rows the page can show');
+  assert.deepEqual(rows.map(row => [row.id, row.spent]),
+    Array.from(view.householdBudget.filter(row => row && row.label && !row.informational), row => [row.id, row.spent]));
+  ok(true, 'the packet names a whole-plan hold but keeps the page’s card-only held Budget rows');
+}
+
 async function checkHeldStackBills() {
   const assert = require('node:assert/strict');
   const { loadStackPage } = require('./lib/budget-page-harness');
@@ -206,6 +247,7 @@ async function checkHeldStackBills() {
 
 (async () => {
   await checkHeldStackBills();
+  await checkUnavailableStackCategories();
   if (heldBillsOnly) return;
   {
     const { data } = require('./fixtures/figures-inputs/card-hold-release.json');
