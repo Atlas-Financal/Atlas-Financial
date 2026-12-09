@@ -66,12 +66,12 @@ const fig = (amount, trust = 'calculated') => ({ amount, trust, reasons: [] });
 
 // Invented lines: three spend cards and a HELOC, names and amounts made up for this test.
 const LINES = [
-  { id: 'travelvisa', label: 'Blue Visa', paid: fig(400), spent: fig(400), net: fig(0), minimum: fig(25), toGo: fig(0),
+  { id: 'travelvisa', label: 'Blue Visa', paid: fig(400), spent: fig(400), currentPurchaseRepayment: fig(300), net: fig(0), minimum: fig(25), toGo: fig(0),
     state: 'x', status: 'paid-back', minimumCovered: { value: true, trust: 'calculated', reasons: [] },
     transactions: [{ date: '2031-03-03', name: 'Corner Grocer', amount: 150, kind: 'purchase', payment: false, pending: false },
       { date: '2031-03-09', name: 'Payment thank you', amount: -400, kind: 'payment', payment: true, pending: false },
       { date: '2031-03-10', name: 'Pending Cafe', amount: 12.5, kind: 'purchase', payment: false, pending: true }] },
-  { id: 'cashback', label: 'Green Card', paid: fig(100), spent: fig(260), net: fig(160), minimum: fig(30), toGo: fig(160),
+  { id: 'cashback', label: 'Green Card', paid: fig(100), spent: fig(260), currentPurchaseRepayment: fig(90), net: fig(160), minimum: fig(30), toGo: fig(160),
     state: 'x', status: 'to-go', minimumCovered: { value: false, trust: 'calculated', reasons: [] }, transactions: [] },
   { id: 'tdcc', label: 'Red Card', paid: fig(0), spent: fig(0), net: fig(0), minimum: fig(15), toGo: fig(null),
     state: 'x', status: 'upcoming', minimumCovered: { value: 'unknown', trust: 'unknown', reasons: ['x'] }, transactions: [] },
@@ -110,7 +110,7 @@ function context(totals, calls = []) {
   };
 }
 // Forecast's published minimums over the same spend cards as paid: a sum, and how many are due and how many are covered.
-const MINS = { minimumsPaid: { amount: 77, trust: 'calculated', reasons: [] }, minimumsDue: { amount: 66, trust: 'calculated', reasons: [] }, minimumsDueCount: 4, minimumsCoveredCount: 3, minimumsCoveredTrust: 'calculated',
+const MINS = { currentSpent: { amount: 660, trust: 'calculated', reasons: [] }, currentRepaid: { amount: 390, trust: 'calculated', reasons: [] }, minimumsPaid: { amount: 77, trust: 'calculated', reasons: [] }, minimumsDue: { amount: 66, trust: 'calculated', reasons: [] }, minimumsDueCount: 4, minimumsCoveredCount: 3, minimumsCoveredTrust: 'calculated',
   // OD-052: the head reads these, Forecast's total paid back over its total target (the minimums above are not the head).
   paidBack: { amount: 120, trust: 'calculated', reasons: [] }, target: { amount: 345, trust: 'calculated', reasons: [] },
   targetCovered: { value: false, trust: 'calculated', reasons: [] } };
@@ -140,21 +140,21 @@ console.log('1. StackBlocks.barWidth');
 console.log('2. closed card: "paid back / total to pay back" (OD-052)');
 {
   const complete = card(TOTALS.complete);
-  ok(/data-stack-credit-total/.test(complete.html) && text(complete.html).startsWith('Credit paid back / total to pay back $120 / $345 Blue Visa'),
-    'complete: the head reads "Credit", its subtitle and the published total paid back over the total target (not totals.paid, 500, nor the minimums, 77 / 66)', text(complete.html).slice(0, 60));
+  ok(/data-stack-credit-total/.test(complete.html) && text(complete.html).startsWith('Credit paid back / total to pay back $390 / $660 Blue Visa'),
+    'complete: the head reads "Credit", its subtitle and the published total paid back over the total target (not totals.paid, 500, nor the old paid-back / target, 120 / 345, nor the minimums, 77 / 66)', text(complete.html).slice(0, 60));
   ok(/stack-credit-bar/.test(complete.html), 'complete: the total bar is drawn');
   // The head is totals.paidBack / totals.target, whatever the spent total's completeness; with both withheld, one dash alone.
   const partial = card(TOTALS.partial), none = card(TOTALS.none);
   for (const [label, c] of [['partial', partial], ["'none'", none]]) {
-    ok(/data-stack-credit-total>/.test(c.html) && /stack-credit-bar" aria-hidden="true"><i style="width:34.8%">/.test(c.html) && !/\$500|\$660|\$77|\$66/.test(c.html)
-      && text(c.html).startsWith('Credit paid back / total to pay back $120 / $345 Blue Visa'), `${label}: the total paid back over the total target, not a dash; the bar is the same ratio (120 of 345)`, text(c.html).slice(0, 70));
+    ok(/data-stack-credit-total>/.test(c.html) && /stack-credit-bar" aria-hidden="true"><i style="width:59.1%">/.test(c.html) && !/\$500|\$120|\$345|\$77|\$66(?!0)/.test(c.html)
+      && text(c.html).startsWith('Credit paid back / total to pay back $390 / $660 Blue Visa'), `${label}: the total paid back over the total target, not a dash; the bar is the same ratio (390 of 660)`, text(c.html).slice(0, 70));
   }
   {
     const { fns } = load();
     const el = container();
     const ctx = context(TOTALS.none);
     ctx.recommendation = { payPeriodViews: [VIEW] };
-    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(LINES), totals: { ...TOTALS.none, paidBack: { amount: null, trust: 'unavailable', reasons: ['paid-unavailable'] }, target: { amount: null, trust: 'unavailable', reasons: ['minimum-unavailable'] }, targetCovered: { value: 'unknown', trust: 'unavailable', reasons: [] } } }) };
+    ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets(LINES), totals: { ...TOTALS.none, currentSpent: { amount: null, trust: 'unavailable', reasons: ['spent-unavailable'] }, currentRepaid: { amount: null, trust: 'unavailable', reasons: ['paid-unavailable'] }, paidBack: { amount: null, trust: 'unavailable', reasons: ['paid-unavailable'] }, target: { amount: null, trust: 'unavailable', reasons: ['minimum-unavailable'] }, targetCovered: { value: 'unknown', trust: 'unavailable', reasons: [] } } }) };
     fns.credit(el, ctx);
     ok(/data-stack-credit-total data-unpublished>—</.test(el.innerHTML) && text(el.innerHTML).startsWith('Credit paid back / total to pay back — Blue Visa'),
       'paid back and target both withheld: one dash, no figure');
@@ -173,7 +173,7 @@ console.log('2. closed card: "paid back / total to pay back" (OD-052)');
     const c = context(TOTALS.complete);
     const view = { ...VIEW, stackSummary: { ...VIEW.stackSummary, credit: { lines: withTargets(LINES), totals: TOTALS.complete } } };
     raw.credit(el, { ...c, recommendation: { ...c.recommendation, payPeriodViews: [view] }, Forecast: {} });
-    ok(text(el.innerHTML).startsWith('Credit paid back / total to pay back $120 / $345 Blue Visa'),
+    ok(text(el.innerHTML).startsWith('Credit paid back / total to pay back $390 / $660 Blue Visa'),
       'the card prints the view\'s published Credit lines, calling no Forecast function', text(el.innerHTML).slice(0, 60));
   }
 }
@@ -199,7 +199,8 @@ const STATES = [
   { ...fig6('redcov', 'Covered Red Card', 100, 260, 25, 175, 'to-go', true), target: { amount: 260, trust: 'calculated', reasons: [], newCharges: 260, minimum: 25, overLimitBy: 0 } }, // the minimum covered, the target not: the ✓, plain ink (Neon REPORT 4)
   fig6('nothingcov', 'Odd Quiet Card', 0, 0, 100, 0, 'paid-back', true),               // a published covered check with nothing spent or paid: the ✓ shows (it is the check), the ink stays plain
   fig6('zero', 'Zero Card', 100, 100, 0, 0, 'paid-back', true),                         // a published $0 minimum is nothing owed: X alone, no ✓, like "not due"
-  { ...fig6('weaktgt', 'Weak Target Card', 100, 100, 50, 0, 'paid-back', false), targetCovered: { value: true, trust: 'unavailable', reasons: [] } }, // targetCovered on trust unavailable: no green
+  { ...fig6('weaktgt', 'Weak Target Card', 100, 100, 50, 0, 'paid-back', false), targetCovered: { value: true, trust: 'unavailable', reasons: [] },
+    currentPurchaseRepayment: fig(100, 'unavailable') }, // targetCovered true and repaid 100 of spent 100, but the repayment is on trust unavailable: no green (#2281 b)
   { ...fig6('pend', 'Pending Pay Card', 150, 120, 25, 0, 'paid-back', true), target: { amount: 120, trust: 'calculated', reasons: [], newCharges: 120, minimum: 25, overLimitBy: 0 },
     paidToward: { amount: 100, trust: 'calculated', reasons: [] } }, // 50 of the 150 paid is pending: Paid back is the posted 100, plain (100 < 120)
   // The defect Dale's live screenshot showed on e4c7b1a3 (lead, 2026-11-24): charges equal to the target and nothing paid yet
@@ -216,26 +217,26 @@ function states(creditSrc) {
   const rows = el.innerHTML.split('<li>').slice(1);
   const fig = r => (/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(r) || [])[1] || '';
   const out = {};
-  out.over = text(rows[0]) === 'Overpaid Card +$250 / $50' && /stack-credit-x is-good"[^>]*>\+\$250</.test(rows[0]) && !/stack-credit-tick/.test(rows[0]);
-  out.short = text(rows[1]) === 'Short Card +$100 / $170' && !/is-good|is-bad|is-on/.test(rows[1]);
+  out.over = text(rows[0]) === 'Overpaid Card +$250 / $90' && /stack-credit-x is-good"[^>]*>\+\$250</.test(rows[0]) && !/stack-credit-tick/.test(rows[0]);
+  out.short = text(rows[1]) === 'Short Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[1]) && !/is-bad|is-on/.test(rows[1]);
   out.red = text(rows[2]) === 'Red Card +$100 / $260' && !/is-good|is-bad|is-on/.test(rows[2]);
-  out.nothing = text(rows[3]) === 'Quiet Card $0 / $100' && !/is-good|is-bad|is-on/.test(rows[3]);
-  out.nomin = text(rows[4]) === 'Free Card +$5' && !/ \/ |is-good|is-on/.test(fig(rows[4]));
-  out.nopub = text(rows[5]) === 'Dark Card — / $50' && !/is-good|is-bad|is-on/.test(rows[5]);
-  out.unk = text(rows[6]) === 'Unknown Card +$100 / $50' && /stack-credit-x is-good"/.test(rows[6]) && !/is-on/.test(rows[6]);
-  out.soonest = text(rows[7]) === 'Upcoming Card +$20 / $40' && !/is-good|is-bad/.test(rows[7]) && !/stack-credit-tick/.test(rows[7]);
-  out.weak = text(rows[8]) === 'Weak Card +$100 / $50' && text(rows[9]) === 'Odd Card +$100 / $50' && !/is-on/.test(rows[8] + rows[9]);
-  out.weakTarget = text(rows[14]) === 'Weak Target Card +$100 / $50' && !/is-good|is-on/.test(rows[14]);
+  out.nothing = text(rows[3]) === 'Quiet Card $0' && !/is-good|is-bad|is-on/.test(rows[3]);
+  out.nomin = text(rows[4]) === 'Free Card +$5 / $5' && /stack-credit-x is-good"/.test(rows[4]) && !/is-on/.test(rows[4]);
+  out.nopub = text(rows[5]) === 'Dark Card — / —' && !/is-good|is-bad|is-on/.test(rows[5]);
+  out.unk = text(rows[6]) === 'Unknown Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[6]) && !/is-on/.test(rows[6]);
+  out.soonest = text(rows[7]) === 'Upcoming Card +$20 / $20' && !/is-good|is-bad/.test(rows[7]) && !/stack-credit-tick/.test(rows[7]);
+  out.weak = text(rows[8]) === 'Weak Card +$100 / $100' && text(rows[9]) === 'Odd Card +$100 / $100' && !/is-on/.test(rows[8] + rows[9]);
+  out.weakTarget = text(rows[14]) === 'Weak Target Card +$100 / $100' && !/is-good|is-on/.test(rows[14]);
   out.pend = text(rows[15]) === 'Pending Pay Card +$100 / $120' && !/is-good/.test(rows[15]);
   out.charged = text(rows[16]) === 'Charged Card $0 / $80' && !/is-good|is-bad|is-on|−|\u2212/.test(rows[16])
     && /aria-label="Paid back \$0"/.test(rows[16]);
   out.redcov = text(rows[11]) === 'Covered Red Card +$100 / $260' && !/is-good|is-bad/.test(rows[11]) && !/stack-credit-tick/.test(rows[11]);
-  out.nothingcov = text(rows[12]) === 'Odd Quiet Card $0 / $100' && !/is-good|is-bad/.test(rows[12]) && !/stack-credit-tick/.test(rows[12]);
-  out.zero = text(rows[13]) === 'Zero Card +$100' && !/is-good|is-on| \/ /.test(rows[13].split('<svg class="stack-chev"')[0].replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ')) && /Not due this period/.test(win.StackSheet.html(ctx, 'card:zero'));
-  out.minoff = text(rows[10]) === 'Hidden Card +$100 / \u2014' && !/is-good|is-on/.test(rows[10]) && /<i class="stack-credit-of"> \/ <span class="stack-credit-dash"/.test(rows[10]);
+  out.nothingcov = text(rows[12]) === 'Odd Quiet Card $0' && !/is-good|is-bad/.test(rows[12]) && !/stack-credit-tick/.test(rows[12]);
+  out.zero = text(rows[13]) === 'Zero Card +$100 / $100' && !/is-on/.test(rows[13]) && /Not due this period/.test(win.StackSheet.html(ctx, 'card:zero'));
+  out.minoff = text(rows[10]) === 'Hidden Card +$100 / $100' && /stack-credit-x is-good"/.test(rows[10]) && !/is-on/.test(rows[10]); // the row no longer reads the minimum, so a withheld minimum leaves it unchanged (the sheet's Minimum dash is checked below)
   out.sheetChecks = ['over','short','red','nothing','nomin','nopub','unk','soonest','weak1','weak2','minoff','redcov','nothingcov','zero','weaktgt','pend','charged'].filter(id => /✓/.test(text(win.StackSheet.html(ctx, 'card:' + id)))).join() === 'over,soonest,redcov,nothingcov,pend';
   out.sheetMinoff = /<dt>Minimum<\/dt><dd class="stack-n"><span class="stack-credit-dash"[^>]*>\u2014<\/span><\/dd>/.test(win.StackSheet.html(ctx, 'card:minoff')) && !/Not due this period/.test(win.StackSheet.html(ctx, 'card:minoff'));
-  out.sheetOver = /<div class="stack-sheet-big stack-credit-big stack-n"><span class="stack-credit-x is-good"[^>]*>\+\$250<\/span><i class="stack-credit-of"> \/ \$50<\/i><\/div>/.test(win.StackSheet.html(ctx, 'card:over'));
+  out.sheetOver = /<div class="stack-sheet-big stack-credit-big stack-n"><span class="stack-credit-x is-good"[^>]*>\+\$250<\/span><i class="stack-credit-of"> \/ \$90<\/i><\/div>/.test(win.StackSheet.html(ctx, 'card:over'));
   out.sheetRed = /<span class="stack-credit-x" role="img" aria-label="Paid back \$100">\+\$100<\/span><i class="stack-credit-of"> \/ \$260<\/i>/.test(win.StackSheet.html(ctx, 'card:red'));
   return out;
 }
@@ -245,7 +246,9 @@ console.log('2b. the head: total paid back / total target from Forecast\'s total
   // A probe as Forecast would publish it: three cards and the HELOC paid back 300 in all against targets of 470 in all,
   // with minimums (77 paid / 66 due) that are a different measure and must not reach the head.
   const fig2 = (amount, trust = 'calculated', reasons = []) => ({ amount, trust, reasons });
-  const probe = { ...TOTALS.complete, paid: 500, paidBack: fig2(300), target: fig2(470),
+  // #2281 (b): the head reads the current-spending totals (repaid 210 of spent 350, worked by hand). The old paidBack / target
+  // (300 / 470) stay on the probe as controls: the head must not print them.
+  const probe = { ...TOTALS.complete, paid: 500, paidBack: fig2(300), target: fig2(470), currentRepaid: fig2(210), currentSpent: fig2(350),
     targetCovered: { value: false, trust: 'calculated', reasons: [] } };
   // Lines with no upcoming status (a current period), for the green checks.
   const CURRENT = LINES.map(line => (line.status === 'upcoming' ? { ...line, status: 'to-go' } : line));
@@ -259,49 +262,59 @@ console.log('2b. the head: total paid back / total target from Forecast\'s total
   };
   const head = html => html.split('<div class="stack-credit-exp"')[0];
   const html = headOf(undefined, probe);
-  ok(text(html).startsWith('Credit paid back / total to pay back $300 / $470 Blue Visa') && /stack-credit-bar" aria-hidden="true"><i style="width:63\.8%">/.test(html),
-    'paid back $300 over targets $470: the head prints both and the bar is the same ratio', text(html).slice(0, 60) + ' ' + (html.match(/width:[\d.]+%/) || [])[0]);
+  ok(text(html).startsWith('Credit paid back / total to pay back $210 / $350 Blue Visa') && /stack-credit-bar" aria-hidden="true"><i style="width:60\.0%">/.test(html),
+    'repaid $210 over spent $350: the head prints both and the bar is the same ratio', text(html).slice(0, 60) + ' ' + (html.match(/width:[\d.]+%/) || [])[0]);
   ok(!/stack-credit-sub/.test(html) && /<span class="stack-credit-sr">paid back \/ total to pay back<\/span>/.test(html)
     && /\.stack-credit-sr \{ position: absolute; width: 1px; height: 1px;[^}]*clip: rect\(0 0 0 0\)/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-credit.css'), 'utf8')),
     'no visible grey subtitle under Credit (Dale, 2026-11-20); the words stay as screen-reader-only text, really hidden');
-  ok(!/999|\$77|\$66/.test(head(html)), 'the head reads neither the waterfall\'s Credit line nor the minimums (different measures)');
-  ok(!/is-good/.test(head(html)), 'not every target paid back: plain ink');
-  const covered = { ...probe, paidBack: fig2(470), targetCovered: { value: true, trust: 'calculated', reasons: [] } };
+  ok(!/999|\$77|\$66|\$300|\$470/.test(head(html)), 'the head reads neither the waterfall\'s Credit line, the minimums, nor the old paid back / target (different measures)');
+  ok(!/is-good/.test(head(html)), 'not all current spending repaid: plain ink');
+  const covered = { ...probe, currentRepaid: fig2(350) };
   const green = headOf(undefined, covered, CURRENT);
-  ok(/data-stack-credit-total><span class="stack-credit-x is-good">\$470<\/span>/.test(green) && /width:100\.0%/.test(head(green)),
-    'Forecast publishes every target covered: the paid side is green and the bar full');
+  ok(/data-stack-credit-total><span class="stack-credit-x is-good">\$350<\/span>/.test(green) && /width:100\.0%/.test(head(green)),
+    'repaid has reached the spent total on current trust: the paid side is green and the bar full');
   ok(!/is-good/.test(head(headOf(undefined, covered))), 'the same totals in an upcoming period: no green');
-  ok(!/is-good/.test(head(headOf(undefined, { ...covered, targetCovered: { value: true, trust: 'unavailable', reasons: [] } }, CURRENT))),
+  ok(!/is-good/.test(head(headOf(undefined, { ...covered, currentRepaid: fig2(350, 'unavailable') }, CURRENT))),
     'covered on trust unavailable: no green');
   // One card overpaid, another short: the sum reaches the target but Forecast does not publish it covered, so no green.
-  const overpaid = headOf(undefined, { ...probe, paidBack: fig2(900) }, CURRENT);
-  ok(text(overpaid).startsWith('Credit paid back / total to pay back $900 / $470') && !/is-good/.test(head(overpaid)) && /width:100\.0%/.test(head(overpaid)),
-    'an overpaid total prints its full published paid back (uncapped), the bar clamps full, and the ink stays plain unless Forecast publishes it covered');
-  const nothing = headOf(undefined, { ...probe, paidBack: fig2(0), target: fig2(0) });
+  // CONTROL (the old assertion's inputs, kept): the old paid back / target / covered flag no longer reach the head at all.
+  const oldOnly = headOf(undefined, { ...probe, paidBack: fig2(900), targetCovered: { value: true, trust: 'calculated', reasons: [] } }, CURRENT);
+  ok(text(oldOnly).startsWith('Credit paid back / total to pay back $210 / $350') && !/is-good|\$900/.test(head(oldOnly)),
+    'a published old paid back of 900 with targetCovered true moves nothing on the head: no $900, no green');
+  // Forecast caps repaid at spent, so a larger repaid is not published; if one arrived, the head still prints it uncapped and clamps the bar.
+  const overpaid = headOf(undefined, { ...probe, currentRepaid: fig2(900) }, CURRENT);
+  ok(text(overpaid).startsWith('Credit paid back / total to pay back $900 / $350') && /width:100\.0%/.test(head(overpaid)),
+    'a repaid total above spent prints in full (uncapped) and the bar clamps full');
+  const nothing = headOf(undefined, { ...probe, currentRepaid: fig2(0), currentSpent: fig2(0) });
   ok(/\/ \$0/.test(text(head(nothing))) && /stack-credit-bar" aria-hidden="true"><i style="width:0%">/.test(nothing),
     'nothing to pay back: "$0 / $0" and an empty track (no ratio of zero)');
-  const off = headOf(undefined, { ...probe, target: fig2(null, 'unavailable', ['target-unavailable']) });
-  ok(text(off).startsWith('Credit paid back / total to pay back $300 / — Blue Visa') && /stack-credit-bar" aria-hidden="true"><i style="width:0%">/.test(off),
-    'a withheld target total: "$300 / —" and an empty track, never a guessed figure');
-  const zero = headOf(undefined, { ...probe, paidBack: fig2(0) });
-  ok(text(zero).startsWith('Credit paid back / total to pay back $0 / $470 Blue Visa'), 'nothing paid back: "$0 / $470", never a dash');
-  const soft = headOf(undefined, { ...probe, paidBack: fig2(300, 'estimated') });
-  ok(/data-stack-credit-total><span class="stack-credit-x">\$300<\/span>/.test(soft) && !/stack-est/.test(head(soft)),
+  const off = headOf(undefined, { ...probe, currentSpent: fig2(null, 'unavailable', ['spent-unavailable']) });
+  ok(text(off).startsWith('Credit paid back / total to pay back $210 / — Blue Visa') && /stack-credit-bar" aria-hidden="true"><i style="width:0%">/.test(off),
+    'a withheld spent total: "$210 / —" and an empty track, never a guessed figure');
+  const zero = headOf(undefined, { ...probe, currentRepaid: fig2(0) });
+  ok(text(zero).startsWith('Credit paid back / total to pay back $0 / $350 Blue Visa'), 'nothing repaid: "$0 / $350", never a dash');
+  const soft = headOf(undefined, { ...probe, currentRepaid: fig2(210, 'estimated') });
+  ok(/data-stack-credit-total><span class="stack-credit-x">\$210<\/span>/.test(soft) && !/stack-est/.test(head(soft)),
     'an estimated paid back prints in normal type (OD-034)');
-  const cannotSee = headOf(undefined, { ...probe, paidBack: fig2(null, 'unavailable', ['paid-unavailable']) });
-  ok(text(cannotSee).startsWith('Credit paid back / total to pay back — / $470 Blue Visa') && !/\$0/.test(text(head(cannotSee))),
+  const cannotSee = headOf(undefined, { ...probe, currentRepaid: fig2(null, 'unavailable', ['paid-unavailable']) });
+  ok(text(cannotSee).startsWith('Credit paid back / total to pay back — / $350 Blue Visa') && !/\$0/.test(text(head(cannotSee))),
     'a withheld paid back total: a dash over the published target, never a $0');
-  const legacy = headOf(undefined, (({ paidBack, ...rest }) => rest)(probe));
-  ok(text(legacy).startsWith('Credit paid back / total to pay back — / $470'), 'no published paidBack: a dash on the paid side, never a guess');
+  const legacy = headOf(undefined, (({ currentRepaid, ...rest }) => rest)(probe));
+  ok(text(legacy).startsWith('Credit paid back / total to pay back — / $350'), 'no published currentRepaid: a dash on the paid side, never a guess');
   // Mutants: restoring the old head (paid toward the minimums over the minimums due), and a page-side sum of the rows.
   const src = read('public/stack-credit.js');
-  const overMinimums = src.replace("const pb = t.paidBack && typeof t.paidBack === 'object' ? t.paidBack : null;", "const pb = t.minimumsPaid;")
-    .replace("const tg = t.target && typeof t.target === 'object' ? t.target : null;", 'const tg = t.minimumsDue;');
+  const overMinimums = src.replace("const pb = t.currentRepaid && typeof t.currentRepaid === 'object' ? t.currentRepaid : null;", "const pb = t.minimumsPaid;")
+    .replace("const tg = t.currentSpent && typeof t.currentSpent === 'object' ? t.currentSpent : null;", 'const tg = t.minimumsDue;');
+  // MUTANT (the part (a)-era head, kept as a control): a head read from the old paid back over target is caught.
+  const oldHead = src.replace("const pb = t.currentRepaid && typeof t.currentRepaid === 'object' ? t.currentRepaid : null;", "const pb = t.paidBack;")
+    .replace("const tg = t.currentSpent && typeof t.currentSpent === 'object' ? t.currentSpent : null;", 'const tg = t.target;');
+  ok(oldHead !== src && text(headOf(oldHead, probe)).startsWith('Credit paid back / total to pay back $300 / $470') && !text(html).startsWith('Credit paid back / total to pay back $300'),
+    'MUTANT: a head restored to the old paid back over target is caught');
   ok(overMinimums !== src && text(headOf(overMinimums, probe)).startsWith('Credit paid back / total to pay back $77 / $66') && !text(html).startsWith('Credit paid back / total to pay back $77'),
     'MUTANT: a head restored to paid over the minimums due is caught');
   const pageSum = src.replace("const paid = pb && num(pb.amount) ? pb.amount : null;",
-    'const paid = reading.lines.reduce((s, l) => s + (l.paidBack && num(l.paidBack.amount) ? l.paidBack.amount : 0), 0);');
-  const withheld = { ...probe, paidBack: fig2(null, 'unavailable', ['paid-unavailable']) };
+    'const paid = reading.lines.reduce((s, l) => s + (l.currentPurchaseRepayment && num(l.currentPurchaseRepayment.amount) ? l.currentPurchaseRepayment.amount : 0), 0);');
+  const withheld = { ...probe, currentRepaid: fig2(null, 'unavailable', ['paid-unavailable']) };
   ok(pageSum !== src && !/— \//.test(text(head(headOf(pageSum, withheld)))) && /— \//.test(text(head(headOf(undefined, withheld)))),
     'MUTANT: a head that sums the rows on the page prints a partial sum where Forecast withholds the total (the real head prints a dash)');
 }
@@ -343,7 +356,7 @@ console.log('3. the row states (OD-033: "Paid back / Total to pay back", green w
     weakTarget: 'targetCovered on trust unavailable is no check: no green',
     pend: 'a pending payment is not paid back (Grok Bot condition 1): "+$100 / $120" from the posted paidToward, plain',
     charged: 'charges equal to the target and nothing paid yet (the defect on Dale\'s live screenshot; invented 80): "$0 / $80", plain, no minus, no red, named "Paid back $0"',
-    minoff: 'a withheld minimum (bills split unavailable) reads "$100 / —", not "not due" (Codex on #1481)',
+    minoff: 'a withheld minimum (bills split unavailable) no longer changes the row: it reads repaid over spent, "+$100 / $100" (#2281 b; the old "$100 / —" is now the sheet\'s Minimum dash, checked below)',
     sheetMinoff: 'the sheet\'s Minimum row is a dash for a withheld minimum, "Not due this period" only for the explicit no-minimum-due reason',
     sheetOver: 'the sheet\'s big figure is the same "Paid back / target" with the same colour',
     sheetRed: 'the sheet\'s big figure for a card behind its target is the same plain "Paid back / target"',
@@ -352,8 +365,8 @@ console.log('3. the row states (OD-033: "Paid back / Total to pay back", green w
   const html = card(TOTALS.complete).html;
   const rows = html.split('<li>').slice(1).map(text);
   ok(rows.length === 4, 'one row per published line', String(rows.length));
-  ok(rows[0] === 'Blue Visa +$400 / $25' && rows[1] === 'Green Card +$100 / $30'
-    && rows[2] === 'Red Card $0 / $15' && rows[3] === 'Line of credit — / $210', 'the four invented lines read as designed', rows.join(' | '));
+  ok(rows[0] === 'Blue Visa +$300 / $400' && rows[1] === 'Green Card +$90 / $260'
+    && rows[2] === 'Red Card $0' && rows[3] === 'Line of credit — / $210', 'the four invented lines read as designed', rows.join(' | '));
   ok(/data-stack-sheet="card:cashback"/.test(html) && (html.match(/data-stack-sheet="card:/g) || []).length === 4, 'every row opens the sheet');
   ok(!/stack-credit-tick|aria-label="Minimum|✓/.test(html), 'no check mark, filled or empty, on any row (owner, Dale, 2026-12-02: each row is the name and paid / total only)');
   ok(!/Paid back|to go|not yet|covered ✓|Minimum \$|Owes/.test(text(html)), 'no printed words on the rows: no "Paid back", "$X to go", "Owes" or "Minimum $X covered ✓ / not yet" (the name is for a screen reader only)');
@@ -374,8 +387,8 @@ console.log('3b. an estimated field draws plain (owner decision, Dale, 2026-11-2
   const el = container();
   fns.credit(el, ctx);
   const rows = el.innerHTML.split('<li>').slice(1);
-  ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[0]) && /<i class="stack-credit-of"> \/ \$50<\/i>/.test(rows[0]), 'an estimated paid: X and "/ min" plain');
-  ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[1]) && /<i class="stack-credit-of"> \/ \$50<\/i>/.test(rows[1]), 'an estimated minimum: "/ min" plain');
+  ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[0]) && /<i class="stack-credit-of"> \/ \$100<\/i>/.test(rows[0]), 'an estimated paid: X and "/ spent" plain');
+  ok(/stack-credit-x is-good"[^>]*>\+\$100</.test(rows[1]) && /<i class="stack-credit-of"> \/ \$100<\/i>/.test(rows[1]), 'an estimated minimum: the row does not read it; "/ spent" plain');
   ok(!/stack-credit-tick/.test(rows[2]) && /stack-credit-x is-good"[^>]*>\+\$100</.test(rows[2]), 'an estimated coverage check draws no check mark on the row');
   ok(/stack-credit-x[^"]*"[^>]*>\+\$100</.test(rows[3]) && !/is-bad|−/.test(rows[3]), 'an estimated toGo moves nothing: the row reads Paid back, plain, never a red net');
   ok(!/stack-est/.test(el.innerHTML), 'no estimate class on any row');
@@ -393,7 +406,7 @@ console.log('4. no ratio text');
   const html = card(TOTALS.complete).html;
   ok(!/%|\b0\.\d|ratio/i.test(text(html)), 'no percent, decimal ratio or ratio word in the text');
   const widths = [...html.matchAll(/width:([\d.]+)%/g)].map(m => m[1]);
-  ok(widths.join() === '34.8', 'bar widths appear only as style widths (the head bar: Forecast\'s total paid back over its total target, 120 of 345)', widths.join());
+  ok(widths.join() === '59.1', 'bar widths appear only as style widths (the head bar: Forecast\'s total repaid over its total spent, 390 of 660)', widths.join());
   ok((html.match(/%/g) || []).length === widths.length, 'every % in the markup is a bar width');
 }
 
@@ -402,7 +415,7 @@ console.log('5. the sheet');
   const { win } = load();
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
-  ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$400 / $25 New charges $400 Minimum $25 ✓ Paid back $400 Target $25'
+  ok(visa === 'Credit · Mar 1 – 14 Blue Visa +$300 / $400 New charges $400 Minimum $25 ✓ Paid back $300 Target $25'
     + ' Transactions Mar 3 Corner Grocer $150 Mar 9 Payment thank you Card-side receipt +$400'
     + ' Mar 10 Pending Cafe $12.50', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
@@ -413,7 +426,7 @@ console.log('5. the sheet');
   const rowsOf = html => (html.match(/<li class="[^"]*">.*?<\/li>/g) || []);
   const issuerOnly = context(TOTALS.complete);
   const issuerPayment = { date: '2031-03-09', name: 'PAYMENT – THANK YOU', amount: -43, kind: 'payment', payment: true, pending: false };
-  const issuerLine = { ...LINES[0], paidToward: fig(0), minimumCovered: { value: false, trust: 'estimated' },
+  const issuerLine = { ...LINES[0], paidToward: fig(0), currentPurchaseRepayment: fig(0), minimumCovered: { value: false, trust: 'estimated' },
     transactions: [issuerPayment, { ...issuerPayment, name: 'Debit adjustment', amount: 11 },
       { ...issuerPayment, name: 'Processing', pending: true },
       { ...issuerPayment, name: 'Shop return', kind: 'refund', payment: false }] };
@@ -443,7 +456,7 @@ console.log('5. the sheet');
     const rows = rowsOf(all.slice(all.indexOf('stack-sheet-tx"')));
     ok(rows.length === 4 && rows.every(r => /^<li class="[^"]*is-pending/.test(r) && r.split(DOT).length === 2),
       'every row pending: every row is dimmed and carries exactly one dot named "pending"', JSON.stringify(rows));
-    ok(text(all).includes('New charges $400 Minimum $25 ✓ Paid back $400'), 'the marker moves no figure: Paid back and New charges print as before');
+    ok(text(all).includes('New charges $400 Minimum $25 ✓ Paid back $300'), 'the marker moves no figure: Paid back and New charges print as before');
   } finally { LINES[0].transactions = saved; }
   // MUTANT: a sheet that drops the dot leaves an all-pending list unmarked, which the checks above reject.
   const src = read('public/stack-credit.js');
@@ -454,9 +467,9 @@ console.log('5. the sheet');
   const heloc = text(win.StackSheet.html(ctx, 'card:heloc'));
   ok(heloc === 'Credit · Mar 1 – 14 Line of credit — / $210 Minimum $210', 'HELOC sheet: "— / $210" and its minimum, no ✓', heloc);
   const green = text(win.StackSheet.html(ctx, 'card:cashback'));
-  ok(green === 'Credit · Mar 1 – 14 Green Card +$100 / $30 New charges $260 Minimum $30 Paid back $100 Target $30 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
+  ok(green === 'Credit · Mar 1 – 14 Green Card +$90 / $260 New charges $260 Minimum $30 Paid back $90 Target $30 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
   const red = text(win.StackSheet.html(ctx, 'card:tdcc'));
-  ok(red === 'Credit · Mar 1 – 14 Red Card $0 / $15 New charges $0 Minimum $15 Paid back $0 Target $15 Transactions', "an upcoming card: '$0 / $15' and its minimum, no ✓", red);
+  ok(red === 'Credit · Mar 1 – 14 Red Card $0 New charges $0 Minimum $15 Paid back $0 Target $15 Transactions', "an upcoming card with nothing spent: '$0' alone, its minimum and old target below, no ✓", red);
   const water = text(win.StackSheet.html(ctx, 'bill:water@2031-03-05'));
   // Water is paid on a different date (Mar 7) from a different account (Savings) than scheduled (Mar 5, Chequing).
   ok(water === 'Bill · Mar 1 – 14 Water $64 ✓ Feb 5 $62 ✓ Jan 5 —' && !/Mar 5|Chequing|Mar 7|Savings|Due|Comes out|Apr 5/.test(water),
@@ -474,7 +487,7 @@ console.log('5. the sheet');
   const { win: w2 } = load();
   const states2 = context(TOTALS.complete);
   states2.Forecast = { ...states2.Forecast, stackCreditLines: () => ({ lines: withTargets(STATES), totals: TOTALS.complete }) };
-  ok(text(w2.StackSheet.html(states2, 'card:nomin')) === 'Credit · Mar 1 – 14 Free Card +$5 New charges $5 Minimum Not due this period Paid back $5 Target $0 Transactions',
+  ok(text(w2.StackSheet.html(states2, 'card:nomin')) === 'Credit · Mar 1 – 14 Free Card +$5 / $5 New charges $5 Minimum Not due this period Paid back $5 Target $0 Transactions',
     'a card with no minimum due: "$5" alone and "Minimum Not due this period"', text(w2.StackSheet.html(states2, 'card:nomin')));
   ok(/Minimum \$50 Paid back \$100 Target \$50 Transactions/.test(text(w2.StackSheet.html(states2, 'card:unk'))) && !/✓/.test(text(w2.StackSheet.html(states2, 'card:unk'))),
     "an unknown coverage check: the minimum, no ✓");
@@ -502,19 +515,23 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   ok(noSign !== src && run(noSign) === false, 'MUTANT: X printed without its "+" is caught');
   const zeroPlus = src.replace('r.x > 0 ?', 'r.x >= 0 ?');
   ok(zeroPlus !== src && run(zeroPlus) === false, 'MUTANT: a "+$0" (a sign on nothing) is caught');
-  // Green keys off Forecast's targetCovered, never the minimum (Neon REPORT 4).
-  const greenOnMinimum = src.replace("const covered = line.targetCovered && line.targetCovered.value === true && COVERAGE_TRUST.includes(line.targetCovered.trust);", 'const covered = cv === true;');
-  ok(greenOnMinimum !== src && run(greenOnMinimum) === false, 'MUTANT: green keyed off the minimum covered (the old rule: a card short of its target turns green) is caught');
-  const greenTrustBlind = src.replace('line.targetCovered.value === true && COVERAGE_TRUST.includes(line.targetCovered.trust)', 'line.targetCovered.value === true');
-  ok(greenTrustBlind !== src && run(greenTrustBlind) === false, 'MUTANT: targetCovered read without its trust (green on trust unavailable) is caught');
-  // Paid back is posted only (Grok Bot's condition 1): X reads paidToward, never line.paid (which counts pending payments).
-  const paidWithPending = src.replace('const toward = amountOf(line.paidBack);', 'const toward = amountOf(line.paid) != null ? amountOf(line.paid) : amountOf(line.paidBack);');
+  // #2281 (b): green is the published repaid reaching the published spent (both on a current trust, a card with something spent,
+  // not upcoming). The four mutants below replace the older ones (green keyed off targetCovered, X read from paidBack, the old
+  // to-go branch), whose lines the row no longer reaches for a spend card; each is caught by the same state it was before.
+  const greenOnMinimum = src.replace('spent > 0 && repaid >= spent', 'cv === true');
+  ok(greenOnMinimum !== src && run(greenOnMinimum) === false, 'MUTANT: green keyed off the minimum covered (a card short of its spending turns green) is caught');
+  const greenTrustBlind = src.replace("&& COVERAGE_TRUST.includes(trustOf(line.currentPurchaseRepayment)) && COVERAGE_TRUST.includes(trustOf(line.spent))", '');
+  ok(greenTrustBlind !== src && run(greenTrustBlind) === false, 'MUTANT: repaid and spent read without their trust (green on trust unavailable) is caught');
+  const greenNothing = src.replace('spent > 0 && repaid >= spent', 'repaid >= spent');
+  ok(greenNothing !== src && run(greenNothing) === false, 'MUTANT: green on a card with nothing spent ("$0" in green) is caught');
+  // Paid back is the proved repayment of current spending (#2303), never line.paid (which counts a pending payment).
+  const paidWithPending = src.replace('const repaid = amountOf(line.currentPurchaseRepayment);', 'const repaid = amountOf(line.paid);');
   ok(paidWithPending !== src && run(paidWithPending) === false, 'MUTANT: Paid back read from line.paid (pending counted) is caught');
   // The defect on Dale's live screenshot: the old 'to-go' branch (X = the published toGo, red) restored.
-  const toGoBack = src.replace('out.paidPending =',
-    "if (line.status === 'to-go' && amountOf(line.toGo) != null) { out.x = amountOf(line.toGo); out.tone = 'bad'; } out.paidPending =");
+  const toGoBack = src.replace('out.repaidCurrent = true;',
+    "out.repaidCurrent = true; if (line.status === 'to-go' && amountOf(line.toGo) != null) { out.x = amountOf(line.toGo); out.tone = 'bad'; }");
   ok(toGoBack !== src && run(toGoBack) === false, 'MUTANT: the old red to-go branch restored (a red "$80 / $80") is caught');
-  const arith = src.replace('if (toward != null) out.x = toward;', 'if (toward != null) out.x = out.spent - toward;');
+  const arith = src.replace('out.x = repaid;', 'out.x = out.spent - repaid;');
   // The static L-001 pattern (section 6) flags that arithmetic too.
   const ARITH = /\.reduce\(|Math\.(round|floor|ceil)\(|\b(amount|paid|spent|net|minimum|planned|remaining|overspend)\s*[+\-*/]\s|[\s(][+\-*/]\s*(paid|spent|t\.amount|\w+\.amount)\b/;
   const strip = t => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/'[^'\n]*'/g, "''");
@@ -551,28 +568,28 @@ console.log('5b. a row without a card ledger reads the published paidToward in n
   fns.credit(el, ctx);
   const rows = el.innerHTML.split('<li>').slice(1);
   const fig4 = r => (/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(r) || [, ''])[1];
-  ok(text(rows[1]) === 'Manual Card $0 / $900' && !/stack-est/.test(fig4(rows[1]).split('stack-credit-of')[0]),
-    'a manual card reads "$0 / $900" in normal type, not a dash (the head already counts it $0)', text(rows[1]));
-  ok(text(rows[2]) === 'No Due Card $0' && !/stack-est/.test(rows[2].split('stack-credit-of')[0].split('stack-credit-x')[1] || ''),
-    'a card with nothing due this period reads "$0" alone, like Emerald, in normal type', text(rows[2]));
+  ok(text(rows[1]) === 'Manual Card $0 / —' && !/stack-est/.test(fig4(rows[1]).split('stack-credit-of')[0]),
+    'a manual card reads its published repaid "$0" in normal type, over a dash because its spending is unpublished (#2281 b: the old "/ $900" was its minimum)', text(rows[1]));
+  ok(text(rows[2]) === 'No Due Card $0 / —' && !/stack-est/.test(rows[2].split('stack-credit-of')[0].split('stack-credit-x')[1] || ''),
+    'a card with unpublished spending reads "$0 / —" in normal type, whatever its minimum (#2281 b)', text(rows[2]));
   ok(text(rows[3]) === 'HELOC $0 / $814', 'HELOC observed with nothing posted: "$0 / $814"', text(rows[3]));
   ok(text(rows[4]) === 'HELOC Paid +$150 / $814', 'HELOC observed with a posted payment: "+$150 / $814", like a card row', text(rows[4]));
-  ok(text(rows[5]) === 'Past Card — / $40', 'missing history (a past period, a failed sync): the dash stays, with the minimum', text(rows[5]));
-  ok(text(rows[6]) === 'Legacy Card — / $25', 'a line with no published paidToward (an older publication) keeps the dash');
-  ok(text(rows[0]) === 'Tracked Card $0 / $17', 'a ledger-tracked card is read as before from its own paid and spent');
+  ok(text(rows[5]) === 'Past Card — / —', 'missing history (a past period, a failed sync): the dash stays, over a dash', text(rows[5]));
+  ok(text(rows[6]) === 'Legacy Card — / —', 'a line with no published paidToward (an older publication) keeps the dash');
+  ok(text(rows[0]) === 'Tracked Card $0', 'a ledger-tracked card with nothing spent or repaid reads "$0" alone (its spent is 0), plain');
   const names = rows.map(r => (/stack-credit-x[^"]*"( role="img" aria-label="([^"]*)")?/.exec(r) || [])[2]);
   ok(names[1] === 'Paid back $0' && names[4] === 'Paid back $150', 'the figure is named for a screen reader without ", estimated" (normal type)', JSON.stringify(names));
-  // MUTANT: the row ignores paidToward (the old reading): the manual card is a dash again, caught by the checks above.
+  // MUTANT: the row ignores the published repayment: the manual card is a dash again, caught by the checks above.
   const src = read('public/stack-credit.js');
-  const old = src.replace('if (toward != null) out.x = toward;', 'if (false) out.x = toward;');
-  ok(old !== src, 'the row mutant targets the paidToward read');
+  const old = src.replace('out.x = repaid;', 'out.x = null;');
+  ok(old !== src, 'the row mutant targets the repayment read');
   const { fns: oldFns } = load(old);
   const el2 = container(); oldFns.credit(el2, ctx);
-  ok(text(el2.innerHTML.split('<li>').slice(1)[1]) === 'Manual Card — / $900', 'MUTANT: a row that ignores paidToward reads a dash for the manual card, which the check above rejects');
-  const soft = src.replace('if (toward != null) out.x = toward;', "if (toward != null) { out.x = toward; out.xSoft = ' stack-est'; }");
+  ok(text(el2.innerHTML.split('<li>').slice(1)[1]) === 'Manual Card — / —', 'MUTANT: a row that ignores the published repayment reads a dash for the manual card, which the check above rejects');
+  const soft = src.replace('out.xSoft = est(view, trustOf(line.currentPurchaseRepayment));', "out.xSoft = ' stack-est';");
   const { fns: softFns } = load(soft);
   const el3 = container(); softFns.credit(el3, ctx);
-  ok(soft !== src && /stack-est/.test(el3.innerHTML.split('<li>').slice(1)[1].split('stack-credit-of')[0]), 'MUTANT: soft styling on the paidToward figure is caught (Dale: normal font)');
+  ok(soft !== src && /stack-est/.test(el3.innerHTML.split('<li>').slice(1)[1].split('stack-credit-of')[0]), 'MUTANT: soft styling on the repaid figure is caught (Dale: normal font)');
 }
 
 console.log('5c. a card with no paid / spent shows its last balance (#1447; Dale, 2026-11-20; lead ruling)');
@@ -601,17 +618,17 @@ console.log('5c. a card with no paid / spent shows its last balance (#1447; Dale
   const el = container();
   fns.credit(el, ctx);
   const rows = el.innerHTML.split('<li>').slice(1);
-  ok(text(rows[0]) === 'Both Card +$100 / $30' && !/1,234|data-stack-credit-balance/.test(rows[0]),
+  ok(text(rows[0]) === 'Both Card +$100 / $260' && !/1,234|data-stack-credit-balance/.test(rows[0]),
     'paid and spent published: the design\'s row, and no balance');
-  ok(text(rows[1]) === 'Fresh Card \u2014 / $20' && !/stack-credit-bal|data-stack-credit-balance|812/.test(rows[1]),
-    'no paid / spent: the row stays the name and "\u2014 / target"; the last balance is not printed on the row', text(rows[1]));
+  ok(text(rows[1]) === 'Fresh Card \u2014 / \u2014' && !/stack-credit-bal|data-stack-credit-balance|812/.test(rows[1]),
+    'no paid / spent: the row stays the name and "\u2014 / \u2014"; the last balance is not printed on the row', text(rows[1]));
   ok(!/stack-credit-bal|data-stack-credit-balance|305/.test(rows[2]),
     'an estimated balance is not printed on the row either');
   ok(text(rows[3]) === 'Half Card +$50 / \u2014', 'only one of paid / spent published: Paid back where it is published, and no balance', text(rows[3]));
   ok(text(rows[4]) === 'Blank Card \u2014 / \u2014' && !/\$0|data-stack-credit-balance/.test(rows[4]), 'no balance published: nothing, never $0');
   ok(text(rows[5]) === 'Line of credit \u2014 / $210' && !/9,000/.test(rows[5]), 'HELOC: its minimum only, never its balance');
-  ok(!/2,429/.test(el.innerHTML) && /data-stack-credit-total><span class="stack-credit-x">\$120<\/span><i> \/ \$345<\/i>/.test(el.innerHTML),
-    "the head stays the total paid back over the total target; totals.balance is not shown");
+  ok(!/2,429/.test(el.innerHTML) && /data-stack-credit-total><span class="stack-credit-x">\$390<\/span><i> \/ \$660<\/i>/.test(el.innerHTML),
+    "the head is the total repaid over the total spent (#2281 b); totals.balance is not shown");
   const fresh = win.StackSheet.html(ctx, 'card:fresh'), stale = win.StackSheet.html(ctx, 'card:stale');
   ok(/stack-credit-big/.test(fresh) && !/data-stack-credit-balance/.test(fresh)
     && /<div class="stack-sheet-big stack-n" data-stack-credit-balance role="img" aria-label="Last balance \$305">\$305<\/div>/.test(stale),
@@ -676,13 +693,13 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ctx.Forecast = { ...ctx.Forecast, stackCreditLines: () => ({ lines: withTargets([over, above, off]), totals: TOTALS.complete }) };
   const el = container(); fns.credit(el, ctx);
   const rows = (el.innerHTML.match(/<li>.*?<\/li>/g) || []).map(text);
-  ok(rows[0] === 'Over Card +$100 / $363' && rows[1] === 'Busy Card +$300 / $120' && rows[2] === 'Withheld Card +$50 / —',
-    'rows read "Paid back / target": 363 (over the limit), 120 (new charges above the 40 minimum), a dash when withheld', JSON.stringify(rows));
-  ok(!/is-good/.test(el.innerHTML.split('<li>')[1]) && /stack-credit-x is-good"/.test(el.innerHTML.split('<li>')[2]) && !/is-good/.test(el.innerHTML.split('<li>')[3]),
-    'green only where paid back reached the target (300 of 120); 100 of 363 and a withheld target stay plain (Neon REPORT 4)');
+  ok(rows[0] === 'Over Card +$100 / $236' && rows[1] === 'Busy Card +$300 / $120' && rows[2] === 'Withheld Card +$50 / $50',
+    'rows read repaid / spent (#2281 b): 236 spent (not the 363 target), 120 spent, 50 spent (not a dash for the withheld target)', JSON.stringify(rows));
+  ok(!/is-good/.test(el.innerHTML.split('<li>')[1]) && /stack-credit-x is-good"/.test(el.innerHTML.split('<li>')[2]) && /stack-credit-x is-good"/.test(el.innerHTML.split('<li>')[3]),
+    'green only where repaid reached spent (300 of 120, 50 of 50); 100 of 236 stays plain (Neon REPORT 4)');
   // Dale, 2026-11-23 (#1614): every figure draws the same whatever its trust, so an estimated target is not soft.
-  ok(/stack-credit-of">\s*\/ \$363/.test(el.innerHTML) && /stack-credit-of">\s*\/ \$120/.test(el.innerHTML) && !/stack-est/.test(el.innerHTML),
-    'the target draws in normal type whatever its trust (no estimate class)');
+  ok(/stack-credit-of">\s*\/ \$236/.test(el.innerHTML) && /stack-credit-of">\s*\/ \$120/.test(el.innerHTML) && !/stack-credit-of">\s*\/ \$363/.test(el.innerHTML) && !/stack-est/.test(el.innerHTML),
+    'the spent figure draws in normal type whatever its trust (no estimate class); the old published target (363) is not on the row');
   ok(!/stack-credit-tick/.test(el.innerHTML),
     'no check mark on any row, though all three minimums are covered');
   const sheet = text(win.StackSheet.html(ctx, 'card:overlim'));
@@ -710,9 +727,9 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
 {
   const { fns, win } = load();
   for (const [amount, shown] of [[0.01, '$0.01'], [0.37, '$0.37'], [0.49, '$0.49'], [0.50, '$1']]) {
-    const totals = { ...TOTALS.complete, paidBack: fig(0), target: fig(amount) };
+    const totals = { ...TOTALS.complete, paidBack: fig(0), target: fig(amount), currentRepaid: fig(0), currentSpent: fig(amount) };
     const ctx = context(totals);
-    const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), minimum: fig(amount), target: fig(amount),
+    const line = { ...LINES[0], label: 'Invented card', paid: fig(0), paidBack: fig(0), spent: fig(amount), currentPurchaseRepayment: fig(0), minimum: fig(amount), target: fig(amount),
       minimumCovered: { value: false, trust: 'calculated', reasons: [] } };
     ctx.Forecast.stackCreditLines = () => ({ lines: [line], totals });
     const el = container();

@@ -35,6 +35,14 @@ function paidBackFields(line) {
     out.targetCovered = known ? { value: cents(t) > 0 && cents(w) >= cents(t), trust: 'calculated', reasons: [] }
       : { value: 'unknown', trust: 'unavailable', reasons: [] };
   }
+  // #2281 (b): the row's proved repayment of current spending, which Forecast publishes beside `paid`. A stub that does not set
+  // it gets the stub's posted payments onto the card (the same hand-worked stand-in as paidBack above); a withheld paid withholds it.
+  // Totals are never defaulted here: each test states its own currentSpent / currentRepaid, summed by hand.
+  if (!Object.hasOwn(out, 'currentPurchaseRepayment') && out.id !== 'heloc' && out.state !== 'not-a-spend-card') {
+    out.currentPurchaseRepayment = out.paidBack && out.paidBack.amount != null
+      ? { amount: out.paidBack.amount, trust: out.paidBack.trust, reasons: [] }
+      : { amount: null, trust: 'unavailable', reasons: ['paid-unavailable'] };
+  }
   if (!Object.hasOwn(out, 'stillToPayBack')) {
     out.stillToPayBack = known ? { amount: Math.max(0, cents(t) - cents(w)) / 100, trust: 'calculated', reasons: [] }
       : { amount: null, trust: 'unavailable', reasons: [] };
