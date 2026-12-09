@@ -159,6 +159,47 @@ const quietLog = console.log;
       ok(shellOf(served), '/me failing: nothing confirms the household, the cold shell stays');
       mock.mode('ok');
     }
+
+    // e. transient archive unavailability at boot (e.g. rolling-deploy CONNECTION LIMIT 1)
+    // recovers while the live refresh is still running, using the refresh's own /me proof.
+    {
+      mock.hold('/v2/plaid_accounts');
+      let opens = 0;
+      const priorOpen = Pg.openRetainedPicturePostgres;
+      Pg.openRetainedPicturePostgres = async () => {
+        opens++;
+        if (opens === 1) {
+          const e = new Error('history-store-unavailable');
+          e.code = 'history-store-unavailable';
+          throw e;
+        }
+        return priorOpen();
+      };
+      const calls = mock.calls.length;
+      const restarted = freshController();
+      let settled = false;
+      const warm = restarted.serve(canonical, env, { preferObservation: true }).then(() => { settled = true; }, () => { settled = true; });
+      try {
+        await until(() => mock.calls.slice(calls).includes('/v2/me'), "the refresh's own /me read ran after initial archive error");
+        const coldState = {};
+        const cold = await page(restarted, coldState);
+        ok(coldState.path === 'canonical' && shellOf(cold), 'cold shell shows while archive retry is pending');
+        const state = {};
+        let served = null;
+        await until(async () => { served = await page(restarted, state); return state.path === 'retained'; },
+          'after transient boot archive failure, bounded retry serves the confirmed saved picture while refresh runs');
+        ok(settled === false, 'the live refresh is still running when the recovered saved picture appears');
+        ok(opens === 2, 'archive recovered on the bounded boot retry');
+        ok(served.liveOverlay.retainedRefresh && served.liveOverlay.retainedRefresh.observedAt === savedAt,
+          'recovered saved picture keeps its own read date');
+        ok(JSON.stringify(served.plan) === JSON.stringify(prior.plan), 'recovered saved picture matches the saved plan');
+        mock.release();
+        await warm;
+      } finally {
+        Pg.openRetainedPicturePostgres = priorOpen;
+        mock.release();
+      }
+    }
     console.log('\n' + checks + ' checks passed');
   } finally {
     Date.now = savedClock;
