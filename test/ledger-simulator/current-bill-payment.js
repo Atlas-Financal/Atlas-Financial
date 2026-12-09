@@ -69,6 +69,12 @@ async function proveCurrentBillPayment() {
   assert.equal(historyText(current).filter(row => row.startsWith('Oct 13 | ')).length, 1);
   assert.doesNotMatch(current, /Invented utility company|tx-\d+/, 'the sheet prints the existing date and amount fields');
 
+  const later = sheetFor('2026-11-06', '2026-11-12');
+  assert.ok(historyText(later).includes('Oct 13 | $71 | ✓'),
+    'the same linked posting keeps its date when viewed from the next bill occurrence');
+  assert.ok(historyText(later).every(row => !row.startsWith('Oct 12 | $71')),
+    'the occurrence’s scheduled date cannot replace its proved posting date');
+
   const prior = sheetFor('2026-09-11', '2026-09-12');
   assert.match(prior, /stack-sheet-big[^>]*>\$61<\/div>/, 'the historical headline keeps its own amount');
   assert.ok(historyText(prior).every(row => !/^Oct 13|^Sep 12/.test(row)), 'the historical list keeps its original cutoff');
