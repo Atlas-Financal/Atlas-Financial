@@ -441,9 +441,10 @@ public output.
   `save-validation-timeout`, `save-validation-unavailable` or a `history-*`
   code), never picture content. Of the restore codes, `ignored-unreadable` means
   only that the picture itself was judged invalid; a validation worker that ran
-  out of time or could not run has its own code. A restore's validation may run for as long as
-  a refresh may (150 s) because it overlaps that refresh; a save's is bounded at
-  30 s. Restore lines carry `validationMs`, whole milliseconds, never content.
+  out of time or could not run has its own code. A restore's and a save's validation may each run for as long as
+  a refresh may (150 s) because both run in the background; the real picture
+  validates in 36 to 39 s. Restore and save lines carry `validationMs`, whole
+  milliseconds, never content.
 - **Size**: one row, capped at 8 MiB of UTF-8 bytes.
 - **Usable**: a saved row is installed only if the page can build its dated retained display from it (dates, metadata and plan present); a row that is well-formed but incomplete is ignored at restore.
 
