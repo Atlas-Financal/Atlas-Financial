@@ -1569,10 +1569,12 @@
       backedTrust: goal.backingKnown ? 'calculated' : 'unknown', pools: goal.pools,
       release: 'Confirmation required; paying or reducing a goal never releases its earmark automatically.' }));
     const funding = reserveFundingState(plan, asOf, opts || {}, packet);
-    if (funding.status === 'ready') {
+    // Nothing backed, nothing to match: a ready state with no payment (for example every goal already finished) proposes nothing, so the
+    // label stays withheld (Lead, #2307).
+    if (funding.status === 'ready' && (!Array.isArray(funding.payments) || funding.payments.length)) {
       packet.incrementalInstructions = 'eligible';
       packet.instructionReason = 'Funding proposals require matching payments and count backed assignments once. New contributions are proposals, not saved balances or transfers.';
-    } else packet.instructionReason = funding.reason;
+    } else packet.instructionReason = funding.status === 'ready' ? 'No backed payment to match, so no funding proposal is made.' : funding.reason;
     return packet;
   }
 
@@ -1841,9 +1843,15 @@
     const charges = new Map(), refunds = new Map(), cardRefs = new Set();
     for (const tx of transactions) {
       if (!tx || !savingsItemMember(tx, plan, { packet }, true)) continue;
-      if (finishedOwner && finishedOwner.has(tx.id)) continue;
       const cents = savingsCents(tx.amount, true);
       if (cents == null) return hold;
+      // A finished goal's tagged row is its record only, EXCEPT a physical debit from a reported Savings account that is pending or dated
+      // on or after that account's balance date: that cash left the pot after the reading and counts once (Lead, #2307).
+      if (finishedOwner && finishedOwner.has(tx.id)) {
+        const fid = householdCashLocationId(tx), fcut = cutoffOf(fid);
+        if (isRevolvingCardAccount(tx) || !(cents > 0) || !(tx.accountRole === 'household-reserve' || accounts.has(fid))
+          || !(tx.pending === true || !savingsDate(fcut) || tx.date >= fcut)) continue;
+      }
       if (isRevolvingCardAccount(tx)) { if (cents > 0 && tx.coverageRef) cardRefs.add(tx.coverageRef); continue; }
       const id = householdCashLocationId(tx), cutoff = cutoffOf(id);
       if (tx.accountRole !== 'household-reserve' && !accounts.has(id)) continue;
