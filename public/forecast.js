@@ -696,9 +696,7 @@
       if (st.rowInvalid || invalidItem) return { scheduledDate, date: invalidItem?.dueDate || scheduledDate, amount: null,
         confidence: obligationScheduledBase(row, scheduledDate).confidence, statement: false, invalidStatement: true };
       const statement = byScheduled.get(scheduledDate);
-      // The nearest strictly earlier record for THIS occurrence (#2386): a later statement never hides an earlier one, and
-      // the occurrence never reads a statement dated after it.
-      let prior = null;
+      let prior = null; // nearest strictly earlier record for THIS occurrence (#2386): never a later one, never hidden by one
       for (const record of records) if (record.scheduledDate < scheduledDate && (!prior || record.scheduledDate > prior.scheduledDate)) prior = record;
       if (prior && !statement) {
         const regular = obligationScheduledBase(row, scheduledDate);
