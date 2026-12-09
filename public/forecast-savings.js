@@ -499,10 +499,9 @@
       // Before any tagged activity the current share is still the ordinary
       // Funded reading. It cannot establish Remaining on a cold start.
       const unspent = spent === 0 && !spend.recon?.length && !spend.hasPurchases;
-      // Combined pot (owner, 2026-10-07): a goal no pool names has the published share all the same. While its Spent is
-      // held, that share is read as it stands today; it is no opening, so Remaining stays unknown.
-      const unpooledShare = row.unpooled === true && spend?.status !== 'known'
-        && ['calculated', 'estimated'].includes(allocation?.trust);
+      // Combined pot (owner, 2026-10-07): a goal no pool names has the published share all the same, whether its Spent is
+      // held or known (#2378 made it known; the share must not go to a dash). It is no opening, so Remaining stays unknown.
+      const unpooledShare = row.unpooled === true && ['calculated', 'estimated'].includes(allocation?.trust);
       return { funded: (unspent || unpooledShare) && savingsCents(allocation?.saved) != null
         ? { amount: allocation.saved, trust: allocation.trust } : unknown, remaining: unknown };
     }
