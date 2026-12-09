@@ -703,7 +703,7 @@ const withStore = (db, options) => {
 };
 
 test('W1 restore: a validation worker that is too slow, one that cannot run, and an invalid picture are three different codes', async () => {
-  const slow = withStore(fakeDatabase({ row: savedRow() }), { validationWaitMs: 1 });
+  const slow = withStore(fakeDatabase({ row: savedRow() }), { restoreValidationWaitMs: 1 });
   await slow.store.ready(ENV, CONTEXT);
   assert.deepEqual(outcomes(slow.out), ['ignored-validation-timeout'], 'the real worker cannot answer in 1 ms');
   assert.equal(slow.observations.holdsPicture(), false, 'nothing is installed on a timeout');
@@ -748,4 +748,27 @@ test('W2 save: nothing clear to save, a validation timeout, a worker that cannot
   assert.deepEqual(outcomes(good.out), ['written']);
   assert.equal(db.writes.length, 1);
   for (const run of [empty, slow, broken, invalid, good]) assert.ok(!run.out.lines.join('').includes(CANARY), 'no log line carries the database address');
+});
+
+// #2242 / #2297, boot line 07:02 UTC: the first boot after the reason codes shipped logged ignored-validation-timeout, i.e. the
+// real picture's validation outlasted the single 30 s bound while the first refresh ran. A restore validates in the
+// background (its caller waits only the 4 s restore wait), so it may keep validating for as long as the refresh may run; a
+// save keeps its own, shorter bound.
+test('W3 a restore validation is bounded by how long the refresh may run, not by the save bound', async () => {
+  const Refresh = require('../scripts/server-live-refresh');
+  assert.ok(Pictures.RESTORE_VALIDATION_WAIT_MS >= Refresh.LIVE_REFRESH_TIMEOUT_MS,
+    'a restore may keep validating while the refresh it overlaps is still allowed to run');
+  assert.ok(Pictures.RESTORE_VALIDATION_WAIT_MS > Pictures.VALIDATION_WAIT_MS, 'the restore bound is the longer of the two');
+  // The same real worker, a save-sized bound of 1 ms: a restore (decode) is not cut off by it, a save (encode) still is.
+  const restore = withStore(fakeDatabase({ row: savedRow() }), { validationWaitMs: 1 });
+  await restore.store.ready(ENV, CONTEXT);
+  assert.deepEqual(outcomes(restore.out), ['restored'], 'a restore uses its own, longer bound');
+  assert.equal(restore.observations.holdsPicture(), true, 'the saved picture is installed');
+  const line = JSON.parse(restore.out.lines[0]);
+  assert.ok(Number.isInteger(line.validationMs) && line.validationMs >= 0, 'the line says how long the validation took');
+  assert.deepEqual(Object.keys(line).sort(), ['outcome', 'type', 'validationMs'], 'nothing else is logged');
+  const save = withStore(fakeDatabase(), { validationWaitMs: 1 });
+  save.observations.publish('k', evidence, display(complete()));
+  await save.store.offer(ENV);
+  assert.deepEqual(outcomes(save.out), ['save-validation-timeout'], 'a save keeps the shorter bound');
 });
