@@ -40,7 +40,7 @@ for (const [day, due] of [['2026-09-21', 24], ['2026-09-22', 0]]) {
     original_name: 'AB123 TFR-TO C/C', notes: 'card payment: Travel Visa' }];
   const view = activeView(observeStatement('2026-09-21', [pending]));
   const card = view.stackSummary.credit.lines.find(line => line.id === 'travelvisa');
-  assert.deepEqual(figures(card), [57, due, due === 0, due === 0], 'pending debit on ' + day);
+  assert.deepEqual(figures(card), [57, due, false, due === 0], 'pending debit on ' + day);
   assert.equal(card.paidBack.trust, 'estimated');
   assert.equal(view.bills.find(bill => bill.id === 'travel').remaining, 24);
 }

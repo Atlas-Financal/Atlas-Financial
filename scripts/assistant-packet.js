@@ -1192,18 +1192,13 @@ function facilityBalanceFields(row, balance, creditUnavailable) {
 function currentCreditRepayments(credit) {
   const lines = credit?.lines;
   if (!Array.isArray(lines)) return unavailable('current-credit-lines-unavailable');
-  // Keep the same silence boundary as the Credit sheet. A visible notice is
-  // not a payment to any card; only its already published fields leave here.
-  const unconfirmedPayments = Array.isArray(credit.unconfirmedPayments)
-    ? credit.unconfirmedPayments.filter(row => row && row.silentDestination !== true
-        && settlementDateValid(row.date) && Number.isFinite(row.amount)).map(row => ({
-      date: row.date, amount: money(row.amount),
-      ...(row.reason === 'card-payment-destination-conflict' ? { reason: row.reason } : {}),
-    })) : [];
+  // Count the notices the Credit sheet shows without publishing their rows.
+  const unconfirmedPaymentCount = Array.isArray(credit.unconfirmedPayments)
+    ? credit.unconfirmedPayments.filter(row => row && row.silentDestination !== true).length : 0;
   return {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
-    ...(unconfirmedPayments.length ? { unconfirmedPayments } : {}),
+    ...(unconfirmedPaymentCount ? { unconfirmedPaymentCount } : {}),
     lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
       if (cardActivityHold === true) {
         // The hosted Budget page can show the dated card reading; this
@@ -1276,6 +1271,12 @@ function currentBlock(data, asOf, advice, used, settlement) {
         !creditLines && data.debts?.some(debt => debt?.id === row.id)),
     }))
     : null;
+  // Packet projection can withhold an otherwise readable balance. Do not let
+  // Forecast.utilisation publish that same hidden balance through either total.
+  const projectedBalanceHolds = rows?.filter(row => row.posted === null && !row.balanceUnknown)
+    .map(row => row.id) || [];
+  const availableUnknownFrom = [...new Set([...(used?.totalAvailableUnknownFrom || []), ...projectedBalanceHolds])];
+  const overLimitUnknownFrom = [...new Set([...(used?.overLimitUnknownFrom || []), ...projectedBalanceHolds])];
   const snapshot = data.debts
     ? Forecast.compactSnapshot(data.debts, data.helocHistory)
     : null;
@@ -1345,7 +1346,8 @@ function currentBlock(data, asOf, advice, used, settlement) {
           source: 'Forecast.spendableHouseholdCash',
         })
       : unavailable('starting-cash-not-finite'),
-    creditRepayments: currentCreditRepayments(active?.stackSummary?.credit),
+    creditRepayments: settlement && settlement.kind === 'unavailable'
+      ? unavailable(settlement.reason) : currentCreditRepayments(active?.stackSummary?.credit),
     pending: used
       ? {
         status: 'ok',
@@ -1359,16 +1361,15 @@ function currentBlock(data, asOf, advice, used, settlement) {
       ? {
         status: 'ok',
         source: 'Forecast.utilisation',
-        totalAvailableCredit: money(used.totalAvailable),
-        ...(used.totalAvailable == null && Array.isArray(used.totalAvailableUnknownFrom)
-          ? { totalAvailableCreditUnknownFrom: used.totalAvailableUnknownFrom.slice() } : {}),
-        ...(used.totalAvailableTrust === 'estimated'
+        totalAvailableCredit: availableUnknownFrom.length ? null : money(used.totalAvailable),
+        ...(availableUnknownFrom.length ? { totalAvailableCreditUnknownFrom: availableUnknownFrom } : {}),
+        ...(used.totalAvailableTrust === 'estimated' && !projectedBalanceHolds.length
           ? { totalAvailableCreditTrust: 'estimated', totalAvailableCreditEstimatedFrom: used.totalAvailableEstimatedFrom || [] } : {}),
-        overLimitCount: used.overLimitCount,
-        // #1884: unknown when a card's balance could not be read; the count over the readable cards, and the cards
-        // that leave it unknown, are carried beside it.
-        ...(used.overLimitCount == null && Array.isArray(used.overLimitUnknownFrom)
-          ? { overLimitKnownCount: used.overLimitKnownCount, overLimitUnknownFrom: used.overLimitUnknownFrom.slice() } : {}),
+        overLimitCount: overLimitUnknownFrom.length ? null : used.overLimitCount,
+        // #1884: the count over the still-readable rows is qualified and
+        // carried beside the IDs that leave the full count unknown.
+        ...(overLimitUnknownFrom.length
+          ? { overLimitKnownCount: rows.filter(row => row.overLimit === true).length, overLimitUnknownFrom } : {}),
         securedDebt: snapshot ? money(snapshot.secured) : null,
         monthlyInterest: snapshot ? money(snapshot.monthlyInterest) : null,
         helocDirection: snapshot && snapshot.heloc ? snapshot.heloc : null,
