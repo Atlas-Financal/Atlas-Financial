@@ -1,0 +1,83 @@
+'use strict';
+
+// #1877 (OD-024: "it nets to zero"): an outside receipt that Lunch Money itself groups with the Bills-side leg of a
+// proved Bills-to-savings transfer is a set-aside. The receipt stays listed as Other Income, the cash is already
+// back where it started, and the planned close and Surplus come back to the no-rent control. Rule 17 (Grok Bot,
+// 7347526110; LEAD 15, 7347564605): the only acceptable link is a Lunch Money group or link between the receipt and
+// the set-aside transfer (or a bank reference, date and source account match, which the observer carries no field
+// for). Amount and timing alone never link them; there is no new marker.
+//
+// Every figure is read from the served Forecast view, never recomputed here. Expected values are hand-written from
+// the invented amounts: income 125 (12,500 cents), a smaller set-aside 80, and the control with no receipt.
+//   - receipt only                              planned +125, Surplus +125, Bills end +125
+//   - receipt + proved pair, no group (negative) planned +125, Surplus +125, Bills end back to control
+//   - receipt + grouped proved pair (positive)   planned 0,    Surplus 0,    Bills end back to control
+//   - group of different cents, or a third row   unchanged from the negative (not a set-aside)
+//   - receipt + an unrelated, smaller pair       planned +125, Surplus +125
+//   - pair only                                  planned 0,    Surplus 0,    Bills end -125
+// Invented data only.
+const assert = require('node:assert/strict');
+const { world } = require('./household');
+const { observation, publish } = require('./replay');
+
+const DAY = 7, RECEIPT = 920001, BILLS_LEG = 930002, POOL_LEG = 930003, GROUP = 940001, EXTRA = 920009;
+const receipt = (cents, raw, id = RECEIPT) => ({ id, when: DAY, sync: DAY, key: 'bills', cents: -cents, label: 'Income',
+  payee: 'Invented tenant rent', ...(raw ? { raw } : {}) });
+const legs = (cents, rawBills, ref = 'AB101') => [
+  { id: BILLS_LEG, when: DAY, sync: DAY, key: 'bills', cents, pending: false, label: 'Transfer', payee: ref + ' TFR-TO ACCT', ...(rawBills ? { raw: rawBills } : {}) },
+  { id: POOL_LEG, when: DAY, sync: DAY, key: 'pool', cents: -cents, pending: false, label: 'Transfer', payee: ref + ' TFR-FR ACCT' },
+];
+const parent = (ids, net = 0) => ({ id: GROUP, when: DAY, sync: DAY, key: 'bills', cents: net, parent: true, label: 'Transfer',
+  payee: 'Invented group parent', raw: { is_group_parent: true, children: ids.map(id => ({ id })) } });
+const inGroup = { group_parent_id: GROUP };
+
+async function read(rows) {
+  const events = [{ start: DAY, rows, entries: rows.filter(r => !r.parent).map(r => ({ key: r.key, day: DAY, cents: r.cents, id: r.id })) }];
+  const reading = await observation(73, DAY, events, undefined, world(73, DAY, events));
+  assert.ok(reading.qualified, 'the invented observation qualifies');
+  const { view } = publish(reading, null);
+  const a = view.amounts;
+  return { planned: a.bad, surplus: a.surplus, billsEnd: a.billsEnd, listed: (view.incomeRows || []).length,
+    issues: (view.tileIssues || []).join(',') };
+}
+const away = (x, c) => ({ planned: x.planned - c.planned, surplus: x.surplus - c.surplus, billsEnd: x.billsEnd == null ? null : x.billsEnd - c.billsEnd });
+
+async function proveSetAsideLeavesSurplus() {
+  const control = await read([]);
+  assert.equal(control.issues, '', 'the control has no tile issue');
+
+  const only = await read([receipt(12500)]);
+  assert.deepEqual(away(only, control), { planned: 12500, surplus: 12500, billsEnd: 12500 }, 'a receipt alone raises all three');
+
+  const unlinked = await read([receipt(12500), ...legs(12500)]);
+  assert.deepEqual(away(unlinked, control), { planned: 12500, surplus: 12500, billsEnd: 0 },
+    'negative: a proved pair beside a receipt with no group does not remove the receipt (amount and timing never link)');
+  assert.equal(unlinked.issues, '');
+
+  const linked = await read([parent([RECEIPT, BILLS_LEG]), receipt(12500, inGroup), ...legs(12500, inGroup)]);
+  assert.deepEqual(away(linked, control), { planned: 0, surplus: 0, billsEnd: 0 },
+    'positive: the receipt and the pair’s Bills leg in one group return planned close, Surplus and the Bills end to the control');
+  assert.equal(linked.issues, '', 'the grouped Bills leg still proves its pair by the TFR reference: no unpaired-transfer withhold');
+  assert.equal(linked.listed, 1, 'the receipt stays listed as Other Income');
+
+  // Not the set-aside shape: each stays exactly as today, fail-closed.
+  const mismatch = await read([parent([RECEIPT, BILLS_LEG], 8000 - 12500), receipt(12500, inGroup), ...legs(8000, inGroup)]);
+  assert.equal(mismatch.planned - control.planned, 12500, 'a group of different cents is not a set-aside');
+  assert.equal(mismatch.surplus - control.surplus, 12500);
+
+  const crowded = await read([parent([RECEIPT, BILLS_LEG, EXTRA], -1000), receipt(12500, inGroup), receipt(1000, inGroup, EXTRA),
+    ...legs(12500, inGroup)]);
+  assert.equal(crowded.planned - control.planned, 13500, 'a group with a third row is not a set-aside (the extra receipt still counts)');
+
+  const unrelated = await read([receipt(12500), ...legs(8000)]);
+  assert.deepEqual(away(unrelated, control), { planned: 12500, surplus: 12500, billsEnd: 4500 }, 'an unrelated smaller pair clears nothing');
+
+  const pairOnly = await read(legs(12500));
+  assert.deepEqual(away(pairOnly, control), { planned: 0, surplus: 0, billsEnd: -12500 }, 'a pair alone moves neither figure');
+}
+
+module.exports = { proveSetAsideLeavesSurplus };
+if (require.main === module) proveSetAsideLeavesSurplus().then(() => console.log('PASS a grouped set-aside leaves Surplus and the planned close (#1877)'), error => {
+  console.error(error);
+  process.exitCode = 1;
+});

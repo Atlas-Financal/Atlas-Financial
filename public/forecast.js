@@ -9907,7 +9907,7 @@
     // nothing, so the receipt and the expectation are never both counted.
     if (row.toConfirm === true) return 0;
     if (row.actual != null && isFinite(Number(row.actual))) {
-      return householdIncomeAmount(row.actual);
+      return roundCent(Math.max(0, householdIncomeAmount(row.actual) - (row.setAside || 0)));
     }
     return householdIncomeAmount(row.amount)
       || householdIncomeAmount(row.planned);
@@ -11728,6 +11728,7 @@
       for (const [w, legs] of legsOf) scheduledIncomeHeldLegs.set(w.event.id + '@' + w.event.date, legs);
       return held;
     })();
+    const setAside = setAsideReceipts(packet && packet.transactions, opts);
     for (const tx of actualCandidates) {
       if (tx.id != null && pairedTxIds.has(String(tx.id))) continue;
       const inflow = txInflowAmount(tx);
@@ -11780,7 +11781,7 @@
         movement: householdMovement(inflow, 'in'),
         confidence: pending ? 'estimated' : 'confirmed',
         alreadyInCash: received,
-        otherIncome: true,
+        otherIncome: true, ...(setAside.has(String(tx.id)) ? { setAside: setAside.get(String(tx.id)) } : {}),
         incomeClass: 'other',
         recon: [reconTxFrom(tx, {
           kind: 'income', reason: 'other-income', includeReason: 'other-income',
@@ -13700,7 +13701,7 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves, setAsideReceipts,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   classifyCurrentPeriodTransaction.postedUnassignedCashIds = postedUnassignedCashIds;

@@ -1349,7 +1349,54 @@
     return proof && !provedPayerReceiptDisagrees(tx, proof) ? proof : null;
   }
 
+  // #1877 (OD-024, rule 17): a Lunch Money group is the household's own record that an outside receipt was set aside.
+  // It qualifies only as exactly two posted CAD Bills rows of equal cents: one outside credit (not a transfer, not a
+  // card payment) and the Bills-side TO leg of a TD transfer reference. Any other group, and any ungrouped pair, is
+  // read exactly as before. Amount and timing alone never link a receipt to a transfer. The leg may then pair by its
+  // reference like any other; the receipt is a set-aside only once that pair is proved (setAsideReceipts).
+  const setAsideShapes = new WeakMap();
+  function setAsideGroups(transactions) {
+    const none = { legs: new Set(), receipts: new Map() };
+    if (!Array.isArray(transactions)) return none;
+    if (setAsideShapes.has(transactions)) return setAsideShapes.get(transactions);
+    const members = new Map(), idCounts = new Map();
+    for (const tx of transactions) {
+      if (tx && tx.id != null) idCounts.set(String(tx.id), (idCounts.get(String(tx.id)) || 0) + 1);
+      if (tx && tx.parentId != null && tx.isGroup !== true) {
+        const id = String(tx.parentId);
+        members.set(id, (members.get(id) || []).concat(tx));
+      }
+    }
+    const found = { legs: new Set(), receipts: new Map() };
+    const clean = tx => tx.id != null && idCounts.get(String(tx.id)) === 1 && tx.pending === false
+      && tx.savingsPostingEvidence === 'posted' && String(tx.currency || '').toLowerCase() === 'cad'
+      && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence
+      && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && savingsCents(tx.amount, true) != null;
+    members.forEach(rows => {
+      if (rows.length !== 2 || !rows.every(clean)) return;
+      const leg = rows.find(tx => parseTdInternalTransferIdentity(tx)?.tfrDirection === 'TO' && savingsCents(tx.amount, true) > 0);
+      const receipt = rows.find(tx => tx !== leg);
+      if (!leg || !receipt || savingsCents(receipt.amount, true) !== -savingsCents(leg.amount, true)
+          || parseTdInternalTransferIdentity(receipt) || isTdCardPaymentIdentity(receipt) || competingTransferCardEvidence(receipt)
+          || receipt.representedBill) return;
+      found.legs.add(String(leg.id));
+      found.receipts.set(String(receipt.id), { leg, cents: savingsCents(leg.amount, true) });
+    });
+    setAsideShapes.set(transactions, found);
+    return found;
+  }
+  // Receipt id -> the cents of its proved set-aside, in dollars. Only a receipt whose group's Bills leg is the source of
+  // a proved household transfer pair counts; an unproved or lone leg leaves the receipt counted as before.
+  function setAsideReceipts(transactions, opts) {
+    const proved = new Map();
+    setAsideGroups(transactions).receipts.forEach(({ leg, cents }, id) => {
+      if (provenInternalMovementForTx(leg, opts)?.role === 'source') proved.set(id, cents / 100);
+    });
+    return proved;
+  }
+
   function pairHouseholdInternalMovements(transactions, { originalLegs, pendingEncumbranceOnly = false } = {}) {
+    const setAside = setAsideGroups(transactions);
     const groups = new Map();
     const pendingNonCashReceipts = new Set();
     const identityCounts = new Map();
@@ -1371,7 +1418,7 @@
       const currency = typeof tx.currency === 'string' ? tx.currency.toLowerCase() : null;
       const unambiguousLeg = identityCounts.get(String(tx.id)) === 1
         && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
-        && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null
+        && !tx.contradictoryEvidence && !tx.isGroup && (tx.parentId == null || setAside.legs.has(String(tx.id)))
         && savingsCents(tx.amount, true) != null;
       const key = parsed.tfrReference + '@' + date;
       // A pending bank receipt can contradict a cash destination without
@@ -1562,6 +1609,6 @@
 
   return {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves, setAsideReceipts,
   };
 });
