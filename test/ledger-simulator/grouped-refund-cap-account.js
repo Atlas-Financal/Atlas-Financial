@@ -15,6 +15,7 @@
 //   F  40 purchase, 50 refund, nothing else:            0, and 10 unmatched (it read -10)
 //   G  40 purchase, 25 refund, nothing else:            15, nothing unmatched
 //   H  40 purchase, 25 refund still PENDING:            the refund does not count yet, so 40 + 18 = 58
+//   I  25 refund on an account the page cannot identify: reduces nothing; the category is held, as before (a control)
 // B, C, D and F fail on the code before this change (33, 8, 8 and -10 instead). The currency-mismatch case stays its own decision.
 //
 // The case drives the invented provider rows through the production reader (Live.fromObservation) and Forecast, as the other
@@ -30,7 +31,11 @@ function read(kids, { separate }) {
   H.productionOpening(w);
   const child = ([id, amount, account = 'chequing-a', pending = false]) => ({
     ...H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account, payee: 'Invented market', pending }), group_parent_id: 7001 });
-  const rows = kids.map(child);
+  const rows = kids.map(kid => {
+    const row = child(kid);
+    if (kid[2] === 'UNMAPPED') Object.assign(row, { plaid_account_id: 999999, manual_account_id: null });
+    return row;
+  });
   const net = rows.reduce((sum, row) => sum + Number(row.amount), 0);
   const parent = { ...H.lm({ id: 7001, date: '2026-10-11', amount: net, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }),
     is_group_parent: true, plaid_account_id: null, manual_account_id: null,
@@ -55,6 +60,8 @@ async function proveGroupedRefundCapAccount() {
     ['F: refund above its purchase with nothing else in the category', [[7002, 40], [7003, -50]], 0, { spent: 0, unmatched: 10 }],
     ['G: refund below its purchase with nothing else in the category', [[7002, 40], [7003, -25]], 0, { spent: 15, unmatched: 0 }],
     ['H: a pending refund does not count yet', [[7002, 40], [7003, -25, 'chequing-a', true]], 18, { spent: 58, unmatched: 0 }],
+    // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
+    ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, { spent: null, unmatched: 0 }],
   ];
   for (const [label, kids, separate, expected] of cases) {
     const got = read(kids, { separate });

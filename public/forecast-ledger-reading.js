@@ -1143,7 +1143,9 @@
     if (!tx || tx.parentId == null || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     if (!txs.some(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId))) return null;
-    const where = row => (row.atlasAccountId || row.account || row.accountId || '') + '|' + (row.currency || '');
+    // Identity must be proved on both sides: a row with no known account or currency matches nothing (Dot's FINISH, #2307 7546212250).
+    const where = row => { const account = row.atlasAccountId || row.account || row.accountId, currency = row.currency; return account && currency ? account + '|' + currency : null; };
+    if (!where(tx)) return { matched: 0, excess: roundCent(-Number(tx.amount)) };
     const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
     let room = group.reduce((sum, row) => (Number(row.amount) > 0 ? sum + Number(row.amount) : sum), 0);
     const refunds = group.filter(row => Number(row.amount) < 0 && transactionPendingState(row) === 'posted')
