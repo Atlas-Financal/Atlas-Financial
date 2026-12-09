@@ -148,8 +148,16 @@ async function until(predicate, label) {
         refreshStatusOnly: true, onServedPath: value => paths.push(value),
       });
       assert.deepEqual(paths, [path]);
-      assert.deepEqual(slotLogs, [{ type: 'live-refresh-page-slot', slot, reason, existingReason }],
-        'exactly one status-only line describes the slot actually served');
+      assert.equal(slotLogs.length, 1, 'exactly one status-only line describes the slot actually served');
+      const [logged] = slotLogs;
+      assert.equal(logged.type, 'live-refresh-page-slot');
+      assert.equal(logged.slot, slot);
+      assert.equal(logged.reason, reason);
+      assert.equal(logged.existingReason, existingReason);
+      assert.ok(Number.isInteger(logged.fromBootMs) && logged.fromBootMs >= 0, 'boot-relative integer ms');
+      assert.ok(require('../scripts/retained-picture-store').RESTORE_STATES.includes(logged.restoreState), 'closed restoreState');
+      assert.ok(Refresh.PAGE_SLOT_MILESTONES.includes(logged.slotMilestone), 'closed slotMilestone');
+      assert.deepEqual(Object.keys(logged).sort(), ['existingReason', 'fromBootMs', 'reason', 'restoreState', 'slot', 'slotMilestone', 'type']);
       return data;
     };
 
