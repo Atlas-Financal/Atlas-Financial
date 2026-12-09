@@ -126,12 +126,17 @@
         ? payment.date : e.date;
     };
     const partial = kicker === 'Bill' ? partialBillAmounts(bill, v) : null;
+    const occurrenceDate = date(bill.date);
+    const dueDate = kicker === 'Bill' && !paid ? date(bill.scheduledDue) : '';
+    const dates = dueDate && occurrenceDate && bill.scheduledDue !== bill.date
+      ? '<dl>' + row('Due date', dueDate) + row('Occurrence date', occurrenceDate) + '</dl>'
+      : plain(occurrenceDate, ' stack-n');
     return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
       + (partial ? '<dl>' + row('Paid', partial.paid) + row('Left', partial.left) + '</dl>'
         : `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry.trust, v)}">${amountHtml(headAmount)}</div>`)
       + (bill.status === 'to confirm' ? plain('To confirm') : '')
-      + (partial ? plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || '')
-        : paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : plain(date(bill.date), ' stack-n') + plain(bill.payerLabel || ''))
+      + (partial ? dates + plain(bill.payerLabel || '')
+        : paid ? (entry && entry.paidConfirmed === true ? CHECK : '') : dates + plain(bill.payerLabel || ''))
       + (history.length ? '<ul class="stack-sheet-hist">' + history.map(e => {
         const ePaid = e.paidState === 'paid', amount = shownAmount(e, ePaid);
         return '<li>' + `<span class="stack-sheet-txd">${esc(date(historyDay(e)))}</span>`
