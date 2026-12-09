@@ -33,7 +33,7 @@ const YEARS = {
       { upTo: 115648, rate: 0.105, k: 3878 }, { upTo: 140430, rate: 0.1229, k: 5948 },
       { upTo: 190405, rate: 0.147, k: 9332 } ] },
   },
-  2026: { // dates before July use the first-half B.C. table
+  2026: { // March uses the first-half B.C. table; December uses the second half (see H2)
     fed: { low: 0.14, bpaf: 16452, cea: 1501, cpp: 3519.45, ei: 1123.07, table: [
       { upTo: 58523, rate: 0.14, k: 0 }, { upTo: 117045, rate: 0.205, k: 3804 },
       { upTo: 181440, rate: 0.26, k: 10241 } ] },
@@ -44,8 +44,14 @@ const YEARS = {
   },
 };
 
-function annualTax(year, a) {
-  const { fed, bc } = YEARS[year];
+const H2 = { low: 0.0614, table: [
+  { upTo: 50363, rate: 0.0614, k: 0 }, { upTo: 100728, rate: 0.077, k: 786 },
+  { upTo: 115648, rate: 0.105, k: 3606 }, { upTo: 140430, rate: 0.1229, k: 5676 },
+  { upTo: 190405, rate: 0.147, k: 9061 } ] };
+
+function annualTax(year, a, secondHalf) {
+  const { fed } = YEARS[year];
+  const bc = secondHalf ? { ...YEARS[year].bc, ...H2 } : YEARS[year].bc;
   const f = bracket(fed.table, a);
   const federal = Math.max(0, f.rate * a - f.k - fed.low * fed.bpaf - fed.low * (fed.cpp + fed.ei) - fed.low * fed.cea);
   const p = bracket(bc.table, a);
@@ -67,7 +73,7 @@ function deposits(factor, start, end) {
 }
 
 function proveBcCreditUsesPayYearContributions() {
-  const regularTax = (year, d) => cent(annualTax(year, 26 * (d.gross - d.pension)) / 26);
+  const regularTax = (year, d) => cent(annualTax(year, 26 * (d.gross - d.pension), d.date >= '2026-07-01' && year === 2026) / 26);
 
   // 2027 regular pay, three pay levels. These are the cases that were wrong.
   for (const factor of [0.6, 1, 1.2]) {
@@ -87,6 +93,17 @@ function proveBcCreditUsesPayYearContributions() {
       assert.equal(d.statutoryYear, 2026);
       assert.equal(d.tax, regularTax(2026, d), `${d.date} (level ${factor}): the 2026 credit is unchanged`);
     }
+  }
+
+  // The December to January boundary: the last 2026 payday keeps 2026's inputs
+  // and the first 2027 payday takes 2027's, in one walk.
+  for (const factor of [0.6, 1, 1.2]) {
+    const rows = deposits(factor, '2026-12-01', '2027-01-31').filter(d => d.kind === 'regular');
+    const dec = rows.filter(d => d.date.startsWith('2026-12'));
+    const jan = rows.filter(d => d.date.startsWith('2027-01'));
+    assert.ok(dec.length >= 1 && jan.length >= 1, 'the walk crosses the year boundary');
+    for (const d of dec) assert.equal(d.tax, regularTax(2026, d), `${d.date} (level ${factor}): December 2026 keeps the 2026 credit`);
+    for (const d of jan) assert.equal(d.tax, regularTax(2027, d), `${d.date} (level ${factor}): January 2027 takes the 2027 credit`);
   }
 
   // 2027 bonus: the extra-pay tax is the difference of two annual taxes that
