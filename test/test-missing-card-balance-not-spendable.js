@@ -247,6 +247,29 @@ console.log('\n=== 9. the assistant packet\'s over-limit count (finding 2) ===')
   }
 }
 
+// A failed opening can withhold otherwise readable facility balances.
+{
+  const fx = require('./fixtures/budget-surface-data.js');
+  const Assistant = require('../scripts/assistant-packet.js');
+  const data = fx.served();
+  const card = data.debts[0];
+  const other = { ...card, id: 'invented-over-limit', label: 'Invented over-limit card', balance: 3200, limit: 3000 };
+  data.debts = [card, other];
+  const packetDebts = () => Assistant.buildPacket({ data, periods: null, questionsMarkdown: '', env: {} }).current.debts;
+  const clear = packetDebts();
+  eq([clear.totalAvailableCredit, clear.overLimitCount], [3000, 1],
+    'readable balances still publish aggregate room and the true over-limit count');
+  data.liveOverlay = { applied: false, operatingPlan: 'dated-opening', reason: 'provider-unavailable' };
+  const held = packetDebts();
+  eq(held.facilities.map(row => [row.posted, row.available, row.overLimit]),
+    [[null, null, null], [null, null, null]], 'the failed opening withholds both card balance rows');
+  const ids = [card.id, other.id];
+  eq([held.totalAvailableCredit, held.totalAvailableCreditUnknownFrom], [null, ids],
+    'the packet withholds aggregate room and identifies the held contributors');
+  eq([held.overLimitCount, held.overLimitKnownCount, held.overLimitUnknownFrom], [null, 0, ids],
+    'the packet does not count the hidden over-limit card even in the qualified count');
+}
+
 console.log('\n=== 10. mutants: removing the rule brings the full-limit room back ===');
 {
   const FROM = '      if (knownAmount(x.balance) === null) return {';

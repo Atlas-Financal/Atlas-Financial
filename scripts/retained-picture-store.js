@@ -234,6 +234,12 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   // absent database delays the first refresh by at most that long and then changes nothing.
   function ready(callerEnv, liveContext) {
     env = callerEnv || baseEnv;
+    // An unavailable source identity cannot start a restore or consume the
+    // one boot read. Keep any existing same-request proof and retry intact.
+    if (liveContext == null) {
+      if (enabled(env) && observations && !restored && !observations.holdsPicture()) note('ignored-identity');
+      return null;
+    }
     if (!isDeepStrictEqual(liveContext, restoreContext)) {
       cancelBootRetry();
       restoreAttestation = null;
