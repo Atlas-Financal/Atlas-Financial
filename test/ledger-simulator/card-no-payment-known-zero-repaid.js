@@ -33,7 +33,7 @@ function loadWorld() {
 // linked: the observation carries a savings-link block, so the real observer emits the reviewed bit on every row (reviewed
 // rows false, unreviewed true). An unlinked observation emits no bit at all.
 async function read(world, rows, extra = {}) {
-  const { linked = true, mutate, card = 'travelvisa', ...worldOptions } = extra;
+  const { linked = true, mutate, proofs, card = 'travelvisa', ...worldOptions } = extra;
   const input = world(rows, { asOf: DAY, minimumDate: worldOptions.minimumDate || '2026-09-25', identity, ...worldOptions, edit(candidate) {
     if (!worldOptions.minimumDate) candidate.data.plan.obligations.length = 0;
     if (linked) candidate.accountMap.savingsLinks = { version: 3, anchorRevision: 1, links: [{ categoryId: 'invented-category',
@@ -42,6 +42,7 @@ async function read(world, rows, extra = {}) {
     for (const account of candidate.payload.accounts)
       account.last_fetch = account.plaid_last_successful_update = account.updated_at = account.balance_last_update = DAY + 'T17:00:00Z';
   } });
+  if (proofs) input.provedPayerReceipts = proofs;
   const { data } = Live.fromObservation(input);
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
@@ -80,6 +81,17 @@ async function proveNoPaymentIsAKnownZero() {
   withheld(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed, ...unreviewed }]], { twoCards: true }));
   assert.notEqual((await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...named, ...unreviewed }]])).currentPurchaseRepayment.amount, 0,
     'a same-card payment is not the quiet-card zero');
+
+  // A receipt-proved destination (an earlier observation proved this debit paid another card) with NO authoritative note does
+  // not clear an unreviewed Bills debit: only the explicit note does. The proof is carried on the observation exactly as the
+  // observer stamps it (row tx-2, canonical Bills account, 20.00, the other card).
+  const proof = { id: 'tx-2', account: 'chequing-a', amountCents: 2000, cardId: 'mbna', trust: 'calculated' };
+  withheld(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', { ...unnamed, ...unreviewed }]],
+    { twoCards: true, proofs: [proof] }));
+  // The same proof on a REVIEWED debit is still not repayment proof, but the reviewed debit is accounted for; the stamped
+  // receipt-proved payment to the other card is that card's, so this card stays quiet.
+  zero(await read(world, [purchase, ['bills', 20, '2026-10-04', 'cash', unnamed]],
+    { twoCards: true, proofs: [proof] }));
 
   // Reviewed is not repayment proof: a reviewed debit that is still an unresolved card payment, a card-side receipt with
   // no paying debit, and an in-flight named payment each keep the figure withheld.

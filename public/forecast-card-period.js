@@ -453,7 +453,7 @@
       && packet.coverageStart <= start && packet.coverageThrough >= through;
     const payer = periodPayerPayments(packet, start, through, windowKnown && through && coverage, primitives, end);
     // The quiet-card zero (currentPurchaseRepayment) needs every outgoing Bills debit in the period accounted for: it is
-    // either assigned by an authoritative card note to another card (calculated, no provenance reason), or Lunch Money marks
+    // either assigned by an explicit authoritative card note to another card (the note's own destination, not by amount), or Lunch Money marks
     // the row reviewed. The observer's literal bit savingsSpendReviewUncertain === false is the only reviewed evidence; a
     // missing, true or malformed bit is not reviewed. Posted and pending, whatever the category. Reviewed is not repayment
     // proof: the unresolved, same-card, ambiguous, receipt-only and in-flight guards below still decide on their own.
@@ -463,9 +463,13 @@
       if (skipParent(tx, packet) || !(primitives.money(tx) > 0)) return false;
       if (typeof primitives.replacedPending === 'function' && primitives.replacedPending(tx) === true) return false;
       if (tx.savingsSpendReviewUncertain === false) return false;
+      // The exception is the explicit authoritative note itself: the row's own note destination, not by amount, and the same
+      // destination payingSidePayment returns. A receipt-proved or otherwise inferred destination with no such note does not
+      // clear an unreviewed debit.
       const destination = primitives.payingSidePayment(tx);
       return !(destination && typeof destination.cardId === 'string' && destination.cardId !== ''
-        && destination.trust === 'calculated' && !destination.reason);
+        && destination.trust === 'calculated' && !destination.reason
+        && tx.cardPaymentNoteDestination === destination.cardId && tx.cardPaymentNoteByAmount === false);
     });
     const known = new Set(identities.map(([id]) => id));
     const movementRole = tx => tx?.accountRole === 'revolving-credit' || tx?.accountRole === 'heloc';
