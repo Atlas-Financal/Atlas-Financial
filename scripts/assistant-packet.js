@@ -799,6 +799,10 @@ function projectSavingsItems(data, advice) {
       ? { status: 'known', amount: spend.amount,
         ...(spend.retainedAsOf ? { retainedAsOf: spend.retainedAsOf } : {}) }
       : { status: spend?.status === 'withheld' ? 'withheld' : 'unpublished', amount: null };
+    // The sheet exposes Remaining alongside known or withheld Spent, not on the Paid path.
+    const remaining = !detail?.ownerPaid && (spend?.status === 'known' || spend?.status === 'withheld')
+      ? detail?.itemFunding?.remaining : null;
+    const remainingKnown = Number.isFinite(remaining?.amount);
     return {
       id: clipPacketText(id, 120),
       label: clipPacketText(detail?.label ?? row?.label, 120),
@@ -807,6 +811,11 @@ function projectSavingsItems(data, advice) {
       fundingBasis: Number.isFinite(basis?.plannedCost) && typeof basis.funded === 'boolean'
         ? { plannedCost: basis.plannedCost, funded: basis.funded } : null,
       spent,
+      remaining: {
+        status: remainingKnown ? 'known' : remaining ? 'withheld' : 'unpublished',
+        amount: remainingKnown ? remaining.amount : null,
+        trust: savingsStatusWord(remaining?.trust),
+      },
     };
   }) };
 }
