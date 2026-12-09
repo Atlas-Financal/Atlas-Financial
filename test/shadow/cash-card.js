@@ -65,9 +65,13 @@ function minimumRows(plan, start, end) {
     const firstDue = heloc ? obligation.cashFirstDue : obligation.firstDue;
     if (!day || (heloc && regularAmount == null)) continue;
     const statements = statementByOriginal(obligation, day, firstDue);
-    // Dale, #821 7173859561 (2026-11-25): a later occurrence with no statement of its own carries the row's latest
-    // statement minimum (by original date). Within this row only; the HELOC cash leg has no statements.
-    const latest = heloc ? null : [...statements.values()].sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate))[0] || null;
+    // Dale, #821 7173859561 (2026-11-25) and #821 7551983625 (2026-12-09; #2386): an occurrence with no statement of its own
+    // carries the nearest strictly earlier statement minimum of this row (by original date), whether or not a later
+    // statement exists, and that stand-in is the issuer's figure alone: a fixed interest amount is not a floor for it.
+    // Within this row only; the HELOC cash leg has no statements.
+    const earlierStatement = scheduledDate => heloc ? null
+      : [...statements.values()].filter(st => st.scheduledDate < scheduledDate)
+        .sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate))[0] || null;
     for (let month = firstMonth - 1; month <= lastMonth + 1; month++) {
       const year = Math.floor(month / 12);
       const monthIndex = month % 12;
@@ -82,7 +86,8 @@ function minimumRows(plan, start, end) {
         date,
         scheduledDate,
         cents: heloc ? cents(regularAmount)
-          : plannedMinimum(obligation, statement || (latest && scheduledDate > latest.scheduledDate ? latest : null)),
+          : statement ? plannedMinimum(obligation, statement)
+            : earlierStatement(scheduledDate) ? cents(earlierStatement(scheduledDate).minimum) : plannedMinimum(obligation, null),
         type: heloc ? 'heloc' : 'card'
       });
     }

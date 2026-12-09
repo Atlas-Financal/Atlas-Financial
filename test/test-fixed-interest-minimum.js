@@ -35,8 +35,8 @@ console.log('2. Never below the issuer\'s statement minimum');
     { scheduledDate: '2038-06-08', dueDate: '2038-06-08', minimum: 30.5, currency: 'cad', confidence: 'confirmed' },
     { scheduledDate: '2038-07-08', dueDate: '2038-07-08', minimum: 12, currency: 'cad', confidence: 'confirmed' }];
   const got = amounts(d).map(e => [e[0], Math.abs(e[1]), e[2]]);
-  ok(JSON.stringify(got) === JSON.stringify([['2038-05-08', 23, 'estimated'], ['2038-06-08', 30.5, 'confirmed'], ['2038-07-08', 23, 'estimated'], ['2038-08-08', 23, 'estimated']]),
-    'statement 30.50 > 23 pays 30.50 (confirmed); statement 12 < 23 pays 23 (the plan\'s trust, not the statement\'s)', JSON.stringify(got));
+  ok(JSON.stringify(got) === JSON.stringify([['2038-05-08', 23, 'estimated'], ['2038-06-08', 30.5, 'confirmed'], ['2038-07-08', 23, 'estimated'], ['2038-08-08', 12, 'estimated']]),
+    'statement 30.50 > 23 pays 30.50 (confirmed); the statement occurrence 12 < 23 still pays 23 (the plan\'s trust, not the statement\'s); the month after it, with no statement yet, is the stand-in: the previous statement\'s 12, estimated, not floored by the fixed 23 (#2386, Dot\'s FINISH on #2307)', JSON.stringify(got));
 }
 
 console.log('3. Held: a refreshed balance or rate on the debt does not move it');

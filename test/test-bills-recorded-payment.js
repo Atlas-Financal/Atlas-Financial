@@ -69,7 +69,7 @@ const noCarryF = (() => {
   const { readForecastSource } = require('./lib/engine-source');
   const { runForecastSource } = require('./lib/engine-scripts');
   const src = readForecastSource(require.resolve('../public/forecast.js'));
-  const anchor = '      if (latest && !statement && scheduledDate > latest.scheduledDate) {\n';
+  const anchor = '      if (prior && !statement) {\n';
   assert.equal(src.split(anchor).length, 2, 'carry anchor found exactly once');
   const context = { module: { exports: {} }, console };
   runForecastSource(src.replace(anchor, '      if (false) {\n'), context);
