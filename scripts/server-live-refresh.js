@@ -194,9 +194,12 @@ if (!isMainThread) {
   const Credentials = require('./local-credentials');
   const ObservationMemory = require('./server-observation-memory');
   const observations = ObservationMemory.create();
+  const RetainedPictures = require('./retained-picture-store');
   // Persisted last good picture (#821 7315017025). Inert unless ATLAS_PERIOD_HISTORY_CAPTURE=on and the period-history
   // database is configured; every failure leaves the memory-only behaviour.
-  const retainedPictures = require('./retained-picture-store').create({ observations });
+  const retainedPictures = RetainedPictures.create({ observations });
+  const PAGE_SLOT_MILESTONES = Object.freeze(['before-first-non-empty', 'first-non-empty', 'subsequent']);
+  let seenNonEmptyPageSlot = false;
   // Off unless ATLAS_PERIOD_HISTORY_CAPTURE=on; offer() never throws or waits.
   const periodCapture = require('./period-history-refresh-capture').create();
   const root = path.resolve(__dirname, '..') + path.sep;
@@ -1117,11 +1120,26 @@ if (!isMainThread) {
       return jobKey(canonical, env, metadata) === receipt.context && metadata.readable ? receipt : null;
     } catch (_) { return null; }
   }
-  function logPageSlot(slot, reason, attemptReason = null) {
+  function logPageSlot(slot, reason, attemptReason = null, env = null) {
     try {
       const existingReason = require('./live-plan').RETAINED_ATTEMPT_REASONS.includes(attemptReason)
         ? attemptReason : null;
-      console.log(JSON.stringify({ type: 'live-refresh-page-slot', slot, reason, existingReason }));
+      const nonEmpty = slot !== 'none';
+      const slotMilestone = nonEmpty && !seenNonEmptyPageSlot ? 'first-non-empty'
+        : seenNonEmptyPageSlot ? 'subsequent' : 'before-first-non-empty';
+      if (nonEmpty) seenNonEmptyPageSlot = true;
+      const diagnosticsOn = (env || process.env)?.[RetainedPictures.DIAGNOSTIC_ENV] !== 'off';
+      console.log(JSON.stringify({
+        type: 'live-refresh-page-slot',
+        slot,
+        reason,
+        existingReason,
+        ...(diagnosticsOn ? {
+          fromBootMs: Math.max(0, Math.round(performance.now())),
+          restoreState: retainedPictures.diagnosticState(),
+          slotMilestone,
+        } : {}),
+      }));
     } catch (_) { /* Diagnostics only; the existing response still wins. */ }
   }
   function servePage(canonical, env, options = {}) {
@@ -1146,7 +1164,7 @@ if (!isMainThread) {
           displayWitness: () => readBrowserDisplay(canonical, env, options.browserActor) === delivery });
         options.onServedPath?.('retained'); // stored response, not a new job or source replay
         const data = structuredClone(delivery.data);
-        logPageSlot('none', 'stored-browser-delivery', data.liveOverlay?.retainedRefresh?.attempt?.reason);
+        logPageSlot('none', 'stored-browser-delivery', data.liveOverlay?.retainedRefresh?.attempt?.reason, env);
         return data;
       }
     }
@@ -1201,14 +1219,14 @@ if (!isMainThread) {
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
       logPageSlot(picture.pageSlot.slot, picture.pageSlot.reason,
-        picture.current ? null : picture.check?.reason);
+        picture.current ? null : picture.check?.reason, env);
       return picture.data;
     }
     // A pending persisted picture cannot be served before the provider has
     // confirmed its household, even on cold boot. Render an unavailable shell.
     options.onServedPath?.('canonical');
     const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
-    logPageSlot('none', 'no-compatible-picture');
+    logPageSlot('none', 'no-compatible-picture', null, env);
     return data;
   }
 
@@ -1381,5 +1399,5 @@ if (!isMainThread) {
     });
   }
   module.exports = { serve, servePage, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
-    FAILED_CHECK_RETRY_GAP_MS };
+    FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

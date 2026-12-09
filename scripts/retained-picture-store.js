@@ -13,6 +13,7 @@
 // missing table, corrupt or oversized row, busy session) leaves exactly the memory-only behaviour that existed before.
 // Nothing here logs picture content: log lines carry fixed codes only.
 const { isDeepStrictEqual } = require('node:util');
+const { performance } = require('node:perf_hooks');
 const { Worker } = require('node:worker_threads');
 const { join } = require('node:path');
 const VALIDATION_WORKER = join(__dirname, 'retained-picture-validation-worker.js');
@@ -21,6 +22,17 @@ const ObservationMemory = require('./server-observation-memory');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const URL_ENV = 'ATLAS_PERIOD_HISTORY_DATABASE_URL';
+const DIAGNOSTIC_ENV = 'ATLAS_RESTORE_TIMING_DIAGNOSTIC';
+const WORKER_TIMING_MESSAGE = 'retained-picture-validation-timing';
+const READY_OUTCOMES = Object.freeze(['settled', 'timed-out']);
+const ATTEST_STATES = Object.freeze([
+  'awaiting-attestation', 'confirmed-now', 'stashed-pending-restore', 'stashed-applied',
+  'stashed-rejected', 'stashed-stale', 'rejected-identity', 'ignored-identity', 'already-confirmed',
+]);
+const RESTORE_STATES = Object.freeze([
+  'disabled', 'idle', 'loading', 'retry-scheduled', 'pending-confirm',
+  'confirmed', 'none-saved', 'kept-memory', 'unavailable',
+]);
 const SCHEMA = 'atlas-retained-picture/v1';
 const SOURCE = 'live';
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -45,6 +57,17 @@ const TRANSIENT_LOAD_FAILURES = new Set(['history-store-unavailable', 'history-i
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
+const bootMs = () => Math.max(0, Math.round(performance.now()));
+const elapsedMs = (start, end = performance.now()) => start == null ? null : Math.max(0, Math.round(end - start));
+const isNonNegInt = value => Number.isInteger(value) && value >= 0;
+function acceptWorkerTiming(value) {
+  if (!isObject(value) || value.type !== WORKER_TIMING_MESSAGE) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== 3 || !keys.every(k => k === 'type' || k === 'parseStructureMs' || k === 'forecastProjectMs')) return null;
+  if ((value.parseStructureMs !== null && !isNonNegInt(value.parseStructureMs))
+    || (value.forecastProjectMs !== null && !isNonNegInt(value.forecastProjectMs))) return null;
+  return { parseStructureMs: value.parseStructureMs, forecastProjectMs: value.forecastProjectMs };
+}
 function enabled(env) {
   // Never in demo mode (the made-up household): demo neither loads nor writes it. The demo server also refuses a
   // startup environment carrying either key; this is the second, independent guard.
@@ -52,13 +75,28 @@ function enabled(env) {
 }
 
 // A complete, non-withheld, service-ENV retained picture: the only thing ever saved or restored.
-function validPicture(p) {
-  return isObject(p) && isObject(p.context) && p.credentialSource === 'env'
+function validPicture(p, onTiming, startedAt) {
+  const structStart = onTiming ? (startedAt ?? performance.now()) : null;
+  const structOk = isObject(p) && isObject(p.context) && p.credentialSource === 'env'
     && p.householdAccountId != null && p.lastBudgetAccountId === p.householdAccountId
     && typeof p.checkedAt === 'string' && ISO.test(p.checkedAt) && Number.isFinite(Date.parse(p.checkedAt))
     && isObject(p.data) && p.data.liveOverlay?.applied === true
-    && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data)
-    && projectable(p);
+    && ObservationMemory.completeTransactionCohort(p.data) && !ObservationMemory.displayWithheld(p.data);
+  if (!structOk) {
+    if (onTiming) {
+      try { onTiming({ parseStructureMs: elapsedMs(structStart), forecastProjectMs: null }); }
+      catch (_) { /* Diagnostics only. */ }
+    }
+    return false;
+  }
+  const projectStart = onTiming ? performance.now() : null;
+  const parseStructureMs = onTiming ? elapsedMs(structStart, projectStart) : null;
+  const ok = projectable(p);
+  if (onTiming) {
+    try { onTiming({ parseStructureMs, forecastProjectMs: elapsedMs(projectStart) }); }
+    catch (_) { /* Diagnostics only. */ }
+  }
+  return ok;
 }
 // The picture must be USABLE, not only well-formed: it is proved by running, in a guarded dry run, the same path the page
 // runs on it. That is the retained dated projection the server serves (live-plan withLatestCompleteRefresh), then the
@@ -91,33 +129,47 @@ function projectable(p) {
   } catch (_) { return false; }
 }
 // The saved text for a picture, or null when it is not one this module may save.
-function encode(picture) {
+function encode(picture, onTiming) {
+  const started = onTiming ? performance.now() : null;
   try {
-    if (!validPicture(picture)) return null;
+    if (!validPicture(picture, onTiming, started)) return null;
     const text = JSON.stringify({ schema: SCHEMA, source: SOURCE, picture });
     return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
   } catch (_) { return null; }
 }
 // The picture in a saved text, or null for anything unreadable, oversized, foreign or not a clear picture.
-function decode(text) {
+function decode(text, onTiming) {
+  const started = onTiming ? performance.now() : null;
   try {
-    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) return null;
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
+      if (onTiming) { try { onTiming({ parseStructureMs: elapsedMs(started), forecastProjectMs: null }); } catch (_) { /* Diagnostics only. */ } }
+      return null;
+    }
     const parsed = JSON.parse(text);
-    if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || Object.keys(parsed).length !== 3) return null;
-    return validPicture(parsed.picture) ? parsed.picture : null;
-  } catch (_) { return null; }
+    if (!isObject(parsed) || parsed.schema !== SCHEMA || parsed.source !== SOURCE || Object.keys(parsed).length !== 3) {
+      if (onTiming) { try { onTiming({ parseStructureMs: elapsedMs(started), forecastProjectMs: null }); } catch (_) { /* Diagnostics only. */ } }
+      return null;
+    }
+    return validPicture(parsed.picture, onTiming, started) ? parsed.picture : null;
+  } catch (_) {
+    if (onTiming) { try { onTiming({ parseStructureMs: elapsedMs(started), forecastProjectMs: null }); } catch (__) { /* Diagnostics only. */ } }
+    return null;
+  }
 }
 
 // At most one save and one restore can reach this executor at a time per store.
 // No credentials, archive connection or retries belong to the validation worker.
 // `report` is told why a null result is not an answer about the picture: 'timeout' (the worker did not finish in time) or
 // 'unavailable' (it could not start, errored or exited). A null with no report means the picture itself was judged invalid.
-function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS, workerFile = VALIDATION_WORKER) {
+function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS, workerFile = VALIDATION_WORKER, onTiming = null) {
   return new Promise(resolve => {
+    const started = onTiming ? performance.now() : null;
+    let workerStartupMs = null;
+    let substages = null;
     let worker;
     try {
       worker = new Worker(workerFile, {
-        workerData: { operation, input }, env: {}, execArgv: []
+        workerData: onTiming ? { operation, input, diagnostics: true } : { operation, input }, env: {}, execArgv: []
       });
     } catch (_) { try { report?.('unavailable'); } catch (__) { /* Diagnostics only. */ } resolve(null); return; }
     let settled = false;
@@ -126,11 +178,29 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
       settled = true;
       clearTimeout(timer);
       if (why) { try { report?.(why); } catch (_) { /* Diagnostics only. */ } }
+      if (onTiming) {
+        try {
+          const timing = {};
+          if (isNonNegInt(workerStartupMs)) timing.workerStartupMs = workerStartupMs;
+          if (substages && isNonNegInt(substages.parseStructureMs)) timing.parseStructureMs = substages.parseStructureMs;
+          if (substages && isNonNegInt(substages.forecastProjectMs)) timing.forecastProjectMs = substages.forecastProjectMs;
+          onTiming(timing);
+        } catch (_) { /* Diagnostics only. */ }
+      }
       void worker.terminate().catch(() => {});
       resolve(result);
     };
     const timer = setTimeout(() => finish(null, 'timeout'), waitMs);
-    worker.once('message', result => finish(result));
+    if (onTiming) {
+      worker.once('online', () => {
+        if (!settled && started != null) workerStartupMs = elapsedMs(started);
+      });
+    }
+    worker.on('message', msg => {
+      const timing = onTiming ? acceptWorkerTiming(msg) : null;
+      if (timing) { substages = timing; return; }
+      finish(msg);
+    });
     worker.once('error', () => finish(null, 'unavailable'));
     worker.once('exit', () => finish(null, 'unavailable'));
   });
@@ -141,8 +211,9 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   bootRetryDelayMs = BOOT_RETRY_DELAY_MS, maxBootRetries = MAX_BOOT_RETRIES, validationWaitMs = VALIDATION_WAIT_MS,
   restoreValidationWaitMs = RESTORE_VALIDATION_WAIT_MS,
   validationWorker = VALIDATION_WORKER,
-  validate = (operation, input, report) => validateOffThread(operation, input, report,
-    operation === 'decode' ? restoreValidationWaitMs : validationWaitMs, validationWorker) } = {}) {
+  diagnostics = true,
+  validate = (operation, input, report, onTiming) => validateOffThread(operation, input, report,
+    operation === 'decode' ? restoreValidationWaitMs : validationWaitMs, validationWorker, onTiming) } = {}) {
   let env = baseEnv;
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
@@ -150,7 +221,25 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
   let restoreContext = null, restoreAttestation = null;
   let bootRetries = 0, bootRetryTimer = null;
-  const note = (outcome, extra) => { try { log(JSON.stringify({ type: 'retained-picture', outcome, ...(extra || {}) })); } catch (_) { /* Diagnostics only. */ } };
+  let restoreState = 'idle';
+  const diagnosticsOn = () => diagnostics !== false && env?.[DIAGNOSTIC_ENV] !== 'off';
+  const emit = record => { try { log(JSON.stringify(record)); } catch (_) { /* Diagnostics only. */ } };
+  const diagFields = fields => {
+    if (!diagnosticsOn() || !fields) return {};
+    const out = {};
+    for (const [key, value] of Object.entries(fields)) {
+      if (value !== null && value !== undefined) out[key] = value;
+    }
+    return out;
+  };
+  const note = (outcome, extra, diag) => {
+    emit({
+      type: 'retained-picture',
+      outcome,
+      ...(extra || {}),
+      ...(diagnosticsOn() ? { fromBootMs: bootMs(), ...diagFields(diag) } : {}),
+    });
+  };
   const codeOf = error => typeof error?.code === 'string' && /^history-[a-z-]+$/.test(error.code) ? error.code : 'history-io-failed';
   function cancelBootRetry() {
     if (!bootRetryTimer) return;
@@ -194,27 +283,37 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     }
   }
   async function withStore(fn, wait = true) {
+    const sessionStarted = performance.now();
     const release = wait ? await session() : gate.tryAcquire();
-    if (!release) return { status: 'busy' };
+    const sessionWaitMs = elapsedMs(sessionStarted);
+    if (!release) return { status: 'busy', sessionWaitMs, dbReadMs: null };
     let store = null;
-    try { store = await openStore(); return { status: 'ok', value: await fn(store) }; }
-    catch (error) { return { status: 'failed', code: codeOf(error) }; }
+    const dbStarted = performance.now();
+    let outcome;
+    try { store = await openStore(); outcome = { status: 'ok', value: await fn(store) }; }
+    catch (error) { outcome = { status: 'failed', code: codeOf(error) }; }
     finally {
       try { if (store && typeof store.retire === 'function') await store.retire(); } catch (_) { /* The owner retires. */ }
       release();
     }
+    return { ...outcome, sessionWaitMs, dbReadMs: elapsedMs(dbStarted) };
   }
   async function load(liveContext) {
     let result = await withStore(store => store.readPicture());
+    let sessionWaitMs = result.sessionWaitMs;
+    let dbReadMs = result.dbReadMs;
     if (result.status === 'busy') {
-      note('busy');
+      note('busy', null, { sessionWaitMs });
       const released = await waitForArchiveRelease();
       if (released && !restored && !observations.holdsPicture() && enabled(env)
           && isDeepStrictEqual(liveContext, restoreContext)) {
         result = await withStore(store => store.readPicture(), false);
+        sessionWaitMs += result.sessionWaitMs;
+        dbReadMs = result.dbReadMs;
       } else {
         if (!observations.holdsPicture()) {
           retryAt = clock() + RETRY_MS;
+          restoreState = 'unavailable';
           scheduleBootRetry(liveContext);
         }
         return;
@@ -222,36 +321,62 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     }
     if (result.status !== 'ok') {
       retryAt = clock() + RETRY_MS;
+      restoreState = 'unavailable';
       if (result.status === 'busy' || TRANSIENT_LOAD_FAILURES.has(result.code)) scheduleBootRetry(liveContext);
-      return note(result.status === 'busy' ? 'busy' : result.code);
+      return note(result.status === 'busy' ? 'busy' : result.code, null, { sessionWaitMs, dbReadMs });
     }
     cancelBootRetry();
-    if (result.value == null) { restored = true; return note('none-saved'); }
+    if (result.value == null) { restored = true; restoreState = 'none-saved'; return note('none-saved', null, { sessionWaitMs, dbReadMs }); }
     let why = null;
+    let workerTiming = null;
+    const onTiming = diagnosticsOn() ? value => { workerTiming = value; } : null;
     const validationStarted = process.hrtime.bigint();
-    const picture = await validate('decode', result.value, reason => { why = reason; });
+    const picture = await validate('decode', result.value, reason => { why = reason; }, onTiming);
     // Whole milliseconds the restore validation took: a number, never picture content. It shows how close a real picture
     // runs to its bound.
     const validationMs = Number((process.hrtime.bigint() - validationStarted) / 1000000n);
+    const loadDiag = { sessionWaitMs, dbReadMs, ...(workerTiming || {}) };
     restored = true;
     // Three different causes used to share one code: the validation worker timing out, the worker failing, and the picture
     // itself being judged invalid. Fixed codes only; no picture content.
-    if (!picture) return note(why === 'timeout' ? 'ignored-validation-timeout'
-      : why === 'unavailable' ? 'ignored-validation-unavailable' : 'ignored-unreadable', { validationMs });
+    if (!picture) {
+      restoreState = 'unavailable';
+      return note(why === 'timeout' ? 'ignored-validation-timeout'
+        : why === 'unavailable' ? 'ignored-validation-unavailable' : 'ignored-unreadable', { validationMs }, loadDiag);
+    }
     // Bound to the live source it came from: the account map and category mapping it was computed under must equal
     // this process's own. Anything else, or a context that cannot be computed now, is ignored (memory-only).
     if (!enabled(env) || !liveContext || !isDeepStrictEqual(picture.context, liveContext) ||
-        !isDeepStrictEqual(liveContext, restoreContext)) return note('ignored-identity');
-    if (!observations.restoreClear(picture)) return note('kept-memory');
+        !isDeepStrictEqual(liveContext, restoreContext)) {
+      restoreState = 'unavailable';
+      return note('ignored-identity', null, { ...loadDiag, attestState: 'ignored-identity' });
+    }
+    if (!observations.restoreClear(picture)) {
+      restoreState = 'kept-memory';
+      return note('kept-memory', null, loadDiag);
+    }
     savedAt = picture.checkedAt;
     const proof = restoreAttestation;
+    let attestState = 'awaiting-attestation';
     // A fast identity response can arrive after the caller's bounded wait
     // but before the archive worker returns. Recheck that same in-flight
     // proof now; it is never a substitute for a current household check.
-    if (proof && isDeepStrictEqual(proof.context, liveContext) && proof.current()) {
-      if (!observations.confirmRestored(proof.accountId)) return note('ignored-identity');
+    if (proof) {
+      if (isDeepStrictEqual(proof.context, liveContext) && proof.current()) {
+        if (!observations.confirmRestored(proof.accountId)) {
+          restoreState = 'unavailable';
+          return note('ignored-identity', null, { ...loadDiag, attestState: 'stashed-rejected' });
+        }
+        restoreState = 'confirmed';
+        attestState = 'stashed-applied';
+      } else {
+        restoreState = 'pending-confirm';
+        attestState = 'stashed-stale';
+      }
+    } else {
+      restoreState = 'pending-confirm';
     }
-    note('restored', { validationMs });
+    note('restored', { validationMs }, { ...loadDiag, attestState });
   }
   // Starts the one boot load (idempotent until it succeeds). Resolves, never rejects, within restoreWaitMs: a slow or
   // absent database delays the first refresh by at most that long and then changes nothing.
@@ -260,7 +385,9 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     // An unavailable source identity cannot start a restore or consume the
     // one boot read. Keep any existing same-request proof and retry intact.
     if (liveContext == null) {
-      if (enabled(env) && observations && !restored && !observations.holdsPicture()) note('ignored-identity');
+      if (enabled(env) && observations && !restored && !observations.holdsPicture()) {
+        note('ignored-identity', null, { attestState: 'ignored-identity' });
+      }
       return null;
     }
     if (!isDeepStrictEqual(liveContext, restoreContext)) {
@@ -271,15 +398,53 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     restoreContext = liveContext;
     if (!enabled(env) || !observations || restored || observations.holdsPicture() || (!restoring && clock() < retryAt)) return null;
     cancelBootRetry();
+    const readyStarted = performance.now();
+    let readyOutcome = 'settled';
     const active = startRestore(liveContext);
     let timer;
-    return Promise.race([active, new Promise(resolve => { timer = setTimeout(resolve, restoreWaitMs); timer.unref?.(); })])
-      .finally(() => clearTimeout(timer));
+    return Promise.race([active, new Promise(resolve => {
+      timer = setTimeout(() => { readyOutcome = 'timed-out'; resolve(); }, restoreWaitMs);
+      timer.unref?.();
+    })]).finally(() => {
+      clearTimeout(timer);
+      if (diagnosticsOn()) {
+        emit({
+          type: 'retained-picture-ready',
+          outcome: readyOutcome,
+          readyWaitMs: elapsedMs(readyStarted),
+          fromBootMs: bootMs(),
+        });
+      }
+    });
   }
   function attestRestore(context, accountId, current) {
-    if (!context || !isDeepStrictEqual(context, restoreContext) || !current()) return;
-    if (restoring || bootRetryTimer) restoreAttestation = { context, accountId, current };
-    observations.confirmRestored(accountId);
+    if (!context || !isDeepStrictEqual(context, restoreContext) || !current()) {
+      if (enabled(env) && diagnosticsOn()) {
+        emit({ type: 'retained-picture-attest', attestState: 'ignored-identity', fromBootMs: bootMs() });
+      }
+      return;
+    }
+    const stashing = !!(restoring || bootRetryTimer);
+    if (stashing) restoreAttestation = { context, accountId, current };
+    const heldBefore = observations.holdsPicture();
+    const confirmed = observations.confirmRestored(accountId);
+    const heldAfter = observations.holdsPicture();
+    if (confirmed) restoreState = 'confirmed';
+    else if (heldBefore && !heldAfter) restoreState = 'unavailable';
+    if (enabled(env) && diagnosticsOn()) {
+      const attestState = confirmed ? 'confirmed-now'
+        : stashing ? 'stashed-pending-restore'
+          : heldBefore && !heldAfter ? 'rejected-identity'
+            : heldBefore && restoreState !== 'pending-confirm' ? 'already-confirmed'
+              : 'ignored-identity';
+      emit({ type: 'retained-picture-attest', attestState, fromBootMs: bootMs() });
+    }
+  }
+  function diagnosticState() {
+    if (!enabled(env)) return 'disabled';
+    if (restoring) return 'loading';
+    if (bootRetryTimer) return 'retry-scheduled';
+    return restoreState;
   }
   async function waitForArchiveRelease() {
     const holder = gate.currentRelease();
@@ -300,13 +465,15 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     if (!picture) { note('save-skipped-no-clear-picture'); return false; }
     if (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt)) return false;
     let why = null;
+    let workerTiming = null;
+    const onTiming = diagnosticsOn() ? value => { workerTiming = value; } : null;
     const validationStarted = process.hrtime.bigint();
-    const record = await validate('encode', picture, reason => { why = reason; });
+    const record = await validate('encode', picture, reason => { why = reason; }, onTiming);
     // Whole milliseconds the save validation took: a number, never picture content (see the restore line).
     const validationMs = Number((process.hrtime.bigint() - validationStarted) / 1000000n);
     if (!record) {
       note(why === 'timeout' ? 'save-validation-timeout' : why === 'unavailable' ? 'save-validation-unavailable' : 'save-invalid',
-        { validationMs });
+        { validationMs }, workerTiming);
       return false;
     }
     // A validation started before a new offer must not write the older picture.
@@ -318,7 +485,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
           !isDeepStrictEqual(current.context, picture.context)) return false;
     }
     const result = await withStore(store => store.writePicture({ checkedAt: picture.checkedAt, record }), wait);
-    if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value, { validationMs }); }
+    if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value, { validationMs }, workerTiming); }
     else note(result.status === 'busy' ? 'busy' : result.code);
     return result.status === 'busy';
   }
@@ -341,7 +508,10 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       if (pending) { pending = false; offer(env); }
     });
   }
-  return Object.freeze({ ready, offer, attestRestore });
+  return Object.freeze({ ready, offer, attestRestore, diagnosticState });
 }
 
-module.exports = { FLAG, URL_ENV, SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, create };
+module.exports = {
+  FLAG, URL_ENV, DIAGNOSTIC_ENV, WORKER_TIMING_MESSAGE, READY_OUTCOMES, ATTEST_STATES, RESTORE_STATES,
+  SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, validateOffThread, create,
+};

@@ -199,8 +199,18 @@ test('R7 privacy boundary: only the store sees the picture; no file, no log cont
   const body = JSON.parse(record);
   assert.deepEqual(Object.keys(body).sort(), ['picture', 'schema', 'source']);
   assert.deepEqual(Object.keys(body.picture).sort(), Object.keys(p.observations.exportClear()).sort(), 'exactly what the retained picture already holds');
+  const allowedKeys = new Set([
+    'type', 'outcome', 'validationMs', 'fromBootMs', 'sessionWaitMs', 'dbReadMs',
+    'workerStartupMs', 'parseStructureMs', 'forecastProjectMs', 'attestState', 'readyWaitMs',
+  ]);
   for (const out of [p.out, ...[]]) for (const line of out.lines) {
-    assert.match(line, /^\{"type":"retained-picture","outcome":"[a-z-]+"(,"validationMs":\d+)?\}$/, 'log lines are fixed codes and one integer');
+    const parsed = JSON.parse(line);
+    assert.ok(['retained-picture', 'retained-picture-ready', 'retained-picture-attest'].includes(parsed.type), 'closed log type');
+    for (const [k, v] of Object.entries(parsed)) {
+      assert.ok(allowedKeys.has(k), 'closed log key: ' + k);
+      if (k.endsWith('Ms')) assert.ok(Number.isInteger(v) && v >= 0, 'integer ms: ' + k);
+      else assert.match(String(v), /^[a-z-]+$/, 'closed code value: ' + k);
+    }
   }
 });
 
@@ -695,7 +705,7 @@ test('R19 a transient boot store failure recovers on bounded retry with the in-f
 // #2242 / #2297: a saved picture that is not restored, or a good picture that is not saved, says why in one fixed code. A
 // validation timeout, a validation worker that cannot run and a picture judged invalid used to share one code on restore
 // ("ignored-unreadable"), and a save that failed validation or had nothing clear to save logged nothing at all.
-const outcomes = out => out.lines.map(line => JSON.parse(line).outcome);
+const outcomes = out => out.lines.map(line => JSON.parse(line)).filter(l => l.type === 'retained-picture').map(l => l.outcome);
 const withStore = (db, options) => {
   const observations = Memory.create(), out = quiet();
   const store = Pictures.create({ env: ENV, observations, open: db.open, gate: SessionGate.create(), log: out.log, ...options });
@@ -764,9 +774,12 @@ test('W3 a restore validation is bounded by how long the refresh may run, not by
   await restore.store.ready(ENV, CONTEXT);
   assert.deepEqual(outcomes(restore.out), ['restored'], 'a restore uses its own, longer bound');
   assert.equal(restore.observations.holdsPicture(), true, 'the saved picture is installed');
-  const line = JSON.parse(restore.out.lines[0]);
+  const line = restore.out.lines.map(l => JSON.parse(l)).find(l => l.type === 'retained-picture');
   assert.ok(Number.isInteger(line.validationMs) && line.validationMs >= 0, 'the line says how long the validation took');
-  assert.deepEqual(Object.keys(line).sort(), ['outcome', 'type', 'validationMs'], 'nothing else is logged');
+  assert.ok(Number.isInteger(line.fromBootMs) && line.fromBootMs >= 0, 'the line carries monotonic boot-relative ms');
+  assert.ok(Pictures.ATTEST_STATES.includes(line.attestState), 'the line carries a closed attestState');
+  const closedKeys = new Set(['attestState', 'dbReadMs', 'forecastProjectMs', 'fromBootMs', 'outcome', 'parseStructureMs', 'sessionWaitMs', 'type', 'validationMs', 'workerStartupMs']);
+  assert.ok(Object.keys(line).every(k => closedKeys.has(k)), 'nothing outside closed diagnostic keys is logged: ' + Object.keys(line).sort().join(','));
   const save = withStore(fakeDatabase(), { validationWaitMs: 1 });
   save.observations.publish('k', evidence, display(complete()));
   await save.store.offer(ENV);
@@ -792,8 +805,9 @@ test('W4 a save whose validation is slow is still saved, and says how long it to
   await slow.store.offer(ENV);
   assert.deepEqual(outcomes(slow.out), ['written'], 'a slow validation inside the bound is saved');
   assert.equal(db.writes.length, 1);
-  const line = JSON.parse(slow.out.lines[0]);
-  assert.deepEqual(Object.keys(line).sort(), ['outcome', 'type', 'validationMs']);
+  const line = slow.out.lines.map(l => JSON.parse(l)).find(l => l.type === 'retained-picture');
+  const saveKeys = new Set(['forecastProjectMs', 'fromBootMs', 'outcome', 'parseStructureMs', 'type', 'validationMs', 'workerStartupMs']);
+  assert.ok(Object.keys(line).every(k => saveKeys.has(k)), 'only closed save keys are logged: ' + Object.keys(line).sort().join(','));
   assert.ok(line.validationMs >= 500, 'the line reports the validation time: ' + line.validationMs);
   // The same slow worker on restore, default bound: restored.
   const restore = withStore(fakeDatabase({ row: savedRow() }), { validationWorker: SLOW_WORKER });
