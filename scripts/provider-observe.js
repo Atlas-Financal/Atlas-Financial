@@ -1438,14 +1438,51 @@ function postedDuplicateValue(tx, field) {
   return String(tx.currency);
 }
 
+// Accept the provider's explicit child roster, not a date/amount match.
+// A grouped view cannot contribute both the parent and its child movements.
+function pendingSplitProof(parent, transactions, asOf, opts) {
+  if (parent.isGroup !== true || !isTrustworthyTransactionId(parent.providerTransactionId)) return 'standalone';
+  const parentId = String(parent.providerTransactionId);
+  const children = transactions.filter(tx => tx && tx !== parent && tx.parentId === parentId);
+  const ids = parent.groupChildIds;
+  if (!children.length && !ids?.length) return 'standalone';
+  if (!Array.isArray(ids) || !ids.length || ids.length !== children.length
+      || ids.some(id => !isTrustworthyTransactionId(id)) || new Set(ids).size !== ids.length) return 'unresolved';
+  const present = children.map(row => row.providerTransactionId);
+  if (new Set(present).size !== present.length || !present.every(id => ids.includes(id))
+      || transactions.filter(tx => tx && tx.providerTransactionId === parent.providerTransactionId).length !== 1) return 'unresolved';
+  const exactCents = row => {
+    const amount = lunchMoneyDebitAmount(row.amount);
+    if (amount == null) return null;
+    const scaled = amount * 100, cents = Math.round(scaled);
+    return Number.isSafeInteger(cents) && Math.abs(scaled - cents) < 0.000001 ? cents : null;
+  };
+  const treatment = pendingForecastTreatment(parent, asOf, opts);
+  const stable = row => !row.pendingPostedDuplicate && !row.pendingPostedAmbiguous
+    && !pendingForecastTreatment(row, asOf, opts).conflict;
+  const total = children.reduce((sum, row) => {
+    const part = exactCents(row);
+    return sum != null && part != null && Number.isSafeInteger(sum + part) ? sum + part : null;
+  }, 0);
+  return stable(parent) && children.every(row => row.pending === true && row.isGroup !== true
+      && row.providerAccountId === parent.providerAccountId && row.date === parent.date && row.currency === parent.currency
+      && stable(row) && pendingForecastTreatment(row, asOf, opts).treatment === treatment.treatment)
+    && total != null && total === exactCents(parent)
+    ? 'represented' : 'unresolved';
+}
+
 function pendingComponentsForCard(transactions, mapping, asOf, opts) {
   const accountId = mapping && mapping.providerAccountId != null
     ? String(mapping.providerAccountId) : null;
-  if (!accountId || !CREDIT_ROLES.has(mapping.atlasRole)) return [];
   const components = [];
+  let splitUnresolved = false;
+  if (!accountId || !CREDIT_ROLES.has(mapping.atlasRole)) return { components, splitUnresolved };
   for (const tx of transactions || []) {
     if (String(tx.providerAccountId) !== accountId) continue;
     if (tx.pending !== true) continue;
+    const split = pendingSplitProof(tx, transactions, asOf, opts);
+    if (split === 'represented') continue;
+    if (split === 'unresolved') splitUnresolved = true;
     const amount = lunchMoneyDebitAmount(tx.amount);
     if (amount == null) continue;
     const treatment = pendingForecastTreatment(tx, asOf, opts);
@@ -1468,7 +1505,7 @@ function pendingComponentsForCard(transactions, mapping, asOf, opts) {
         ? { possibleReplacement: true } : {}),
     });
   }
-  return components;
+  return { components, splitUnresolved };
 }
 
 // A pending row on the card whose amount or date is unusable is not absent.
@@ -1542,12 +1579,12 @@ function pendingObservationsFromTransactions(input) {
     if (!CREDIT_ROLES.has(mapping.atlasRole) || !mapping.canonical || !mapping.canonical.id) {
       continue;
     }
-    const components = pendingComponentsForCard(
+    const { components, splitUnresolved } = pendingComponentsForCard(
       input.transactions, mapping, asOf, opts
     );
     const invalidPending = invalidPendingRowsForCard(
       input.unusablePendingSource || input.transactions, mapping);
-    if (invalidPending > 0) {
+    if (invalidPending > 0 || splitUnresolved) {
       out.push({
         observationId: `lm-${mapping.providerAccountId}-pending`,
         fact: 'pending',
@@ -1559,14 +1596,15 @@ function pendingObservationsFromTransactions(input) {
         observedAsOf: asOf,
         evidenceDate: asOf,
         unknown: true,
-        unknownReason: 'invalid-pending-row',
+        unknownReason: invalidPending > 0 ? 'invalid-pending-row' : 'pending-split-unresolved',
         invalidPendingCount: invalidPending,
         balanceIncludesPending: false,
         pendingCoverage: coverage.status,
         pendingProof: null,
         canonical: { collection: 'debts', id: mapping.canonical.id, field: 'pending' },
         source: 'provider-observe:lunchmoney-transactions',
-        note: 'A pending transaction on this card has an unusable amount or date. Pending exposure is unknown, not zero. Posted balance is a separate fact. Not household cash.',
+        note: splitUnresolved ? 'A pending split cannot be proved from the provider child roster. Pending exposure is unknown.'
+          : 'A pending transaction on this card has an unusable amount or date. Pending exposure is unknown, not zero. Posted balance is a separate fact. Not household cash.',
         components,
       });
       continue;

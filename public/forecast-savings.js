@@ -1657,7 +1657,11 @@
           || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
           || isInternalHouseholdTransfer(tx) || isTdCardPaymentIdentity(tx)) continue;
       const item = savingsItemMember(tx, plan, { packet });
-      if (item?.tagged === true && item.direction === 'charge') {
+      // The category link must also be the same proved settlement
+      // membership that the net backing allocation uses.
+      const linkedCharge = item?.direction === 'charge' && (item.tagged === true
+        || savingsItemMember(tx, plan, { packet }, true)?.occurrenceKey === item.occurrenceKey);
+      if (linkedCharge) {
         savingsReportBeforeTaggedDebit.set(reported, null);
         break;
       }
