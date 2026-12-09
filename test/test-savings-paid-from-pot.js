@@ -100,9 +100,10 @@ function household(transactions) {
     console.log('4. Control: the same purchase untagged still lowers both figures');
     const untagged = await serve([pay, fromSavings, intoBills, buy(false)]);
     eq([untagged.bad, untagged.surplus], [none.bad - 80, none.surplus - 80], 'untagged spending lowers both by $80');
-    // #2249 (LEAD 15 ruling, 2026-12-07): fail closed. This purchase is uncategorised, so it could belong to the item and a zero is
-    // not proven: the item's Spent is unknown, not 0. Both period figures above still fall by $80, as before.
-    eq(untagged.tally, ['withheld', null], 'and the item\'s Spent is unknown, not zero, because the row could belong to it');
+    // #1877 lane S3 (Dale: the item counts only what money tags to it): this purchase carries no Savings tag, so it neither
+    // counts toward the item nor withholds it, uncategorised or not. This replaces the #2249 fail-closed ruling for an
+    // untagged row; both period figures above still fall by $80, as before.
+    eq(untagged.tally, ['known', 0], 'and an untagged row neither counts toward the item nor blanks it');
 
     console.log('5. The same purchase sorted into a category cannot belong to the item');
     const sorted = await serve([pay, fromSavings, intoBills, buySorted]);

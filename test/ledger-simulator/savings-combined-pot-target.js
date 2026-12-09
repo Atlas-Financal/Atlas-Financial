@@ -25,16 +25,18 @@ const SEED_EVENT = () => {
   return event;
 };
 
-// No physical pool names loom, in its goalRefs or in any confirmed allocation; an ordinary debit in its dates is unreviewed.
+// No physical pool names loom, in its goalRefs or in any confirmed allocation; the tagged purchase has two identical pending copies (an ambiguous twin).
 const unnamedAndHeld = input => {
   const block = input.data.plan.savingsEarmarks;
   const names = ref => ref && ref.kind === 'commitment' && ref.id === 'loom';
   for (const pool of block.pools) if (Array.isArray(pool.goalRefs)) pool.goalRefs = pool.goalRefs.filter(ref => !names(ref));
   for (const anchor of block.history || []) for (const pool of anchor.pools) pool.allocations = pool.allocations.filter(a => !names(a.goalRef));
   assert.ok(!JSON.stringify(block).includes('"loom"'), 'the invented plan no longer names loom in any pool');
-  const row = input.payload.transactions.find(tx => tx.id === 410000);
-  assert.ok(row, 'the ordinary untagged debit lies in the watched window');
-  row.status = 'unreviewed';
+  // The independent Spent hold: two identical pending copies of the tagged purchase make its pending twin ambiguous. An
+  // unreviewed untagged debit no longer holds Spent (#1877 S3: the tag is the trigger), so it cannot supply the hold.
+  const transactions = input.payload.transactions;
+  const purchase = transactions.find(tx => Number(tx.amount) === 28.99);
+  if (purchase) transactions.push({ ...purchase, id: 1108130, is_pending: true }, { ...purchase, id: 1108131, is_pending: true });
 };
 
 async function proveSavingsCombinedPotTarget() {
@@ -62,7 +64,7 @@ async function proveSavingsCombinedPotTarget() {
     x.plan.savingsEarmarks.history = [];
     x.map.savingsLinks.links = [link('tag')];
     x.data.plan = x.plan;
-    x.payload.transactions = [raw(), raw({ id: 'invented-2', status: 'unreviewed', tag_ids: [], amount: '20.00', date: '2026-10-04' })];
+    x.payload.transactions = [raw(), raw({ id: 'invented-2', is_pending: true }), raw({ id: 'invented-3', is_pending: true })];
     if (balance !== undefined) for (const account of x.plan.savingsPoolObservation.accounts) account.value = balance;
     const packet = observe(x);
     const advice = F.recommend(x.plan, x.asOf, { ...x.opts, currentPeriodActuals: packet, debts: [] });
