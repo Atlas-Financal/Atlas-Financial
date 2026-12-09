@@ -167,7 +167,8 @@ async function proveSavingsPendingCounts() {
       assert.match(sameDay.backing.reason, /Reported balance cutoffs/);
     }
     for (const day of pending ? [sameDay, later] : [later]) {
-      assert.deepEqual(terms(day), ['$38.15', '$27.93', '$223.92'], 'pending or proved included');
+      // Funded is the current share, the one the pour shows (no stored opening is read, Dot #2307 7566070356).
+      assert.deepEqual(terms(day), ['$10.22', '$27.93', '$223.92'], 'pending or proved included');
       assert.deepEqual(day.pour.get(ITEM), [10.22, 223.92]);
       assert.deepEqual(day.pour.get(KITE), [251.85, 251.85]);
       assert.equal(day.backing.status, 'ready');
