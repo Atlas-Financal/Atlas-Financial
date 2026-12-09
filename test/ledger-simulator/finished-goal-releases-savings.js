@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const Memory = require('../../scripts/server-observation-memory');
 const { update } = require('./savings-item-remaining');
+const { build } = require('./habits');
 const { cardPurchase } = require('./savings-item-remaining-fixture');
 const { loadStackPage } = require('../lib/budget-page-harness');
 const { walk } = require('../lib/served-visibility');
@@ -21,7 +22,8 @@ const tagged = (id, tag, cents, date) => input => {
     status: 'reviewed', payee: 'Invented kite supplier', original_name: 'INVENTED KITE SUPPLIER ' + id });
 };
 async function read(day, ...edits) {
-  const data = await update(Memory.create(), cardPurchase(), day, 29000, 120, input => edits.forEach(edit => edit && edit(input)));
+  const event = edits.length && edits[edits.length - 1]?.event ? edits.pop().event : cardPurchase();
+  const data = await update(Memory.create(), event, day, 29000, 120, input => edits.forEach(edit => edit && edit(input)));
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
   const view = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'current');
@@ -65,6 +67,7 @@ async function proveFinishedGoalReleasesSavings() {
   const over = await read(1, tagged(990003, KITE_TAG, 30000, '2026-10-10'));
   assert.deepEqual(over.kite, [0, 0], 'overspent open goal: claim zero, never negative');
   await proveSurfacesAgreeOnTheCurrentShare();
+  await proveLatePhysicalSavingsDebit();
 }
 
 // Astra's red-team findings 1 and 2 (#1611 7565844966), Dot (#2307 7566070356): the card, the opened sheet and the assistant read the
@@ -133,7 +136,31 @@ async function proveSurfacesAgreeOnTheCurrentShare() {
   assert.equal(covered.loom.badge, true, 'once the earlier goal finishes the same balance covers the reduced claim: funded');
 }
 
-module.exports = { proveFinishedGoalReleasesSavings, proveSurfacesAgreeOnTheCurrentShare };
+// Dot (#2307 7566581979, seam 3): a late PHYSICAL Savings debit (not only a late tag) posted on the finished goal's date and read the day
+// after changes the other goal's share exactly once, and a date finish and an owner close give the same result on the same bank evidence.
+// A debit read on its own posting day is the held same-day case (savings-pending-counts, savings-item-funding-isolation).
+function savingsDebit(start, tag, cents) {
+  const event = build(37, 'savings-card', start);
+  const ids = new Set(event.purchases[0].ids);
+  for (const row of event.rows) if (ids.has(row.id)) Object.assign(row, { key: 'pool', cents, tags: [tag] });
+  event.entries = event.entries.map(entry => (ids.has(entry.id) ? { ...entry, key: 'pool', cents } : entry));
+  event.purchases = event.purchases.map(row => ({ ...row, key: 'pool', versions: row.versions.map(version => ({ ...version, cents })) }));
+  return event;
+}
+async function proveLatePhysicalSavingsDebit() {
+  const close = input => { input.data.plan.commitments.find(goal => goal.id === 'kite').settledOn = '2026-10-21'; };
+  const shareOf = async (event, edit) => (await read(13, edit, { event })).loom;
+  const earlier = cardPurchase();
+  for (const row of earlier.rows) if (row.tags?.length) row.tags = [KITE_TAG];
+  const none = await shareOf(earlier, null);
+  const dated = await shareOf(savingsDebit(12, KITE_TAG, 8000), null);
+  const closed = await shareOf(savingsDebit(12, KITE_TAG, 8000), close);
+  assert.deepEqual(none, [251.85, 251.85], 'control: no debit');
+  assert.deepEqual(dated, [210, 251.85], 'an $80 Savings debit after the finished goal\u2019s date lowers the observed balance once; the later goal gets 210');
+  assert.deepEqual(closed, dated, 'an owner close and a date finish give the same result on the same bank evidence');
+}
+
+module.exports = { proveFinishedGoalReleasesSavings, proveSurfacesAgreeOnTheCurrentShare, proveLatePhysicalSavingsDebit };
 if (require.main === module) proveFinishedGoalReleasesSavings().then(() => console.log('PASS finished goals release Savings and open goals claim goal less Spent'), error => {
   console.error(error);
   process.exitCode = 1;
