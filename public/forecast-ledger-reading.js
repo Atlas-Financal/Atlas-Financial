@@ -1377,7 +1377,8 @@
       // The group is complete and authoritative only when its parent row is read beside its children and the parent's
       // own amount is their net. Children read without their parent are an incomplete group and prove nothing.
       const parent = parents.get(groupId);
-      if (!parent || idCounts.get(groupId) !== 1 || rows.length !== 2 || !rows.every(clean)
+      if (!parent || parent.groupRosterComplete !== true || parent.groupMembersIncomplete === true || idCounts.get(groupId) !== 1
+          || rows.length !== 2 || !rows.every(clean)
           || savingsCents(parent.amount, true) !== rows.reduce((sum, tx) => sum + savingsCents(tx.amount, true), 0)) return;
       const leg = rows.find(tx => parseTdInternalTransferIdentity(tx)?.tfrDirection === 'TO' && savingsCents(tx.amount, true) > 0);
       const receipt = rows.find(tx => tx !== leg);
@@ -1385,16 +1386,20 @@
           || parseTdInternalTransferIdentity(receipt) || isTdCardPaymentIdentity(receipt) || competingTransferCardEvidence(receipt)
           || receipt.representedBill) return;
       found.legs.add(String(leg.id));
-      found.receipts.set(String(receipt.id), { leg, cents: savingsCents(leg.amount, true) });
+      found.receipts.set(String(receipt.id), { leg, receipt, cents: savingsCents(leg.amount, true) });
     });
     setAsideShapes.set(transactions, found);
     return found;
   }
   // Receipt id -> the cents of its proved set-aside, in dollars. Only a receipt whose group's Bills leg is the source of
   // a proved household transfer pair counts; an unproved or lone leg leaves the receipt counted as before.
-  function setAsideReceipts(transactions, opts) {
+  function setAsideReceipts(transactions, opts, scope) {
     const proved = new Map();
-    setAsideGroups(transactions).receipts.forEach(({ leg, cents }, id) => {
+    setAsideGroups(transactions).receipts.forEach(({ leg, receipt, cents }, id) => {
+      // Both legs of the group are in scope: posted on or before the as-of date and in the receipt's own pay period.
+      const own = scope && scope.windowOf && scope.windowOf(receipt.date);
+      if (!scope || !scope.asOf || !leg.date || !receipt.date || leg.date > scope.asOf || receipt.date > scope.asOf
+          || !own || scope.windowOf(leg.date) !== own) return;
       const proof = provenInternalMovementForTx(leg, opts);
       if (proof?.role === 'source' && proof.movement.destinationTransactionId != null
           && ['savings', 'savings-dont-touch'].includes(proof.movement.destinationAccountId)) proved.set(id, cents / 100);

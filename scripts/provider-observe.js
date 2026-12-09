@@ -7844,6 +7844,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(explicitOwner === 'dale' || explicitOwner === 'amanda' ? { ownerTag: explicitOwner } : {}),
       isGroup: tx.isGroup === true,
       ...(tx.isLedgerGroup === true ? { isLedgerGroup: true } : {}),
+      ...(tx.groupRosterComplete === true ? { groupRosterComplete: true } : {}),
       parentId: localIdFor(tx.parentId),
       pendingPostedDuplicate: tx.pendingPostedDuplicate === true,
       pendingPostedAmbiguous: tx.pendingPostedAmbiguous === true,
@@ -8102,6 +8103,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const id = String(parent.id);
     if (parentsWithChildRows.has(id) && groupChildIds.has(id) && !completeGroupParent(parent)) {
       parent.groupMembersIncomplete = true;
+    } else if (parentsWithChildRows.has(id) && groupChildIds.has(id)) {
+      // #1877: the provider's own child roster agrees with the rows read (each listed once, none extra). Only a set-aside
+      // reads it; an absent or disagreeing roster leaves no flag.
+      parent.groupRosterComplete = true;
     }
   }
   const splitUnreconciled = txs.some(parent => {

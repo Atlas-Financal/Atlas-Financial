@@ -11728,7 +11728,7 @@
       for (const [w, legs] of legsOf) scheduledIncomeHeldLegs.set(w.event.id + '@' + w.event.date, legs);
       return held;
     })();
-    const setAside = setAsideReceipts(packet && packet.transactions, opts);
+    const setAside = setAsideReceipts(packet && packet.transactions, opts, { asOf: cashAsOf, windowOf: windowContainingDate.bind(null, windows) });
     for (const tx of actualCandidates) {
       if (tx.id != null && pairedTxIds.has(String(tx.id))) continue;
       const inflow = txInflowAmount(tx);

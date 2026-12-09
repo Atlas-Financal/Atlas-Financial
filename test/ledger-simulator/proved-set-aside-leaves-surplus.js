@@ -22,14 +22,14 @@ const { observation, publish } = require('./replay');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
 const DAY = 7, RECEIPT = 920001, BILLS_LEG = 930002, DEST_LEG = 930003, GROUP = 940001, EXTRA = 920009;
-const receipt = (cents, raw, id = RECEIPT) => ({ id, when: DAY, sync: DAY, key: 'bills', cents: -cents, label: 'Income',
+const receipt = (cents, raw, id = RECEIPT, when = DAY) => ({ id, when, sync: DAY, key: 'bills', cents: -cents, label: 'Income',
   payee: 'Invented tenant rent', ...(raw ? { raw } : {}) });
-const legs = (cents, rawBills, to = 'pool') => [
-  { id: BILLS_LEG, when: DAY, sync: DAY, key: 'bills', cents, pending: false, label: 'Transfer', payee: 'AB101 TFR-TO ACCT', ...(rawBills ? { raw: rawBills } : {}) },
+const legs = (cents, rawBills, to = 'pool', when = DAY) => [
+  { id: BILLS_LEG, when, sync: DAY, key: 'bills', cents, pending: false, label: 'Transfer', payee: 'AB101 TFR-TO ACCT', ...(rawBills ? { raw: rawBills } : {}) },
   { id: DEST_LEG, when: DAY, sync: DAY, key: to, cents: -cents, pending: false, label: 'Transfer', payee: 'AB101 TFR-FR ACCT' },
 ];
-const parent = (ids, net = 0) => ({ id: GROUP, when: DAY, sync: DAY, key: 'bills', cents: net, parent: true, label: 'Transfer',
-  payee: 'Invented group parent', raw: { is_group_parent: true, children: ids.map(id => ({ id })) } });
+const parent = (ids, net = 0, roster = ids) => ({ id: GROUP, when: DAY, sync: DAY, key: 'bills', cents: net, parent: true, label: 'Transfer',
+  payee: 'Invented group parent', raw: { is_group_parent: true, ...(roster ? { children: roster.map(id => ({ id })) } : {}) } });
 const inGroup = { group_parent_id: GROUP };
 
 async function read(rows, at = DAY) {
@@ -94,6 +94,21 @@ async function proveSetAsideLeavesSurplus() {
   const crowded = await read([parent([RECEIPT, BILLS_LEG, EXTRA], -1000), receipt(12500, inGroup), receipt(1000, inGroup, EXTRA),
     ...legs(12500, inGroup)]);
   assert.equal(crowded.planned - control.planned, 13500, 'a group with a third row is not a set-aside (the extra receipt still counts)');
+
+  // The parent's own child roster must agree with the two rows read; its absence or a disagreement proves nothing.
+  const noRoster = await read([parent([RECEIPT, BILLS_LEG], 0, null), receipt(12500, inGroup), ...legs(12500, inGroup)]);
+  assert.equal(noRoster.planned - control.planned, 12500, 'a parent with no child roster does not establish the group');
+  assert.equal(noRoster.surplus - control.surplus, 12500);
+  const wrongRoster = await read([parent([RECEIPT, BILLS_LEG], 0, [RECEIPT, 950001]), receipt(12500, inGroup), ...legs(12500, inGroup)]);
+  assert.equal(wrongRoster.planned - control.planned, 12500, 'a roster that names a different row does not establish the group');
+  assert.equal(wrongRoster.surplus - control.surplus, 12500);
+  // Scope: a leg dated after the as-of date, or a receipt in an earlier pay period, is outside the selected period.
+  const laterLeg = await read([parent([RECEIPT, BILLS_LEG]), receipt(12500, inGroup), ...legs(12500, inGroup, 'pool', DAY + 3)]);
+  assert.equal(laterLeg.planned - control.planned, 12500, 'a leg dated after the as-of date is not in scope');
+  assert.equal(laterLeg.surplus - control.surplus, 12500);
+  const earlier = await read([parent([RECEIPT, BILLS_LEG]), receipt(12500, inGroup, RECEIPT, DAY - 20), ...legs(12500, inGroup)]);
+  assert.equal(earlier.planned - control.planned, 0, 'a receipt from an earlier pay period is not this period’s income and is not set aside here');
+  assert.equal(earlier.surplus - control.surplus, 0);
 
   const unrelated = await read([receipt(12500), ...legs(8000)]);
   assert.deepEqual(away(unrelated, control), { planned: 12500, surplus: 12500, billsEnd: 4500 }, 'an unrelated smaller pair clears nothing');
