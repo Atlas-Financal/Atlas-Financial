@@ -20,7 +20,18 @@ const unreview = (...ids) => input => {
 
 async function proveTaggedUnreviewedPurchaseCounts() {
   const event = cardPurchase();
-  const read = async edit => (await opened(await update(Memory.create(), event, 1, 50370, 120, edit))).spend;
+  const read = async (edit, day = 1) => (await opened(await update(Memory.create(), event, day, 50370, 120, edit))).spend;
+  // The identical unrelated untagged row, unreviewed and uncategorised (so it also needs confirmation), on an empty tally.
+  const stray = input => {
+    unreview(UNRELATED)(input);
+    const row = input.payload.transactions.find(tx => tx.id === UNRELATED);
+    row.category_id = null;
+    row.category_name = null;
+  };
+  const empty = await read(stray, 0);
+  assert.deepEqual([empty.status, empty.amount], ['known', 0], 'an empty tally stays a qualified zero beside an unrelated untagged row');
+  const positive = await read(stray);
+  assert.deepEqual([positive.status, positive.amount], ['known', 28.99], 'a positive tally is the purchase beside the same unrelated row');
 
   const control = await read();
   assert.deepEqual([control.status, control.amount], ['known', 28.99], 'control: the tagged reviewed purchase is the Spent');
