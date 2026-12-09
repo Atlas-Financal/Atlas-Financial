@@ -117,6 +117,10 @@ async function checkStandIns() {
   assert.equal(holders[0].start, ACTIVE);
   assert.equal(row.date, ACTIVE);
   assert.equal(row.scheduledDue, '2026-09-10');
+  const page = await loadStackPage({ data: payday });
+  const sheet = page.sandbox.StackSheet.html(page.context(), 'bill:phone-one-off@' + ACTIVE);
+  assert.match(sheet, /<dt>Due date<\/dt><dd[^>]*>Sep 10<\/dd>/);
+  assert.match(sheet, /<dt>Occurrence date<\/dt><dd[^>]*>Sep 11<\/dd>/);
 
   const represented = served({ day: 20, firstDue: '2026-10-20' }, { date });
   represented.meta.asOf = represented.plan.opening.asOf = '2026-09-24';
@@ -147,6 +151,10 @@ async function checkStandIns() {
   assert.equal(occurrences.length, 1);
   assert.equal(occurrences[0].date, '2026-09-17');
   assert.equal(occurrences[0].scheduledDue, undefined, 'an extra one-off displaces no recurring due');
+  const separatePage = await loadStackPage({ data: separate });
+  const separateSheet = separatePage.sandbox.StackSheet.html(separatePage.context(), 'bill:phone-one-off@2026-09-17');
+  assert.match(separateSheet, /Sep 17/);
+  assert.doesNotMatch(separateSheet, /<dt>(?:Due date|Occurrence date)<\/dt>/);
 }
 
 function checkPaidProgress() {
@@ -265,6 +273,7 @@ function checkScheduledDueReaders() {
   const ALLOWED = {
     'public/forecast.js': ['applyCapturedPeriodHistory'],
     'public/bill-detail.js': ['html'],
+    'public/stack-sheet.js': ['billHtml'],
   };
   const files = fs.readdirSync(path.join(ROOT, 'public')).filter(f => f.endsWith('.js')).map(f => 'public/' + f)
     .concat(fs.readdirSync(path.join(ROOT, 'scripts')).filter(f => f.endsWith('.js')).map(f => 'scripts/' + f), ['server.js']);

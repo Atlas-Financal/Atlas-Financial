@@ -82,8 +82,16 @@ async function captureOnce({ input, store, transferPeriods = [], now = () => new
     if (History.paydayTransferAmount(candidate.content) !== null) starts.add(candidate.content.period.start);
     for (const start of starts) {
       if (!closed.some(row => row.period.start === start)) continue;
-      const correction = History.capture({ ...input, kind: 'actual-correction', periodStart: start,
-        reason: History.PAYDAY_TRANSFER_CORRECTION }, { now });
+      let correction;
+      try {
+        correction = History.capture({ ...input, kind: 'actual-correction', periodStart: start,
+          reason: History.PAYDAY_TRANSFER_CORRECTION }, { now });
+      } catch (error) {
+        // This particular archived period has no row in today's Forecast.
+        // Do not give it a correction or interrupt other published periods.
+        if (error?.code === 'history-forecast-period-unavailable') continue;
+        throw error;
+      }
       if (!History.paydayCorrection(correction.content)) continue;
       const write = await store.append({ enabled: true, candidate: correction });
       if (write.status === 'appended') result.closing = 'appended';
@@ -193,7 +201,8 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       // Deferred: no capture work, clone or worker start runs inside the
       // caller's publication turn.
       setImmediate(() => {
-        let worker, timer, settled = false;
+        let worker, timer, settled = false, timedOut = false;
+        const timeout = { closing: 'history-capture-timeout', opening: 'history-capture-timeout' };
         const finish = outcome => {
           if (settled) return;
           settled = true; running = false; clearTimeout(timer); release();
@@ -204,18 +213,20 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
             closing: outcome && typeof outcome.closing === 'string' ? outcome.closing : 'history-capture-failed',
             opening: outcome && typeof outcome.opening === 'string' ? outcome.opening : 'history-capture-failed',
             ...(diagnostic ? { diagnostic } : {}) }));
-          // A finished worker exits on its own after retiring its session;
-          // only a timed-out one is stopped.
-          if (outcome && outcome.closing === 'history-capture-timeout' && worker) worker.terminate().catch(() => {});
         };
         try {
           worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods,
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
-          timer = setTimeout(() => finish({ closing: 'history-capture-timeout', opening: 'history-capture-timeout' }), WORKER_TIMEOUT_MS);
+          timer = setTimeout(() => {
+            timedOut = true;
+            // The timed-out worker may still own the only archive session.
+            // Wait for termination or exit; rejection itself proves neither.
+            Promise.resolve().then(() => worker.terminate()).then(() => finish(timeout), () => {});
+          }, WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();
-          worker.once('message', finish);
-          worker.once('error', () => finish(null));
-          worker.once('exit', () => finish(null));
+          worker.once('message', value => { if (!timedOut) finish(value); });
+          worker.once('error', () => { if (!timedOut) finish(null); });
+          worker.once('exit', () => finish(timedOut ? timeout : null));
           // An in-flight capture never holds process shutdown. Its store
           // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
           // partial, and the next refresh after restart offers the day again.

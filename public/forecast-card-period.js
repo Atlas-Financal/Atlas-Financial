@@ -1378,6 +1378,13 @@
       const remainderUnavailable = remainderCents === null || unknownZeroTarget || ((chargesUnavailable || overLimitUnknown) && remainderCents > 0 && remainderCents < 50);
       const coverageReasons = [...new Set((targetCents === null ? target.reasons : [])
         .concat(issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : [], towardCents === null ? repaymentProgress.reasons : [], chargesUnavailable ? ['new-charges-unavailable'] : [], overLimitReasons))];
+      // Disclose only the part of the proved carry that the existing
+      // allocation has not retired. This never feeds either repayment total.
+      if (!remainderUnavailable && !hasUnassignedReversal && !scoped(card.id)
+          && Number.isSafeInteger(carry?.cents) && Number.isSafeInteger(carry?.settledCents)
+          && carry.cents > carry.settledCents) {
+        target = { ...target, priorPurchaseRemaining: (carry.cents - carry.settledCents) / 100 };
+      }
       const stillToPayBack = remainderUnavailable
         ? { amount: null, trust: 'unavailable', reasons: coverageReasons }
         : { amount: remainderCents / 100, trust: weakest(target.trust, repaymentProgress.trust), reasons: [] };
@@ -1398,14 +1405,14 @@
         && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero')
         ? { ...occurrencePaid, trust: weakest(postedMinimum.trust, occurrencePaid.trust) }
         : postedMinimum;
+      const postedIssuerRemainder = cents(published(card.id)?.issuerPostedRemaining);
       const covered = issuerUnknown || coveragePaid.amount === null || minimum.amount === null
         || (Array.isArray(coveragePaid.reasons) && coveragePaid.reasons.includes('paid-unavailable-counted-as-zero')) ? 'unknown'
-        : cents(coveragePaid.amount) >= cents(minimum.amount) && !(issuerRemaining > 0);
+        : cents(coveragePaid.amount) >= cents(minimum.amount) && !((postedIssuerRemainder ?? cents(issuerRemaining)) > 0);
       // The paid figure the income tile's Credit dropdown prints against the planned repayment (D3c, owner,
       // 2026-12-03): the same posted paying-side evidence as the coverage check (coveragePaid), capped at the
       // minimum, and withheld on exactly the coverage check's unknown terms — a pending payment, an unpaired
       // receipt and an unobserved payer all leave it unpublished, never a $0 toward the minimum.
-      const postedIssuerRemainder = cents(published(card.id)?.issuerPostedRemaining);
       const postedMinimumCap = postedIssuerRemainder === null ? cents(minimum.amount)
         : Math.max(0, cents(minimum.amount) - postedIssuerRemainder);
       const minimumPaid = covered === 'unknown'
