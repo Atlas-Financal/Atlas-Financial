@@ -94,6 +94,37 @@ async function proveCurrentPurchaseRepayment() {
   assert.equal(old.line.minimumPaid.amount, current.line.minimumPaid.amount, 'the new statistic cannot pay the minimum');
   assert.equal(old.line.deduction.amount, current.line.deduction.amount, 'does not replace the independent deduction');
   assert.equal(old.view.stackSummary.surplus.amount, current.view.stackSummary.surplus.amount);
+
+  // FOUNDATION (#2281): the Credit stack's own head totals, published once by Forecast over the listed cards (the HELOC has
+  // its own ledger). currentSpent is the cards' period spending and currentRepaid the part proved repaid; both are withheld
+  // whole (null, never a zero) while any listed card lacks either figure. The page does not read them yet (next PR), and
+  // totals.paidBack / totals.target (the income dropdown and the old head) are unchanged.
+  // In this served world four other cards have no proved purchases, so the head is withheld in every case, with the reason.
+  for (const [name, read] of [['prior debt only', old], ['proved current purchase', current], ['unallocated payment', ambiguous],
+    ['unallocated equal debit', crossed]]) {
+    const totals = read.view.stackSummary.credit.totals;
+    for (const key of ['currentSpent', 'currentRepaid']) {
+      assert.equal(totals[key].amount, null, name + ': ' + key + ' is withheld while another listed card is incomplete, never a sum or a zero');
+      assert.equal(totals[key].trust, 'unavailable', name + ': ' + key + ' says unavailable');
+      assert.ok(totals[key].reasons.includes('current-purchase-allocation-unavailable'), name + ': ' + key + ' names why');
+    }
+  }
+  assert.equal(old.view.stackSummary.credit.totals.paidBack.amount, current.view.stackSummary.credit.totals.paidBack.amount,
+    'the income dropdown\'s paid-back total does not read the new totals');
+  // The sums themselves, on invented complete lines: cards add, the HELOC is outside, the weakest trust carries, and one
+  // incomplete card withholds both totals whole.
+  const Cards = require('../../public/forecast-card-period');
+  const figure = (amount, trust = 'calculated') => ({ amount, trust, reasons: amount == null ? ['current-purchase-allocation-unavailable'] : [] });
+  const card = (id, spent, repaid, spentTrust) => ({ id, spent: figure(spent, spentTrust), currentPurchaseRepayment: figure(repaid),
+    paidBack: figure(0), target: figure(0), targetCovered: { value: false, trust: 'calculated', reasons: [] }, minimum: figure(0),
+    minimumPaid: figure(0), minimumCovered: { value: false, trust: 'calculated', reasons: [] }, stillToPayBack: figure(0), paid: figure(0) });
+  const whole = Cards.creditHeadTotals([card('a', 100, 60), card('b', 40.25, 40.25, 'estimated'), card('heloc', 999, 999)], []);
+  assert.deepEqual([whole.currentSpent.amount, whole.currentRepaid.amount], [140.25, 100.25], 'complete cards add, the HELOC is outside');
+  assert.equal(whole.currentSpent.trust, 'estimated', 'the weakest trust carries');
+  const part = Cards.creditHeadTotals([card('a', 100, 60), card('b', 40, null)], []);
+  assert.deepEqual([part.currentSpent.amount, part.currentRepaid.amount], [null, null], 'one incomplete card withholds both totals');
+  assert.ok(part.currentSpent.reasons.includes('current-purchase-allocation-unavailable'));
+  assert.equal(Cards.creditHeadTotals([card('heloc', 1, 1)], []).currentSpent.amount, null, 'no listed card is no total, never a zero');
 }
 
 async function proveCreditCardActivity() {
