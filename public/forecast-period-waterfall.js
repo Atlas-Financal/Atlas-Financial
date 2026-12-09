@@ -48,7 +48,7 @@
   scheduledAmountState, scheduledAmountUnknowns, scheduledAmountValue, scheduledInputState, sealHistoricalIncomeRow,
   simulateModel, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle, startingCashOpeningRows,
   startingCashRowTrust, streamAmount, sumCategoryActuals, timelineEstimatedDaleRegime, timelinePayPeriodWindows,
-  transactionPendingState, uniqueSpendingCycle, unlinkedCategoryRefund, withSavingsItemCardRow,
+  transactionPendingState, uniqueSpendingCycle, unlinkedCategoryRefund, withSavingsItemCardRow, groupedRefundShare, linkedCategoryRefund,
   } = lookup;
   // The recommend module loads after this one and needs these functions when it loads. Each helper it owns is looked up on
   // its first call, then reused.
@@ -209,7 +209,7 @@
         const isDuplicate = tx.id != null && duplicateIds.has(String(tx.id));
         const pendingAmountEstimated = actualsReady && !withheldCategories.has(catId)
           && tx.id != null && pendingEstimateIds.has(String(tx.id));
-        const row = reconTxFrom(tx, cls, { pendingPostedDuplicate: isDuplicate,
+        const row = reconTxFrom(cls.direction === 'refund' && Number(tx.amount) !== amt ? { ...tx, amount: amt } : tx, cls, { pendingPostedDuplicate: isDuplicate,
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
             ? cardCoverageAnnotation(tx, cardCoverage) : null });
@@ -326,7 +326,14 @@
         const amount = Number(tx.amount);
         if (!isFinite(amount) || !(amount < 0)) continue;
         const cls = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
-        if (cls.kind !== 'refund' || !unlinkedCategoryRefund(tx, cls, plan, classifyOpts)) continue;
+        if (cls.kind !== 'refund') continue;
+        // #1706: a grouped refund counts only up to its purchase, on the same account and currency; the rest is unmatched and lists on its own.
+        const share = groupedRefundShare(tx, packet), unmatchedOf = share && share.matched <= 0 && linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        if (share && share.matched > 0 && share.excess > 0) {
+          unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -share.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
+          continue;
+        }
+        if (!unmatchedOf && !unlinkedCategoryRefund(tx, cls, plan, classifyOpts)) continue;
         unlinkedRefundRows.push(reconTxFrom(tx, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
       }
     }
