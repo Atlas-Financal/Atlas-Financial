@@ -448,7 +448,10 @@
     const id = goal.members[0].slice(5);
     const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
       ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
-    if (!refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id))) return unresolved('native-target-unresolved');
+    // Under the owner's combined-pot policy the pot is one and funds goals by due date, so which physical pool
+    // names a goal decides nothing (ARCHITECTURE.md, reported savings earmarks). Outside it, the pool rule stands.
+    if (!savingsCombinedPolicy(plan.savingsEarmarks?.allocationPolicy, asOf)
+        && !refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id))) return unresolved('native-target-unresolved');
     const canonical = { goalRef: { kind: ref.kind, id: ref.id }, goalKey: goal.key,
       occurrenceKey: null, anchorConfirmedAt: null };
     // A4a: the mapping names its confirmed anchor revision. A later anchor
