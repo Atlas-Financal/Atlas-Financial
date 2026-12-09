@@ -1229,17 +1229,23 @@
     };
     // The part of the minimum still reserved because counted charges spilled onto it and no posted payment has cancelled
     // that spill. target − countedOffset − beyondNetted stays equal to the deduction: countedOffset gives those cents back.
-    const unpaidMinimumSpill = (targetCents, countedCents, minimumCents, cardId) => {
+    const unpaidMinimumSpill = (targetCents, countedCents, minimumCents, cardId, occurrenceMinimumPaid) => {
       const countedKnown = countedCents > 0 ? countedCents : 0;
       const above = Math.max(0, targetCents - minimumCents);
       const spill = Math.min(minimumCents, Math.max(0, countedKnown - above));
-      return spill - Math.min(spill, postedMinimumPaymentCents(cardId));
+      const genericPaid = postedMinimumPaymentCents(cardId);
+      // The occurrence payment may already include the generic debit. Count
+      // the larger proved coverage, not the sum of the two views of it.
+      const occurrenceCents = cents(occurrenceMinimumPaid?.amount) || 0;
+      const ordinaryKept = spill - Math.min(spill, genericPaid);
+      const kept = spill - Math.min(spill, Math.max(genericPaid, occurrenceCents));
+      return { kept, trust: kept < ordinaryKept ? occurrenceMinimumPaid.trust : 'calculated' };
     };
     const beyondOf = id => {
       const v = beyondMinimumPaid instanceof Map ? beyondMinimumPaid.get(id) : null;
       return Number.isSafeInteger(v) && v > 0 ? v : 0;
     };
-    const deductionOf = (card, target) => {
+    const deductionOf = (card, target, occurrenceMinimumPaid) => {
       if (target.amount === null) return { amount: null, trust: 'unavailable', reasons: ['target-unavailable'].concat(target.reasons),
         target: null, alreadyCounted: null, beyondMinimumPaid: null };
       // #1723 (desk ruling (E) stands; LEAD 15, corrected ruling): a posted payment whose card-side receipt is an
@@ -1261,10 +1267,10 @@
         const dueBound = Math.max(0, high - countedKnown);
         const minCents = Number.isFinite(target.minimum) ? Math.round(target.minimum * 100) : 0;
         const nettedBound = Math.min(beyondPaid, Math.max(0, dueBound - minCents));
-        const keptBound = unpaidMinimumSpill(high, countedKnown, minCents, card.id);
+        const { kept: keptBound, trust: spillTrust } = unpaidMinimumSpill(high, countedKnown, minCents, card.id, occurrenceMinimumPaid);
         // Never surer than its inputs (ChatGPT Stand-in, #1845): the target's own trust (an unavailable minimum stays
         // unavailable) and at best estimated, since the credit's purpose is unconfirmed.
-        return { amount: (dueBound - nettedBound + keptBound) / 100, trust: weakest(target.trust, 'estimated'),
+        return { amount: (dueBound - nettedBound + keptBound) / 100, trust: weakest(target.trust, 'estimated', spillTrust),
           reasons: [...new Set(['card-credit-purpose-unconfirmed'].concat(heldCard ? ['already-counted-unavailable'] : [], target.reasons))],
           target: high / 100, alreadyCounted: heldCard ? null : countedKnown / 100, beyondMinimumPaid: beyondPaid / 100,
           countedOffset: (Math.min(high, countedKnown) - keptBound) / 100, beyondNetted: nettedBound / 100 };
@@ -1287,7 +1293,7 @@
       const potOffset = Math.max(0, cents(target.amount) - targetCents);
       const due = Math.max(0, targetCents - (countedCents || 0));
       const netted = Math.min(beyond, Math.max(0, due - minimumCents));
-      const kept = unpaidMinimumSpill(targetCents, countedCents || 0, minimumCents, card.id);
+      const { kept, trust: spillTrust } = unpaidMinimumSpill(targetCents, countedCents || 0, minimumCents, card.id, occurrenceMinimumPaid);
       const amount = due - netted + kept;
       // The two parts of target − deduction, published so a reader can show them without subtracting totals (OD-033; desk,
       // Plan #6: no catch-all offset): countedOffset = min(target, alreadyCounted) less the unpaid minimum spill those
@@ -1295,7 +1301,8 @@
       // target − countedOffset − beyondNetted = amount, per line.
       const offset = Math.min(targetCents, countedCents || 0) - kept;
       return { amount: amount / 100,
-        trust: weakest(target.trust, countedCents === null ? 'estimated' : card.id === 'heloc' ? target.trust : counted.trust),
+        trust: weakest(target.trust, countedCents === null ? 'estimated' : card.id === 'heloc' ? target.trust : counted.trust,
+          spillTrust),
         reasons, target: target.amount, alreadyCounted: countedCents === null ? null : countedCents / 100,
         beyondMinimumPaid: beyond / 100, countedOffset: offset / 100, beyondNetted: netted / 100,
         ...(potOffset > 0 ? { potFundedOffset: potOffset / 100 } : {}) };
@@ -1303,10 +1310,8 @@
     const lines = cards.concat([heloc]).map(card => {
       const minimum = minimumOf(card.id);
       const baseTarget = targetOf(card, minimum);
-      const baseDeduction = deductionOf(card, baseTarget);
       const carry = purchaseCarryByCard.get(published(card.id));
       let target = baseTarget;
-      let deduction = baseDeduction;
       if (carry) {
         const minCents = cents(baseTarget.minimum) || 0;
         const ownMinimum = Math.max(0, minCents - carry.minimumOverlap);
@@ -1320,10 +1325,6 @@
         } else {
           const amount = Math.max(currentTarget, combined) / 100;
           target = { ...baseTarget, amount, priorPurchaseRepayment: carry.cents / 100 };
-          // This target contains old purchases already reserved by the earlier-period cash term.
-          // Only the incremental target is offset; the existing current charges, minimum and cash terms stand.
-          deduction = { ...baseDeduction, target: amount,
-            priorPurchaseOffset: (cents(amount) - currentTarget) / 100 };
         }
       }
       const balance = balanceOf(published(card.id), publication);
@@ -1420,6 +1421,14 @@
             issuerUnknown ? ['issuer-minimum-coverage-unavailable'] : []))] }
         : { amount: Math.min(cents(coveragePaid.amount), postedMinimumCap) / 100,
             trust: weakest(coveragePaid.trust, minimum.trust), reasons: [] };
+      // Only use the qualified posted proof for this occurrence, already
+      // capped by its issuer remainder. This changes the spill, not when
+      // cash was sent, the target, or the carry allocation.
+      const baseDeduction = deductionOf(card, baseTarget, coveragePaid !== postedMinimum ? minimumPaid : null);
+      // Carried purchases were already reserved in their earlier period.
+      const deduction = carry && target.priorPurchaseRepayment != null
+        ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }
+        : baseDeduction;
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
