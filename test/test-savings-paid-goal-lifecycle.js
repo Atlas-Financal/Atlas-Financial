@@ -214,17 +214,21 @@ test('a month-only goal stays open and funded through the month, finishes on the
     const item = funding.backing.items.find(row => row.id === 'near');
     const advice = F.recommend(x.plan, x.asOf, { ...x.opts, debts: [] });
     const card = advice.payPeriodViews.find(v => v.timelineRole === 'current').stackSummary.savings.items.find(row => row.id === 'commitment:near');
-    return { date: item.date, finished: item.finished === true, needed: item.needed, saved: item.saved, card: card ? [card.saved, card.needed] : null };
+    const next = advice.payPeriodViews.find(v => v.timelineRole === 'next').stackSummary?.savings?.items.find(row => row.id === 'commitment:near');
+    return { date: item.date, finished: item.finished === true, needed: item.needed, saved: item.saved, card: card ? [card.saved, card.needed] : null,
+      next: next ? [next.saved, next.needed] : null };
   };
   for (const day of ['2026-10-15', '2026-10-16', '2026-10-31']) {
     const month = read(day, true);
     assert.equal(month.date, '2026-10-15', 'its 15th stays the planning day');
     assert.deepEqual([month.finished, month.needed, month.saved], [false, 60, 60], 'open and funded on ' + day);
     assert.deepEqual(month.card, [60, 60], 'and on the card on ' + day);
+    assert.deepEqual(month.next, [60, 60], 'and still on the next card, across the pay opening (the 16th and the 31st open a new period)');
   }
   const first = read('2026-11-01', true);
   assert.deepEqual([first.finished, first.needed, first.saved], [true, 0, 0], 'finished on the 1st of the next month');
   assert.deepEqual(first.card, [null, null], 'and a figure-less record on the card (OD-062), as an exact-dated finished goal is');
+  assert.deepEqual(first.next, [null, null], 'and on the next card');
   // Control: the exact-dated goal still finishes the day after its own date.
   assert.equal(read('2026-10-21', false).finished, false);
   assert.equal(read('2026-10-22', false).finished, true);
