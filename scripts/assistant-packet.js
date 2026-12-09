@@ -304,7 +304,7 @@ function applyCardEstimate(packet, advice) {
   const strictEstimate = Object.hasOwn(Forecast.CARD_STRICT_ESTIMATE_REASONS, estimate.basis);
   const projectionReason = strictEstimate ? estimate.reason : 'Projection waits until the card payment is confirmed. ' + estimate.reason;
   const current = packet.current || {};
-  for (const key of ['spendableHouseholdCash', 'nextSignificantObligations']) {
+  for (const key of ['spendableHouseholdCash', 'nextSignificantObligations', 'creditRepayments']) {
     if (current[key]) current[key] = tagCardEstimate(current[key], estimate);
   }
   const forecast = packet.forecast;
@@ -1189,11 +1189,16 @@ function facilityBalanceFields(row, balance, creditUnavailable) {
   };
 }
 
-function currentCreditRepayments(lines) {
+function currentCreditRepayments(credit) {
+  const lines = credit?.lines;
   if (!Array.isArray(lines)) return unavailable('current-credit-lines-unavailable');
+  // Count the notices the Credit sheet shows without publishing their rows.
+  const unconfirmedPaymentCount = Array.isArray(credit.unconfirmedPayments)
+    ? credit.unconfirmedPayments.filter(row => row && row.silentDestination !== true).length : 0;
   return {
     status: 'ok',
     source: 'Forecast.payPeriodViews.stackSummary.credit.lines',
+    ...(unconfirmedPaymentCount ? { unconfirmedPaymentCount } : {}),
     lines: lines.map(({ id, label, paidBack, target, cardActivityHold, cardActivityAsOf, confirmedPaymentSent }) => {
       if (cardActivityHold === true) {
         // The hosted Budget page can show the dated card reading; this
@@ -1210,6 +1215,7 @@ function currentCreditRepayments(lines) {
       return {
         id, label,
         paidBack: money(paidBack?.amount),
+        paidBackTrust: paidBack?.trust || 'unavailable',
         paidBackIncludesPending: paidBack?.reasons?.includes('includes-pending') === true,
         target: chargesUnknown && target.amount === 0 ? null : money(target?.amount),
         newChargesUnavailable: chargesUnknown,
@@ -1341,7 +1347,7 @@ function currentBlock(data, asOf, advice, used, settlement) {
         })
       : unavailable('starting-cash-not-finite'),
     creditRepayments: settlement && settlement.kind === 'unavailable'
-      ? unavailable(settlement.reason) : currentCreditRepayments(creditLines),
+      ? unavailable(settlement.reason) : currentCreditRepayments(active?.stackSummary?.credit),
     pending: used
       ? {
         status: 'ok',
