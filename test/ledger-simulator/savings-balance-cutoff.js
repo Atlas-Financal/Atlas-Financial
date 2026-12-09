@@ -40,6 +40,23 @@ async function proveSavingsBalanceCutoff() {
   assert.equal(old.savings.totals.unallocated, 0, 'cash already spent is not unallocated');
   assert.equal(old.savings.items.find(row => row.id === 'commitment:tools').saved, 360,
     'a later goal does not draw on a pre-debit balance');
+  for (const tagged of [true, false]) {
+    for (const stock of [960, 540]) {
+      const sameDay = await read('2026-10-12', stock, 'savings', tagged);
+      assert.equal(sameDay.savings.totals.balance, stock, 'keep the same-day bank reading, whatever it includes');
+      assert.equal(sameDay.savings.totals.unallocated, null, 'unknown inclusion must not publish leftover cash');
+      const next = sameDay.savings.items.find(row => row.id === 'commitment:tools');
+      assert.equal(next.saved, null, 'no next-goal share until same-day withdrawal order is known');
+      if (tagged) assert.match(sameDay.details, /<dt>Spent<\/dt>[^]*?\$420/, 'the linked purchase is still proved');
+      const badge = sameDay.text.match(/data-stack-sheet="savings:commitment:tools"[\s\S]*?<\/li>/)?.[0];
+      assert.ok(badge, 'the next goal remains on Savings');
+      assert.doesNotMatch(badge, /sc-badge/, 'the next goal cannot claim it is funded');
+      assert.ok(sameDay.savings.totals.reasons.includes('savings-balance-withdrawal-order-unconfirmed'));
+    }
+  }
+  const sameDayOutside = await read('2026-10-12', 960, 'chequing-a');
+  assert.equal(sameDayOutside.savings.totals.unallocated, 180,
+    'a same-day debit from Bills does not make Savings stock ambiguous');
   const categoryLinked = await read('2026-10-10', 960, 'savings', false);
   assert.equal(categoryLinked.savings.totals.unallocated, 0, 'a proved category-linked debit is not still available');
   assert.equal(categoryLinked.savings.items.find(row => row.id === 'commitment:tools').saved, 360,

@@ -281,7 +281,8 @@
     return { cents, pourCents: funds === undefined ? cents
       : Number.isSafeInteger(funds) ? Math.max(0, funds) : null,
       trust: fresh[stock.freshness], reason: 'balance-' + stock.freshness,
-      ...(funds === null ? { pourReason: 'savings-balance-before-posted-item-debit' } : {}) };
+      ...(funds === null ? { pourReason: 'savings-balance-before-posted-item-debit' }
+        : typeof funds === 'string' ? { pourReason: funds } : {}) };
   }
   function stackSavings(view, result, asOf, plan, opts) {
     const role = view.timelineRole;
