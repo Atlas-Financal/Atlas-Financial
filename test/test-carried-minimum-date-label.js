@@ -6,11 +6,15 @@ const Live = require('../scripts/live-plan');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage } = require('./lib/budget-page-harness');
 
-async function render(asOf, paid, { ordinary = false, both = false } = {}) {
+async function render(asOf, paid, { ordinary = false, both = false, planned = false } = {}) {
   const opts = { asOf, minimumDate: ordinary ? '2026-10-07' : '2026-09-25' };
-  if (both) opts.edit = input => {
+  // Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379), so the carried minimum is the
+  // card's recorded statement minimum (25, due and scheduled 2026-09-25).
+  opts.edit = input => {
     const first = input.data.plan.obligations[0];
-    input.data.plan.obligations.push({ ...first, id: 'invented-later-minimum', date: '2026-10-07' });
+    if (!ordinary && !planned) first.statementOccurrences = [{ scheduledDate: '2026-09-25', dueDate: '2026-09-25', minimum: 25,
+      currency: 'cad', confidence: 'confirmed' }];
+    if (both) input.data.plan.obligations.push({ ...first, id: 'invented-later-minimum', date: '2026-10-07', statementOccurrences: undefined });
   };
   const seed = world([], opts);
   const id = seed.cardId;
@@ -55,6 +59,9 @@ async function main() {
   const both = await render('2026-10-05', 20, { both: true });
   assert.equal(both.billRows.length, 2, 'carry and ordinary minimum both remain');
   assert.equal(both.date, null, 'two occurrences print no date');
+  // The same partial payment against a planned (not statement) minimum carries nothing (#2379).
+  const planned = await render('2026-10-05', 20, { planned: true });
+  assert.equal(planned.billRows.filter(row => row.carriedRemainder).length, 0, 'a shortfall against a planned amount is not carried');
   const paid = await render('2026-10-05', 25);
   assert.equal(paid.billRows.filter(row => row.carriedRemainder).length, 0, 'a fully paid minimum has no carry');
   assert.equal(paid.date, null);

@@ -856,7 +856,9 @@
               if (incompleteFirstProof) continue;
               // Grok Bot (rule 17, #1620 7201859819): "partly paid" rests on confirmed card-payment notes only, never on
               // a transfer's amount: every payment that covered part of it must be noted to this card.
-              const knownPartial = m.covered > 0 && m.covered < m.cents
+              // Owner rule (Dale, #821 7551918654): the minimum is what the issuer's statement sets. Only a shortfall
+              // against a statement minimum rolls; a payment below a planned or estimated amount carries nothing (#2379).
+              const knownPartial = m.statement === true && m.covered > 0 && m.covered < m.cents
                 && (m.payments || []).length && m.payments.every(part => part.confirmedNote);
               if (m.carriedFrom || (!knownPartial && !(m === priorStatement && lateFullSettlement))) continue;
               period.minimums.push({ id: m.id, scheduledDate: m.scheduledDate, date: m.date, cents: m.cents - m.covered,

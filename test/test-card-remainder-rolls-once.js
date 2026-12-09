@@ -14,6 +14,8 @@
  *   4. Once: two pay periods later nothing is carried.
  *   5. No carry onto a recorded statement this period (it already includes the past-due amount).
  *   6. Mutants: the carry removed; the carry ignoring this period's payments (a double count); and one per repair.
+ *  10. Only a shortfall against a statement minimum rolls (Dale, #821 7551918654; #2379); a shortfall against a planned or
+ *      estimated amount, or a confirmed recurring payment row, carries nothing.
  *   7. The Stack bills split counts the carry as its card's minimum, so Credit nets it once (finding 2).
  *   8. An unrelated unknown-amount bill does not drop the carry from the debt or cash walk (finding 3).
  *   9. Only a payment the household noted to the card ("card payment: <card>", not "(by amount)") makes or pays down
@@ -26,7 +28,13 @@ const { CARD_PURCHASE_MATCHING_SCRIPT, FORECAST_BILLS_SCRIPT } = require('./lib/
 const path = require('node:path');
 const Module = require('node:module');
 const F = require('../public/forecast');
-const { world, run } = require('./fixtures/card-coverage-aggregate-world');
+const { world: plainWorld, run } = require('./fixtures/card-coverage-aggregate-world');
+// Owner rule (Dale, #821 7551918654; #2379): the minimum is what the issuer's statement sets, so only a shortfall against a
+// statement minimum rolls. Every carry case below therefore runs on the card's recorded statement minimum (25, due the 25th);
+// the same partial payment against a planned or estimated amount is section 10, and carries nothing.
+const statementMinimum = x => { x.data.plan.obligations[0].statementOccurrences = [{ scheduledDate: '2026-09-25', dueDate: '2026-09-25',
+  minimum: 25, currency: 'cad', confidence: 'confirmed' }]; };
+const world = (rows, opts = {}) => plainWorld(rows, { ...opts, edit: x => { statementMinimum(x); if (opts.edit) opts.edit(x); } });
 
 let checks = 0, failures = 0;
 const ok = (cond, label, detail = '') => { checks++; if (!cond) failures++;
@@ -154,7 +162,7 @@ console.log('5c. A pay-down-only card: a payment beyond the carry still meets th
 // minimum, 25 due 10-25, is in the period after; 60 paid 10-03. Beyond the minimum: 60 - 15 carried - 25 met early = 20.
 const payDown = (amount, date) => ['bills', amount, date, 'cash', { payee: 'MBNA M/C', category_name: 'DEBT&PAYMENTS', notes: 'card payment: MBNA' }];
 const PAYDOWN = { card: 'mbna', payDownOnly: ['mbna', 'triangle'], asOf: '2026-10-05', minimumDate: '2026-09-25',
-  edit: x => { const b = x.data.plan.obligations[0]; x.data.plan.obligations.push({ ...b, id: 'mbna-next', date: '2026-10-25' }); } };
+  edit: x => { const b = x.data.plan.obligations[0]; x.data.plan.obligations.push({ ...b, id: 'mbna-next', date: '2026-10-25', statementOccurrences: undefined }); } };
 const beyondCents = s => (s.coverage.payDownBeyondMinimum || []).reduce((sum, r) => sum + cents(r.amount), 0);
 const payDownCarry = () => run(world([payDown(10, '2026-09-26'), payDown(60, '2026-10-03')], PAYDOWN));
 {
@@ -304,6 +312,25 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   const m8 = withEngine(noTrace, () => absorbedWithUnknown());
   ok(!(m8['2026-10-05:travel#carried@2026-09-25'] > 0),
     'MUTANT (the carry left out of the omission trace): an unrelated unknown amount drops it from the debt walk, which section 8 rejects', J(m8));
+}
+
+console.log('10. Only a shortfall against a statement minimum rolls (Dale, #821 7551918654; #2379)');
+{
+  // The same 20-of-25 payment, but the 25 is a planned amount (no statement): nothing is carried, and the next period
+  // publishes no minimum for the card. This replaces the earlier rule, pinned by section 1 before #2379, that an
+  // estimated minimum's partial payment rolls once.
+  const planned = run(plainWorld(pay(20, '2026-09-26'), OPTS));
+  ok(carriedLines(planned).length === 0 && carriedRows(planned).length === 0,
+    'a payment below a planned (not statement) amount carries nothing', J([carriedLines(planned), carriedRows(planned).length]));
+  ok(walked(planned) === 0, 'and the cash walk takes nothing out for it', J(walked(planned)));
+  const split = planned.period.stackSummary && planned.period.stackSummary.bills;
+  ok(!split || !(split.cardMinimums || []).some(c => c.debtId === 'travelvisa'),
+    'the Stack bills split publishes no minimum for the card in the next period', J(split && split.cardMinimums));
+  // The same shortfall against a confirmed recurring payment row (the real shape): still nothing.
+  const recurring = run(plainWorld(pay(20, '2026-09-26'), { ...OPTS, edit: x => { const b = x.data.plan.obligations[0];
+    b.confidence = 'confirmed'; b.frequency = 'monthly'; b.day = 25; b.firstDue = '2026-09-25'; b.lastDue = '2026-11-25'; } }));
+  ok(carriedLines(recurring).length === 0 && carriedRows(recurring).length === 0,
+    'a payment below a confirmed recurring payment amount carries nothing', J(carriedLines(recurring)));
 }
 
 console.log(`\n${failures ? 'FAIL' : 'PASS'} card remainder rolls once (${checks - failures}/${checks})`);

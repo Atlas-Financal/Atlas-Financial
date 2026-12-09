@@ -234,6 +234,10 @@ function ledger(p, scenario) {
           minimumDate: '2026-09-25',
           edit(x) {
             x.payload.accounts.forEach((a) => (a.last_fetch = x.asOf + 'T17:00:00Z'));
+            // Only a shortfall against a statement minimum carries (Dale, #821 7551918654; #2379): the 25 is the card's
+            // recorded statement minimum, due and scheduled 2026-09-25.
+            x.data.plan.obligations[0].statementOccurrences = [{ scheduledDate: '2026-09-25', dueDate: '2026-09-25',
+              minimum: 25, currency: 'cad', confidence: 'confirmed' }];
           }
         }
       );
