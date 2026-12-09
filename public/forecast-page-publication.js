@@ -429,11 +429,15 @@
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.funded.amount;
       const fundedCents = isSavingsFigure(fundedAmount) ? savingsFigureCents(fundedAmount) : null;
+      // The badge reads the same POSITIVE published claim the pour allocates (the card item's needed): a zero claim, an unknown one
+      // or a finished goal is never badged funded.
+      const publishedItem = out.find(item => item.id === row.key);
+      const publishedClaim = publishedItem && isSavingsFigure(publishedItem.needed) ? savingsFigureCents(publishedItem.needed) : null;
       const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
-        ? { plannedCost: costCents / 100, funded: fundedCents >= Math.max(0, costCents - (savingsFigureCents(taggedSpend.amount) || 0)) } : null;
+        ? { plannedCost: costCents / 100, funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim } : null;
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];

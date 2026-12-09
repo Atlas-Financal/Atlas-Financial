@@ -81,14 +81,14 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
     assert.equal(spend.amount, rows.reduce((t, r) => t + r[1], 0));
     assert.notEqual(spend.amount, item.saved);
   });
-  check(`${name}: the row tells the sheet's story: the same Spent, and a dash for the Funded the sheet withholds`, () => {
+  // Dot (#2307 7566070356): Funded is the current published share on the card, the row and the sheet, with no stored opening to prove it.
+  check(`${name}: the row shows the same current share the pour publishes`, () => {
     assert.ok(s.row, 'the item has a row that opens');
-    assert.equal(walk(s.row).text, 'Invented savings goal | —');
-    assert.ok(!/width:/.test(s.row), 'no bar draws an unproven share');
-    assert.ok(item.saved > 0, 'the pour still publishes its own share; the row does not print it');
+    assert.equal(walk(s.row).text, 'Invented savings goal | ' + cents(item.saved) + ' | of $100');
+    assert.ok(item.saved > 0);
   });
-  check(`${name}: the opened item shows its tally and purchases with dashes for unproven amounts`, () => {
-    assert.deepEqual(terms(s.sheet), [['Goal', '—'], ['Funded', '—'], ['Spent', cents(spend.amount)], ['Remaining', '—']]);
+  check(`${name}: the opened item shows its tally and purchases and the current share, with no stored opening`, () => {
+    assert.deepEqual(terms(s.sheet), [['Goal', '$100'], ['Funded', cents(item.saved)], ['Spent', cents(spend.amount)], ['Remaining', cents(100 - spend.amount)]]);
     assert.ok(s.sheet.indexOf('>Remaining<') < s.sheet.indexOf('<li'));
     assert.equal((s.sheet.match(/<li/g) || []).length, rows.length, 'one row per tagged transaction');
     assert.ok(!/Saved/.test(walk(s.sheet).text), 'no Saved label');

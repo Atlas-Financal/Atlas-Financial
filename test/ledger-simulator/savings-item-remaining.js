@@ -90,12 +90,13 @@ async function proveEarlierItemActivity() {
 }
 
 async function proveOverspentItemRemaining() {
-  // Funded is the current published share on each day (the card's); the overspend notice is the tagged Spent beyond it. Before the
+  // Funded is the current published share on each day (the card's). The overspend notice keeps its own separately proved pre-spend
+  // basis (the opening at the purchase), so it does not move with the share; with no such basis it is withheld (Lead, #2307). Before the
   // card is paid the observed pot still holds the purchase; after the payment (day 4) it does not, so the later goal's share is
   // lower (this replaces the pre-purchase-opening Funded that did not move with the payment, Dot #2307 7566070356).
   for (const [opening, expected] of [
-    [26000, { 1: ['$8.15', 20.84, '$20.84 over the funded amount'], 4: ['$0', 28.99, '$28.99 over the funded amount'] }],
-    [28084, { 1: ['$28.99', null, null], 4: ['$0', 28.99, '$28.99 over the funded amount'] }],
+    [26000, { 1: ['$8.15', 20.84, '$20.84 over the funded amount'], 4: ['$0', 20.84, '$20.84 over the funded amount'] }],
+    [28084, { 1: ['$28.99', null, null], 4: ['$0', null, null] }],
   ]) {
     const memory = Memory.create();
     const event = cardPurchase();
@@ -187,7 +188,7 @@ async function proveSavingsFundingBasis() {
   const overspent = await opened(await update(overspend, expensive, 1, 50370));
   assert.equal(overspent.spend.amount, 260);
   assert.equal(overspent.fundingBasis?.plannedCost, 251.85);
-  assert.equal(overspent.fundingBasis?.funded, true, 'spending more than planned does not erase funding already achieved');
+  assert.equal(overspent.fundingBasis?.funded, false, 'spent at or above the goal: the published claim is zero, so there is nothing to be funded (never badged funded; Dot #2307, Lead)');
 }
 
 async function proveTallyOnlyOpeningAfterPayPeriodRoll() {

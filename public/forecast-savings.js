@@ -511,15 +511,18 @@
     // Dale's rule (#821 7563782364) and Dot (#2307 7566070356): a finished goal supplies no current Funded; an open goal's Funded is
     // the current published share (never a stored opening, so a warm and a cold read agree), read only beside a known, current Spent.
     // A held or unknown share stays a dash. The goal, Spent and the tagged transactions remain readable.
+    const opening = candidates.length === 1 ? candidates[0] : null;
     const remainingNow = savingsItemRemaining(row.goal, spend);
     if (row.tallyOnly === true) return { funded: unknown, remaining: remainingNow };
     if (savingsCents(allocation?.saved) != null && ['calculated', 'estimated'].includes(allocation?.trust)
         && spend?.status === 'known' && !spend.retainedAsOf) {
-      const over = savingsCents(spend.amount) - savingsCents(allocation.saved);
+      // The over-spend notice keeps its own separately proved pre-spend basis (the stored opening); Funded never reads it. Without
+      // that basis the notice is withheld: spending beyond the REDUCED current share is no evidence of an over-funded spend.
+      const pre = opening && ['calculated', 'estimated'].includes(opening.trust) ? savingsCents(opening.amount) : null;
+      const spentNow = savingsCents(spend.amount);
       return { funded: { amount: allocation.saved, trust: allocation.trust }, remaining: remainingNow,
-        ...(over > 0 ? { overspend: { amount: over / 100, trust: allocation.trust === 'estimated' ? 'estimated' : 'calculated' } } : {}) };
+        ...(pre != null && spentNow > pre ? { overspend: { amount: (spentNow - pre) / 100, trust: opening.trust === 'estimated' ? 'estimated' : 'calculated' } } : {}) };
     }
-    const opening = candidates.length === 1 ? candidates[0] : null;
     const cents = savingsCents(opening?.amount);
     const spent = spend?.status === 'known' && !spend.retainedAsOf ? savingsCents(spend.amount) : null;
     const remaining = savingsItemRemaining(row.goal, spend);
@@ -1972,8 +1975,9 @@
       // identity or an unconfirmed requirement never retires by date; it stays unresolved and keeps withholding allocation.
       // Dale (#821 7566240924): a goal given a month and no day finishes at the END of that month. Its 15th is only the planning
       // day; an exact date, when the owner gives one, replaces it.
-      const monthOnly = !!goal && savingsDate(row.date) && row.date.endsWith('-15')
-        && (goal.commitment.date == null || goal.commitment.date === '') && typeof goal.commitment.when === 'string' && goal.commitment.when.trim() !== '';
+      // Provenance: the row's date came from the recognised month wording (no exact date of its own), the same reading the plan uses.
+      const monthOnly = !!goal && savingsDate(row.date) && row.date.endsWith('-15') && !savingsDate(goal.commitment.date)
+        && scheduledInputState(goal.commitment, 'commitment').date === row.date;
       const finishDate = monthOnly ? row.date.slice(0, 8) + String(new Date(Date.UTC(Number(row.date.slice(0, 4)), Number(row.date.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0') : row.date;
       const finished = !!goal && savingsDate(row.date) && finishDate < day && need != null
         && (row.confidence === 'confirmed' || row.confidence === 'estimated');
