@@ -448,7 +448,8 @@
     const id = goal.members[0].slice(5);
     const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
       ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
-    if (!refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id))) return unresolved('native-target-unresolved');
+    // Combined pot (owner, 2026-10-07): which physical pool names a goal decides nothing, so a goal no pool names is still a goal of the one pot.
+    if (!refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id)) && !savingsLinkTarget.unpooled(plan, asOf, [id])) return unresolved('native-target-unresolved');
     const canonical = { goalRef: { kind: ref.kind, id: ref.id }, goalKey: goal.key,
       occurrenceKey: null, anchorConfirmedAt: null };
     // A4a: the mapping names its confirmed anchor revision. A later anchor
