@@ -209,7 +209,9 @@
         const isDuplicate = tx.id != null && duplicateIds.has(String(tx.id));
         const pendingAmountEstimated = actualsReady && !withheldCategories.has(catId)
           && tx.id != null && pendingEstimateIds.has(String(tx.id));
-        const row = reconTxFrom(cls.direction === 'refund' && Number(tx.amount) !== amt ? { ...tx, amount: amt } : tx, cls, { pendingPostedDuplicate: isDuplicate,
+        // A grouped refund counts only its matched part (#1706): whichever row it lands in, its amount here is that part, not the whole row.
+        const capped = amt < 0 && Number(tx.amount) !== amt ? { ...tx, amount: amt } : tx;
+        const row = reconTxFrom(capped, cls, { pendingPostedDuplicate: isDuplicate,
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
             ? cardCoverageAnnotation(tx, cardCoverage) : null });
@@ -228,7 +230,7 @@
           continue;
         }
         if (otherSpendingEvidenceEligible(cls)) {
-          const counted = row.pendingAmountEstimated ? row.amount : confirmedHouseholdAmount(tx, duplicateIds);
+          const counted = row.pendingAmountEstimated ? row.amount : confirmedHouseholdAmount(capped, duplicateIds);
           const managedId = managedRowOf(tx);
           if (managedId) {
             if (!managedRecon.has(managedId)) managedRecon.set(managedId, []);

@@ -26,7 +26,7 @@ const Live = require('../../scripts/live-plan');
 const Forecast = require('../../public/forecast');
 const { loadStackPage } = require('../lib/budget-page-harness');
 
-function read(kids, { separate, parentOnly = false }) {
+function read(kids, { separate, parentOnly = false, noRow = false }) {
   const w = H.baseWorld('2026-10-14');
   w.transactions = [H.lm({ id: 659999, date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   H.productionOpening(w);
@@ -46,9 +46,11 @@ function read(kids, { separate, parentOnly = false }) {
   if (separate) payload.transactions.push(H.lm({ id: 7100, date: '2026-10-12', amount: separate, category: 'Groceries', account: 'chequing-a', payee: 'Invented other shop' }));
   const out = Live.fromObservation({ data: H.canonicalOf(w, H.planOf(w)), payload, accountMap: H.accountMapOf(w), identity: H.identityOf(w) });
   assert.equal(out.error, undefined, 'the invented observation qualifies');
+  // noRow: Groceries has an explicit zero target, so it has no budget row and its refund lands in the Other-spending residual.
+  if (noRow) for (const c of out.data.plan.budget.categories) if (c.id === 'groceries') { c.plannedMonthly = 0; delete c.plannedPayday; delete c.plannedWeekly; }
   const advice = Forecast.recommend(out.data.plan, Forecast.budgetAsOf(out.data), Forecast.budgetRecommendInputs(out.data, {}));
   const view = advice.payPeriodViews.find(v => v.timelineRole === 'current');
-  const row = view.householdBudget.find(r => r.id === 'groceries');
+  const row = noRow ? view.householdBudget.find(r => r.otherSpending) : view.householdBudget.find(r => r.id === 'groceries');
   return { spent: row.spent, unmatched: view.unlinkedRefunds ? view.unlinkedRefunds.total : 0, confirm: (row.groupsToConfirm || []).length, listed: row.recon.map(r => r.amount), data: out.data };
 }
 
@@ -67,6 +69,9 @@ async function proveGroupedRefundCapAccount() {
     ['J: a transfer beside the purchase lends no room', [[7002, 40], [7005, 30, 'chequing-a', false, 'Transfer'], [7003, -80]], 0, {}, { spent: 0, unmatched: 40, confirm: 1 }],
     // The ledger's group parent alone carries only the net (-10 here): how much was purchase cannot be proved, so none of it is known spend.
     ['K: a parent-only group with a net below zero is not applied as spend', [[7002, 40], [7003, -50]], 18, { parentOnly: true }, { spent: 18, unmatched: 10, confirm: 1 }],
+    // The same cap where the category has no visible row: the refund lands in the Other-spending residual and its reconciliation, and both use the
+    // capped 40, never the full 50 (purchase 40, refund 50, separate 18: Other reads 18, not 8).
+    ['L: a capped refund in the Other residual uses the applied credit only', [[7002, 40], [7003, -50]], 18, { noRow: true }, { spent: 18, unmatched: 10, confirm: 1 }],
     // A control, not a regression: a refund on an account the page cannot identify never qualifies. The category is held (unavailable), not reduced.
     ['I: a refund on an unidentified account reduces nothing', [[7002, 40], [7003, -25, 'UNMAPPED']], 18, {}, { spent: null, unmatched: 0, confirm: 1 }],
   ];
@@ -81,6 +86,7 @@ async function proveGroupedRefundCapAccount() {
     const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:groceries').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     assert.equal(/Transaction group · Oct 11 To confirm/.test(sheet), shown, JSON.stringify({ options, shown, sheet: sheet.slice(0, 160) }));
   }
+  assert.deepEqual(read([[7002, 40], [7003, -50]], { separate: 18, noRow: true }).listed, [40, -40, 18], 'the Other reconciliation lists the matched part only');
   // The capped refund lists as the part it matched, never the full row (B: 40 and -40, the excess listed apart).
   assert.deepEqual(read([[7002, 40], [7003, -50]], { separate: 0 }).listed, [40, -40], 'the category lists the matched part only');
 }
