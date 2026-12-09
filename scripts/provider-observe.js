@@ -1631,7 +1631,7 @@ function pendingObservationsFromTransactions(input) {
       c.settlementTreatment === 'presumed-settled-for-current-forecast'
       || c.settlementTreatment === 'confirmed-settled');
     const unknown = !allSettledForForecast && components.length > 0
-      && components.every(c => c.conflict);
+      && components.some(c => c.conflict);
     out.push({
       observationId: `lm-${mapping.providerAccountId}-pending`,
       fact: 'pending',
@@ -1645,7 +1645,7 @@ function pendingObservationsFromTransactions(input) {
       unknown: !!unknown,
       balanceIncludesPending: false,
       pendingCoverage: coverage.status,
-      pendingProof: coverage.complete ? coverage.basis : null,
+      pendingProof: !unknown && coverage.complete ? coverage.basis : null,
       canonical: { collection: 'debts', id: mapping.canonical.id, field: 'pending' },
       source: 'provider-observe:lunchmoney-transactions',
       note: allSettledForForecast
