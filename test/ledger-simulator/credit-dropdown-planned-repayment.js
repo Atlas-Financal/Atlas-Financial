@@ -54,17 +54,26 @@ const unpairedReceipt = amount => ['card', -amount, null, 'credit', {
 
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
-async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false, issuerCutoff } = {}) {
-  const input = world(rows, { asOf, twoCards, identity: { rules: [], billPaymentPayees: [] }, edit(candidate) {
+async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum = null, asOf, earlyPayment, confirmed = true, earlierMinimum = false, issuerCutoff, qualifiedSurplus = false } = {}) {
+  const incomeRule = { eventId: 'payroll', payeePattern: 'Invented employer deposit',
+    atlasAccountId: 'chequing-a', direction: 'credit' };
+  const input = world(rows, { asOf, twoCards, identity: { rules: qualifiedSurplus ? [incomeRule] : [], billPaymentPayees: [] },
+    ...(qualifiedSurplus ? { windowStart: '2026-09-04', policy: { rule: 'aggregate-per-card-per-pay-period',
+      opening: { asOf: '2026-09-04', confirmed: true, currency: 'cad', fundingAccountId: 'chequing-a', purchases: [] } } } : {}),
+    edit(candidate) {
     const obligation = candidate.data.plan.obligations[0];
     obligation.amount = minimum;
     if (earlyPayment != null) {
-      const scheduledDate = '2026-09-30', dueDate = '2026-10-05';
+      const scheduledDate = qualifiedSurplus ? '2026-09-23' : '2026-09-30';
+      const dueDate = qualifiedSurplus ? scheduledDate : '2026-10-05';
       obligation.date = scheduledDate;
-      obligation.statementOccurrences = [{ scheduledDate, dueDate, minimum, currency: 'cad', confidence: 'confirmed' }];
-      if (earlyPayment > 0) obligation.sentPayments = [{ scheduledDate, postedOn: scheduledDate,
+      obligation.statementOccurrences = [{ scheduledDate, dueDate, minimum, currency: 'cad', confidence: 'confirmed',
+        ...(qualifiedSurplus ? { statementDate: '2026-09-05' } : {}) }];
+      if (earlyPayment > 0) obligation.sentPayments = [{ scheduledDate,
+        postedOn: qualifiedSurplus ? '2026-09-10' : scheduledDate,
         amount: earlyPayment, currency: 'cad', confirmed, pending: false, intent: 'minimum',
-        debitId: 'invented-early-minimum-debit', fundingAccountId: 'chequing-a', cashIncludedAsOf: '2026-10-02' }];
+        debitId: 'invented-early-minimum-debit', fundingAccountId: 'chequing-a',
+        cashIncludedAsOf: qualifiedSurplus ? '2026-09-18' : '2026-10-02' }];
     }
     if (issuerCutoff) {
       const scheduledDate = '2026-09-23';
@@ -87,6 +96,18 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
       account.plaid_last_successful_update = candidate.asOf + 'T17:00:00Z';
     }
   } });
+  if (qualifiedSurplus) {
+    // Independent posted income and lender evidence qualify the result, not
+    // just the Credit term. No observation or publication gate is mocked.
+    input.payload.categories = [{ id: 108, name: 'Payroll', is_income: true }];
+    input.payload.transactions.push({ id: 706001, account_id: 3001, date: '2026-09-18',
+      amount: -1000, currency: 'cad', payee: 'Invented employer deposit', category_id: 108,
+      category_name: 'Payroll', is_income: true, is_pending: false, status: 'reviewed' });
+    input.payload.accounts[0].balance += 1000;
+    if (confirmed && earlyPayment >= minimum) {
+      input.data.plan.opening.representedEvents = [{ id: 'travel', date: '2026-09-23', effectiveAsOf: '2026-09-18' }];
+    }
+  }
   const { data } = Live.fromObservation(input);
   const page = await loadStackPage({ data });
   assert.equal(page.status(), 'rendered');
@@ -99,7 +120,8 @@ async function read(world, rows, { minimum = 20, twoCards = false, secondMinimum
   };
   const tile = text(html.match(/<li class="wf-line wf-credit[\s\S]*?<\/button>/)[0]);
   const line = id => view.stackSummary.credit.lines.find(row => row.id === id);
-  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile };
+  const surplus = text(html.match(/<div class="wf-slab" data-row="surplus">[\s\S]*?<\/section>/)?.[0] || '');
+  return { view, views: ctx.recommendation.payPeriodViews, line, rowOf, tile, surplus };
 }
 
 async function proveCreditDropdownPlannedRepayment() {
@@ -232,6 +254,37 @@ async function proveCreditDropdownPlannedRepayment() {
   const closest = competing.views.find(view => view.start === '2026-09-18');
   assert.equal(closest.stackSummary.credit.lines.find(row => row.id === 'travelvisa').minimum.amount, 19);
   assert.equal(competing.line('travelvisa').minimumPaid.amount, 0, 'do not use a debit in both card-minimum views');
+
+  // One current grocery purchase is already counted in Budget. The same
+  // posted, paired payment meets the minimum whether it lands early or in
+  // the due window; only its dated cash stays in the earlier window.
+  const countedPurchase = ['card', 100, '2026-09-19', 'purchase'];
+  const priorPair = (amount) => postedPayment(amount)
+    .map(([account, value, , kind, extra]) => [account, value, '2026-09-10', kind, extra]);
+  const currentPair = postedPayment(100)
+    .map(([account, value, , kind, extra]) => [account, value, '2026-09-19', kind, extra]);
+  const dueWindow = { asOf: '2026-09-22', minimum: 100, qualifiedSurplus: true };
+  const onTime = await read(world, [countedPurchase, ...currentPair], { ...dueWindow, earlyPayment: 0 });
+  assert.equal(onTime.line('travelvisa').deduction.amount, 0, 'the paid minimum has no extra spill on a charge counted in Budget');
+  assert.deepEqual([onTime.view.stackSummary.surplus.amount, onTime.view.stackSummary.surplus.terms.credit], [850, 0]);
+  assert.match(onTime.surplus, /Surplus after deductions \+\$850/);
+  const paidEarly = await read(world, [countedPurchase, ...priorPair(100)], { ...dueWindow, earlyPayment: 100 });
+  const earlyLine = paidEarly.line('travelvisa');
+  assert.equal(earlyLine.minimumCovered.value, true);
+  assert.equal(earlyLine.minimumPaid.amount, 100);
+  assert.equal(earlyLine.paidBack.amount, 0, 'no old cash is moved to the current period');
+  assert.equal(earlyLine.deduction.alreadyCounted, 100, 'the charge is deducted above in Budget');
+  assert.deepEqual([paidEarly.view.stackSummary.surplus.amount, paidEarly.view.stackSummary.surplus.terms.credit], [850, 0],
+    'the same proved minimum must not be reserved again in Surplus');
+  assert.match(paidEarly.surplus, /Surplus after deductions \+\$850/);
+  assert.equal(earlyLine.deduction.amount, 0, 'the Credit deduction agrees with the published Surplus term');
+  const partlyEarly = await read(world, [countedPurchase, ...priorPair(12)], { ...dueWindow, earlyPayment: 12 });
+  assert.equal(partlyEarly.line('travelvisa').minimumCovered.value, false);
+  assert.equal(partlyEarly.line('travelvisa').deduction.amount, 88, 'only the proved part of the spill is cancelled');
+  const unconfirmedEarly = await read(world, [countedPurchase, ...priorPair(100)], { ...dueWindow, earlyPayment: 100, confirmed: false });
+  assert.equal(unconfirmedEarly.line('travelvisa').deduction.amount, 100, 'unconfirmed evidence cancels no spill');
+  const noSpill = await read(world, priorPair(100), { ...dueWindow, earlyPayment: 100 });
+  assert.equal(noSpill.line('travelvisa').deduction.amount, 100, 'the no-charge period outflow is unchanged');
 
   const upcoming = await read(world, earlyRows, { asOf: '2026-10-01', earlyPayment: 12 });
   const future = upcoming.views.find(view => view.start === '2026-10-02');
