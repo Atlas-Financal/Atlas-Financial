@@ -329,9 +329,17 @@
   // Forecast already publishes; nothing is added or subtracted here.
   // Two published amounts are the same figure when they are equal as published (both are whole cents from Forecast).
   const sameFigure = (a, b) => num(a) && num(b) && a === b;
+  // Spent, Paid back and Still to pay back print to the cent together when all three published figures print and any one of them
+  // has cents (so the printed rows add up the way Forecast published them). Otherwise each row keeps its usual format: whole
+  // dollars, and a withheld figure stays a dash. A display choice only: the published amounts are never changed or combined here.
+  const hasCents = v => !Number.isInteger(v);
+  const exactMoney = v => window.StackBlocks.money(v, { cents: true });
   function cardRows(line, r, view, rowHtml, soft, formatMoney) {
+    const still = amountOf(line.currentPurchaseRemainder);
+    const together = r.repaidCurrent && r.spent != null && r.x != null && still != null
+      && [r.spent, r.x, still].some(hasCents);
     let out = '';
-    if (r.spent != null) out += rowHtml('Spent this pay period', soft(formatMoney(r.spent), est(view, trustOf(line.spent))));
+    if (r.spent != null) out += rowHtml('Spent this pay period', soft(together ? exactMoney(r.spent) : formatMoney(r.spent), est(view, trustOf(line.spent))));
     // Posted payments only (Forecast's qualified paying-side total, passed through as postedPaymentSent): a pending payment
     // is never in it. Not published (an estimate, a gap, nothing sent) prints the dash, never $0.
     const sent = amountOf(line.postedPaymentSent);
@@ -344,12 +352,11 @@
         + (r.ok ? ' ' + soft('✓', r.tickSoft) : '')
       : r.notDue ? 'Not due this period' : dash);
     if (r.x != null) out += rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '')
-      + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack))));
+      + soft(together ? exactMoney(r.x) : paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack))));
     // The sheet's one current-purchase remainder, Forecast's published Spent minus current-purchase Paid back (never the broader
     // stillToPayBack, which counts every payment against the whole repayment target). Withheld or absent prints the dash, never $0.
-    const still = amountOf(line.currentPurchaseRemainder);
     out += rowHtml('Still to pay back', still != null
-      ? soft(repaymentMoney(still), est(view, trustOf(line.currentPurchaseRemainder))) : dash);
+      ? soft(together ? exactMoney(still) : repaymentMoney(still), est(view, trustOf(line.currentPurchaseRemainder))) : dash);
     out += overLimitRow(line, view, rowHtml, soft, formatMoney);
     // The Target row only where it says something the Spent row does not: hidden when both qualified figures are present and equal.
     const target = amountOf(line.target), spent = amountOf(line.spent);
