@@ -777,8 +777,40 @@ function savingsStatusWordOrCode(value) {
   return typeof value === 'string' && /^[a-z][a-z-]*(:[a-z][a-z-]*)?$/.test(value) ? value : null;
 }
 
+// The Savings card's printed head and Unallocated row, copied as the page prints them (public/stack-cards.js): the Balance head when
+// no goal is still in the pour, otherwise saved / needed, and Unallocated only where the card prints it. Published amounts and their
+// trust words only: no arithmetic, a null stays null, and a figure the page does not print is not carried.
+function projectSavingsTotals(savings) {
+  const t = savings && typeof savings.totals === 'object' && savings.totals ? savings.totals : null;
+  if (!t) return { status: 'unpublished' };
+  const num = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+  const items = Array.isArray(savings.items) ? savings.items.filter(row => row && row.label) : [];
+  const paid = (Array.isArray(savings.details) ? savings.details : []).filter(row => row && (row.ownerPaid || row.linkedPaid));
+  const balanceHead = typeof t.balanceHeadTrust === 'string';
+  if (!items.length && !paid.length && !balanceHead) return { status: 'unpublished' };
+  const known = num(t.saved) !== null && num(t.needed) !== null;
+  const unallocatedPrinted = !items.length && !paid.length ? true : num(t.unallocated) !== null && t.unallocated > 0 && known;
+  const unallocated = unallocatedPrinted
+    ? { amount: num(t.unallocated), trust: num(t.unallocated) === null ? null : savingsStatusWord(t.trust) } : null;
+  return {
+    status: 'ok',
+    source: 'Forecast.stackSummary.savings.totals',
+    head: balanceHead
+      ? { variant: 'balance', balance: num(t.balance), trust: num(t.balance) === null ? null : savingsStatusWord(t.balanceHeadTrust) }
+      : { variant: 'saved-needed', saved: known ? t.saved : null, needed: known ? t.needed : null, trust: known ? savingsStatusWord(t.trust) : null },
+    unallocated,
+  };
+}
 // Item answers are a separate bounded projection. Keep savingsStatus
 // status-only and do not read the ledger or derive a new funding basis.
+function completedFact(detail) {
+  const done = detail && typeof detail.completed === 'object' ? detail.completed : null;
+  if (!done) return null;
+  const planned = typeof done.plannedCost === 'number' && Number.isFinite(done.plannedCost) ? done.plannedCost : null;
+  // The page badges an owner-closed goal as Completed with or without a published goal amount, and any other goal only with one.
+  if (planned === null && detail.ownerPaid !== true) return null;
+  return { plannedCost: planned, trust: savingsStatusWord(done.trust) };
+}
 function projectSavingsItems(data, advice) {
   if (advice.currentPeriodAction?.scheduledActionsOnly) return unavailable('scheduled-actions-only');
   const view = advice.payPeriodViews?.find(row => row?.timelineRole === 'current');
@@ -789,7 +821,7 @@ function projectSavingsItems(data, advice) {
     ...savings.items.filter(row => row?.label).map(row => [row, details.get(row.id)]),
     ...Array.from(details.values()).filter(row => row.ownerPaid).map(row => [null, row]),
   ];
-  return { status: 'ok', source: 'Forecast.stackSummary.savings', items: rows.map(([row, detail]) => {
+  return { status: 'ok', source: 'Forecast.stackSummary.savings', totals: projectSavingsTotals(savings), items: rows.map(([row, detail]) => {
     const id = detail?.key ?? row?.id;
     const amount = detail?.ownerPaid ? null : detail?.itemFunding ? detail.itemFunding.funded.amount : row?.saved;
     const trust = detail?.itemFunding ? detail.itemFunding.funded.trust : row?.trust;
@@ -811,6 +843,9 @@ function projectSavingsItems(data, advice) {
       fundingBasis: Number.isFinite(basis?.plannedCost) && typeof basis.funded === 'boolean'
         ? { plannedCost: basis.plannedCost, funded: basis.funded } : null,
       spent,
+      // The card's Completed badge, as Forecast published it (date-finished or owner-closed goal): the planned goal and trust, null where
+      // not published. Absent for a goal the card does not badge.
+      completed: completedFact(detail),
       remaining: {
         status: remainingKnown ? 'known' : remaining ? 'withheld' : 'unpublished',
         amount: remainingKnown ? remaining.amount : null,

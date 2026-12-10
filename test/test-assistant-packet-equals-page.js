@@ -127,6 +127,11 @@ const CEILING = {
   'forecast.recommendation': 'calculated',
   'forecast.predictedEndingBalance': 'calculated',
   'current.debts.facilities[]': 'calculated',
+  // The Savings card's published trust words, copied as published (#2256, #2413): the card prints calculated or estimated at these three
+  // places and the packet carries the same word, so calculated is the most certain tag each path can print. Nothing else is raised.
+  'forecast.savingsItems.totals.head': 'calculated',
+  'forecast.savingsItems.totals.unallocated': 'calculated',
+  'forecast.savingsItems.items[].completed': 'calculated',
 };
 function packetTags(packet) {
   const out = [];
