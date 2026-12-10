@@ -65,13 +65,17 @@ function page(sources, rec, world, start) {
   const lines = (view && view.stackSummary && view.stackSummary.credit && view.stackSummary.credit.lines) || [];
   out.unknownZero = new Set(lines.filter(l => l && l.target && l.target.amount === 0
     && Array.isArray(l.target.reasons) && l.target.reasons.includes('new-charges-unavailable')).map(l => l.id));
+  // A balance-only card (a hand-entered statement) prints its own published pair with its latest balance as the divisor, so its tile
+  // is not the dash for the unknown new charges (Dale, 2026-12-09); its dropdown membership still follows the old target above.
+  out.pairCards = new Set(lines.filter(l => l && l.headPair).map(l => l.id));
   // The published planned-repayment figures the dropdown and the tile line must print (D3c), and their totals.
   out.lineFig = new Map(lines.map(l => [l.id, {
     paid: l.minimumPaid ? l.minimumPaid.amount : undefined,
     target: l.minimum ? l.minimum.amount : undefined,
     // The stack's own published fields (#2281 b) and the old published target that still decides the dropdown's membership.
-    repaid: l.currentPurchaseRepayment ? l.currentPurchaseRepayment.amount : undefined,
-    spent: l.spent ? l.spent.amount : undefined,
+    // A balance-only card carries its own published pair (headPair): its noted payments over its latest balance.
+    repaid: l.headPair ? l.headPair.repaid.amount : l.currentPurchaseRepayment ? l.currentPurchaseRepayment.amount : undefined,
+    spent: l.headPair ? l.headPair.owed.amount : l.spent ? l.spent.amount : undefined,
     oldTarget: l.target ? l.target.amount : undefined,
     spendCard: l.id !== 'heloc' && l.state !== 'not-a-spend-card' }]));
   const totals = (view && view.stackSummary && view.stackSummary.credit && view.stackSummary.credit.totals) || {};
@@ -131,7 +135,7 @@ function agree(p, label, expectedDropdownIds, targetCentsHiddenByTileRounding = 
     ok(d.paid === (planned === null || fig.paid == null ? null : Math.round(fig.paid)) && d.target === planned,
       `${label}: ${id}'s dropdown row is its published minimumPaid / minimum`, JSON.stringify([fig, d]));
   }
-  for (const [id, t] of p.tiles) if (unknownZero(id)) ok(t.target === null, `${label}: ${id}'s target is the dash, not $0`);
+  for (const [id, t] of p.tiles) if (unknownZero(id) && !(p.pairCards && p.pairCards.has(id))) ok(t.target === null, `${label}: ${id}'s target is the dash, not $0`);
   for (const [id] of p.tiles) if (unknownZero(id)) {
     const fig = p.lineFig && p.lineFig.get(id);
     if (!fig || fig.target == null || fig.target === 0) ok(p.drop.has(id) && p.drop.get(id).target === null, `${label}: ${id}'s dropdown row is a dash target, like its tile`);

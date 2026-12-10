@@ -93,7 +93,7 @@ const compact = text => decode(text).replace(/\s+/g, ' ').trim();
 
 // The two CSS-clipped descriptors are not printed copy. Strip only their exact
 // markup; do not discard aria-hidden content in general (it may still paint).
-const SR = /<span class="(?:sc-sr|stack-credit-sr)">(spent \/ budget|repaid current purchases \/ current purchases)<\/span>/g;
+const SR = /<span class="(?:sc-sr|stack-credit-sr)">(spent \/ budget|paid back \/ owed)<\/span>/g;
 function printed(html, separating = false) {
   return compact(html.replace(SR, '')
     .replace(/<\/?(?:header|section|div|button|summary|details|ul|li|h[1-6]|p|dl|dt|dd|br)\b[^>]*>/gi, ' ')
