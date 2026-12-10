@@ -174,4 +174,36 @@ console.log('5. Mutant: the carry removed');
   ok(J(t) === J([['2026-11-10', 25, 'estimated']]), 'MUTANT (no carry): November reads the plan\'s 25 again, which section 1 rejects', J(t));
 }
 
+console.log('6. #2386 S1 mutants: the future-leak rule and the dated-schedule precedence are each protected');
+{
+  const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
+  const { readForecastSource } = require('./lib/engine-source');
+  const source = readForecastSource(FILE);
+  const mutated = (from, to, name) => {
+    assert.equal(source.split(from).length, 2, 'mutant anchor found exactly once: ' + name);
+    const mod = new Module(FILE, module);
+    mod.filename = FILE;
+    mod.paths = Module._nodeModulePaths(path.dirname(FILE));
+    mod._compile(source.replace(from, to), FILE.replace(/\.js$/, '-' + name + '.js'));
+    return mod.exports;
+  };
+  const noAmountRow = extra => { const row = plan().obligations.find(o => o.id === 'travel'); delete row.amount; return Object.assign(row, extra); };
+  const later = { statementOccurrences: [statement('2026-12-10', '2026-12-11', 44)] };
+  const leakAmounts = Fx => Fx.obligationOccurrences(noAmountRow(later), '2026-09-01', '2026-11-30').map(o => o.amount);
+  ok(leakAmounts(F).every(a => a == null), 'real engine: no earlier statement, the later one is never read');
+  ok(!leakAmounts(mutated('record.scheduledDate < scheduledDate && (!prior', 'record.scheduledDate !== scheduledDate && (!prior', 'leak')).every(a => a == null),
+    'MUTANT (a later statement accepted): the later minimum leaks into earlier months, which the control above rejects');
+  const scheduled = { amountSchedule: [{ from: '2026-12-01', until: '2027-12-01', amount: 70, confidence: 'confirmed' }] };
+  const scheduleAmounts = Fx => Fx.obligationOccurrences(noAmountRow(scheduled), '2026-11-01', '2027-01-31').map(o => o.amount);
+  ok(J(scheduleAmounts(F)) === J([61, 70, 70]), 'real engine: the dated schedule keeps its term from December');
+  ok(J(scheduleAmounts(mutated('&& !regular.term && !regular.invalid && amountOk', '&& !regular.invalid && amountOk', 'term'))) !== J([61, 70, 70]),
+    'MUTANT (schedule guard removed): the carried minimum overrides the dated term, which the control above rejects');
+  const fixedRow = () => noAmountRow({ fixedInterestMinimum: { balance: 3000, rate: 20, asOf: '2026-09-01' } });
+  const withAmount = () => { const row = fixedRow(); row.amount = 25; return row; };
+  const fixedAmounts = row => F.obligationOccurrences(row, '2026-11-01', '2026-11-30').map(o => o.amount);
+  ok(J(fixedAmounts(fixedRow())) === J(fixedAmounts(withAmount())), 'a fixed interest row reads the same with or without a standing amount');
+  const own = Object.assign(fixedRow(), { statementOccurrences: [statement('2026-10-10', '2026-10-12', 31)] });
+  ok(F.obligationOccurrences(own, '2026-10-01', '2026-10-31')[0].amount === 50, 'a fixed interest floor still applies to the month\'s own statement (50, not 31)');
+}
+
 console.log(`\nPASS future minimums carry the current minimum (${checks} checks)`);

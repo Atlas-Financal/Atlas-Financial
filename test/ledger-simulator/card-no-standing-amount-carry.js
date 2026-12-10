@@ -2,8 +2,10 @@
 // #2386 S1 (owner rule, Dale, #821 7551983625; Dot, #2307 7590736916 and 7594141358 (b)): a card month with no statement yet is planned
 // at the row's own previous statement minimum, estimated, even when the monthly row carries no standing plan amount of its own, so the
 // line is never blank. Invented data only, through the real observer, live plan and the served page. The statement for the month wins
-// when it exists; a row with no earlier statement, an explicit zero or null amount, an applicable dated schedule and a fixed interest
-// minimum are not changed; dates, cash and paid markers are untouched.
+// when it exists; a row with no earlier statement, an explicit zero or null amount and a fixed interest minimum are not changed (asserted
+// below), and a later statement is never read for an earlier month; dates, cash and paid markers are untouched. The dated amount schedule
+// precedence is proven in test-future-minimums-carry-current (section 6, with a mutant): the served harness publishes no row for a card
+// with an amount schedule even on main, so it cannot show it here.
 const assert = require('node:assert/strict');
 const Live = require('../../scripts/live-plan');
 const { loadStackPage } = require('../lib/budget-page-harness');
@@ -72,6 +74,22 @@ async function proveNoStandingAmountCarriesPreviousStatement() {
   // (5) A standing plan amount keeps its existing behaviour (the statement minimum, not the plan amount, as since #2389).
   const standing = await read({ amount: 40 });
   assert.equal(standing.figures, carried.figures, 'a row with a standing amount reads the same carried minimum as before');
+  // (5b) No future leak: a LATER statement with no statement for the earlier month reads unknown, never that later minimum; with an
+  // earlier statement present, the month reads the earlier one, not the later (nearest strictly earlier record only).
+  const NOVEMBER = statement('2026-11-25', '2026-11-26', 44);
+  const later = await read({ statements: [NOVEMBER] });
+  assert.equal(later.row, null, 'a later statement alone is never read for October');
+  const both = await read({ statements: [SEPTEMBER, NOVEMBER] });
+  assert.equal(JSON.stringify(both.pick), JSON.stringify(['2026-10-25', 25, 'estimated']), 'October reads September, never November');
+  // (5c) A fixed interest minimum is not changed: a row with and without a standing amount reads the same carried figure, and the
+  // month's own statement is still floored by the fixed minimum (50, not 31).
+  const FIXED = { balance: 3000, rate: 20, asOf: '2026-09-01' };
+  const fixedAbsent = await read({ fixed: FIXED });
+  const fixedStanding = await read({ amount: 30, fixed: FIXED });
+  assert.equal(fixedAbsent.figures, fixedStanding.figures, 'a fixed interest row reads the same with or without a standing amount');
+  assert.equal(fixedAbsent.pick[1], 25, 'and carries the previous statement, not the fixed amount');
+  const fixedOwn = await read({ fixed: FIXED, statements: [SEPTEMBER, OCTOBER] });
+  assert.equal(JSON.stringify([fixedOwn.pick[1], fixedOwn.pick[2]]), JSON.stringify([50, 'confirmed']), 'the month\'s own statement is still floored by the fixed minimum');
   // (6) A supplied unknown tag is not made an estimate.
   const unknown = await read({ confidence: 'unknown' });
   assert.equal(unknown.row, null, 'an unknown-tagged row is not carried and publishes nothing (unchanged)');
