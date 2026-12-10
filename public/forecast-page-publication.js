@@ -525,12 +525,21 @@
           commitmentCost: { paid: confirmedLinkedPaid, originalCost, taggedSpend }, memberDetails: [] });
       }
     }
+    // #2414 (Dot's FINISH, #2307 7600690715): when every goal on the Current roster is explicitly owner-closed (an owner-paid detail is
+    // owner-confirmed, paid and confirmed in this period), with exactly one matching detail each and nothing unpaid, the card shows the
+    // same qualified Balance (same date context and trust) and nothing more. Unallocated, saved and needed stay unpublished, and the
+    // broader all-due state is not set.
+    const rosterRows = role === 'current' && funding && Array.isArray(funding.rows) ? funding.rows : [];
+    const ownerPaidKeys = details.filter(detail => detail.ownerPaid).map(detail => detail.key);
+    const ownerClosedRoster = coherent && !allItems.length && rosterRows.length > 0
+      && rosterRows.every(row => ownerPaidKeys.filter(key => key === row.key).length === 1)
+      && balance.cents !== null && balance.trust !== 'unavailable';
     return savingsLinkTarget.bindStackCardReserves({
       items: out,
       ...(details.length ? role === 'next' ? { rowDetails: details } : { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
-        ...(allDue ? { balanceHeadTrust: balance.trust } : {}),
+        ...(allDue || ownerClosedRoster ? { balanceHeadTrust: balance.trust } : {}),
         saved: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
         needed: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
         unallocated: complete && left !== null ? left / 100 : null,
