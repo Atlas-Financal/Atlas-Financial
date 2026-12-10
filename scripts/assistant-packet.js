@@ -2175,6 +2175,7 @@ module.exports = {
   looksSanitized,
   projectDecisionPosture,
   heldCurrentPeriodProjection,
+  projectSavingsItems,
   HELD_REASONS,
   loadPeriods,
   tokenConfigured,

@@ -129,6 +129,8 @@ const CEILING = {
   'current.debts.facilities[]': 'calculated',
   // The Savings card's published trust words, copied as published (#2256, #2413): the card prints calculated or estimated at these three
   // places and the packet carries the same word, so calculated is the most certain tag each path can print. Nothing else is raised.
+  // These are ceilings only: the exact passthrough (estimated, unavailable or missing stays as published, never calculated) is pinned by
+  // the mutants in test-assistant-packet-savings-completed-totals.js, not by this walk.
   'forecast.savingsItems.totals.head': 'calculated',
   'forecast.savingsItems.totals.unallocated': 'calculated',
   'forecast.savingsItems.items[].completed': 'calculated',

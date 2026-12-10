@@ -25,7 +25,14 @@ async function world(data) {
   assert.equal(page.status(), 'rendered');
   const card = walk(page.blockHtml('cards')).text.replace(/\s+/g, ' ');
   const { forecast } = Packet.buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' });
-  return { card, packet: forecast.savingsItems };
+  return { card, packet: forecast.savingsItems, data, advice: page.context().recommendation };
+}
+// The same real view with chosen published facts edited, run through the packet's own Savings projection: the rule controls below.
+function edited(w, edit) {
+  const advice = structuredClone(w.advice);
+  const savings = advice.payPeriodViews.find(view => view.timelineRole === 'current').stackSummary.savings;
+  edit(savings);
+  return Packet.projectSavingsItems(w.data, advice);
 }
 const row = (packet, label) => packet.items.find(item => item.label === label);
 
@@ -74,7 +81,56 @@ const row = (packet, label) => packet.items.find(item => item.label === label);
   assert.deepEqual(balance.packet.totals.unallocated, { amount: 261.01, trust: 'calculated' });
   ok(balance.card.includes('Unallocated | ' + whole(261.01)), 'balance head: the Unallocated row matches');
 
-  // 5. Nothing carries a new audience or private fact: the added fields are statuses, trust words and published amounts only.
+  // 5. Rule controls on the real served view with one published fact edited (each pins a line of the projection; a mutant of it fails here).
+  const kiteOf = savings => savings.details.find(row => row.key === 'commitment:kite');
+  const loomOf = savings => savings.details.find(row => row.key === 'commitment:loom');
+  // 5a. Trust passes through exactly: an estimated or unavailable completion is never printed as calculated, and a missing or malformed
+  //     word is null (never defaulted to calculated).
+  for (const word of ['estimated', 'unavailable', 'unknown']) {
+    const out = edited(finished, savings => { kiteOf(savings).completed.trust = word; });
+    assert.deepEqual(row(out, 'Invented kite').completed, { plannedCost: 251.85, trust: word }, 'completed trust ' + word);
+  }
+  for (const bad of [undefined, null, 'Calculated!', 7]) {
+    const out = edited(finished, savings => { kiteOf(savings).completed.trust = bad; });
+    assert.deepEqual(row(out, 'Invented kite').completed, { plannedCost: 251.85, trust: null }, 'completed trust ' + String(bad));
+  }
+  ok(true, 'completed trust: estimated, unavailable and unknown pass through exactly; a missing or malformed word is null, never calculated');
+  // 5b. A goal the card does not badge stays unbadged: a published completion with no goal amount (and not owner-closed) is not a
+  //     Completed fact, while an owner-closed goal is Completed with or without one.
+  for (const planned of [undefined, null, NaN, 'x']) {
+    const out = edited(finished, savings => { kiteOf(savings).completed.plannedCost = planned; });
+    assert.equal(row(out, 'Invented kite').completed, null, 'no goal amount (' + String(planned) + ') is not a Completed fact for a date-finished goal');
+  }
+  const ownerNoGoal = edited(owner, savings => { loomOf(savings).completed.plannedCost = null; });
+  assert.deepEqual(row(ownerNoGoal, 'Invented loom').completed, { plannedCost: null, trust: 'calculated' });
+  ok(true, 'no-goal guard: a date-finished goal without a published goal amount is not Completed; an owner-closed one still is, with a null amount');
+  // 5c. Head and Unallocated trust pass through; a withheld head carries no trust; the Balance head carries its own trust word.
+  const lower = edited(finished, savings => { savings.totals.trust = 'estimated'; });
+  assert.deepEqual(lower.totals.head, { variant: 'saved-needed', saved: 222.86, needed: 222.86, trust: 'estimated' });
+  assert.deepEqual(lower.totals.unallocated, { amount: 38.15, trust: 'estimated' });
+  const lowerBalance = edited(balance, savings => { savings.totals.balanceHeadTrust = 'estimated'; savings.totals.trust = 'unavailable'; });
+  assert.deepEqual(lowerBalance.totals.head, { variant: 'balance', balance: 261.01, trust: 'estimated' });
+  assert.deepEqual(lowerBalance.totals.unallocated, { amount: 261.01, trust: 'unavailable' });
+  const withheld = edited(finished, savings => { savings.totals.saved = null; savings.totals.trust = 'unavailable'; });
+  assert.deepEqual(withheld.totals.head, { variant: 'saved-needed', saved: null, needed: null, trust: null });
+  assert.equal(withheld.totals.unallocated, null, 'a withheld head prints no Unallocated row');
+  const noAmount = edited(balance, savings => { savings.totals.unallocated = null; });
+  assert.equal(noAmount.totals.unallocated, null, 'a goal is still listed and no Unallocated amount is published: the card prints no row');
+  const dash = edited(balance, savings => { savings.items = []; savings.details = []; savings.totals.unallocated = null; });
+  assert.deepEqual(dash.totals.unallocated, { amount: null, trust: null }, 'no goal listed and no Unallocated amount: the card prints a dash, the packet an empty fact with no trust');
+  const none = edited(balance, savings => { savings.items = []; savings.details = []; delete savings.totals.balanceHeadTrust; });
+  assert.deepEqual(none.totals, { status: 'unpublished' }, 'nothing printed on the card: nothing carried');
+  ok(true, 'totals: published trust words pass through exactly; withheld and missing figures carry no trust and no amount');
+  // 5d. Row selection and the row's field set are unchanged: the same rows the packet listed before, and no new field beyond completed.
+  assert.deepEqual(finished.packet.items.map(item => item.id), ['commitment:kite', 'commitment:loom']);
+  assert.deepEqual(owner.packet.items.map(item => item.id).sort(), ['commitment:kite', 'commitment:loom']);
+  assert.equal(JSON.stringify(Object.keys(finished.packet.items[0])),
+    JSON.stringify(['id', 'label', 'fundedAmount', 'fundedTrust', 'fundingBasis', 'spent', 'completed', 'remaining']));
+  assert.equal(edited(finished, savings => { savings.items = savings.items.slice(0, 1); }).items.length, 1, 'a listed goal is a row; an unlisted, not owner-closed goal is not');
+  assert.equal(owner.packet.items.length, 2, 'owner-closed goals are rows even when the card lists no pour row for them');
+  ok(true, 'row selection and the row field set are unchanged apart from completed');
+
+  // 6. Nothing carries a new audience or private fact: the added fields are statuses, trust words and published amounts only.
   const keys = value => JSON.stringify(Object.keys(value).sort());
   assert.equal(keys(finished.packet.totals), keys({ status: 0, source: 0, head: 0, unallocated: 0 }));
   assert.equal(keys(row(finished.packet, 'Invented kite').completed), keys({ plannedCost: 0, trust: 0 }));
