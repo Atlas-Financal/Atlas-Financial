@@ -13,6 +13,8 @@ const assert = require('node:assert/strict');
 const { world } = require('./household');
 const { observation, publish } = require('./replay');
 const F = require('../../public/forecast');
+const Detail = require('../../public/bill-detail');
+const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
 
 const SEED = 73, START = 3, BIG = 800000;
 const debit = (id, cents, extra = {}) => ({ id, key: 'bills', cents, label: 'Payment, Transfer', payee: 'ZZ123 TFR-TO C/C',
@@ -28,7 +30,7 @@ async function read(rows) {
   const advice = F.recommend(data.plan, F.budgetAsOf(data), F.budgetRecommendInputs(data));
   const active = advice.payPeriodViews.find(view => view.role === 'active') || {};
   const surplus = active.stackSummary && active.stackSummary.surplus;
-  return { coverage: advice.cardPurchaseCoverage, surplus, unavailable: advice.cardCoverageUnavailable === true,
+  return { data, coverage: advice.cardPurchaseCoverage, surplus, unavailable: advice.cardCoverageUnavailable === true,
     codes: (advice.cardPurchaseCoverage.issues || []).map(issue => issue.code) };
 }
 
@@ -44,6 +46,19 @@ async function proveCardUnconfirmedPaymentKeepsPageLive() {
     assert.equal(r.coverage.estimateBasis, 'card-payment-destination-unconfirmed', `#2250 ${name}: basis names the unconfirmed payment`);
     assert.ok(r.surplus && r.surplus.amount != null, `#2250 ${name}: Surplus is published`);
     assert.equal(r.surplus.trust, 'estimated', `#2250 ${name}: Surplus is never calculated or verified`);
+    // #2005 / owner: no label, descriptor, banner or notice. The estimate tag stays internal, so no To-confirm rows
+    // exist and the Bills detail page prints no heading, row or notice for this path.
+    assert.equal(r.coverage.toConfirm, undefined, `#2250 ${name}: no To-confirm rows are published`);
+    const detail = Detail.visaPaymentsHtml([], r.coverage);
+    assert.doesNotMatch(detail, /To confirm|data-card-payment-to-confirm|counts toward no card|card purchases stay set aside/,
+      `#2250 ${name}: the Bills detail page shows no heading or notice`);
+    const page = await loadStackPage({ data: JSON.parse(JSON.stringify(r.data)), periods: {} });
+    assert.equal(page.status(), 'rendered', `#2250 ${name}: the Stack page renders`);
+    for (const block of ['cards', 'budget']) {
+      let text = '';
+      try { text = stripMarkup(page.blockHtml(block)); } catch { /* block absent on this layout */ }
+      assert.doesNotMatch(text, /To confirm|counts toward no card/, `#2250 ${name}: the ${block} block shows no heading or notice`);
+    }
   }
   // A second, real gap keeps today's behaviour: everything withheld.
   for (const [name, rows] of [

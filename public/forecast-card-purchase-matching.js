@@ -1586,7 +1586,9 @@
           estimateReason: CARD_STRICT_ESTIMATE_REASONS[CARD_BILLS_NOTE_ESTIMATE_BASIS] } : {}),
       ...(destinationEstimate && !noteEstimate
         ? { trust: 'estimated', estimateBasis, estimateReason: CARD_ESTIMATE_REASONS[estimateBasis] } : {}),
-      ...(destinationEstimate ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
+      // #2250 / #2005: on the unconfirmed-only path the page says nothing extra: the estimate tag stays internal,
+      // so no To-confirm rows (and so no heading or notice) are published.
+      ...(destinationEstimate && !unconfirmedShortfall ? { toConfirm: [...destinationUnconfirmed.map(leg => coverageRowFor({ basis: CARD_DESTINATION_ESTIMATE_BASIS,
           question: cardPaymentDestinationConflict(leg.tx)
             ? 'To confirm: which card did this pay? Its payee, category and note don\'t agree on one card.'
             : 'To confirm: which card did this pay?',
