@@ -38,6 +38,9 @@ html.stack-view .sc-savings .sc-paid{color:#075d35}
 html.stack-view .sc-n{font-size:17px;font-weight:600;display:block}
 html.stack-view .sc-a{font-size:18px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 html.stack-view .sc-a i{font-style:normal;font-weight:500;opacity:.68}
+html.stack-view .sc-fd{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+html.stack-view .sc-badge{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:700;letter-spacing:0;padding:5px 14px;border-radius:99px;background:var(--sc-ink);color:var(--sc-k)}
+html.stack-view .sc-fd-under{font-size:13px;font-weight:500;color:var(--sc-ink);opacity:.72;letter-spacing:0}
 html.stack-view .sc-mini{display:block;height:6px;border-radius:3px;background:var(--sc-bar);margin-top:8px;overflow:hidden}
 html.stack-view .sc-mini i{display:block;height:100%;border-radius:3px;background:var(--sc-ink)}
 html.stack-view [data-stack-sheet]{cursor:pointer}

@@ -66,8 +66,10 @@ async function proveSavingsRowsFundedNeeded() {
   assert.equal(spend.status, 'known', 'loom has a tagged purchase');
   assert.ok(spend.amount > 0 && spend.amount !== item.saved, 'the tagged amount differs from funded, so the row tells them apart');
   assert.ok(withTag.loomRow, 'loom has a row that opens');
-  assert.equal(walk(withTag.loomRow).text, 'Invented loom | $250.34 | of $251.85',
-    'the row says the sheet\'s Funded (the current share): one format, no spent line, no sentence');
+  // The share ($250.34) is the whole claim (goal $251.85 less Spent): the published flag badges it, Spent reads of the Goal.
+  assert.equal(walk(withTag.loomRow).text, `Invented loom | ✓ | Funded | ${cents(spend.amount)} spent of $251.85`,
+    'the row says the sheet\'s Spent of the Goal beneath the Funded badge');
+  assert.ok(/sc-badge/.test(withTag.loomRow));
   assert.ok(!/width:/.test(withTag.loomRow), 'no bar draws a share the sheet withholds');
 
   // This single observation proves the tally only. A past opening allocation requires an earlier qualified reading.
@@ -87,9 +89,10 @@ async function proveSavingsRowsFundedNeeded() {
   assert.ok(plainItem, 'loom is on the untagged card too');
   if (plainRow) {
     // Savings blitz S2: the loom is funded to its need, and the row has the one format, funded of goal, with no badge and no bar.
-    assert.equal(walk(plainRow).text, `Invented loom | ${cents(plainItem.saved)} | of ${cents(plainItem.saved)}`,
-      'control: a funded item reads funded of goal');
-    assert.ok(!/sc-badge/.test(plainRow) && !/width:/.test(plainRow), 'no badge and no bar');
+    // Funded to its whole claim with a published Spent of $0 for its tag: the badge, and that published zero of the Goal beneath it.
+    assert.equal(walk(plainRow).text, `Invented loom | ✓ | Funded | $0 spent of ${cents(plainItem.needed)}`,
+      'control: a funded item with a published Spent of $0 reads "$0 spent of" its goal');
+    assert.ok(/sc-badge/.test(plainRow) && !/width:/.test(plainRow), 'the funded row has the badge and no bar');
   }
 }
 

@@ -82,7 +82,7 @@ async function proveSavingsRefundPosting() {
     const sheet = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
     const row = page.blockHtml('cards').match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
     assert.match(sheet, />Spent<\/dt><dd[^>]*>\$0<\/dd>/, 'the published zero is not unknown');
-    assert.ok(row && !/spent/.test(row), 'the card row is one format, funded of goal; the proved zero is in the sheet (above)');
+    assert.match(row, /\$0 spent/, 'the card and detail both show the proved zero');
   }
 
   // The served Stack uses the actual observer's group IDs and the actual
@@ -105,13 +105,12 @@ async function proveSavingsRefundPosting() {
       spent, state + ': only the grouped refund reduces item spend');
     const card = page.blockHtml('cards');
     const item = card.match(/<li[^>]*data-stack-sheet="savings:commitment:trip"[\s\S]*?<\/li>/)?.[0];
-    // Savings blitz S2: the row is one format, funded of goal, with no spent line; Spent is in the opened sheet. The row prints no
-    // saved figure the sheet calls unknown (the sheet's Funded is a dash on this single reading).
+    // The share is the whole claim (goal less Spent), so Forecast's published flag badges the row: Funded, with Spent of the Goal beneath
+    // (the same Spent the sheet prints). The sheet still shows the current Funded share, which the unlinked refund does not raise.
     const sheetText = page.sandbox.StackSheet.html(page.context(), 'savings:commitment:trip');
-    assert.ok(sheetText.includes('$' + spent), state + ': the opened sheet displays the Spent');
-    // Funded is the current share on the row and the sheet alike (Dot #2307 7566070356), so the row prints it and no spent line.
-    assert.ok(item && !/spent/.test(item) && item.includes('$' + funded) && sheetText.includes('$' + funded),
-      state + ': the row prints the current share the sheet shows, and no spent line');
+    assert.ok(sheetText.includes('$' + spent) && sheetText.includes('$' + funded), state + ': the opened sheet displays the Spent and the Funded');
+    assert.ok(item && /sc-badge/.test(item) && item.includes('$' + spent + ' spent of $650'),
+      state + ': the badge row reads the sheet\'s Spent of the Goal: ' + item);
   }
 }
 

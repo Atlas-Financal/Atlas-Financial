@@ -84,7 +84,8 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
   // Dot (#2307 7566070356): Funded is the current published share on the card, the row and the sheet, with no stored opening to prove it.
   check(`${name}: the row shows the same current share the pour publishes`, () => {
     assert.ok(s.row, 'the item has a row that opens');
-    assert.equal(walk(s.row).text, 'Invented savings goal | ' + cents(item.saved) + ' | of $100');
+    // The share is the whole claim ($100 less Spent), so the published flag badges the row with Spent of the Goal beneath.
+    assert.equal(walk(s.row).text, `Invented savings goal | ✓ | Funded | ${cents(spend.amount)} spent of $100`);
     assert.ok(item.saved > 0);
   });
   check(`${name}: the opened item shows its tally and purchases and the current share, with no stored opening`, () => {

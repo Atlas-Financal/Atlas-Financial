@@ -41,11 +41,11 @@ const card = w => ctx.module.exports.buildCardsHTML({ ...w, plan: {}, recommenda
 const rowText = html => html.split('<li')[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const withheld = rowText(card(retained)), now = rowText(card(current));
 // Forecast's published fundingBasis (funded: true) is the badge, spent or not; a retained Spent is never shown as current.
-// Savings blitz S2: the row is one format, funded of goal, for a retained or a current Spent alike; Spent and its date live in the sheet.
-assert.match(withheld, /\$300 of \$300/, 'the row reads funded of goal even when the Spent is a retained one: ' + withheld);
-assert.ok(!/Funded|spent|as of/.test(withheld), 'a retained Spent never shows on the row: ' + withheld);
-assert.match(now, /\$300 of \$300/, 'a current Spent reads the same way: ' + now);
-assert.ok(!/Funded|spent|as of/.test(now), 'no spent line on the row: ' + now);
+assert.match(withheld, /Funded/, 'the published funded flag badges the item even when the Spent is a retained one: ' + withheld);
+assert.match(withheld, /\$300 funded \u00b7 \$39\.99 spent \u00b7 as of Nov 12/, 'the card row names the retained Spent with its date: ' + withheld);
+assert.doesNotMatch(withheld, /spent of/, 'a retained Spent never reads as the current "spent of" line: ' + withheld);
+assert.match(now, /Funded .*\$39\.99 spent of \$300/, 'the same Spent as a current figure reads "spent of" the Goal with no date: ' + now);
+assert.ok(!/as of/.test(now));
 // No published basis is unknown, never unfunded: no badge, and no invented "of" figure.
 const noBasis = { ...summary, stackSummary: { savings: { ...summary.stackSummary.savings, details: [{ key: 'g', ...detail, fundingBasis: undefined }] } } };
 const unknown = rowText(ctx.module.exports.buildCardsHTML({ ...current, plan: {}, recommendation: { payPeriodViews: [noBasis] }, selectedPeriodKey: 'k' })
