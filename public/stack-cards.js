@@ -356,7 +356,7 @@
       if (funded == null) return row(i.label, null, null, null, null, target);
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
-      if (facts && facts.basisFunded === true && goal != null) {
+      if (facts && (facts.basisFunded === true || facts.spentGoal === true) && goal != null) {
         var under = facts.spentText != null ? facts.spentText + ' spent of ' + goal
           : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
         return fundedRow(i.label, i.trust, under, target);

@@ -188,7 +188,7 @@ async function proveSavingsFundingBasis() {
   const overspent = await opened(await update(overspend, expensive, 1, 50370));
   assert.equal(overspent.spend.amount, 260);
   assert.equal(overspent.fundingBasis?.plannedCost, 251.85);
-  assert.equal(overspent.fundingBasis?.funded, false, 'spent at or above the goal: the published claim is zero, so there is nothing to be funded (never badged funded; Dot #2307, Lead)');
+  assert.equal(overspent.fundingBasis?.funded, false, 'spent at or above the goal: the published claim is zero, so the SHARED funded flag stays false (Dot #2307, #2422 ruling: the current-page badge is the separate spentGoal fact, see savings-open-goal-spent-badge.js)');
 }
 
 async function proveTallyOnlyOpeningAfterPayPeriodRoll() {

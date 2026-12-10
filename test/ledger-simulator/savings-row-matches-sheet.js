@@ -111,18 +111,19 @@ async function proveSavingsRowMatchesSheet() {
   assert.equal(rowLine(dropped), '$211.85 | of $251.85', 'a lower balance on the next reading removes the badge');
   assert.ok(!/sc-badge/.test(dropped.rowHtml));
 
-  // (6) An overspent item has a zero claim: nothing is left to fund, so its share is 0 and it is never badged funded (Dot, #2307).
+  // (6) An overspent open item has a zero claim: nothing is left to fund, so its share is 0 and the sheet is unchanged. Rebaselined (Dot,
+  // #2307 7585636653): the row now reads Funded with Spent of Goal (display only; no cash backing is asserted, no allocation changes).
   const over = merge(purchase(1, 26000));
   const overspent = await read(over, { cold: false, balance: 60000 });
   assert.deepEqual(sheet(overspent).slice(0, 2), ['$0', '$260']);
-  assert.equal(rowLine(overspent), '$0 | of $251.85');
-  assert.ok(!/sc-badge/.test(overspent.rowHtml), 'an overspent item is not badged');
+  assert.equal(rowLine(overspent), '✓ | Funded | $260 spent of $251.85');
+  assert.ok(/sc-badge/.test(overspent.rowHtml), 'an open goal spent at or above its goal is badged Funded');
 
   // Next reads the same present-day Savings evidence, without offering a
   // new sheet or turning a reduced remaining need into an opening balance.
   for (const [event, warmOpening, expected] of [
     [posted, true, '✓ | Funded | $39.99 spent of $251.85'],
-    [over, true, '$0 | of $251.85'],
+    [over, true, '$0 | of $251.85'], // Next keeps the shared flag: the current-page spent-goal badge does not reach it (Dot, #2422 ruling)
     [posted, false, '✓ | Funded | $39.99 spent of $251.85'],
   ]) {
     const memory = Memory.create();

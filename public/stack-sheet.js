@@ -236,6 +236,8 @@
       retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
       retainedLine: retainedAsOf ? txMoney(known) + ' spent · as of ' + date(retainedAsOf) : null,
       basisFunded: basis ? basis.funded : null, plannedText: basis ? txMoney(basis.plannedCost) : null,
+      // Current-page display fact: an open goal spent at or above its Goal with nothing left to claim (separate from the shared funded flag).
+      spentGoal: basis && item.spentGoal && num(item.spentGoal.plannedCost) && !retainedAsOf && spent != null,
       completedText: item.completed && num(item.completed.plannedCost) ? txMoney(item.completed.plannedCost) : null };
   }
 
