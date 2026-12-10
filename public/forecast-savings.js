@@ -1384,6 +1384,17 @@
     for (const payment of recon?.coveragePolicy?.payments || []) {
       const [leg, duplicate] = packet.transactions.filter(tx => tx?.coverageRef === payment.debitRef);
       const cutoff = dates.get(householdCashLocationId(leg));
+      // A proved payment from Savings on or after the balance date is NOT in the reported stock. Keep it apart from the item's own reserve:
+      // a finished goal holds no reserve of its own but still owes this payment once (Codex P1 on #2395). Same-day order is unknown.
+      if (leg && !duplicate && leg.pending === false && savingsDate(cutoff) && !datedLiabilities && leg.date >= cutoff) {
+        for (const part of payment.allocations || []) {
+          const target = purchases.get(part.purchaseRef);
+          if (!target) continue;
+          const amt = savingsCents(part.amount), ok = ['resolved', 'awaiting-coverage'].includes(recon.annotations?.get(part.purchaseRef)?.status);
+          const running = (target.after || 0) + (amt || 0);
+          target.after = amt == null || !ok || leg.date === cutoff || !ledgerInt(running) ? NaN : running;
+        }
+      }
       // Backing also deducts approved dated liabilities; Stack uses its own
       // reported-stock basis, so only a debit reflected by that date releases.
       if (!leg || duplicate || leg.pending !== false || !savingsDate(cutoff) || (!datedLiabilities && leg.date > cutoff)) continue;
@@ -1409,7 +1420,7 @@
         && (datedLiabilities || tx.date <= dates.get(householdCashLocationId(tx)))
         && (typeof tx.cardPaymentNoteDestination === 'string'
           ? row.accounts.has(tx.cardPaymentNoteDestination) : isTdCardPaymentIdentity(tx)));
-      out.set(key, { net: row.net, evidence: row.evidence,
+      out.set(key, { net: row.net, evidence: row.evidence, afterCents: row.after === undefined ? 0 : row.after,
         cents: !unplaced && [row.net, row.cents, row.paid, row.planned].every(ledgerInt)
           ? Math.max(0, Math.min(cap, row.paid, row.net) - row.cents) : null });
     }
@@ -1847,9 +1858,11 @@
       if (cents == null) return hold;
       // A finished goal's tagged row is its record only, EXCEPT a physical debit from a reported Savings account that is pending or dated
       // on or after that account's balance date: that cash left the pot after the reading and counts once (Lead, #2307).
-      if (finishedOwner && finishedOwner.has(tx.id)) {
+      // A finished goal's CARD purchase keeps its coverage reference for payment reconciliation: a Savings payment for it made after the
+      // balance date left the pot once, although the finished goal itself claims nothing (Codex P1 on #2395).
+      if (finishedOwner && finishedOwner.has(tx.id) && !isRevolvingCardAccount(tx)) {
         const fid = householdCashLocationId(tx), fcut = cutoffOf(fid);
-        if (isRevolvingCardAccount(tx) || !(cents > 0) || !(tx.accountRole === 'household-reserve' || accounts.has(fid))
+        if (!(cents > 0) || !(tx.accountRole === 'household-reserve' || accounts.has(fid))
           || !(tx.pending === true || !savingsDate(fcut) || tx.date >= fcut)) continue;
       }
       if (isRevolvingCardAccount(tx)) { if (cents > 0 && tx.coverageRef) cardRefs.add(tx.coverageRef); continue; }
