@@ -217,9 +217,11 @@
   // included (a retained one too, as the sheet prints it), or null when it is withheld or unpublished. Null without tagged spending.
   function savingsRowFacts(item) {
     const F = ctx.Forecast, overlay = ctx.data?.liveOverlay;
-    if (!item || item.ownerPaid || !item.itemFunding || !F?.savingsLinkTarget?.displaySpend) return null;
+    // An owner-closed goal (completed) has no funding but carries the same published Spent the sheet prints.
+    const ownerDone = !!item && item.ownerPaid === true && !!item.completed;
+    if (!item || (item.ownerPaid && !ownerDone) || (!item.itemFunding && !ownerDone) || !F?.savingsLinkTarget?.displaySpend) return null;
     const spend = F.savingsLinkTarget.displaySpend(item, F.budgetAsOf(ctx.data), overlay);
-    const share = num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
+    const share = item.itemFunding && num(item.itemFunding.funded.amount) ? item.itemFunding.funded.amount : null;
     const known = spend?.status === 'known' && num(spend.amount) && spend.amount >= 0 ? spend.amount : null;
     // A retained earlier Spent is not the current one: it carries its date (the sheet's '· as of <date>') and is never
     // counted as current Spent, so the row cannot badge or print it as if it were today's.
