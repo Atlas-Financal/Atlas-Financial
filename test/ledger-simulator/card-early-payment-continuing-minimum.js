@@ -42,6 +42,10 @@ async function read(rows, { closeDay = 1, statement = true } = {}) {
   const next = views.find(v => rowsOf(v).some(b => b.date === '2026-11-25'));
   return { due, row: due && rowsOf(due).find(b => b.date === DUE), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views };
 }
+const creditLine = v => v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
+const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surplusCredit: v.stackSummary.surplus.terms.credit,
+  billsCardMinimum: v.stackSummary.bills.cardMinimums.find(c => c.debtId === 'travelvisa').amount, billsOther: v.stackSummary.bills.other,
+  assignedBills: v.predictedEndingBalanceTerms.assignedBills, surplus: v.stackSummary.surplus.amount });
 const pick = r => r && [r.householdPaymentStatus ?? null, r.cashPaid ?? null, r.cashSentDates ?? null, r.cashInclusionStatus ?? null, r.additionalCashRequired ?? null];
 
 async function proveEarlyPaymentCoversContinuingMinimum() {
@@ -56,23 +60,47 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(covered.earlier.length, 0, 'no minimum row for this card in the earlier period');
   // One payment settles one occurrence: the following month stays unpaid.
   assert.equal(covered.next.householdPaymentStatus ?? null, null, 'the next month is not settled by this payment');
+  // The due period is still upcoming, and the Credit line there reads the occurrence's own posted proof (not the generic future-paid total).
+  assert.equal(covered.due.role, 'future', 'the due period is still upcoming');
+  const line = creditLine(covered.due);
+  assert.equal(JSON.stringify([line.minimumCovered.value, line.minimumCovered.trust, line.minimumPaid.amount, line.minimumPaid.trust]),
+    JSON.stringify([true, 'calculated', minimum, 'calculated']), 'the upcoming Credit line reads the minimum covered by the earlier payment');
+  assert.equal(line.paidToward.amount, 0, 'the generic future paid-toward figure stays unobserved (not opened)');
+  assert.ok(line.paidToward.reasons.includes('future-not-observed'));
+  // Deductions: the cash stays on its original date and the due period's Bills / Credit / Surplus figures are exactly the ones an
+  // unpaid minimum gives (this patch changes what is read as covered, never what is deducted); a paid tick cannot hide a second reserve.
+  const unpaidBase = await read([]);
+  assert.equal(JSON.stringify(deductions(covered.due)), JSON.stringify(deductions(unpaidBase.due)), 'no deduction moves with the coverage read');
+  assert.equal(JSON.stringify(deductions(covered.due)), JSON.stringify({ creditDeduction: minimum, surplusCredit: minimum, billsCardMinimum: minimum,
+    billsOther: 0, assignedBills: minimum, surplus: 825 }), 'the deductions are the minimum once each');
   // (2) Unpaid: no payment, the same row reads still due.
   const unpaid = await read([]);
   assert.equal(unpaid.row.householdPaymentStatus ?? null, null, 'unpaid: no household payment status');
   assert.equal(unpaid.row.status, 'still due');
+  assert.equal(creditLine(unpaid.due).minimumCovered.value, 'unknown', 'no proof: the upcoming Credit line stays unobserved');
+  assert.equal(creditLine(unpaid.due).minimumPaid.amount, null);
   // (3) Not covered: a payment below the minimum does not read paid (the owner's rule: covered reads paid, otherwise unpaid).
   const partial = await read(pay(10, ASOF));
   assert.notEqual(partial.row.householdPaymentStatus, 'paid', 'a payment below the minimum does not read paid');
   assert.equal(partial.row.status, 'still due', 'and the row stays still due');
+  assert.equal(creditLine(partial.due).minimumCovered.value, 'unknown', 'a part payment does not make the upcoming Credit line covered');
   // (4) Unrelated payment: a payment whose note names another card does not count toward this card.
   const unrelated = await read(pay(minimum, ASOF, 'card payment: Amazon Mastercard'));
   assert.notEqual(unrelated.row.householdPaymentStatus, 'paid', 'a payment to another card does not pay this minimum');
+  assert.equal(creditLine(unrelated.due).minimumCovered.value, 'unknown', 'an unrelated payment leaves the Credit line unobserved');
+  // (4b) A pending payment, and a payment with no card-side credit, are not posted proof.
+  const pending = await read([['bills', minimum, ASOF, 'cash', { pending: true, payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: 'card payment: Travel Visa' }]]);
+  assert.equal(creditLine(pending.due).minimumCovered.value, 'unknown', 'a pending payment is not posted proof');
+  assert.notEqual(pending.row.householdPaymentStatus, 'paid');
   // (5) Before this statement's cycle opened (closed on the 2nd, so it opens on the 2nd): a payment on the 1st belongs to the earlier statement.
   const stale = await read(pay(minimum, '2026-10-01'), { closeDay: 2 });
   assert.notEqual(stale.row.householdPaymentStatus, 'paid', 'a payment before the cycle opened does not pay this statement');
+  assert.equal(creditLine(stale.due).minimumCovered.value, 'unknown', 'a payment from an earlier cycle does not cover this Credit line');
   // (6) Without the statement record the occurrence is only estimated, so no payment status is established (the shape this rework replaces).
   const estimated = await read(pay(minimum, ASOF), { statement: false });
   assert.notEqual(estimated.row && estimated.row.householdPaymentStatus, 'paid', 'an estimated occurrence is not marked paid');
+  const estimatedDue = estimated.views.find(v => v.role === 'future' && (v.bills || []).some(b => b.id === 'travel' && b.date === DUE));
+  if (estimatedDue) assert.equal(creditLine(estimatedDue).minimumCovered.value, 'unknown', 'an unconfirmed statement never covers the Credit line');
 }
 module.exports = { proveEarlyPaymentCoversContinuingMinimum, read };
 if (require.main === module) proveEarlyPaymentCoversContinuingMinimum().then(() => console.log('PASS'), e => { console.error(e); process.exit(1); });
