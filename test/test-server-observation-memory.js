@@ -28,6 +28,11 @@ if (process.env.ATLAS_SYNTHETIC_OBSERVATION_PRELOAD === '1') {
       const bytes = process.env.ATLAS_SYNTHETIC_OBSERVATION_CANONICAL || JSON.stringify(Fixture.canonical());
       return args[0] ? bytes : Buffer.from(bytes);
     }
+    if (process.env.ATLAS_SYNTHETIC_OBSERVATION_IDENTITY && typeof file === 'string'
+      && path.resolve(file) === path.join(ROOT, 'docs', 'connectivity', 'transaction-identity.json')) {
+      const bytes = process.env.ATLAS_SYNTHETIC_OBSERVATION_IDENTITY;
+      return args[0] ? bytes : Buffer.from(bytes);
+    }
     return read.call(this, file, ...args);
   };
   Date.now = () => Date.parse(process.env.ATLAS_LIVE_OVERLAY_NOW);
@@ -147,12 +152,12 @@ function startupPort(child) {
     });
   });
 }
-async function atlas(mock, { mcp = false, canonical = null, preload = null } = {}) {
+async function atlas(mock, { mcp = false, canonical = null, preload = null, env: extraEnv = null } = {}) {
   const auth = mcp ? await oauthIssuer() : null;
   const child = spawn(process.execPath, ['--require', __filename, ...(preload ? ['--require', preload] : []), path.join(ROOT, 'server.js')], {
     cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...environment(mock.base),
       PORT: '0', SITE_PASSWORD: PASS, SESSION_SECRET: SECRET,
-      ATLAS_ASSISTANT_TOKEN: TOKEN, ATLAS_SYNTHETIC_OBSERVATION_PRELOAD: '1',
+      ATLAS_ASSISTANT_TOKEN: TOKEN, ATLAS_SYNTHETIC_OBSERVATION_PRELOAD: '1', ...(extraEnv || {}),
       ...(canonical ? { ATLAS_SYNTHETIC_OBSERVATION_CANONICAL: JSON.stringify(canonical) } : {}),
       ...(auth ? { ATLAS_MCP_RESOURCE_URL: MCP_RESOURCE, ATLAS_OAUTH_ISSUER: auth.issuer, ATLAS_OAUTH_JWKS_URI: auth.jwks } : {}) } });
   // Capture privately; publish only the test's own closed counts/timings.

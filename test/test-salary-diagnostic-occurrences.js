@@ -66,7 +66,9 @@ function observe(x) {
   delete conserved.observationReceipt.salaryMatcherDiagnostic;
   const disabled = O.observe({ ...clone(x), salaryDiagnostic: false });
   eq(conserved, disabled, 'diagnostic never changes incumbent financial fields');
-  if (old) eq(conserved, minimumCategoryExpectation(old.observe(clone(x)), x, old),
+  // The receipt-only display projection is an addition after the immutable base, not a financial field: compared without it.
+  const conservedWithoutProjection = clone(conserved); delete conservedWithoutProjection.otherIncomeReceipts;
+  if (old) eq(conservedWithoutProjection, minimumCategoryExpectation(old.observe(clone(x)), x, old),
     'immutable current-main observer conservation with exact empty protocol additions');
   eq(JSON.stringify(x), untouched, 'ledger and schedule inputs immutable');
   const diagnostic = report.observationReceipt.salaryMatcherDiagnostic;
