@@ -78,7 +78,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: 'c8f65c908a8355e00abd7e7d5647ed8882997e0e18399945782113de168f6ec6',
+    forecast: 'bd0390a1281479e6878a3f2893f59a1a452c517754e06e056990dfe364b6ad76',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -125,7 +125,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '9136127ef64e30c8d80c8339c68043647bc35420a44993a5ee65091bb6f10e7e',
+    forecast: '20086db7a2461fff292ff270bfbbb4d7c5bc432447968a62f89a70a9022e51e4',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -172,13 +172,9 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '683063e704c13ac03e42ecf515d54d89a6c24d7432b9c888001f07f233f25ac7',
+    forecast: '60bbbe8c63576fa925bc013062a7448b21b409e765b93094f1ca79b333652621',
   },
 };
-// Re-pinned for the Credit head with balance-only cards (Dale, 2026-12-09, #821 7562394748): each of the three `forecast` pins above moved
-// because a hand-entered-statement card's Credit line now carries headPair and the head's current totals sum the pairs. The independent
-// check below is unchanged and still passes: stripping exactly headPair (with the purchase-repayment fields) reproduces the previous
-// priorForecast digests byte for byte, so nothing else moved; the data publication is unchanged.
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 // #2281 B slice 1: keep the previous pins as an independent assertion.
@@ -187,12 +183,7 @@ function withoutPurchaseRepayment(forecast) {
   const value = JSON.parse(JSON.stringify(forecast));
   for (const views of [value.defaultView?.calendarPeriods, value.pastPeriodViews, value.payPeriodViews]) {
     for (const view of views || []) {
-      for (const line of view.stackSummary?.credit?.lines || []) {
-        delete line.currentPurchaseRepayment;
-        // Credit head with balance-only cards (Dale, 2026-12-09): a hand-entered-statement card publishes its own headPair
-        // (its reported balance and noted payments); nothing else on the line moved.
-        delete line.headPair;
-      }
+      for (const line of view.stackSummary?.credit?.lines || []) delete line.currentPurchaseRepayment;
       // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
       delete view.stackSummary?.credit?.totals?.currentSpent;
       delete view.stackSummary?.credit?.totals?.currentRepaid;

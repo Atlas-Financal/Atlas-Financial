@@ -46,7 +46,7 @@ function assertScheduledStacks(page) {
   assert.match(cards, /Groceries/, 'the Budget lines show');
   assert.match(cards, /Savings/, 'the Savings strip shows');
   assert.match(cards, /Invented (first|second|third) club cost/, 'the savings goals are named');
-  assert.match(credit, /Credit paid back \/ owed/, 'the Credit stack shows');
+  assert.match(credit, /Credit repaid current purchases/, 'the Credit stack shows');
   assert.match(waterfall, /Surplus after deductions —/, 'the surplus stays unavailable');
   assert.match(cards, /Bills — /, 'what was paid stays unavailable');
 }
