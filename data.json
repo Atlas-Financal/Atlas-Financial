@@ -1143,7 +1143,8 @@
                 "budgetCategory": null,
                 "confidence": "confirmed",
                 "sinkingFund": true,
-                "note": "Owner 2026-09-23: Linden birthday $500. Assigned cash date 2026-12-09. Distinct from seattle-dec (same cash date, different $1,500 travel commitment) and from christmas-2026. One cash event."
+                "settledOn": "2026-12-10",
+                "note": "Owner 2026-09-23: Linden birthday $500. Assigned cash date 2026-12-09. Distinct from seattle-dec (same cash date, different $1,500 travel commitment) and from christmas-2026. One cash event. Owner-confirmed closed 2026-12-10 (recorded on #821, comment 7585129659); settledOn is the owner-confirmation date, not a payment date."
             },
             {
                 "id": "christmas-2026",
