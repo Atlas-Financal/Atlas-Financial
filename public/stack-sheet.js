@@ -181,7 +181,9 @@
     // Goal: the planned cost Forecast publishes for the item (fundingBasis, #2249). An item with no tagged spending has no spend to
     // shrink its need, so its goal is the one its card row carries. A tagged item with no published planned cost has no goal
     // here: a dash, never the remaining need (which falls as Spent rises) and never a figure the page works out.
-    const goal = num(item.fundingBasis?.plannedCost) ? item.fundingBasis.plannedCost
+    // A mixed group prints the page-only open-member Goal (goalDisplay, #2409), withheld when unknown; the shared fundingBasis is untouched.
+    const goal = item.goalDisplay ? item.goalDisplay.plannedCost
+      : num(item.fundingBasis?.plannedCost) ? item.fundingBasis.plannedCost
       : item.itemFunding ? null : v.stackSummary.savings.items.find(entry => entry.id === item.key)?.needed;
     const goalRow = row('Goal', num(goal) ? txMoney(goal) : '\u2014');
     const spend = spendOf(item);
@@ -235,7 +237,10 @@
       spent, spentText: spent == null ? null : txMoney(spent),
       retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
       retainedLine: retainedAsOf ? txMoney(known) + ' spent · as of ' + date(retainedAsOf) : null,
-      basisFunded: basis ? basis.funded : null, plannedText: basis ? txMoney(basis.plannedCost) : null,
+      basisFunded: basis ? basis.funded : null,
+      plannedText: basis ? (item.goalDisplay ? (num(item.goalDisplay.plannedCost) ? txMoney(item.goalDisplay.plannedCost) : null) : txMoney(basis.plannedCost)) : null,
+      // The open Goal and the whole-group Spent are different rosters when a sibling left the Goal: the caption never pairs them.
+      mixedRoster: !!(item.goalDisplay && item.goalDisplay.sameRoster === false),
       // Current-page display fact: an open goal spent at or above its Goal with nothing left to claim (separate from the shared funded flag).
       spentGoal: basis && item.spentGoal && num(item.spentGoal.plannedCost) && !retainedAsOf && spent != null,
       completedText: item.completed && num(item.completed.plannedCost) ? txMoney(item.completed.plannedCost) : null };
