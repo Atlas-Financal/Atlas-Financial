@@ -75,10 +75,14 @@ const snapshots = {
     // and no amount, total or trust moved.
     // #2280: removing only Other spending details from the preceding output gives these pins.
     priorForecast: '5366070a78f9bab1441cc694cdb471f65f0bd8f2f708634a283ea792bb72829f',
+    // Credit row layout (owner, 2026-12-10): the no-feed marker (noFeed) is also stripped for this comparison.
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '5251cc227e6a31ab45273376035193d550167b92cac81a0405f4d9d9b8bfa42e',
+    // Re-pinned for the Credit row layout (owner, 2026-12-10): each no-feed card's Credit line carries the publication's own
+    // manualStatement flag as noFeed (a pass-through); the combined totals change membership (no-feed cards leave the roster). A whole-
+    // document diff against the previous pin shows only that field and the totals, with every other figure unchanged.
+    forecast: '6811c98283b75efe176cc18cc67393a318444da63ea595ce67621f59302b879c',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -125,7 +129,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: 'eec8cd12875b14f7210cd0dceff63d96320f7ff21b48af8e32d0a9bb34c25065',
+    forecast: '9dc87767933fc974373668094565cff6e45419e4ef3678557753abe89e9f667c',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -172,7 +176,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '3191b02f1466508c619f41a14ddfcfd3ce254b88e35c94c551c31fc68540403b',
+    forecast: '3c9259815b4dd1e06177fd6eb711711a69cb802e68b2c41024d1235c8a78be4e',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -183,7 +187,7 @@ function withoutPurchaseRepayment(forecast) {
   const value = JSON.parse(JSON.stringify(forecast));
   for (const views of [value.defaultView?.calendarPeriods, value.pastPeriodViews, value.payPeriodViews]) {
     for (const view of views || []) {
-      for (const line of view.stackSummary?.credit?.lines || []) delete line.currentPurchaseRepayment;
+      for (const line of view.stackSummary?.credit?.lines || []) { delete line.currentPurchaseRepayment; delete line.noFeed; }
       // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
       delete view.stackSummary?.credit?.totals?.currentSpent;
       delete view.stackSummary?.credit?.totals?.currentRepaid;

@@ -1479,7 +1479,9 @@
         ? { ...baseDeduction, target: target.amount, priorPurchaseOffset: (cents(target.amount) - cents(baseTarget.amount)) / 100 }
         : baseDeduction;
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
-      const line = { ...shown, balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
+      // A hand-entered-statement card has no transaction feed of its own (the publication's own flag, passed through unchanged):
+      // its spending is never observed, so the Credit head leaves it out and its row shows the minimum, never a spent figure.
+      const line = { ...shown, ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
           scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0),
         minimumCovered: { value: covered,
@@ -1653,7 +1655,10 @@
     // The Credit stack's own question (Dale, 2026-12-08, OD-028): what the cards were charged this period and how much of
     // it is proved repaid. Both sums run over exactly the listed cards (the HELOC has its own ledger) and are withheld
     // whole when any listed card lacks either figure: never a false zero, never a total of incomplete cards.
-    const listedCards = lines.filter(line => line.id !== 'heloc');
+    // Owner (Dale, 2026-12-10, #821 7573481997): the head sums the cards whose period spending is observed, the same roster on
+    // both sides. A card with no transaction feed (whose spending Forecast does not publish) never withholds it; a fed card that is held
+    // or missing a figure still does.
+    const listedCards = lines.filter(line => line.id !== 'heloc' && !(line.noFeed === true && cents(line.spent?.amount) === null));
     const missing = listedCards.filter(line => cents(line.spent?.amount) === null || cents(line.currentPurchaseRepayment?.amount) === null);
     const sumOf = key => missing.length || !listedCards.length
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(missing.flatMap(line => (line.spent?.reasons || []).concat(line.currentPurchaseRepayment?.reasons || [])))] }

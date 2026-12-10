@@ -202,7 +202,7 @@ async function run() {
   const tvStackRow4 = (/data-stack-sheet="card:travelvisa"[\s\S]*?<\/button>/.exec(creditHtml4) || [])[0] || '';
   // #2281 (b): the $20 posted payment is not proved against any current purchase (its allocation is unavailable) and the card's
   // spending is withheld, so the row reads "— / —" (it read "+$20 / —" before). Never "$0" on either side.
-  ok(/Invented travelvisa — \/ —$/.test(text(tvStackRow4)) && !/\$/.test(text(tvStackRow4)),
+  ok(/Invented travelvisa(?: \$[\d,]+)? — \/ —$/.test(text(tvStackRow4)) && !/\$/.test(text(tvStackRow4).replace(/Invented travelvisa \$[\d,]+/, 'Invented travelvisa')),
     'Credit stack displays "— / —", not "$0" or the unproved $20, when spending and repayment are both unavailable');
   const wf4 = page4.sandbox.StackWaterfall.html(ctx4, { creditOpen: true });
   const tvDrop4 = readWaterfallDropdown(wf4).get('travelvisa');

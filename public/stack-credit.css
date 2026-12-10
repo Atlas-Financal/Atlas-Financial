@@ -49,6 +49,7 @@ html.stack-view .stack-credit-name .stack-credit-min { margin-top: 6px; }
 /* The row's right-hand figure "X / minimum" (Dale, 2026-11-20): X in green when the minimum is covered, in red when
  * spending is above payments, plain otherwise; the "/ min" is always muted. The soft treatment is per field. */
 html.stack-view .stack-credit-fig { font-size: 19px; font-weight: 800; letter-spacing: -.02em; color: var(--stack-on); white-space: nowrap; }
+html.stack-view .stack-credit-mn { font-size: 15px; font-weight: 600; }
 html.stack-view .stack-credit-x.is-good, html.stack-view .stack-sheet .stack-credit-x.is-good { color: var(--stack-good); }
 html.stack-view .stack-credit-x.is-bad, html.stack-view .stack-sheet .stack-credit-x.is-bad { color: var(--stack-togo); }
 html.stack-view .stack-credit-of { font-style: normal; font-weight: 500; color: var(--stack-on2); }

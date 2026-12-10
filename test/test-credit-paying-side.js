@@ -66,6 +66,18 @@ function unconfirmedText(page, id) {
 }
 
 // Reconcile the displayed amounts in cents. Separate withholding checks cover unknown figures.
+// Owner, 2026-12-10: the combined line sums the fed cards whose spending is observed (a no-feed card never withholds it), so in an
+// invented world whose fed cards are all observed it publishes; it is a dash only where Forecast withholds it. Either way the head
+// prints exactly the published totals, whole dollars.
+function headMatchesPublished(card, totals) {
+  if (totals.currentSpent.amount === null || totals.currentRepaid.amount === null) {
+    assert.equal(totals.currentSpent.amount, null); assert.equal(totals.currentRepaid.amount, null);
+    return assert.match(card, /data-stack-credit-total data-unpublished>—</);
+  }
+  const dollars = amount => '$' + Math.round(amount).toLocaleString('en-US');
+  const head = (/data-stack-credit-total>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(card) || [])[1] || '';
+  assert.equal(head.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(), dollars(totals.currentRepaid.amount) + ' / ' + dollars(totals.currentSpent.amount));
+}
 const sumOf = (credit, key) => credit.lines.reduce((sum, line) =>
   sum + Math.round((line[key].amount ?? 0) * 100), 0) / 100;
 
@@ -95,11 +107,15 @@ function checkPayment(page, amount, trust, reason, cardId = 'travelvisa', covere
   // (estimated, like the paying-side total) instead of withholding it (Credit stack, Dale 2026-12-09; test/ledger-simulator/card-no-payment-known-zero-repaid.js).
   assert.equal(line.currentPurchaseRepayment.amount, repaid);
   if (repaid === 0) assert.equal(line.currentPurchaseRepayment.trust, 'estimated', 'never surer than the paying-side total it rests on');
-  if (repaid === 0) assert.equal(plain(row).replace(/^.*?(\$[\d,.]+).*$/, '$1').match(/\$/g).length, 1, 'the row prints only the known zero repaid');
-  else assert.doesNotMatch(plain(row), /\$/, 'the row prints no paying-side amount');
+  // Owner, 2026-12-10: the row also carries the card's published balance under its name and, for a card whose spending is proved
+  // zero, its minimum on the right instead of the pair. Neither is a paying-side amount, so they are set aside here.
+  const figuresOf = html => plain(html.replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '').replace(/<span class="stack-credit-mn[\s\S]*?<\/span>/g, ''));
+  const minimumOnly = /<span class="stack-credit-mn/.test(row);
+  if (minimumOnly) assert.doesNotMatch(figuresOf(row), /\$/, 'a proved-zero card shows its minimum, no pair and no paying-side amount');
+  else if (repaid === 0) assert.equal(figuresOf(row).replace(/^.*?(\$[\d,.]+).*$/, '$1').match(/\$/g).length, 1, 'the row prints only the known zero repaid');
+  else assert.doesNotMatch(figuresOf(row), /\$/, 'the row prints no paying-side amount');
   // The head prints the withheld current-spending totals: one dash. The published paid back / target totals still reconcile, worked from the lines.
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
-  assert.equal(credit.totals.currentRepaid.amount, null);
+  headMatchesPublished(page.card, credit.totals);
   assert.equal(credit.totals.paidBack.amount, sumOf(credit, 'paidBack'));
   assert.equal(credit.totals.target.amount, sumOf(credit, 'target'));
   const sheetHtml = page.sheet(cardId);
@@ -564,7 +580,7 @@ function checkWithheld(page, reason) {
   assert.equal(line.minimumCovered.value, 'unknown');
   // #2281 (b): the head prints the current-spending totals (withheld here: one dash). The published paid back stays withheld and the published
   // target still reconciles with the lines, as the head used to print them ("— / $target").
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+  headMatchesPublished(page.card, page.credit.totals);
   assert.equal(page.credit.totals.paidBack.amount, null);
   assert.equal(page.credit.totals.target.amount, sumOf(page.credit, 'target'));
 }
@@ -650,8 +666,10 @@ test('an unidentified reversal withholds the due card checks, coverage bar and r
   const row = page.card.match(/<li><button[^>]*data-stack-sheet="card:travelvisa"[\s\S]*?<\/li>/)[0];
   // #2281 (b): the row prints the proved repayment of current spending (withheld here: a dash named "not available"), not the paying-side 43,
   // which stays published on the line (asserted above for the reversal case).
-  assert.match(row, /aria-label="not available"/);
-  assert.doesNotMatch(row, /\$43|aria-label="Paid back/);
+  // Owner, 2026-12-10: this card's spending is proved zero, so it has no pair at all: its right side is its published minimum (the
+  // plan's, unaffected by the unidentified return, which withholds only the paid state shown nowhere on the row).
+  assert.match(row, /<span class="stack-credit-mn">Minimum \$20<\/span>/);
+  assert.doesNotMatch(row, /\$43|aria-label="Paid back|stack-credit-x/);
   assert.doesNotMatch(row, /aria-label="Minimum covered|is-good|stack-credit-tick is-on/);
   assert.match(page.card, /class="stack-credit-bar[^"]*"[^>]*><i style="width:0(?:\.0)?%"/);
   const sheet = page.sheet('travelvisa');
@@ -928,7 +946,7 @@ function assertReversalWithheld(page) {
   }
   // #2281 (b): the head prints the current-spending totals (withheld here: one dash). The published paid back stays withheld and the published
   // target still reconciles with the lines, as the head used to print them ("— / $target").
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+  headMatchesPublished(page.card, page.credit.totals);
   assert.equal(page.credit.totals.paidBack.amount, null);
   assert.equal(page.credit.totals.target.amount, sumOf(page.credit, 'target'));
   assert.doesNotMatch(creditLineHtml(page, 'travelvisa'), /stack-credit-tick is-on/);
@@ -981,7 +999,7 @@ function assertAmbiguousIdentityWithheld(page, reason = 'paying-side-evidence-un
   assert.doesNotMatch(creditLineHtml(page, 'cashback'), /stack-credit-tick is-on/);
   // #2281 (b): the head prints the current-spending totals (withheld here: one dash). The published paid back stays withheld and the published
   // target still reconciles with the lines, as the head used to print them ("— / $target").
-  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
+  headMatchesPublished(page.card, page.credit.totals);
   assert.equal(page.credit.totals.paidBack.amount, null);
   assert.equal(page.credit.totals.target.amount, sumOf(page.credit, 'target'));
   for (const id of ['travelvisa', 'cashback']) {

@@ -132,12 +132,12 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     const rows = await page.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
     if (stub) {
       ok(JSON.stringify(rows) === JSON.stringify(['Blue Visa +$400 / $400',
-        'Green Card +$100 / $260', 'Red Card \u2014 / \u2014', 'Gold Card $0',
+        'Green Card +$100 / $260', 'Red Card \u2014 / \u2014', 'Gold Card Minimum $10',
         'Line of credit \u2014 / $210']), 'one row per published line, each repaid over spent (#2281 b; the HELOC keeps its minimum)', JSON.stringify(rows));
       ok(!(await page.$('.stack-credit-x.is-bad')), 'no red net on any row: a card behind reads its paid back, plain');
       const green = await page.$eval('.stack-credit-x.is-good', el => getComputedStyle(el).color);
       ok(green === 'rgb(15, 122, 67)', 'a card paid back to its target is green', green);
-      ok(!(await page.$('.stack-credit-tick')) && !(await page.$('.stack-credit-name small')), 'a row prints no check mark, balance snapshot or second line (owner, Dale, 2026-12-02)');
+      ok(!(await page.$('.stack-credit-tick')) && (await page.$$eval('.stack-credit-name small', els => els.every(e => e.classList.contains('stack-credit-bal')))), 'a row prints no check mark; the only second line is a published balance (owner, Dale, 2026-12-10, which replaces the 2026-12-02 rule)');
     } else ok(rows.length === 6, 'six lines', String(rows.length));
     // Row layout (the shell's bare button reset must not zero a row's divider or padding), and the text keeps its lines at the
     // design's card width (a 414px viewport gives the 358px card the mock uses; the page gutter itself is DISPLAY's).
@@ -176,13 +176,13 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await settle(fp);
       const frows = await fp.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
       ok(JSON.stringify(frows) === JSON.stringify(['Blue Visa +$400 / $400', 'Green Card +$100 / $260',
-        'Red Card \u2014 / \u2014', 'Gold Card $0', 'Line of credit \u2014 / $210']), 'each row reads repaid over spent (#2281 b)', JSON.stringify(frows));
+        'Red Card \u2014 / \u2014', 'Gold Card Minimum $10', 'Line of credit \u2014 / $210']), 'each row reads repaid over spent (#2281 b)', JSON.stringify(frows));
       const colour = sel => fp.$eval(sel, el => getComputedStyle(el).color);
       ok(!(await fp.$('.stack-credit-x.is-bad')) && (await colour('.stack-credit-x.is-good')) === 'rgb(15, 122, 67)',
         'no red; a card paid back to its target is green');
-      const plain = await fp.$$eval('.stack-credit-fig', els => els.map(el => { const x = el.querySelector('.stack-credit-x'); return (x.classList.contains('is-good') ? 'is-good' : x.classList.contains('is-bad') ? 'is-bad' : 'plain'); }));
-      ok(JSON.stringify(plain) === JSON.stringify(['is-good', 'plain', 'plain', 'plain', 'plain']), 'only the card paid back to its target is coloured', plain.join());
-      ok(!(await fp.$('.stack-credit-tick')) && !(await fp.$('.stack-credit-name small')), 'no row prints a check mark, balance snapshot or second line (owner, Dale, 2026-12-02)');
+      const plain = await fp.$$eval('.stack-credit-fig', els => els.map(el => { const x = el.querySelector('.stack-credit-x'); return !x ? 'none' : (x.classList.contains('is-good') ? 'is-good' : x.classList.contains('is-bad') ? 'is-bad' : 'plain'); }));
+      ok(JSON.stringify(plain) === JSON.stringify(['is-good', 'plain', 'plain', 'none', 'plain']), 'only the card paid back to its target is coloured (the proved-zero card has no pair: its right side is its minimum)', plain.join());
+      ok(!(await fp.$('.stack-credit-tick')) && (await fp.$$eval('.stack-credit-name small', els => els.every(e => e.classList.contains('stack-credit-bal')))), 'no row prints a check mark; the only second line is a published balance (owner, Dale, 2026-12-10, which replaces the 2026-12-02 rule)');
       const mutedOf = await fp.$eval('.stack-credit-of', el => getComputedStyle(el).fontWeight);
       ok(mutedOf === '500', 'the "/ min" is the lighter weight');
       await fp.click('[data-stack-sheet="card:travelvisa"]');
