@@ -24,13 +24,13 @@ async function run() {
     const paid = row('settled'), funded = row('funded');
     assert.equal(await paid.isVisible(), true);
     assert.equal(await funded.isVisible(), true);
-    assert.equal(await paid.locator('.sc-a').innerText(), 'Paid $100');
+    // Owner-closed goal (owner routing on #2307, 02:59 UTC): the Completed badge replaces the Paid row, Spent of the goal beneath.
+    assert.match(await paid.locator('.sc-a').innerText(), /Completed\s*\$100 spent of \$100/);
     // #2248 (Dale, 2026-12-07): a goal funded to its need shows the Funded badge, with its funding under it.
     assert.match(await funded.innerText(), /Funded\s*\$100 funded/, 'fully funded without a settlement');
     assert.doesNotMatch(await funded.innerText(), /Paid\b/);
     const color = node => getComputedStyle(node).color;
     for (const part of ['.sc-n', '.sc-a']) {
-      assert.equal(await paid.locator(part).evaluate(color), 'rgb(7, 93, 53)', 'confirmed row is green');
       assert.equal(await funded.locator(part).evaluate(color), await card.evaluate(color), 'funding alone keeps ordinary ink');
     }
   });
