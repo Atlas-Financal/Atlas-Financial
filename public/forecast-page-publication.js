@@ -884,6 +884,9 @@
   // income class, or a split that does not sum withholds every line: never
   // guessed, never zero.
   const STACK_INCOME_LINE = Object.freeze({ dale: 'dale', amanda: 'amanda', other: 'other', named: 'other' });
+  // The one selection of which published line an income row belongs to: the Other income line's rows are exactly the rows
+  // for which this returns 'other', for the published amount, its receipt list and the receipt-name scope alike.
+  const incomeLineOf = row => (row && Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? STACK_INCOME_LINE[row.incomeClass] : null);
   // The Bills account stack card (Dale's decision recorded on #821; lead brief #1620 7181064255). Forecast's projection
   // of the active pay period's Bills account reading and its own ledger transactions: nothing is matched or paired here
   // (rule 17), and the page prints these fields as given.
@@ -935,37 +938,45 @@
     return Array.isArray(row && row.recon) && row.recon.length === 1 && row.recon[0] && typeof row.recon[0].id === 'string'
       ? row.recon[0].id : null;
   }
-  function receiptJoin(row, projection) {
-    if (!row || row.toConfirm === true) return null;
-    const txId = receiptTxId(row);
-    return txId && !projection.duplicated.has(txId) ? projection.projected.get(txId) || null : null;
+  // The one join: which of the Other income line's rows take identity. A row is joined only when it is counted (not held), its one
+  // transaction id appears on exactly one counted row of the line and once in the projection. Used by the published receipt list
+  // and by the delivery scope, so a receipt's membership is decided in one place.
+  function joinReceipts(rows, projection) {
+    const counts = new Map();
+    for (const row of rows) {
+      if (!row || row.toConfirm === true) continue;
+      const id = receiptTxId(row);
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const joined = new Map();
+    for (const row of rows) {
+      if (!row || row.toConfirm === true) continue;
+      const id = receiptTxId(row);
+      if (!id || counts.get(id) !== 1 || projection.duplicated.has(id)) continue;
+      const entry = projection.projected.get(id);
+      if (entry) joined.set(row, entry);
+    }
+    return joined;
   }
   function boundReceiptText(value) {
     const chars = Array.from(String(typeof value === 'string' ? value : '')
       .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
     return chars.length <= 60 ? chars.join('') : chars.slice(0, 59).join('').trimEnd() + '\u2026';
   }
-  // The final, uniquely joined current counted receipts: the observer's candidate list intersected with what the published
-  // current period actually counts (its Other income list published, not held, one row per id). Only these entries may be
-  // delivered to the page; an unmatched, held, duplicated or uncounted candidate is dropped before anything is served.
+  // The final, uniquely joined current counted receipts: the observer's candidate list intersected, through the same selection and
+  // join the published list uses, with the current period's Other income line (its list published). Only these entries may be
+  // delivered; a held, unmatched, duplicated or uncounted candidate is dropped before anything is served.
   function otherIncomeReceiptScope(result, list) {
     const projection = receiptProjection(list);
     const view = (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])
       .find(candidate => candidate && (candidate.timelineRole === 'current' || candidate.role === 'active'));
     const other = view && view.stackSummary && view.stackSummary.income && view.stackSummary.income.other;
     if (!other || !Array.isArray(other.items)) return [];
-    const counted = new Map();
-    for (const row of Array.isArray(view.income) ? view.income : []) {
-      if (!row || row.otherIncome !== true || row.toConfirm === true) continue;
-      const txId = receiptTxId(row);
-      if (txId) counted.set(txId, (counted.get(txId) || 0) + 1);
-    }
+    const rows = (Array.isArray(view.income) ? view.income : []).filter(row => incomeLineOf(row) === 'other');
     const out = [];
-    for (const [id, count] of counted) {
-      const entry = count === 1 && !projection.duplicated.has(id) ? projection.projected.get(id) : null;
-      if (!entry) continue;
+    for (const [row, entry] of joinReceipts(rows, projection)) {
       const name = boundReceiptText(entry.name), note = boundReceiptText(entry.note);
-      if (name || note) out.push({ id, ...(name ? { name } : {}), ...(note ? { note } : {}) });
+      if (name || note) out.push({ id: receiptTxId(row), ...(name ? { name } : {}), ...(note ? { note } : {}) });
     }
     return out;
   }
@@ -992,7 +1003,7 @@
     }
     const lines = { dale: [], amanda: [], other: [] };
     for (const row of Array.isArray(view.income) ? view.income : []) {
-      const line = row && Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? STACK_INCOME_LINE[row.incomeClass] : null;
+      const line = incomeLineOf(row);
       if (!line) return withheld('An income row in this pay period has no income class, so the split is not published.');
       lines[line].push(row);
     }
@@ -1033,9 +1044,10 @@
     if (lines.other.length) {
       // Identity comes only from the receipt-only projection (see receiptJoin): never from the transaction row.
       const projection = receiptProjection(opts && opts.otherIncomeReceipts);
+      const joined = joinReceipts(lines.other, projection);
       const items = lines.other.map(row => {
         const held = row.toConfirm === true;
-        const identity = receiptJoin(row, projection);
+        const identity = joined.get(row) || null;
         const name = identity ? boundReceiptText(identity.name) : '';
         const note = identity ? boundReceiptText(identity.note) : '';
         return {

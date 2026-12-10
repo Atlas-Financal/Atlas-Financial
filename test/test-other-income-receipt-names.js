@@ -63,6 +63,16 @@ const publish = data => {
     assert.ok(!bytes.includes('"' + hidden) || hidden === 'Invented employer', 'served bytes never carry ' + hidden);
   }
 
+  // 1c. refund control against the existing classifier: an uncounted refund credit is classified a refund by Forecast's own reading
+  // (never income, so never Other income) and discloses no identity, in the projection or in the served bytes
+  {
+    const refundRow = data.liveOverlay.currentPeriodActuals.transactions.find(t => t.amount === -40);
+    const kind = F.classifyCurrentPeriodTransaction(refundRow, data.plan, { packet: data.liveOverlay.currentPeriodActuals,
+      currentPeriodActuals: data.liveOverlay.currentPeriodActuals }).kind;
+    assert.equal(kind, 'refund', 'the control credit is a refund by the existing classifier (got ' + kind + ')');
+    assert.ok(!byId.has(refundRow.id), 'an uncounted refund is not projected');
+    assert.ok(!(data.liveOverlay.otherIncomeReceipts || []).some(r => r.id === refundRow.id), 'an uncounted refund is not delivered');
+  }
   // 2. the generic transaction rows still carry no ledger text for these credits (they are redacted exactly as before)
   const rows = data.liveOverlay.currentPeriodActuals.transactions;
   for (const amount of [-1400, -300, -125, -60, -80, -55]) {
@@ -179,10 +189,16 @@ const publish = data => {
   // 5c. the scope rule itself, on a synthetic published result: held rows, duplicated ids, uncounted candidates and a withheld list
   {
     const view = (income, items) => ({ payPeriodViews: [{ timelineRole: 'current', income, stackSummary: { income: { other: items ? { items } : {} } } }] });
-    const row = (id, extra) => ({ otherIncome: true, recon: [{ id }], ...extra });
+    const row = (id, extra) => ({ incomeClass: 'other', otherIncome: true, recon: [{ id }], ...extra });
     const list = ['c', 'h', 'd', 'u'].map(id => ({ id, name: 'Invented ' + id }));
     assert.deepEqual(F.otherIncomeReceiptScope(view([row('c'), row('h', { toConfirm: true }), row('d'), row('d')], []), list).map(e => e.id), ['c'],
       'only the counted, uniquely joined receipt is delivered');
+    // membership is the publisher's own selection: the Other income line's rows (incomeClass other or named), nothing else
+    assert.deepEqual(F.otherIncomeReceiptScope(view([row('c', { incomeClass: 'named', otherIncome: false })], []), list).map(e => e.id), ['c'],
+      'a named-stream row is on the Other income line, so it is a member');
+    assert.deepEqual(F.otherIncomeReceiptScope(view([row('c', { incomeClass: 'dale' }), row('h', { incomeClass: 'amanda' })], []), list), [],
+      'a row on another income line is never a member, whatever its other flag says');
+    assert.deepEqual(F.otherIncomeReceiptScope(view([row('c', { incomeClass: undefined })], []), list), [], 'a row with no income class is not a member');
     assert.deepEqual(F.otherIncomeReceiptScope(view([row('c')], null), list), [], 'a withheld list delivers nothing');
     assert.deepEqual(F.otherIncomeReceiptScope(view([row('c')], []), [{ id: 'c', name: 'A' }, { id: 'c', name: 'B' }]), [], 'a duplicated candidate delivers nothing');
     assert.deepEqual(F.otherIncomeReceiptScope({ payPeriodViews: [] }, list), [], 'no current view delivers nothing');
