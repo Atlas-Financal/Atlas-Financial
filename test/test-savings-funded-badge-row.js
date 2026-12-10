@@ -97,8 +97,8 @@ function killed(name, mutate) {
   } catch { alive = false; }
   assert.ok(!alive, 'mutant survived: ' + name);
 }
-killed('badge forced on', s => s.replace('facts.basisFunded === true && goal != null', 'goal != null'));
-killed('badge never drawn', s => s.replace('facts.basisFunded === true && goal != null', 'false'));
+killed('badge forced on', s => s.replace('(facts.basisFunded === true || facts.spentGoal === true) && goal != null', 'goal != null'));
+killed('badge never drawn', s => s.replace('(facts.basisFunded === true || facts.spentGoal === true) && goal != null', 'false'));
 killed('spent of funded, not of goal', s => s.replace("' spent of ' + goal\n", "' spent of ' + funded\n"));
 killed('invented zero when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : '$0 spent of ' + goal;"));
 killed('new word when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : funded + ' funded';"));
