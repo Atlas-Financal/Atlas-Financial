@@ -31,7 +31,7 @@ function purchase(day, cents, tag) {
 const kiteLinks = input => input.accountMap.savingsLinks.links.filter(link => (link.goalRef || {}).id === 'kite' || (link.goalRef || {}).id === 'invented-project');
 // `when` is month wording with no day (the goal's own date is removed); `occurrence` is its planning day (the 15th).
 async function show({ when, occurrence, bought, read, pooled = true, edits = [] }) {
-  const data = await update(Memory.create(), purchase(dayNumber(bought), 6000, 72101), dayNumber(read), 29000, 120, input => {
+  const data = await update(Memory.create(), purchase(dayNumber(bought), 6000, 72101), dayNumber(read), 29000, Math.max(120, dayNumber(read) + 40), input => {
     const kite = input.data.plan.commitments.find(item => item.id === 'kite');
     if (when) { delete kite.date; kite.when = when; }
     if (occurrence) for (const link of kiteLinks(input)) link.occurrenceDate = occurrence;
@@ -60,7 +60,42 @@ const setExact = day => input => {
   for (const link of kiteLinks(input)) link.occurrenceDate = day;
 };
 
+// Focused production-seam proof (Haiku 1 blocker 2): the month-only helper is evaluated straight from the production source text with its
+// two dependencies stubbed, so a mutation of the production line changes what this runs. The served harness cannot reach the provenance
+// clause (a link only resolves where the commitment's own reading of its date equals the link's date), so it is proved here at its seam.
+const fs = require('node:fs');
+const path = require('node:path');
+function monthOnlyFinishFromSource() {
+  const source = fs.readFileSync(path.join(__dirname, '../../public/forecast-savings.js'), 'utf8');
+  const start = source.indexOf('  function savingsMonthOnlyFinish(');
+  assert.ok(start >= 0, 'the production helper is present');
+  const end = source.indexOf('\n  }\n', start);
+  assert.ok(end > start, 'the production helper ends');
+  const text = source.slice(start, end + 5);
+  const realDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + 'T00:00:00Z'))
+    && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value;
+  const stubbedState = commitment => ({ date: commitment.reading });
+  return new Function('savingsDate', 'scheduledInputState', text + '; return savingsMonthOnlyFinish;')(realDate, stubbedState);
+}
+function proveSavingsMonthOnlyFinishSeam() {
+  const finish = monthOnlyFinishFromSource();
+  // Month wording: the commitment has no exact date of its own and its own reading of the date is the occurrence.
+  assert.equal(finish({ reading: '2026-10-15' }, '2026-10-15'), '2026-10-31', 'a 31-day month ends on the 31st');
+  assert.equal(finish({ reading: '2026-11-15' }, '2026-11-15'), '2026-11-30', 'a 30-day month ends on the 30th');
+  assert.equal(finish({ reading: '2027-02-15' }, '2027-02-15'), '2027-02-28', 'a common-year February ends on the 28th');
+  assert.equal(finish({ reading: '2028-02-15' }, '2028-02-15'), '2028-02-29', 'a leap-year February ends on the 29th');
+  // Provenance: the occurrence must be the commitment's OWN reading of its date. A day-15 occurrence in another month is not.
+  assert.equal(finish({ reading: '2026-10-15' }, '2026-11-15'), null, 'a day-15 occurrence in a different month from the commitment reading is not month-only');
+  assert.equal(finish({ reading: '2026-11-15' }, '2026-10-15'), null, 'and the other way round');
+  assert.equal(finish({ reading: null }, '2026-10-15'), null, 'a commitment with no reading of its date is not month-only');
+  // An exact date of its own, or a date that is not a planning day, is never month-only.
+  assert.equal(finish({ date: '2026-10-15', reading: '2026-10-15' }, '2026-10-15'), null, 'an exact day-15 date is not month-only');
+  assert.equal(finish({ reading: '2026-10-16' }, '2026-10-16'), null, 'a date that is not a 15th is not month-only');
+  assert.equal(finish(null, '2026-10-15'), null, 'no commitment is not month-only');
+}
+
 async function proveSavingsMonthOnlyTallyWindow() {
+  proveSavingsMonthOnlyFinishSeam();
   // 31-day month, open on its last full day: the purchase on day 30 is inside the month, outside the old planning-day window (through the 29th).
   for (const pooled of [true, false]) {
     const label = pooled ? 'pooled' : 'unpooled';
@@ -93,6 +128,30 @@ async function proveSavingsMonthOnlyTallyWindow() {
   assert.deepEqual([exactIn.spent, exactIn.listed], ['$60', true], 'an exact-date goal on a day-15 date: inside its window, unchanged');
   const exactOut = await show({ bought: '2026-10-30', read: '2026-10-31', edits: [setExact('2026-10-15')] });
   assert.equal(exactOut.present, false, 'an exact-date goal on a day-15 date is not given month-end treatment: it has left the card');
+
+  // Control (Haiku 1 blocker 1): February never shortens the incumbent window. The planning day plus 14 days falls on 1 March in a common year,
+  // so a purchase on 1 March is counted exactly as before, while 2 March (beyond both the incumbent window and the month end) is not.
+  const feb = { when: 'February 2027', occurrence: '2027-02-15' };
+  const marchFirst = await show({ ...feb, bought: '2027-03-01', read: '2027-03-02' });
+  assert.deepEqual([marchFirst.spent, marchFirst.listed], ['$60', true], 'common-year February: a 1 March purchase is inside the incumbent window and still counts');
+  const marchThird = await show({ ...feb, bought: '2027-03-02', read: '2027-03-03' });
+  assert.deepEqual([marchThird.spent, marchThird.listed], ['$0', false], 'common-year February: a 2 March purchase is beyond the incumbent window and does not count');
+  // A leap-year February: the planning day plus 14 days is the 29th, which is also the month end, so the window ends on the 29th.
+  const leap = { when: 'February 2028', occurrence: '2028-02-15',
+    edits: [input => { for (const link of kiteLinks(input)) link.effectiveThrough = '2028-12-31'; }] };
+  const leapLast = await show({ ...leap, bought: '2028-02-29', read: '2028-03-01' });
+  assert.deepEqual([leapLast.spent, leapLast.listed], ['$60', true], 'leap-year February: the 29th is inside the window and counts');
+  const leapAfter = await show({ ...leap, bought: '2028-03-01', read: '2028-03-02' });
+  assert.deepEqual([leapAfter.spent, leapAfter.listed], ['$0', false], 'leap-year February: 1 March is beyond the window and does not count');
+
+  // Control (Haiku 1 blocker 2): a link whose occurrence is a day-15 date in a DIFFERENT month from the goal's month wording is not a resolved
+  // occurrence of that goal (a tag link resolves only where the commitment's own reading of its date equals the link's occurrence date), so
+  // the month-end extension is never reached and nothing is counted: Spent, Goal and Remaining stay dashes and the claim is withheld.
+  for (const mismatch of [{ when: 'October 2026', occurrence: '2026-11-15' }, { when: 'November 2026', occurrence: '2026-10-15' }]) {
+    const other = await show({ ...mismatch, bought: '2026-10-30', read: '2026-10-31' });
+    assert.deepEqual([other.spent, other.goal, other.remaining, other.listed, other.claim], ['\u2014', '\u2014', '\u2014', false, [null, null]],
+      'an occurrence in a different month from the goal wording is unresolved: no month-end window');
+  }
 
   // Control: a tag link that resolves through a GROUP is not a uniquely resolved commitment occurrence: its window is not extended.
   const viaGroup = await show({ ...OCT, bought: '2026-10-30', read: '2026-10-31', edits: [input => {
