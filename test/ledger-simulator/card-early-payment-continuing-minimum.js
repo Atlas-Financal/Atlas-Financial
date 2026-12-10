@@ -75,6 +75,23 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(JSON.stringify(deductions(covered.due)), JSON.stringify(deductions(unpaidBase.due)), 'no deduction moves with the coverage read');
   assert.equal(JSON.stringify(deductions(covered.due)), JSON.stringify({ creditDeduction: minimum, surplusCredit: minimum, billsCardMinimum: minimum,
     billsOther: 0, assignedBills: minimum, surplus: 825 }), 'the deductions are the minimum once each');
+  // OBS-4 (Dot, #2307 7595905165): the occurrence proof flows into `deductionOf` through `minimumPaid`, where it can only change the
+  // deduction through counted-charge spill. The upcoming view never has counted charges: its cards are returned as `not-observed`
+  // before `chargesCounted` / `creditBound` are set, so the deduction reads `already-counted-unavailable` with no counted charges,
+  // the spill is zero, and no second relief exists. Pin the whole published deduction (amount, trust, reasons, counted figures) equal
+  // between the covered and the unpaid reading, with and without a counted purchase on the card in the current period.
+  const spendRows = [['card', 60, ASOF, 'purchase', { payee: 'Invented grocer', original_name: 'Invented grocer', category_name: 'Groceries' }]];
+  for (const [label, extra] of [['no purchase', []], ['a counted purchase this period', spendRows]]) {
+    const withProof = await read(pay(minimum, ASOF).concat(extra));
+    const withoutProof = await read(extra);
+    const proved = creditLine(withProof.due), bare = creditLine(withoutProof.due);
+    assert.equal(proved.minimumCovered.value, true, label + ': the proof is read');
+    assert.equal(bare.minimumCovered.value, 'unknown', label + ': and absent without it');
+    assert.equal(JSON.stringify(proved.deduction), JSON.stringify(bare.deduction), label + ': the whole published deduction is identical (no second relief)');
+    assert.equal(proved.deduction.alreadyCounted, null, label + ': no charges are counted in the upcoming view');
+    assert.ok(proved.deduction.reasons.includes('already-counted-unavailable'), label + ': the spill input is unavailable there');
+    assert.equal(proved.deduction.amount, minimum, label + ': the deduction is the whole minimum, once');
+  }
   // (2) Unpaid: no payment, the same row reads still due.
   const unpaid = await read([]);
   assert.equal(unpaid.row.householdPaymentStatus ?? null, null, 'unpaid: no household payment status');
