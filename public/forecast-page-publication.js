@@ -449,18 +449,46 @@
       // backing is asserted and no allocation moves. A zero claim for any other reason (spent below the Goal) carries no fact.
       const spentCents = taggedSpend?.status === 'known' && isSavingsFigure(taggedSpend.amount) ? savingsFigureCents(taggedSpend.amount) : null;
       const spentTheGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents && !taggedSpend.pendingAmount;
+      // A group's DISPLAYED Goal and Remaining come from its open members only (#2409, Dale #821 7563782364): a finished or inactive sibling
+      // supplies no Goal and no Remaining, and each open member's own Remaining (the single-item rule) is floored before summing, so one
+      // member's overspend never offsets another's. Display only: the shared funded flag, the badge, the overspend notice, the allocation
+      // and Unallocated keep reading the whole-group claim. Every open member needs its own known Goal and qualified settled Spent, or
+      // Remaining stays a dash (a missing or retained tally is never exact and never zero); no open member means no Goal or Remaining.
+      const openMembers = memberKeys.length > 1 && taggedMembers.length === memberKeys.length && new Set(memberKeys).size === memberKeys.length
+        ? taggedMembers.filter(member => !member.inactive && !finishedKeys.has(member.key)) : null;
+      const groupDisplay = !openMembers ? null : (() => {
+        if (!openMembers.length) return { none: true };
+        const goals = openMembers.map(member => member.commitmentCost?.originalCost);
+        if (!goals.every(goal => goal?.status === 'known' && isSavingsFigure(goal.amount))) return null;
+        const goalCents = goals.reduce((sum, goal) => sum + savingsFigureCents(goal.amount), 0);
+        const parts = openMembers.map((member, i) => savingsLinkTarget.itemRemaining(
+          { ...goals[i], trust: savingsLinkTarget.goalTrust(plan, [member.key]) }, member.commitmentCost.taggedSpend));
+        const known = parts.every(part => isSavingsFigure(part.amount));
+        const remainingCents = known ? parts.reduce((sum, part) => sum + savingsFigureCents(part.amount), 0) : null;
+        const trust = parts.some(part => part.trust === 'estimated') ? 'estimated' : 'calculated';
+        return { goalCents, remaining: remainingCents != null && Number.isSafeInteger(goalCents) && Number.isSafeInteger(remainingCents)
+          ? { amount: remainingCents / 100, trust } : { amount: null, trust: 'unknown' } };
+      })();
       const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
         ? { plannedCost: costCents / 100, funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim } : null;
+      // PAGE-ONLY (#2409, Dot #2307 7594598005): the open-member Goal the sheet and card print. The shared fundingBasis above (read by the
+      // assistant packet) keeps its whole-group planned cost unchanged. A roster whose open Goal is unknown, or with no open member, is
+      // withheld (null), never the whole-group Goal. sameRoster is false when finished or inactive siblings left the Goal roster, so the
+      // card never pairs the whole-group Spent with a narrower Goal.
+      const goalDisplay = fundingBasis && memberKeys.length > 1 ? {
+        plannedCost: groupDisplay?.goalCents > 0 ? groupDisplay.goalCents / 100 : null,
+        sameRoster: !!groupDisplay && !groupDisplay.none && openMembers.length === taggedMembers.length } : null;
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
       // Remaining is the goal less Spent only where the Goal itself is published (the funding basis): never a figure beside a
       // dashed Goal (Atlas, #2387).
-      const shownFunding = itemFunding && !fundingBasis && itemFunding.remaining.amount != null
-        ? { ...itemFunding, remaining: { amount: null, trust: 'unknown' } } : itemFunding;
+      const shownFunding = itemFunding && (!fundingBasis || groupDisplay?.none) && itemFunding.remaining.amount != null
+        ? { ...itemFunding, remaining: { amount: null, trust: 'unknown' } }
+        : itemFunding && fundingBasis && groupDisplay?.remaining ? { ...itemFunding, remaining: groupDisplay.remaining } : itemFunding;
       // Completed (owner, #2307 7572227547): a single-goal row whose goal finished THIS pay period (its first day after the effective end
       // falls inside the shown period and not after the as-of day) publishes the qualified planned goal at its existing trust.
       // tallyOnly or a finished flag alone is not enough: an earlier period's goal also leaves the pour.
@@ -472,12 +500,13 @@
       return [{ key: row.key, label: row.label, members: memberKeys, ownerPaid,
         ...(tallyOnly ? { tallyOnly: true } : {}),
         ...(completed ? { completed } : {}),
-        ...(role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && spentTheGoal ? { spentGoal: { plannedCost: fundingBasis.plannedCost } } : {}),
+        ...(role === 'current' && !ownerPaid && !tallyOnly && fundingBasis && spentTheGoal ? { spentGoal: { plannedCost: costCents / 100 } } : {}),
         // An owner-closed goal is completed in the period holding the close (the existing confirmed day, already bounded above): the
         // same display-only fact, planned goal from the qualified originalCost it already publishes (null when unpublished).
         ...(ownerPaid ? { completed: { plannedCost: costCents > 0 ? costCents / 100 : null, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } } : {}),
         ...(shownFunding ? { itemFunding: shownFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
+        ...(role === 'current' && goalDisplay ? { goalDisplay } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });
