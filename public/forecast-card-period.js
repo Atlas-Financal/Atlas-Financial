@@ -1659,13 +1659,26 @@
     // both sides. A card with no transaction feed (whose spending Forecast does not publish) never withholds it; a fed card that is held
     // or missing a figure still does.
     const listedCards = lines.filter(line => line.id !== 'heloc' && !(line.noFeed === true && cents(line.spent?.amount) === null));
-    const missing = listedCards.filter(line => cents(line.spent?.amount) === null || cents(line.currentPurchaseRepayment?.amount) === null);
-    const sumOf = key => missing.length || !listedCards.length
+    // The combined line's own rule (owner, Dale, 2026-12-10, #821 7573481997; Dot's FINISH #2307 7578389330): a current, fed, non-held card
+    // whose own spending is INDEPENDENTLY proved zero (calculated or verified, no reasons: never retained, estimated, missing or held)
+    // has nothing this period that a payment could have repaid, so its contribution to the repayment of this period's purchases is 0,
+    // at most estimated. Only the head reads this: the card's own paid-back figure, row, sheet and every other consumer stay as published
+    // (unavailable). An unidentified reversal, a named card hold, a figure that is not the plain allocation gap, and every card that
+    // spent anything or has an incomplete pair still withhold the head, and an empty roster is still unpublished.
+    const provedZeroSpend = line => cents(line.spent?.amount) === 0 && ['calculated', 'verified'].includes(line.spent.trust)
+      && !(line.spent.reasons || []).length && line.cardActivityHold !== true && !reversalHeld
+      && cents(line.currentPurchaseRepayment?.amount) === null
+      && (line.currentPurchaseRepayment?.reasons || []).every(reason => reason === 'current-purchase-allocation-unavailable');
+    const repaidOf = line => cents(line.currentPurchaseRepayment?.amount) !== null
+      ? { amount: line.currentPurchaseRepayment.amount, trust: line.currentPurchaseRepayment.trust }
+      : provedZeroSpend(line) ? { amount: 0, trust: weakest(line.spent.trust, 'estimated') } : null;
+    const missing = listedCards.filter(line => cents(line.spent?.amount) === null || repaidOf(line) === null);
+    const sumOf = (key, read) => missing.length || !listedCards.length
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(missing.flatMap(line => (line.spent?.reasons || []).concat(line.currentPurchaseRepayment?.reasons || [])))] }
-      : { amount: listedCards.reduce((sum, line) => sum + cents(line[key].amount), 0) / 100,
-        trust: weakest(...listedCards.map(line => line[key].trust)), reasons: [] };
-    out.currentSpent = sumOf('spent');
-    out.currentRepaid = sumOf('currentPurchaseRepayment');
+      : { amount: listedCards.reduce((sum, line) => sum + cents(read(line).amount), 0) / 100,
+        trust: weakest(...listedCards.map(line => read(line).trust)), reasons: [] };
+    out.currentSpent = sumOf('spent', line => line.spent);
+    out.currentRepaid = sumOf('currentPurchaseRepayment', repaidOf);
     return out;
   }
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
