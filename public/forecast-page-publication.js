@@ -436,11 +436,16 @@
       // or a finished goal is never badged funded.
       const publishedItem = out.find(item => item.id === row.key);
       const publishedClaim = publishedItem && isSavingsFigure(publishedItem.needed) ? savingsFigureCents(publishedItem.needed) : null;
+      // Display only (Dot, #2307 7585636653): an open goal whose exact roster has qualified tagged Spent at or above its positive published
+      // Goal, and whose own published remaining claim is ZERO, is done by spending: it reads Funded, with no cash backing asserted and no
+      // allocation changed. A zero claim for any other reason (spent below the Goal) is not badged.
+      const spentCents = taggedSpend?.status === 'known' && isSavingsFigure(taggedSpend.amount) ? savingsFigureCents(taggedSpend.amount) : null;
+      const spentTheGoal = publishedClaim === 0 && costCents > 0 && spentCents != null && spentCents >= costCents && !taggedSpend.pendingAmount;
       const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
-        ? { plannedCost: costCents / 100, funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim } : null;
+        ? { plannedCost: costCents / 100, funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim || spentTheGoal } : null;
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
