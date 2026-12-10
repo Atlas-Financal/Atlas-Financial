@@ -497,6 +497,8 @@
     const weaker = [goal.trust, spend.trust].includes('estimated') ? 'estimated' : 'calculated';
     return { amount: Math.max(0, goalCents - spentCents) / 100, trust: weaker };
   }
+  // The one single-item Remaining rule, shared with the group display (#2409): each open member's own Remaining is read through it.
+  savingsLinkTarget.itemRemaining = savingsItemRemaining;
   savingsLinkTarget.itemFunding = function (row, spend, allocation, asOf, opts) {
     const unknown = { amount: null, trust: 'unknown' };
     const openings = opts?.savingsItemOpenings;
