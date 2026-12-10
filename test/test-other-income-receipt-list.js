@@ -43,10 +43,9 @@ const cents = v => Math.round(v * 100);
   assert.ok(Array.isArray(other.items) && other.items.length === 2, 'two receipts listed');
   assert.equal(other.items.reduce((s, i) => s + cents(i.counted), 0), cents(other.amount), 'list sums to the published line, in cents');
   assert.ok(other.items.every(i => i.toConfirm !== true && typeof i.date === 'string'), 'counted receipts carry a date');
-  // The observer keeps no payee or item line on an income credit (scripts/provider-observe.js, the redaction that drops
-  // displayedPayee / originalMerchant / displayedNote from rows outside budget spending), so the published list names
-  // nothing here: a missing ledger name is omitted, never invented. Nothing of the raw note is published either.
-  assert.ok(other.items.every(i => i.name === undefined && i.note === undefined), 'no name or note reaches Forecast for an income credit today');
+  // This call passes no receipt-only projection (test-other-income-receipt-names.js proves that path), and the transaction
+  // rows carry no ledger text for an income credit, so the list names nothing: a missing name is omitted, never invented.
+  assert.ok(other.items.every(i => i.name === undefined && i.note === undefined), 'no projection, no name or note');
   assert.ok(!JSON.stringify(other.items).includes('item:') && !JSON.stringify(other.items).includes('Invented'), 'no raw note, no payee text');
 }
 // 2 a deposit under an expense category is not listed; a base world has no list
@@ -109,8 +108,14 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
   const plain = rows.find(t => t.amount === -300), item = rows.find(t => t.amount === -75);
   plain.notes = 'RAW SECRET NOTE'; plain.note = 'RAW SECRET NOTE'; plain.bankDescription = 'RAW BANK TEXT'; plain.displayedPayee = 'Invented gift giver';
   item.displayedNote = 'Invented item\u0007' + ' x'.repeat(80); item.displayedPayee = 'Invented third payer'; item.bankDescription = 'RAW BANK TEXT';
-  const adv = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: o.currentPeriodActuals, operatingPlan: o.operatingPlan, observedCash: o.observedCash });
-  const other = adv.payPeriodViews.find(p => p.timelineRole === 'current').stackSummary.income.other;
+  const run = extra => F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: o.currentPeriodActuals, operatingPlan: o.operatingPlan,
+    observedCash: o.observedCash, ...extra }).payPeriodViews.find(p => p.timelineRole === 'current').stackSummary.income.other;
+  // ledger text injected on a transaction row is never read: with no projection the list names nothing
+  const bare = run({});
+  assert.ok(bare.items.every(i => !i.name && !i.note), 'row fields are not an identity source');
+  assert.ok(!/RAW/.test(JSON.stringify(bare)), 'no raw note, note field or bank description in the payload');
+  // a projection entry is held to the observer's bound at publication: control characters out, 60 characters
+  const other = run({ otherIncomeReceipts: [{ id: plain.id, name: 'Invented gift giver' }, { id: item.id, note: 'Invented item\u0007' + ' x'.repeat(80) }] });
   const payload = JSON.stringify(other);
   assert.ok(!/RAW/.test(payload), 'no raw note, note field or bank description in the payload');
   const first = other.items.find(i => i.counted === 300), second = other.items.find(i => i.counted === 75);

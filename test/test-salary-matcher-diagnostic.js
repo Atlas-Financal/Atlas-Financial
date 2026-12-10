@@ -26,13 +26,17 @@ const ok = (x, label) => { assert.ok(x, label); checks++; };
 function incumbent(x) {
   if (Array.isArray(x)) return x.map(incumbent);
   if (!x || typeof x !== 'object') return x;
-  return Object.fromEntries(Object.entries(x).filter(([k]) => !['salaryMatcherDiagnostic', 'observationReceipt'].includes(k))
+  return Object.fromEntries(Object.entries(x).filter(([k]) => !['salaryMatcherDiagnostic', 'observationReceipt', 'otherIncomeReceipts'].includes(k))
     .map(([k, v]) => [k, incumbent(v)]));
 }
-// Preserve every pre-existing receipt field too; only remove its new leaf.
+// `otherIncomeReceipts` is the receipt-only display projection (an addition after the immutable base; it is not part of any
+// salary, opening or financial field this comparison conserves). Preserve every pre-existing receipt field too; only remove its new leaf.
 function reportWithoutDiagnostic(report) {
-  const copy = clone(report); delete copy.observationReceipt.salaryMatcherDiagnostic; return copy;
+  const copy = clone(report); delete copy.observationReceipt.salaryMatcherDiagnostic;
+  delete copy.otherIncomeReceipts; // the receipt-only display candidate list: an addition after the immutable base, no financial field
+  return copy;
 }
+const withoutReceiptList = report => { const copy = clone(report); delete copy.otherIncomeReceipts; return copy; };
 function served(report, data) {
   try { return Live.overlayLiveState({ report, data }).data; }
   catch (err) { return Live.failedOverlay(data, err.message, { report }); }
@@ -67,8 +71,8 @@ for (const mode of modes) {
   }
   const packet = after.observationReceipt.salaryMatcherDiagnostic;
   ok(packet && D.project(packet), mode + ': valid bounded diagnostic');
-  eq(reportWithoutDiagnostic(after), before, mode + ': entire incumbent observer result conserved');
-  eq(reportWithoutDiagnostic(after), disabled, mode + ': enabling diagnostic cannot change observation/identity/actuals');
+  eq(reportWithoutDiagnostic(after), withoutReceiptList(before), mode + ': entire incumbent observer result conserved');
+  eq(reportWithoutDiagnostic(after), withoutReceiptList(disabled), mode + ': enabling diagnostic cannot change observation/identity/actuals');
   eq(JSON.stringify(x), untouched, mode + ': input remains immutable');
   const dataBefore = served(before, x.data), dataAfter = served(after, x.data);
   eq(incumbent(dataAfter), incumbent(dataBefore), mode + ': opening, recognition, exclusions and household publication conserved');
