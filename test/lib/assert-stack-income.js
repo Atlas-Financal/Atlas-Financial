@@ -11,7 +11,8 @@ async function assertStackIncome({ payday, plan, debts, actuals }, amounts, esti
   } });
   assert.equal(page.status(), 'rendered', 'Stack rendered the income fixture');
   assert.equal(page.selectedKey(), payday, 'Stack selected the fixture payday');
-  const html = page.blockHtml('waterfall');
+  // A row's own amount only: the receipts an opened line lists carry their own sourced cells.
+  const html = page.blockHtml('waterfall').replace(/<ul class="wf-cards"[\s\S]*?<\/ul>/g, '');
   for (const [name, amount] of Object.entries(amounts)) {
     const rows = [...html.matchAll(new RegExp('<li\\b[^>]* data-row="' + name + '"[^>]*>([\\s\\S]*?)</li>', 'g'))];
     assert.equal(rows.length, 1, 'one waterfall row for ' + name);
