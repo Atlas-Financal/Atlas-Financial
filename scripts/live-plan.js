@@ -1541,6 +1541,23 @@ function otherIncomeReceiptsOrNull(list) {
   }
   return out;
 }
+// The observer's receipt list is only a CANDIDATE list (it names every eligible credit, counted or not). Before the served
+// document exists it is intersected with what Forecast publishes as the current period's counted, uniquely joined receipts,
+// so no held, unmatched, duplicated or uncounted candidate's text reaches any delivered payload. Nothing eligible, or any
+// failure, leaves no identity at all. Retained and withheld views never carry it (see withLatestCompleteRefresh).
+function scopeOtherIncomeReceipts(next) {
+  const overlay = next && next.liveOverlay;
+  if (!overlay || !Object.hasOwn(overlay, 'otherIncomeReceipts')) return;
+  let scoped = [];
+  try {
+    if (overlay.applied === true && !overlay.retainedRefresh && Array.isArray(overlay.otherIncomeReceipts)) {
+      const advice = Forecast.recommend(next.plan, Forecast.budgetAsOf(next), Forecast.budgetRecommendInputs(next, { periods: null }));
+      scoped = Forecast.otherIncomeReceiptScope(advice, overlay.otherIncomeReceipts) || [];
+    }
+  } catch (_) { scoped = []; }
+  const checked = otherIncomeReceiptsOrNull(scoped);
+  if (checked) overlay.otherIncomeReceipts = checked; else delete overlay.otherIncomeReceipts;
+}
 function overlayMeta(opts) {
   const salaryMatcherDiagnostic = SalaryDiagnostic.project(opts.observationReceipt?.salaryMatcherDiagnostic);
   const operatingPlan = opts.operatingPlan
@@ -1834,6 +1851,7 @@ function overlayLiveState(input) {
   }
   RT.attachTo(next, { report, canonical: data, operatingEvaluation: input.operatingEvaluation });
   if (!RT.looksSanitized(next.refreshTrust)) fail('Refresh-trust packet is not sanitized.');
+  scopeOtherIncomeReceipts(next);
   return {
     data: next,
     overlays: proposed,
@@ -2064,6 +2082,7 @@ function projectRetainedAttempt(raw) {
 function withLatestCompleteRefresh(retained, attempt, estimated = false) {
   const receipt = projectRetainedAttempt(attempt || retained.attempt);
   const next = clone(retained.data);
+  delete next.liveOverlay.otherIncomeReceipts;
   next.liveOverlay.retainedRefresh = {
     schema: 'atlas-latest-complete-refresh/v1',
     observedAt: retained.checkedAt,
@@ -2077,6 +2096,7 @@ function withLatestCompleteRefresh(retained, attempt, estimated = false) {
 
 function withoutCompleteRefresh(data) {
   const next = clone(data);
+  delete next.liveOverlay.otherIncomeReceipts;
   next.liveOverlay.operatingPlan = OPERATING_PLAN_UNAVAILABLE;
   next.liveOverlay.operatingPlanNote = 'Current refresh is incomplete and no complete refresh is retained. Figures are unavailable.';
   return next;

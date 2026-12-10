@@ -2,7 +2,7 @@
 /* Forecast page publications, using the shared helpers supplied by Forecast. */
 (function (root, factory) {
   // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
-  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap', 'budgetSettlementIndependentFacts'];
+  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap', 'budgetSettlementIndependentFacts', 'otherIncomeReceiptScope'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
@@ -920,6 +920,55 @@
       transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
     };
   }
+  // Receipt-only identity for the Other income list (display only). The projection is a list of {id, name?, note?} built by the
+  // observer from Forecast's own Other income classification; it is never read from a transaction row. A counted receipt takes
+  // identity only by its one transaction id, only when that id appears once in the projection, and never for a held row.
+  function receiptProjection(list) {
+    const projected = new Map(), duplicated = new Set();
+    for (const entry of Array.isArray(list) ? list : []) {
+      if (!entry || typeof entry.id !== 'string') continue;
+      if (projected.has(entry.id)) duplicated.add(entry.id); else projected.set(entry.id, entry);
+    }
+    return { projected, duplicated };
+  }
+  function receiptTxId(row) {
+    return Array.isArray(row && row.recon) && row.recon.length === 1 && row.recon[0] && typeof row.recon[0].id === 'string'
+      ? row.recon[0].id : null;
+  }
+  function receiptJoin(row, projection) {
+    if (!row || row.toConfirm === true) return null;
+    const txId = receiptTxId(row);
+    return txId && !projection.duplicated.has(txId) ? projection.projected.get(txId) || null : null;
+  }
+  function boundReceiptText(value) {
+    const chars = Array.from(String(typeof value === 'string' ? value : '')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
+    return chars.length <= 60 ? chars.join('') : chars.slice(0, 59).join('').trimEnd() + '\u2026';
+  }
+  // The final, uniquely joined current counted receipts: the observer's candidate list intersected with what the published
+  // current period actually counts (its Other income list published, not held, one row per id). Only these entries may be
+  // delivered to the page; an unmatched, held, duplicated or uncounted candidate is dropped before anything is served.
+  function otherIncomeReceiptScope(result, list) {
+    const projection = receiptProjection(list);
+    const view = (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])
+      .find(candidate => candidate && (candidate.timelineRole === 'current' || candidate.role === 'active'));
+    const other = view && view.stackSummary && view.stackSummary.income && view.stackSummary.income.other;
+    if (!other || !Array.isArray(other.items)) return [];
+    const counted = new Map();
+    for (const row of Array.isArray(view.income) ? view.income : []) {
+      if (!row || row.otherIncome !== true || row.toConfirm === true) continue;
+      const txId = receiptTxId(row);
+      if (txId) counted.set(txId, (counted.get(txId) || 0) + 1);
+    }
+    const out = [];
+    for (const [id, count] of counted) {
+      const entry = count === 1 && !projection.duplicated.has(id) ? projection.projected.get(id) : null;
+      if (!entry) continue;
+      const name = boundReceiptText(entry.name), note = boundReceiptText(entry.note);
+      if (name || note) out.push({ id, ...(name ? { name } : {}), ...(note ? { note } : {}) });
+    }
+    return out;
+  }
   function stackIncome(view, opts) {
     const total = view.incomeTotal;
     const withheld = reason => ({ dale: { amount: null, trust: 'unavailable', reason },
@@ -982,28 +1031,13 @@
     // original merchant, omitted when the ledger gives none; the note is the sanitized item line. If the
     // counted entries do not sum, in cents, to the published line, the detail is withheld and the line stays.
     if (lines.other.length) {
-      // Identity comes only from the receipt-only projection (liveOverlay.otherIncomeReceipts, built by the observer from
-      // Forecast's own Other income classification): the ledger's display name and the first-line item description, joined
-      // to a counted row by its one transaction id. A row with no unique join, a held row, or a withheld projection (a
-      // retained or restored view passes none) publishes date and amount only. Nothing is read from the transaction row.
-      const projected = new Map();
-      const duplicated = new Set();
-      for (const entry of Array.isArray(opts && opts.otherIncomeReceipts) ? opts.otherIncomeReceipts : []) {
-        if (!entry || typeof entry.id !== 'string') continue;
-        if (projected.has(entry.id)) duplicated.add(entry.id); else projected.set(entry.id, entry);
-      }
-      const bound = value => {
-        const chars = Array.from(String(typeof value === 'string' ? value : '')
-          .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
-        return chars.length <= 60 ? chars.join('') : chars.slice(0, 59).join('').trimEnd() + '\u2026';
-      };
+      // Identity comes only from the receipt-only projection (see receiptJoin): never from the transaction row.
+      const projection = receiptProjection(opts && opts.otherIncomeReceipts);
       const items = lines.other.map(row => {
         const held = row.toConfirm === true;
-        const txId = Array.isArray(row.recon) && row.recon.length === 1 && row.recon[0] && typeof row.recon[0].id === 'string'
-          ? row.recon[0].id : null;
-        const identity = !held && txId && !duplicated.has(txId) ? projected.get(txId) : null;
-        const name = identity ? bound(identity.name) : '';
-        const note = identity ? bound(identity.note) : '';
+        const identity = receiptJoin(row, projection);
+        const name = identity ? boundReceiptText(identity.name) : '';
+        const note = identity ? boundReceiptText(identity.note) : '';
         return {
           date: typeof row.date === 'string' ? row.date : null,
           ...(name ? { name } : {}),
@@ -1243,7 +1277,7 @@
   }
 
   return {
-    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });

@@ -56,6 +56,12 @@ const publish = data => {
   // no identity for scheduled pay, a transfer leg, an expense credit, a card row, a non-income credit or a debit
   for (const amount of [-1400, -80, -40, -55, 22, -35]) assert.ok(!byId.has(idOf(data, amount)), 'no identity for ' + amount);
   assert.ok(!JSON.stringify(receipts).includes('RAW') && !JSON.stringify(receipts).includes('plain note about'), 'no raw note text');
+  // the served document itself (response bytes): the delivered list is the FINAL scoped list, nothing else of the candidates
+  const bytes = JSON.stringify(data);
+  for (const shown of ['Invented gift giver', 'Invented second payer', 'Invented plain note payer', 'Invented gift']) assert.ok(bytes.includes(shown), 'served bytes carry ' + shown);
+  for (const hidden of ['Invented employer', 'SY001 TFR-FR BILLSA', 'Invented card credit', 'Invented non-income credit', 'plain note about the deposit', 'RAW SECRET NOTE', 'Invented not counted']) {
+    assert.ok(!bytes.includes('"' + hidden) || hidden === 'Invented employer', 'served bytes never carry ' + hidden);
+  }
 
   // 2. the generic transaction rows still carry no ledger text for these credits (they are redacted exactly as before)
   const rows = data.liveOverlay.currentPeriodActuals.transactions;
@@ -88,12 +94,19 @@ const publish = data => {
   // but a period holding it publishes no income split at all, so no list and no name is published, and the served page prints none
   const heldWorld = H.baseWorld();
   heldWorld.transactions = [H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-b', payee: 'Invented held payer' })];
-  const heldRun = H.dataOf(heldWorld), heldData = heldRun.data;
-  assert.deepEqual(heldData.liveOverlay.otherIncomeReceipts.map(r => r.name), ['Invented held payer'], 'the observer projects the held credit');
+  const O0 = require('../scripts/provider-observe');
+  const realObserve = O0.observe; let candidates = null;
+  O0.observe = input => { const report = realObserve(input); candidates = report.otherIncomeReceipts || null; return report; };
+  let heldRun;
+  try { heldRun = H.dataOf(heldWorld); } finally { O0.observe = realObserve; }
+  const heldData = heldRun.data;
+  assert.deepEqual((candidates || []).map(r => r.name), ['Invented held payer'], 'the observer proposes the held credit (a candidate only)');
   const heldView = F.recommend(heldData.plan, heldData.meta.asOf, { currentPeriodActuals: heldRun.packet, debts: heldData.debts,
-    otherIncomeReceipts: heldData.liveOverlay.otherIncomeReceipts }).payPeriodViews.find(p => p.start === '2026-10-09');
+    otherIncomeReceipts: candidates }).payPeriodViews.find(p => p.start === '2026-10-09');
   assert.ok(!JSON.stringify(heldView.stackSummary).includes('Invented held payer'), 'a held receipt publishes no identity');
   assert.ok(!('items' in heldView.stackSummary.income.other), 'no list where income is withheld');
+  assert.ok(!JSON.stringify(heldData).includes('Invented held payer'), 'held receipt: no identity in the served bytes');
+  assert.ok(!('otherIncomeReceipts' in heldData.liveOverlay), 'held receipt: no projection at all');
   const heldPage = await loadStackPage({ data: heldData });
   assert.ok(!heldPage.blockHtml('waterfall').includes('Invented held payer'), 'the served page prints no held identity');
 
@@ -115,6 +128,65 @@ const publish = data => {
   const injected = JSON.parse(saved); injected.picture.data.liveOverlay.otherIncomeReceipts = [{ id: 'tx-9', name: 'Invented foreign name' }];
   const restored = Pictures.decode(JSON.stringify(injected));
   assert.ok(restored && !('otherIncomeReceipts' in restored.data.liveOverlay), 'a restored picture carries no projection');
+
+  // 5b. response bytes for every scoped case (invented strings, not only DOM or disk): unmatched candidates, a cold response, a warm
+  // retained response, a restored response and a withheld response
+  const Live = require('../scripts/live-plan');
+  const O = require('../scripts/provider-observe');
+  {
+    const real = O.observe;
+    const w5 = world();
+    const probe = H.dataOf(w5).data;
+    const payId = idOf(probe, -1400), creditId = idOf(probe, -40);
+    O.observe = input => {
+      const report = real(input);
+      report.otherIncomeReceipts = (report.otherIncomeReceipts || []).concat([
+        { id: 'tx-9999', name: 'Invented unknown id name' }, { id: payId, name: 'Invented scheduled pay name' },
+        { id: creditId, name: 'Invented expense credit name', note: 'Invented expense credit note' }]);
+      return report;
+    };
+    let forged;
+    try { forged = H.dataOf(w5).data; } finally { O.observe = real; }
+    const forgedBytes = JSON.stringify(forged);
+    for (const leaked of ['Invented unknown id name', 'Invented scheduled pay name', 'Invented expense credit name', 'Invented expense credit note']) {
+      assert.ok(!forgedBytes.includes(leaked), 'an unmatched candidate never reaches the served bytes: ' + leaked);
+    }
+    assert.equal(forged.liveOverlay.otherIncomeReceipts.length, 3, 'only the three counted, uniquely joined receipts are delivered');
+  }
+  {
+    // cold: no live refresh at all (the failed-refresh document the server serves)
+    const cold = H.dataOf({ ...world(), failRefresh: true }).data;
+    const coldBytes = JSON.stringify(cold);
+    assert.ok(!coldBytes.includes('otherIncomeReceipts'), 'cold response carries no projection');
+    for (const name of ['Invented gift giver', 'Invented second payer', 'Invented plain note payer']) assert.ok(!coldBytes.includes(name), 'cold response has no ' + name);
+    // warm retained: the same fresh document served again as a retained view
+    const warm = Live.withLatestCompleteRefresh({ data, checkedAt: data.liveOverlay.observedAt || '2026-10-14T12:00:00Z', attempt: null }, null);
+    const warmBytes = JSON.stringify(warm);
+    assert.ok(!warmBytes.includes('otherIncomeReceipts'), 'warm retained response carries no projection');
+    for (const name of ['Invented gift giver', 'Invented second payer', 'Invented plain note payer', 'Invented gift']) assert.ok(!warmBytes.includes(name), 'warm retained response has no ' + name);
+    // restored: a saved picture decoded and served as a retained view
+    const pic = { context: { accountMap: { invented: true }, categoryMapping: [] }, householdAccountId: 7, lastBudgetAccountId: 7, credentialSource: 'env',
+      checkedAt: Fixture.payload().fetchedAt, data: Fixture.served() };
+    pic.data.liveOverlay.otherIncomeReceipts = [{ id: 'tx-9', name: 'Invented restored name', note: 'Invented restored note' }];
+    const text = JSON.stringify({ schema: Pictures.SCHEMA, source: 'x', picture: pic });
+    const restoredServed = Live.withLatestCompleteRefresh({ data: pic.data, checkedAt: pic.checkedAt, attempt: null }, null);
+    assert.ok(!JSON.stringify(restoredServed).includes('Invented restored'), 'a restored picture served as a retained view carries no identity');
+    const withheld = Live.withoutCompleteRefresh(data);
+    assert.ok(!JSON.stringify(withheld).includes('Invented gift giver') && !JSON.stringify(withheld).includes('otherIncomeReceipts'), 'a withheld response carries none');
+    assert.ok(text.length > 0);
+  }
+
+  // 5c. the scope rule itself, on a synthetic published result: held rows, duplicated ids, uncounted candidates and a withheld list
+  {
+    const view = (income, items) => ({ payPeriodViews: [{ timelineRole: 'current', income, stackSummary: { income: { other: items ? { items } : {} } } }] });
+    const row = (id, extra) => ({ otherIncome: true, recon: [{ id }], ...extra });
+    const list = ['c', 'h', 'd', 'u'].map(id => ({ id, name: 'Invented ' + id }));
+    assert.deepEqual(F.otherIncomeReceiptScope(view([row('c'), row('h', { toConfirm: true }), row('d'), row('d')], []), list).map(e => e.id), ['c'],
+      'only the counted, uniquely joined receipt is delivered');
+    assert.deepEqual(F.otherIncomeReceiptScope(view([row('c')], null), list), [], 'a withheld list delivers nothing');
+    assert.deepEqual(F.otherIncomeReceiptScope(view([row('c')], []), [{ id: 'c', name: 'A' }, { id: 'c', name: 'B' }]), [], 'a duplicated candidate delivers nothing');
+    assert.deepEqual(F.otherIncomeReceiptScope({ payPeriodViews: [] }, list), [], 'no current view delivers nothing');
+  }
 
   // 6. the assistant packet and the figures snapshot are the same with and without the projection
   const without = JSON.parse(JSON.stringify(data)); delete without.liveOverlay.otherIncomeReceipts;
