@@ -2,7 +2,7 @@
 /* Forecast page publications, using the shared helpers supplied by Forecast. */
 (function (root, factory) {
   // A3 step 6a: this module's exports that Forecast publishes (public/forecast-registry.js).
-  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap', 'budgetSettlementIndependentFacts'];
+  factory.publicExports = ['stackCreditBreakdown', 'heldCardLineCoversPayerGap', 'budgetSettlementIndependentFacts', 'otherIncomeReceiptScope'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastPagePublication = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
@@ -208,7 +208,7 @@
         surplus.trust = 'unavailable';
         surplus.reason = STACK_SURPLUS_UNAVAILABLE;
       }
-      const income = stackIncome(stackIncomeView);
+      const income = stackIncome(stackIncomeView, opts);
       if (opts?.coldIncomeHold && view.role === 'active' && view.operatingPlanUnavailable === true
         && result.incomeReconciliation?.issues.length) {
         // #1713: publish the held occurrence's schedule for display beside
@@ -318,7 +318,14 @@
     // Spent holds no card reserve for that same spend.
     const finishedKeys = new Set(allItems.filter(item => item?.finished === true).map(item => item.key));
     const spendClaimKeys = new Set(allItems.filter(item => item?.claimsFromSpend === true).map(item => item.key));
-    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key) || dated(item) && (item.finishDate || item.date) < pourStart).map(item => item.key));
+    // A passed date alone retires an item only where the native backing itself carries a KNOWN ZERO claim for it (#2411): an unpaid dated
+    // reserve the backing still carries keeps its claim in this pour across the period boundary, and an unknown claim stays unknown (never
+    // freed as a known zero). Finished and paid retirement is unchanged (finishedKeys; paid items never reach allItems).
+    // Only the native dated reserve (source 'dated-reserve-planning') is held this way; every other dated item keeps the passed-date rule.
+    const nativeClaimKnownZero = item => isSavingsFigure(item?.needed) && savingsFigureCents(item.needed) === 0;
+    const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item);
+    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key)
+      || dated(item) && (item.finishDate || item.date) < pourStart && !heldAcrossBoundary(item)).map(item => item.key));
     const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item)
       && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
     const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
@@ -891,6 +898,9 @@
   // income class, or a split that does not sum withholds every line: never
   // guessed, never zero.
   const STACK_INCOME_LINE = Object.freeze({ dale: 'dale', amanda: 'amanda', other: 'other', named: 'other' });
+  // The one selection of which published line an income row belongs to: the Other income line's rows are exactly the rows
+  // for which this returns 'other', for the published amount, its receipt list and the receipt-name scope alike.
+  const incomeLineOf = row => (row && Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? STACK_INCOME_LINE[row.incomeClass] : null);
   // The Bills account stack card (Dale's decision recorded on #821; lead brief #1620 7181064255). Forecast's projection
   // of the active pay period's Bills account reading and its own ledger transactions: nothing is matched or paired here
   // (rule 17), and the page prints these fields as given.
@@ -927,7 +937,64 @@
       transactions: ready ? ledger.transactions.map(row => ({ ...row })) : null,
     };
   }
-  function stackIncome(view) {
+  // Receipt-only identity for the Other income list (display only). The projection is a list of {id, name?, note?} built by the
+  // observer from Forecast's own Other income classification; it is never read from a transaction row. A counted receipt takes
+  // identity only by its one transaction id, only when that id appears once in the projection, and never for a held row.
+  function receiptProjection(list) {
+    const projected = new Map(), duplicated = new Set();
+    for (const entry of Array.isArray(list) ? list : []) {
+      if (!entry || typeof entry.id !== 'string') continue;
+      if (projected.has(entry.id)) duplicated.add(entry.id); else projected.set(entry.id, entry);
+    }
+    return { projected, duplicated };
+  }
+  function receiptTxId(row) {
+    return Array.isArray(row && row.recon) && row.recon.length === 1 && row.recon[0] && typeof row.recon[0].id === 'string'
+      ? row.recon[0].id : null;
+  }
+  // The one join: which of the Other income line's rows take identity. A row is joined only when it is counted (not held), its one
+  // transaction id appears on exactly one counted row of the line and once in the projection. Used by the published receipt list
+  // and by the delivery scope, so a receipt's membership is decided in one place.
+  function joinReceipts(rows, projection) {
+    const counts = new Map();
+    for (const row of rows) {
+      if (!row || row.toConfirm === true) continue;
+      const id = receiptTxId(row);
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const joined = new Map();
+    for (const row of rows) {
+      if (!row || row.toConfirm === true) continue;
+      const id = receiptTxId(row);
+      if (!id || counts.get(id) !== 1 || projection.duplicated.has(id)) continue;
+      const entry = projection.projected.get(id);
+      if (entry) joined.set(row, entry);
+    }
+    return joined;
+  }
+  function boundReceiptText(value) {
+    const chars = Array.from(String(typeof value === 'string' ? value : '')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
+    return chars.length <= 60 ? chars.join('') : chars.slice(0, 59).join('').trimEnd() + '\u2026';
+  }
+  // The final, uniquely joined current counted receipts: the observer's candidate list intersected, through the same selection and
+  // join the published list uses, with the current period's Other income line (its list published). Only these entries may be
+  // delivered; a held, unmatched, duplicated or uncounted candidate is dropped before anything is served.
+  function otherIncomeReceiptScope(result, list) {
+    const projection = receiptProjection(list);
+    const view = (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])
+      .find(candidate => candidate && (candidate.timelineRole === 'current' || candidate.role === 'active'));
+    const other = view && view.stackSummary && view.stackSummary.income && view.stackSummary.income.other;
+    if (!other || !Array.isArray(other.items)) return [];
+    const rows = (Array.isArray(view.income) ? view.income : []).filter(row => incomeLineOf(row) === 'other');
+    const out = [];
+    for (const [row, entry] of joinReceipts(rows, projection)) {
+      const name = boundReceiptText(entry.name), note = boundReceiptText(entry.note);
+      if (name || note) out.push({ id: receiptTxId(row), ...(name ? { name } : {}), ...(note ? { note } : {}) });
+    }
+    return out;
+  }
+  function stackIncome(view, opts) {
     const total = view.incomeTotal;
     const withheld = reason => ({ dale: { amount: null, trust: 'unavailable', reason },
       amanda: { amount: null, trust: 'unavailable', reason }, other: { amount: null, trust: 'unavailable', reason },
@@ -950,7 +1017,7 @@
     }
     const lines = { dale: [], amanda: [], other: [] };
     for (const row of Array.isArray(view.income) ? view.income : []) {
-      const line = row && Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? STACK_INCOME_LINE[row.incomeClass] : null;
+      const line = incomeLineOf(row);
       if (!line) return withheld('An income row in this pay period has no income class, so the split is not published.');
       lines[line].push(row);
     }
@@ -989,18 +1056,14 @@
     // original merchant, omitted when the ledger gives none; the note is the sanitized item line. If the
     // counted entries do not sum, in cents, to the published line, the detail is withheld and the line stays.
     if (lines.other.length) {
+      // Identity comes only from the receipt-only projection (see receiptJoin): never from the transaction row.
+      const projection = receiptProjection(opts && opts.otherIncomeReceipts);
+      const joined = joinReceipts(lines.other, projection);
       const items = lines.other.map(row => {
-        const tx = Array.isArray(row.recon) && row.recon[0] && typeof row.recon[0] === 'object' ? row.recon[0] : {};
-        const text = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
-        const name = text(tx.displayedPayee) || text(tx.originalMerchant);
-        // Only the authorized item line: the observer builds displayedNote from a note's first line that starts "item:"
-        // (scripts/provider-observe.js displayedItemNote; no other note text becomes that field). Read from that one field
-        // alone, never notes, note or bankDescription, and hold it to the same bound (control characters out, whitespace
-        // collapsed, 60 characters) so nothing longer or unclean enters the payload; the renderer escapes it as text.
-        const noteChars = Array.from(String(typeof tx.displayedNote === 'string' ? tx.displayedNote : '')
-          .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
-        const note = noteChars.length <= 60 ? noteChars.join('') : noteChars.slice(0, 59).join('').trimEnd() + '\u2026';
         const held = row.toConfirm === true;
+        const identity = joined.get(row) || null;
+        const name = identity ? boundReceiptText(identity.name) : '';
+        const note = identity ? boundReceiptText(identity.note) : '';
         return {
           date: typeof row.date === 'string' ? row.date : null,
           ...(name ? { name } : {}),
@@ -1240,7 +1303,7 @@
   }
 
   return {
-    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates,
+    billPaidState, budgetSettlementIndependentFacts, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown,
   };
 });

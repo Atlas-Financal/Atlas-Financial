@@ -334,6 +334,8 @@ function projectFromAdvice(advice, data, opts, asOf) {
 function projectRefreshedState(data, opts, evaluate) {
   opts = opts || {};
   const { asOf, advice } = evaluateRecommendation(data, opts, evaluate);
+  // An optional observer of the one evaluation that already ran (never a second evaluation).
+  if (typeof opts.onAdvice === 'function') { try { opts.onAdvice(advice); } catch (_) { /* Observer only. */ } }
   const packet = projectFromAdvice(advice, data, opts, asOf);
   if (opts.baseline) {
     const baselineOpts = {

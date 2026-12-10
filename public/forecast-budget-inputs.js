@@ -53,6 +53,9 @@
       cardLiveOverlay: overlay && overlay.applied === true ? { applied: true, overlays: overlay.overlays,
         ...(overlay.scopedCardRefresh === true ? { scopedCardRefresh: true } : {}) } : null,
       ...(overlay?.lastKnownCardActivity ? { lastKnownCardActivity: overlay.lastKnownCardActivity } : {}),
+      // Receipt-only identity for the Other income list: a live, applied overlay only (a retained or restored view carries none).
+      ...(overlay?.applied === true && !overlay.retainedRefresh && Array.isArray(overlay.otherIncomeReceipts)
+        ? { otherIncomeReceipts: overlay.otherIncomeReceipts } : {}),
       ...(overlay?.applied === true && !overlay.retainedRefresh && overlay.savingsItemOpenings
         ? { savingsItemOpenings: overlay.savingsItemOpenings } : {}),
       operatingPlan: overlay && (liveOperatingPlanUnavailable(null, overlay)
