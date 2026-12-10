@@ -72,7 +72,11 @@ const LINES = withTargets([
 ]);
 const EXPECT_DROPDOWN = ['Invented Alpha $25 / $25', 'Invented Bravo $0 / $30', 'Invented Charlie — / $20'];
 // Repaid over spent (#2281 b): Alpha 40 of 60, Bravo 0 of 30, Charlie neither published. The old published paid back / target stay on the lines as controls.
-const EXPECT_STACK = ['Invented Alpha +$40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie — / —'];
+// Owner, 2026-12-10: a card's published balance sits under its name (Charlie's is the only one published here); the pair is unchanged.
+const EXPECT_STACK = ['Invented Alpha +$40 / $60', 'Invented Bravo $0 / $30', 'Invented Charlie $812 — / —'];
+// The balance is the only second line a Credit row may carry; no reading date, note or other small text.
+const withoutBalance = list => list.replace(/<small class="stack-credit-bal[\s\S]*?<\/small>/g, '');
+const onlyBalanceSmall = list => (list.match(/<small/g) || []).length === (list.match(/<small class="stack-credit-bal/g) || []).length;
 
 function view() {
   const mark = (id, debt, date) => ({ id, date, label: id, amount: 10, stackBillPart: 'cardMinimum', stackBillDebtId: debt });
@@ -125,9 +129,9 @@ console.log('2. The Credit stack\'s open rows: the same, plus no check, balance 
   const { html, rows } = stackRows();
   ok(JSON.stringify(rows) === JSON.stringify(EXPECT_STACK), 'the three invented rows read exactly "name paid / total"', JSON.stringify(rows));
   const list = html.slice(html.indexOf('<ul class="stack-credit-list"'));
-  ok(!descriptor(list), 'no descriptor word, check mark or balance snapshot in any row', descriptor(list));
+  ok(!descriptor(withoutBalance(list)), 'no descriptor word, check mark or reading date in any row (the published balance beneath the name is the one allowed second line)', descriptor(withoutBalance(list)));
   ok(!DATE.test(text(list)), 'no date in any row');
-  ok(!/<small/.test(list), 'no second line under a card name');
+  ok(onlyBalanceSmall(list), 'the only second line under a card name is its balance');
 }
 
 console.log('3. Mutants: each returned descriptor is caught');
@@ -205,8 +209,8 @@ console.log('5. A held card (its refresh withheld the purchases to confirm) rend
     const rows = e.innerHTML.split('<li>').slice(1).map(text);
     ok(JSON.stringify(rows) === JSON.stringify(EXPECT_STACK), 'held cards read exactly "name paid / total" in the Credit rows', JSON.stringify(rows));
     const list = e.innerHTML.slice(e.innerHTML.indexOf('<ul class="stack-credit-list"'));
-    ok(!HELD.test(text(list)) && !descriptor(list) && !DATE.test(text(list)) && !/<small/.test(list),
-      'a held card adds no note, date or second line to the Credit rows');
+    ok(!HELD.test(text(list)) && !descriptor(withoutBalance(list)) && !DATE.test(text(list)) && onlyBalanceSmall(list),
+      'a held card adds no note, date or second line (other than a published balance) to the Credit rows');
   }
   // Mutants: the held note returning on either surface is caught by the same checks.
   const cr = read('public/stack-credit.js');

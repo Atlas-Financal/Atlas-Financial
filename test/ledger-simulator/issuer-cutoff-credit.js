@@ -52,8 +52,10 @@ async function proveIssuerCutoffCredit() {
       const line = lines.find(item => item.id === id);
       assert.deepEqual([line.spent.amount, line.currentPurchaseRepayment.amount], [0, 0], id + ': nothing spent, nothing repaid');
     }
-    assert.match(card, /aria-label="Paid back \$0"/);
-    assert.match(control, /aria-label="Paid back \$0"/);
+    // Owner, 2026-12-10: spending proved zero means no pair on the row; the right side is the card's published minimum (or nothing).
+    assert.doesNotMatch(card + control, /aria-label="Paid back|stack-credit-x/, 'a proved-zero card prints no paid back figure');
+    assert.match(card, /stack-credit-mn">Minimum \$\d/);
+    assert.match(control, /stack-credit-mn">Minimum \$\d/);
     assert.doesNotMatch(card + control, /\$33|\$9\b/, 'the rows print no paying-side amount');
     assert.doesNotMatch(card + control, /aria-label="Minimum covered|stack-credit-tick/, 'the Credit rows print no check');
     const sheet = page.sandbox.StackSheet.html(ctx, 'card:travelvisa');

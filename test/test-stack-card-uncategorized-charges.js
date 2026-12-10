@@ -82,7 +82,7 @@ function assertPaidMinimum({ summary, line, sheet, tile, credit, waterfall }, pa
   assert.doesNotMatch(tile, /stack-credit-tick|Minimum covered/, 'the row prints no check mark');
   // #2281 (b): the row reads proved repayment of current spending over spent. This card's uncategorised charges leave its spending unconfirmed
   // and no payment is proved against any purchase, so both are withheld: the row reads a dash over a dash (it read +$paid / $target before).
-  assert.equal(tile.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa — / —', 'the row reads a dash over a dash');
+  assert.equal(tile.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $517 — / —', 'the row reads a dash over a dash (the card\'s balance sits under its name, owner 2026-12-10)');
   assert.doesNotMatch(tile, new RegExp(`\\$${paidText}|\\$${target}`), 'the old paid back and target do not print on the row');
   assert.match(sheet, /<dt>Minimum<\/dt><dd[^>]*><span[^>]*>\$25<\/span> <span[^>]*>✓<\/span>/);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
@@ -127,7 +127,7 @@ function assertUnknownStillOwing({ line, sheet, summary, waterfall }) {
 
 function assertCharge({ summary, line, sheet, tile }, inOther = true, held = false) {
   assert.match(sheet, /<dt>New charges<\/dt><dd[^>]*><span[^>]*>\$117<\/span>/, 'the card sheet shows both charges');
-  assert.match(tile, /class="stack-credit-of"> \/ \$117<\/i>/, 'the card row shows the full target');
+  assert.match(tile, /class="stack-credit-of"[^>]*> \/ \$117<\/i>/, 'the card row shows the full target');
   assert.equal(line.spent.amount, 117);
   assert.equal(line.spent.trust, 'estimated');
   assert.ok(line.spent.reasons.includes('charge-category-unconfirmed'));

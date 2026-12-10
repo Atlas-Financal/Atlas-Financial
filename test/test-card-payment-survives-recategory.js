@@ -80,7 +80,7 @@ function assertKeepsPayment(page) {
   assert.equal(page.row.includes('Minimum covered'), false);
   // #2281 (b): the row prints proved repayment of current spending over spent. The $25 payment is proved onto the card (published Paid back, above)
   // but not against a current purchase, so the row reads a dash over the published $117 spent (it read +$25 / $117 before); the $25 does not print.
-  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa — / $117');
+  assert.equal(page.row.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'Invented travelvisa $517 — / $117');
   assert.doesNotMatch(page.row, /\$25/);
   assert.ok(page.drop, 'the waterfall lists the card');
   assert.match(page.drop, /lines\.\d+\.minimumPaid\.amount">\$25<\/span>[\s\S]*lines\.\d+\.minimum\.amount">\$25<\/span>/);

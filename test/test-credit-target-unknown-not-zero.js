@@ -61,7 +61,8 @@ async function scenario(hasMinimum) {
   // #2281 (b): the head and row print current spending, not the target, so the plain $25 stays on the sheet only (above). This card's purchases are
   // unconfirmed (spent unavailable) and no payment is proved against them, so the row reads a dash over a dash and the head one dash: never "$0", never "$25".
   ok(a.head === '—' && !/\$/.test(a.head), 'the Credit head reads one dash, not the old "/ $25"', a.head);
-  ok(/— \/ —$/.test(a.row) && !/\$/.test(a.row), 'the Credit row reads "— / —", not the old "/ $25"', a.row);
+  const rowNoBalance = a.row.replace(/ \$[\d,]+(?= — \/ —$)/, ''); // Owner, 2026-12-10: the card's balance sits under its name
+  ok(/— \/ —$/.test(a.row) && !/\$/.test(rowNoBalance), 'the Credit row reads "— / —", not the old "/ $25"', a.row);
   ok(noBound(a.sheet) && noBound(a.credit), 'no "≥" anywhere on the sheet or the Credit block');
 
   console.log('2. Unknown new charges, no minimum: a target of zero only because charges are unknown never prints as $0');
