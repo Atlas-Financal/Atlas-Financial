@@ -22,9 +22,9 @@ const ASOF = '2026-10-03', DUE = '2026-10-26', SCHEDULED = '2026-10-25', minimum
 const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: note }],
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
-async function read(rows, { closeDay = 1, statement = true } = {}) {
+async function read(rows, { closeDay = 1, statement = true, asOf = ASOF } = {}) {
   const world = loadWorld();
-  const x = world(rows, { asOf: ASOF, minimumDate: '2026-09-25', identity, edit(example) {
+  const x = world(rows, { asOf, minimumDate: '2026-09-25', identity, edit(example) {
     // The one continuing minimum row: monthly on the 25th, open-ended, with the issuer's statement for the next due date (the 26th).
     const row = example.data.plan.obligations[0];
     delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = 25; row.firstDue = '2026-09-25';
@@ -96,6 +96,22 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   const stale = await read(pay(minimum, '2026-10-01'), { closeDay: 2 });
   assert.notEqual(stale.row.householdPaymentStatus, 'paid', 'a payment before the cycle opened does not pay this statement');
   assert.equal(creditLine(stale.due).minimumCovered.value, 'unknown', 'a payment from an earlier cycle does not cover this Credit line');
+  // (5b) Two payments inside the cycle that together equal the minimum (neither alone covers it). Noted only to the card, the observer
+  // keeps neither (several debits for one occurrence are ambiguous; no guessed allocation), so the minimum reads unpaid and the upcoming
+  // Credit line stays unobserved. With each debit's own statement-minimum note (the existing explicit marker for that statement) both are
+  // allocated: paid across both real dates, no extra cash, covered in the upcoming Credit line.
+  const twoDays = { asOf: '2026-10-06' };
+  const note = '\nminimum: TD Travel Visa, 2026-10-01 statement';
+  const noted = (amount, date, extra = '') => pay(amount, date).map((r, i) => i === 0 ? [r[0], r[1], r[2], r[3], { ...r[4], notes: r[4].notes + extra }] : r);
+  const splitPlain = await read(noted(10, '2026-10-03').concat(noted(15, '2026-10-05')), twoDays);
+  assert.equal(splitPlain.row.householdPaymentStatus ?? null, null, 'two plainly noted payments for one occurrence are not allocated');
+  assert.equal(creditLine(splitPlain.due).minimumCovered.value, 'unknown');
+  const splitStated = await read(noted(10, '2026-10-03', note).concat(noted(15, '2026-10-05', note)), twoDays);
+  assert.equal(JSON.stringify(pick(splitStated.row)), JSON.stringify(['paid', minimum, ['2026-10-03', '2026-10-05'], 'included', 0]),
+    'two statement-noted payments summing to the minimum: paid, on both real dates, no extra cash');
+  assert.equal(creditLine(splitStated.due).minimumCovered.value, true, 'and the upcoming Credit line reads it covered');
+  const splitOneNoted = await read(noted(10, '2026-10-03', note).concat(noted(15, '2026-10-05')), twoDays);
+  assert.equal(splitOneNoted.row.householdPaymentStatus ?? null, null, 'one marked and one unmarked debit stay ambiguous');
   // (6) Without the statement record the occurrence is only estimated, so no payment status is established (the shape this rework replaces).
   const estimated = await read(pay(minimum, ASOF), { statement: false });
   assert.notEqual(estimated.row && estimated.row.householdPaymentStatus, 'paid', 'an estimated occurrence is not marked paid');
