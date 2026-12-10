@@ -131,6 +131,34 @@ console.log('4. #2386: each occurrence reads its own nearest strictly earlier st
   ok(J(amb) === J([['2026-11-10', null]]), 'a malformed statement between the earlier one and the month leaves the amount unknown, not the older 35', J(amb));
 }
 
+console.log('4b. #2386 S1: a monthly row with NO standing amount carries its own nearest strictly earlier statement');
+{
+  const noAmount = () => { const row = plan().obligations.find(o => o.id === 'travel'); delete row.amount; return row; };
+  const rows = row => F.obligationOccurrences(row, '2026-11-01', '2027-01-31').map(o => [o.date, o.amount, o.confidence, !!o.carriedMinimum]);
+  const absent = rows(noAmount());
+  ok(absent.length === 3 && absent.every(([, amount, trust, carried]) => amount === 61 && trust === 'estimated' && carried),
+    'no standing amount: November to January carry the October statement (61), estimated', J(absent));
+  const own = F.obligationOccurrences(Object.assign(noAmount(), { statementOccurrences: [statement('2026-10-10', '2026-10-12', 61), statement('2026-12-10', '2026-12-11', 44)] }),
+    '2026-11-01', '2027-01-31').map(o => [o.date, o.amount, o.confidence]);
+  ok(J(own) === J([['2026-11-10', 61, 'estimated'], ['2026-12-11', 44, 'confirmed'], ['2027-01-10', 44, 'estimated']]),
+    'a month with its own statement keeps it (confirmed); the next month carries that one, never a later statement', J(own));
+  const before = F.obligationOccurrences(Object.assign(noAmount(), { statementOccurrences: [statement('2026-12-10', '2026-12-11', 44)] }),
+    '2026-09-01', '2026-11-30').map(o => [o.date, o.amount]);
+  ok(before.every(([, amount]) => amount == null), 'no earlier statement: the amount stays unknown, never a later statement', J(before));
+  for (const [value, label] of [[null, 'an explicit null'], [0, 'an explicit zero'], ['1,900', 'a malformed string'], [-5, 'a negative amount']]) {
+    const row = noAmount(); row.amount = value;
+    const later = F.obligationOccurrences(row, '2026-11-01', '2026-11-30');
+    ok(later.every(o => !o.carriedMinimum && o.amount === value), label + ' is not absent: it is not replaced by the statement', J(later.map(o => o.amount)));
+  }
+  const unknownTag = noAmount(); unknownTag.confidence = 'unknown';
+  ok(F.obligationOccurrences(unknownTag, '2026-11-01', '2026-11-30').every(o => !o.carriedMinimum && o.amount == null), 'an unknown-tagged row with no amount stays unknown');
+  const scheduled = noAmount(); scheduled.amountSchedule = [{ from: '2026-12-01', until: '2027-12-01', amount: 70, confidence: 'confirmed' }];
+  ok(J(rows(scheduled).map(([d, a]) => [d, a])) === J([['2026-11-10', 61], ['2026-12-10', 70], ['2027-01-10', 70]]),
+    'a dated amount schedule keeps its own term; the carry applies only outside it', J(rows(scheduled)));
+  const fixed = noAmount(); fixed.fixedInterestMinimum = { balance: 3000, rate: 20, asOf: '2026-09-01' };
+  ok(rows(fixed).every(([, amount, , carried]) => amount === 61 && carried), 'a fixed interest row with no amount carries the statement, not the fixed 50 (not a floor), as for a row with an amount', J(rows(fixed)));
+}
+
 console.log('5. Mutant: the carry removed');
 {
   const FILE = path.join(__dirname, '..', 'public', 'forecast.js');
