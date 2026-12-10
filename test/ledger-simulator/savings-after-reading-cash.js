@@ -88,6 +88,11 @@ async function proveSavingsAfterReadingCash() {
     assert.equal(got.native.get('loom'), loom, `${label}: native loom share`);
     assert.equal(got.unallocated, 0, `${label}: no unallocated cash`);
   }
+  // A valid reading dated the SAME day as the Savings payment: order against the reading is unknown, so BOTH readers hold the
+  // unpooled goal (card and native withhold its share); neither publishes a deducted amount.
+  const sameDay = await read(cardPurchase(), 5, reportedAt(3, 290), unpool);
+  assert.equal(sameDay.card.get('loom'), null, 'same-day payment: card holds the share');
+  assert.equal(sameDay.native.get('loom') ?? null, null, 'same-day payment: native holds the share too');
   // No proved Savings payment: an unpaid card charge and a card charge paid from another account leave the old qualified result on
   // BOTH readers (no new native withhold, no deduction). Equal to main.
   const paidElsewhere = cardPurchase();

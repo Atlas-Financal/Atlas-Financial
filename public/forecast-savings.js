@@ -1916,7 +1916,7 @@
       // Without the aggregate ledger's payment allocations, a Savings debit on
       // or after the balance date may be an item card payment: withhold.
       // Otherwise no card leg is attributed and the direct rows still apply.
-      if (!Array.isArray(payments) && reserveDebitAfter && cardRefs.size) return hold;
+      if (!Array.isArray(payments) && reserveDebitAfter) return hold;
       for (const payment of Array.isArray(payments) ? payments : []) {
         const parts = (payment?.allocations || []).filter(part => cardRefs.has(part?.purchaseRef));
         // An unpooled goal's card purchase never holds: it counts only when this proved payment leg is a Savings debit after its reading.
@@ -1929,6 +1929,8 @@
         const id = householdCashLocationId(leg), cutoff = cutoffOf(id);
         if (!accounts.has(id) || !savingsDate(cutoff) || !savingsDate(leg.date)) { if (parts.length) return hold; continue; }
         if (leg.date < cutoff) continue;
+        // Same-day order against the reading is unknown (the card path holds it too): never publish a native amount for it.
+        if (leg.date === cutoff && loose.length) return hold;
         for (const part of parts.concat(loose)) {
           const cents = savingsCents(part.amount);
           if (cents == null || cents < 0) { if (cardRefs.has(part?.purchaseRef)) return hold; continue; }
