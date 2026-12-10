@@ -694,6 +694,17 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
   ok(text(rows[10]) === 'Line of credit — / $210' && !/stack-credit-bal/.test(rows[10]), 'the credit line is unchanged', text(rows[10]));
   ok(!/stack-credit-tick|Paid\b|✓/.test(el.innerHTML.replace(/Paid back/g, '')), 'no tick and no "Paid" word on a minimum row (B5)');
   // The minimum is the published figure at its own trust: nothing is added, compared or recomputed on the page.
+  // The head: a no-feed card whose own target is an unknown zero (new charges unavailable) must not turn a published total of $0
+  // into a dash. Only a FED card with an unknown-zero target does (a presence check on the lines, never a sum).
+  const headFor = (lines, source) => { const { fns: f } = load(source); const c = context({ ...TOTALS.complete, currentRepaid: fig(0), currentSpent: fig(0) });
+    c.Forecast = { ...c.Forecast, stackCreditLines: () => ({ lines, totals: { ...TOTALS.complete, currentRepaid: fig(0), currentSpent: fig(0) } }) };
+    const e = container(); f.credit(e, c); return text(/data-stack-credit-total[\s\S]*?<\/span><\/span>/.exec(e.innerHTML)[0]); };
+  const unknownTarget = { amount: 0, trust: 'unavailable', reasons: ['new-charges-unavailable'] };
+  const fedLine = withTargets([mk('fz', 'Fed Zero', {})])[0];
+  const nfLine = { ...withTargets([mk('nfu', 'NoFeed Unknown Target', { noFeed: true, spent: fig(null, 'unavailable') })])[0], target: unknownTarget };
+  const fedUnknown = { ...fedLine, id: 'fu', target: unknownTarget };
+  ok(/\$0 \/ \$0$/.test(headFor([fedLine, nfLine])), 'a no-feed card with an unknown-zero target does not turn the published $0 / $0 head into a dash', headFor([fedLine, nfLine]));
+  ok(/\$0 \/ —$/.test(headFor([fedLine, fedUnknown])), 'a fed card with an unknown-zero target still does (unchanged)', headFor([fedLine, fedUnknown]));
   // MUTANTS: the paths each rule guards.
   const src = read('public/stack-credit.js');
   const run = source => { const { fns: f } = load(source); const e = container(); f.credit(e, ctx);
@@ -707,6 +718,8 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
   ok(feedAlways !== src && run(feedAlways) === false, 'MUTANT: no-feed and zero-spend cards keeping the pair is caught');
   const missingIsZero = src.replace("line.cardActivityHold !== true && amountOf(line.spent) === 0\n    && COVERAGE_TRUST.includes(trustOf(line.spent)) && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0", "line.cardActivityHold !== true && !(amountOf(line.spent) > 0)");
   ok(missingIsZero !== src && run(missingIsZero) === false, 'MUTANT: a missing spent figure read as zero is caught');
+  const headNoFeedBlind = src.replace("line && line.id !== 'heloc' && line.noFeed !== true && isUnknownZero(line.target)", "line && line.id !== 'heloc' && isUnknownZero(line.target)");
+  ok(headNoFeedBlind !== src && /\$0 \/ —$/.test(headFor([fedLine, nfLine], headNoFeedBlind)), 'MUTANT: a head that lets a no-feed card\'s unknown-zero target dash the total is caught');
   const balInPair = src.replace("return `<span class=\"stack-credit-mn${est(view, trustOf(line.minimum))}\">Minimum ${esc(repaymentMoney(published))}</span>`;", "return `<span class=\"stack-credit-mn\">Minimum ${esc(repaymentMoney(amountOf(line.balance) || published))}</span>`;");
   ok(balInPair !== src && run(balInPair) === false, 'MUTANT: the balance read as the right-hand figure ("owed") is caught');
 }

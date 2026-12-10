@@ -226,7 +226,7 @@
     const tg = t.currentSpent && typeof t.currentSpent === 'object' ? t.currentSpent : null;
     // The published total is printed as Forecast publishes it, except that a total of zero beside a card whose own published
     // target is an unknown zero is no known total: a dash, never "$0" (a presence check on the lines, never a sum).
-    const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && isUnknownZero(line.target)));
+    const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && line.noFeed !== true && isUnknownZero(line.target)));
     const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
     const covered = paid != null && target != null && paid >= target && target > 0 && COVERAGE_TRUST.includes(pb.trust)
       && COVERAGE_TRUST.includes(tg.trust) && !reading.lines.some(line => line && line.status === 'upcoming');
