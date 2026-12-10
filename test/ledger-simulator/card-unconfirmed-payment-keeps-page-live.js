@@ -65,6 +65,11 @@ async function proveCardUnconfirmedPaymentKeepsPageLive() {
     ['credit into Bills from an unknown card', [debit(2, BIG), { id: 4, key: 'bills', cents: -5000, label: 'Credit Card Payment',
       payee: 'PAYMENT - THANK YOU', when: START, sync: START, pending: false }]],
     ['two debits for one receipt (ambiguous pair)', [debit(2, BIG), debit(3, BIG), receipt(5, 'card', BIG)]],
+    // #2250 FINISH: ONLY an unconfirmed posted card-payment destination opens the path. Anything else beside it
+    // (a pending credit, an unknown purpose, an unknown source) keeps the full hold.
+    ['a pending card credit beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), pending: true }]],
+    ['an unknown credit purpose beside it', [debit(2, BIG), { ...receipt(5, 'card', 3000), payee: 'REFUND SOMETHING', label: 'Refund' }]],
+    ['an unknown payment source beside it', [debit(2, BIG + 7), receipt(5, 'card', BIG)]],
     ['a Weekly-account debit', [debit(2, BIG), { id: 6, key: 'weekly', cents: 1000, label: 'Payment, Transfer',
       payee: 'ZZ123 TFR-TO C/C', when: START, sync: START }]]]) {
     const r = await read(rows);

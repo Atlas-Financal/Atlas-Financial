@@ -134,6 +134,7 @@
     // Posted debits out of a household account whose destination card is
     // unconfirmed: applied to no card, listed To confirm (see the pairing below).
     const destinationUnconfirmed = [];
+    let pendingPaymentLeg = false;
     // Posted card credits whose purpose (payment or refund) is unconfirmed:
     // counted as neither, so no purchase is covered and no minimum is paid.
     const purposeUnconfirmed = [];
@@ -739,6 +740,8 @@
           pair.scheduled = pair.card.cents;
         } else pair.scheduled = scheduled;
       }
+      pendingPaymentLeg = [...legs.cardCredit, ...legs.cardDebit, ...legs.cashDebit, ...legs.cashCredit, ...legs.reserveDebit]
+        .some(leg => leg.tx.pending !== false);
       const reversed = pairLegs(legs.cardDebit, legs.cashCredit, [], 'coverage-payment-reversal-unconfirmed').filter(fundedLeg(false));
       if (reversed.length) paymentReversalSeen = true;
       // An unpaired posted payment leg on Bills, Weekly or Savings has an
@@ -1380,13 +1383,15 @@
     const verifiedShortfall = aggregate && belowReserve && !issues.length
       && !destinationUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
       && packet.observationAsOf === asOf && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
-    // #2250: when the ONLY reason Bills sits below its reserve is an unconfirmed posted
-    // payment/credit leg, and Bills' own backing is independently proved (observed
-    // balance, today's reading, openings), the page stays live as an estimate. The
+    // #2250: when the ONLY reason Bills sits below its reserve is an unconfirmed posted card-payment
+    // DESTINATION (never a credit purpose or source), and Bills' own backing is independently proved
+    // (observed balance, today's reading, openings), the page stays live as an estimate. The
     // unconfirmed legs count toward no card (they already cannot reduce spending owed
     // or raise Surplus). Any other issue, or unproved backing, still refuses.
     const unconfirmedShortfall = aggregate && belowReserve && !issues.length
-      && (destinationUnconfirmed.length > 0 || purposeUnconfirmed.length > 0 || sourceUnconfirmed.length > 0)
+      && destinationUnconfirmed.length > 0 && purposeUnconfirmed.length === 0 && sourceUnconfirmed.length === 0
+      // A pending payment or credit leg of any kind keeps the full hold: only posted evidence opens this path.
+      && !pendingPaymentLeg
       && packet.observationAsOf === asOf
       && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
     if (billsBalance == null || (belowReserve && !verifiedShortfall && !unconfirmedShortfall)) issue('coverage-bills-backing-unconfirmed');
