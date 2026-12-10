@@ -1489,7 +1489,15 @@
       const { paidPosted, chargesCounted, creditBound, potFunded, ...shown } = card;
       // A hand-entered-statement card has no transaction feed of its own (the publication's own flag, passed through unchanged):
       // its spending is never observed, so the Credit head leaves it out and its row shows the minimum, never a spent figure.
-      const line = { ...shown, ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
+      // The qualified posted paying-side total, passed through unchanged under its own name for the card sheet's "Paid this pay
+      // period" row (display only; posted payments only, never a pending one; present only where the same proof as
+      // confirmedPaymentSent holds). It is not repayment progress and no aggregate reads it; the shared display hold keeps
+      // rebuilding held lines without it.
+      const postedSent = !scoped(card.id) ? published(card.id)?.payerPaid : null;
+      const postedPaymentSent = publication.role === 'current' && cents(postedSent?.amount) > 0
+        && postedSent.trust === 'calculated' && postedSent.reasons?.length === 0
+        ? { amount: postedSent.amount, trust: postedSent.trust, reasons: [] } : null;
+      const line = { ...shown, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
         currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
           scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0),
         minimumCovered: { value: covered,

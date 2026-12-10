@@ -103,17 +103,13 @@ for (const [card, name] of [['travelvisa', 'Travel'], ['tdcc', 'Emerald']]) {
   ok(JSON.stringify(line) === lineBefore, `${name}: rendering writes nothing back to the published line`);
   const liNow = items(now), liBefore = items(before);
   const payLi = liNow.filter(li => li.includes('class="is-pay'));
-  ok(payLi.length === 1 && titleOf(payLi[0]) === TITLE, `${name}: the payment row is titled "${TITLE}"`, payLi.join(' | '));
-  ok(payLi[0].includes(`<small>${SUBTITLE}</small>`), `${name}: its subtitle is unchanged: "${SUBTITLE}"`);
-  ok(liBefore.filter(li => li.includes('class="is-pay')).map(titleOf).join() === OLD, `${name}: before, the same row printed "${OLD}"`);
+  // The card-side receipt is internal evidence and is no longer listed on the normal sheet (owner, 2026-12-10; #2005): the one list
+  // shows the paying side's "Payment sent" row, so the title below is applied only where a card's own rows are still listed (section 3).
+  ok(payLi.length === 0 && !/Card-side/.test(now), `${name}: the card-side payment credit is not listed on the sheet`, payLi.join(' | '));
   // The interest charge is also published under the generic payee (the observer keeps no name on it either); it is not a
   // payment, so it keeps exactly what Forecast published.
-  ok(liNow.filter(li => !li.includes('class="is-sent')).map(titleOf).join('|') === ['Invented grocer', OLD, TITLE].join('|'),
+  ok(liNow.filter(li => !li.includes('class="is-sent')).map(titleOf).join('|') === ['Invented grocer', OLD].join('|'),
     `${name}: ordinary card rows keep their published names (purchase, and the interest charge's generic one)`, liNow.map(titleOf).join('|'));
-  ok(liNow.length === liBefore.length && liNow.every((li, i) => li === (li.includes('class="is-pay')
-    ? liBefore[i].replace(`stack-sheet-txl">${OLD}<br>`, `stack-sheet-txl">${TITLE}<br>`) : liBefore[i]))
-    && now.replace(/<li[\s\S]*<\/li>/, '') === before.replace(/<li[\s\S]*<\/li>/, ''),
-    `${name}: the sheet differs from before only in that one title: every amount, subtitle, figure and other row is unchanged`);
 }
 
 console.log('\n3. Every published payment row on a card, and nothing else (hand-written publications)');

@@ -53,6 +53,16 @@ function activity(html, section) {
   return found[1];
 }
 
+// The sheet lists charges and payments in ONE date-ordered list (owner, 2026-12-10). These helpers split that one list back
+// by row kind (a payment row is the "is-sent" row, "Payment sent"), so each earlier check still reads its own kind of row.
+const rowsOf = html => html.match(/<li[\s\S]*?<\/li>/g) || [];
+function part(html, kind) {
+  const list = activity(html, 'transactions');
+  const rows = rowsOf(list);
+  return kind === 'payments' ? rows.filter(row => /is-sent/.test(row)).join('')
+    : rows.filter(row => !/is-sent/.test(row)).join('') + (list.match(/<p>[\s\S]*?<\/p>/g) || []).join('');
+}
+
 // Same posted payer/card legs; the existing qualified split alone says
 // whether the money went to current purchases or to the previous balance.
 async function proveCurrentPurchaseRepayment() {
@@ -133,14 +143,18 @@ async function proveCreditCardActivity() {
     { ...purchase, id: 'old', date: '2026-08-10', displayedPayee: 'Earlier period' },
     { ...purchase, id: 'future', date: '2026-08-21', displayedPayee: 'After cutoff' }]);
   const sheet = one.sheet('travelvisa');
-  const charges = activity(sheet, 'charges'), payments = activity(sheet, 'payments');
+  const charges = part(sheet, 'charges'), payments = part(sheet, 'payments');
   assert.equal((charges.match(/Invented market/g) || []).length, 1, 'posted twin appears once');
   assert.match(charges, /Invented interest/);
   assert.doesNotMatch(charges, /Earlier period|After cutoff|is-pending/);
   assert.equal((payments.match(/Payment sent/g) || []).length, 1, 'payer debit and issuer receipt are one payment');
   assert.match(payments, /Aug 18[\s\S]*\+\$43/);
   assert.doesNotMatch(payments, /Card-side receipt/);
-  assert.match(sheet, /Card-side receipt/);
+  // Card-side evidence is internal and no longer on the sheet at all (owner, 2026-12-10; #2005).
+  assert.doesNotMatch(sheet, /Card-side receipt|Card-side evidence|Charges out|Payments in/);
+  // One list, in date order: every printed date is not earlier than the one before it.
+  const days = rowsOf(activity(sheet, 'transactions')).map(row => row.match(/stack-sheet-txd">([^<]+)</)[1]);
+  assert.ok(days.length >= 3 && days.every((day, i) => !i || Date.parse(day + ' 2026') >= Date.parse(days[i - 1] + ' 2026')), 'the one list is in date order: ' + days.join(', '));
   const line = one.line('travelvisa');
   assert.deepEqual([line.paidBack.amount, line.target.amount, line.deduction.amount], [43, 48, 7]);
   // Of the 48 target, 41 was already counted in Budget. Only the 7 interest
@@ -153,20 +167,20 @@ async function proveCreditCardActivity() {
   const ambiguous = await render([payment, receipt, secondReceipt]);
   for (const id of ['travelvisa', 'cashback']) {
     assert.equal(ambiguous.line(id).paidBack.amount, 0, 'two candidate cards count toward neither');
-    assert.doesNotMatch(activity(ambiguous.sheet(id), 'payments'), /Payment sent|\$43/);
+    assert.doesNotMatch(part(ambiguous.sheet(id), 'payments'), /Payment sent|\$43/);
   }
   assert.equal(ambiguous.view.stackSummary.credit.unconfirmedPayments.length, 1);
 
   const pending = await render([{ ...named, pending: true }, pendingPurchase]);
-  assert.match(activity(pending.sheet('travelvisa'), 'charges'), /is-pending/);
-  assert.match(activity(pending.sheet('travelvisa'), 'payments'), /is-pending[\s\S]*Payment sent/);
+  assert.match(part(pending.sheet('travelvisa'), 'charges'), /is-pending/);
+  assert.match(part(pending.sheet('travelvisa'), 'payments'), /is-pending[\s\S]*Payment sent/);
 
   const held = await render([named, purchase], (_data, packet) => {
     packet.syncEvidence.find(row => row.id === 'travelvisa').syncEvidence = 'failed';
   });
-  assert.match(activity(held.sheet('travelvisa'), 'charges'), /aria-label="not available"/);
-  assert.doesNotMatch(activity(held.sheet('travelvisa'), 'charges'), /Invented market/);
-  assert.match(activity(held.sheet('travelvisa'), 'payments'), /Payment sent/,
+  assert.match(part(held.sheet('travelvisa'), 'charges'), /aria-label="not available"/);
+  assert.doesNotMatch(part(held.sheet('travelvisa'), 'charges'), /Invented market/);
+  assert.match(part(held.sheet('travelvisa'), 'payments'), /Payment sent/,
     'a card-side hold does not erase a qualified independently attributed payer movement');
   const retained = await render([named], (data, packet) => {
     data.meta.asOf = '2026-08-21';
@@ -177,7 +191,7 @@ async function proveCreditCardActivity() {
       cards: [{ ...prior, asOf: THROUGH, observedAt: THROUGH + 'T18:00:00Z' }] };
   });
   assert.match(retained.sheet('travelvisa'), /As of Aug 20/, 'the retained card list keeps its own date');
-  assert.match(activity(retained.sheet('travelvisa'), 'charges'), /Invented market/);
+  assert.match(part(retained.sheet('travelvisa'), 'charges'), /Invented market/);
   assert.doesNotMatch(retained.page.blockHtml('credit'), /As of/);
   const oldKey = one.page.periodKeys().find(s => s < one.view.start);
   assert.ok(oldKey && one.page.selectPeriod(oldKey) === oldKey);
@@ -186,5 +200,5 @@ async function proveCreditCardActivity() {
   assert.doesNotMatch(oldSheet, /Invented market|Payment sent/, 'another period does not reuse the active list');
 }
 
-module.exports = { proveCreditCardActivity };
+module.exports = { proveCreditCardActivity, render, rows: { payment, receipt, purchase, pendingPurchase, interest, named } };
 if (require.main === module) proveCreditCardActivity().catch(error => { console.error(error); process.exitCode = 1; });
