@@ -82,7 +82,7 @@ const snapshots = {
     // Re-pinned for the Credit row layout (owner, 2026-12-10): each no-feed card's Credit line carries the publication's own
     // manualStatement flag as noFeed (a pass-through); the combined totals change membership (no-feed cards leave the roster). A whole-
     // document diff against the previous pin shows only that field and the totals, with every other figure unchanged.
-    forecast: 'c1d51dc63379e0187989ee8ef8076cbcc54f25cd0b3090fde5ce8ac6347be538',
+    forecast: '6811c98283b75efe176cc18cc67393a318444da63ea595ce67621f59302b879c',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -129,7 +129,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '9c8691a1ec44dbca1c5a1f7a5ae2e0067d0ff77f361639311c2d61fef47f4c0b',
+    forecast: '9dc87767933fc974373668094565cff6e45419e4ef3678557753abe89e9f667c',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -176,7 +176,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '28dee9c5b49f8963b1643d1e4644b089273f8aecca9d216e3b35d6b14ba25249',
+    forecast: '3c9259815b4dd1e06177fd6eb711711a69cb802e68b2c41024d1235c8a78be4e',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -191,6 +191,9 @@ function withoutPurchaseRepayment(forecast) {
       // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
       delete view.stackSummary?.credit?.totals?.currentSpent;
       delete view.stackSummary?.credit?.totals?.currentRepaid;
+      // Other income's receipt list (Other income opens to the receipts it counts): display only, built from the rows and
+      // per-row contribution the line already sums. Stripping it as well reproduces the preceding chain of pins.
+      if (view.stackSummary?.income?.other) delete view.stackSummary.income.other.items;
     }
   }
   return value;
