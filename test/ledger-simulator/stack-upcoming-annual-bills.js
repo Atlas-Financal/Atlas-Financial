@@ -57,5 +57,40 @@ async function proveStackUpcomingAnnualBills() {
   const past = shown.keys.find(key => key < '2026-10-02');
   const completed = await cards(flag, past);
   assert.deepEqual(entries(completed.html), [], 'a completed period: nothing');
+
+  // 6. A LATER offered period (not the selected one) that contains the fee's due date: the fee is one native Bills row in
+  //    that period's own aggregate (its Bills total is its own bills plus the fee), and the periods on either side are
+  //    unchanged (no native row, same Bills total as without the fee, the fee still shown once in the upcoming list).
+  //    The due date sits on each uncovered edge too: the period's first day, its last day, and the first day of the next
+  //    period (which belongs to the next period, not this one). Dates are read from the offered period starts, not typed.
+  const billsTotal = html => Number((billsHead(html).match(/\/\s*\$([\d,]+)/) || [])[1]?.replace(/,/g, ''));
+  const day = (key, offset) => new Date(Date.parse(key + 'T00:00:00Z') + offset * 86400000).toISOString().slice(0, 10);
+  const place = async date => {
+    const { data } = feeData('ready');
+    const fee = data.plan.bills.find(bill => bill.id === FEE); fee.savingsGoal = false;
+    Object.assign(fee, { month: Number(date.slice(5, 7)), day: Number(date.slice(8)), firstDue: date });
+    return loadStackPage({ data });
+  };
+  const bare = await (async () => { const { data } = feeData('ready'); const bills = data.plan.bills; bills.splice(bills.findIndex(bill => bill.id === FEE), 1); return loadStackPage({ data }); })();
+  const offered = bare.periodKeys();
+  const later = offered[offered.length - 3];                // an offered period that is neither the selected one nor the last
+  assert.ok(later > bare.selectedKey(), 'a later offered period');
+  const around = [offered[offered.length - 4], later, offered[offered.length - 2]];
+  const bareTotal = {};
+  for (const key of around) { assert.equal(bare.selectPeriod(key), key); bareTotal[key] = billsTotal(bare.blockHtml('cards')); assert.ok(bareTotal[key] >= 0); }
+  const nextStart = offered[offered.length - 2];
+  const cases = [['inside the period', day(later, 3), later], ['its first day', later, later],
+    ['its last day', day(nextStart, -1), later], ['the next period\'s first day', nextStart, nextStart]];
+  for (const [label, due, owner] of cases) {
+    const page = await place(due);
+    for (const key of around) {
+      assert.equal(page.selectPeriod(key), key);
+      const html = page.blockHtml('cards');
+      const mine = key === owner;
+      assert.equal(billsTotal(html), bareTotal[key] + (mine ? 149 : 0), label + ': ' + key + ' Bills total ' + (mine ? 'is its own bills plus the fee' : 'is unchanged'));
+      assert.equal((html.match(/Travel Visa annual fee/g) || []).length, 1, label + ': ' + key + ' prints the fee once');
+      assert.deepEqual(entries(html), mine ? [] : [FEE], label + ': ' + key + (mine ? ' prints it as a native Bills row only' : ' lists it in the upcoming list'));
+    }
+  }
 }
 module.exports = { proveStackUpcomingAnnualBills };
