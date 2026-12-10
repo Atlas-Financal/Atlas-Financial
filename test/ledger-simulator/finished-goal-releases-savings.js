@@ -56,6 +56,19 @@ async function proveFinishedGoalReleasesSavings() {
 
   // In the next pay period the finished goal is still its record only (OD-062: listed with its tally, no figures, outside the
   // totals) until two weeks after its date; the goals that remain are unaffected.
+  // Completed (owner, #2307 7572227547): in the pay period where the goal finished (first day after its date, Oct 22, inside Oct 9-22),
+  // the card row is the Completed badge with its tagged Spent of the published Goal; the next pay period shows no badge.
+  const doneRow = async day => {
+    const data = await update(Memory.create(), cardPurchase(), day, 29000, 120, tagged(990001, KITE_TAG, 10000, '2026-10-22'));
+    const page = await loadStackPage({ data });
+    const row = page.blockHtml('cards').match(/<li[^>]*savings:commitment:kite[\s\S]*?<\/li>/)?.[0] || '';
+    return { text: walk(row).text, badge: /sc-badge/.test(row) };
+  };
+  const doneNow = await doneRow(13);
+  assert.equal(doneNow.text, 'Invented kite | ✓ | Completed | $100 spent of $251.85', 'a goal finished this pay period shows Completed with Spent of Goal');
+  assert.ok(doneNow.badge);
+  const doneLater = await doneRow(15);
+  assert.ok(!doneLater.badge && !/Completed/.test(doneLater.text), 'the next pay period carries no Completed badge: ' + doneLater.text);
   const next = await read(15);
   assert.deepEqual(next.kite, [null, null], 'next pay period: the finished goal is a figure-less record');
   assert.deepEqual(next.loom, [222.86, 222.86]);

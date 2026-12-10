@@ -100,8 +100,8 @@ function killed(name, mutate) {
 killed('badge forced on', s => s.replace('facts.basisFunded === true && goal != null', 'goal != null'));
 killed('badge never drawn', s => s.replace('facts.basisFunded === true && goal != null', 'false'));
 killed('spent of funded, not of goal', s => s.replace("' spent of ' + goal", "' spent of ' + funded"));
-killed('invented zero when no tally', s => s.replace(': null;\n        return fundedRow', ": '$0 spent of ' + goal;\n        return fundedRow"));
-killed('new word when no tally', s => s.replace(': null;\n        return fundedRow', ": funded + ' funded';\n        return fundedRow"));
+killed('invented zero when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : '$0 spent of ' + goal;"));
+killed('new word when no tally', s => s.replace("facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : null;", "facts.retainedLine ? funded + ' funded \\u00b7 ' + facts.retainedLine : funded + ' funded';"));
 // The badge row escapes the goal name: unescaping it must be caught by the hostile-label check above.
 {
   const m = load(src => { const t = src.replace("esc(label) +\n        '</b></span>' + right", "String(label) +\n        '</b></span>' + right"); assert.notEqual(t, src); return t; });

@@ -233,7 +233,8 @@
       spent, spentText: spent == null ? null : txMoney(spent),
       retainedAsOf, retainedText: retainedAsOf ? txMoney(known) + ' · as of ' + date(retainedAsOf) : null,
       retainedLine: retainedAsOf ? txMoney(known) + ' spent · as of ' + date(retainedAsOf) : null,
-      basisFunded: basis ? basis.funded : null, plannedText: basis ? txMoney(basis.plannedCost) : null };
+      basisFunded: basis ? basis.funded : null, plannedText: basis ? txMoney(basis.plannedCost) : null,
+      completedText: item.completed && num(item.completed.plannedCost) ? txMoney(item.completed.plannedCost) : null };
   }
 
   // A household budget category: spent of planned, and what is left (or over) as Forecast publishes it.
