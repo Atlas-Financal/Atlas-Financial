@@ -317,6 +317,13 @@
         '</b></span>' + right + (target ? RCV : '') + '</li>';
     };
     var paidRows = paid.map(function (i) {
+      // Owner-closed Savings goal (owner, #2307 routing 02:59 UTC): the Completed badge replaces its Paid row, with Spent of the goal's
+      // published planned cost beneath; a linked-payment Paid row (#2382) is unchanged.
+      if (i.ownerPaid && i.completed) {
+        var of = itemFacts(i), goalText = of ? of.completedText : null;
+        return fundedRow(i.label, i.completed.trust, of && of.spentText != null && goalText != null ? of.spentText + ' spent of ' + goalText
+          : of && of.retainedLine ? of.retainedLine : null, 'savings:' + i.key, 'Completed');
+      }
       var amount = money(i.commitmentCost.paid?.amount);
       return row(i.label, amount == null ? 'Paid' : 'Paid ' + amount, null, null, null, 'savings:' + i.key, true);
     }).join('');

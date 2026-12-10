@@ -41,6 +41,20 @@ assert.ok(/sc-badge/.test(none.html) && !/sc-fd-under|spent|\$/.test(none.html.r
 // retained Spent: never the current "spent of" line
 const ret = row(ctx, world({ status: 'known', amount: 39.99, retainedAsOf: '2026-11-12' }));
 assert.ok(/Completed/.test(ret.html) && !/spent of/.test(ret.text) && /as of/.test(ret.text), 'retained keeps its date: ' + ret.text);
+// owner-closed goal (ownerPaid + completed): Completed badge replaces Paid; withheld Spent = badge alone; missing goal = badge alone
+function paidRow(w, completed) {
+  const detail = { key: 'p', label: 'Invented closed goal', ownerPaid: true, completed, commitmentCost: { paid: { status: 'known', amount: 120 }, taggedSpend: { status: 'known', amount: 100 } } };
+  const view = { start: 'k', stackSummary: { savings: { items: [], details: [detail], totals: { saved: 0, needed: 0, balance: 300, trust: 'calculated', balanceHeadTrust: 'calculated' } } } };
+  const html = ctx.module.exports.buildCardsHTML({ ...w, plan: {}, recommendation: { payPeriodViews: [view] }, selectedPeriodKey: 'k' }).split('data-stack-card="savings"')[1] || '';
+  return { html, text: html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') };
+}
+assert.ok(/Completed/.test(paidRow(known(100), { plannedCost: 120, trust: 'calculated' }).text) && !/Paid/.test(paidRow(known(100), { plannedCost: 120, trust: 'calculated' }).text), 'Completed replaces Paid');
+assert.ok(/\$100 spent of \$120/.test(paidRow(known(100), { plannedCost: 120, trust: 'calculated' }).text));
+const pw = paidRow(world({ status: 'withheld' }), { plannedCost: 120, trust: 'calculated' });
+const pli = pw.html.split('<li')[1] || '';
+assert.ok(/Completed/.test(pli) && !/sc-fd-under|spent|\$/.test(pli.replace(/<[^>]+>/g, ' ')), 'withheld Spent: badge alone: ' + pli);
+assert.ok(/Completed/.test(paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text) && !/spent of/.test(paidRow(known(100), { plannedCost: null, trust: 'calculated' }).text), 'no published goal: badge alone');
+assert.ok(/Paid \$120/.test(paidRow(known(100), undefined).text) && !/Completed/.test(paidRow(known(100), undefined).text), 'no completed fact: the Paid row stays');
 // no published goal, or no completed fact: no Completed badge
 assert.ok(!/Completed/.test(row(ctx, known(100), { completed: undefined }).html), 'no fact, no badge');
 assert.ok(!/Completed/.test(row(ctx, known(100), { completed: { plannedCost: null, trust: 'calculated' } }).html), 'no goal, no badge');
