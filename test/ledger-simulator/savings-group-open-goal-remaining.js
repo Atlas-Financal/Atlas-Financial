@@ -25,8 +25,9 @@ const grouped = input => {
   for (const commitment of plan.commitments.filter(item => item.id === 'kite' || item.id === 'loom')) commitment.group = 'invented-project';
 };
 function purchase(day, cents, tag) {
+  const tags = Array.isArray(tag) ? tag : [tag];
   const event = build(37, 'savings-card', day), ids = new Set(event.purchases[0].ids);
-  for (const row of event.rows) if (ids.has(row.id)) Object.assign(row, { key: 'pool', cents, tags: [tag] });
+  for (const row of event.rows) if (ids.has(row.id)) Object.assign(row, { key: 'pool', cents, tags });
   event.entries = event.entries.map(entry => ids.has(entry.id) ? { ...entry, key: 'pool', cents } : entry);
   event.purchases = event.purchases.map(row => ({ ...row, key: 'pool', versions: row.versions.map(v => ({ ...v, cents })) }));
   return event;
@@ -115,15 +116,24 @@ async function proveSavingsGroupOpenGoalRemaining() {
   assert.equal(short.terms.get('Goal'), '$251.85', 'and the sheet Goal is the open-member Goal');
   assert.deepEqual(short.packet.fundingBasis, { plannedCost: 503.7, funded: false }, 'the shared funding basis stays the whole-group planned cost');
 
+  // Control (Haiku 1 blocker 1, M4): one purchase carrying BOTH members' tags makes every member's tagged Spent unknown. No partial sum: the
+  // group's Goal and Remaining are dashes on the sheet, the packet's Remaining is withheld with no amount, and the card claim stays withheld.
+  const ambiguous = await show({ day: 3, cents: 10000, tag: [72101, 72102], read: 2 });
+  assert.deepEqual([ambiguous.terms.get('Goal'), ambiguous.terms.get('Remaining')], ['\u2014', '\u2014'], 'unknown member Spent: no Goal and no Remaining on the sheet');
+  assert.deepEqual([ambiguous.packet.remaining.status, ambiguous.packet.remaining.amount, ambiguous.packet.fundingBasis ?? null], ['withheld', null, null],
+    'unknown member Spent: the packet Remaining is withheld with no amount and the shared funding basis is absent, as on main');
+  assert.deepEqual(ambiguous.claim, [null, null], 'and the card claim stays withheld');
+
   // Control: an ungrouped open goal reads exactly as before.
   const single = await show({ day: 3, cents: 10000, tag: 72102, read: 2, group: false });
   assert.deepEqual([single.terms.get('Goal'), single.terms.get('Remaining')], ['$251.85', '$151.85'], 'an open single goal is unchanged');
 }
 
 // Guards the case does NOT pin, because no served input reaches them: each sits behind a gate that already decides the same outcome
-// (Ember's mutants M02-inactive half, M06/M20-no open member, M08-unknown open Goal, M09-unknown open Spent). An inactive member publishes no
-// taggedSpend, an all-finished roster has no published share, and an unknown member Goal or Spent leaves the funding basis unpublished, so the
-// group display is never read in those states. Replaying each mutant over seven invented scenarios (closed sibling, all finished in one period,
+// (Ember's mutants M02-inactive half, M06/M20-no open member, M08-unknown open Goal, M09-unknown open Spent; the ambiguous-tag control above
+// shows the served result for unknown Spent). An inactive member publishes no taggedSpend (so the roster-length checks at openMembers and
+// fundingBasis fail), an all-finished roster has no published share, and an unknown member Goal or Spent leaves the funding basis unpublished,
+// so the group display is never read in those states. Replaying each mutant over seven invented scenarios (closed sibling, all finished in one period,
 // unknown Goal on either member, unknown Goal on a finished member, estimated member, short balance) printed output identical to the unmutated head.
 module.exports = { proveSavingsGroupOpenGoalRemaining };
 if (require.main === module) proveSavingsGroupOpenGoalRemaining().then(() => console.log('ok'), error => { console.error(error); process.exitCode = 1; });
