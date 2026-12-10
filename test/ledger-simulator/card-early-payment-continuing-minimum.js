@@ -22,13 +22,14 @@ const ASOF = '2026-10-03', DUE = '2026-10-26', SCHEDULED = '2026-10-25', minimum
 const pay = (amount, date, note = 'card payment: Travel Visa') => [
   ['bills', amount, date, 'cash', { payee: 'AB123 TFR-TO C/C', original_name: 'AB123 TFR-TO C/C', category_name: 'Transfer', notes: note }],
   ['card', -amount, date, 'credit', { payee: 'PAYMENT - THANK YOU', original_name: 'PAYMENT - THANK YOU', category_name: 'Transfer' }]];
-async function read(rows, { closeDay = 1, statement = true, asOf = ASOF } = {}) {
+async function read(rows, { closeDay = 1, statement = true, asOf = ASOF, payDownOnly = null } = {}) {
   const world = loadWorld();
   const x = world(rows, { asOf, minimumDate: '2026-09-25', identity, edit(example) {
     // The one continuing minimum row: monthly on the 25th, open-ended, with the issuer's statement for the next due date (the 26th).
     const row = example.data.plan.obligations[0];
     delete row.date; delete row.lastDue; row.frequency = 'monthly'; row.day = 25; row.firstDue = '2026-09-25';
     if (statement) row.statementOccurrences = [{ scheduledDate: SCHEDULED, dueDate: DUE, minimum, currency: 'cad', confidence: 'confirmed', dateConfidence: 'confirmed' }];
+    if (payDownOnly) example.data.plan.cardPurchaseCoverage.payDownOnly = payDownOnly;
     example.data.debts[0].statementCloseDay = closeDay;
     for (const account of example.payload.accounts) account.last_fetch = account.plaid_last_successful_update = account.updated_at;
   } });
@@ -40,7 +41,8 @@ async function read(rows, { closeDay = 1, statement = true, asOf = ASOF } = {}) 
   const due = views.find(v => rowsOf(v).some(b => b.date === DUE));
   const earlier = views.find(v => v.role === 'active');
   const next = views.find(v => rowsOf(v).some(b => b.date === '2026-11-25'));
-  return { due, row: due && rowsOf(due).find(b => b.date === DUE), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views };
+  const active = views.find(v => v.role === 'active');
+  return { active, due, row: due && rowsOf(due).find(b => b.date === DUE), earlier: earlier && rowsOf(earlier), next: next && rowsOf(next).find(b => b.date === '2026-11-25'), views };
 }
 const creditLine = v => v.stackSummary.credit.lines.find(l => l.id === 'travelvisa');
 const deductions = v => ({ creditDeduction: creditLine(v).deduction.amount, surplusCredit: v.stackSummary.surplus.terms.credit,
@@ -112,6 +114,20 @@ async function proveEarlyPaymentCoversContinuingMinimum() {
   assert.equal(creditLine(splitStated.due).minimumCovered.value, true, 'and the upcoming Credit line reads it covered');
   const splitOneNoted = await read(noted(10, '2026-10-03', note).concat(noted(15, '2026-10-05')), twoDays);
   assert.equal(splitOneNoted.row.householdPaymentStatus ?? null, null, 'one marked and one unmarked debit stay ambiguous');
+  // (5c) A card held To confirm keeps out. A pay-down-only card with one unexpected row is held (the existing hold); the same card
+  // without the row is not, and still reads covered, so the hold alone changes the reading. The row stays paid on the Bills side: only
+  // the upcoming Credit line stays unobserved (`unconfirmedCards` in `stackCreditLines`).
+  const flagged = await read(pay(minimum, ASOF), { payDownOnly: ['travelvisa'] });
+  assert.equal(creditLine(flagged.due).minimumCovered.value, true, 'a pay-down-only card with no unexpected row is not held');
+  const held = await read(pay(minimum, ASOF).concat([['card', 12, ASOF, 'purchase']]), { payDownOnly: ['travelvisa'] });
+  assert.equal(creditLine(held.due).minimumCovered.value, 'unknown', 'a held card does not read covered in the upcoming period');
+  assert.equal(creditLine(held.due).minimumPaid.amount, null);
+  // (5d) A posted reversal of the payment withdraws the proof where it is derived (the observer, `reversed` in
+  // scripts/card-minimum-category.js): the occurrence is no longer paid, so no occurrence proof exists. The upcoming publication
+  // itself carries no payer walk (`unconfirmedPayments` is empty for it), so this, not a Credit-line flag, is what keeps it out.
+  const reversed = await read(pay(minimum, ASOF).concat([['card', minimum, ASOF, 'purchase', { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' }]]));
+  assert.equal(reversed.row.householdPaymentStatus ?? null, null, 'a reversed payment is not allocated to the minimum');
+  assert.equal(creditLine(reversed.due).minimumCovered.value, 'unknown', 'a reversed payment does not cover the upcoming Credit line');
   // (6) Without the statement record the occurrence is only estimated, so no payment status is established (the shape this rework replaces).
   const estimated = await read(pay(minimum, ASOF), { statement: false });
   assert.notEqual(estimated.row && estimated.row.householdPaymentStatus, 'paid', 'an estimated occurrence is not marked paid');
