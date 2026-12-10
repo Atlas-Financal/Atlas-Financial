@@ -154,6 +154,7 @@
   // A published payment keeps its "+" (Dale, 2026-11-20: "I just need the plus minus there"); OD-033 removed the minus,
   // since the left side is never a net. A bare "$0" for nothing. Chosen by comparing the published figure with zero.
   const signed = r => (r.x > 0 ? '+' + paidMoney(r) : paidMoney(r));
+  const spentName = r => progressMoney(r.target, hidesShortfall(r.x, r.target));
   const figureHtml = (r, onRow) => {
     // Class tokens only, from this file's fixed vocabulary: the tone ('', 'good', 'bad') and the shell's trust treatment
     // (StackBlocks.estClass: now always ''), never a published string.
@@ -162,7 +163,7 @@
     const targetSoft = r.targetSoft;
     return (r.paidPending ? PENDING_MARK : '')
       + `<span class="stack-credit-x${tone}${xSoft}"${r.x == null ? '' : ` role="img" aria-label="${esc(xName(r))}"`}>${r.x == null ? dash : esc(signed(r))}</span>`
-      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"${onRow && r.repaidCurrent ? ` role="img" aria-label="Spent ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}"` : ''}> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
+      + (r.target != null ? `<i class="stack-credit-of${targetSoft}"${onRow && r.repaidCurrent ? ` role="img" aria-label="Spent ${esc(spentName(r))}"` : ''}> / ${esc(progressMoney(r.target, hidesShortfall(r.x, r.target)))}</i>` : r.targetOff ? `<i class="stack-credit-of"> / ${dash}</i>` : '');
   };
   const paidOfSpent = line => (amountOf(line.paid) != null && amountOf(line.spent) != null
     ? `${money(amountOf(line.paid))} of ${money(amountOf(line.spent))}` : '');
@@ -180,8 +181,10 @@
   // not zero: that card keeps its pair (and its hold). Read only; nothing is added or compared here.
   const provedZeroSpent = line => line.cardActivityHold !== true && amountOf(line.spent) === 0
     && COVERAGE_TRUST.includes(trustOf(line.spent)) && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0;
+  // A designated no-feed card is one whose spending Forecast does not publish; if it ever did, the card would be observed and print its pair.
+  const unobservedNoFeed = line => line.noFeed === true && amountOf(line.spent) == null;
   const minimumOnlyRow = line => line.id !== 'heloc' && line.state !== 'not-a-spend-card' && line.cardActivityHold !== true
-    && (line.noFeed === true || provedZeroSpent(line));
+    && (unobservedNoFeed(line) || provedZeroSpent(line));
   function minimumFigureHtml(line, view) {
     const published = amountOf(line.minimum);
     const reasons = line.minimum && Array.isArray(line.minimum.reasons) ? line.minimum.reasons : [];
@@ -226,7 +229,7 @@
     const tg = t.currentSpent && typeof t.currentSpent === 'object' ? t.currentSpent : null;
     // The published total is printed as Forecast publishes it, except that a total of zero beside a card whose own published
     // target is an unknown zero is no known total: a dash, never "$0" (a presence check on the lines, never a sum).
-    const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && line.noFeed !== true && isUnknownZero(line.target)));
+    const unknownZero = isUnknownZero(tg) || (tg && tg.amount === 0 && reading.lines.some(line => line && line.id !== 'heloc' && !unobservedNoFeed(line) && isUnknownZero(line.target)));
     const target = tg && num(tg.amount) && !unknownZero ? tg.amount : null;
     const covered = paid != null && target != null && paid >= target && target > 0 && COVERAGE_TRUST.includes(pb.trust)
       && COVERAGE_TRUST.includes(tg.trust) && !reading.lines.some(line => line && line.status === 'upcoming');

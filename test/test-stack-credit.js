@@ -529,7 +529,7 @@ console.log('5b. mutants: the checks above must catch each of these (a failing m
   // Owner, 2026-12-10: a card with proved-zero spending no longer reaches the pair at all (its right side is the minimum), so
   // this mutant is equivalent now; the guard against "$0 in green" is the minimum-only branch, killed by the two mutants below.
   ok(greenNothing !== src && run(greenNothing) === true, 'a card with nothing spent never reaches the green pair (the mutant is equivalent: the row is the minimum)');
-  const zeroKeepsPair = src.replace('(line.noFeed === true || provedZeroSpent(line))', 'line.noFeed === true');
+  const zeroKeepsPair = src.replace('(unobservedNoFeed(line) || provedZeroSpent(line))', 'unobservedNoFeed(line)');
   ok(zeroKeepsPair !== src && run(zeroKeepsPair) === false, 'MUTANT: a proved-zero fed card keeps the paid back / spent pair is caught');
   const feedNoPair = src.replace("amountOf(line.spent) === 0\n    && COVERAGE_TRUST.includes(trustOf(line.spent)) && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0", "!(amountOf(line.spent) > 0)");
   ok(feedNoPair !== src && run(feedNoPair) === false, 'MUTANT: a held or missing spent figure read as proved zero is caught');
@@ -714,11 +714,11 @@ console.log('5d. the right side of a no-feed card or a proved-zero card is its m
   ok(noBal !== src && run(noBal) === false, 'MUTANT: no balance under the name is caught');
   const minAlways = src.replace("return published === 0 || (published == null && reasons.includes('no-minimum-due-in-period')) ? '' : dash;", "return dash;");
   ok(minAlways !== src && run(minAlways) === false, 'MUTANT: a card with no minimum due printing a dash instead of nothing is caught');
-  const feedAlways = src.replace('line.noFeed === true || provedZeroSpent(line)', 'false');
+  const feedAlways = src.replace('unobservedNoFeed(line) || provedZeroSpent(line)', 'false');
   ok(feedAlways !== src && run(feedAlways) === false, 'MUTANT: no-feed and zero-spend cards keeping the pair is caught');
   const missingIsZero = src.replace("line.cardActivityHold !== true && amountOf(line.spent) === 0\n    && COVERAGE_TRUST.includes(trustOf(line.spent)) && Array.isArray(line.spent.reasons) && line.spent.reasons.length === 0", "line.cardActivityHold !== true && !(amountOf(line.spent) > 0)");
   ok(missingIsZero !== src && run(missingIsZero) === false, 'MUTANT: a missing spent figure read as zero is caught');
-  const headNoFeedBlind = src.replace("line && line.id !== 'heloc' && line.noFeed !== true && isUnknownZero(line.target)", "line && line.id !== 'heloc' && isUnknownZero(line.target)");
+  const headNoFeedBlind = src.replace("line && line.id !== 'heloc' && !unobservedNoFeed(line) && isUnknownZero(line.target)", "line && line.id !== 'heloc' && isUnknownZero(line.target)");
   ok(headNoFeedBlind !== src && /\$0 \/ —$/.test(headFor([fedLine, nfLine], headNoFeedBlind)), 'MUTANT: a head that lets a no-feed card\'s unknown-zero target dash the total is caught');
   const balInPair = src.replace("return `<span class=\"stack-credit-mn${est(view, trustOf(line.minimum))}\">Minimum ${esc(repaymentMoney(published))}</span>`;", "return `<span class=\"stack-credit-mn\">Minimum ${esc(repaymentMoney(amountOf(line.balance) || published))}</span>`;");
   ok(balInPair !== src && run(balInPair) === false, 'MUTANT: the balance read as the right-hand figure ("owed") is caught');

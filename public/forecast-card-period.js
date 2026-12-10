@@ -1656,8 +1656,9 @@
     // it is proved repaid. Both sums run over exactly the listed cards (the HELOC has its own ledger) and are withheld
     // whole when any listed card lacks either figure: never a false zero, never a total of incomplete cards.
     // Owner (Dale, 2026-12-10, #821 7573481997): the head sums the cards whose period spending is observed, the same roster on
-    // both sides. A card with no transaction feed never withholds it; a fed card that is held or missing a figure still does.
-    const listedCards = lines.filter(line => line.id !== 'heloc' && line.noFeed !== true);
+    // both sides. A card with no transaction feed (whose spending Forecast does not publish) never withholds it; a fed card that is held
+    // or missing a figure still does.
+    const listedCards = lines.filter(line => line.id !== 'heloc' && !(line.noFeed === true && cents(line.spent?.amount) === null));
     const missing = listedCards.filter(line => cents(line.spent?.amount) === null || cents(line.currentPurchaseRepayment?.amount) === null);
     const sumOf = key => missing.length || !listedCards.length
       ? { amount: null, trust: 'unavailable', reasons: [...new Set(missing.flatMap(line => (line.spent?.reasons || []).concat(line.currentPurchaseRepayment?.reasons || [])))] }
