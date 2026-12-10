@@ -1391,7 +1391,8 @@
           const target = purchases.get(part.purchaseRef);
           if (!target) continue;
           const amt = savingsCents(part.amount), ok = ['resolved', 'awaiting-coverage'].includes(recon.annotations?.get(part.purchaseRef)?.status);
-          const running = (target.after || 0) + (amt || 0);
+          // Unknown stays unknown: a later proved part never resolves an earlier same-day or unproved one.
+          const running = Number.isNaN(target.after) ? NaN : (target.after || 0) + (amt || 0);
           target.after = amt == null || !ok || leg.date === cutoff || !ledgerInt(running) ? NaN : running;
         }
       }
