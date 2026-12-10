@@ -153,6 +153,7 @@ function operatingLimits(data, opts) {
     const packet = (opts?.operatingEvaluation || OA).fromRefreshedState(data, {
       mode: (opts && opts.mode) || 'live-overlay',
       writesCanonicalState: false,
+      ...(opts && typeof opts.onAdvice === 'function' ? { onAdvice: opts.onAdvice } : {}),
     });
     const permission = packet.currentSpendingPermission || {};
     const limits = packet.limitations || {};

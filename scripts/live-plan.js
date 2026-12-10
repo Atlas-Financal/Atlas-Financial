@@ -1544,14 +1544,14 @@ function otherIncomeReceiptsOrNull(list) {
 // The observer's receipt list is only a CANDIDATE list (it names every eligible credit, counted or not). Before the served
 // document exists it is intersected with what Forecast publishes as the current period's counted, uniquely joined receipts,
 // so no held, unmatched, duplicated or uncounted candidate's text reaches any delivered payload. Nothing eligible, or any
-// failure, leaves no identity at all. Retained and withheld views never carry it (see withLatestCompleteRefresh).
-function scopeOtherIncomeReceipts(next) {
+// failure, leaves no identity at all. It reads the one Forecast evaluation the refresh already runs (the operating answer
+// behind the refresh-trust packet); it never adds an evaluation. Retained and withheld views never carry it.
+function scopeOtherIncomeReceipts(next, advice) {
   const overlay = next && next.liveOverlay;
   if (!overlay || !Object.hasOwn(overlay, 'otherIncomeReceipts')) return;
   let scoped = [];
   try {
-    if (overlay.applied === true && !overlay.retainedRefresh && Array.isArray(overlay.otherIncomeReceipts)) {
-      const advice = Forecast.recommend(next.plan, Forecast.budgetAsOf(next), Forecast.budgetRecommendInputs(next, { periods: null }));
+    if (advice && overlay.applied === true && !overlay.retainedRefresh && Array.isArray(overlay.otherIncomeReceipts)) {
       scoped = Forecast.otherIncomeReceiptScope(advice, overlay.otherIncomeReceipts) || [];
     }
   } catch (_) { scoped = []; }
@@ -1849,9 +1849,10 @@ function overlayLiveState(input) {
     && !actualsPacketLooksSanitized(next.liveOverlay.currentPeriodActuals)) {
     fail('Current-period actuals packet is not sanitized.');
   }
-  RT.attachTo(next, { report, canonical: data, operatingEvaluation: input.operatingEvaluation });
+  let evaluatedAdvice = null;
+  RT.attachTo(next, { report, canonical: data, operatingEvaluation: input.operatingEvaluation, onAdvice: advice => { evaluatedAdvice = advice; } });
   if (!RT.looksSanitized(next.refreshTrust)) fail('Refresh-trust packet is not sanitized.');
-  scopeOtherIncomeReceipts(next);
+  scopeOtherIncomeReceipts(next, evaluatedAdvice);
   return {
     data: next,
     overlays: proposed,
