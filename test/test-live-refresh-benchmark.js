@@ -82,7 +82,10 @@ const snapshots = {
     // Re-pinned for the Credit row layout (owner, 2026-12-10): each no-feed card's Credit line carries the publication's own
     // manualStatement flag as noFeed (a pass-through); the combined totals change membership (no-feed cards leave the roster). A whole-
     // document diff against the previous pin shows only that field and the totals, with every other figure unchanged.
-    forecast: '6811c98283b75efe176cc18cc67393a318444da63ea595ce67621f59302b879c',
+    // Re-pinned for the card sheet's current-purchase remainder (Dot, #2307 7589486562): each non-HELOC Credit line publishes
+    // currentPurchaseRemainder (Spent minus current-purchase Paid back, a pass-through of two published fields). Stripping exactly that field
+    // (withoutPurchaseRepayment) still reproduces the preceding chain of pins (priorForecast, unchanged), so no other figure moved.
+    forecast: 'ac18ef94cd3a96d5b328862283e1a1505845d7271e402d5bcd2c879c89b04a9c',
   },
   cards: {
     data: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
@@ -129,7 +132,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '9dc87767933fc974373668094565cff6e45419e4ef3678557753abe89e9f667c',
+    forecast: 'adde4a1f3459d3d52ae6f0ba6d67d9aa694d7a5ce5541389b6f37f6ae4e53cb0',
   },
   history: {
     data: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
@@ -176,7 +179,7 @@ const snapshots = {
     // #2281 (a): Credit totals add currentSpent and currentRepaid (cards' period spending and proved repayment, withheld whole
     // when any card is incomplete). Stripping exactly those two fields (with currentPurchaseRepayment) reproduces the previous
     // chain of pins; data is unchanged and no printed figure moved.
-    forecast: '3c9259815b4dd1e06177fd6eb711711a69cb802e68b2c41024d1235c8a78be4e',
+    forecast: '7a97f05bb16b6e71bd34fd30b0dbb1fd14eeef37030bdad910f98dce29690e2c',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -187,7 +190,8 @@ function withoutPurchaseRepayment(forecast) {
   const value = JSON.parse(JSON.stringify(forecast));
   for (const views of [value.defaultView?.calendarPeriods, value.pastPeriodViews, value.payPeriodViews]) {
     for (const view of views || []) {
-      for (const line of view.stackSummary?.credit?.lines || []) { delete line.currentPurchaseRepayment; delete line.noFeed; }
+      // The card sheet's sheet-only current-purchase remainder (Spent minus current-purchase Paid back) is a pass-through of two published fields; it is stripped here like currentPurchaseRepayment so the earlier pins still hold.
+      for (const line of view.stackSummary?.credit?.lines || []) { delete line.currentPurchaseRepayment; delete line.currentPurchaseRemainder; delete line.noFeed; }
       // #2281 (a): the Credit head's two new totals (cards' current spending and proved repayment); nothing else changed.
       delete view.stackSummary?.credit?.totals?.currentSpent;
       delete view.stackSummary?.credit?.totals?.currentRepaid;

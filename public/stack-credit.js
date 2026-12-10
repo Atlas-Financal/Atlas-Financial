@@ -345,9 +345,11 @@
       : r.notDue ? 'Not due this period' : dash);
     if (r.x != null) out += rowHtml('Paid back', (r.paidPending ? PENDING_MARK : '')
       + soft(paidMoney(r), est(view, trustOf(r.sentOnly ? line.confirmedPaymentSent : r.repaidCurrent ? line.currentPurchaseRepayment : line.paidBack))));
-    // Forecast's own remainder (target-based), printed as published when it is; never a subtraction on this page.
-    const still = amountOf(line.stillToPayBack);
-    if (still != null) out += rowHtml('Still to pay back', soft(repaymentMoney(still), est(view, trustOf(line.stillToPayBack))));
+    // The sheet's one current-purchase remainder, Forecast's published Spent minus current-purchase Paid back (never the broader
+    // stillToPayBack, which counts every payment against the whole repayment target). Withheld or absent prints the dash, never $0.
+    const still = amountOf(line.currentPurchaseRemainder);
+    out += rowHtml('Still to pay back', still != null
+      ? soft(repaymentMoney(still), est(view, trustOf(line.currentPurchaseRemainder))) : dash);
     out += overLimitRow(line, view, rowHtml, soft, formatMoney);
     // The Target row only where it says something the Spent row does not: hidden when both qualified figures are present and equal.
     const target = amountOf(line.target), spent = amountOf(line.spent);

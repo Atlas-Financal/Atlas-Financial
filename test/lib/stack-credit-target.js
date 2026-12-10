@@ -53,6 +53,15 @@ function paidBackFields(line) {
         ? { amount: Math.min(out.paid.amount, m.amount), trust: 'calculated', reasons: [] }
         : { amount: null, trust: 'unavailable', reasons: ['minimum-paid-unavailable'] };
   }
+  // The sheet's current-purchase remainder (Spent minus the current-purchase Paid back, as Forecast publishes it), worked here by hand:
+  // known only when both figures are known and the repayment does not exceed the spending; otherwise withheld, never a zero.
+  if (!Object.hasOwn(out, 'currentPurchaseRemainder') && out.id !== 'heloc' && out.state !== 'not-a-spend-card') {
+    const sp = out.spent, rp = out.currentPurchaseRepayment;
+    const ok = sp && rp && sp.amount != null && rp.amount != null && cents(rp.amount) >= 0 && cents(rp.amount) <= cents(sp.amount);
+    out.currentPurchaseRemainder = ok
+      ? { amount: (cents(sp.amount) - cents(rp.amount)) / 100, trust: sp.trust === 'estimated' || rp.trust === 'estimated' ? 'estimated' : 'calculated', reasons: [] }
+      : { amount: null, trust: 'unavailable', reasons: ['current-purchase-remainder-unavailable'] };
+  }
   if (!Object.hasOwn(out, 'stillToPayBack')) {
     out.stillToPayBack = known ? { amount: Math.max(0, cents(t) - cents(w)) / 100, trust: 'calculated', reasons: [] }
       : { amount: null, trust: 'unavailable', reasons: [] };

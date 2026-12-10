@@ -1003,6 +1003,22 @@
     return { amount, asOf, trust: reasons.length ? 'estimated' : FRESH_BALANCE_TRUST, reasons };
   }
   const cents = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
+  // The card sheet's one current-purchase remainder (owner, 2026-12-10; Dot, #2307 7589486562): this period's Spent minus the
+  // current-purchase Paid back, from the same qualified period, at the weaker of the two inputs' trust. It is a sheet-only fact:
+  // the broader stillToPayBack (against the whole repayment target) keeps its meaning and every other consumer. Withheld, never a
+  // zero, when either input is unknown or unavailable, a figure is negative, or the repayment exceeds the spending (out of range).
+  function currentPurchaseRemainder(spent, repaid) {
+    const withheld = reasons => ({ amount: null, trust: 'unavailable',
+      reasons: ['current-purchase-remainder-unavailable'].concat(reasons || []) });
+    const qualified = figure => !!figure && ['calculated', 'estimated'].includes(figure.trust);
+    const spentCents = cents(spent?.amount), repaidCents = cents(repaid?.amount);
+    if (!qualified(spent) || !qualified(repaid) || spentCents === null || repaidCents === null) {
+      return withheld([].concat(spent?.reasons || [], repaid?.reasons || []).filter((r, i, all) => all.indexOf(r) === i));
+    }
+    if (spentCents < 0 || repaidCents < 0 || repaidCents > spentCents) return withheld(['current-purchase-remainder-out-of-range']);
+    return { amount: (spentCents - repaidCents) / 100, trust: weakest(spent.trust, repaid.trust),
+      reasons: [].concat(spent.reasons || [], repaid.reasons || []).filter((r, i, all) => all.indexOf(r) === i) };
+  }
   // This uses only the existing exact purchase allocations. Generic amounts
   // sent, the minimum and the repayment target do not establish what was paid.
   function currentPurchaseRepayment(card, publication, spent, held, anyUnconfirmedPayment = true) {
@@ -1497,9 +1513,11 @@
       const postedPaymentSent = publication.role === 'current' && cents(postedSent?.amount) > 0
         && postedSent.trust === 'calculated' && postedSent.reasons?.length === 0
         ? { amount: postedSent.amount, trust: postedSent.trust, reasons: [] } : null;
+      const currentRepayment = currentPurchaseRepayment(published(card.id), publication, spent,
+        scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0);
       const line = { ...shown, ...(postedPaymentSent ? { postedPaymentSent } : {}), ...(published(card.id)?.manualStatement === true ? { noFeed: true } : {}), balance, minimum, target, deduction, paidToward, paidBack, stillToPayBack, targetCovered, status, ...(status === null ? { statusReasons: future ? [] : reasons } : {}), toGo,
-        currentPurchaseRepayment: currentPurchaseRepayment(published(card.id), publication, spent,
-          scoped(card.id) || unconfirmedPayments.some(row => row.silentDestination !== true), unconfirmedPayments.length > 0),
+        currentPurchaseRepayment: currentRepayment,
+        ...(card.id !== 'heloc' ? { currentPurchaseRemainder: currentPurchaseRemainder(spent, currentRepayment) } : {}),
         minimumCovered: { value: covered,
           trust: covered === 'unknown' ? 'unavailable' : weakest(coveragePaid.trust, minimum.trust),
           reasons: covered === 'unknown' ? [...new Set(coveragePaid.reasons.concat(minimum.reasons,
@@ -1700,5 +1718,5 @@
   // A card whose own activity is To confirm (cardPurchaseCoverage.unconfirmedCards) stays held in every period. There is no
   // release here: a hold clears only through the existing rules (an interest marker or category, or the existing posted evidence).
   const heldCardIds = unconfirmedCards => (Array.isArray(unconfirmedCards) ? unconfirmedCards : []).filter(card => card).map(card => card.cardId);
-  return { collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
+  return { currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent };
 });
