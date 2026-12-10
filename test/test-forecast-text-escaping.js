@@ -126,7 +126,9 @@ const STACK_AREAS = {
   'a budget sheet titles its category': ['household', 'sheet:budget', new RegExp(`<h3 id="stack-sheet-title">Groceries${POISON_ESC}`)],
   'a card sheet titles its card': ['household', 'sheet:card', new RegExp(`<h3 id="stack-sheet-title">Travel${POISON_ESC}`)],
   // The reviewer's four gaps (#1515): card-sheet transactions, Savings goals, the waterfall's debt-id attribute.
-  'a card sheet lists a transaction by its (hostile) payee': ['cards', 'sheet:card', new RegExp(`<span class="stack-sheet-txl">${LABEL_ESC}`)],
+  // Retired (Dot, #2307 7586728267): the card sheet's card-side evidence list was the only capture-world source of a household payee on a
+  // card sheet and the owner's layout removed it; the poisoned capture world withholds both sides of the new one list. Its served
+  // equivalent, with the raw-output mutant, is test/test-card-sheet-name-escaping.js.
   'the Savings card names a goal not yet funded by its (hostile) label': ['savings (partly funded)', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)?"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span><b class="sc-n">${LABEL_ESC}`)],
   'the Savings card names a funded goal by its (hostile) label': ['savings', 'cards', new RegExp(`<li class="sc-row(?: sc-go-row)?"(?: data-stack-sheet="savings:[^"]*" role="button" tabindex="0")?><span><b class="sc-n">${LABEL_ESC}`)],
   'the waterfall carries a hostile debt id in its row attribute': ['hostile card ids (forced)', 'waterfall', new RegExp(`<li class="wf-card" data-row="card" data-debt-id="${ID_ESC}"`)],
@@ -177,7 +179,7 @@ const MUTANTS = [
   ['the waterfall prints a card name unescaped', 'stack-waterfall.js', '<b>${escape(cardLabel(ctx, row && row.debtId))}</b>', '<b>${String(cardLabel(ctx, row && row.debtId))}</b>', ['household']],
   ['the waterfall prints a card row\'s debt id unescaped in its attribute', 'stack-waterfall.js', 'data-debt-id="${escape(row && row.debtId)}"', 'data-debt-id="${String(row && row.debtId)}"', ['hostile card ids (forced)']],
   ['the Credit card prints a card name unescaped', 'stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${String(line.label)}</b>', ['household']],
-  ['a card sheet prints a transaction name unescaped', 'stack-credit.js', '${t.pending ? PENDING_DOT : \'\'}${escape(payer ? \'Payment sent\' : t.payment && paymentTitle ? paymentTitle : t.name || \'\')}`', '${t.pending ? PENDING_DOT : \'\'}${String(payer ? \'Payment sent\' : t.payment && paymentTitle ? paymentTitle : t.name || \'\')}`', ['cards']],
+  // Retired with the area above: the same mutant now runs against the served page in test/test-card-sheet-name-escaping.js.
   ['the Bills card prints a bill id unescaped in its attribute', 'stack-cards.js', `' data-stack-sheet="' + esc(target) + '"`, `' data-stack-sheet="' + String(target) + '"`, ['household']],
   ['the Savings card prints a goal label unescaped', 'stack-cards.js', `'><span><b class="sc-n">' + esc(label) + '</b></span>' + right`, `'><span><b class="sc-n">' + String(label) + '</b></span>' + right`, ['savings (partly funded)']],
   ['a sheet prints its title unescaped', 'stack-sheet.js', '<h3 id="stack-sheet-title">${esc(title)}</h3>', '<h3 id="stack-sheet-title">${String(title)}</h3>', ['household']],
