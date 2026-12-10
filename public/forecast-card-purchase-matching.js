@@ -508,16 +508,61 @@
       // except that a noted debit's own date fixes it (notePays).
       // onMissing, when given, takes a posted counted leg with no cash leg
       // instead of raising the missing code.
-      const pairLegs = (cardLegs, cashLegs, reserveLegs, missing, onMissing) => {
+      // Interchangeable posted payments (owner priority, 2026-12-10; Dot's FINISH #2307 7575019352). N posted debits and N posted card
+      // receipts that are the same in every consequential respect and each match exactly the same legs both ways are one cohort: no
+      // evidence tells the debits apart, so each receipt takes one debit, in a fixed order that only makes the result repeatable and
+      // proves no specific bank link. Anything short of exact symmetry is left to the ambiguity rule below, unchanged. Only the
+      // posted debit to posted card receipt direction asks for this (interchangeable = true); reversals and groups never do.
+      // The represented-scheduled ids are read here, independently of the scheduled-overlap step that runs later: a cohort member
+      // with a scheduled or represented amount differs in a receipt-specific way and stays held.
+      const representedIds = new Set();
+      for (const entry of Array.isArray(packet.representedActuals) ? packet.representedActuals : []) {
+        if (!entry) continue;
+        for (const id of [entry.transactionId, ...(Array.isArray(entry.transactionIds) ? entry.transactionIds : [])]) {
+          if (id != null) representedIds.add(String(id));
+        }
+      }
+      const cohortSignature = leg => JSON.stringify([leg.account, leg.cents, leg.tx.date, leg.tx.pending, leg.tx.accountRole,
+        leg.tx.savingsPostingEvidence ?? null, leg.tx.tdCardPaymentIdentity ?? null, leg.tx.cardPaymentNoteDestination ?? null,
+        leg.tx.cardPaymentNoteByAmount ?? null, leg.tx.cardPaymentDestination ?? null, leg.tx.minimumCategoryDebt ?? null,
+        leg.tx.parentId ?? null, leg.tx.paymentAllocation ? 1 : 0, leg.tx.contradictoryEvidence ? 1 : 0]);
+      const interchangeableAssignment = (cardLegs, cashLegs, reserveLegs) => {
+        const assigned = new Map();
+        const allCash = [...cashLegs, ...reserveLegs];
+        const candidatesOf = leg => allCash.filter(other => matches(leg, other));
+        const handled = new Set();
+        for (const leg of cardLegs) {
+          const cash = candidatesOf(leg);
+          if (cash.length < 2 || handled.has(leg)) continue;
+          const group = cardLegs.filter(other => candidatesOf(other).length === cash.length && candidatesOf(other).every(c => cash.includes(c)));
+          if (group.length !== cash.length) continue;
+          // Mutual: every debit matches exactly this group of receipts and no other.
+          if (!cash.every(c => { const back = cardLegs.filter(other => matches(other, c)); return back.length === group.length && group.every(g => back.includes(g)); })) continue;
+          if (new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1) continue;
+          const first = group[0], debit = cash[0];
+          // Posted, noted to this very card, distinct references, nothing represented, scheduled or claimed.
+          if (first.tx.pending !== false || debit.tx.pending !== false || notePays(debit) !== first.account
+            || cardPaymentDestinationConflict(debit.tx) || debit.paired || group.some(g => g.paired)) continue;
+          const refs = [...group, ...cash].map(l => l.tx.coverageRef);
+          if (refs.some(ref => typeof ref !== 'string' || !ref) || new Set(refs).size !== refs.length) continue;
+          if (cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))) continue;
+          const byRef = (a, b) => String(a.tx.coverageRef).localeCompare(String(b.tx.coverageRef));
+          const sortedCards = [...group].sort(byRef), sortedCash = [...cash].sort(byRef);
+          sortedCards.forEach((g, i) => { assigned.set(g, sortedCash[i]); handled.add(g); });
+        }
+        return assigned;
+      };
+      const pairLegs = (cardLegs, cashLegs, reserveLegs, missing, onMissing, interchangeable = false) => {
         const pairs = [];
+        const assignment = interchangeable ? interchangeableAssignment(cardLegs, cashLegs, reserveLegs) : new Map();
         for (const leg of cardLegs) {
           // Owner rule (Dale, via the lead): money onto the card counts
           // whatever household account it comes from, Savings included.
-          const cash = [...cashLegs, ...reserveLegs].filter(other => matches(leg, other));
+          const cash = assignment.has(leg) ? [assignment.get(leg)] : [...cashLegs, ...reserveLegs].filter(other => matches(leg, other));
           // The same predicate in both directions (census rank 1): a cash
           // leg whose note names one card does not also count as "near" an
           // equal same-day credit on another card.
-          const back = cash.length === 1 ? cardLegs.filter(other => matches(other, cash[0])) : [];
+          const back = cash.length === 1 ? (assignment.has(leg) ? [leg] : cardLegs.filter(other => matches(other, cash[0]))) : [];
           // A debit whose note names this card is a payment on the debit's own
           // date, credit or no credit (#1298 review): one date for both paths,
           // so a later credit across an opening rollover cannot count it again.
@@ -631,7 +676,7 @@
         // Lead dispatch 2026-11-18 (Dale, stop 2): a posted payment credit
         // with no household cash leg covers no card; it is To confirm.
         ...pairLegs(legs.cardCredit, legs.cashDebit, legs.reserveDebit, 'coverage-payment-source-unconfirmed',
-          leg => sourceUnconfirmed.push(leg))];
+          leg => sourceUnconfirmed.push(leg), true)];
       // The TD issuer identity is the credit's own PAYMENT - THANK YOU
       // description, whatever category it is filed under (Codex P2, #1316).
       for (const pair of creditPairs) {
