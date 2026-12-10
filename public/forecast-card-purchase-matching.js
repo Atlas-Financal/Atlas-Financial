@@ -1332,7 +1332,16 @@
     const verifiedShortfall = aggregate && belowReserve && !issues.length
       && !destinationUnconfirmed.length && !purposeUnconfirmed.length && !sourceUnconfirmed.length
       && packet.observationAsOf === asOf && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
-    if (billsBalance == null || (belowReserve && !verifiedShortfall)) issue('coverage-bills-backing-unconfirmed');
+    // #2250: when the ONLY reason Bills sits below its reserve is an unconfirmed posted
+    // payment/credit leg, and Bills' own backing is independently proved (observed
+    // balance, today's reading, openings), the page stays live as an estimate. The
+    // unconfirmed legs count toward no card (they already cannot reduce spending owed
+    // or raise Surplus). Any other issue, or unproved backing, still refuses.
+    const unconfirmedShortfall = aggregate && belowReserve && !issues.length
+      && (destinationUnconfirmed.length > 0 || purposeUnconfirmed.length > 0 || sourceUnconfirmed.length > 0)
+      && packet.observationAsOf === asOf
+      && verifiedBillsBacking(plan, asOf, opts.observedCash, bills[0], savingsCents(billsBalance, true));
+    if (billsBalance == null || (belowReserve && !verifiedShortfall && !unconfirmedShortfall)) issue('coverage-bills-backing-unconfirmed');
     // An unconfirmed destination degrades only on its own. When anything else
     // already withholds, it withholds with it exactly as before.
     if (issues.length) for (const leg of destinationUnconfirmed) issue('coverage-payment-destination-unconfirmed', leg.tx.coverageRef);
