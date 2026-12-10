@@ -80,11 +80,11 @@
   function scopedCreditLine(line, held) {
     if (heldLineComplete(line, held) && savingsDate(held.asOf)) {
       const { observedAt, asOf, ...dated } = held;
-      return { ...estimateStackCredit(dated), deduction: cardHoldAmount(), currentPurchaseRepayment: cardHoldAmount(), cardActivityHold: true,
+      return { ...estimateStackCredit(dated), ...(line.noFeed === true ? { noFeed: true } : {}), deduction: cardHoldAmount(), currentPurchaseRepayment: cardHoldAmount(), cardActivityHold: true,
         targetCovered: cardHoldCheck(), minimumCovered: cardHoldCheck(), status: null,
         activityObservedAt: observedAt, cardActivityAsOf: asOf };
     }
-    return { id: line.id, label: line.label, status: null, statusReasons: [cardHoldReason],
+    return { id: line.id, label: line.label, ...(line.noFeed === true ? { noFeed: true } : {}), status: null, statusReasons: [cardHoldReason],
       cardActivityHold: true, transactions: [],
       ...Object.fromEntries(['paid', 'spent', 'net', 'balance', 'minimum', 'target', 'deduction', 'paidToward',
         'paidBack', 'stillToPayBack', 'toGo', 'minimumPaid', 'currentPurchaseRepayment'].map(key => [key, cardHoldAmount()])),
@@ -166,7 +166,7 @@
           const held = candidate && !cardLineUnconfirmed(line) && heldCardLineStandsIn(line, candidate, credit.unconfirmedPayments) ? candidate : null;
           if (!held) return line;
           const { observedAt, asOf: _asOf, ...datedLine } = held;
-          return { ...estimateStackCredit(datedLine), deduction: line.deduction, activityObservedAt: observedAt };
+          return { ...estimateStackCredit(datedLine), ...(line.noFeed === true ? { noFeed: true } : {}), deduction: line.deduction, activityObservedAt: observedAt };
         }) };
         // The Credit head sums the lines the page shows, a retained line included (OD-052, BUILD 7).
         credit = { ...credit, totals: { ...credit.totals, ...CardPeriodMovement.creditHeadTotals(credit.lines, credit.unconfirmedPayments) } };
@@ -326,7 +326,7 @@
     // not in the reported stock, so it still leaves the pot once (unknown order holds): Codex P1 on #2395.
     const afterPaid = key => { const cents = cardReserves.get(key).afterCents; return cents === undefined ? 0 : Number.isFinite(cents) ? cents : null; };
     const reserveCents = key => !cardReserves.has(key) ? 0 : finishedKeys.has(key) ? afterPaid(key)
-      : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? 0 : cardReserves.get(key).cents;
+      : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? afterPaid(key) : cardReserves.get(key).cents;
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
     const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);
@@ -976,6 +976,35 @@
       return withheld('The income split does not sum to the published period income, so it is not published.');
     }
     out.total = { amount: total, trust: totalTrust };
+    // Other income's receipt list: display only, from the same classed rows and the same per-row
+    // contribution the line above sums. A held row (To confirm) counts nothing, so it publishes
+    // counted: null, never a zero or an uncounted amount. The name is the ledger's displayed payee or
+    // original merchant, omitted when the ledger gives none; the note is the sanitized item line. If the
+    // counted entries do not sum, in cents, to the published line, the detail is withheld and the line stays.
+    if (lines.other.length) {
+      const items = lines.other.map(row => {
+        const tx = Array.isArray(row.recon) && row.recon[0] && typeof row.recon[0] === 'object' ? row.recon[0] : {};
+        const text = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+        const name = text(tx.displayedPayee) || text(tx.originalMerchant);
+        // Only the authorized item line: the observer builds displayedNote from a note's first line that starts "item:"
+        // (scripts/provider-observe.js displayedItemNote; no other note text becomes that field). Read from that one field
+        // alone, never notes, note or bankDescription, and hold it to the same bound (control characters out, whitespace
+        // collapsed, 60 characters) so nothing longer or unclean enters the payload; the renderer escapes it as text.
+        const noteChars = Array.from(String(typeof tx.displayedNote === 'string' ? tx.displayedNote : '')
+          .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
+        const note = noteChars.length <= 60 ? noteChars.join('') : noteChars.slice(0, 59).join('').trimEnd() + '\u2026';
+        const held = row.toConfirm === true;
+        return {
+          date: typeof row.date === 'string' ? row.date : null,
+          ...(name ? { name } : {}),
+          ...(note ? { note } : {}),
+          counted: held ? null : roundCent(calendarIncomeContribution(row)),
+          ...(held ? { toConfirm: true } : {}),
+        };
+      });
+      const sum = items.reduce((acc, item) => acc + (item.counted === null ? 0 : Math.round(item.counted * 100)), 0);
+      if (sum === Math.round(out.other.amount * 100)) out.other.items = items;
+    }
     return out;
   }
   // Stack Wallet A3 (owner decision, Dale, F2 on #821: "Not paid" until a payment shows up, because autopay dates

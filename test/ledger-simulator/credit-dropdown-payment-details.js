@@ -75,8 +75,10 @@ async function proveCreditDropdownPaymentDetails() {
   // be proved against, so they read "$0" and "Paid back $0" (spent 0 prints no slash). The payment is still published (the dropdown above) and is
   // listed on the sheet; it does not print as Paid back, and is never rounded up to the 40 target. The page's fractional-figure rule for a proved
   // repayment (39.76 of 40 prints in cents) is pinned in test/test-stack-credit.js.
-  assert.match(near.card, /Invented card \$0$/, 'Credit prints no short payment as paid back when none is proved against current spending');
-  assert.doesNotMatch(near.card, /\$39|\$40/, 'Credit never rounds a short payment to its target');
+  // Owner, 2026-12-10: this card's spending is proved zero, so its row has no pair: the card's balance sits under its name and its right
+  // side is the published minimum ("Minimum $40"). The short payment is still not printed as paid back and never rounded to the target.
+  assert.match(near.card, /Invented card \$\d[\d,]* Minimum \$40$/, 'Credit prints no short payment as paid back when none is proved against current spending: the row is the balance and the minimum');
+  assert.doesNotMatch(near.card, /\$39|Paid back/, 'Credit never prints or rounds a short payment as paid back');
   assert.match(near.sheet, /Paid back \$0(?![\d.])/, 'Credit details use the same proved repayment');
   assert.doesNotMatch(near.sheet, /Paid back \$39/, 'the sheet\'s Paid back is not the paying-side payment');
   assert.match(near.billsAccount, /\u2212\$0\.36 now/, 'small overdraft is not zero');
