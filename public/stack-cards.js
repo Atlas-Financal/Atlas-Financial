@@ -342,8 +342,8 @@
       // Completed (owner, #2307 7572227547): a goal that finished this pay period, as Forecast published it. The same dark badge, and
       // Spent of the Goal beneath when both are published; a missing or retained operand prints no invented amount.
       if (detail && detail.completed && isNum(detail.completed.plannedCost)) {
-        var cf = itemFacts(detail), done = txMoney(detail.completed.plannedCost);
-        return fundedRow(i.label, detail.completed.trust, cf && cf.spentText != null ? cf.spentText + ' spent of ' + done
+        var cf = itemFacts(detail), done = cf ? cf.completedText : null;
+        return fundedRow(i.label, detail.completed.trust, cf && cf.spentText != null && done != null ? cf.spentText + ' spent of ' + done
           : cf && cf.retainedLine ? cf.retainedLine : null, target, 'Completed');
       }
       if (funded == null) return row(i.label, null, null, null, null, target);
