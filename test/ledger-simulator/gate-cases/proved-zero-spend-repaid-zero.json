@@ -1,4 +1,0 @@
-{
-  "phase": "after-report-validation",
-  "export": "proveProvedZeroSpendRepaidZero"
-}

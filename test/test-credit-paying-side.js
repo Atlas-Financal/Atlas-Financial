@@ -399,7 +399,7 @@ test('a payment against a zero-target card is excluded from both sides of the Cr
       [0, target, false], 'the zero-target payment stays on its own row and out of the header');
     // The published header totals above stay as the controls: the zero-target card's $19 is outside the header set and an unknown target is a dash
     // (#1979, #2004/#2006). #2281 (b): the head prints the current-spending totals, withheld here, so it reads one dash (it read $0 / $target).
-    headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
+    assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
     assert.doesNotMatch(plain(page.card.split('stack-credit-exp')[0]), /\$19|\$25/);
     const barWidth = page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1];
     assert.equal(Number(barWidth), 0);
@@ -421,7 +421,7 @@ test('a named reversal on a zero-target card stays on that card without withhold
   assert.equal(paidBack.amount, 0, 'the zero-target card is outside the header set');
   assert.equal(target.amount, 20);
   // #2281 (b): the published totals above are the controls; the stack head prints the withheld current-spending totals as one dash (it read $0 / $20).
-  headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
+  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
 });
 
 test('a non-due card keeps its named payment when a separate debit has no destination', async () => {
@@ -913,7 +913,7 @@ function assertHandDerivedProgress(page) {
   // #2281 (b): the published totals still read 43 over 91; the stack head prints the withheld current-spending totals as one dash.
   assert.equal(credit.totals.paidBack.amount, 43);
   assert.equal(credit.totals.target.amount, 91);
-  headMatchesPublished(page.card, page.credit.totals); // a card whose spending is proved zero no longer withholds the combined line (#2307)
+  assert.match(page.card, /data-stack-credit-total data-unpublished>—</);
   assert.equal(travel.minimumCovered.value, true);
   // Since D3c the dropdown rows are paid toward the planned repayment over the planned repayment itself:
   // Travel's 43 paid is capped at its 20 minimum. Cash Back's 71 is a target, not a minimum due, so it has
