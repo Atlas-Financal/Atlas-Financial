@@ -164,6 +164,30 @@
   const line = (op, label, cell, cls = '', row = '') =>
     `<li class="wf-line ${cls}" data-row="${row}"><span class="op" aria-hidden="true">${op}</span><span class="lab">${mark(row)}${escape(label)}</span>${cell}</li>`;
 
+  // Other income opens like Credit to the receipts its published amount counts (stackSummary.income.other.items, built
+  // by Forecast from the same rows and contributions). Display only: names and the item line print as escaped text,
+  // a held receipt prints To confirm and a dash, never an amount it does not count. No items, a saved period or a
+  // withheld detail leaves the plain line.
+  function otherIncomeLine(view, cell, snapshot, state) {
+    const items = snapshot ? null : view.stackSummary?.income?.other?.items;
+    if (!Array.isArray(items) || !items.length) return line('+', 'Other income', cell('other'), '', 'other');
+    const open = state && state.otherOpen === true;
+    const base = 'stackSummary.income.other.items.';
+    const rows = items.map((item, i) => {
+      const when = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
+        ? dueFormat.format(new Date(item.date + 'T12:00:00Z')) : '';
+      const name = [item.name, item.note].filter(part => typeof part === 'string' && part).join(' \u00b7 ');
+      const figure = item.toConfirm === true ? `<span class="wf-status">to confirm</span>${DASH}`
+        : isAmount(item.counted) ? `<span class="n" data-source="${base}${i}.counted">${escape(exactMoney(item.counted, false))}</span>` : DASH;
+      return `<li class="wf-card wf-receipt" data-row="other-item"><span class="wf-name">${escape(name)}${name && when ? ' \u00b7 ' : ''}${escape(when)}</span>`
+        + `<span class="wf-card-figures">${figure}</span></li>`;
+    }).join('');
+    return `<li class="wf-line wf-credit wf-other ${open ? 'open' : ''}" data-row="other">
+      <button type="button" class="wf-toggle" data-wf-toggle="other" aria-expanded="${open}">
+        <span class="op" aria-hidden="true">+</span><span class="lab">${mark('other')}Other income</span>${cell('other')}</button>
+      <ul class="wf-cards"${open ? '' : ' hidden'}>${rows}</ul></li>`;
+  }
+
   // An unpublished amount the row still names: a dash, never $0, read by a screen reader as "not available".
   const DASH = '<span class="wf-dash" role="img" aria-label="not available">\u2014</span>';
 
@@ -357,7 +381,7 @@
   <ul class="wf-math">
     ${line('', 'Dale’s income', cell('dale'), '', 'dale')}
     ${line('+', 'Amanda’s income', cell('amanda'), '', 'amanda')}
-    ${line('+', 'Other income', cell('other'), '', 'other')}
+    ${otherIncomeLine(view, cell, snapshot, state)}
     ${line('=', 'Total income', cell('total'), 'tot', 'total')}
     ${line('−', 'Bills', cell('bills'), '', 'bills')}
     ${line('−', 'Budget', budgetCell, '', 'budget')}
@@ -483,9 +507,13 @@
     if (!state.listening && typeof container.addEventListener === 'function') {
       state.listening = true;
       container.addEventListener('click', event => {
-        const toggle = event.target && typeof event.target.closest === 'function' ? event.target.closest('[data-wf-toggle="credit"]') : null;
+        const target = event.target && typeof event.target.closest === 'function' ? event.target : null;
+        const credit = target ? target.closest('[data-wf-toggle="credit"]') : null;
+        const other = credit ? null : target ? target.closest('[data-wf-toggle="other"]') : null;
+        const toggle = credit || other;
         if (!toggle || toggle.disabled) return;
-        state.creditOpen = !state.creditOpen;
+        if (other) state.otherOpen = !state.otherOpen;
+        else state.creditOpen = !state.creditOpen;
         render(container, state.ctx);
       });
     }

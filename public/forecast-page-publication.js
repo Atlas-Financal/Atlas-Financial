@@ -976,6 +976,29 @@
       return withheld('The income split does not sum to the published period income, so it is not published.');
     }
     out.total = { amount: total, trust: totalTrust };
+    // Other income's receipt list: display only, from the same classed rows and the same per-row
+    // contribution the line above sums. A held row (To confirm) counts nothing, so it publishes
+    // counted: null, never a zero or an uncounted amount. The name is the ledger's displayed payee or
+    // original merchant, omitted when the ledger gives none; the note is the sanitized item line. If the
+    // counted entries do not sum, in cents, to the published line, the detail is withheld and the line stays.
+    if (lines.other.length) {
+      const items = lines.other.map(row => {
+        const tx = Array.isArray(row.recon) && row.recon[0] && typeof row.recon[0] === 'object' ? row.recon[0] : {};
+        const text = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+        const name = text(tx.displayedPayee) || text(tx.originalMerchant);
+        const note = text(tx.displayedNote);
+        const held = row.toConfirm === true;
+        return {
+          date: typeof row.date === 'string' ? row.date : null,
+          ...(name ? { name } : {}),
+          ...(note ? { note } : {}),
+          counted: held ? null : roundCent(calendarIncomeContribution(row)),
+          ...(held ? { toConfirm: true } : {}),
+        };
+      });
+      const sum = items.reduce((acc, item) => acc + (item.counted === null ? 0 : Math.round(item.counted * 100)), 0);
+      if (sum === Math.round(out.other.amount * 100)) out.other.items = items;
+    }
     return out;
   }
   // Stack Wallet A3 (owner decision, Dale, F2 on #821: "Not paid" until a payment shows up, because autopay dates

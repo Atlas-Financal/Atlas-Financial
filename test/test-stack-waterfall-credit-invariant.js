@@ -134,7 +134,7 @@ async function render(data, mutant) {
 function check({ html, publication }, paid = 0) {
   assert.ok(publication?.terms, 'Forecast published a qualified equation');
   const rows = [...html.matchAll(/<li class="wf-line[^"]*" data-row="([^"]+)">([\s\S]*?)<\/li>/g)]
-    .map(([, key, body]) => ({ key, body: key === 'credit' ? body.split('</button>')[0] : body,
+    .map(([, key, body]) => ({ key, body: key === 'credit' || key === 'other' ? body.split('</button>')[0] : body,
       op: /<span class="op" aria-hidden="true">([^<]*)<\/span>/.exec(body)?.[1] }));
   const incomeRows = rows.slice(0, 3);
   assert.deepEqual(incomeRows.map(row => row.op), ['', '+', '+'], 'three printed income terms in order');
