@@ -41,6 +41,7 @@ const taggedPaymentPurchase = () => {
   for (const row of event.rows) if (legs.has(row.id)) row.tags = [72102];
   return event;
 };
+const omitCoverageRule = input => { delete input.data.plan.cardPurchaseCoverage; };
 const unpool = input => { for (const pool of input.data.plan.savingsEarmarks.pools) pool.goalRefs = []; };
 function debit(day, cents) {
   const event = build(37, 'savings-card', day), ids = new Set(event.purchases[0].ids);
@@ -93,6 +94,15 @@ async function proveSavingsAfterReadingCash() {
   const sameDay = await read(cardPurchase(), 5, reportedAt(3, 290), unpool);
   assert.equal(sameDay.card.get('loom'), null, 'same-day payment: card holds the share');
   assert.equal(sameDay.native.get('loom') ?? null, null, 'same-day payment: native holds the share too');
+  // Missing payment allocations (the aggregate coverage rule omitted from the plan): with a valid reading, an unpooled card charge and
+  // a Savings debit after the reading, native HOLDS the share. The identical case with no debit, and the complete-but-empty allocation
+  // case (rule present, nothing paid), do NOT hold.
+  const noRule = await read(cardPurchase(), 5, reportedAt(2, 290), unpool, omitCoverageRule);
+  assert.equal(noRule.native.get('loom') ?? null, null, 'rule omitted with a possible reserve debit: native holds');
+  const noRuleNoDebit = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool, omitCoverageRule);
+  assert.equal(noRuleNoDebit.native.get('loom'), 38.15, 'rule omitted, no debit: native does not hold');
+  const emptyAllocations = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool);
+  assert.equal(emptyAllocations.native.get('loom'), 38.15, 'rule present, empty allocations: native does not hold');
   // No proved Savings payment: an unpaid card charge and a card charge paid from another account leave the old qualified result on
   // BOTH readers (no new native withhold, no deduction). Equal to main.
   const paidElsewhere = cardPurchase();
