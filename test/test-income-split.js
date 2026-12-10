@@ -37,7 +37,8 @@ const sumCents = split => ['dale', 'amanda', 'other'].reduce((c, k) => c + Math.
 const F = require('../public/forecast');
 const Live = require('../scripts/live-plan');
 const split = v => v.stackSummary.income;
-const lines = x => ({ dale: x.dale, amanda: x.amanda, other: x.other });
+// The amount and trust of each line; Other income's receipt list is proved apart (test-other-income-receipt-list.js).
+const lines = x => ({ dale: x.dale, amanda: x.amanda, other: { amount: x.other.amount, trust: x.other.trust } });
 
 console.log('all three lines');
 {
@@ -45,6 +46,9 @@ console.log('all three lines');
   ok(same(lines(split(v)), { dale: { amount: 1000, trust: 'calculated' }, amanda: { amount: 600, trust: 'calculated' },
     other: { amount: 150, trust: 'estimated' } }), 'Dale 1,000 calculated; Amanda 600 calculated; Other 150 estimated', JSON.stringify(split(v)));
   ok(same(split(v).total, { amount: 1750, trust: 'estimated' }), 'total copies incomeTotal 1,750 and its estimated trust');
+  const items = split(v).other.items;
+  ok(Array.isArray(items) && items.length === 2 && items.reduce((n, i) => n + Math.round(i.counted * 100), 0) === 15000,
+    'Other income lists its two receipts, counted in cents to exactly its 150');
   ok(v.incomeTotal === 1750 && sumCents(split(v)) === 175000, 'the lines sum to incomeTotal 1,750 exactly');
   ok(v.incomeTrust === 'estimated', 'the total stays estimated, as one of its lines is');
 }
