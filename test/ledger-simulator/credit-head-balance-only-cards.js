@@ -62,6 +62,16 @@ async function proveCreditHeadBalanceOnlyCards() {
   assert.equal(unnoted.line('mbna').headPair.repaid.amount, null, 'an unnoted debit does not prove a payment or a zero');
   assert.match(unnoted.text, /Invented manual — \/ \$4,105/);
 
+  // (3b) The same noted payment still pending: a payment is in flight, so the period's zero is not proved. Paid back is withheld,
+  // never a known $0 beside a $50 in flight (Codex P2 on #2396).
+  const pendingDebit = debit(5000, 'card payment: MBNA');
+  pendingDebit.rows[0].pending = true;
+  const inFlight = await credit([pendingDebit]);
+  const inFlightPaid = inFlight.line('mbna').headPair.repaid;
+  assert.equal(inFlightPaid.amount, null, 'a noted payment still pending is not a proved zero');
+  assert.ok(inFlightPaid.reasons.includes('no-payment-not-proved'));
+  assert.doesNotMatch(inFlight.text, /Invented manual \+?\$0 \/ \$4,105/);
+
   // (4) No balance at all (Triangle here) is an evidence gap: its owed is withheld, never zero and never left out of the head.
   const triangle = quiet.line('triangle').headPair;
   assert.equal(triangle.owed.amount, null);

@@ -274,6 +274,15 @@ console.log('2b. the head: total paid back / total target from Forecast\'s total
   ok(/data-stack-credit-total><span class="stack-credit-x is-good">\$350<\/span>/.test(green) && /width:100\.0%/.test(head(green)),
     'repaid has reached the spent total on current trust: the paid side is green and the bar full');
   ok(!/is-good/.test(head(headOf(undefined, covered))), 'the same totals in an upcoming period: no green');
+  // A balance-only card (a hand-entered statement, no feed) carries a headPair whose owed is a reported balance that may already
+  // reflect its payments: paid >= owed proves nothing there, so the head is never green (Codex P1 on #2396). Worked by hand:
+  // $200 paid over a $100 reported balance.
+  const balanceOnly = CURRENT.map((line, i) => (i === 1 ? { ...line, headPair: { owed: fig2(100, 'estimated'), repaid: fig2(200) } } : line));
+  const notGreen = headOf(undefined, { ...covered, currentRepaid: fig2(200), currentSpent: fig2(100, 'estimated') }, balanceOnly);
+  ok(/data-stack-credit-total>/.test(notGreen) && !/is-good|stack-credit-tick/.test(head(notGreen)),
+    'payments above a reported balance on a balance-only card: the head is never green and prints no tick');
+  ok(/is-good/.test(head(headOf(undefined, { ...covered, currentRepaid: fig2(200), currentSpent: fig2(100) }, CURRENT))),
+    'control: the same totals with no balance-only pair stay green');
   ok(!/is-good/.test(head(headOf(undefined, { ...covered, currentRepaid: fig2(350, 'unavailable') }, CURRENT))),
     'covered on trust unavailable: no green');
   // One card overpaid, another short: the sum reaches the target but Forecast does not publish it covered, so no green.

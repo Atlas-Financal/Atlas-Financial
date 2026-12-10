@@ -1649,7 +1649,8 @@
     // A zero is published only when the period's payer evidence proves no payment: the same bar as a fed card's known zero
     // (every outgoing Bills debit accounted for by an authoritative note or a reviewed mark, none left without a card).
     const zeroUnproved = cents(paid?.amount) === 0
-      && (anyUnconfirmedPayment || pub?.payerIgnoredPaymentLike === true || pub?.payerUnreviewedBillsDebit === true);
+      && (anyUnconfirmedPayment || pub?.payerIgnoredPaymentLike === true || pub?.payerUnreviewedBillsDebit === true
+        || !!pub?.payerPaidIncludingPending);
     const repaid = held ? unavailable(['card-payment-destination-unconfirmed'])
       : cents(paid?.amount) === null ? unavailable(paid?.reasons?.length ? paid.reasons.slice() : ['paying-account-not-observed'])
         : unexplained.length ? unavailable(['card-payment-not-an-authoritative-note'].concat(unexplained))
