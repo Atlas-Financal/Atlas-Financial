@@ -88,11 +88,18 @@ async function proveSavingsAfterReadingCash() {
     assert.equal(got.native.get('loom'), loom, `${label}: native loom share`);
     assert.equal(got.unallocated, 0, `${label}: no unallocated cash`);
   }
-  // Unpaid card charge: the card shows the charge still held in the pot, and native keeps its existing unpaid-card-charge withhold
-  // (A4b), now also for a goal no pool names. No cash left, so neither reader deducts anything.
-  const unpaid = await read(unpaidPurchase(), 5, reportedAt(2, 290), unpool);
-  assert.equal(unpaid.card.get('loom'), 38.15, 'unpaid card charge: card share unchanged');
-  assert.equal(unpaid.native.get('loom') ?? null, null, 'unpaid card charge: native allocation withheld');
+  // No proved Savings payment: an unpaid card charge and a card charge paid from another account leave the old qualified result on
+  // BOTH readers (no new native withhold, no deduction). Equal to main.
+  const paidElsewhere = cardPurchase();
+  for (const row of paidElsewhere.rows) if (row.key === 'pool') row.key = 'weekly';
+  paidElsewhere.entries = paidElsewhere.entries.map(entry => entry.key === 'pool' ? { ...entry, key: 'weekly' } : entry);
+  for (const move of paidElsewhere.transfers) if (move.from === 'pool') move.from = 'weekly';
+  for (const [label, event] of [['unpaid card charge', unpaidPurchase()], ['card charge paid from another account', paidElsewhere]]) {
+    const got = await read(event, 5, reportedAt(2, 290), unpool);
+    assert.equal(got.card.get('loom'), 38.15, `${label}: card share unchanged`);
+    assert.equal(got.native.get('loom'), 38.15, `${label}: native share unchanged (no new withhold)`);
+    assert.equal(got.unallocated, 0, `${label}: no unallocated cash`);
+  }
   // A goal with a tagged refund keeps its earlier behaviour: its charge is not newly deducted without the refund offsetting it.
   const refunded = build(37, 'savings-refund', 1);
   for (const row of refunded.rows) row.key = 'pool';
