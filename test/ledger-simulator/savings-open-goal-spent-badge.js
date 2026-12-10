@@ -59,6 +59,25 @@ async function proveSavingsOpenGoalSpentBadge() {
   // Below the goal there is still a claim: the display fact is absent and the shared rule alone decides.
   const below = await loom(1, 8000, 3, reportedAt(2, 290));
   assert.ok(!below.detail?.spentGoal, 'below the goal: no spent-goal fact (zero claim for any other reason carries none)');
+  // Each required fact absent turns the fact off. A qualified zero claim WITHOUT settled Spent at the Goal cannot be produced for an open goal:
+  // its published claim is the Goal less its tagged Spent, so zero means spent at or above the Goal (an empty pot leaves the claim positive).
+  const emptyPot = await loom(1, 8000, 3, reportedAt(2, 0));
+  assert.ok(!emptyPot.detail?.spentGoal && !emptyPot.badge && emptyPot.item.needed > 0, 'an empty pot leaves a positive claim: no fact');
+  // Open is required: an owner-closed goal is not an open goal (no row, no fact).
+  const closed = await loom(1, 25185, 3, reportedAt(2, 290), input => { input.data.plan.commitments.find(row => row.id === 'loom').settledOn = date(2); });
+  assert.ok(!closed.detail?.spentGoal && !/Funded/.test(closed.rowText), 'an owner-closed goal carries no spent-goal fact and no Funded row (its own Completed state is separate)');
+  // The current page only: the Next period keeps the shared flag (no fact, original row).
+  const nextRow = await (async () => {
+    const memory = Memory.create();
+    await update(memory, debit(1, 25185), 0, 29000);
+    const page = await loadStackPage({ data: await update(memory, debit(1, 25185), 3, 29000, 120, reportedAt(2, 290)) });
+    const next = page.context().recommendation.payPeriodViews.find(period => period.timelineRole === 'next');
+    assert.equal(page.selectPeriod(next.start), next.start);
+    const html = (page.blockHtml('cards').match(/<li[^>]*><span><b class="sc-n">Invented loom<\/b>[\s\S]*?<\/li>/) || [''])[0];
+    return { present: html.length > 0, text: walk(html).text, badge: /sc-badge/.test(html) };
+  })();
+  assert.ok(nextRow.present, 'the Next row for the goal is rendered (the control is not vacuous)');
+  assert.ok(!nextRow.badge && !/Funded/.test(nextRow.text), 'the Next period keeps the shared flag: no spent-goal badge: ' + nextRow.text);
   // Spend dated on the reading day is held by the card: nothing is badged.
   const held = await loom(2, 25185, 2, reportedAt(2, 290));
   assert.ok(!held.badge && !held.detail?.spentGoal, 'held evidence is not badged');
