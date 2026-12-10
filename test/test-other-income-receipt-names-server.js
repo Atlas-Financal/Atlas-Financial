@@ -9,6 +9,9 @@ const { provider, atlas, settledBrowserPage } = require('./test-server-observati
 const Fixture = require('./fixtures/budget-surface-data');
 const O = require('../scripts/provider-observe');
 const Live = require('../scripts/live-plan');
+const H = require('./acceptance/harness');
+const F = require('../public/forecast.js');
+const Pictures = require('../scripts/retained-picture-store');
 
 const NAME = 'Invented gift giver', NOTE = 'Invented gift', REFUND = 'Invented refund shop';
 const leaks = text => [NAME, NOTE, REFUND, 'otherIncomeReceipts'].filter(s => text.includes(s));
@@ -56,6 +59,73 @@ const leaks = text => [NAME, NOTE, REFUND, 'otherIncomeReceipts'].filter(s => te
     assert.equal(retained.status, 200);
     assert.deepEqual(leaks(await retained.text()), [], 'retained page after a failed Refresh bytes');
   } finally { await app.close(); await mock.close(); }
+
+  // 2b. POSITIVE: a counted receipt really had text in a fresh qualified response, then warm replay and failed-refresh retention.
+  {
+    const w = H.baseWorld();
+    w.categories.push({ id: 120, name: 'Windfall', is_income: true });
+    w.transactions = [
+      H.lm({ date: '2026-10-09', amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' }),
+      H.lm({ date: '2026-10-12', amount: -300, category: 120, account: 'chequing-a', payee: NAME, notes: 'item: ' + NOTE }),
+    ];
+    H.productionOpening(w);
+    const raw = H.rawPayload(w);
+    const positive = await provider({ accountId: 424242 });
+    positive.payload({ accounts: raw.plaid_accounts, categories: raw.categories, tags: raw.tags || [], transactions: raw.transactions });
+    const clock = w.asOf + 'T18:00:00.000Z';
+    const site = await atlas(positive, { canonical: H.canonicalOf(w, H.planOf(w)), env: {
+      ATLAS_LIVE_OVERLAY_NOW: clock, ATLAS_SYNTHETIC_OBSERVATION_IDENTITY: JSON.stringify(H.identityOf(w)),
+      ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...H.accountMapOf(w), scope: 'live' }) } });
+    const header = (response, name) => response.headers.get('X-Atlas-Observation-' + name);
+    try {
+      // Fresh and qualified, established by evidence rather than by the memory header: a full provider read happened for
+      // this open, the evidence qualifies at the provider's own check time, the overlay is applied and is not a retained one.
+      const before = positive.calls.length;
+      const fresh = await settledBrowserPage(site);
+      const freshText = await fresh.text(), freshData = JSON.parse(freshText);
+      assert.ok(positive.calls.length - before >= 1, 'a real provider read produced this publication');
+      assert.equal(header(fresh, 'Qualified'), 'true');
+      assert.equal(header(fresh, 'Checked-At'), clock);
+      assert.equal(freshData.liveOverlay.applied, true);
+      assert.equal(freshData.liveOverlay.retainedRefresh, undefined, 'not a retained refresh');
+      const receipts = freshData.liveOverlay.otherIncomeReceipts;
+      assert.ok(Array.isArray(receipts) && receipts.length === 1 && receipts[0].name === NAME && receipts[0].note === NOTE,
+        'the counted receipt had its text in the fresh qualified response');
+      const current = F.recommend(freshData.plan, freshData.meta.asOf, F.budgetRecommendInputs(freshData, { periods: null }))
+        .payPeriodViews.find(p => p.timelineRole === 'current');
+      const item = current.stackSummary.income.other.items.find(i => i.name === NAME);
+      assert.ok(item && item.note === NOTE && item.counted === 300, 'it is published as a counted receipt on the page');
+      // Warm direct replay of that same populated source: no provider read, same document, same final scoped list, nothing more.
+      const mark = positive.calls.length;
+      const warm = await fetch(site.base + '/data.json', { headers: { cookie: site.cookie } });
+      const warmText = await warm.text();
+      assert.equal(positive.calls.length, mark, 'warm replay performs no provider read');
+      assert.equal(header(warm, 'Source'), 'memory');
+      assert.equal(header(warm, 'Checked-At'), clock, 'same evidence as the fresh response');
+      assert.equal(warmText, freshText, 'warm replay is exactly the fresh qualified document');
+      // Failed Refresh over that same populated source: retained, not qualified, and nothing identifying.
+      positive.mode('failure');
+      const failed = await settledBrowserPage(site, true);
+      const failedText = await failed.text(), failedData = JSON.parse(failedText);
+      assert.equal(header(failed, 'Qualified'), 'false');
+      assert.ok(failedData.liveOverlay.retainedRefresh, 'served as a retained refresh');
+      assert.deepEqual(leaks(failedText), [], 'retained reply bytes');
+      const again = await fetch(site.base + '/data.json', { headers: { cookie: site.cookie } });
+      assert.deepEqual(leaks(await again.text()), [], 'the next reply bytes');
+      // Restored: the saved picture of the fresh document and the withheld/retained views of it carry no identity.
+      const picture = { context: { accountMap: { invented: true }, categoryMapping: [] }, householdAccountId: 7, lastBudgetAccountId: 7,
+        credentialSource: 'env', checkedAt: clock, data: structuredClone(freshData) };
+      const saved = Pictures.encode(picture);
+      assert.deepEqual(leaks(saved), [], 'saved picture text');
+      const injected = JSON.parse(saved); injected.picture.data.liveOverlay.otherIncomeReceipts = [{ id: 'x', name: NAME, note: NOTE }];
+      const restored = Pictures.decode(JSON.stringify(injected));
+      assert.ok(restored, 'the picture restores');
+      assert.deepEqual(leaks(JSON.stringify(restored)), [], 'restored saved picture');
+      assert.deepEqual(leaks(JSON.stringify(Live.withoutCompleteRefresh(structuredClone(freshData)))), [], 'withheld view');
+      assert.deepEqual(leaks(JSON.stringify(Live.withLatestCompleteRefresh({ data: structuredClone(freshData), checkedAt: clock },
+        { source: 'provider', qualified: false }))), [], 'retained view');
+    } finally { await site.close(); await positive.close(); }
+  }
 
   // 3. Restored and withheld views, helper level on the same real publication.
   const publication = direct;
