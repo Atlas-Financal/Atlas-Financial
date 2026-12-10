@@ -539,10 +539,13 @@
           // Mutual: every debit matches exactly this group of receipts and no other.
           if (!cash.every(c => { const back = cardLegs.filter(other => matches(other, c)); return back.length === group.length && group.every(g => back.includes(g)); })) continue;
           if (new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1) continue;
-          const first = group[0], debit = cash[0];
-          // Posted, noted to this very card, distinct references, nothing represented, scheduled or claimed.
-          if (first.tx.pending !== false || debit.tx.pending !== false || notePays(debit) !== first.account
-            || cardPaymentDestinationConflict(debit.tx) || debit.paired || group.some(g => g.paired)) continue;
+          const first = group[0];
+          // Same day ACROSS the sides, not only within each side: `near` allows nearby days, so a whole side shifted to another day
+          // would otherwise still pair. Posted; every debit, not only the first, is independently noted to this very card with no
+          // payee/note conflict and unclaimed; every receipt is unclaimed; distinct references, nothing represented or scheduled.
+          if (cash.some(c => c.tx.date !== first.tx.date) || group.some(g => g.tx.date !== first.tx.date)) continue;
+          if (group.some(g => g.tx.pending !== false || g.paired)
+            || cash.some(c => c.tx.pending !== false || c.paired || notePays(c) !== first.account || cardPaymentDestinationConflict(c.tx))) continue;
           const refs = [...group, ...cash].map(l => l.tx.coverageRef);
           if (refs.some(ref => typeof ref !== 'string' || !ref) || new Set(refs).size !== refs.length) continue;
           if (cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))) continue;

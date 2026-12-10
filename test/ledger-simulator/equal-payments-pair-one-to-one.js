@@ -48,12 +48,20 @@ function scenarios() {
     'two debits, three receipts': [purchase, cashLeg(105, { notes: TRAVEL }), cashLeg(105, { notes: TRAVEL }), cardCredit(105), cardCredit(105), cardCredit(105)],
     'both debits have no note': [purchase, cashLeg(105), cashLeg(105), cardCredit(105), cardCredit(105)],
     'one debit has no note': [purchase, cashLeg(105, { notes: TRAVEL }), cashLeg(105), cardCredit(105), cardCredit(105)],
+    'first debit noted to another card, second to this one': [purchase, cashLeg(105, { notes: OTHER }), cashLeg(105, { notes: TRAVEL }), cardCredit(105), cardCredit(105)],
     'one debit noted to another card': [purchase, cashLeg(105, { notes: TRAVEL }), cashLeg(105, { notes: OTHER }), cardCredit(105), cardCredit(105)],
     'a third candidate debit': [purchase, ...two, cashLeg(105)],
+    // The whole debit side one day earlier than the whole receipt side: each side is uniform, but the sides are not the same day.
+    'a whole side shifted to a nearby day': [purchase, cashLeg(105, { notes: TRAVEL, date: '2026-09-19' }), cashLeg(105, { notes: TRAVEL, date: '2026-09-19' }), cardCredit(105), cardCredit(105)],
     'one receipt on another day': [purchase, ...two.slice(0, 3), cardCredit(105, { date: '2026-09-19' })],
     'one receipt pending': [purchase, ...two.slice(0, 3), cardCredit(105, { is_pending: true })],
   };
   for (const [name, rows] of Object.entries(heldCases)) out.push([name, run(world(rows, { twoCards: name.includes('another card') }))]);
+  // Period-boundary variant: the whole debit side on the last day of one pay period (2026-10-01), the whole receipt side on the first
+  // day of the next (2026-10-02), as of 2026-10-03. Each side is uniform and `near` allows a day apart, but the sides are not one day.
+  out.push(['a whole side shifted across the period boundary', run(world([['card', 80, '2026-10-01', 'purchase'],
+    cashLeg(105, { notes: TRAVEL, date: '2026-10-01' }), cashLeg(105, { notes: TRAVEL, date: '2026-10-01' }),
+    cardCredit(105, { date: '2026-10-02' }), cardCredit(105, { date: '2026-10-02' })], { asOf: '2026-10-03', minimumDate: '2026-10-03' }))]);
   // Different amounts are not a cohort at all: each pair is unique and pairs as it always did.
   out.push(['different amounts pair normally', run(world([purchase, cashLeg(105, { notes: TRAVEL }), cashLeg(106, { notes: TRAVEL }), cardCredit(105), cardCredit(106)]))]);
   // A debit already represented as a scheduled actual is receipt-specific: the cohort stays held.
@@ -125,15 +133,17 @@ async function proveEqualPaymentsPairOneToOne() {
   held(byName['one debit, two receipts'], 'one debit, two receipts');
   held(byName['two debits, three receipts'], 'two debits, three receipts');
   assert.equal(byName['different amounts pair normally'].coverage.status, 'ready', 'unequal amounts are two unique pairs, not a cohort');
-  for (const name of ['both debits have no note', 'one debit has no note', 'one debit noted to another card', 'one receipt on another day', 'one receipt pending']) assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
+  for (const name of ['a whole side shifted across the period boundary', 'a whole side shifted to a nearby day', 'both debits have no note', 'one debit has no note', 'one debit noted to another card', 'first debit noted to another card, second to this one', 'one receipt on another day', 'one receipt pending']) assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
 
   // MUTANTS: each guard, removed, must flip an expectation above.
   const baseline = JSON.stringify(statuses());
   const mutants = {
     'unequal counts allowed': ['group.length !== cash.length', 'false'],
-    'note not required': ['notePays(debit) !== first.account', 'false'],
+    'note not required': ['notePays(c) !== first.account', 'false'],
     'signatures not compared': ['new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1', 'false'],
+    'debit day not compared with receipt day': ['cash.some(c => c.tx.date !== first.tx.date)', 'false'],
     'represented debit ignored': ['cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))', 'false'],
+    // Each debit's own note check is also implied by the signature (it carries the note destination), so checking only the first debit is an equivalent mutant.
     // A pending leg is excluded twice (the signature and the posted check); the posted check alone is an equivalent mutant.
   };
   for (const [name, [from, to]] of Object.entries(mutants)) {
