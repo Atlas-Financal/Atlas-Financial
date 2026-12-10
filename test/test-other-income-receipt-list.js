@@ -92,6 +92,35 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
     assert.ok(!/data-wf-toggle="other"/.test(out) && /data-row="other"/.test(out) && /stackSummary\.income\.other\.amount/.test(out));
   }
 }
+// 1b only the authorized item line can enter the payload: a packet row that also carries raw note text, a note field or a bank
+// description publishes none of it; the one displayed field is held to the observer's bound; a non-item note never becomes it
+{
+  const { displayedItemNote } = require('../scripts/provider-observe.js');
+  assert.equal(displayedItemNote('item: Invented gift'), 'Invented gift');
+  assert.equal(displayedItemNote('plain note about the deposit'), null, 'a non-item note is never a displayed note');
+  assert.equal(displayedItemNote('first line\nitem: hidden on the second line'), null, 'only the first line counts');
+  const w = world();
+  w.categories.push({ id: 122, name: 'Third income', is_income: true });
+  w.transactions.push(H.lm({ date: '2026-10-12', amount: -300, category: 120, account: 'chequing-a', payee: 'Invented gift giver', notes: 'plain note about the deposit' }));
+  w.transactions.push(H.lm({ date: '2026-10-13', amount: -75, category: 122, account: 'chequing-a', payee: 'Invented third payer', notes: 'item: Invented item' }));
+  const { data, error } = H.dataOf(w); assert.ifError(error);
+  const o = data.liveOverlay;
+  const rows = o.currentPeriodActuals.transactions;
+  const plain = rows.find(t => t.amount === -300), item = rows.find(t => t.amount === -75);
+  plain.notes = 'RAW SECRET NOTE'; plain.note = 'RAW SECRET NOTE'; plain.bankDescription = 'RAW BANK TEXT'; plain.displayedPayee = 'Invented gift giver';
+  item.displayedNote = 'Invented item\u0007' + ' x'.repeat(80); item.displayedPayee = 'Invented third payer'; item.bankDescription = 'RAW BANK TEXT';
+  const adv = F.recommend(data.plan, w.asOf, { debts: data.debts, currentPeriodActuals: o.currentPeriodActuals, operatingPlan: o.operatingPlan, observedCash: o.observedCash });
+  const other = adv.payPeriodViews.find(p => p.timelineRole === 'current').stackSummary.income.other;
+  const payload = JSON.stringify(other);
+  assert.ok(!/RAW/.test(payload), 'no raw note, note field or bank description in the payload');
+  const first = other.items.find(i => i.counted === 300), second = other.items.find(i => i.counted === 75);
+  assert.equal(first.note, undefined, 'a deposit with no item line publishes no note');
+  assert.equal(first.name, 'Invented gift giver');
+  assert.ok(second.note && Array.from(second.note).length <= 60 && !/[\u0000-\u001f]/.test(second.note), 'the displayed field is bounded and clean');
+  // and the DOM prints only name and the item line, whatever else an item carries
+  const html = W.html(ctx(view([{ date: '2026-10-12', name: 'Invented payer', note: 'Invented item', counted: 300, notes: 'RAW SECRET NOTE', bankDescription: 'RAW BANK TEXT', rawNote: 'RAW' }])), {});
+  assert.ok(!/RAW/.test(html) && /Invented item/.test(html), 'the page prints the item line and nothing else from a row');
+}
 // 4 a detail that does not sum is withheld by Forecast, the line stays (mutant: remove the parity check)
 {
   const src = fs.readFileSync(require.resolve('../public/forecast-page-publication.js'), 'utf8');

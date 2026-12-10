@@ -986,7 +986,13 @@
         const tx = Array.isArray(row.recon) && row.recon[0] && typeof row.recon[0] === 'object' ? row.recon[0] : {};
         const text = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
         const name = text(tx.displayedPayee) || text(tx.originalMerchant);
-        const note = text(tx.displayedNote);
+        // Only the authorized item line: the observer builds displayedNote from a note's first line that starts "item:"
+        // (scripts/provider-observe.js displayedItemNote; no other note text becomes that field). Read from that one field
+        // alone, never notes, note or bankDescription, and hold it to the same bound (control characters out, whitespace
+        // collapsed, 60 characters) so nothing longer or unclean enters the payload; the renderer escapes it as text.
+        const noteChars = Array.from(String(typeof tx.displayedNote === 'string' ? tx.displayedNote : '')
+          .replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim());
+        const note = noteChars.length <= 60 ? noteChars.join('') : noteChars.slice(0, 59).join('').trimEnd() + '\u2026';
         const held = row.toConfirm === true;
         return {
           date: typeof row.date === 'string' ? row.date : null,
