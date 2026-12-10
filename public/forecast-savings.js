@@ -687,6 +687,14 @@
   function savingsOccurrenceCutoff(occurrenceKey, date, isCommitment) {
     return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);
   }
+  // Dale (#821 7566240924): a goal given a month and no day finishes at the END of that month; its 15th is only the planning day. The one
+  // provenance check (the occurrence's date came from the recognised month wording, with no exact date of its own) and the month end it
+  // yields, shared by the item's finish (append) and the tally window (savingsTaggedEvidence). Null for any other commitment or date.
+  function savingsMonthOnlyFinish(commitment, date) {
+    if (!commitment || !savingsDate(date) || !date.endsWith('-15') || savingsDate(commitment.date)
+        || scheduledInputState(commitment, 'commitment').date !== date) return null;
+    return date.slice(0, 8) + String(new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0');
+  }
   // A plan commitment that is not also a bill or a budget category: the
   // commitment kind of a savings item.
   function savingsCommitmentId(plan, id) {
@@ -722,7 +730,14 @@
         }
       }
       const occurrenceKey = ids.length === 1 ? ids[0] + '@' + date : null;
-      const cutoff = savingsOccurrenceCutoff(occurrenceKey, date, ref.kind === 'commitment');
+      // #2410 (Dot, #2307 7598044297): a month-only goal stays open to the END of its month, so its tally may reach month end even when the
+      // 15th-based cutoff (planning day plus 14 days) falls before it. Never shortens the incumbent cutoff and starts no new 14 days after
+      // month end; the link's effective-through date, the as-of day and complete fetch coverage still bound the window. Only for a
+      // uniquely resolved commitment occurrence.
+      const incumbentCutoff = savingsOccurrenceCutoff(occurrenceKey, date, ref.kind === 'commitment');
+      const monthEnd = ref.kind === 'commitment' && ids.length === 1
+        ? savingsMonthOnlyFinish((plan.commitments || []).find(row => row?.id === ids[0]), date) : null;
+      const cutoff = monthEnd && monthEnd > incumbentCutoff ? monthEnd : incumbentCutoff;
       const effectiveThrough = link.effectiveThrough < cutoff ? link.effectiveThrough : cutoff;
       const through = effectiveThrough < raw.asOf ? effectiveThrough : raw.asOf;
       const window = packet.transactionWindow;
@@ -2035,9 +2050,9 @@
       // Dale (#821 7566240924): a goal given a month and no day finishes at the END of that month. Its 15th is only the planning
       // day; an exact date, when the owner gives one, replaces it.
       // Provenance: the row's date came from the recognised month wording (no exact date of its own), the same reading the plan uses.
-      const monthOnly = !!goal && savingsDate(row.date) && row.date.endsWith('-15') && !savingsDate(goal.commitment.date)
-        && scheduledInputState(goal.commitment, 'commitment').date === row.date;
-      const finishDate = monthOnly ? row.date.slice(0, 8) + String(new Date(Date.UTC(Number(row.date.slice(0, 4)), Number(row.date.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0') : row.date;
+      const monthEnd = goal ? savingsMonthOnlyFinish(goal.commitment, row.date) : null;
+      const monthOnly = monthEnd != null;
+      const finishDate = monthOnly ? monthEnd : row.date;
       const finished = !!goal && savingsDate(row.date) && finishDate < day && need != null
         && (row.confidence === 'confirmed' || row.confidence === 'estimated');
       const goalCents = goal?.cost.originalCost?.status === 'known' ? savingsCents(goal.cost.originalCost.amount) : null;
