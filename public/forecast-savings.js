@@ -1325,8 +1325,15 @@
       for (const item of tagged?.evidence || []) {
         if ((item.state !== 'posted' && item.state !== 'pending')
             || !savingsLedgerCommitmentId(plan, item.occurrenceKey)) continue;
-        spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey,
-          direction: item.direction, date: item.date, tagged: true });
+        const member = { occurrenceKey: item.occurrenceKey,
+          direction: item.direction, date: item.date, tagged: true };
+        spending.set(item.transactionRef, member);
+        // A goal no Savings pool names has no item-ledger link, so its settled
+        // cash would never reach the after-reading liabilities. Posted tagged
+        // evidence with exact goal proof qualifies; pending never does.
+        if (item.state === 'posted' && !settlement.has(item.transactionRef)
+            && savingsLinkTarget.unpooled(plan, packet.observationAsOf,
+              [String(item.occurrenceKey).replace(/^goal:/, '')])) settlement.set(item.transactionRef, member);
       }
       byPlan.set(plan, { settlement, spending });
     }
@@ -1351,13 +1358,15 @@
     const packet = currentPeriodActualsPacket(opts), out = new Map();
     if (!packet?.savingsLinks || !Array.isArray(packet.transactions)) return out;
     const relief = savingsReliefIndex(plan, day, opts);
-    if (!relief?.size) return out;
     const reserves = new Map(), purchases = new Map();
     for (const tx of packet.transactions) {
       if (!tx || !isRevolvingCardAccount(tx) || tx.date > day) continue;
       const tag = savingsItemMember(tx, plan, { packet });
       if (!tag?.tagged || savingsItemMember(tx, plan, { packet }, true)?.occurrenceKey !== tag.occurrenceKey) continue;
-      const id = savingsLedgerCommitmentId(plan, tag.occurrenceKey), owner = relief.get(id);
+      const id = savingsLedgerCommitmentId(plan, tag.occurrenceKey);
+      // A goal no Savings pool names has no relief owner; its exact tagged card purchase still reserves (paid so far is unknown to the pool: 0).
+      const owner = relief?.get(id) || (savingsLinkTarget.unpooled(plan, day, [String(tag.occurrenceKey).replace(/^goal:/, '')])
+        ? { occurrenceKey: tag.occurrenceKey, paidCents: 0 } : null);
       if (owner?.occurrenceKey !== tag.occurrenceKey || owner.uncertain) continue;
       const cents = savingsCents(tx.amount, true);
       if (tag.direction === 'refund' && tx.pending !== false) continue;

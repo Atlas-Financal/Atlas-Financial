@@ -326,7 +326,7 @@
     // not in the reported stock, so it still leaves the pot once (unknown order holds): Codex P1 on #2395.
     const afterPaid = key => { const cents = cardReserves.get(key).afterCents; return cents === undefined ? 0 : Number.isFinite(cents) ? cents : null; };
     const reserveCents = key => !cardReserves.has(key) ? 0 : finishedKeys.has(key) ? afterPaid(key)
-      : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? 0 : cardReserves.get(key).cents;
+      : spendClaimKeys.has(key) && cardReserves.get(key).cents !== null ? afterPaid(key) : cardReserves.get(key).cents;
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
     const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);
