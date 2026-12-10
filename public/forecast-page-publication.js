@@ -469,18 +469,24 @@
         return { goalCents, remaining: remainingCents != null && Number.isSafeInteger(goalCents) && Number.isSafeInteger(remainingCents)
           ? { amount: remainingCents / 100, trust } : { amount: null, trust: 'unknown' } };
       })();
-      const fundingBasis = !tallyOnly && !groupDisplay?.none && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
+      const fundingBasis = !tallyOnly && taggedSpend?.status === 'known' && currentPeriodActualsPacket(opts)?.savingsLinks?.asOf === asOf
         && memberKeys.length > 0 && memberDetails.length === memberKeys.length
         && memberDetails.every(member => member.commitmentCost.taggedSpend.status === 'known')
         && costCents > 0 && fundedCents != null
-        ? { plannedCost: groupDisplay?.goalCents > 0 ? groupDisplay.goalCents / 100 : costCents / 100,
-            funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim } : null;
+        ? { plannedCost: costCents / 100, funded: publishedClaim !== null && publishedClaim > 0 && fundedCents >= publishedClaim } : null;
+      // PAGE-ONLY (#2409, Dot #2307 7594598005): the open-member Goal the sheet and card print. The shared fundingBasis above (read by the
+      // assistant packet) keeps its whole-group planned cost unchanged. A roster whose open Goal is unknown, or with no open member, is
+      // withheld (null), never the whole-group Goal. sameRoster is false when finished or inactive siblings left the Goal roster, so the
+      // card never pairs the whole-group Spent with a narrower Goal.
+      const goalDisplay = fundingBasis && memberKeys.length > 1 ? {
+        plannedCost: groupDisplay?.goalCents > 0 ? groupDisplay.goalCents / 100 : null,
+        sameRoster: !!groupDisplay && !groupDisplay.none && openMembers.length === taggedMembers.length } : null;
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: itemFunding.funded },
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: taggedSpend.status, amount: taggedSpend.amount } } }];
       // Remaining is the goal less Spent only where the Goal itself is published (the funding basis): never a figure beside a
       // dashed Goal (Atlas, #2387).
-      const shownFunding = itemFunding && !fundingBasis && itemFunding.remaining.amount != null
+      const shownFunding = itemFunding && (!fundingBasis || groupDisplay?.none) && itemFunding.remaining.amount != null
         ? { ...itemFunding, remaining: { amount: null, trust: 'unknown' } }
         : itemFunding && fundingBasis && groupDisplay?.remaining ? { ...itemFunding, remaining: groupDisplay.remaining } : itemFunding;
       // Completed (owner, #2307 7572227547): a single-goal row whose goal finished THIS pay period (its first day after the effective end
@@ -500,6 +506,7 @@
         ...(ownerPaid ? { completed: { plannedCost: costCents > 0 ? costCents / 100 : null, trust: savingsLinkTarget.goalTrust(plan, memberKeys) } } : {}),
         ...(shownFunding ? { itemFunding: shownFunding } : {}),
         ...(fundingBasis ? { fundingBasis } : {}),
+        ...(role === 'current' && goalDisplay ? { goalDisplay } : {}),
         commitmentCost: { taggedSpend, ...(ownerPaid ? { paid, originalCost, overspend, observedLinked, ownerConfirmation } : {}) },
         memberDetails: memberKeys.length > 1 || !taggedSpend ? memberDetails : [] }];
     });

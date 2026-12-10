@@ -359,6 +359,8 @@
       if (facts && (facts.basisFunded === true || facts.spentGoal === true) && goal != null) {
         var under = facts.spentText != null ? facts.spentText + ' spent of ' + goal
           : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
+        // #2409: the open Goal and the whole-group Spent are different rosters: never print them as one pair (Dot, #2307 7594598005).
+        if (facts.mixedRoster && facts.spentText != null) under = null;
         return fundedRow(i.label, i.trust, under, target);
       }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
